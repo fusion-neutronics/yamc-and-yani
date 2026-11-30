@@ -1,0 +1,15 @@
+{
+  "converter": "yani-python 0.27.0 (core 4c80343ae30d57e33b2b1c8bb99f53338ac36f4e)",
+  "created_utc": "2026-11-13T18:21:56Z",
+  "data_version": "2026-11-13",
+  "decay_library": "irdff-ii",
+  "library": "irdff-ii",
+  "mf40_partner_unresolved": [],
+  "mf40_states_placed_by_excitation": [],
+  "mf40_unmatched_states": [
+    "Mo92 MT103: IZAP 41092 LFS 1 is excited but QM - QI is 0.0 keV, which states no excitation to confirm an MF=9 or MF=10 state by, so is not placed"
+  ],
+  "mf40_without_blocks": [],
+  "source": "endf",
+  "subsection": "branching"
+}
