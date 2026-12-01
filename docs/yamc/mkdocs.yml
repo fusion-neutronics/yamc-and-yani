@@ -162,6 +162,12 @@ nav:
     - Sources: examples/sources.md
     - Visualise: examples/visualise.md
     - Particle tracks: examples/particle_tracks.md
+    - Flux: examples/flux.md
+    - Surface current: examples/surface_current.md
+    - Tritium breeding: examples/tritium_breeding.md
+    - DPA: examples/dpa.md
+    - Heating: examples/heating.md
+    - Dose: examples/dose.md
     - From an ENDF file to a transport simulation: examples/endf_to_transport.md
     - Coupling to a heat solve: examples/thermal_coupling.md
     - Variance reduction: examples/variance_reduction.md
