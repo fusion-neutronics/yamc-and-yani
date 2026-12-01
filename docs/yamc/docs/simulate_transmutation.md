@@ -2,6 +2,8 @@
 
 ### Model.simulate_transmutation()
 
+<!-- run-online: activated_sphere -->
+
 Coupled transport-transmutation runs transport at each timestep with updated material compositions. Materials must have ``transmutable=True`` and a ``volume`` set.
 
 <!-- doctest: skip -->
@@ -538,5 +540,7 @@ The step is the schedule step, as ``get_reaction_rates`` takes it, and a
 decay-only step gives empty lists.
 
 ### Material.transmute()
+
+<!-- run-online: lithium_activation -->
 
 For standalone transmutation with a pre-computed flux spectrum (no transport), see [Material transmutation](materials.md#transmutation) in the Materials section.

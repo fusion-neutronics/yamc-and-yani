@@ -299,6 +299,8 @@ Windows change only the variance and the cost, never the mean. A run with window
 
 ## Photon sources
 
+<!-- run-online: weight_windows -->
+
 Weight windows are per particle type: set ``particle=`` on both the
 generator and the bounds, and the collision handler applies each window only to
 matching particles. For a photon source ([``PhotonSource``](sources.md)),

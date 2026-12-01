@@ -103,6 +103,9 @@ Each tally reports a per-bin standard deviation alongside its mean. Variance is 
 
 ### Spatial binning
 
+<!-- run-online: water_shield -->
+<!-- run-online: mesh_tally -->
+
 Each tally scores in one spatial domain family: cells, materials, mesh, or unstructured mesh. ``cells`` and ``materials`` are mutually exclusive: a single tally cannot bin over both.
 
 <!-- doctest: skip -->

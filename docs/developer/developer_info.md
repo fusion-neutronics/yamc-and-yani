@@ -244,8 +244,13 @@ The same for yani from `docs/yani`, with `pip install -e packages/yani` and
 
 In CI the `docs` jobs of `ci-python.yml` build both sites from the wheels that
 run built, on every push and pull request. A release run assembles the splash
-page and both sites into one GitHub Pages deployment, so the published docs
-always describe the version on PyPI.
+page, both sites and both online pages (yamc-online and yani-online, from
+`online/`) into one GitHub Pages deployment once the wheels are on PyPI, so the
+published docs and pages always describe the version on PyPI. Each page pins
+the newest release when it is built, so there is nothing to bump in `online/`
+after a release; `ci-pyodide.yml` checks both pages on every pull request with
+the Pyodide wheels that run built, and each page's `dev-readme.md` says how to
+build and check it locally.
 To republish without releasing, run `ci-python.yml` from main (Actions >
 Python CI > Run workflow) with **deploy docs** ticked and publish left at
 `none`. Pages must have Settings > Pages > Source set to "GitHub Actions".

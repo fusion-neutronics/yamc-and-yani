@@ -92,6 +92,8 @@ gyroid_module.plot(basis="xy", origin=(20.0, 0.0, 0.0), width=(50.0, 50.0), reso
 
 ## CSG tokamak
 
+<!-- run-online: tokamak -->
+
 A ``TokamakShape`` describes a plasma's cross section. ``FluxSurface`` turns
 it into a surface, and ``OffsetSurface`` makes the surface a fixed distance
 outside another, so a first wall and blanket follow the plasma exactly. The

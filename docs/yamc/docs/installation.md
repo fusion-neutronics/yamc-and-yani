@@ -2,6 +2,10 @@
 
 YAMC can be installed and used on Linux, Windows and MacOS.
 
+To try it first with nothing installed,
+[yamc online](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/)
+runs it in your browser.
+
 ## Standard Installation (Recommended)
 
 YAMC is a Rust back end package with a Python API. Installation requires no additional Python package dependencies.

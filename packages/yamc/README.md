@@ -4,7 +4,7 @@
 photon source in; fluxes, heating, tritium production, transmuted materials and
 shutdown dose rates out.
 
-[Try it online](https://fusion-neutronics.github.io/yamc-online/) 🌐 |
+[Try it online](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/) 🌐 |
 [Documentation](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) 📝 |
 [PyPI](https://pypi.org/project/yamc/) 🐍
 

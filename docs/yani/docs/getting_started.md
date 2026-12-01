@@ -15,7 +15,7 @@ recorded). `yani.__commit_dirty__` is `True` when the build had uncommitted
 changes to tracked files. Quote all three when reporting a problem.
 
 If you would rather not install yet,
-[yani-online](https://fusion-neutronics.github.io/yani-online/) runs the same
+[yani-online](https://fusion-neutronics.github.io/yamc-and-yani/yani-online/) runs the same
 solver in your browser and will write the setup you build there back out as a
 Python script.
 

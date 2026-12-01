@@ -7,6 +7,15 @@ It supports constructive solid and mesh-based geometries, coupled neutron-photon
 transmutation, shutdown dose rate analysis, CAD geometry import, flexible tallies, and
 convenient post-processing, all accessible through a Python API.
 
+!!! tip "Try it without installing anything"
+
+    [**yamc online**](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/)
+    runs yamc in your browser: pick an example, edit it and run it. It is the
+    same API as `pip install yamc` and the same Rust transport engine compiled
+    to WebAssembly, and nothing is uploaded. [Run in your browser](examples/online.md)
+    lists the examples, and buttons through these docs open the one that goes
+    with the page.
+
 YAMC's priorities are:
 
 - First-class support for fusion neutronics workflows
@@ -22,6 +31,7 @@ What each of those means in practice is on [Why YAMC](why_yamc.md).
 - [Why YAMC](why_yamc.md): what it does well, and where to read more about each
 - [Installation](installation.md): install with `pip`, no compilation step
 - [Quick start](quick_start.md): a minimal simulation end to end
+- [yamc online](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/): run yamc in your browser, nothing to install
 - [Usage guide](usage_guide.md): materials, geometry, sources, tallies, transmutation, CAD
 - [Nuclear data libraries](nuclear_data_libraries.md): the six you can choose between, and how much is in each
 - [Python API](api.md): the type-annotated reference, generated from the package's stubs

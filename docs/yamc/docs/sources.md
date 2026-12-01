@@ -77,6 +77,8 @@ run; ``space.sample()`` on its own draws from the whole element.
 
 ### Energy distributions
 
+<!-- run-online: gamma_shield -->
+
 ```python
 # Monoenergetic
 energy = 14.06e6

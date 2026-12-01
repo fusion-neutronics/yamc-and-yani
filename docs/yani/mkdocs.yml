@@ -108,6 +108,7 @@ nav:
   - Overview: index.md
   - Why YANI: why_yani.md
   - Getting started: getting_started.md
+  - Try it online: https://fusion-neutronics.github.io/yamc-and-yani/yani-online/
   - Nuclear data libraries: libraries.md
   - Usage: usage.md
   - Method: method.md

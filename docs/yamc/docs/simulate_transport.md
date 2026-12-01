@@ -3,6 +3,8 @@
 
 ### model.simulate_transport()
 
+<!-- run-online: neutrons_and_photons -->
+
 <!-- doctest: skip -->
 ```python
 results = model.simulate_transport()

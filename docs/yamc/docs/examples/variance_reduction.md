@@ -307,6 +307,8 @@ through each of these.
 
 ## Weight windows for a photon source
 
+<!-- run-online: weight_windows -->
+
 An activated component goes into a transport flask: a steel can with a 2 cm
 liner, 20 cm of lead and a 3 cm steel skin, standing in the middle of a room.
 The component is a Co-60 source at the flask's centre, emitting its two gamma
