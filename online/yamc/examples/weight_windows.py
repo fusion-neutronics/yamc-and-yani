@@ -47,7 +47,12 @@ print("depth (cm)   analog                   weight windows")
 for i in range(4, 30, 5):
     a, w = analog_result, biased_result
     print(f"{10 * i + 5:9d}    {a.mean[i]:.3e} +/- {a.relative_error[i]:4.0%}    {w.mean[i]:.3e} +/- {w.relative_error[i]:4.0%}")
-reached = lambda r: sum(1 for m in r.mean if m > 0)
+
+
+def reached(r):
+    return sum(1 for m in r.mean if m > 0)
+
+
 print(f"Layers with a score: analog {reached(analog_result)} of 30, weight windows {reached(biased_result)} of 30")
 
 # The analog map goes blank partway in; the weight-windowed one does not.

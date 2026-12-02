@@ -396,8 +396,11 @@ def midplane_peaks(tok: tm.Tokamak, profile: dict) -> dict:
             ring["above_1MeV"] = float(shares[2:, i].sum())
         return ring
 
-    ring = lambda lo: at(int(np.ceil((lo - edges[0]) / width - 1e-9)))
-    ring_ending = lambda hi: at(int(np.floor((hi - edges[0]) / width + 1e-9)) - 1)
+    def ring(lo):
+        return at(int(np.ceil((lo - edges[0]) / width - 1e-9)))
+
+    def ring_ending(hi):
+        return at(int(np.floor((hi - edges[0]) / width + 1e-9)) - 1)
 
     names = [layer.name for layer in tok.layers]
     peaks = {}
@@ -541,7 +544,9 @@ def weight_windows(tok: tm.Tokamak, lambdas: dict, levels: dict) -> tuple[yamc.W
     half, hz = nxy * WW_VOXEL / 2, nz * WW_VOXEL / 2
     mesh = yamc.RegularRectangularMesh(lower_left=[-half, -half, -hz], upper_right=[half, half, hz],
                                        shape=[nxy, nxy, nz])
-    centres = lambda h, n: -h + (np.arange(n) + 0.5) * (2 * h / n)
+    def centres(h, n):
+        return -h + (np.arange(n) + 0.5) * (2 * h / n)
+
     D = depth_map(tok, lambdas, levels, centres(half, nxy), centres(half, nxy), centres(hz, nz))
     # yamc's voxel order is x fastest, z slowest.
     lower = (WW_SOURCE_LOWER * np.exp(-D)).transpose(2, 1, 0).ravel()
@@ -563,7 +568,8 @@ def cache_key(tok: tm.Tokamak, lambdas: dict, levels: dict, histories: int, seed
     concrete = tok.cells["bioshield_face"].material
     parts = json.dumps({
         "blanket": tok.blanket,
-        "layers": [[l.name, l.inboard, l.outboard, l.inboard_only, l.leg, material(l.material)] for l in tok.layers],
+        "layers": [[layer.name, layer.inboard, layer.outboard, layer.inboard_only, layer.leg, material(layer.material)]
+                   for layer in tok.layers],
         "cells": sorted(tok.cells), "locations": tm.LOCATIONS,
         "boxes": tok.boxes, "hall": [tm.HALL_RADIUS, tm.HALL_HALF_HEIGHT, tm.BIOSHIELD, tm.BIOSHIELD_FACE],
         "concrete": material(concrete), "plasma": tm.PLASMA, "source_mesh": tm.SOURCE_MESH,
@@ -645,7 +651,9 @@ def location_stats(mean: list[float], error: list[float], edges: list[float]) ->
     total = m.sum()
     if total <= 0:
         return {"total": 0.0}
-    share = lambda limit: float(m[(m > 0) & (e < limit)].sum() / total)
+    def share(limit):
+        return float(m[(m > 0) & (e < limit)].sum() / total)
+
     populated = m > 0
     big = m >= 1e-3 * total
     worst = int(np.argmax(np.where(big, e, -1.0)))
@@ -927,7 +935,9 @@ def main() -> None:
     print("\nsummary, CCFE-709: total flux at full power, the uncertainty quoted (the larger of its error and the "
           "runs' scatter), flux-weighted group error, share of the flux in groups under 5/10/20% error, and the "
           "midplane ring at the layer's front, inboard and outboard, over the average")
-    ratio = lambda v: "  -  " if v is None else f"{v:5.2f}"
+    def ratio(v):
+        return "  -  " if v is None else f"{v:5.2f}"
+
     for key_, s in stats.items():
         print(f"  {key_:9s} {s['total']:.3e} n/cm2/s  {100 * s['uncertainty']:5.2f}%  {100 * s['weighted']:5.2f}%  "
               f"{100 * s['share5']:5.1f} {100 * s['share10']:5.1f} {100 * s['share20']:5.1f}   "
