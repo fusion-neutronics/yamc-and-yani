@@ -11,7 +11,7 @@ pip install yani
 
 !!! tip "Try it without installing anything"
 
-    [**yani-online**](https://fusion-neutronics.github.io/yani-online/) runs
+    [**yani-online**](https://fusion-neutronics.github.io/yamc-and-yani/yani-online/) runs
     YANI in the browser: build a material, build an irradiation and cooling
     schedule, run a real transmutation, and read back inventory, activity,
     decay heat, contact dose rate and decay photon lines.

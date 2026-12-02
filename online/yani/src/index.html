@@ -1,0 +1,740 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>YANI online</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<!--
+  One document, no bundler, no framework. The build inlines the wasm, the
+  wasm-bindgen glue and plotly-basic into the placeholders at the bottom, so a
+  built page is a single file that needs nothing from the network except the
+  nuclear data it fetches on demand.
+
+  Panels are ordered the way a calculation is: what is being irradiated, what
+  data describes it, what the neutrons look like, for how long, then run.
+
+  The Python tab is the other way in: an editor that runs yani scripts on
+  Pyodide. None of it is in this file. app.js imports script.js, which sits
+  beside the page, the first time the tab is opened, and that is what loads
+  CodeMirror, Pyodide and the yani wheel; until then the form is all
+  there is. So it needs the page served over http(s), not opened from a file.
+-->
+
+<script>
+  // Cross-origin isolation for GitHub Pages, which cannot set COOP/COEP
+  // headers: coi-serviceworker installs a service worker that adds them and
+  // reloads once. The Python tab needs it for its batched data fetch and for
+  // Stop to interrupt Python; the form does not mind either way. Only over
+  // http(s): from a file there is no service worker and no Python tab.
+  if (/^https?:$/.test(location.protocol)) {
+    const coi = document.createElement("script");
+    coi.src = "coi-serviceworker.min.js";
+    document.head.append(coi);
+  }
+</script>
+
+<style>
+  /* Light values on :root so the palette exists unconditionally; the dark
+     block below only redefines tokens, never introduces one. */
+  :root {
+    --bg: #ffffff;
+    --panel: #f6f7f9;
+    --ink: #1a1c1f;
+    --muted: #5c6370;
+    --line: #d8dce3;
+    --accent: #2f5fd0;
+    --warn: #9a5b00;
+    --warn-bg: #fff5e5;
+    --err: #b3261e;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    /* The Python editor's syntax colours. */
+    --tok-keyword: #8a3ab9;
+    --tok-string: #1f7a3a;
+    --tok-number: #a55a00;
+    --tok-comment: #6b7280;
+    --tok-def: #2f5fd0;
+    --tok-builtin: #0f7c8c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14161a;
+      --panel: #1c1f25;
+      --ink: #e8eaed;
+      --muted: #99a1ad;
+      --line: #333944;
+      --accent: #7aa2f7;
+      --warn: #e0a458;
+      --warn-bg: #2a2317;
+      --err: #f28b82;
+      --tok-keyword: #c792ea;
+      --tok-string: #a5d6a7;
+      --tok-number: #f0b36b;
+      --tok-comment: #7f8896;
+      --tok-def: #82aaff;
+      --tok-builtin: #6cd4e0;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14161a;
+    --panel: #1c1f25;
+    --ink: #e8eaed;
+    --muted: #99a1ad;
+    --line: #333944;
+    --accent: #7aa2f7;
+    --warn: #e0a458;
+    --warn-bg: #2a2317;
+    --err: #f28b82;
+    --tok-keyword: #c792ea;
+    --tok-string: #a5d6a7;
+    --tok-number: #f0b36b;
+    --tok-comment: #7f8896;
+    --tok-def: #82aaff;
+    --tok-builtin: #6cd4e0;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 1.5rem;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header { max-width: 78rem; margin: 0 auto 1.5rem; }
+  h1 { font-size: 1.35rem; margin: 0 0 .25rem; font-weight: 600; }
+  header p { margin: 0; color: var(--muted); font-size: .9rem; }
+  header p + p { margin-top: .4rem; }
+
+  a { color: var(--accent); }
+  /* The tokens carry the theme, so an inline command reads as one in both. */
+  code {
+    font-family: var(--mono);
+    font-size: .95em;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: .05rem .3rem;
+  }
+
+  main {
+    max-width: 78rem;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: minmax(20rem, 24rem) minmax(0, 1fr);
+    gap: 1.25rem;
+    align-items: start;
+  }
+  @media (max-width: 60rem) { main { grid-template-columns: 1fr; } }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 1rem;
+    margin-bottom: 1rem;
+  }
+  .panel > h2 {
+    font-size: .8rem;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--muted);
+    margin: 0 0 .75rem;
+    font-weight: 600;
+  }
+
+  label { display: block; font-size: .85rem; margin-bottom: .65rem; }
+  label > span { display: block; color: var(--muted); margin-bottom: .2rem; }
+  /* A label with hover text says so, since a title attribute is otherwise invisible. */
+  label[title] { cursor: help; }
+  label[title] > span::after { content: " \24D8"; }
+  input, select, button, textarea {
+    font: inherit;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: .4rem .5rem;
+    width: 100%;
+  }
+  textarea { font-family: var(--mono); font-size: .8rem; min-height: 6rem; resize: vertical; }
+  button {
+    background: var(--accent);
+    border-color: transparent;
+    color: #fff;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button.secondary { background: transparent; color: var(--accent); border-color: var(--line); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+
+  .row { display: grid; grid-template-columns: 1fr auto; gap: .5rem; align-items: end; }
+  .row-3 { display: grid; grid-template-columns: 1fr 1fr auto; gap: .5rem; align-items: end; }
+  .inline { display: flex; gap: .5rem; }
+  .inline > * { flex: 1; min-width: 0; }
+
+  .tabs { display: flex; gap: .25rem; margin-bottom: .75rem; }
+  .tabs button {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid transparent;
+    font-weight: 500;
+    font-size: .85rem;
+    padding: .3rem .6rem;
+  }
+  .tabs button[aria-selected="true"] {
+    color: var(--ink);
+    background: var(--bg);
+    border-color: var(--line);
+  }
+  [hidden] { display: none !important; }
+
+  table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+  th, td { text-align: left; padding: .3rem .4rem; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; font-size: .78rem; }
+  td.num, th.num { text-align: right; font-family: var(--mono); }
+  .schedule-table { table-layout: fixed; }
+  /* A free-text number that does not read as one, such as a half-typed flux.
+     The last good value is kept underneath; the border says the box is not
+     what the run will use. */
+  input.invalid { border-color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+  .schedule-table td, .schedule-table th { padding-left: .25rem; padding-right: .25rem; }
+  /* Tighter still on the unit, so "min" fits beside its arrow. */
+  .schedule-table select { padding-left: .3rem; padding-right: 0; }
+
+  .note { font-size: .8rem; color: var(--muted); margin: .5rem 0 0; }
+
+  /* The citation list under the data dropdowns: one entry per library, its
+     references as links, its terms in the muted note style. */
+  .cite-heading { font-size: .9rem; margin: 1rem 0 .25rem; }
+  .cite-list { list-style: none; padding: 0; margin: .5rem 0 0; font-size: .8rem; }
+  .cite-entry { margin: 0 0 .6rem; overflow-wrap: anywhere; }
+  .cite-references { margin: .25rem 0; padding-left: 1.1rem; }
+  .cite-terms { color: var(--muted); font-size: .75rem; }
+
+  .warn {
+    background: var(--warn-bg);
+    border: 1px solid var(--warn);
+    color: var(--warn);
+    border-radius: 5px;
+    padding: .5rem .6rem;
+    font-size: .82rem;
+    margin-top: .75rem;
+  }
+
+  progress { width: 100%; height: .5rem; }
+  .status { font-family: var(--mono); font-size: .78rem; color: var(--muted); min-height: 1.2em; }
+
+  .plot { width: 100%; height: 24rem; }
+  .plot-wrap { overflow-x: auto; }
+
+  /* A decay chart as a handbook table: cooling times across, the total in the
+     chosen unit, then each nuclide's percentage of it. */
+  .decay-table { overflow-x: auto; margin-bottom: 1rem; }
+  .share-table { width: auto; min-width: 100%; }
+  .share-table th:first-child { white-space: nowrap; color: var(--ink); }
+  .share-table td.num, .share-table th.num { white-space: nowrap; }
+  /* A rule between columns, so a percentage reads against its cooling time. */
+  .share-table th + th, .share-table th + td, .share-table td + td { border-left: 1px solid var(--line); }
+  .share-table tr:first-child th:first-child { font-weight: 600; }
+  .share-table tr.total td, .share-table tr.total th { font-weight: 600; background: var(--panel); }
+
+  /* Scale toggles, one row per chart. Built in plots.js, which owns which
+     charts exist and which of their axes the control applies to. Right-aligned
+     and small: they are an adjustment to a chart that is already readable, not
+     a setting anyone has to visit first. */
+  .axis-scale { display: flex; justify-content: flex-end; gap: .6rem; margin-bottom: .15rem; }
+  .axis-scale label {
+    display: flex;
+    align-items: center;
+    gap: .3rem;
+    margin: 0;
+    font-size: .75rem;
+    color: var(--muted);
+  }
+  .axis-scale label > span { display: inline; margin: 0; text-transform: uppercase; white-space: nowrap; }
+  .axis-scale select { width: auto; padding: .05rem .25rem; font-size: .75rem; }
+
+  /* Form or Python: the two ways in, one above the other's content. */
+  .modes { max-width: 78rem; margin: 0 auto 1rem; display: flex; gap: .25rem; border-bottom: 1px solid var(--line); }
+  .modes button {
+    width: auto;
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid transparent;
+    border-bottom: none;
+    border-radius: 6px 6px 0 0;
+    font-weight: 500;
+    padding: .4rem .9rem;
+    margin-bottom: -1px;
+  }
+  .modes button[aria-selected="true"] { color: var(--ink); background: var(--panel); border-color: var(--line); }
+
+  /* The Python editor. Everything is scoped under #script-mode, since the
+     form's rules for buttons and selects (full width, filled) are not what a
+     toolbar wants. */
+  #script-mode {
+    max-width: 78rem;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 1rem;
+    height: calc(100vh - 9rem);
+    min-height: 32rem;
+  }
+  @media (max-width: 60rem) {
+    #script-mode { grid-template-columns: 1fr; height: auto; }
+    #script-mode .pane { min-height: 32rem; }
+  }
+  #script-mode .pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  #script-mode .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .4rem;
+    align-items: center;
+    padding: .5rem;
+    border-bottom: 1px solid var(--line);
+  }
+  #script-mode .toolbar .spacer { flex: 1; }
+  #script-mode select, #script-mode button {
+    width: auto;
+    font-size: .85rem;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: .3rem .6rem;
+    font-weight: 400;
+  }
+  #script-mode button.primary { background: var(--accent); border-color: transparent; color: #fff; font-weight: 600; }
+  #script-mode kbd { font-family: var(--mono); font-size: .75em; opacity: .8; }
+  #py-editor { flex: 1; min-height: 0; overflow: auto; background: var(--bg); }
+  #py-editor .cm-editor { height: 100%; }
+  #script-mode .py-status {
+    font-family: var(--mono);
+    font-size: .78rem;
+    color: var(--muted);
+    padding: .3rem .6rem;
+    border-top: 1px solid var(--line);
+    min-height: 1.9rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #script-mode .tabs { margin: 0; }
+  #script-mode .tabs button { background: transparent; border-color: transparent; color: var(--muted); font-weight: 500; }
+  #script-mode .tabs button[aria-selected="true"] { color: var(--ink); background: var(--bg); border-color: var(--line); }
+  #script-mode .tabs .count { font-size: .75em; color: var(--muted); margin-left: .2rem; }
+  #script-mode .tab-body { flex: 1; min-height: 0; overflow: auto; background: var(--bg); }
+  #py-output {
+    margin: 0;
+    padding: .6rem .75rem;
+    font: .8rem/1.45 var(--mono);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  #py-output .stderr { color: var(--err); }
+  #py-output .note { color: var(--muted); font-style: italic; }
+  #py-plots { padding: .75rem; }
+  #py-plots figure { margin: 0 0 1rem; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  #py-plots figcaption {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: .8rem;
+    color: var(--muted);
+    padding: .3rem .6rem;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  #py-plots figcaption button { font-size: .75rem; padding: .1rem .45rem; }
+  #py-plots iframe { display: block; width: 100%; height: 30rem; max-height: 30rem; border: 0; background: #fff; }
+  #script-mode .empty { color: var(--muted); font-size: .88rem; padding: 1rem; }
+  #py-data { padding: .75rem; font-size: .85rem; }
+  #py-data p { margin: 0 0 .6rem; }
+  #py-data table { margin-bottom: .75rem; }
+  #script-unavailable { max-width: 78rem; margin: 0 auto; }
+</style>
+
+<header>
+  <h1>YANI online</h1>
+  <p>Nuclide inventory, activity, decay heat and decay photon lines, solved in
+     your browser, on continuous-energy data.</p>
+  <p>
+    The browser front end for
+    <a href="https://fusion-neutronics.github.io/yamc-and-yani/yani/">YANI</a> &mdash; the same
+    solver, compiled to wasm. To run it locally instead, scripted and against
+    data you already hold, <code>pip install yani</code>; the
+    <a href="https://fusion-neutronics.github.io/yamc-and-yani/yani/">documentation</a> covers
+    the Python API.
+  </p>
+</header>
+
+<nav class="modes" role="tablist" aria-label="Mode">
+  <button role="tab" aria-selected="true" data-mode="form">Form</button>
+  <button role="tab" aria-selected="false" data-mode="python" title="Write and run yani Python in the browser">Python</button>
+</nav>
+
+<main id="form-mode">
+  <!-- ------------------------------------------------------------------ -->
+  <div>
+    <section class="panel" id="spectrum-panel">
+      <h2>Neutron spectrum</h2>
+      <div class="tabs" role="tablist">
+        <button role="tab" aria-selected="true" data-tab="preset">Preset</button>
+        <button role="tab" aria-selected="false" data-tab="groups">Group structure</button>
+      </div>
+
+      <div data-panel="preset">
+        <label>
+          <span>Shape</span>
+          <!-- Filled from src/spectra.js at boot: the presets are generated
+               data, and a list kept here would drift from it. -->
+          <select id="spectrum-preset"></select>
+        </label>
+        <!-- The preset's magnitude and its uncertainty, offered rather than
+             applied: choosing a preset changes the shape and nothing else.
+             Then what the preset is, from its description. -->
+        <div class="status" id="preset-flux"></div>
+        <div class="inline" style="margin-top:.4rem">
+          <button class="secondary" id="use-preset-flux">Use this flux for every pulse</button>
+        </div>
+        <p class="note" id="preset-description"></p>
+      </div>
+
+      <div data-panel="groups" hidden>
+        <label>
+          <span>Boundaries</span>
+          <!-- The ten neutron structures the solver resolves by name, coarsest
+               first after the default. The two photon structures it also knows
+               (VITAMIN-J-42, CCFE-24-PHOTON) are deliberately absent: this is a
+               neutron spectrum, and a photon grid pasted into it would resolve
+               and solve and mean nothing. -->
+          <select id="group-structure">
+            <option value="CCFE-709">CCFE-709 (709 groups, 1e-5 eV to 1 GeV)</option>
+            <option value="XMAS-172">XMAS-172 (172 groups, to 19.6 MeV)</option>
+            <option value="VITAMIN-J-175">VITAMIN-J-175 (175 groups, to 19.6 MeV)</option>
+            <option value="SCALE-252">SCALE-252 (252 groups, to 20 MeV)</option>
+            <option value="TRIPOLI-315">TRIPOLI-315 (315 groups, to 19.6 MeV)</option>
+            <option value="SHEM-361">SHEM-361 (361 groups, to 19.6 MeV)</option>
+            <option value="LLNL-616">LLNL-616 (616 groups, to 20 MeV)</option>
+            <option value="SCALE-999">SCALE-999 (999 groups, to 20 MeV)</option>
+            <option value="UKAEA-1102">UKAEA-1102 (1102 groups, to 1 GeV)</option>
+            <option value="ECCO-1968">ECCO-1968 (1968 groups, to 19.6 MeV)</option>
+          </select>
+        </label>
+        <label>
+          <span>Per-group flux: one value per group, whitespace or comma separated</span>
+          <textarea id="group-flux" spellcheck="false"
+                    placeholder="1.2e10 3.4e11 &hellip;"></textarea>
+        </label>
+        <div class="status" id="group-status"></div>
+      </div>
+
+      <p class="note">
+        The shape is normalised, so the magnitude comes from each pulse's flux
+        below. The tokamak presets are a typical EU DEMO with four blankets,
+        modelled in yamc; every one, with its statistical errors, is also on
+        the other nine group structures in
+        <a href="https://github.com/fusion-neutronics/yamc-and-yani/tree/main/online/yani/spectra/data">spectra/data</a>.
+      </p>
+    </section>
+
+    <!-- ---------------------------------------------------------------- -->
+    <section class="panel" id="material-panel">
+      <h2>Material</h2>
+      <div class="tabs" role="tablist">
+        <button role="tab" aria-selected="true" data-tab="pnnl">PNNL compendium</button>
+        <button role="tab" aria-selected="false" data-tab="custom">Build one</button>
+      </div>
+
+      <div data-panel="pnnl">
+        <label>
+          <span>Search 410 materials (PNNL-15870 Rev. 2)</span>
+          <input id="pnnl-search" type="search" placeholder="steel, concrete, water&hellip;"
+                 autocomplete="off">
+        </label>
+        <label>
+          <span>Material</span>
+          <select id="pnnl-select" size="8"></select>
+        </label>
+      </div>
+
+      <div data-panel="custom" hidden>
+        <p class="note" style="margin-top:0">
+          Element symbols expand over natural abundance, nuclide names are taken
+          literally, and chemical formulas are parsed, using the same rules the
+          Python API uses.
+        </p>
+        <table>
+          <thead><tr><th>Component</th><th class="num">Fraction</th><th></th></tr></thead>
+          <tbody id="composition"></tbody>
+        </table>
+        <button class="secondary" id="add-component" style="margin-top:.5rem">
+          Add component
+        </button>
+        <div class="inline" style="margin-top:.75rem">
+          <label>
+            <span>Density</span>
+            <input id="density" type="number" value="7.87" step="any" min="0">
+          </label>
+          <label>
+            <span>Units</span>
+            <select id="density-units">
+              <option value="g/cm3">g/cm&sup3;</option>
+              <option value="kg/m3">kg/m&sup3;</option>
+              <option value="atom/barn-cm">atom/barn-cm</option>
+            </select>
+          </label>
+        </div>
+        <label>
+          <span>Fractions are</span>
+          <select id="fraction-type">
+            <option value="atom">atom fractions</option>
+            <option value="mass">mass fractions</option>
+          </select>
+        </label>
+      </div>
+
+      <label style="margin-top:.5rem">
+        <span>Volume (cm&sup3;), required for activity and decay heat</span>
+        <input id="volume" type="number" value="1000" step="any" min="0">
+      </label>
+      <!-- With the material rather than the data: it is the material's
+           temperature, the way the wheel keeps it, and the cross sections are
+           read at the nearest one the library publishes. -->
+      <label>
+        <span>Temperature (K): cross sections are read at the nearest temperature the library publishes</span>
+        <input id="temperature" type="number" value="294" step="any" min="0">
+      </label>
+    </section>
+
+    <!-- ---------------------------------------------------------------- -->
+    <section class="panel">
+      <h2>Nuclear data</h2>
+      <!-- The question readers ask here is how "Cross sections" differs from
+           "Transmutation reactions", so the note answers it before the
+           dropdowns, and each label carries the long form as hover text.
+           Hover is not available on touch screens, so the note has to stand
+           on its own. -->
+      <p class="note" style="margin:0 0 .75rem">
+        There is one set of cross sections. <b>Cross sections</b> say how
+        fast each reaction runs; the <b>reaction network</b> says which
+        reactions exist and what each one makes, and holds no cross sections
+        of its own. The other three say what happens to the products after.
+        Each is sourced independently, so a network can mix libraries, and
+        only libraries that publish a given part are offered. Hover a label
+        for more.
+      </p>
+      <label title="Neutron cross sections, sigma(E), for every nuclide in the material and every product it makes. Folded with the spectrum to give each reaction's rate, so this decides how fast each reaction runs. It is the only cross-section data the calculation uses.">
+        <span>Cross sections: how fast each reaction runs</span>
+        <select id="data-xs"></select>
+      </label>
+      <label title="The transmutation network: which reactions each nuclide has and which product each makes, e.g. Fe56 (n,p) gives Mn56, with its Q value. It holds no cross sections; the rates come from Cross sections above. Decides which products can appear at all: a product missing from the network is never made, whatever the cross sections say. TENDL's network covers far more nuclides than the others.">
+        <span>Reaction network: which products are made</span>
+        <select id="data-reactions"></select>
+      </label>
+      <label title="Half-lives, decay modes and their branching, mean decay energies and decay photon lines. Decides how the inventory decays and so its activity, decay heat and contact dose. TENDL and FENDL publish none, so it comes from ENDF/B, JEFF, JENDL or UKAEA's decay_2012 or decay_2020, the decay data FISPACT-II reads (decay_2012 is the one its published CoNDERC results used).">
+        <span>Decay data: how the products decay</span>
+        <select id="data-decay"></select>
+      </label>
+      <label title="Which fission products a fission makes, and how many of each, at a few incident energies. Only matters when the material contains fissionable nuclides.">
+        <span>Fission yields: what a fission makes</span>
+        <select id="data-fpy"></select>
+      </label>
+      <label title="How a reaction's product splits between its ground state and its metastable (isomeric) states, against incident energy, e.g. Co59 (n,g) giving Co60 or Co60m. Without it every product lands in its ground state.">
+        <span>Isomeric branching: ground or metastable state</span>
+        <select id="data-branching"></select>
+      </label>
+      <!-- Under the dropdowns rather than after a run: the libraries are
+           chosen here, and the credit belongs with the choice. Redrawn on
+           every change (src/libraries.js). Hovering a library in a dropdown
+           shows its citation too. -->
+      <h3 class="cite-heading">Cite the nuclear data</h3>
+      <p class="note" style="margin-top:0">
+        These results rest on years of measurement and evaluation by the
+        people who made each library, and they ask to be cited wherever their
+        data is used. Cite every library below, alongside yani, in any work
+        that uses these results.
+      </p>
+      <div id="cite-data"></div>
+    </section>
+
+    <!-- ---------------------------------------------------------------- -->
+    <section class="panel">
+      <h2>Irradiation schedule</h2>
+      <!-- Fixed columns, with the duration given the most room: it holds a
+           number and a unit side by side, and a log-spaced step is "1.47 h"
+           or "8.86 a", which the auto layout was squeezing to "1.:" while the
+           flux column sat half empty. -->
+      <table class="schedule-table">
+        <colgroup>
+          <col style="width: 23%">
+          <col style="width: 29%">
+          <col style="width: 38%">
+          <col style="width: 10%">
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Step</th>
+            <th class="num">Flux (n/cm&sup2;/s)</th>
+            <th class="num">Duration</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="schedule"></tbody>
+      </table>
+      <!-- What the pulses add up to, kept up to date as the table is edited:
+           the number to compare with a reference calculation. -->
+      <p class="note" id="schedule-fluence"></p>
+      <div class="inline" style="margin-top:.5rem">
+        <button class="secondary" id="add-pulse">Add pulse</button>
+        <button class="secondary" id="add-cooldown">Add cooldown</button>
+      </div>
+      <!-- Scenarios replace the table; their labels come from src/schedules.js. -->
+      <div class="inline" style="margin-top:.5rem">
+        <button class="secondary" id="scenario-one-year" data-scenario="one-year"></button>
+        <button class="secondary" id="scenario-five-years" data-scenario="five-years-80"></button>
+      </div>
+      <p class="note">
+        A cooldown's duration is the length of <em>that step</em>, not a
+        cumulative time, so log-spaced sampling means differencing the times you
+        want. A scenario's pulses run at the selected preset's full-power flux,
+        or else at the first pulse's. Five years at 80% availability is five
+        0.8 a pulses with 0.2 a breaks, then cooling to 100 a.
+      </p>
+    </section>
+  </div>
+
+  <!-- ------------------------------------------------------------------ -->
+  <div>
+    <section class="panel">
+      <h2>Data</h2>
+      <div id="budget" class="status">Choose a material to see what needs downloading.</div>
+      <progress id="progress" value="0" max="1" hidden></progress>
+      <div class="inline" style="margin-top:.75rem">
+        <button id="run">Run</button>
+      </div>
+      <div class="inline" style="margin-top:.5rem">
+        <button class="secondary" id="download-python">Download this setup as Python</button>
+        <button class="secondary" id="open-python">Open it in the Python tab</button>
+      </div>
+      <p class="note">
+        The same material, data, spectrum and schedule as a yani script, with
+        the plots. It needs no run first: the setup is the thing it
+        carries. The Python tab runs it here, and is the place to change it.
+      </p>
+      <div class="status" id="status" style="margin-top:.5rem"></div>
+      <div class="warn" id="warning" hidden></div>
+    </section>
+
+    <!-- Before the run, not after it. The spectrum is an input, and one whose
+         consequences cannot be read off the form: a preset's name does not
+         say where its flux sits, and a pasted 709-group vector is unreadable
+         as numbers. Drawn on load and on every edit. -->
+    <section class="panel">
+      <!-- "Spectrum", not "Neutron spectrum": the input panel opposite already
+           carries that name, and two panels with one name is a worse label than
+           a short one. -->
+      <h2>Spectrum</h2>
+      <div class="plot-wrap"><div class="plot" id="plot-spectrum"></div></div>
+      <div class="status" id="spectrum-status"></div>
+    </section>
+
+    <!-- Likewise the material as the solver builds it: an element expands
+         over its natural abundance, a formula parses to its atoms, and a
+         compendium name stands for thirty nuclides. Drawn on load and on every
+         edit. Once there are results, the inventory at any step sits right
+         under it, so the material before and the material after are two bar
+         charts a glance apart. -->
+    <section class="panel">
+      <h2>Material</h2>
+      <div class="plot-wrap"><div class="plot" id="plot-material"></div></div>
+      <div class="status" id="material-status"></div>
+      <div id="material-steps" hidden>
+        <div class="plot-wrap" style="margin-top:.75rem"><div class="plot" id="plot-inventory"></div></div>
+        <label style="margin-top:.5rem">
+          <span>Inventory at step <output id="inventory-step-label"></output></span>
+          <input id="inventory-step" type="range" min="0" max="0" value="0" step="1">
+        </label>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Results</h2>
+      <div id="results-empty" class="note" style="margin-top:0">
+        Nothing yet. Set up a material and a schedule, download the data, then run.
+      </div>
+      <div id="results" hidden>
+        <div class="plot-wrap"><div class="plot" id="plot-activity"></div></div>
+        <div class="plot-wrap"><div class="plot" id="plot-heat"></div></div>
+        <div class="plot-wrap"><div class="plot" id="plot-dose"></div></div>
+        <div class="plot-wrap"><div class="plot" id="plot-photons"></div></div>
+        <label style="margin-top:.5rem">
+          <span>Photon spectrum at step <output id="photon-step-label"></output></span>
+          <input id="photon-step" type="range" min="0" max="0" value="0" step="1">
+        </label>
+        <div class="inline" style="margin-top:1rem">
+          <button class="secondary" id="export">Export this session as one HTML file</button>
+        </div>
+        <p class="note">
+          The exported file carries the page, this setup and this run's results,
+          so it opens and re-plots with no network. Running it again fetches the
+          data as this page does.
+        </p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- The Python editor. Static markup with nothing in it: script.js fills it
+     the first time the tab is opened, and the session export empties it
+     again. Ids are prefixed py- so none can collide with the form's. -->
+<div id="script-mode" hidden>
+  <section class="pane" aria-label="Editor">
+    <div class="toolbar">
+      <select id="py-example" aria-label="Example"></select>
+      <button id="py-run" class="primary" title="Run (Ctrl+Enter)">Run <kbd>Ctrl+Enter</kbd></button>
+      <button id="py-stop" disabled>Stop</button>
+      <span class="spacer"></span>
+      <button id="py-share" title="Copy a link that opens this code">Share</button>
+      <button id="py-download" title="Save the script to run with pip install yani">Download .py</button>
+    </div>
+    <div id="py-editor"></div>
+    <div class="py-status" id="py-status" role="status">Starting</div>
+  </section>
+
+  <section class="pane" aria-label="Results">
+    <div class="toolbar tabs" role="tablist">
+      <button role="tab" data-pytab="output" aria-selected="true">Output</button>
+      <button role="tab" data-pytab="plots" aria-selected="false">Plots<span class="count" id="py-plot-count"></span></button>
+      <button role="tab" data-pytab="data" aria-selected="false">Data</button>
+    </div>
+    <div class="tab-body" data-pypanel="output"><pre id="py-output"></pre></div>
+    <div class="tab-body" data-pypanel="plots" hidden><div id="py-plots"></div></div>
+    <div class="tab-body" data-pypanel="data" hidden><div id="py-data"></div></div>
+  </section>
+</div>
+<div id="script-unavailable" class="warn" hidden></div>
+
+<script type="module">
+// The build replaces these with the payloads; in the dev tree they are fetched
+// from disk so the page can be served straight from src/ without a build step.
+// Both paths end at the same bytes.
+//
+// WORKER_JS is source, not a payload: the solver runs in a Worker, a Worker
+// needs a URL, and a one-file page has no second file to point at -- so the
+// page carries the text and makes a blob URL of it at boot.
+const WASM_B64 = "__WASM_B64__";
+const WASM_JS = "__WASM_JS__";
+const WORKER_JS = "__WORKER_JS__";
+const PLOTLY_GZ_B64 = "__PLOTLY_GZ_B64__";
+
+__APP_JS__
+</script>

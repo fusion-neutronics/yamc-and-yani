@@ -104,10 +104,8 @@ jobs:
   # wasm32 there, but `yani-wasm` is a separate crate with its own dependency
   # set, and nothing gated it.
   #
-  # `pkg/` is published so a browser front end can consume a built package
-  # rather than vendoring a committed binary, which is what yani-online does
-  # today -- it carries a copy of this output and a CORE_COMMIT file recording
-  # which commit produced it, because there was nothing to download.
+  # yani-online (online/yani) builds its form's solver from this crate the same
+  # way, in ci-pyodide.yml and when the docs deploy.
   yani_wasm:
     name: yani-wasm browser binding
     runs-on: ubuntu-latest

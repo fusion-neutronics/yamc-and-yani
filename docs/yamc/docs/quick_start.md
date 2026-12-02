@@ -4,6 +4,8 @@ A minimal simulation end to end: configure data, build a material, geometry and 
 tally, run, and read the result. The example computes tritium production (the basis of the
 tritium breeding ratio, TBR) in a lithium sphere.
 
+<!-- run-online: lithium_sphere -->
+
 ## Import YAMC
 
 ```python

@@ -1,11 +1,11 @@
 # Builds yamc and yani as Pyodide (Emscripten) wheels and runs each
 # inside Pyodide.
 #
-# yamc-online and yani-online (the browser pages that run yamc and yani Python
-# on Pyodide) install these wheels from PyPI. yamc-online used to vendor one
-# built by hand from a local branch, so nothing here noticed when a change
-# stopped the emscripten build compiling, and the page could not say which
-# commit its wheel came from.
+# yamc-online and yani-online (online/, the browser pages that run yamc and
+# yani Python on Pyodide) install these wheels from PyPI once published. On
+# pushes and pull requests the `online` job below builds each page with the
+# wheel this run built and runs its checks, so an API change that breaks an
+# example or the page fails here, not on the published page.
 #
 # Published to PyPI with the native wheels. PyPI's trusted publishers are bound
 # to ci-python.yml, so the upload has to come from a job in that file: on a
@@ -67,11 +67,10 @@ env:
   # unreachable, and a release has already been lost to a twelve-second one
   # (yani 0.11.0). Ten stretches the same ladder over about a minute.
   CARGO_NET_RETRY: 10
-  # The Pyodide release the wheels are built against. MUST match
-  # vendor/PYODIDE_VERSION in yamc-online and yani-online: the wheel's platform
-  # tag and ABI are Pyodide's, and each page loads that exact Pyodide from the
-  # CDN. Bump them together. The Python below has to match this release's
-  # Python (3.14 for 314.x).
+  # The Pyodide release the wheels are built against. The online pages read it
+  # from here (online/versions.mjs): the wheel's platform tag and ABI are
+  # Pyodide's, and each page loads that exact Pyodide from the CDN. The Python
+  # below has to match this release's Python (3.14 for 314.x).
   PYODIDE_VERSION: 314.0.7
   # pyodide-build drives the cross build. Pinned because each release supports
   # a range of xbuildenv versions (`pyodide xbuildenv search` lists them), and
@@ -214,3 +213,93 @@ jobs:
           path: packages/${{ matrix.project }}/dist/*.whl
           if-no-files-found: error
           retention-days: 2
+
+  # yamc-online and yani-online (online/), built with the wheel above and
+  # checked in Chromium against the published nuclear data their
+  # scripts/fetch-fixtures.mjs lists: the examples' printed values, plots, error
+  # paths, Stop, drafts, links, and that nothing but Pyodide is fetched from
+  # another origin. yani-online's form runs the solver crates/yani-wasm builds
+  # from this checkout, so form, wheel and page are all this commit's. Not when
+  # ci-python.yml calls this file for a release: the pages it deploys install
+  # the published wheels from PyPI, so are built there once those are out.
+  online:
+    name: ${{ matrix.project }}-online page
+    needs: pyodide_wheel
+    if: ${{ !inputs.projects }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [yamc, yani]
+    defaults:
+      run:
+        working-directory: online/${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v8
+        with:
+          name: wheels-pyodide-${{ matrix.project }}
+          path: wheel
+
+      - name: Install Rust
+        if: matrix.project == 'yani'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Cache the Rust build
+        if: matrix.project == 'yani'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: wasm32
+          cache-on-failure: true
+      - name: Build the yani-online solver
+        if: matrix.project == 'yani'
+        working-directory: crates/yani-wasm
+        run: |
+          for attempt in 1 2 3; do
+            if curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep "$((attempt * 5))"
+          done
+          wasm-pack build --target web --out-dir pkg
+
+      - name: Build the page
+        run: node build.mjs --wheel "$(ls "$GITHUB_WORKSPACE"/wheel/*.whl)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check it
+        env:
+          YAMC_FIXTURES: .fixtures
+          YANI_FIXTURES: .fixtures
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          node scripts/fetch-fixtures.mjs .fixtures
+          node verify.mjs
+
+      # Each example's opening comment says how much nuclear data it fetches,
+      # and nothing else compares those figures with a run: this runs each
+      # example on a fresh page and fails if a figure is more than 10% out.
+      # The tokamak is not in the fixtures; `--live` checks it locally.
+      - name: The examples must quote what they download
+        if: matrix.project == 'yamc'
+        env:
+          YAMC_FIXTURES: .fixtures
+        run: node scripts/check-download-sizes.mjs
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: online-${{ matrix.project }}
+          path: |
+            online/${{ matrix.project }}/dist/
+            online/${{ matrix.project }}/verify*.png
+          retention-days: 7

@@ -5,7 +5,7 @@ the things it does well.
 
 ## Easy
 
-[YAMC online](https://fusion-neutronics.github.io/yamc-online/) runs the same
+[YAMC online](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/) runs the same
 transport engine in your browser, on your own machine, with no account and no
 upload, so a first run needs nothing installed.
 

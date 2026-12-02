@@ -25,7 +25,7 @@ commercial tool is not a licensing question, just an engineering one.
 
 **It runs in a browser too, with nothing installed at all.** The solver is Rust
 and compiles to `wasm32` cleanly, so
-[the browser build](https://fusion-neutronics.github.io/yani-online/) is that
+[the browser build](https://fusion-neutronics.github.io/yamc-and-yani/yani-online/) is that
 same solver against the same continuous-energy data, not a reduced version of
 it. There is no server, no account and no upload: the calculation runs on your
 own machine, and the page is a single file you can save and open offline. It is

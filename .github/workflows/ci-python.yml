@@ -1425,12 +1425,19 @@ jobs:
           path: docs/${{ matrix.site }}/site
           retention-days: 7
 
-  # The splash page and both sites as one GitHub Pages deployment, on a
-  # release, so the published docs describe what is on PyPI, or on a dispatch
-  # from main with deploy_docs ticked (to republish without releasing). The
-  # github-pages environment must allow the release tags (Settings >
-  # Environments > github-pages > deployment branches and tags: `yamc-*`,
-  # `yani-*`), since by default it accepts only the default branch.
+  # The splash page, both docs sites and both online pages (yamc-online and
+  # yani-online, from online/) as one GitHub Pages deployment, on a release,
+  # so the published docs describe what is on PyPI, or on a dispatch from main
+  # with deploy_docs ticked (to republish without releasing). The github-pages
+  # environment must allow the release tags (Settings > Environments >
+  # github-pages > deployment branches and tags: `yamc-*`, `yani-*`), since by
+  # default it accepts only the default branch.
+  #
+  # After `assert-published`, when the run publishes: each online page pins the
+  # newest release on PyPI when it is built (online/versions.mjs), so it has to
+  # be built once this release is there, and the docs go out with it rather
+  # than ahead of a release that then fails. ci-pyodide.yml checks both pages
+  # on every pull request, against the wheels built from it.
   #
   # Assembling the Pages artifact and deploying it are two jobs, not two steps.
   # deploy-pages looks the artifact up by listing the run's artifacts, and that
@@ -1441,10 +1448,11 @@ jobs:
   # uploading a second `github-pages` artifact into the same run.
   docs-pages-artifact:
     name: Assemble the GitHub Pages site
-    needs: [plan, docs]
+    needs: [plan, docs, assert-published]
     if: >-
       ${{ !cancelled() &&
           needs.docs.result == 'success' &&
+          needs['assert-published'].result != 'failure' &&
           (github.event_name == 'release' ||
            (github.event_name == 'workflow_dispatch' && inputs.deploy_docs)) }}
     runs-on: ubuntu-latest
@@ -1459,6 +1467,40 @@ jobs:
           name: site-yani
           path: _site/yani
       - run: cp docs/index.html _site/index.html
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: wasm32
+          cache-on-failure: true
+      - name: Build the yani-online solver
+        working-directory: crates/yani-wasm
+        run: |
+          for attempt in 1 2 3; do
+            if curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep "$((attempt * 5))"
+          done
+          wasm-pack build --target web --out-dir pkg
+      - name: Build the online pages
+        run: |
+          set -euo pipefail
+          for project in yamc yani; do
+            (cd "online/$project" && node build.mjs) | tee -a "$GITHUB_STEP_SUMMARY"
+            cp -r "online/$project/dist" "_site/$project-online"
+          done
+
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

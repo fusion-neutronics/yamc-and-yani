@@ -94,8 +94,11 @@ plugins:
             covers: none
 
 # Keeps the inline plots intact in the PDF; see the module docstring.
+# run_online.py turns <!-- run-online: name --> into a button that opens
+# yamc-online on that example, and builds the Run in your browser page.
 hooks:
   - docs/pdf/exporter_hooks.py
+  - docs/run_online.py
 
 extra_css:
   - css/api.css
@@ -140,6 +143,7 @@ nav:
   - Why YAMC: why_yamc.md
   - Installation: installation.md
   - Quick start: quick_start.md
+  - Try it online: https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/
   - Usage guide:
     - Overview: usage_guide.md
     - Nuclear data libraries: nuclear_data_libraries.md
@@ -156,6 +160,7 @@ nav:
     - Simulate shutdown dose: simulate_shutdown_dose.md
     - Results: results.md
   - Examples:
+    - Run in your browser: examples/online.md
     - Nuclear data: examples/nuclear_data.md
     - Materials: examples/materials.md
     - Geometry: examples/geometry.md

@@ -2,10 +2,10 @@
 
 Source, documentation and releases for two fusion neutronics codes:
 
-| code | what it does | PyPI | docs |
-|---|---|---|---|
-| **yamc** | Monte Carlo neutron and photon transport, with transport-coupled transmutation and shutdown dose | [`yamc`](https://pypi.org/project/yamc/) | [docs](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) |
-| **yani** | nuclide inventory: transmutation and activation from a material, a schedule and a spectrum | [`yani`](https://pypi.org/project/yani/) | [docs](https://fusion-neutronics.github.io/yamc-and-yani/yani/) |
+| code | what it does | PyPI | docs | try it |
+|---|---|---|---|---|
+| **yamc** | Monte Carlo neutron and photon transport, with transport-coupled transmutation and shutdown dose | [`yamc`](https://pypi.org/project/yamc/) | [docs](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) | [online](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/) |
+| **yani** | nuclide inventory: transmutation and activation from a material, a schedule and a spectrum | [`yani`](https://pypi.org/project/yani/) | [docs](https://fusion-neutronics.github.io/yamc-and-yani/yani/) | [online](https://fusion-neutronics.github.io/yamc-and-yani/yani-online/) |
 
 ```bash
 pip install yamc   # or: pip install yani
@@ -25,6 +25,7 @@ puts two extension modules in one process (see
 | `packages/yamc/`, `packages/yani/` | the two Python distributions and their tests |
 | `docs/yamc/`, `docs/yani/` | the user documentation for each code |
 | `docs/index.html` | the splash page at the root of the docs site |
+| `online/yamc/`, `online/yani/` | yamc-online and yani-online, the pages that run each code in the browser |
 | `docs/developer/` | how to build and release the workspace |
 
 ## Getting started
@@ -46,6 +47,7 @@ builds, the wasm blobs and the release procedure, are in
 | [`ci-rust.yml`](.github/workflows/ci-rust.yml) | the Rust workspace across the supported targets |
 | [`ci-python.yml`](.github/workflows/ci-python.yml) | the wheels, the Python test suites, the published stubs, both docs sites and the PyPI releases |
 | [`ci-wasm.yml`](.github/workflows/ci-wasm.yml) | the wasm32 builds |
+| [`ci-pyodide.yml`](.github/workflows/ci-pyodide.yml) | the Pyodide wheels, and both online pages run against them |
 | [`licenses.yml`](.github/workflows/licenses.yml) | the third-party license bundle shipped in each wheel |
 | [`commit-authors.yml`](.github/workflows/commit-authors.yml) | commit authorship on every pull request |
 
