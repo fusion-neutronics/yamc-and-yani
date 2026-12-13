@@ -25,3 +25,18 @@ page that explains them, which is where every option is listed.
   tungsten wall put up in front of it: the dose rate where a worker stands at
   each step, and the radionuclides that set it, from one model whose plug and
   shield are bodies moved, added and taken away by the schedule.
+- [How many dpa does the first wall take in a full-power year?](first_wall_dpa.md)
+  The damage energy in tungsten armour, a Eurofer first wall and the shield
+  behind the blanket at 500 MW, turned into dpa a year with the NRT model and
+  checked against the dpa ``transmute()`` gives from the same spectra.
+- [How much heat does the blanket make, and where?](blanket_heating.md)
+  Neutron and photon heating in each part of the blanket at 500 MW, its energy
+  multiplication, and the power density through the depth of the breeder.
+- [How thick a concrete shield does a D-T neutron generator need?](generator_shield.md)
+  The dose rate 3 m from a 1e10 n/s generator behind 25 cm to 1.5 m of
+  concrete, with automatic weight windows, the thickness that meets 2.5 µSv/h,
+  and how far a removal cross section estimate falls short.
+- [How much dose does one shot of an ICF device give, in its hall and outside it?](icf_shot_dose.md)
+  The dose per shot through a hall and its 2 m concrete wall with neutron and
+  photon weight windows, the dose in silicon electronics in the hall, and the
+  shots a year before the dose outside the wall reaches 1 mSv.

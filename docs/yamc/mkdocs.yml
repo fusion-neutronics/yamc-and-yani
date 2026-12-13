@@ -193,6 +193,10 @@ nav:
     - How hot does the breeder get?: examples/thermal_coupling.md
     - Does my own ENDF evaluation agree with the library?: examples/endf_to_transport.md
     - How much does a shield cut the dose beside a pulled port plug?: examples/maintenance_dose.md
+    - How many dpa does the first wall take in a year?: examples/first_wall_dpa.md
+    - How much heat does the blanket make?: examples/blanket_heating.md
+    - How thick a shield does a neutron generator need?: examples/generator_shield.md
+    - How much dose does one ICF shot give?: examples/icf_shot_dose.md
   - Method: method.md
   - Python API: api.md
   # The WebAssembly API page was here; it moves to core's docs, which are not
