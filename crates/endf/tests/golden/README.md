@@ -159,6 +159,7 @@ data, U235 is 36 MB whole and 451 KB with ten sections kept.
 | `synthetic-denormal.ace` | The float form NJOY writes for a denormal, `6.10562372605-318` |
 | `synthetic-nfy.endf` | MF8 MT=454 and MT=459, the fission product yields |
 | `synthetic-shapes.endf` | MF2 LRF=2 Breit-Wigner, MF5 LF=12 Madland-Nix, MF6 LANG=2 and LAW=6, MF13 |
+| `synthetic-law2-photon.endf` | MF6 LAW=2 photon (`tools/make_law2_photon_endf.py`): H1 capture as JENDL-5 gives it, which ACER zeroes above thermal |
 | `n-094_Pu_244_mf2_mf32` | MF32 LCOMP=0 (compatible) |
 | `n-066_Dy_158_mf2_mf32` | MF32 LCOMP=1 general covariance blocks |
 | `n-011_Na_023_mf2_mf32`, `n-090_Th_232_mf2_mf32` | MF32 LCOMP=2 compact Reich-Moore; Th232 also an unresolved range |

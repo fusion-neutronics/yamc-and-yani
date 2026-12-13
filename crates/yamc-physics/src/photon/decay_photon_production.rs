@@ -1,14 +1,14 @@
 use rand::RngExt;
-/// D1S decay photon production from neutron collisions.
+/// N1S decay photon production from neutron collisions.
 ///
-/// 1. At setup time, precompute D1S photon production XS for each nuclide
+/// 1. At setup time, precompute N1S photon production XS for each nuclide
 ///    by replacing prompt photon yields with decay photon yields from the chain.
 /// 2. At collision time, use precomputed data to sample one decay photon
 ///    with weight = neutron_weight * y_t where y_t = photon_prod / total.
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::photon::photon_production::CollisionChannels;
+use crate::photon::photon_production::{CollisionChannels, PhotonRedirect};
 use crate::util::bank::ParticleBank;
 use yamc_nuclide::buffer::F64Buffer;
 use yamc_nuclide::nuclide::{FastXSGrid, Nuclide};
@@ -18,19 +18,19 @@ use yani::reactions::reaction_type_to_mt;
 use yani::{Continuum, Interpolation};
 
 // =============================================================================
-// Data structures for precomputed D1S photon data
+// Data structures for precomputed N1S photon data
 // =============================================================================
 
-/// Pre-computed D1S photon production data for a single nuclide at one temperature.
+/// Pre-computed N1S photon production data for a single nuclide at one temperature.
 pub struct DecayPhotonNuclideData {
-    /// D1S photon production XS at each energy grid point.
+    /// N1S photon production XS at each energy grid point.
     /// `decay_photon_prod[i] = Σ { reaction_xs[i] × branching × photon_per_decay }`
     pub photon_prod: Vec<f64>,
-    /// D1S photon channels for sampling which reaction/product produced the photon.
+    /// N1S photon channels for sampling which reaction/product produced the photon.
     pub channels: Vec<DecayPhotonChannel>,
 }
 
-/// A single D1S photon production channel (one chain reaction → one decay source).
+/// A single N1S photon production channel (one chain reaction → one decay source).
 pub struct DecayPhotonChannel {
     /// Reaction XS at each energy grid point (same grid as nuclide energy grid).
     /// A view of the grid's own buffer when the MT column can be handed over
@@ -40,7 +40,7 @@ pub struct DecayPhotonChannel {
     /// where the reaction makes it (`Mn56`), the decay path where it is made
     /// through a parent (`Cs137>Ba137m`). See `yani_decay::DecayChainPath::tag`.
     pub target_name: String,
-    /// Interned id for `target_name`; stamped on each D1S photon's `parent_nuclide`.
+    /// Interned id for `target_name`; stamped on each N1S photon's `parent_nuclide`.
     pub target_id: yamc_nuclide::nuclide_registry::NuclideId,
     /// What the channel's photon energies are drawn from.
     pub spectrum: DecayPhotonSpectrum,
@@ -51,7 +51,7 @@ pub struct DecayPhotonChannel {
     pub mt: i32,
 }
 
-/// The energy spectrum of one D1S channel: one decay source of the emitter.
+/// The energy spectrum of one N1S channel: one decay source of the emitter.
 pub enum DecayPhotonSpectrum {
     /// Discrete lines (eV), each drawn in proportion to its intensity (the
     /// chain's emission rate).
@@ -114,7 +114,7 @@ impl DecayPhotonSpectrum {
 }
 
 impl DecayPhotonNuclideData {
-    /// Interpolate the D1S photon production XS at a given grid index.
+    /// Interpolate the N1S photon production XS at a given grid index.
     #[inline]
     pub fn lookup_photon_prod(&self, i_grid: usize, interp_factor: f64) -> f64 {
         interp_value(&self.photon_prod, i_grid, interp_factor)
@@ -126,7 +126,7 @@ impl DecayPhotonNuclideData {
 /// lines. The chain keeps the gamma and x-ray lines apart, and drawing them
 /// from one spectrum is the same distribution with fewer to walk.
 ///
-/// D1S weights each by its photons per decay; R2S by the emitter's atom count.
+/// N1S weights each by its photons per decay; R2S by the emitter's atom count.
 /// `Err` names a continuum whose law this build cannot read.
 pub fn decay_photon_spectra(
     name: &str,
@@ -169,10 +169,10 @@ pub fn decay_photon_spectra(
 }
 
 // =============================================================================
-// Precomputation of D1S photon production data
+// Precomputation of N1S photon production data
 // =============================================================================
 
-/// Precompute D1S photon production data for all nuclides.
+/// Precompute N1S photon production data for all nuclides.
 ///
 /// Called once at setup time:
 /// 1. Replace prompt photon products with decay products on reactions
@@ -181,8 +181,8 @@ pub fn decay_photon_spectra(
 /// Returns a `Vec<Vec<DecayPhotonNuclideData>>` indexed by `(NuclideId.get() - 1) as usize`,
 /// where each inner Vec is indexed by `temp_idx` (matching `nuclide.fast_xs`).
 /// Source nuclide names are interned into the registry so the hot path can
-/// look up D1S data via a single Vec index instead of a string-keyed HashMap.
-/// Nuclides without any D1S channels get an empty inner Vec.
+/// look up N1S data via a single Vec index instead of a string-keyed HashMap.
+/// Nuclides without any N1S channels get an empty inner Vec.
 ///
 /// Each photon decay source of an emitter is one channel: its lines, or its
 /// continuum, whose photons per decay are its integral rather than the sum of
@@ -226,8 +226,8 @@ pub fn precompute_decay_photon_data(
                 };
                 // An `(n,X)` (MT=5) channel has no fixed branching: its split
                 // depends on incident energy and is NaN until a solve folds
-                // it against a spectrum. D1S weights each emitter by one
-                // constant per channel, so MT=5's residuals are not D1S
+                // it against a spectrum. N1S weights each emitter by one
+                // constant per channel, so MT=5's residuals are not N1S
                 // emitters here; the transmutation solve models them.
                 if !reaction.branching.is_finite() {
                     continue;
@@ -265,7 +265,7 @@ pub fn precompute_decay_photon_data(
                     }
 
                     let spectra = decay_photon_spectra(&path.emitter, emitter)
-                        .map_err(|e| format!("D1S: {e}"))?;
+                        .map_err(|e| format!("N1S: {e}"))?;
                     for (emission_rate, spectrum) in spectra {
                         let photon_per_decay = emission_rate / emitter_lambda;
                         let yield_constant = reaction.branching * path_branching * photon_per_decay;
@@ -306,8 +306,8 @@ pub fn precompute_decay_photon_data(
     }
 
     // Flatten HashMap<NuclideId, _> into Vec indexed by (id.get() - 1).
-    // Size to cover every interned id; nuclides without D1S channels get an
-    // empty inner Vec so `vec[id].is_empty()` means "no D1S data".
+    // Size to cover every interned id; nuclides without N1S channels get an
+    // empty inner Vec so `vec[id].is_empty()` means "no N1S data".
     let len = registry.len();
     let mut flat: Vec<Vec<DecayPhotonNuclideData>> = (0..len).map(|_| Vec::new()).collect();
     for (id, data) in per_nuclide {
@@ -320,16 +320,20 @@ pub fn precompute_decay_photon_data(
 }
 
 // =============================================================================
-// Runtime D1S photon sampling
+// Runtime N1S photon sampling
 // =============================================================================
 
-/// Sample a D1S decay photon from a neutron collision using precomputed data.
+/// Sample a N1S decay photon from a neutron collision using precomputed data.
 ///
 /// - Emit exactly one photon per collision with weight = neutron_weight * y_t
-/// - y_t = photon_prod / total (using precomputed D1S photon_prod)
+/// - y_t = photon_prod / total (using precomputed N1S photon_prod)
 /// - Sample which channel produced the photon (proportional to xs * yield)
 /// - Sample energy from decay spectrum, isotropic direction
 /// - Tag with parent nuclide name
+/// - Call `on_photon` on it with the reaction that made its emitter, then
+///   `redirect`, which may give it another direction, from a density it
+///   chose, and its weight divided by that density over the even one (see
+///   [`PhotonRedirect`])
 #[allow(clippy::too_many_arguments)]
 pub fn sample_decay_photons<R: rand::Rng>(
     particle: &Particle,
@@ -341,6 +345,7 @@ pub fn sample_decay_photons<R: rand::Rng>(
     bank: &mut ParticleBank,
     rng: &mut R,
     mut on_photon: impl FnMut(&mut Particle, i32),
+    redirect: Option<PhotonRedirect<'_, R>>,
 ) {
     let factor = |mt: i32| channels.map_or(1.0, |c| c.factor(mt));
     let micro_xs_total = channels.map_or(micro_xs_total, |c| c.total);
@@ -348,7 +353,7 @@ pub fn sample_decay_photons<R: rand::Rng>(
         return;
     }
 
-    // Interpolate precomputed D1S photon_prod at collision energy. A
+    // Interpolate precomputed N1S photon_prod at collision energy. A
     // collision sampled from other than the smooth cross sections moves each
     // channel's share by its reaction's factor (a band's capture factor on
     // the emitters capture makes).
@@ -408,6 +413,9 @@ pub fn sample_decay_photons<R: rand::Rng>(
     // The caller's say on the photon, given the reaction that made its
     // emitter.
     on_photon(&mut photon, selected.mt);
+    if let Some(redirect) = redirect {
+        redirect(&mut photon, rng);
+    }
 
     bank.bank_secondary(photon);
 
@@ -434,7 +442,7 @@ fn interp_value(xs_vec: &[f64], i_grid: usize, interp_factor: f64) -> f64 {
 /// Get the full XS vector for a given MT from the fast grid.
 /// Searches all available per-reaction XS stores and materializes the
 /// per-MT column from the row-major flat buffers. Called once per chain
-/// reaction at D1S precompute time -- setup cost, not hot path.
+/// reaction at N1S precompute time -- setup cost, not hot path.
 fn get_reaction_xs_vector(fast_grid: &FastXSGrid, mt: i32) -> Option<F64Buffer> {
     // For (n,gamma) MT 102, prefer xs_ngamma (canonical source) over photon_rxn_xs.
     // The clone is a refcount bump, not a copy of the grid.
@@ -576,13 +584,13 @@ mod tests {
         assert_eq!(reaction_type_to_mt("(n,4n)"), Some(37));
     }
 
-    /// The D1S path used to carry its own copy of the reaction name table, in
+    /// The N1S path used to carry its own copy of the reaction name table, in
     /// which `(n,2nd)` was mapped to MT 35. MT 35 is `(n,nd2a)`, so every
     /// `(n,2nd)` chain reaction scored decay photon production against another
     /// channel's cross section. There is one table now; this pins the value the
-    /// D1S path actually resolves.
+    /// N1S path actually resolves.
     #[test]
-    fn d1s_resolves_two_neutron_deuteron_to_mt_11() {
+    fn n1s_resolves_two_neutron_deuteron_to_mt_11() {
         assert_eq!(reaction_type_to_mt("(n,2nd)"), Some(11));
         assert_eq!(reaction_type_to_mt("(n,nd2a)"), Some(35));
     }
@@ -681,7 +689,7 @@ mod tests {
 
     #[test]
     fn test_precompute_and_sample_decay_photons() {
-        // Test D1S decay photon production using real Fe56 nuclear data
+        // Test N1S decay photon production using real Fe56 nuclear data
         if !td("Fe56.arrow").exists() {
             eprintln!("Skipping: Fe56.arrow not found");
             return;
@@ -757,7 +765,7 @@ mod tests {
             },
         );
 
-        // Precompute D1S data
+        // Precompute N1S data
         let mut nuclides: HashMap<String, Arc<Nuclide>> = HashMap::new();
         nuclides.insert("Fe56".to_string(), Arc::new(nuclide));
         let mut registry = yamc_nuclide::nuclide_registry::NuclideRegistry::new();
@@ -767,15 +775,15 @@ mod tests {
         let nuclide = nuclides.get("Fe56").unwrap();
         let fe56_id = registry
             .lookup("Fe56")
-            .expect("Fe56 should have been interned during D1S build");
+            .expect("Fe56 should have been interned during N1S build");
         let decay_photon_nuc = &decay_photon_data[fe56_id.get() as usize - 1];
-        assert!(!decay_photon_nuc.is_empty(), "Fe56 should have D1S data");
+        assert!(!decay_photon_nuc.is_empty(), "Fe56 should have N1S data");
         let decay_photon_temp = &decay_photon_nuc[0]; // First temperature
 
         // Verify precomputed photon_prod is non-zero
         assert!(
             decay_photon_temp.photon_prod.iter().any(|&x| x > 0.0),
-            "D1S photon_prod should have non-zero values"
+            "N1S photon_prod should have non-zero values"
         );
 
         // Verify channels
@@ -812,6 +820,7 @@ mod tests {
                 &mut bank,
                 &mut rng,
                 |_, _| {},
+                None,
             );
             while let Some(p) = bank.pop_particle() {
                 total_photons += 1;
@@ -840,7 +849,7 @@ mod tests {
         // All photons should have correct parent nuclide
         let mn56_id = registry
             .lookup("Mn56")
-            .expect("Mn56 should have been interned during D1S build");
+            .expect("Mn56 should have been interned during N1S build");
         for parent in &all_parents {
             assert_eq!(*parent, Some(mn56_id), "Parent nuclide should be Mn56");
         }
@@ -1015,6 +1024,7 @@ mod tests {
                 &mut bank,
                 &mut rng,
                 |_, _| {},
+                None,
             );
             while let Some(p) = bank.pop_particle() {
                 n += 1;
@@ -1024,6 +1034,34 @@ mod tests {
             }
         }
         assert_eq!(n, 1000, "one daughter photon per collision");
+
+        // A redirect has the last word on the photon's direction and weight
+        // (the weight is the neutron's times the yield, the same each draw).
+        let mut draw = |redirect: Option<PhotonRedirect<'_, StdRng>>| {
+            bank.clear();
+            sample_decay_photons(
+                &neutron,
+                temp,
+                i_grid,
+                f,
+                total_xs,
+                None,
+                &mut bank,
+                &mut rng,
+                |_, _| {},
+                redirect,
+            );
+            bank.pop_particle().expect("one photon")
+        };
+        let even = draw(None);
+        let mut aim = |p: &mut Particle, _: &mut StdRng| {
+            p.direction = [1.0, 0.0, 0.0];
+            p.weight *= 0.5;
+        };
+        let aimed = draw(Some(&mut aim));
+        assert_eq!(aimed.direction, [1.0, 0.0, 0.0]);
+        assert_eq!(aimed.weight, 0.5 * even.weight);
+        assert_eq!(aimed.parent_nuclide, Some(daughter_id));
     }
 
     /// A continuum channel draws its energies from the density, not from its
@@ -1315,11 +1353,11 @@ mod tests {
         let decay_photon_data =
             precompute_decay_photon_data(&chain, &nuclides, &mut registry).unwrap();
 
-        // Fe56 not in chain → no D1S data (and the registry stays empty of
+        // Fe56 not in chain → no N1S data (and the registry stays empty of
         // source-nuclide entries, so the flat Vec is empty).
         assert!(
             decay_photon_data.iter().all(|v| v.is_empty()),
-            "No D1S data when nuclide not in chain"
+            "No N1S data when nuclide not in chain"
         );
         assert!(
             registry.lookup("Fe56").is_none(),
@@ -1345,7 +1383,8 @@ mod tests {
             &mut bank,
             &mut rng,
             |_, _| {},
+            None,
         );
-        assert_eq!(bank.len(), 0, "No photons when no D1S data");
+        assert_eq!(bank.len(), 0, "No photons when no N1S data");
     }
 }

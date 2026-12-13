@@ -748,7 +748,7 @@ mod tests {
             .expect("Failed to read nuclide JSON");
 
         // Test with integer MT number
-        let (xs1, energy1) = material.macroscopic_cross_section(1, None);
+        let (xs1, energy1) = material.macroscopic_cross_section(1, None).unwrap();
         assert!(!energy1.is_empty(), "Energy grid should not be empty");
         assert!(!xs1.is_empty(), "Cross section should not be empty");
         assert_eq!(
@@ -758,7 +758,9 @@ mod tests {
         );
 
         // Test with string reaction name - same reaction
-        let (xs2, energy2) = material.macroscopic_cross_section("(n,total)".to_string(), None);
+        let (xs2, energy2) = material
+            .macroscopic_cross_section("(n,total)".to_string(), None)
+            .unwrap();
         assert_eq!(
             energy1.len(),
             energy2.len(),
@@ -778,7 +780,9 @@ mod tests {
         }
 
         // Test with gamma capture reaction
-        let (xs3, energy3) = material.macroscopic_cross_section("(n,gamma)", None);
+        let (xs3, energy3) = material
+            .macroscopic_cross_section("(n,gamma)", None)
+            .unwrap();
         assert!(
             !energy3.is_empty(),
             "Energy grid should not be empty for (n,gamma)"
@@ -1477,8 +1481,12 @@ mod tests {
         mat_li7.read_nuclear_data(&li7_map, None).unwrap();
 
         // Get macroscopic cross sections
-        let (xs_li6, _) = mat_li6.macroscopic_cross_section("(n,gamma)", None);
-        let (xs_li7, _) = mat_li7.macroscopic_cross_section("(n,gamma)", None);
+        let (xs_li6, _) = mat_li6
+            .macroscopic_cross_section("(n,gamma)", None)
+            .unwrap();
+        let (xs_li7, _) = mat_li7
+            .macroscopic_cross_section("(n,gamma)", None)
+            .unwrap();
 
         // Should have different data (different nuclides)
         let data_different = xs_li6.len() != xs_li7.len()
@@ -1531,8 +1539,12 @@ mod tests {
         mat_other.read_nuclear_data(&other_map, None).unwrap();
 
         // Both should work and give different results (different nuclides)
-        let (xs_file, _) = mat_file.macroscopic_cross_section("(n,gamma)", None);
-        let (xs_other, _) = mat_other.macroscopic_cross_section("(n,gamma)", None);
+        let (xs_file, _) = mat_file
+            .macroscopic_cross_section("(n,gamma)", None)
+            .unwrap();
+        let (xs_other, _) = mat_other
+            .macroscopic_cross_section("(n,gamma)", None)
+            .unwrap();
 
         assert!(
             !xs_file.is_empty() && !xs_other.is_empty(),
@@ -1595,9 +1607,15 @@ mod tests {
         mat_li6_2.read_nuclear_data(&li6_map, None).unwrap(); // reuse same map
 
         // Get cross sections
-        let (xs_li6_1, _) = mat_li6_1.macroscopic_cross_section("(n,gamma)", None);
-        let (xs_li7, _) = mat_li7.macroscopic_cross_section("(n,gamma)", None);
-        let (xs_li6_2, _) = mat_li6_2.macroscopic_cross_section("(n,gamma)", None);
+        let (xs_li6_1, _) = mat_li6_1
+            .macroscopic_cross_section("(n,gamma)", None)
+            .unwrap();
+        let (xs_li7, _) = mat_li7
+            .macroscopic_cross_section("(n,gamma)", None)
+            .unwrap();
+        let (xs_li6_2, _) = mat_li6_2
+            .macroscopic_cross_section("(n,gamma)", None)
+            .unwrap();
 
         // Li6 materials should be identical (cache working)
         assert_eq!(
@@ -1651,8 +1669,12 @@ mod tests {
         mat_abs.read_nuclear_data(&map_abs, None).unwrap();
 
         // Should give identical results (same file, cache working)
-        let (xs_rel, _) = mat_rel.macroscopic_cross_section("(n,gamma)", None);
-        let (xs_abs, _) = mat_abs.macroscopic_cross_section("(n,gamma)", None);
+        let (xs_rel, _) = mat_rel
+            .macroscopic_cross_section("(n,gamma)", None)
+            .unwrap();
+        let (xs_abs, _) = mat_abs
+            .macroscopic_cross_section("(n,gamma)", None)
+            .unwrap();
 
         assert_eq!(
             xs_rel, xs_abs,

@@ -51,6 +51,24 @@ pub struct Tabulated {
 }
 
 impl Tabulated {
+    /// Whether this is an even density of the cosine over `[-1, 1]`.
+    pub fn is_uniform_cosine(&self) -> bool {
+        let n = self.x.len();
+        if n < 2 || self.p.len() != n {
+            return false;
+        }
+        if (self.x[0] + 1.0).abs() > 1e-9 || (self.x[n - 1] - 1.0).abs() > 1e-9 {
+            return false;
+        }
+        // A histogram's last value is not used.
+        let used = match self.interp {
+            TabulatedInterp::Histogram => &self.p[..n - 1],
+            TabulatedInterp::LinLin => &self.p[..],
+        };
+        let first = used[0];
+        first > 0.0 && used.iter().all(|&p| (p - first).abs() <= 1e-6 * first)
+    }
+
     /// Normalize the PDF and CDF by the integral (last CDF value).
     /// Ensures the PDF integrates to 1 and the CDF ends at 1.
     /// Must be called after loading from the Arrow data to ensure proper sampling.

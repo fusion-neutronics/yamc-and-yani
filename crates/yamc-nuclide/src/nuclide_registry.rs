@@ -14,11 +14,18 @@ impl NuclideId {
     pub fn get(self) -> u16 {
         self.0.get()
     }
+
+    /// The id whose raw value is `raw` (what [`Self::get`] returns), or
+    /// `None` for 0, which no id has.
+    #[inline]
+    pub fn new(raw: u16) -> Option<Self> {
+        NonZeroU16::new(raw).map(Self)
+    }
 }
 
 /// Interner mapping nuclide names <-> `NuclideId`.
 ///
-/// Built once during simulation setup (D1S precompute and tally filter
+/// Built once during simulation setup (N1S precompute and tally filter
 /// resolution). Not touched during transport: the hot path only reads the
 /// already-assigned `NuclideId` from `Particle` and compares integers in
 /// filters. Names remain available for diagnostics and I/O via `name()`.

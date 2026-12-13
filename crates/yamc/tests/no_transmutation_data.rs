@@ -1,4 +1,4 @@
-//! A D1S decay-photon run reads the decay data and the reactions, and there
+//! A N1S decay-photon run reads the decay data and the reactions, and there
 //! is no default library for either: with neither set the run is refused,
 //! naming both, before any nuclear data is loaded. The material's own data is
 //! not loaded and no cross-section library is set, so a refusal that came
@@ -58,6 +58,6 @@ fn a_decay_photon_run_names_its_unset_sources_before_loading_data() {
     );
     assert!(err.contains("transmutation_decay_data is not set"), "{err}");
     assert!(err.contains("transmutation_reactions is not set"), "{err}");
-    // Fission yields are not read by D1S, so they are not asked for.
+    // Fission yields are not read by N1S, so they are not asked for.
     assert!(!err.contains("transmutation_fission_yields"), "{err}");
 }

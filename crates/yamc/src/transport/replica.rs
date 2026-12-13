@@ -15,7 +15,10 @@
 //! - **a collision** that ends in reaction `mt` on a nuclide had probability
 //!   density `Σ_t · (Σ_i / Σ_t) · (σ_mt / σ_i) = N_i σ_mt`, so the ratio is
 //!   multiplied by `σ'_mt,k / σ_mt`. Absorption ends the history and needs no
-//!   factor; a fission's neutrons inherit `σ'_f,k / σ_f`.
+//!   factor; a fission's neutrons inherit `σ'_f,k / σ_f`, and `ν̄'_k / ν̄`
+//!   where the evaluation carries MF=31 ([`NubarDraw`]): replica `k` emits
+//!   `ν̄'_k` neutrons per fission where the nominal emits `ν̄`, at the same
+//!   energies and directions.
 //!
 //! The same reasoning carries every game the transport plays, because the
 //! ratio only has to follow what the nominal game samples:
@@ -42,7 +45,7 @@
 //!   expectation conserves `weight · r_k` too, because `r_k` rides along
 //!   unchanged: survivors and split copies keep the ratios.
 //! - **Photons** are born with their neutron's ratio before the collision
-//!   times their own reaction's `σ'_mt / σ_mt` (prompt production and D1S
+//!   times their own reaction's `σ'_mt / σ_mt` (prompt production and N1S
 //!   decay photons alike, a sum such as MT 3 or MT 103 read through its
 //!   partials). Photon data carries no covariance, so their flights,
 //!   collisions and secondaries keep the ratios and every photon tally and
@@ -102,7 +105,9 @@ use yamc_nuclide::urr::UrrBand;
 use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
 use yamc_tallies::welford::ReplicaModes;
-use yani_transmute::covariance_fold::{transport_fields_of, CellField, Read, TransportField};
+use yani_transmute::covariance_fold::{
+    nubar_change, nubar_field, transport_fields_of, CellField, Read, TransportField,
+};
 use yani_transmute::covariance_sample::{Modes, Sampler};
 use yani_transmute::cross_material::CrossMaterial;
 use yani_transmute::resonance_rates::TransportResonance;
@@ -414,7 +419,7 @@ struct ReplicaNuclide {
     resonance: Option<ResonanceTables>,
     /// Per summed MT (held as a redundant row, or not held but with held
     /// components), its row where held and the partials it sums: what a
-    /// photon produced by the sum, or a D1S channel keyed on it, reads its
+    /// photon produced by the sum, or a N1S channel keyed on it, reads its
     /// replica factor from ([`ReplicaContext::reaction_factor`]).
     sums: HashMap<i32, SumOfPartials>,
     /// Its total cross section (MT 1), for the delta-tracking majorant's
@@ -568,6 +573,76 @@ pub(crate) struct ReplicaMaterial {
     transmutation: Vec<Option<(bool, usize)>>,
     /// The transmutation tally's MTs for this material, in its order.
     transmutation_mts: Vec<i32>,
+    /// Per fissionable nuclide whose evaluation carries MF=31, its ν̄ draws.
+    nubar: HashMap<String, NubarDraw>,
+}
+
+/// One nuclide's draws of its fission multiplicity's covariance (MF=31,
+/// [`nubar_field`]), on a stream of their own: MF=31 states no covariance
+/// with the cross sections. Each replica's fission neutrons carry
+/// `ν̄'_k / ν̄` ([`nubar_change`]). The draw is not linear in the cross
+/// sections' modes, so it adds nothing to the control variate's predictor and
+/// stays in what the replicas sample, as a sampled resonance range does.
+struct NubarDraw {
+    nuclide: Arc<Nuclide>,
+    temperature: String,
+    field: CellField,
+    /// Per replica, `m - 1` per relative cell and the shift per absolute
+    /// cell, in neutrons per fission.
+    draws: Vec<(Vec<f64>, Vec<f64>)>,
+}
+
+impl NubarDraw {
+    /// The draws of every fissionable nuclide of `material` whose data
+    /// carries MF=31 that expands to a field.
+    fn of(material: &Material, replicas: usize, seed: u64) -> HashMap<String, NubarDraw> {
+        material
+            .nuclides
+            .keys()
+            .filter_map(|name| {
+                let nuclide = material.nuclide_data.get(name)?;
+                nuclide.fission_nu.as_ref()?;
+                let field = nubar_field(nuclide.nubar_covariance.as_deref()?)?;
+                // Its own key, so its stream is apart from the MF=33 draw's.
+                let key = format!("{name} MF=31");
+                let sampler = Sampler::new(&BTreeMap::from([(key.clone(), field.clone())]), &[]);
+                let draws = (0..replicas as u64)
+                    .map(|k| {
+                        let d = sampler.draw(seed, k);
+                        let of = |v: Option<&[f64]>| v.unwrap_or(&[]).to_vec();
+                        (of(d.relative(&key)), of(d.absolute(&key)))
+                    })
+                    .collect();
+                Some((
+                    name.clone(),
+                    NubarDraw {
+                        nuclide: Arc::clone(nuclide),
+                        temperature: material.temperature().to_string(),
+                        field,
+                        draws,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    /// Multiply each replica's ratio by `ν̄'_k / ν̄` at incident energy `e`,
+    /// floored at zero.
+    fn apply(&self, e: f64, ratios: &mut [f64]) {
+        let nu = self
+            .nuclide
+            .fission_nu
+            .as_ref()
+            .map_or(0.0, |n| n.evaluate(e));
+        let nu_delayed = self
+            .nuclide
+            .delayed_neutrons(&self.temperature)
+            .map_or(0.0, |d| d.nu(e));
+        for (x, (relative, absolute)) in ratios.iter_mut().zip(&self.draws) {
+            let change = nubar_change(&self.field, relative, absolute, e, nu, nu_delayed);
+            *x *= (1.0 + change).max(0.0);
+        }
+    }
 }
 
 /// The replica weights of one run: the draws, tabulated per material slot.
@@ -1005,6 +1080,8 @@ impl ReplicaContext {
             product_by_name.insert(name.clone(), products.len());
             products.push(tab);
         }
+        let nubar = NubarDraw::of(material, replicas, seed);
+        any_covered |= !nubar.is_empty();
         let (transmutation, transmutation_mts) = match layout {
             Some((tallied, mts)) => (
                 tallied
@@ -1026,6 +1103,7 @@ impl ReplicaContext {
             products,
             transmutation,
             transmutation_mts,
+            nubar,
         }))
     }
 
@@ -1275,7 +1353,7 @@ impl ReplicaContext {
             None => None,
         };
 
-        // Every sum a photon's or a D1S channel's reaction may name: the
+        // Every sum a photon's or a N1S channel's reaction may name: the
         // nuclide's redundant rows, and the ENDF sums whose components it
         // holds without the sum itself.
         let mut sums = HashMap::new();
@@ -1474,7 +1552,7 @@ impl ReplicaContext {
     /// The factor `σ'_mt,k / σ_mt` of a reaction on `nuclide` at `e` that
     /// need not be a partial the collision sampled: [`Self::collision_factor`]
     /// for a partial, and for a sum (a photon production keyed on MT 3 or 4,
-    /// a D1S channel keyed on MT 103 whose partials are MT 600 to 649) one
+    /// a N1S channel keyed on MT 103 whose partials are MT 600 to 649) one
     /// plus each partial's change over the sum, `Σ_p Δσ_p,k / σ_mt`. The
     /// sum is its own row where the nuclide holds one, its partials' sum
     /// otherwise.
@@ -2025,6 +2103,22 @@ pub(crate) fn apply_reaction(
     }
 }
 
+/// Multiply a replica state's ratios by `ν̄'_k / ν̄` of `nuclide` at incident
+/// `energy` in the material of `slot` ([`NubarDraw`]): what a fission
+/// neutron carries on top of its fission's `σ'_f / σ_f`. Ones where the
+/// evaluation carries no MF=31.
+pub(crate) fn apply_nubar(
+    ctx: &ReplicaContext,
+    state: &mut [f64],
+    slot: Option<u32>,
+    nuclide: &str,
+    energy: f64,
+) {
+    if let Some(draw) = ctx.material_at(slot).and_then(|m| m.nubar.get(nuclide)) {
+        draw.apply(energy, &mut state[..ctx.replicas]);
+    }
+}
+
 /// Multiply a particle's ratios by the factor of a collision ending in
 /// reaction `mt` on `nuclide`, at the particle's current (incident) energy,
 /// and add the factor's gradient to its derivatives. Call it after the
@@ -2375,5 +2469,126 @@ mod deposit_tests {
                 moved[j]
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod nubar_tests {
+    //! The fission multiplicity's draws (MF=31) the replica weights carry.
+    use super::*;
+    use endf::mf::covariance::NiSubsection;
+    use yamc_nuclide::covariance::{CovarianceBlock, CovarianceData};
+    use yamc_nuclide::nuclide::FissionNuData;
+
+    /// A nuclide with a flat nubar of 2.5 and, with `sigma`, an LB=1 block
+    /// of that relative sigma on total nubar over the whole range.
+    fn fissile(sigma: Option<f64>) -> Nuclide {
+        let block = |s: f64| CovarianceBlock {
+            mt: 452,
+            subsection_idx: 0,
+            block_idx: 0,
+            mat1: 0,
+            mt1: 452,
+            xmf1: 0.0,
+            xlfs1: 0.0,
+            mtl: 0,
+            mat: 0,
+            data: CovarianceData::Ni(NiSubsection {
+                lb: 1,
+                np: 2,
+                ek: vec![1.0e-5, 2.0e7],
+                fk: vec![s * s, 0.0],
+                ..Default::default()
+            }),
+        };
+        Nuclide {
+            name: Some("U235".to_string()),
+            element: None,
+            atomic_symbol: Some("U".to_string()),
+            atomic_number: Some(92),
+            neutron_number: Some(143),
+            mass_number: Some(235),
+            atomic_weight_ratio: Some(233.0),
+            library: None,
+            energy: None,
+            reactions: vec![HashMap::new()],
+            fissionable: true,
+            available_temperatures: vec!["294".to_string()],
+            loaded_temperatures: vec!["294".to_string()],
+            data_path: None,
+            data_source: None,
+            fission_nu: Some(FissionNuData {
+                energy: vec![1.0e-5, 2.0e7],
+                nu: vec![2.5, 2.5],
+            }),
+            fast_xs: vec![],
+            urr_data: vec![],
+            urr_present: false,
+            fission_photon_release: None,
+            elastic_flat_cache: Default::default(),
+            fission_chi_flat_cache: Default::default(),
+            delayed_neutron_cache: Default::default(),
+            inelastic_angle_flat_cache: Default::default(),
+            covariance: None,
+            angular_covariance: None,
+            nubar_covariance: sigma.map(|s| Arc::new(vec![block(s)])),
+            spectrum_covariance: None,
+            resonance_parameters: None,
+            load_scope: Default::default(),
+        }
+    }
+
+    fn material(nuclide: Nuclide) -> Material {
+        let mut m = Material::new(
+            HashMap::from([("U235".to_string(), 1.0)]),
+            "atom",
+            "g/cm3",
+            Some(19.0),
+        )
+        .expect("material");
+        m.set_temperature("294");
+        m.nuclide_data.insert("U235".to_string(), Arc::new(nuclide));
+        m
+    }
+
+    /// Each replica's fission neutrons carry its drawn `ν̄' / ν̄`: the
+    /// multiplier of its own stream, apart from the cross sections', with the
+    /// spread the block states.
+    #[test]
+    fn fission_neutrons_carry_each_replicas_nubar() {
+        let (replicas, seed, sigma) = (400, 3, 0.05);
+        let draws = NubarDraw::of(&material(fissile(Some(sigma))), replicas, seed);
+        let draw = &draws["U235"];
+        let mut ratios = vec![1.0; replicas];
+        draw.apply(1.0e6, &mut ratios);
+
+        let key = "U235 MF=31".to_string();
+        let sampler = Sampler::new(&BTreeMap::from([(key.clone(), draw.field.clone())]), &[]);
+        for (k, r) in ratios.iter().enumerate() {
+            let m = 1.0 + sampler.draw(seed, k as u64).relative(&key).unwrap()[0];
+            assert!((r - m).abs() < 1e-15, "replica {k}: {r} against {m}");
+        }
+        // A stream apart from the MF=33 draw keyed on the nuclide's name.
+        let other = Sampler::new(
+            &BTreeMap::from([("U235".to_string(), draw.field.clone())]),
+            &[],
+        );
+        assert_ne!(
+            other.draw(seed, 0).relative("U235").unwrap()[0],
+            ratios[0] - 1.0
+        );
+
+        let mean = ratios.iter().sum::<f64>() / replicas as f64;
+        let sd =
+            (ratios.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / (replicas - 1) as f64).sqrt();
+        assert!((sd / sigma - 1.0).abs() < 0.15, "sd {sd} against {sigma}");
+        assert!(ratios.iter().all(|r| *r > 0.0));
+    }
+
+    /// Without MF=31 nothing is drawn, so its fission neutrons keep the
+    /// ratios they inherit.
+    #[test]
+    fn without_mf31_nothing_is_drawn() {
+        assert!(NubarDraw::of(&material(fissile(None)), 8, 3).is_empty());
     }
 }

@@ -48,3 +48,6 @@ transmutation_fission_yields: str | typing.Literal[False] | None
 # `transmutation_branch_ratios` takes one isomeric-branching source or several
 # in order (a list), and reads back as it was assigned.
 transmutation_branch_ratios: str | list[str] | None
+# What the data side prints: any of "progress", "eta", "summary",
+# "nuclear_data", "data_gaps"; reads back in that order.
+verbose: list[str]

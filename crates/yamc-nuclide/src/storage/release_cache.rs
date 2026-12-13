@@ -4,10 +4,15 @@
 //! Per library keyword, once per process:
 //!
 //! 1. `<origin>/<keyword>/latest.json` names the current release. It is asked
-//!    for with a cache-busting query ([`super::release::pointer_url`]), so a
-//!    copy the CDN's edge holds does not decide the release. Its
+//!    for with a query naming the current one-hour window
+//!    ([`super::release::pointer_url`]), so the CDN's edge answers the
+//!    processes that start in one window from one read of the origin, and a
+//!    copy it holds from an earlier window does not decide the release. Its
 //!    `format_version` must be one this build reads
-//!    ([`super::release::SUPPORTED_FORMAT_VERSIONS`]).
+//!    ([`super::release::SUPPORTED_FORMAT_VERSIONS`]). The answer is kept in
+//!    the cache under its window (see "The held pointer" below), and a
+//!    process that starts later in the same window reads that and asks the
+//!    origin nothing.
 //! 2. The release's `manifest.json` is fetched (or read back from the cache),
 //!    checked against the pointer's size and sha256, and kept in memory and in
 //!    the cache beside the release's files.
@@ -32,6 +37,7 @@
 //! The cache layout:
 //!
 //! ```text
+//! <cache root>/<keyword>/latest.<window>.json
 //! <cache root>/<keyword>/<release>/manifest.json
 //! <cache root>/<keyword>/<release>/neutron/<Nuclide>.arrow/<section>
 //! <cache root>/<keyword>/<release>/photon/<Element>.arrow/<section>
@@ -40,6 +46,30 @@
 //!
 //! A file is only ever renamed into a release folder after it verified, so a
 //! file that is present there is a verified one.
+//!
+//! # The held pointer
+//!
+//! `latest.<window>.json` is the pointer as the origin answered it, byte for
+//! byte, named by the window it was fetched in
+//! ([`super::release::held_pointer_name`]). Unlike a release's files it does
+//! go stale, which is why its name says when: a process whose clock is in
+//! that window uses it in place of a request, and one that starts later finds
+//! no file under its own window's name, asks, and replaces it. So a machine
+//! asks for a library's pointer at most once a window however many processes
+//! it starts, and a warm cache serves a run with no request at all, and with
+//! no wait when there is no connection.
+//!
+//! It is written only once the manifest it names has been read and matched,
+//! and never trusted past that: a held pointer that does not parse, or whose
+//! manifest can be had neither from the cache nor from the origin, is passed
+//! over and the origin asked. A cache that cannot be written holds nothing
+//! and every process asks, which is not an error.
+//!
+//! What it costs is the same as the window costs at the edge: a pointer that
+//! moves is followed by this machine from the next window on. And within the
+//! window a machine with no connection is resolved, not offline: a file its
+//! held release lacks is then a failed download, where the offline fallback
+//! would have looked for an older cached release that has it.
 //!
 //! # Byte-range fetches
 //!
@@ -87,14 +117,19 @@ use once_cell::sync::Lazy;
 #[cfg(not(target_os = "emscripten"))]
 use once_cell::sync::OnceCell;
 
+#[cfg(not(target_os = "emscripten"))]
+use super::release::{hash_files, parse_local_manifest, part_of, sha256_hex, PARTS};
 use super::release::{
-    parse_latest, parse_manifest, pointer_url, verify, write_atomically, DataRelease,
-    LatestPointer, Manifest, ManifestFile, Release, StreamHash, LATEST, MANIFEST,
+    held_pointer_name, held_pointer_window, parse_latest, parse_manifest, pointer_url,
+    pointer_window, verify, write_atomically, DataRelease, LatestPointer, Manifest, ManifestFile,
+    Release, StreamHash, LATEST, MANIFEST,
 };
 use super::url_cache::{
     cache_root, drop_superseded, fetch_ranged, get_path_lock, ranged, ranges_section,
     section_covered, sections_for, transmutation_sections, DataKind, Ranged,
 };
+#[cfg(not(target_os = "emscripten"))]
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// How long each phase of a request may take.
 ///
@@ -212,6 +247,18 @@ pub(crate) struct Registry {
     libraries: Mutex<HashMap<String, Arc<ResolutionSlot>>>,
     /// Keyword -> the release the run used, for provenance.
     used: Mutex<BTreeMap<String, DataRelease>>,
+    /// Seconds since the Unix epoch now: [`unix_seconds`], except in the tests,
+    /// which set the time a process starts at.
+    clock: Box<dyn Fn() -> u64 + Send + Sync>,
+}
+
+/// Seconds since the Unix epoch by the system clock, which is what picks the
+/// window a pointer request names ([`pointer_url`]). A clock set before the
+/// epoch reads as zero.
+fn unix_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }
 
 /// The registry every keyword load goes through.
@@ -241,7 +288,16 @@ impl Registry {
             client: OnceCell::new(),
             libraries: Mutex::new(HashMap::new()),
             used: Mutex::new(BTreeMap::new()),
+            clock: Box::new(unix_seconds),
         }
+    }
+
+    /// This registry reading the time from `clock`, so a test decides which
+    /// pointer window a process starts in.
+    #[cfg(test)]
+    fn with_clock(mut self, clock: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
+        self.clock = Box::new(clock);
+        self
     }
 
     fn root(&self) -> Result<PathBuf, String> {
@@ -297,17 +353,36 @@ impl Registry {
         slot.clone().expect("resolved above")
     }
 
-    /// Ask the origin which release is current, falling back to the cache when
-    /// it cannot be reached.
+    /// Which release is current: the pointer this machine already fetched in
+    /// the current window when the cache holds it, otherwise the origin's
+    /// answer, falling back to the cache when the origin cannot be reached.
     fn resolve(&self, keyword: &str) -> Result<Library, String> {
         let root = self.root()?;
         let library_dir = root.join(keyword);
-        let latest_url = pointer_url(&format!("{}{keyword}", self.origin));
-        let pointer = match self.get_small(&latest_url, true) {
-            Ok(Some(bytes)) => parse_latest(keyword, &bytes)?,
+        let now = (self.clock)();
+        let held_path = library_dir.join(held_pointer_name(pointer_window(now)));
+        // The copy an earlier process of this window kept. One that does not
+        // parse, or whose release cannot be read after all (below), is not
+        // worth more than asking again.
+        if let Ok(bytes) = fs::read(&held_path)
+            && let Ok(pointer) = parse_latest(keyword, &bytes)
+        {
+            let release_dir = library_dir.join(&pointer.release);
+            match self.manifest(keyword, &pointer, &release_dir) {
+                Ok(release) => return Ok(self.online(keyword, &pointer, release, release_dir)),
+                Err(ManifestError::Unreachable(reason)) => {
+                    return Ok(self.offline(keyword, &library_dir, reason));
+                }
+                Err(ManifestError::Invalid(_)) => {}
+            }
+        }
+        let latest_url = pointer_url(&format!("{}{keyword}", self.origin), now);
+        let bytes = match self.get_small(&latest_url, true) {
+            Ok(Some(bytes)) => bytes,
             Ok(None) => return Err(not_published_error(keyword, &latest_url)),
             Err(Unreachable(reason)) => return Ok(self.offline(keyword, &library_dir, reason)),
         };
+        let pointer = parse_latest(keyword, &bytes)?;
         let release_dir = library_dir.join(&pointer.release);
         // Whether this process is the first to use the release, which is when
         // a switch from an older one is worth saying.
@@ -319,10 +394,15 @@ impl Registry {
             }
             Err(ManifestError::Invalid(e)) => return Err(e),
         };
+        // Kept only now that the release it names has a manifest that matches
+        // it, so a held pointer is one a run could be served from.
+        hold_pointer(&library_dir, &held_path, &bytes);
         let previous = cached_releases(keyword, &library_dir)
             .into_iter()
             .find(|cached| cached.id() != pointer.release);
-        if let (true, Some(previous)) = (first_use, previous) {
+        if let (true, Some(previous), true) =
+            (first_use, previous, crate::output::verbose().summary())
+        {
             println!(
                 "yamc: updated {keyword} from {} to {}: every {keyword} file this run reads \
                  comes from {}, downloaded and verified where the cache does not hold it yet.",
@@ -331,13 +411,25 @@ impl Registry {
                 pointer.release
             );
         }
-        Ok(Library::Online {
+        Ok(self.online(keyword, &pointer, release, release_dir))
+    }
+
+    /// The resolution to `pointer`'s release, whose files come from the cache
+    /// or, where it does not hold them, from the origin.
+    fn online(
+        &self,
+        keyword: &str,
+        pointer: &LatestPointer,
+        release: Release,
+        release_dir: PathBuf,
+    ) -> Library {
+        Library::Online {
             base_url: format!("{}{keyword}/{}/", self.origin, pointer.release),
             release: Box::new(CachedRelease {
                 release,
                 dir: release_dir,
             }),
-        })
+        }
     }
 
     /// The release's manifest: the cached copy when it matches the pointer,
@@ -487,6 +579,7 @@ impl Registry {
         ranging: Ranged<'_>,
         what: &str,
     ) -> Result<PathBuf, String> {
+        warn_known_gap(keyword, dir);
         let library = self.library(keyword)?;
         match &*library {
             Library::Online { release, base_url } => {
@@ -531,13 +624,15 @@ impl Registry {
                             &self.root()?,
                         ));
                     };
-                    println!(
+                    if crate::output::verbose().summary() {
+                        println!(
                         "yamc: could not reach the nuclear-data origin for {keyword} ({reason}); \
                          using cached release {} (manifest sha256 {}), verified when it was \
                          downloaded.",
                         pick.id(),
                         pick.release.manifest_sha256
                     );
+                    }
                     self.record_use(keyword, pick.record(true));
                     *chosen = Some(Arc::clone(pick));
                 }
@@ -647,7 +742,7 @@ impl Registry {
             }
             drop_superseded(&local, &fetched.staged);
             // A prefetch counts nuclides instead.
-            if !super::url_cache::batch::quiet() {
+            if crate::output::verbose().progress() && !super::url_cache::batch::quiet() {
                 if fetched.is_whole() {
                     println!(
                         "{what}: {keyword} release {}, the origin answered a range request for \
@@ -689,44 +784,652 @@ impl Registry {
             return Ok(());
         }
         let client = self.client()?;
-        fs::create_dir_all(&release.dir)
-            .map_err(|e| format!("could not create {}: {e}", release.dir.display()))?;
-        let staging = tempdir_in(&release.dir)?;
-        let result = (|| -> Result<u64, String> {
-            let mut total = 0;
-            for (i, file) in files.iter().enumerate() {
-                let tmp = staging.join(i.to_string());
-                fetch_verified(client, &format!("{base_url}{}", file.path), file, &tmp)?;
-                total += file.bytes;
-            }
-            for (i, file) in files.iter().enumerate() {
-                let to = release.dir.join(&file.path);
-                if let Some(parent) = to.parent() {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
-                }
-                fs::rename(staging.join(i.to_string()), &to)
-                    .map_err(|e| format!("could not publish {}: {e}", to.display()))?;
-            }
-            Ok(total)
-        })();
-        fs::remove_dir_all(&staging).ok();
-        let total = result?;
+        // Nothing halts a load's download, so it always places every file.
+        let placed =
+            fetch_into(client, base_url, files, &release.dir, None, &|| false)?.unwrap_or_default();
         // A section now held whole supersedes any ranged copy of it.
         let names: Vec<String> = files.iter().map(|f| section_name(f).to_string()).collect();
         drop_superseded(local, &names);
         // A prefetch counts nuclides instead.
-        if !super::url_cache::batch::quiet() {
+        if crate::output::verbose().progress() && !super::url_cache::batch::quiet() {
             println!(
                 "{what}: {keyword} release {}, downloaded and verified {} file(s), {} bytes -> {}",
                 release.id(),
                 files.len(),
-                total,
+                placed.downloaded_bytes,
                 local.display()
             );
         }
         Ok(())
     }
+}
+
+/// What [`download_library`] did.
+#[cfg(not(target_os = "emscripten"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryDownload {
+    /// The library keyword.
+    pub keyword: String,
+    /// The release the keyword resolved to, which every file came from.
+    pub release: String,
+    /// Hex sha256 of that release's manifest, which pins every file in it.
+    pub manifest_sha256: String,
+    /// The folder holding the files: the release's folder in the cache, or
+    /// the folder a copy was asked for.
+    pub path: PathBuf,
+    /// The parts fetched, in [`PARTS`] order: those asked for, or every part
+    /// the release publishes.
+    pub parts: Vec<String>,
+    /// The files of those parts, all of which the folder now holds, and the
+    /// sum of their sizes. The release's `NOTICE.md` is among them.
+    pub file_count: usize,
+    pub total_bytes: u64,
+    /// How many of them were downloaded from the origin, and their size.
+    pub downloaded: usize,
+    pub downloaded_bytes: u64,
+    /// How many were copied from the cache, which only a copy into a folder
+    /// of its own does, and their size.
+    pub copied: usize,
+    pub copied_bytes: u64,
+    /// How many the folder already held, each verified, so needed nothing.
+    pub already_present: usize,
+}
+
+/// Fetch the release `keyword` resolves to now, whole or only its `parts`
+/// (named as [`PARTS`] names them), with every file verified against the
+/// release's manifest as a run's downloads are.
+///
+/// Without `path`, the files go into the release's folder in the cache, where
+/// a run looks for them first, so every later run finds them with no
+/// connection. Files the cache already holds are kept and not fetched again.
+///
+/// With `path`, the files go into that folder instead, as a copy to keep: its
+/// `manifest.json` is the release's, byte for byte, so the folder is a local
+/// library that every data setting can name, and `verify_folder` checks it.
+/// Each file is copied from the cache when the cache holds it and the copy
+/// verifies, and downloaded otherwise; nothing is added to the cache. The
+/// folder must be new, empty or an earlier copy of the same release, and not
+/// inside the cache. Files it already holds are re-hashed, kept when they
+/// match the manifest and replaced when they do not. A copy of some parts
+/// keeps the whole release's manifest, so `verify_folder` reports the other
+/// parts' files missing.
+///
+/// The origin must answer: the release to fetch is the one it names. Each
+/// nuclide's, element's or subsection's files are staged and renamed into
+/// place together once all of them have verified, several folders at a time.
+/// When a file fails, or `stop` is set, what is running finishes, nothing
+/// more starts and the call fails; whatever is in place stays, so calling
+/// again fetches only the rest.
+#[cfg(not(target_os = "emscripten"))]
+pub fn download_library(
+    keyword: &str,
+    parts: Option<&[&str]>,
+    path: Option<&Path>,
+    stop: Option<&AtomicBool>,
+) -> Result<LibraryDownload, String> {
+    REGISTRY.download_library(keyword, parts, path, stop)
+}
+
+/// Refuse a [`download_library`] request for a library that is not hosted,
+/// or for parts that are none of [`PARTS`], without asking the origin
+/// anything. Whether the release publishes the parts named is known only once
+/// its manifest is read, so the download itself checks that.
+#[cfg(not(target_os = "emscripten"))]
+pub fn check_library_request(keyword: &str, parts: Option<&[&str]>) -> Result<(), String> {
+    if !super::url_cache::is_keyword(keyword) {
+        return Err(format!(
+            "{keyword:?} is not a hosted library; the libraries are {}",
+            super::url_cache::KEYWORDS.join(", ")
+        ));
+    }
+    match parts {
+        Some([]) => Err(
+            "no parts are named: name at least one, or leave parts out to \
+                         download every part of the library"
+                .to_string(),
+        ),
+        Some(parts) => match parts.iter().find(|p| !PARTS.contains(p)) {
+            Some(unknown) => Err(format!(
+                "{unknown:?} is not a part of a library; the parts are {}",
+                PARTS.join(", ")
+            )),
+            None => Ok(()),
+        },
+        None => Ok(()),
+    }
+}
+
+#[cfg(not(target_os = "emscripten"))]
+impl Registry {
+    /// [`download_library`] through this registry.
+    pub(crate) fn download_library(
+        &self,
+        keyword: &str,
+        parts: Option<&[&str]>,
+        path: Option<&Path>,
+        stop: Option<&AtomicBool>,
+    ) -> Result<LibraryDownload, String> {
+        check_library_request(keyword, parts)?;
+        // The folder is checked before the origin is asked anything.
+        let dest = match path {
+            Some(path) => Some(copy_destination(path, &self.root()?)?),
+            None => None,
+        };
+
+        let library = self.library(keyword)?;
+        let (release, base_url) = match &*library {
+            Library::Online { release, base_url } => (release, base_url),
+            Library::Offline { reason, .. } => {
+                return Err(format!(
+                    "'{keyword}' cannot be downloaded: the nuclear-data origin could not be \
+                     reached ({reason}), and the release to download is the one it names. Runs \
+                     still read the releases the cache holds."
+                ));
+            }
+        };
+        let id = release.id();
+        let files = &release.release.manifest.files;
+        let published: Vec<&str> = PARTS
+            .into_iter()
+            .filter(|part| files.iter().any(|f| part_of(&f.path) == Some(part)))
+            .collect();
+        let parts: Vec<&str> = match parts {
+            None => published.clone(),
+            Some(asked) => {
+                if let Some(absent) = asked.iter().find(|p| !published.contains(p)) {
+                    return Err(format!(
+                        "'{keyword}' release {id} publishes no {absent} data; it publishes {}",
+                        published.join(", ")
+                    ));
+                }
+                PARTS.into_iter().filter(|p| asked.contains(p)).collect()
+            }
+        };
+        // A file outside every part (the NOTICE.md crediting the library's
+        // makers) goes with any selection, so the credit travels with the data.
+        let selected: Vec<&ManifestFile> = files
+            .iter()
+            .filter(|f| part_of(&f.path).is_none_or(|p| parts.contains(&p)))
+            .collect();
+
+        let (into, cached) = match &dest {
+            None => (release.dir.clone(), None),
+            Some(dest) => {
+                begin_copy(keyword, release, dest)?;
+                (dest.clone(), Some(release.dir.as_path()))
+            }
+        };
+        let needed = match &dest {
+            None => selected
+                .iter()
+                .copied()
+                .filter(|f| !into.join(&f.path).is_file())
+                .collect(),
+            Some(dest) => unverified(&selected, dest),
+        };
+        let from_cache = cached.map_or(0, |dir| {
+            needed
+                .iter()
+                .filter(|f| dir.join(&f.path).is_file())
+                .count()
+        });
+        let mut report = LibraryDownload {
+            keyword: keyword.to_string(),
+            release: id.to_string(),
+            manifest_sha256: release.release.manifest_sha256.clone(),
+            path: into.clone(),
+            parts: parts.iter().map(|p| p.to_string()).collect(),
+            file_count: selected.len(),
+            total_bytes: selected.iter().map(|f| f.bytes).sum(),
+            downloaded: 0,
+            downloaded_bytes: 0,
+            copied: 0,
+            copied_bytes: 0,
+            already_present: selected.len() - needed.len(),
+        };
+        if needed.is_empty() {
+            crate::progress_line!(
+                "{keyword} release {id}: all {} file(s) of {} are already in {}, verified",
+                selected.len(),
+                parts.join(", "),
+                into.display()
+            );
+            return Ok(report);
+        }
+        let needed_bytes: u64 = needed.iter().map(|f| f.bytes).sum();
+        let how = match (from_cache, needed.len() - from_cache) {
+            (0, fetched) => format!("downloading {fetched} file(s)"),
+            (copied, 0) => format!("copying {copied} file(s) from the cache"),
+            (copied, fetched) => {
+                format!("copying {copied} file(s) from the cache and downloading {fetched}")
+            }
+        };
+        crate::progress_line!(
+            "{keyword} release {id}: {how} ({}) of {} into {}, each verified against the \
+             release manifest{}",
+            readable_size(needed_bytes),
+            parts.join(", "),
+            into.display(),
+            match report.already_present {
+                0 => String::new(),
+                n => format!("; {n} already there"),
+            }
+        );
+
+        let mut folders: BTreeMap<&str, Vec<&ManifestFile>> = BTreeMap::new();
+        for file in &needed {
+            folders.entry(folder_of(&file.path)).or_default().push(file);
+        }
+        let folders: Vec<(&str, Vec<&ManifestFile>)> = folders.into_iter().collect();
+        let client = self.client()?;
+        let next = AtomicUsize::new(0);
+        let failure: Mutex<Option<String>> = Mutex::new(None);
+        let failed = AtomicBool::new(false);
+        let halt =
+            || failed.load(Ordering::Relaxed) || stop.is_some_and(|s| s.load(Ordering::Relaxed));
+        let progress = Mutex::new(LibraryProgress::new(
+            keyword,
+            id,
+            needed.len(),
+            needed_bytes,
+        ));
+        std::thread::scope(|threads| {
+            for _ in 0..super::url_cache::NATIVE_CONCURRENCY.min(folders.len()) {
+                threads.spawn(|| loop {
+                    if halt() {
+                        break;
+                    }
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((folder, files)) = folders.get(i) else {
+                        break;
+                    };
+                    match self.place_folder(client, base_url, &into, cached, folder, files, &halt) {
+                        Ok(Some(placed)) => progress
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .add(placed),
+                        Ok(None) => break,
+                        Err(e) => {
+                            failure
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .get_or_insert(e);
+                            failed.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let placed = progress
+            .into_inner()
+            .unwrap_or_else(|p| p.into_inner())
+            .placed;
+        report.already_present += placed.already;
+        let in_place = report.already_present + placed.downloaded + placed.copied;
+        let left = format!(
+            "{in_place} of the {} file(s) are in place in {}, and running again fetches only \
+             the rest",
+            selected.len(),
+            into.display()
+        );
+        if let Some(e) = failure.into_inner().unwrap_or_else(|p| p.into_inner()) {
+            return Err(format!(
+                "'{keyword}' release {id} did not download: {e}. {left}."
+            ));
+        }
+        if stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
+            return Err(format!("'{keyword}' release {id}: stopped. {left}."));
+        }
+        report.downloaded = placed.downloaded;
+        report.downloaded_bytes = placed.downloaded_bytes;
+        report.copied = placed.copied;
+        report.copied_bytes = placed.copied_bytes;
+        let mut done = Vec::new();
+        if placed.downloaded > 0 || placed.copied == 0 {
+            done.push(format!(
+                "downloaded and verified {} file(s), {}",
+                placed.downloaded,
+                readable_size(placed.downloaded_bytes)
+            ));
+        }
+        if placed.copied > 0 {
+            done.push(format!(
+                "copied and verified {} from the cache, {}",
+                placed.copied,
+                readable_size(placed.copied_bytes)
+            ));
+        }
+        if report.already_present > 0 {
+            done.push(format!("{} already there", report.already_present));
+        }
+        crate::progress_line!(
+            "{keyword} release {id}: {} -> {}",
+            done.join("; "),
+            into.display()
+        );
+        Ok(report)
+    }
+
+    /// Place the `files` of one release folder (`neutron/Fe56.arrow`, ...)
+    /// into `into` for [`Registry::download_library`]. `Ok(None)` when `halt`
+    /// stopped it, with nothing placed.
+    ///
+    /// Into the cache, under the lock a load of the same folder takes, and
+    /// only the files the cache still lacks once the lock is held, so a load
+    /// running beside the download neither fetches a file twice nor reads a
+    /// folder half written.
+    #[allow(clippy::too_many_arguments)]
+    fn place_folder(
+        &self,
+        client: &Client,
+        base_url: &str,
+        into: &Path,
+        cached: Option<&Path>,
+        folder: &str,
+        files: &[&ManifestFile],
+        halt: &dyn Fn() -> bool,
+    ) -> Result<Option<Placed>, String> {
+        // Only a copy into a folder of its own reads from the cache, and no
+        // load reads that folder through the cache's locks.
+        if cached.is_some() {
+            return fetch_into(client, base_url, files, into, cached, halt);
+        }
+        let local = into.join(folder);
+        let lock = get_path_lock(&local);
+        let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        let missing: Vec<&ManifestFile> = files
+            .iter()
+            .copied()
+            .filter(|f| !into.join(&f.path).is_file())
+            .collect();
+        let placed = fetch_into(client, base_url, &missing, into, None, halt)?;
+        // A section now held whole supersedes any ranged copy of it.
+        let names: Vec<String> = missing
+            .iter()
+            .map(|f| section_name(f).to_string())
+            .collect();
+        drop_superseded(&local, &names);
+        // A file a load fetched first is in place all the same.
+        Ok(placed.map(|mut p| {
+            p.already += files.len() - missing.len();
+            p
+        }))
+    }
+}
+
+/// The `<keyword> release <id>: 40 of 1200 file(s), 1.2 GB of 9.8 GB` line a
+/// library download prints as it goes, at most every [`LibraryProgress::EVERY`].
+#[cfg(not(target_os = "emscripten"))]
+struct LibraryProgress {
+    label: String,
+    files: usize,
+    bytes: u64,
+    placed: Placed,
+    printed: std::time::Instant,
+}
+
+#[cfg(not(target_os = "emscripten"))]
+impl LibraryProgress {
+    /// A library takes minutes, so a line a second is enough to show it moving.
+    const EVERY: Duration = Duration::from_secs(1);
+
+    fn new(keyword: &str, release: &str, files: usize, bytes: u64) -> Self {
+        LibraryProgress {
+            label: format!("{keyword} release {release}"),
+            files,
+            bytes,
+            placed: Placed::default(),
+            printed: std::time::Instant::now(),
+        }
+    }
+
+    fn add(&mut self, placed: Placed) {
+        self.placed.downloaded += placed.downloaded;
+        self.placed.downloaded_bytes += placed.downloaded_bytes;
+        self.placed.copied += placed.copied;
+        self.placed.copied_bytes += placed.copied_bytes;
+        self.placed.already += placed.already;
+        let p = &self.placed;
+        let done = p.downloaded + p.copied + p.already;
+        if done < self.files && self.printed.elapsed() >= Self::EVERY {
+            let bytes = p.downloaded_bytes + p.copied_bytes;
+            crate::progress_line!(
+                "{}: {done} of {} file(s), {} of {}",
+                self.label,
+                self.files,
+                readable_size(bytes),
+                readable_size(self.bytes)
+            );
+            self.printed = std::time::Instant::now();
+        }
+    }
+}
+
+/// What [`fetch_into`] put in place.
+#[derive(Debug, Default, Clone, Copy)]
+struct Placed {
+    downloaded: usize,
+    downloaded_bytes: u64,
+    copied: usize,
+    copied_bytes: u64,
+    /// Files that turned out to be in place already, which a library download
+    /// into the cache finds when a load fetched them first.
+    already: usize,
+}
+
+/// Put `files` of a release into the release folder `into`, each verified
+/// against its manifest entry: copied from `cached` (the release's folder in
+/// the cache) when that holds the file and the copy verifies, and downloaded
+/// from `base_url` otherwise. All are staged beside `into` and renamed in once
+/// every one has verified, so a file present there is a verified one.
+///
+/// `halt` is asked before each file; once it answers true the fetch stops with
+/// nothing renamed in, and is `Ok(None)`.
+fn fetch_into(
+    client: &Client,
+    base_url: &str,
+    files: &[&ManifestFile],
+    into: &Path,
+    cached: Option<&Path>,
+    halt: &dyn Fn() -> bool,
+) -> Result<Option<Placed>, String> {
+    if files.is_empty() {
+        return Ok(Some(Placed::default()));
+    }
+    fs::create_dir_all(into).map_err(|e| format!("could not create {}: {e}", into.display()))?;
+    let staging = tempdir_in(into)?;
+    let result = (|| -> Result<Option<Placed>, String> {
+        let mut placed = Placed::default();
+        for (i, file) in files.iter().enumerate() {
+            if halt() {
+                return Ok(None);
+            }
+            let tmp = staging.join(i.to_string());
+            let source = cached.map(|dir| dir.join(&file.path));
+            match source.filter(|s| s.is_file()) {
+                Some(source) if copy_verified(&source, file, &tmp) => {
+                    placed.copied += 1;
+                    placed.copied_bytes += file.bytes;
+                    continue;
+                }
+                Some(source) => crate::progress_line!(
+                    "yamc: {} does not match the release manifest; downloading {} instead of \
+                     copying it",
+                    source.display(),
+                    file.path
+                ),
+                None => {}
+            }
+            fetch_verified(client, &format!("{base_url}{}", file.path), file, &tmp)?;
+            placed.downloaded += 1;
+            placed.downloaded_bytes += file.bytes;
+        }
+        for (i, file) in files.iter().enumerate() {
+            let to = into.join(&file.path);
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
+            }
+            fs::rename(staging.join(i.to_string()), &to)
+                .map_err(|e| format!("could not publish {}: {e}", to.display()))?;
+        }
+        Ok(Some(placed))
+    })();
+    fs::remove_dir_all(&staging).ok();
+    result
+}
+
+/// Copy `source` to `dest`, hashing as it copies, if it is the file `expected`
+/// describes. False, with nothing left at `dest`, when it cannot be read or
+/// differs.
+fn copy_verified(source: &Path, expected: &ManifestFile, dest: &Path) -> bool {
+    let copied = fs::File::open(source)
+        .and_then(|mut file| stream_to_file(&mut file, dest))
+        .is_ok_and(|(bytes, sha256)| {
+            verify(&source.display().to_string(), expected, bytes, &sha256).is_ok()
+        });
+    if !copied {
+        fs::remove_file(dest).ok();
+    }
+    copied
+}
+
+/// The folder a release file is placed with: `<particle>/<Name>.arrow` or
+/// `transmutation/<subsection>.arrow` for data, so the files of a nuclide
+/// arrive together under the lock a load of it takes, and the file's own
+/// folder for the rest (`neutron` for `neutron/index.json`, the release folder
+/// itself for `NOTICE.md`).
+#[cfg(not(target_os = "emscripten"))]
+fn folder_of(path: &str) -> &str {
+    let mut slashes = path.match_indices('/').map(|(i, _)| i);
+    match (slashes.next(), slashes.next()) {
+        (_, Some(second)) => &path[..second],
+        (Some(first), None) => &path[..first],
+        (None, None) => "",
+    }
+}
+
+/// `path` as the folder a copy of a release goes into, made absolute, once it
+/// is checked to be one a copy can go into: not inside the cache at `cache`
+/// (where it could be taken for the cache's own copy of the release), and
+/// either absent, empty, or holding a `manifest.json` (an earlier copy, whose
+/// release [`begin_copy`] checks once the release is known).
+#[cfg(not(target_os = "emscripten"))]
+fn copy_destination(path: &Path, cache: &Path) -> Result<PathBuf, String> {
+    let absolute = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let existing = absolute.ancestors().find(|a| a.exists());
+    if absolute.starts_with(cache) || existing.is_some_and(|a| real(a).starts_with(real(cache))) {
+        return Err(format!(
+            "{} is inside the nuclear data cache ({}). Leave path out to download into the \
+             cache, or give a folder outside it for a copy of your own",
+            path.display(),
+            cache.display()
+        ));
+    }
+    if absolute.exists() && !absolute.is_dir() {
+        return Err(format!("{} is not a folder", path.display()));
+    }
+    if absolute.is_dir() && !absolute.join(MANIFEST).exists() {
+        let mut entries = fs::read_dir(&absolute)
+            .map_err(|e| format!("could not list {}: {e}", absolute.display()))?;
+        if entries.next().is_some() {
+            return Err(format!(
+                "{} already holds files and no {MANIFEST}, so it is not a copy of a release; \
+                 download into a new or empty folder",
+                path.display()
+            ));
+        }
+    }
+    Ok(absolute)
+}
+
+/// Make `dest` a copy of `release` to fill: write the release's manifest into
+/// it, the bytes the origin published, unless it holds that manifest already
+/// (an earlier copy, resumed or extended). A folder holding any other
+/// `manifest.json` is refused, since one folder is one release.
+#[cfg(not(target_os = "emscripten"))]
+fn begin_copy(keyword: &str, release: &CachedRelease, dest: &Path) -> Result<(), String> {
+    let cached = release.dir.join(MANIFEST);
+    let published =
+        fs::read(&cached).map_err(|e| format!("could not read {}: {e}", cached.display()))?;
+    if sha256_hex(&published) != release.release.manifest_sha256 {
+        return Err(format!(
+            "{} changed while '{keyword}' release {} was being downloaded; run again",
+            cached.display(),
+            release.id()
+        ));
+    }
+    let target = dest.join(MANIFEST);
+    match fs::read(&target) {
+        Ok(held) if held == published => Ok(()),
+        Ok(held) => {
+            let holds = match parse_local_manifest(&target, &held) {
+                Ok(Some(other)) => format!(
+                    "'{}' release {} (manifest sha256 {})",
+                    other.manifest.keyword, other.manifest.release, other.manifest_sha256
+                ),
+                _ => format!("a {MANIFEST} that is not a release's"),
+            };
+            Err(format!(
+                "{} already holds {holds}, not '{keyword}' release {} (manifest sha256 {}). A \
+                 folder holds one release: download into a new or empty folder",
+                dest.display(),
+                release.id(),
+                release.release.manifest_sha256
+            ))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => write_atomically(&target, &published)
+            .map_err(|e| format!("could not write {}: {e}", target.display())),
+        Err(e) => Err(format!("could not read {}: {e}", target.display())),
+    }
+}
+
+/// The files of `selected` that the copy at `dest` does not hold as the
+/// manifest lists them: absent, or present with another size or sha256.
+#[cfg(not(target_os = "emscripten"))]
+fn unverified<'a>(selected: &[&'a ManifestFile], dest: &Path) -> Vec<&'a ManifestFile> {
+    let (present, absent): (Vec<&ManifestFile>, Vec<&ManifestFile>) = selected
+        .iter()
+        .copied()
+        .partition(|f| dest.join(&f.path).is_file());
+    if !present.is_empty() {
+        crate::progress_line!(
+            "yamc: checking the {} file(s) already in {} against the release manifest",
+            present.len(),
+            dest.display()
+        );
+    }
+    let paths: Vec<PathBuf> = present.iter().map(|f| dest.join(&f.path)).collect();
+    let mut needed = absent;
+    needed.extend(
+        present
+            .into_iter()
+            .zip(hash_files(&paths))
+            .filter(|(file, hashed)| {
+                !matches!(hashed, Ok((bytes, sha256))
+                    if *bytes == file.bytes && sha256.eq_ignore_ascii_case(&file.sha256))
+            })
+            .map(|(file, _)| file),
+    );
+    needed
+}
+
+/// `bytes` for a person to read: `512 bytes`, `3.4 MB`, `12.1 GB`.
+#[cfg(not(target_os = "emscripten"))]
+fn readable_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["kB", "MB", "GB", "TB"];
+    if bytes < 1000 {
+        return format!("{bytes} bytes");
+    }
+    let mut value = bytes as f64 / 1000.0;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
 }
 
 /// The files a keyword load of one nuclide or element would download: see
@@ -928,10 +1631,21 @@ fn not_in_release_error(
     } else {
         format!("Available under {parent}/:\n{}", available.join(", "))
     };
+    let publishers = subsection_publishers(dir)
+        .map(|p| format!("\n\n{p}"))
+        .unwrap_or_default();
     format!(
-        "{what} is not available in '{keyword}' (release {}).\n\n{listing}",
+        "{what} is not available in '{keyword}' (release {}).\n\n{listing}{publishers}",
         release.id()
     )
+}
+
+/// For a transmutation subsection directory (`transmutation/decay.arrow`),
+/// the libraries that publish it, so a refusal says where to find it.
+fn subsection_publishers(dir: &str) -> Option<String> {
+    let subsection = dir.strip_prefix("transmutation/")?.strip_suffix(".arrow")?;
+    (!super::url_cache::libraries_with_subsection(subsection).is_empty())
+        .then(|| super::url_cache::publishers_of(subsection))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1005,8 +1719,57 @@ fn cached_releases(keyword: &str, library_dir: &Path) -> Vec<CachedRelease> {
     found
 }
 
+/// Keep `bytes`, the pointer the origin just answered with, at `held_path`
+/// (the current window's [`held_pointer_name`] in `library_dir`), and drop the
+/// copies of other windows, which no process will read again.
+///
+/// Nothing here can fail a load: the pointer is already in hand, and a cache
+/// that cannot be written (a read-only shared one) only means the next process
+/// asks the origin as this one did.
+fn hold_pointer(library_dir: &Path, held_path: &Path, bytes: &[u8]) {
+    if write_atomically(held_path, bytes).is_err() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(library_dir) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        let other_window = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| held_pointer_window(name).is_some());
+        if other_window && path != held_path {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Warn, once per process, when a run loads data the library is known to get
+/// wrong in a way that changes answers: TENDL-2025's lithium, which has no
+/// triton channel below 30 MeV. Only the runs that load it are told.
+fn warn_known_gap(keyword: &str, dir: &str) {
+    static LITHIUM: std::sync::Once = std::sync::Once::new();
+    if let Some(message) = known_gap(keyword, dir) {
+        LITHIUM.call_once(|| eprintln!("{message}"));
+    }
+}
+
+fn known_gap(keyword: &str, dir: &str) -> Option<&'static str> {
+    (keyword == "tendl-2025" && matches!(dir, "neutron/Li6.arrow" | "neutron/Li7.arrow")).then_some(
+        "warning: tendl-2025's Li6 and Li7 have no triton channel below 30 MeV, so lithium \
+         loaded from it breeds no tritium: a 100 cm sphere of natural lithium around a \
+         14.06 MeV source has a tritium breeding ratio of 0 on tendl-2025 against 1.217 on \
+         endf-b8.1, and its lithium absorbs almost no neutrons. TENDL-2025 replaced the \
+         ENDF/B-VIII.0 lithium of earlier TENDL releases with TALYS output that lacks (n,t). \
+         For a breeder, blanket or lithium-bearing shield, take lithium from another \
+         library and keep tendl-2025 for the rest: \
+         set_neutron_cross_section_data_entry(\"Li6\", \"endf-b8.1\") and the same for Li7.",
+    )
+}
+
 fn log_from_cache(keyword: &str, release: &str, what: &str, local: &Path) {
-    if crate::load_logging_enabled() {
+    if crate::output::verbose().nuclear_data() {
         println!(
             "{what}: {keyword} release {release}, from cache {}",
             local.display()
@@ -1168,3 +1931,18 @@ pub(crate) fn fetch_subsection(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod known_gap_tests {
+    use super::known_gap;
+
+    #[test]
+    fn only_tendl_2025_lithium_neutron_data_warns() {
+        assert!(known_gap("tendl-2025", "neutron/Li6.arrow").is_some());
+        assert!(known_gap("tendl-2025", "neutron/Li7.arrow").is_some());
+        assert!(known_gap("tendl-2025", "neutron/Fe56.arrow").is_none());
+        assert!(known_gap("tendl-2025", "photon/Li.arrow").is_none());
+        assert!(known_gap("endf-b8.1", "neutron/Li6.arrow").is_none());
+        assert!(known_gap("tendl-2017", "neutron/Li6.arrow").is_none());
+    }
+}

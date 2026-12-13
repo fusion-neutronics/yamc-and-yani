@@ -61,7 +61,7 @@ def _by_hand(results, mid):
             n: (m.get_atoms_per_barn_cm().get(n, 0.0) - a0.get(n, 0.0)) / total * 1e6
             for n in GAS
         }
-        for m in [results.get_material(mid, 0), *results.step_materials(mid)]
+        for m in results.step_materials(mid)
     ]
 
 

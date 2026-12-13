@@ -69,6 +69,10 @@ const FORMAT_VERSION: &str = "1";
 struct Meta {
     times: Vec<f64>,
     timesteps: Vec<f64>,
+    /// The other timelines of a batch of differing schedules: the materials
+    /// on each, and its step durations.
+    #[serde(default)]
+    own_timelines: Vec<(Vec<u32>, Vec<f64>)>,
     /// Each material's states without their nuclides (the table holds those),
     /// in step order.
     states: BTreeMap<u32, Vec<Material>>,
@@ -397,6 +401,21 @@ impl TransmutationResults {
         let meta = Meta {
             times: self.times.clone(),
             timesteps: self.timesteps.clone(),
+            own_timelines: {
+                // One entry per shared timeline, its materials in id order.
+                let mut by: Vec<(Vec<u32>, &Arc<crate::results::Timeline>)> = Vec::new();
+                let ids: BTreeMap<u32, &Arc<crate::results::Timeline>> =
+                    self.own_timelines.iter().map(|(id, t)| (*id, t)).collect();
+                for (id, t) in ids {
+                    match by.iter_mut().find(|(_, s)| Arc::ptr_eq(s, t)) {
+                        Some((ids, _)) => ids.push(id),
+                        None => by.push((vec![id], t)),
+                    }
+                }
+                by.into_iter()
+                    .map(|(ids, t)| (ids, t.timesteps.clone()))
+                    .collect()
+            },
             states,
             uncertainty: self.uncertainty.clone().into_iter().collect(),
             uncertainty_info: self.uncertainty_info.clone().into_iter().collect(),
@@ -515,6 +534,12 @@ impl TransmutationResults {
 
         let mut results = TransmutationResults::new(meta.timesteps.clone());
         results.times = meta.times;
+        for (ids, timesteps) in meta.own_timelines {
+            let timeline = Arc::new(crate::results::Timeline::new(timesteps));
+            for id in ids {
+                results.own_timelines.insert(id, Arc::clone(&timeline));
+            }
+        }
         let mut materials: HashMap<u32, Vec<Material>> = meta.states.into_iter().collect();
         let mut reaction_rates: HashMap<u32, Vec<yani::EdgeRates>> = meta
             .reaction_rate_steps
@@ -839,6 +864,32 @@ mod tests {
                 .map(|x| format!("{} {:?}", x.text(), x.share))
                 .collect()
         })
+    }
+
+    /// A batch of differing schedules keeps each material's own timeline
+    /// through a save, shared again by the materials that shared it.
+    #[test]
+    fn own_timelines_load_back_shared() {
+        let mut original = result();
+        let mut other = TransmutationResults::new(vec![5.0, 6.0, 7.0]);
+        for id in [11, 12] {
+            other.add_initial(id, material(&[("W186", 1.0e-3)]), vec![0.0; 3]);
+            for _ in 0..3 {
+                other.add_step_rates(id, EdgeRates::new());
+                other.add_step(id, material(&[("W186", 1.0e-3)]));
+            }
+        }
+        original.absorb(other);
+        let loaded =
+            TransmutationResults::from_arrow_bytes(&original.to_arrow_bytes().expect("save"))
+                .expect("load");
+        assert_eq!(loaded.times_of(11), &[0.0, 5.0, 11.0, 18.0]);
+        assert_eq!(loaded.times_of(7), original.times.as_slice());
+        assert!(Arc::ptr_eq(
+            &loaded.own_timelines[&11],
+            &loaded.own_timelines[&12]
+        ));
+        assert_eq!(loaded.own_timelines.len(), 2);
     }
 
     #[test]

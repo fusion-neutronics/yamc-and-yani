@@ -3,10 +3,10 @@
 //! handed.
 //!
 //! `crates/yamc-convert/src/photon.rs` carries no unit tests of its own, and
-//! the two integration tests that run the photon route assert `is_file()` and
-//! nothing else, one of them skipping entirely on a clean checkout. So until
-//! this file no test compared a single value in those four sections against
-//! the evaluation it came from.
+//! the two other integration tests that run the photon route check that the
+//! sections are written and that Fe's load through the reader, not what they
+//! hold. So this file is the one that compares values in those four sections
+//! against the evaluation they came from.
 //!
 //! # Why a slot swap is the failure to look for
 //!
@@ -681,9 +681,7 @@ fn subshell_rows_are_the_relaxation_shells_on_the_thresholded_grid() {
     assert_eq!(f64_at(&bare_batch, "binding_energy", 0), 0.0);
     assert_eq!(f64_at(&bare_batch, "num_electrons", 0), 0.0);
 
-    // The threshold index, and the tight form of it. The doc comment at
-    // photon.rs:191-192 says the stored curve "starts one point before the
-    // edge rather than on it", which is not what happens: the subshell's own
+    // The threshold index, and the tight form of it: the subshell's own
     // abscissa feeds the union grid, so the threshold is always itself a grid
     // point and grid[idx] == threshold.
     let grid = union_grid_expected(&c.data);
@@ -702,6 +700,9 @@ fn subshell_rows_are_the_relaxation_shells_on_the_thresholded_grid() {
         "grid[136] is 13.5990191, which is what a side='left' searchsorted would have picked"
     );
 
+    // Hydrogen's K table does not step at its edge, so `eval` and the
+    // writer's value-above-the-edge agree on every point here.
+    assert!(k.x[1] > k.x[0]);
     let xs = f64_list(&batch, "xs", 0);
     let expected: Vec<f64> = grid[idx..].iter().map(|&e| k.eval(e)).collect();
     assert_f64_slice_eq("subshells.xs", &xs, &expected);
@@ -1373,6 +1374,44 @@ fn constructed_zero_cross_section_reaches_the_safe_log_floor() {
     // The positive values beside it are the ordinary log, so the floor is a
     // floor and not a blanket replacement.
     assert_eq!(ln_xs[1], 4.0f64.ln());
+}
+
+/// A failure means a subshell that steps at its edge is stored from zero
+/// there, which leaves it out of the first grid interval above the edge.
+///
+/// CONSTRUCTED INPUT, not an evaluation: the vendored hydrogen K table starts
+/// at its edge value, while ENDF/B-VIII.1 tabulates every other element's
+/// subshells from two points at the binding energy, zero and then the edge
+/// value. Here L1 is given that step at 20 eV. The union grid holds 20 once,
+/// and the stored L1 curve has to start there at 6, not 0. The next point,
+/// 50 eV, is the lin-lin value 6 + (30 / 80) * 2 = 6.75, exact in binary.
+#[test]
+fn constructed_subshell_step_at_its_edge_is_stored_from_the_value_above() {
+    let mut data = constructed_element();
+    let l1 = data
+        .reactions
+        .get_mut(&535)
+        .expect("the constructed element has L1");
+    l1.xs = Some(Tabulated1D::new(
+        vec![20.0, 20.0, 100.0],
+        vec![0.0, 6.0, 8.0],
+    ));
+    let (_scratch, dir) = write_constructed(&data);
+    let batch = section(&dir, "subshells.arrow");
+
+    assert_eq!(str_at(&batch, "designator", 1), "L1");
+    let idx = i32_at(&batch, "threshold_idx", 1) as usize;
+    assert_eq!(CONSTRUCTED_GRID[idx], 20.0, "the edge is one grid point");
+    assert_f64_slice_eq(
+        "L1 xs from its edge",
+        &f64_list(&batch, "xs", 1),
+        &[6.0, 6.75, 8.0],
+    );
+    assert_eq!(f64_list(&batch, "ln_xs", 1)[0], 6.0f64.ln());
+
+    // A table that is zero at its threshold without a step keeps the zero:
+    // that is the evaluation's own value there, not the bottom of a step.
+    assert_eq!(f64_list(&batch, "xs", 0)[0], 0.0);
 }
 
 /// A failure means the relaxation cascade is transposed or its subshell

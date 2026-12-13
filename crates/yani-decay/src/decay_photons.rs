@@ -1,4 +1,4 @@
-//! D1S (Direct 1-Step) post-processing logic.
+//! N1S (Novel-1-Step) post-processing logic.
 //!
 //! Provides functions for shutdown dose rate calculations:
 //! - Radionuclide discovery from chain reactions
@@ -72,7 +72,7 @@ pub fn get_radionuclides_from_chain(
 /// The path is evolved with unit branchings, so a TCF is the time dependence
 /// alone and reaches the source rate at saturation whatever the path. The
 /// fraction of the root's decays that reach the emitter is already in the
-/// photon yield the D1S tally is scored with (`yield_constant` in
+/// photon yield the N1S tally is scored with (`yield_constant` in
 /// `yamc_physics::photon::decay_photon_production`); carrying it here too
 /// applied it twice.
 ///
@@ -152,7 +152,7 @@ pub fn apply_time_correction(
     }
 
     if n_parent_bins == 0 {
-        // No D1S parent nuclides (a material with no gamma-emitting activation
+        // No N1S parent nuclides (a material with no gamma-emitting activation
         // products, e.g. pure Li6/Li7): the decay-photon source is empty, so
         // every corrected step is identically zero. The tally collapses the
         // absent parent dimension to a single bin, so n_total_bins ==
@@ -863,7 +863,7 @@ mod tests {
 
     #[test]
     fn test_tcf_carries_no_path_branching() {
-        // Root A (100 s) feeds emitter B (10 s) through a 0.5 branch. The D1S
+        // Root A (100 s) feeds emitter B (10 s) through a 0.5 branch. The N1S
         // photon yield of the channel already carries the 0.5, so at
         // saturation the TCF is the source rate itself, as for a directly
         // produced emitter, and the dose (yield x TCF) is half the direct one

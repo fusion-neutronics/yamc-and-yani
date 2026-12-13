@@ -81,7 +81,7 @@ pub enum ChainUse {
     /// clearance, and a schedule that only cools.
     Decay,
     /// The decay data and which nuclide each neutron reaction makes: the
-    /// activation products a D1S decay-photon run, `Model.radionuclides` and
+    /// activation products a N1S decay-photon run, `Model.radionuclides` and
     /// `PulseSchedule.time_correct_tally` follow, and an irradiation of
     /// materials with no actinide in them.
     Activation,

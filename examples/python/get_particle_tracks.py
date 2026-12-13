@@ -160,7 +160,7 @@ if len(collisions) > 0:
             print(f"  MT numbers: {nuc_collisions['reaction_mt'].value_counts().to_dict()}")
 
 # =============================================================================
-# Example 7: View the tracks in ParaView (requires h5py: pip install yamc[viz])
+# Example 7: View the tracks in ParaView
 # =============================================================================
 
 # One polyline per particle, colourable by particle type, energy, event type, ...

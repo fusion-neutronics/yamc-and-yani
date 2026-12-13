@@ -8,6 +8,7 @@ reads like any other material's.
 """
 
 import os
+import re
 
 import pytest
 
@@ -69,7 +70,24 @@ def test_extracted_manganese_lands_in_a_tank_outside_the_run():
     assert sorted(processed.material_ids) == [1, 9]
     assert _density(processed, 1, "Mn56", 1) < 0.5 * _density(plain, 1, "Mn56", 1)
     assert _density(processed, 9, "Mn56", 1) > 0.0
-    assert processed.get_source_rates(9) == [0.0, 0.0]
+    assert processed.get_source_rates(9) == [0.0, 0.0, 0.0]
+    assert processed.get_material(9, 1).contact_dose() > 0.0
+
+
+def test_an_empty_tank_holds_only_what_it_receives():
+    tank = yamc.Material.from_atom_densities({}, volume=4.0, id=9)
+    processing = yamc.Processing()
+    processing.add_transfer(
+        _iron(), "Mn", rate=(1, "h"), rate_units="half-time", destination=tank, steps=[0]
+    )
+    processed = yamc.transmute([_iron()], _schedule(), processing=processing)
+
+    assert processed.get_material_nuclides(9, 0) == {}
+    received = processed.get_material_nuclides(9, 1)
+    assert received.get("Mn56", 0.0) > 0.0
+    # Manganese and what it decays to; no filler composition.
+    elements = {re.match(r"[A-Z][a-z]?", n).group() for n in received}
+    assert elements <= {"Mn", "Fe", "Cr", "V", "Ti"}, received
     assert processed.get_material(9, 1).contact_dose() > 0.0
 
 
@@ -131,3 +149,14 @@ def test_what_cannot_be_solved_is_refused():
     processing.add_feed(no_volume, {"Fe": 1.0}, rate=1.0, rate_units="g/d")
     with pytest.raises(ValueError, match="needs a volume"):
         yamc.transmute([no_volume], _schedule(), processing=processing)
+
+
+def test_an_amount_in_grams_is_the_atom_density_times_the_volume():
+    mat = _water(9, 4.0)
+    n = mat.get_atoms_per_barn_cm()["O16"] * 1e24 * 4.0  # atoms
+    assert mat.amount(units="atoms", by_nuclide=True)["O16"] == pytest.approx(n, rel=1e-12)
+    assert mat.amount(units="mol", by_nuclide=True)["O16"] == pytest.approx(n / 6.02214076e23)
+    assert mat.amount() == pytest.approx(4.0, rel=1e-9)  # 4 cm3 of water at 1 g/cm3
+    assert mat.amount(units="kg/m3") == pytest.approx(1000.0, rel=1e-9)
+    with pytest.raises(ValueError, match='"mol"'):
+        mat.amount(units="Bq")

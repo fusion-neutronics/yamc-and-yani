@@ -3,8 +3,9 @@
 //!
 //!   cargo run --bin stub_gen --features "stub-gen,mesh,cad,gpu"
 //!
-//! Must be built WITHOUT the `extension-module` feature so it can link
-//! libpython (the `stub-gen` feature gate keeps it out of normal builds).
+//! Links libpython, as any plain cargo build of the bindings does (only a
+//! maturin build leaves it out). The `stub-gen` feature gate keeps it out of
+//! normal builds.
 
 fn main() -> pyo3_stub_gen::Result<()> {
     let stub = yamc_python::gen_stub_info()?;

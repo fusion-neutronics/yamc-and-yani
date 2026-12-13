@@ -1,4 +1,5 @@
 import inspect
+import math
 from pathlib import Path
 
 import yamc
@@ -352,6 +353,22 @@ def test_clearance_index_of_a_stable_material_is_zero():
     assert result.clearable
 
 
+def test_the_uk_waste_categories_limit_gross_activity():
+    """Co60 is all beta-gamma: UK_LLW's index is its Bq/g over 12 kBq/g, and
+    UK_VLLW's over 4 Bq/g, each the largest of the set's gross limits."""
+    mat = Material.from_atom_densities(_ACTIVATED_IRON)
+    bq_per_g = mat.activity(units="Bq/g")
+
+    llw = mat.clearance_index("UK_LLW")
+    assert llw.index == pytest.approx(bq_per_g / 12e3, rel=1e-6)
+    assert llw.gross == pytest.approx({"beta_gamma": bq_per_g / 12e3, "alpha": 0.0}, rel=1e-6)
+    assert list(llw.gross)[0] == "beta_gamma"
+
+    vllw = mat.clearance_index("UK_VLLW")
+    assert vllw.index == pytest.approx(bq_per_g / 4.0, rel=1e-6)
+    assert mat.clearance_index("UK_EPR16_out_of_scope").gross == {}
+
+
 def test_clearance_indices_needs_a_volume_only_for_the_total_activity_sets():
     """Atom densities fix the mass density, so the Ci/m3 sets need nothing more."""
     without_volume = Material.from_atom_densities(_ACTIVATED_IRON).clearance_indices()
@@ -372,6 +389,47 @@ def test_clearance_indices_can_be_restricted_to_named_sets():
 def test_clearance_index_names_the_available_sets_for_an_unknown_one():
     with pytest.raises(KeyError, match="Available"):
         Material.from_atom_densities(_ACTIVATED_IRON).clearance_index("NOT_A_SET")
+
+
+def _co60_decay_constant(mat):
+    """Co60's decay constant in the configured chain, read back from activity()."""
+    bq_per_cm3 = mat.activity(units="Bq/cm3", by_nuclide=True)["Co60"]
+    return bq_per_cm3 / (mat.get_atoms_per_barn_cm()["Co60"] * 1e24)
+
+
+def test_time_below_is_the_exponential_decay_time():
+    mat = Material.from_atom_densities(_ACTIVATED_IRON)
+    start = mat.activity(units="Bq/g")
+    expected = math.log(1000.0) / _co60_decay_constant(mat)
+    assert mat.time_below(start / 1000.0, "Bq/g") == pytest.approx(expected, rel=1e-5)
+    assert mat.time_below(start / 1000.0, "Bq/g", time_units="a") == pytest.approx(
+        expected / (365.25 * 86400), rel=1e-5
+    )
+
+
+def test_time_below_a_limit_already_met_is_zero():
+    mat = Material.from_atom_densities(_ACTIVATED_IRON)
+    assert mat.time_below(mat.activity(units="Bq/g") * 2, "Bq/g") == 0.0
+
+
+def test_time_below_reads_the_quantity_off_the_units():
+    """A dose rate in Sv/h is effective dose, and the decay is the same."""
+    mat = Material.from_atom_densities(_COBALT_IN_IRON)
+    start = mat.contact_dose(units="uSv/h")
+    expected = math.log(10.0) / _co60_decay_constant(mat)
+    assert mat.time_below(start / 10.0, "uSv/h") == pytest.approx(expected, rel=1e-5)
+
+
+def test_time_to_clear_is_when_the_index_decays_to_one():
+    mat = Material.from_atom_densities(_ACTIVATED_IRON)
+    index = mat.clearance_index("UK_EPR16_out_of_scope").index
+    expected = math.log(index) / _co60_decay_constant(mat)
+    assert mat.time_to_clear("UK_EPR16_out_of_scope") == pytest.approx(expected, rel=1e-5)
+
+
+def test_time_to_clear_names_the_available_sets_for_an_unknown_one():
+    with pytest.raises(KeyError, match="Available"):
+        Material.from_atom_densities(_ACTIVATED_IRON).time_to_clear("NOT_A_SET")
 
 
 def test_clearance_result_serialises():
@@ -402,12 +460,12 @@ def test_contact_dose_matches_openmc():
     Both codes fold the same chain's Co60 lines against the same NIST XCOM
     mu/rho, NIST-126 air mu_en/rho and ICRP-116 photon coefficients, so the
     reference values below are what OpenMC's own algorithm returns for this
-    material to ten digits.
+    material to ten digits, with the constant build-up of 2 OpenMC takes.
     """
     mat = Material.from_atom_densities(_COBALT_IN_IRON)
 
-    assert mat.contact_dose() == pytest.approx(380.0531883582, rel=1e-9)
-    assert mat.contact_dose(dose_quantity="effective") == pytest.approx(
+    assert mat.contact_dose(build_up=2.0) == pytest.approx(380.0531883582, rel=1e-9)
+    assert mat.contact_dose(units="Sv/h", build_up=2.0) == pytest.approx(
         380.6934275503, rel=1e-9
     )
 
@@ -430,7 +488,9 @@ def test_contact_dose_needs_no_volume():
 
 def test_contact_dose_scales_with_build_up():
     mat = Material.from_atom_densities(_COBALT_IN_IRON)
-    assert mat.contact_dose(build_up=1.0) == pytest.approx(mat.contact_dose() / 2.0)
+    assert mat.contact_dose(build_up=1.0) == pytest.approx(mat.contact_dose(build_up=2.0) / 2.0)
+    with pytest.raises(ValueError, match="build_up must be positive"):
+        mat.contact_dose(build_up=0.0)
 
 
 def test_contact_dose_of_stable_material_is_zero():
@@ -449,10 +509,10 @@ def test_contact_dose_self_shielding_lowers_a_denser_host():
     assert in_lead < in_iron
 
 
-def test_contact_dose_rejects_an_unknown_quantity():
+def test_contact_dose_rejects_units_that_name_no_dose_quantity():
     mat = Material.from_atom_densities(_COBALT_IN_IRON)
-    with pytest.raises(ValueError, match="absorbed-air"):
-        mat.contact_dose(dose_quantity="banana")
+    with pytest.raises(ValueError, match="Sv"):
+        mat.contact_dose(units="banana")
 
 
 def test_contact_dose_rejects_a_non_positive_build_up():

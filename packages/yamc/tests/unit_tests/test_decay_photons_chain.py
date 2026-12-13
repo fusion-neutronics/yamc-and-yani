@@ -1,4 +1,4 @@
-"""Tests for D1S chain data access (half-lives, reactions, decays, photon sources)."""
+"""Tests for N1S chain data access (half-lives, reactions, decays, photon sources)."""
 
 from pathlib import Path
 

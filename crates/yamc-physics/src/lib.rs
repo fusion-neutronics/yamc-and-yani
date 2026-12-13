@@ -16,11 +16,11 @@
 //!   photon sampling for charged secondaries
 //! - [`photon::photon_production`] -- secondary photon sampling for (n,γ) and
 //!   similar reactions that publish a photon-product table
-//! - [`photon::decay_photon_production`] -- D1S decay-photon sampling from
+//! - [`photon::decay_photon_production`] -- N1S decay-photon sampling from
 //!   activation chains
 //!
 //! Decay-chain enumeration, Bateman activity evolution, activity / decay heat
-//! and the D1S shutdown-dose post-processing live in `yani-decay`, which needs
+//! and the N1S shutdown-dose post-processing live in `yani-decay`, which needs
 //! only a chain. `decay_photon_production` stays here because it banks
 //! particles.
 

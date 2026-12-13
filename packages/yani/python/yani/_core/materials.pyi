@@ -15,6 +15,7 @@ __all__ = [
     "NameIter",
     "collections",
     "pnnl",
+    "fusion",
 ]
 
 @typing.final
@@ -136,8 +137,9 @@ class MaterialCollection:
         Returns:
             dict: ``name``, ``number`` (the entry number in the source
             document), ``density`` (g/cm3), ``formula`` (or None),
-            ``composition`` (element symbol or nuclide name -> atom
-            fraction), ``citation`` and ``url``.
+            ``composition`` (element symbol or nuclide name -> fraction),
+            ``fraction`` (``"atom"`` or ``"mass"``), ``source`` (the entry's
+            own source, or None), ``citation`` and ``url``.
         """
 
 @typing.final
@@ -160,3 +162,7 @@ pnnl: MaterialCollection
 r"""The PNNL Compendium of Material Composition Data for Radiation
 Transport Modeling (PNNL-15870, Rev. 2): 410 materials keyed by the
 report's own names."""
+fusion: MaterialCollection
+r"""Fusion structural, armour, breeder and multiplier materials at their
+specified compositions by mass, impurities included; each entry cites
+its source."""

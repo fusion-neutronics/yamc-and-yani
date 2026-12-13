@@ -519,7 +519,7 @@ pub fn merge_duplicates(rows: Vec<BranchingRow>) -> (Vec<BranchingRow>, usize) {
 /// chain's set omits because it produces no new nuclide.
 pub(crate) fn mt_to_type() -> BTreeMap<i64, String> {
     let mut map: BTreeMap<i64, String> = BTreeMap::new();
-    for info in endf::chain::REACTIONS.iter() {
+    for info in endf::chain::transmutation_reactions() {
         for &mt in info.mts.iter() {
             map.entry(mt as i64)
                 .or_insert_with(|| info.name.to_string());

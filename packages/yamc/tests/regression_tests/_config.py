@@ -40,7 +40,7 @@ TRANSMUTE_MULTIGROUP_FLUX = [1e12, 5e12, 1e14]
 TRANSMUTE_TIMESTEPS = [3600.0, 3600.0, 3600.0, 15 * 86400.0, 15 * 86400.0]
 TRANSMUTE_SOURCE_RATES = [1.0, 1.0, 1.0, 0.0, 0.0]
 
-# D1S parameters
+# N1S parameters
 DECAY_PHOTON_TIMESTEPS = [3600.0, 3600.0, 3600.0, 15 * 86400.0, 15 * 86400.0]
 DECAY_PHOTON_SOURCE_RATES = [1.0, 1.0, 1.0, 0.0, 0.0]
 DECAY_PHOTON_REDUCE_LEVEL = 5
@@ -57,5 +57,5 @@ ALL_NEUTRON_NUCLIDES = [
     "Li6", "Li7", "Pb208",
 ]
 
-# Nuclides with photon element data (for coupled and D1S)
+# Nuclides with photon element data (for coupled and N1S)
 COUPLED_NUCLIDES = [n for n in ALL_NEUTRON_NUCLIDES if n in NUCLIDE_TO_ELEMENT]

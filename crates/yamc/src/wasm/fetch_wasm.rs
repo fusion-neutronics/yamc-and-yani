@@ -26,9 +26,11 @@
 //! downloader, which downloads and verifies every file whole, is the verified
 //! path.
 //!
-//! The pointer is asked for with a cache-busting query ([`pointer_url`]), so
-//! neither the CDN's edge nor the browser's own cache answers with an old copy.
-//! The manifest and the sections never change and are asked for plainly.
+//! The pointer is asked for with a query naming the current one-hour
+//! window ([`pointer_url`]), so the CDN's edge and the browser's own cache
+//! answer the page loads of one window from one read of the origin, and
+//! neither answers with a copy from an earlier window. The manifest and the
+//! sections never change and are asked for plainly.
 //!
 //! The origin answers a `Range` request with 206 and the bytes asked for, or,
 //! if some proxy on the way dropped the header, with 200 and the whole object.
@@ -318,7 +320,8 @@ impl ReleaseView {
 async fn resolve_release(library_url: &str, stats: &mut Stats) -> Result<ReleaseView, String> {
     let library_url = library_url.trim_end_matches('/');
     let keyword = library_url.rsplit('/').next().unwrap_or(library_url);
-    let latest_url = pointer_url(library_url);
+    // The browser's clock: `std::time::SystemTime` has none on this target.
+    let latest_url = pointer_url(library_url, (js_sys::Date::now() / 1000.0) as u64);
     stats.requests += 1;
     let latest = match finish_retrying(start(&latest_url, None)).await? {
         Fetched::Body { bytes, .. } => bytes,

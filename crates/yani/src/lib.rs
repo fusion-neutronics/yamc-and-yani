@@ -26,7 +26,7 @@ pub use cram::{cram48, cram48_sparse};
 pub use matrix::{
     build_matrix, build_matrix_triplets, per_edge_rates, EdgeRates, FissionYieldWeights,
 };
-pub use reactions::{mt_to_reaction_type, reaction_type_to_mt, REACTION_MT_MAP};
+pub use reactions::{mt_to_reaction_type, reaction_mt_pairs, reaction_type_to_mt};
 
 use std::collections::HashMap;
 

@@ -5,7 +5,7 @@ Pipeline: CadQuery (geometry) -> MeshGeometry.from_cadquery (surfaces, plus
           tets in the fuel) -> transport + tet tally -> VTKHDF (ParaView)
 
 Requirements:
-    pip install "yamc[cad]" h5py numpy
+    pip install "yamc[cad]"
 """
 
 import tempfile
@@ -66,12 +66,9 @@ for name, count in zip(names, counts):
 
 output_dir = os.path.join(tempfile.gettempdir(), "c2y_tet")
 os.makedirs(output_dir, exist_ok=True)
-try:
-    vtkhdf_path = os.path.join(output_dir, "mesh.vtkhdf")
-    mesh_geom.to_vtkhdf(vtkhdf_path)
-    print(f"VTKHDF mesh written to {vtkhdf_path}")
-except ImportError:
-    print("h5py not installed -- skipping VTKHDF export")
+vtkhdf_path = os.path.join(output_dir, "mesh.vtkhdf")
+mesh_geom.to_vtkhdf(vtkhdf_path)
+print(f"VTKHDF mesh written to {vtkhdf_path}")
 
 # Source: 14.1 MeV point source inside fuel sphere
 source = yamc.NeutronSource(

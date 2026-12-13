@@ -169,16 +169,16 @@ def test_the_report_names_the_tallied_rates_held_with_statistical_off():
 
 def test_each_rate_has_a_statistical_sigma():
     results = _run(data_uncertainty=STATISTICAL)
-    entries = results.get_reaction_rate_uncertainty(MAT_ID, 0)
+    entries = results.get_reaction_rate_uncertainty(MAT_ID, 1)
     capture = [e for e in entries if e[0] == "Fe56" and e[1] == "(n,gamma)" and e[2] is None]
     assert len(capture) == 1
     _, _, _, rate, sigma = capture[0]
-    edge_rate = results.get_reaction_rates(MAT_ID, 0)["Fe56"]["(n,gamma)"][0][1]
+    edge_rate = results.get_reaction_rates(MAT_ID, 1)["Fe56"]["(n,gamma)"][0][1]
     assert rate == pytest.approx(edge_rate, rel=1e-12)
     assert 0.0 < sigma < rate
     # The cooldown drives nothing.
-    assert all(e[3] == 0.0 for e in results.get_reaction_rate_uncertainty(MAT_ID, 1))
-    assert _run().get_reaction_rate_uncertainty(MAT_ID, 0) is None
+    assert all(e[3] == 0.0 for e in results.get_reaction_rate_uncertainty(MAT_ID, 2))
+    assert _run().get_reaction_rate_uncertainty(MAT_ID, 1) is None
 
 
 def test_the_coupled_method_refuses_cross_sections_without_statistics():

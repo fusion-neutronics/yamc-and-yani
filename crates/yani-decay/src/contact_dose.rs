@@ -43,6 +43,8 @@ use yamc_nuclide::data::photon_attenuation::{
 };
 use yani::{ChainNuclide, Continuum, DecaySourceDistribution};
 
+use crate::contact_buildup::MaterialBuildUp;
+
 /// Electron-volt to joule conversion (2019 SI redefinition).
 const EV_TO_J: f64 = 1.602_176_634e-19;
 
@@ -94,17 +96,19 @@ impl DoseQuantity {
         }
     }
 
-    /// The factor from this quantity's own unit to `units` (`"uSv/h"`,
-    /// `"mGy/h"`, `"Gy/s"`), or 1 for `None`. A dose rate is already per unit
-    /// of something, so `units` must be a dose rate of the same kind: Gy for
-    /// the absorbed dose in air, Sv for the effective dose.
-    pub fn unit_factor(&self, units: Option<&str>) -> Result<f64, String> {
-        match units {
-            None => Ok(1.0),
-            Some(u) => {
-                yamc_units::convert(self.units(), u).map_err(|e| format!("contact_dose: {e}"))
-            }
-        }
+    /// The quantity a dose-rate unit names, and the factor from that
+    /// quantity's own unit to it: any rate in Sv (`"uSv/h"`, `"Sv/s"`) is the
+    /// effective dose, any rate in Gy (`"mGy/h"`) the absorbed dose in air.
+    pub fn from_units(units: &str) -> Result<(Self, f64), String> {
+        [DoseQuantity::Effective, DoseQuantity::AbsorbedAir]
+            .into_iter()
+            .find_map(|q| yamc_units::convert(q.units(), units).ok().map(|f| (q, f)))
+            .ok_or_else(|| {
+                format!(
+                    "contact_dose: units must be a dose rate in Sv (effective dose) or Gy \
+                     (absorbed dose in air), such as 'uSv/h' or 'mGy/h', got '{units}'"
+                )
+            })
     }
 }
 
@@ -115,8 +119,8 @@ impl DoseQuantity {
 /// interpolated values is what the tabulations ask for; summing first onto a
 /// union grid and interpolating that would read a curve nobody published.
 struct LinearAttenuation {
-    /// `(partial mass density [g/cm^3], mu/rho table)` per element present.
-    terms: Vec<(f64, &'static CoefficientTable)>,
+    /// `(Z, partial mass density [g/cm^3], mu/rho table)` per element present.
+    terms: Vec<(u32, f64, &'static CoefficientTable)>,
 }
 
 impl LinearAttenuation {
@@ -124,7 +128,7 @@ impl LinearAttenuation {
     fn at(&self, energy: f64) -> f64 {
         self.terms
             .iter()
-            .map(|(density, table)| density * table.interpolate(energy))
+            .map(|(_, density, table)| density * table.interpolate(energy))
             .sum()
     }
 }
@@ -175,7 +179,7 @@ fn linear_attenuation(atom_densities: &HashMap<String, f64>) -> Result<LinearAtt
         let table = mass_attenuation_coefficient(z).ok_or_else(|| {
             format!("No photon mass attenuation data for Z={z}; the tabulation covers Z = 1 to 100")
         })?;
-        terms.push((density, table));
+        terms.push((z, density, table));
     }
     Ok(LinearAttenuation { terms })
 }
@@ -226,17 +230,20 @@ fn weight_moments(grid: &[f64], weight: impl Fn(f64) -> f64) -> Vec<(f64, f64, f
 }
 
 /// Every energy a continuum fold has to break at inside `[lowest, highest]`:
-/// the response's and each element's tabulated points, and each continuum's
-/// own points and the ends of its part of the range.
+/// the response's and each element's tabulated points, the build-up table's
+/// when it is used, and each continuum's own points and the ends of its part
+/// of the range.
 fn fold_grid(
     response: &CoefficientTable,
     attenuation: &LinearAttenuation,
+    build_up: Option<&MaterialBuildUp>,
     continua: &[(usize, Continuum<'_>)],
     lowest: f64,
     highest: f64,
 ) -> Vec<f64> {
     let tables = std::iter::once(response.energy())
-        .chain(attenuation.terms.iter().map(|(_, table)| table.energy()))
+        .chain(attenuation.terms.iter().map(|(_, _, table)| table.energy()))
+        .chain(build_up.map(|_| MaterialBuildUp::energies()))
         .chain(continua.iter().map(|(_, c)| c.energies()));
     let mut grid: Vec<f64> = tables
         .flatten()
@@ -264,9 +271,33 @@ fn clipped_range(continuum: &Continuum<'_>, lowest: f64, highest: f64) -> [f64; 
     ]
 }
 
+/// The build-up factor a contact dose multiplies the uncollided flux by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BuildUp {
+    /// Per line energy and per material, for a half-space, from the table in
+    /// [`crate::contact_buildup`]. The default.
+    Tabulated,
+    /// One factor for every line, energy and material, as the FISPACT-II
+    /// estimate takes it. Kept to force a value or to reproduce earlier
+    /// results.
+    Constant(f64),
+}
+
+impl BuildUp {
+    /// `None` for the tabulated factors, or a constant one, which has to be
+    /// positive.
+    pub fn new(constant: Option<f64>) -> Result<Self, String> {
+        match constant {
+            None => Ok(BuildUp::Tabulated),
+            Some(b) if b > 0.0 && b.is_finite() => Ok(BuildUp::Constant(b)),
+            Some(b) => Err(format!("build_up must be positive, got {b}")),
+        }
+    }
+}
+
 /// The unit conversion that turns the folded integral into a dose rate.
-fn multiplier(quantity: DoseQuantity, build_up: f64) -> f64 {
-    let common = build_up * SLAB_GEOMETRY_FACTOR * SECONDS_PER_HOUR * BARN_PER_CM_SQ;
+fn multiplier(quantity: DoseQuantity) -> f64 {
+    let common = SLAB_GEOMETRY_FACTOR * SECONDS_PER_HOUR * BARN_PER_CM_SQ;
     match quantity {
         // [eV cm^2 / (b g s)] -> [Gy/h]
         DoseQuantity::AbsorbedAir => common * GRAMS_PER_KG * EV_TO_J,
@@ -314,13 +345,26 @@ pub fn contact_dose_by_nuclide(
     atom_densities: &HashMap<String, f64>,
     chain: &HashMap<String, ChainNuclide>,
     quantity: DoseQuantity,
-    build_up: f64,
+    build_up: BuildUp,
 ) -> Result<HashMap<String, f64>, String> {
-    if build_up <= 0.0 || build_up.is_nan() {
-        return Err(format!("build_up must be positive, got {build_up}"));
+    if let BuildUp::Constant(b) = build_up {
+        BuildUp::new(Some(b))?;
     }
 
     let attenuation = linear_attenuation(atom_densities)?;
+    let tabulated = (build_up == BuildUp::Tabulated).then(|| {
+        let elements: Vec<(u32, f64)> = attenuation
+            .terms
+            .iter()
+            .map(|&(z, rho, _)| (z, rho))
+            .collect();
+        MaterialBuildUp::new(&elements)
+    });
+    let factor = |energy: f64| match (&tabulated, build_up) {
+        (Some(b), _) => b.at(energy, quantity),
+        (None, BuildUp::Constant(b)) => b,
+        (None, BuildUp::Tabulated) => unreachable!("tabulated build-up is built above"),
+    };
     let response = response_function(quantity);
 
     // The lines a fold can be taken over: inside both tabulations.
@@ -328,18 +372,18 @@ pub fn contact_dose_by_nuclide(
         attenuation
             .terms
             .iter()
-            .map(|(_, table)| table.min_energy())
+            .map(|(_, _, table)| table.min_energy())
             .fold(f64::NEG_INFINITY, f64::max),
     );
     let highest = response.max_energy().min(
         attenuation
             .terms
             .iter()
-            .map(|(_, table)| table.max_energy())
+            .map(|(_, _, table)| table.max_energy())
             .fold(f64::INFINITY, f64::min),
     );
 
-    let multiplier = multiplier(quantity, build_up);
+    let multiplier = multiplier(quantity);
     let weigh_by_energy = quantity == DoseQuantity::AbsorbedAir;
 
     let mut names: Vec<&String> = atom_densities.keys().collect();
@@ -364,7 +408,8 @@ pub fn contact_dose_by_nuclide(
             if intensity <= 0.0 || energy < lowest || energy > highest {
                 continue;
             }
-            let mut term = response.interpolate(energy) / attenuation.at(energy) * intensity;
+            let mut term =
+                factor(energy) * response.interpolate(energy) / attenuation.at(energy) * intensity;
             if weigh_by_energy {
                 term *= energy;
             }
@@ -401,9 +446,16 @@ pub fn contact_dose_by_nuclide(
     }
 
     if !continua.is_empty() {
-        let grid = fold_grid(&response, &attenuation, &continua, lowest, highest);
+        let grid = fold_grid(
+            &response,
+            &attenuation,
+            tabulated.as_ref(),
+            &continua,
+            lowest,
+            highest,
+        );
         let moments = weight_moments(&grid, |energy| {
-            let w = response.interpolate(energy) / attenuation.at(energy);
+            let w = factor(energy) * response.interpolate(energy) / attenuation.at(energy);
             if weigh_by_energy {
                 w * energy
             } else {
@@ -444,7 +496,7 @@ pub fn contact_dose_total(
     atom_densities: &HashMap<String, f64>,
     chain: &HashMap<String, ChainNuclide>,
     quantity: DoseQuantity,
-    build_up: f64,
+    build_up: BuildUp,
 ) -> Result<f64, String> {
     let doses = contact_dose_by_nuclide(atom_densities, chain, quantity, build_up)?;
     Ok(crate::decay::total(&doses))
@@ -454,6 +506,15 @@ pub fn contact_dose_total(
 mod tests {
     use super::*;
     use yani::DecaySource;
+
+    #[test]
+    fn the_units_name_the_dose_quantity() {
+        let (q, f) = DoseQuantity::from_units("uSv/h").unwrap();
+        assert_eq!((q, f), (DoseQuantity::Effective, 1e6));
+        let (q, f) = DoseQuantity::from_units("mGy/h").unwrap();
+        assert_eq!((q, f), (DoseQuantity::AbsorbedAir, 1e3));
+        assert!(DoseQuantity::from_units("Bq").unwrap_err().contains("'Bq'"));
+    }
 
     /// Co60: the 1173 keV and 1332 keV lines, at the intensities a chain file
     /// records -- per atom per second, so `0.9985 * ln2 / 1.663e8 s` and
@@ -524,7 +585,13 @@ mod tests {
         let chain = chain_with_cobalt();
         let densities = activated_iron();
 
-        let dose = contact_dose_total(&densities, &chain, DoseQuantity::AbsorbedAir, 2.0).unwrap();
+        let dose = contact_dose_total(
+            &densities,
+            &chain,
+            DoseQuantity::AbsorbedAir,
+            BuildUp::Constant(2.0),
+        )
+        .unwrap();
 
         // Redo the fold by hand over Co60's two lines.
         let lambda = std::f64::consts::LN_2 / 1.663_2e8;
@@ -544,12 +611,44 @@ mod tests {
     }
 
     #[test]
+    fn the_tabulated_build_up_weights_each_line_by_its_own_factor() {
+        let chain = chain_with_cobalt();
+        let densities = activated_iron();
+        let quantity = DoseQuantity::AbsorbedAir;
+        let tabulated =
+            contact_dose_total(&densities, &chain, quantity, BuildUp::Tabulated).unwrap();
+        let unit =
+            contact_dose_total(&densities, &chain, quantity, BuildUp::Constant(1.0)).unwrap();
+
+        let air = mass_energy_absorption_air();
+        let attenuation = linear_attenuation(&densities).unwrap();
+        let iron = MaterialBuildUp::new(&[(26, 7.874)]);
+        let (mut weighted, mut plain) = (0.0, 0.0);
+        for (energy, probability) in [(1_173_228.0, 0.9985), (1_332_492.0, 0.9998)] {
+            let term = air.interpolate(energy) / attenuation.at(energy) * probability * energy;
+            weighted += term * iron.at(energy, quantity);
+            plain += term;
+        }
+        let expected = unit * weighted / plain;
+        assert!(
+            (tabulated / expected - 1.0).abs() < 1e-6,
+            "{tabulated} != {expected}"
+        );
+        // Co60 in iron builds up by about 1.7, not FISPACT-II's 2.
+        assert!(
+            (1.6..1.8).contains(&(tabulated / unit)),
+            "{}",
+            tabulated / unit
+        );
+    }
+
+    #[test]
     fn only_photon_emitters_contribute() {
         let doses = contact_dose_by_nuclide(
             &activated_iron(),
             &chain_with_cobalt(),
             DoseQuantity::AbsorbedAir,
-            2.0,
+            BuildUp::Constant(2.0),
         )
         .unwrap();
         assert_eq!(doses.keys().collect::<Vec<_>>(), vec!["Co60"]);
@@ -562,7 +661,7 @@ mod tests {
             &densities,
             &chain_with_cobalt(),
             DoseQuantity::AbsorbedAir,
-            2.0,
+            BuildUp::Constant(2.0),
         )
         .unwrap();
         assert_eq!(dose, 0.0);
@@ -572,18 +671,34 @@ mod tests {
     fn dose_scales_with_the_emitter_density_and_the_build_up_factor() {
         let chain = chain_with_cobalt();
         let mut densities = activated_iron();
-        let base = contact_dose_total(&densities, &chain, DoseQuantity::AbsorbedAir, 2.0).unwrap();
+        let base = contact_dose_total(
+            &densities,
+            &chain,
+            DoseQuantity::AbsorbedAir,
+            BuildUp::Constant(2.0),
+        )
+        .unwrap();
 
         // Twice the build-up, twice the dose: it is a plain multiplier.
-        let doubled_build_up =
-            contact_dose_total(&densities, &chain, DoseQuantity::AbsorbedAir, 4.0).unwrap();
+        let doubled_build_up = contact_dose_total(
+            &densities,
+            &chain,
+            DoseQuantity::AbsorbedAir,
+            BuildUp::Constant(4.0),
+        )
+        .unwrap();
         assert!((doubled_build_up - 2.0 * base).abs() < base * 1e-12);
 
         // Twice the Co60 and the same iron: twice the dose, since the trace
         // emitter does not measurably change the attenuation it sits in.
         densities.insert("Co60".to_string(), 2.0e-6);
-        let doubled_emitter =
-            contact_dose_total(&densities, &chain, DoseQuantity::AbsorbedAir, 2.0).unwrap();
+        let doubled_emitter = contact_dose_total(
+            &densities,
+            &chain,
+            DoseQuantity::AbsorbedAir,
+            BuildUp::Constant(2.0),
+        )
+        .unwrap();
         assert!((doubled_emitter / base - 2.0).abs() < 1e-4);
     }
 
@@ -615,9 +730,20 @@ mod tests {
             ("Co60".to_string(), 1.0e-6),
         ]);
 
-        let iron =
-            contact_dose_total(&activated_iron(), &chain, DoseQuantity::AbsorbedAir, 2.0).unwrap();
-        let lead = contact_dose_total(&in_lead, &chain, DoseQuantity::AbsorbedAir, 2.0).unwrap();
+        let iron = contact_dose_total(
+            &activated_iron(),
+            &chain,
+            DoseQuantity::AbsorbedAir,
+            BuildUp::Constant(2.0),
+        )
+        .unwrap();
+        let lead = contact_dose_total(
+            &in_lead,
+            &chain,
+            DoseQuantity::AbsorbedAir,
+            BuildUp::Constant(2.0),
+        )
+        .unwrap();
         assert!(lead < iron, "lead {lead} should read below iron {iron}");
     }
 
@@ -625,10 +751,20 @@ mod tests {
     fn effective_dose_is_a_different_quantity_in_different_units() {
         let chain = chain_with_cobalt();
         let densities = activated_iron();
-        let absorbed =
-            contact_dose_total(&densities, &chain, DoseQuantity::AbsorbedAir, 2.0).unwrap();
-        let effective =
-            contact_dose_total(&densities, &chain, DoseQuantity::Effective, 2.0).unwrap();
+        let absorbed = contact_dose_total(
+            &densities,
+            &chain,
+            DoseQuantity::AbsorbedAir,
+            BuildUp::Constant(2.0),
+        )
+        .unwrap();
+        let effective = contact_dose_total(
+            &densities,
+            &chain,
+            DoseQuantity::Effective,
+            BuildUp::Constant(2.0),
+        )
+        .unwrap();
 
         assert!(absorbed > 0.0 && effective > 0.0);
         // Around Co60's lines the ICRP-116 AP coefficient is roughly 1.2 Sv per
@@ -646,9 +782,13 @@ mod tests {
                 energies: vec![3.0e7],
                 intensities: vec![1.0e-8],
             };
-        let doses =
-            contact_dose_by_nuclide(&activated_iron(), &chain, DoseQuantity::AbsorbedAir, 2.0)
-                .unwrap();
+        let doses = contact_dose_by_nuclide(
+            &activated_iron(),
+            &chain,
+            DoseQuantity::AbsorbedAir,
+            BuildUp::Constant(2.0),
+        )
+        .unwrap();
         assert!(doses.is_empty());
     }
 
@@ -667,10 +807,20 @@ mod tests {
         let chain = chain_with_cobalt();
         let densities = activated_iron();
 
-        let absorbed =
-            contact_dose_total(&densities, &chain, DoseQuantity::AbsorbedAir, 2.0).unwrap();
-        let effective =
-            contact_dose_total(&densities, &chain, DoseQuantity::Effective, 2.0).unwrap();
+        let absorbed = contact_dose_total(
+            &densities,
+            &chain,
+            DoseQuantity::AbsorbedAir,
+            BuildUp::Constant(2.0),
+        )
+        .unwrap();
+        let effective = contact_dose_total(
+            &densities,
+            &chain,
+            DoseQuantity::Effective,
+            BuildUp::Constant(2.0),
+        )
+        .unwrap();
 
         assert!(
             (absorbed / 3.800_881_528_7e2 - 1.0).abs() < 1e-9,
@@ -769,10 +919,10 @@ mod tests {
         let (lowest, highest) = (
             response
                 .min_energy()
-                .max(attenuation.terms[0].1.min_energy()),
+                .max(attenuation.terms[0].2.min_energy()),
             response
                 .max_energy()
-                .min(attenuation.terms[0].1.max_energy()),
+                .min(attenuation.terms[0].2.max_energy()),
         );
         let weight = |e: f64| {
             let w = response.interpolate(e) / attenuation.at(e);
@@ -782,7 +932,14 @@ mod tests {
                 w
             }
         };
-        let grid = fold_grid(&response, &attenuation, &[(0, continuum)], lowest, highest);
+        let grid = fold_grid(
+            &response,
+            &attenuation,
+            None,
+            &[(0, continuum)],
+            lowest,
+            highest,
+        );
         let mut total = 0.0;
         for interval in grid.windows(2) {
             let (a, b) = (interval[0], interval[1]);
@@ -799,7 +956,7 @@ mod tests {
             // density = at_a + slope (E - a) = (at_a - slope a) + slope E.
             total += wa * ((at_a - slope * a) * power(1.0) + slope * a * power(2.0));
         }
-        total * densities["Fe59"] * multiplier(quantity, 2.0)
+        total * densities["Fe59"] * 2.0 * multiplier(quantity)
     }
 
     /// The continuum fold agrees with the closed form under both laws and for
@@ -815,7 +972,8 @@ mod tests {
             for quantity in [DoseQuantity::AbsorbedAir, DoseQuantity::Effective] {
                 let (energies, values) = synthetic_continuum();
                 let (densities, chain) = iron_with_a_continuum(energies, values, law);
-                let dose = contact_dose_total(&densities, &chain, quantity, 2.0).unwrap();
+                let dose = contact_dose_total(&densities, &chain, quantity, BuildUp::Constant(2.0))
+                    .unwrap();
                 let expected = closed_form_fold(&densities, &chain, quantity);
                 assert!(
                     (dose / expected - 1.0).abs() < 1e-14,
@@ -863,7 +1021,14 @@ mod tests {
         let continuum =
             Continuum::new(&energies, &values, yani::Interpolation::LinearLinear).unwrap();
         let (lowest, highest) = (1.0e3, 2.0e7);
-        let grid = fold_grid(&response, &attenuation, &[(0, continuum)], lowest, highest);
+        let grid = fold_grid(
+            &response,
+            &attenuation,
+            None,
+            &[(0, continuum)],
+            lowest,
+            highest,
+        );
         let halved: Vec<f64> = grid
             .windows(2)
             .flat_map(|w| [w[0], 0.5 * (w[0] + w[1])])
@@ -893,8 +1058,13 @@ mod tests {
         let (energies, values) = synthetic_continuum();
         let (densities, chain) =
             iron_with_a_continuum(energies, values, yani::Interpolation::LogLog);
-        let error =
-            contact_dose_total(&densities, &chain, DoseQuantity::AbsorbedAir, 2.0).unwrap_err();
+        let error = contact_dose_total(
+            &densities,
+            &chain,
+            DoseQuantity::AbsorbedAir,
+            BuildUp::Constant(2.0),
+        )
+        .unwrap_err();
         assert!(error.contains("Fe59"), "{error}");
         assert!(error.contains("log-log"), "{error}");
     }
@@ -908,8 +1078,13 @@ mod tests {
             vec![1.0, 1.0],
             yani::Interpolation::LogLog,
         );
-        let doses =
-            contact_dose_by_nuclide(&densities, &chain, DoseQuantity::AbsorbedAir, 2.0).unwrap();
+        let doses = contact_dose_by_nuclide(
+            &densities,
+            &chain,
+            DoseQuantity::AbsorbedAir,
+            BuildUp::Constant(2.0),
+        )
+        .unwrap();
         assert!(doses.is_empty(), "{doses:?}");
     }
 
@@ -923,15 +1098,25 @@ mod tests {
             values.clone(),
             yani::Interpolation::Histogram,
         );
-        let as_continuum =
-            contact_dose_total(&densities, &chain, DoseQuantity::AbsorbedAir, 2.0).unwrap();
+        let as_continuum = contact_dose_total(
+            &densities,
+            &chain,
+            DoseQuantity::AbsorbedAir,
+            BuildUp::Constant(2.0),
+        )
+        .unwrap();
         std::sync::Arc::make_mut(&mut chain.get_mut("Fe59").unwrap().sources)[0].distribution =
             DecaySourceDistribution::Discrete {
                 energies,
                 intensities: values,
             };
-        let as_lines =
-            contact_dose_total(&densities, &chain, DoseQuantity::AbsorbedAir, 2.0).unwrap();
+        let as_lines = contact_dose_total(
+            &densities,
+            &chain,
+            DoseQuantity::AbsorbedAir,
+            BuildUp::Constant(2.0),
+        )
+        .unwrap();
         assert!(
             as_continuum > 1e3 * as_lines,
             "continuum {as_continuum}, lines {as_lines}"
@@ -944,10 +1129,12 @@ mod tests {
             &activated_iron(),
             &chain_with_cobalt(),
             DoseQuantity::AbsorbedAir,
-            0.0,
+            BuildUp::Constant(0.0),
         )
         .unwrap_err();
         assert!(error.contains("build_up must be positive"), "{error}");
+        assert!(BuildUp::new(Some(f64::NAN)).is_err());
+        assert_eq!(BuildUp::new(None), Ok(BuildUp::Tabulated));
     }
 
     #[test]
@@ -956,7 +1143,7 @@ mod tests {
             &HashMap::new(),
             &chain_with_cobalt(),
             DoseQuantity::AbsorbedAir,
-            2.0,
+            BuildUp::Constant(2.0),
         )
         .unwrap_err();
         assert!(error.contains("no nuclides"), "{error}");

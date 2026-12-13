@@ -224,6 +224,9 @@ impl Progress {
 
     fn print(&self) {
         use std::io::Write;
+        if !crate::output::verbose().progress() {
+            return;
+        }
         let mut out = std::io::stdout().lock();
         let _ = writeln!(
             out,

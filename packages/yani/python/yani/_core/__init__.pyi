@@ -39,6 +39,8 @@ __all__ = [
     "convert_photonuclear",
     "convert_transmutation",
     "cooldown_steps",
+    "cooldown_to",
+    "download_library",
     "enriched",
     "generate_library",
     "get_neutron_cross_section_data",
@@ -47,10 +49,13 @@ __all__ = [
     "get_transmutation_decay_data",
     "get_transmutation_fission_yields",
     "get_transmutation_reactions",
+    "get_verbose",
     "group_structure",
     "group_structure_names",
+    "largest_contributors",
     "lookup_neutron_cross_section_data",
     "lookup_photon_cross_section_data",
+    "pulse_train",
     "radionuclide_production",
     "read_element_from_arrow",
     "read_nuclide_from_arrow",
@@ -62,6 +67,7 @@ __all__ = [
     "set_transmutation_decay_data",
     "set_transmutation_fission_yields",
     "set_transmutation_reactions",
+    "set_verbose",
     "transmute",
     "verify_library",
 ]
@@ -137,6 +143,15 @@ class ClearanceResult:
         r"""
         Whether the regulation excludes this material outright, which for the
         UK sets means every radionuclide present is shorter lived than 100 s.
+        """
+    @property
+    def gross(self) -> dict[str, float]:
+        r"""
+        Each gross limit's ratio, largest first, for a set that limits summed
+        activity rather than each nuclide (``UK_LLW``: alpha and beta-gamma;
+        ``UK_VLLW``: everything but H3 and C14, and those two together). Each
+        must be met on its own, so ``index`` is the largest, and ``by_nuclide``
+        and ``limits_used`` describe that one. Empty for a per-nuclide set.
         """
     @property
     def by_nuclide(self) -> dict[str, float]:
@@ -242,21 +257,16 @@ class Cooldown:
     A cooling step: no source, the materials just decay for `duration`.
     """
     @property
-    def model(self) -> typing.Optional[typing.Any]:
+    def layout(self) -> typing.Optional[builtins.dict[builtins.str, typing.Optional[builtins.list[builtins.list[builtins.float]]]]]:
         r"""
-        The Model the machine cools in, or ``None``.
-        """
-    @property
-    def moves(self) -> builtins.dict[builtins.str, builtins.list[builtins.list[builtins.float]]]:
-        r"""
-        The moved cells, ``{name: 4x4 matrix}``.
+        The layout given, ``{body name: 4x4 matrix or None}``, or ``None``.
         """
     @property
     def duration(self) -> builtins.float:
         r"""
         Cooldown duration in seconds.
         """
-    def __new__(cls, duration: typing.Any, model: typing.Optional[typing.Any] = None, moves: typing.Optional[typing.Any] = None) -> Cooldown:
+    def __new__(cls, duration: typing.Any, layout: typing.Optional[typing.Any] = None) -> Cooldown:
         r"""
         Create a cooling step.
         
@@ -264,18 +274,15 @@ class Cooldown:
             duration: A number of seconds, or a ``(value, unit)`` tuple such as
                 ``(7, "d")``. Units: s (and ms, us, ns), min, h, d, and a for a
                 year (annum, 365.25 days).
-            model: The yani ``Model`` the machine is in while it cools, for
-                ``yamc.simulate_shutdown_dose``: the decay photons of every
-                earlier irradiation are transported through its geometry. It
-                needs no source. Cells absent from it have been removed and no
-                longer emit; a cell of the same name is the same component. A
-                later step without a ``model`` stays in this one.
-            moves: Cells of ``model`` that sit away from their reference
-                position (where they were built in the model they were
-                irradiated in, unless that step moved them too), as
-                ``{cell or cell name: (dx, dy, dz)}`` in cm or a 4x4 rigid
-                transformation matrix. The activation moves with the cell;
-                ``model`` must already hold the cell at its moved position.
+            layout: Where the bodies of the model (``yamc.Body``) sit while it
+                cools, for ``yamc.simulate_shutdown_dose``, as ``{body or body
+                name: move}``. A move is a translation ``(dx, dy, dz)`` in cm
+                or a 4x4 rigid transformation matrix, applied to the body where
+                it was built, or ``None`` for a body taken out. A body not
+                listed is where it was built. Its activation moves with it, and
+                a body taken out no longer emits (what it made still decays,
+                should it come back). ``None`` keeps the previous step's
+                layout; ``{}`` puts every body back where it was built.
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -414,7 +421,7 @@ class DataUncertainty:
       (between the lines' dRI, between a normalisation and its lines, between
       gamma and x-ray spectra), so each output is evaluated at both ends:
       ``Estimate.std_dev`` takes them independent and
-      ``Estimate.std_dev_correlated`` fully correlated. A D1S dose
+      ``Estimate.std_dev_correlated`` fully correlated. A N1S dose
       (``PulseSchedule.time_correct_tally``) draws the normalisations alone;
     - ``"fission_yield"``: each fissioning parent's independent yields (MT=454),
       from the DY the evaluation states on each, drawn on the tape's own
@@ -702,9 +709,10 @@ class DoseResult:
     r"""
     The result of time-correcting a tally: dose at the selected cooling step(s).
     
-    `mean` / `std_dev` are 1-D (one selected step, when ``steps`` was a single
-    int) or 2-D (one row per selected step). `by_nuclide` maps each parent
-    radionuclide to its mean contribution, in the same shape. `times` is the
+    `mean` / `std_dev` are float64 arrays, 1-D (one selected step, when
+    ``steps`` was a single int) or 2-D (one row per selected step). `by_nuclide`
+    maps each parent radionuclide to its mean contribution, an array in the
+    same shape. `times` is the
     elapsed time (seconds) at the end of each selected step.
     
     The values are per bin, in ``units``: the tally's unit per source
@@ -775,19 +783,41 @@ class DoseResult:
         sigmas (``decay_photon_spectra_folded``), the replica count, the
         ``convergence`` target, whether every time-correction factor's sigma
         reached it (``converged``), whether the replica cap stopped the run
-        (``hit_cap``), the ones that missed (``unconverged``), and what was
+        (``hit_cap``), whether Ctrl-C stopped it at a block boundary
+        (``stopped_early``), the ones that missed (``unconverged``), and what was
         held at nominal (``not_perturbed``).
         """
     @property
-    def by_nuclide(self) -> typing.Any:
+    def by_nuclide(self) -> dict:
         r"""
-        Per-radionuclide mean contribution: ``{nuclide: values}`` in the same
-        shape as `mean`.
+        Per-radionuclide mean contribution: ``{nuclide: values}``, each an
+        array in the shape of `mean`. The values are views into one array, so
+        the dict costs no copy.
         """
     @property
     def times(self) -> typing.Any:
         r"""
         Elapsed time (seconds) at the end of each selected step.
+        """
+    @property
+    def variance_of_variance(self) -> typing.Optional[typing.Any]:
+        r"""
+        Per step and bin, the relative variance of the variance of the
+        transport's estimate, ``M4 / M2^2 - 1/n``, the shape of ``mean``,
+        from ``yamc.simulate_shutdown_dose`` (N1S); ``None`` otherwise. Above
+        0.10 a bin's ``std_dev`` is itself unreliable: a few large scores
+        carry it. Unitless, so ``to()`` leaves it as it is.
+        """
+    @property
+    def weight_window_stats(self) -> typing.Optional[typing.Any]:
+        r"""
+        What the weight windows did in the ``yamc.simulate_shutdown_dose``
+        (N1S) run behind this result, as a dict of counts with the keys of
+        ``TransportResults.weight_window_stats`` (``histories``,
+        ``particles``, ``max_particles_per_history``, ``split_events``,
+        ``split_copies``, ``roulette_kills``, ...; no ``coverage``); ``None``
+        for a run without windows and for other results. ``particles /
+        histories`` is what a history costs.
         """
     @property
     def units(self) -> builtins.list[builtins.str]:
@@ -796,6 +826,23 @@ class DoseResult:
         particle times the pulses' source rate (``"cm/s"`` for a photon
         flux, ``"pSv·cm²·cm/s"`` with dose coefficients), until ``to()``
         converts them.
+        """
+    def diagnose(self) -> list:
+        r"""
+        What the ``yamc.simulate_shutdown_dose`` (N1S) run behind this result
+        found, as dicts with ``code``, ``severity``, ``particle``, ``tally``,
+        ``message``, ``suggest``, ``values`` and ``bins`` (as
+        ``TransportResults.diagnose()`` gives them). First what the weight
+        windows did, as a single-model run reports it (``split_budget``,
+        ``weight_floor_roulettes``, ``no_window_collisions``,
+        ``splits_capped``, ...); then, for this result's tally,
+        ``step_unscored`` and ``step_undersampled`` per step (``values``
+        holds its ``step`` and ``layout``; ``bins`` index that step's row of
+        ``mean``). The run printed the warnings. An empty list for other
+        results.
+        
+        Returns:
+            list[dict]: The findings.
         """
     def to(self, units: typing.Any) -> DoseResult:
         r"""
@@ -841,6 +888,36 @@ class Element:
         
         Returns:
             List[str]: Isotope names sorted by mass number (e.g. ["Fe54", "Fe56"]).
+        """
+    def microscopic_cross_section(self, reaction: builtins.int | builtins.str, temperature: typing.Optional[builtins.str] = None) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Microscopic cross section of the element at its natural isotopic
+        abundance, in barns.
+        
+        The isotopes' cross sections weighted by their natural atom fractions,
+        on the union of their energy grids. The data loads on first use from
+        ``yani.neutron_cross_section_data``, as for
+        :meth:`Nuclide.microscopic_cross_section`.
+        
+        Args:
+            reaction (Union[int, str]): An MT number, an ENDF reaction name such
+                as ``"(n,2n)"``, or a tally score name such as
+                ``"H3-production"`` (MT 205, which ENDF calls ``"(n,Xt)"``).
+            temperature (Optional[str]): Temperature key (e.g. ``"294"``). If
+                not given, the only available temperature if there is just one,
+                else 294 K.
+        
+        Returns:
+            Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
+            the cross section in barns, on the energy grid in eV.
+        
+        Raises:
+            ValueError: If the element has no natural isotopes, the reaction name
+                is unknown, or no isotope has data for the reaction.
+        
+        Examples:
+            >>> li = yani.Element("Li")
+            >>> xs, energy = li.microscopic_cross_section("H3-production")
         """
 
 @typing.final
@@ -1233,7 +1310,7 @@ class Material:
         result returns, which keep their original's. Setting it replaces it,
         but a tally keeps the IDs it was built with. Two different Material
         objects with one ID are refused where they meet, in a ``yamc.Geometry``
-        (its cells and their mesh fills) or a ``yamc.MeshGeometry``, and a
+        (its cells and their bodies) or a ``yamc.MeshGeometry``, and a
         ``yamc.Tally`` refuses one ID listed twice.
         """
     @id.setter
@@ -1365,6 +1442,10 @@ class Material:
         transmutation stepper -- keep full precision. ``density`` then reports the
         sum of the values. This replaces the old ``Material(comp, density="sum")``.
         
+        An empty dict is a material holding nothing yet: a ``Processing``
+        destination such as a tank that only receives what is extracted, with
+        a volume and no made-up composition.
+        
         Args:
             atom_densities (dict[str, float]): nuclide name -> atoms/barn-cm.
             name (Optional[str]): Name for the material.
@@ -1425,6 +1506,28 @@ class Material:
         
         Returns:
             Dict[str, float]: nuclide -> atoms / b-cm
+        """
+    def amount(self, *, by_nuclide: builtins.bool = False, units: builtins.str = 'g') -> typing.Any:
+        r"""
+        How much of the material, or of each nuclide, there is.
+        
+        Args:
+            by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
+                of the total.
+            units (str): A mass (``"g"``, the default, or ``"kg"``), a count
+                (``"atoms"``) or an amount of substance (``"mol"``, ``"mmol"``).
+                Alone it is a total, which needs ``volume``. Per volume, such as
+                ``"g/cm3"`` or ``"atoms/cm3"``, needs nothing. Per mass, such as
+                ``"mol/kg"``, or ``"g/kg"`` for a mass fraction in thousandths,
+                needs only ``density``.
+        
+        Returns:
+            float | dict[str, float]: The amount in ``units``. Masses are
+            AME2020 atomic masses.
+        
+        Examples:
+            >>> results.get_material(tank.id, step).amount(units="g", by_nuclide=True)["H3"]
+            >>> steel.amount(units="kg")
         """
     def activity(self, *, by_nuclide: builtins.bool = False, units: builtins.str = 'Bq') -> typing.Any:
         r"""
@@ -1553,7 +1656,7 @@ class Material:
             >>> for continuum in activated.decay_photon_continua():
             ...     print(continuum.nuclide, continuum.emission_rate)
         """
-    def contact_dose(self, *, dose_quantity: builtins.str = 'absorbed-air', build_up: builtins.float = 2.0, by_nuclide: builtins.bool = False, units: typing.Optional[builtins.str] = None) -> typing.Any:
+    def contact_dose(self, *, units: builtins.str = 'Gy/h', build_up: typing.Optional[builtins.float] = None, by_nuclide: builtins.bool = False) -> typing.Any:
         r"""
         Contact dose rate from the material's own decay photons.
         
@@ -1566,7 +1669,7 @@ class Material:
         and a bigger lump of the same material reads the same.
         
         Per photon line of energy ``E`` and per-atom emission rate ``S`` the
-        estimate is ``(build_up / 2) * (response(E) / mu_material(E)) * S * E``
+        estimate is ``(B(E) / 2) * (response(E) / mu_material(E)) * S * E``
         for the absorbed dose in air, and the same without the trailing ``E``
         for the effective dose. ``mu_material`` is the material's own linear
         attenuation coefficient, built from the NIST XCOM mass attenuation
@@ -1574,10 +1677,19 @@ class Material:
         mass energy-absorption coefficient of air, or the ICRP-116 photon
         effective-dose coefficient for anterior-posterior irradiation.
         
-        Follows the FISPACT-II manual (UKAEA-CCFE-RE(21)02, Appendix C.7.1) for
-        the absorbed-air quantity. For photon lines it agrees with OpenMC's
-        ``Material.get_photon_contact_dose_rate``. A photon continuum is
-        integrated exactly under its evaluated interpolation law.
+        ``B(E)`` is the build-up factor for the photons that scatter in the
+        material and still reach the surface. By default it is taken per line
+        energy and per material from a table made by photon transport of this
+        half-space for every element from H to Pu, with a material that is not
+        one element taking the build-up of its equivalent atomic number. Lines
+        below 10 keV or above 20 MeV take the table's value at its end.
+        
+        With ``build_up`` a number it is that constant instead, the
+        FISPACT-II estimate (UKAEA-CCFE-RE(21)02, Appendix C.7.1); for photon
+        lines that agrees with OpenMC's ``Material.get_photon_contact_dose_rate``.
+        The constant 2 the FISPACT-II manual suggests is 16 to 18% high for
+        Co60 in steel. A photon continuum is integrated exactly under its
+        evaluated interpolation law either way.
         
         Bremsstrahlung from decay electrons is not modelled, and nuclides whose
         radiation the chain file does not describe contribute nothing. Photon
@@ -1586,19 +1698,16 @@ class Material:
         continuum is integrated over its part of that range.
         
         Args:
-            dose_quantity (str): ``'absorbed-air'`` for the absorbed dose in air
-                in Gy/h (the default, following FISPACT-II), or ``'effective'``
-                for the ICRP-116 effective dose in Sv/h.
-            build_up (float): Build-up factor standing in for the photons that
-                scatter in the slab and still arrive. Default 2.0, as the
-                FISPACT-II manual suggests.
+            units (str): The dose rate, and through it the dose quantity: a
+                rate in Sv (``"uSv/h"``, ``"mSv/h"``) is the ICRP-116 effective
+                dose, and a rate in Gy (``"Gy/h"``, the default, following
+                FISPACT-II, or ``"uGy/h"``) the absorbed dose in air.
+            build_up (float | None): ``None`` (the default) for the tabulated
+                build-up per line and material, or a constant factor for every
+                line, such as the 2.0 FISPACT-II suggests, to force a value or
+                reproduce earlier results.
             by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
                 of the total. Nuclides that contribute nothing are left out.
-            units (str | None): The unit of the dose rate. ``None`` (the
-                default) gives Gy/h for ``'absorbed-air'`` and Sv/h for
-                ``'effective'``; any rate of the same kind is accepted, such as
-                ``"uGy/h"`` or ``"mGy/h"`` for the absorbed dose and
-                ``"uSv/h"`` or ``"mSv/h"`` for the effective dose.
         
         Returns:
             float | dict[str, float]: Contact dose rate in ``units``.
@@ -1617,9 +1726,9 @@ class Material:
             380.088...
             >>> activated.contact_dose(by_nuclide=True)
             {'Co60': 380.088...}
-            >>> activated.contact_dose(dose_quantity='effective')
+            >>> activated.contact_dose(units='Sv/h')
             380.728...
-            >>> activated.contact_dose(dose_quantity='effective', units='mSv/h')
+            >>> activated.contact_dose(units='mSv/h')
             380728.0...
         """
     def clearance_index(self, limit_set: builtins.str, *, metal: builtins.bool = False, apply_default_limit: builtins.bool = True, exclude_daughters: builtins.bool = True) -> ClearanceResult:
@@ -1629,7 +1738,11 @@ class Material:
         Each radionuclide's activity is divided by its limit in the set and the
         ratios are summed; the material meets the limits when the sum is below
         the set's threshold, normally 1. The limit sets cover UK, German, US, EU
-        and IAEA clearance, exemption and disposal tables, and come from the
+        and IAEA clearance, exemption and disposal tables, and the UK LLW and
+        VLLW waste categories (``"UK_LLW"``, ``"UK_VLLW"``), which limit gross
+        activity rather than each nuclide, so their ``index`` is the largest
+        of their limits' ratios and ``ClearanceResult.gross`` gives each. They
+        come from the
         ``radiological-material-clearance-finder`` crate, whose documentation
         describes each one and where its numbers come from.
         
@@ -1699,6 +1812,72 @@ class Material:
             >>> [name for name, r in results.items() if r.clearable]
             ['Fetter', 'NRC_long', ...]
         """
+    def time_below(self, limit: builtins.float, units: builtins.str, *, time_units: builtins.str = 's') -> builtins.float:
+        r"""
+        How long this material must decay before a quantity stays below a
+        limit.
+        
+        The unit says which quantity: an activity for a unit such as ``"Bq"``,
+        ``"Bq/g"`` or ``"Ci"``, a decay heat for ``"W"``, ``"W/kg"`` or
+        ``"MeV/s"``, and a contact dose rate for ``"Sv/h"`` (effective dose) or
+        ``"Gy/h"`` (absorbed dose in air), with any SI prefix. The values are
+        those ``activity``, ``decay_heat`` and ``contact_dose`` give (contact
+        dose with the tabulated build-up).
+        
+        The inventory is decayed exactly, on the configured transmutation
+        chain, to whatever time it takes, so the answer does not depend on a
+        cooling schedule's steps and is never cut off at the last of them.
+        Call it on the material at shutdown, such as the irradiated step of
+        ``results.step_materials(...)``.
+        
+        The time returned is the one after which the limit holds for good. A
+        daughter growing in can lift a quantity back over a limit it had passed,
+        and passing it only to fail it later is not meeting it. Every
+        radionuclide decays away in the end, so a positive limit is always met.
+        
+        Args:
+            limit (float): The limit, in ``units``.
+            units (str): The unit of ``limit``, which also picks the quantity.
+                A total (``"Bq"``, ``"W"``) needs the material's ``volume``.
+            time_units (str): The unit of the time returned: ``"s"`` (the
+                default), ``"min"``, ``"h"``, ``"d"`` or ``"a"``.
+        
+        Returns:
+            float: The decay time, zero if the limit holds from the start.
+        
+        Examples:
+            >>> shutdown = results.step_materials(material_id=tile.id)[1]
+            >>> shutdown.time_below(10, "uSv/h", time_units="a")
+            1.1...e+05
+        """
+    def time_to_clear(self, limit_set: builtins.str, *, metal: builtins.bool = False, apply_default_limit: builtins.bool = True, exclude_daughters: builtins.bool = True, time_units: builtins.str = 's') -> builtins.float:
+        r"""
+        How long this material must decay before it meets a clearance limit
+        set for good.
+        
+        The assessment is ``clearance_index``'s, made on the inventory decayed
+        exactly on the configured transmutation chain, so the answer does not
+        depend on a cooling schedule's steps. As for ``time_below``, the time is
+        the one after which the material stays clear.
+        
+        Args:
+            limit_set (str): Name of the limit set, such as
+                ``"UK_EPR16_out_of_scope"``.
+            metal (bool): As for ``clearance_index()``.
+            apply_default_limit (bool): As for ``clearance_index()``.
+            exclude_daughters (bool): As for ``clearance_index()``.
+            time_units (str): The unit of the time returned, as for
+                ``time_below``.
+        
+        Returns:
+            float: The decay time, zero if the material is clear from the start.
+        
+        Raises:
+            KeyError: If no limit set has that name.
+        
+        Examples:
+            >>> shutdown.time_to_clear("UK_EPR16_out_of_scope", time_units="a")
+        """
     def macroscopic_cross_section(self, reaction: builtins.int | builtins.str, temperature: typing.Optional[builtins.str] = None) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float]]:
         r"""
         Calculate macroscopic cross section for a specific reaction.
@@ -1708,7 +1887,9 @@ class Material:
         for that reaction.
         
         Args:
-            reaction (Union[int, str]): Either an MT number or reaction name.
+            reaction (Union[int, str]): An MT number, an ENDF reaction name such
+                as ``"(n,gamma)"``, or a tally score name such as
+                ``"H3-production"`` (MT 205, which ENDF calls ``"(n,Xt)"``).
             temperature (Optional[str]): Temperature key (e.g., "294"). If not provided,
                 uses material.temperature, else the only available temperature if
                 there is just one, else 294 K.
@@ -1716,6 +1897,10 @@ class Material:
         Returns:
             Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
             the macroscopic cross section in 1/cm, on the energy grid in eV.
+        
+        Raises:
+            ValueError: If the reaction name is unknown, or no nuclide of the
+                material has data for the reaction.
         """
     def transmute(self, schedule: typing.Any, data_uncertainty: typing.Optional[DataUncertainty] = None, self_shielding_chord: typing.Optional[builtins.float] = None, self_shielding_shape: typing.Optional[typing.Any] = None, displacement_damage: builtins.bool = False, displacement_energies: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, product_threshold: builtins.float = 1e-12) -> TransmutationResults:
         r"""
@@ -2291,12 +2476,20 @@ class Nuclide:
                 - energy (Optional[List[float]]): Present when reaction has its own grid
         """
     @property
-    def reaction_mts(self) -> typing.Optional[builtins.list[builtins.int]]:
+    def reaction_mts(self) -> builtins.list[builtins.int]:
         r"""
-        List of MT numbers available for the (first) loaded temperature.
+        The MT numbers the nuclide has reaction data for, sorted.
+        
+        When no data has been loaded yet it loads from
+        ``yani.neutron_cross_section_data``, as
+        :meth:`microscopic_cross_section` does.
         
         Returns:
-            Optional[List[int]]: List of MT identifiers or None if no data.
+            List[int]: The MT numbers.
+        
+        Raises:
+            ValueError: If no data is loaded and none can be: the nuclide has no
+                name, or no cross-section library is configured for it.
         """
     @property
     def energy(self) -> typing.Optional[typing.Any]:
@@ -2400,8 +2593,9 @@ class Nuclide:
         Get microscopic cross section data for a specific reaction and temperature.
         
         Args:
-            reaction (Union[int, str]): Either an ENDF/MT number (int) or reaction name (str)
-                like "(n,gamma)", "(n,elastic)", "fission", etc.
+            reaction (Union[int, str]): An ENDF/MT number (int), an ENDF reaction
+                name such as "(n,gamma)" or "fission", or a tally score name such
+                as "H3-production" (MT 205, which ENDF calls "(n,Xt)").
             temperature (Optional[str]): Temperature to use. If None, uses the single
                 loaded temperature if only one is available.
         
@@ -2755,14 +2949,9 @@ class Pulse:
     for `duration`.
     """
     @property
-    def model(self) -> typing.Optional[typing.Any]:
+    def layout(self) -> typing.Optional[builtins.dict[builtins.str, typing.Optional[builtins.list[builtins.list[builtins.float]]]]]:
         r"""
-        The Model this pulse irradiates, or ``None``.
-        """
-    @property
-    def moves(self) -> builtins.dict[builtins.str, builtins.list[builtins.list[builtins.float]]]:
-        r"""
-        The moved cells, ``{name: 4x4 matrix}``.
+        The layout given, ``{body name: 4x4 matrix or None}``, or ``None``.
         """
     @property
     def source(self) -> typing.Optional[typing.Any]:
@@ -2789,7 +2978,7 @@ class Pulse:
         r"""
         Pulse duration in seconds.
         """
-    def __new__(cls, rate: builtins.float, duration: typing.Any, source: typing.Optional[typing.Any] = None, flux_std_dev: typing.Optional[typing.Sequence[builtins.float]] = None, flux_covariance: typing.Optional[typing.Sequence[typing.Sequence[builtins.float]]] = None, model: typing.Optional[typing.Any] = None, moves: typing.Optional[typing.Any] = None) -> Pulse:
+    def __new__(cls, rate: builtins.float, duration: typing.Any, source: typing.Optional[typing.Any] = None, flux_std_dev: typing.Optional[typing.Sequence[builtins.float]] = None, flux_covariance: typing.Optional[typing.Sequence[typing.Sequence[builtins.float]]] = None, layout: typing.Optional[typing.Any] = None) -> Pulse:
         r"""
         Create an irradiation pulse.
         
@@ -2829,15 +3018,10 @@ class Pulse:
                 the other. It must be symmetric and positive semi-definite, and
                 is checked. Each replica's flux perturbation is drawn through
                 its factor, so correlated bins move together.
-            model: The yani ``Model`` this pulse irradiates, for
-                ``yamc.simulate_shutdown_dose``: its geometry, materials and
-                neutron source are the machine during this pulse. Give it
-                instead of ``source``. A later step without a ``model`` stays in
-                this one.
-            moves: Cells of ``model`` that sit away from their reference
-                position, as ``{cell or cell name: (dx, dy, dz)}`` in cm or a
-                4x4 rigid transformation matrix. Only with ``model``; see
-                ``Cooldown`` for how moves work.
+            layout: Where the bodies of the model sit during this pulse, for
+                ``yamc.simulate_shutdown_dose``; see ``Cooldown``. ``None``
+                keeps the previous step's layout (the bodies where they were
+                built, for the first step).
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -2855,6 +3039,19 @@ class PulseSchedule:
         The distinct neutron sources used by the pulses, in first-appearance
         order. For a mixed-spectrum schedule, pass ``time_correct_tally`` a dict
         mapping each of these to its transport run's tally result.
+        """
+    @property
+    def duration(self) -> builtins.float:
+        r"""
+        The whole timeline in seconds, pulses and cooldowns.
+        """
+    @property
+    def fluence(self) -> builtins.float:
+        r"""
+        Each pulse's ``rate`` times its duration, summed: n/cm² when the rates
+        are flux magnitudes (``Material.transmute``), n when they are source
+        strengths (``Model.simulate_transmutation``). ``fluence / duration``
+        is the rate of the pulse that averages the schedule.
         """
     def __new__(cls, steps: typing.Any) -> PulseSchedule:
         r"""
@@ -3351,7 +3548,7 @@ class TransmutationChain:
     @property
     def photon_sources(self) -> typing.Any:
         r"""
-        Decay photon sources of each nuclide that has them (D1S data).
+        Decay photon sources of each nuclide that has them (N1S data).
         
         A source is lines or a continuum, and the two are in different units,
         so each one says which it is. Each ENDF spectrum is its own source, so
@@ -3449,16 +3646,18 @@ class TransmutationResults:
         - ``decay_library``: the decay data the run read, as configured;
         - ``volume``: the material's volume in cm^3, or ``None``;
         - ``fate_unknown``: per nuclide, ``atoms_per_barn_cm`` at each state
-          (index 0 is the initial composition), ``production_rate`` over each
-          step and ``activity_bound`` at each state, both per barn-cm per
-          second, and ``produced_by`` (``"<parent> <reaction>"``,
+          (index 0 is the initial composition), ``production_rate`` over the
+          step that ends at each state (0 at the initial composition) and
+          ``activity_bound`` at each state, both per barn-cm per second, and ``produced_by`` (``"<parent> <reaction>"``,
           ``"<parent> decay"`` or ``"<parent> fission"``). The bound holds
           whatever the half-life: activity is never more than the largest
           production rate so far, taken here over each step's average;
-        - ``fission_without_yields``: per nuclide, its ``fission_rate`` in each
-          step, per barn-cm per second;
-        - ``unknown_fission_share``: per step, the share of the whole fission
-          rate whose products are unknown.
+        - ``fission_without_yields``: per nuclide, its ``fission_rate`` over
+          the step that ends at each state, per barn-cm per second;
+        - ``unknown_fission_share``: for the step that ends at each state, the
+          share of the whole fission rate whose products are unknown.
+        
+        Every list is indexed as ``times``; a per-step one is 0 at index 0.
         
         Every entry names a gap of the library the run read, which is what its
         evaluators would need to fill it. A material whose answer rests on
@@ -3468,12 +3667,27 @@ class TransmutationResults:
     @property
     def times(self) -> builtins.list[builtins.float]:
         r"""
-        Cumulative times [s] including t=0.
+        Cumulative times [s], one per state: 0 for the initial composition,
+        then the end of each step.
+        
+        Every per-step list and every ``step`` argument shares this index:
+        ``step`` 0 is the initial composition and ``step`` ``i`` the state at
+        ``times[i]``, which step ``i`` ends in. Something that belongs to a
+        step rather than a state, such as its duration, its source rate or its
+        reaction rates, is reported at the state the step ends in.
+        
+        Raises when a batch solved its materials on different timelines;
+        ``get_material_times(material_id)`` gives each one's.
         """
     @property
     def timesteps(self) -> builtins.list[builtins.float]:
         r"""
-        Timesteps used [s].
+        Duration of each step [s], indexed as ``times``: entry ``i`` is the
+        step that ends at ``times[i]``, and entry 0, the initial composition
+        that no step led to, is 0.
+        
+        Raises when a batch solved its materials on different timelines, as
+        ``times`` does.
         """
     @property
     def collapse_reuse(self) -> typing.Optional[dict]:
@@ -3520,17 +3734,51 @@ class TransmutationResults:
     @property
     def num_steps(self) -> builtins.int:
         r"""
-        Number of transmutation steps.
+        Number of steps; ``times`` and every per-step list hold one more
+        entry, for the initial composition.
+        
+        Raises when a batch solved its materials on different timelines, as
+        ``times`` does.
         """
     @property
     def material_ids(self) -> builtins.list[builtins.int]:
         r"""
         List of material IDs that were transmuted.
         """
+    def get_material_times(self, material_id: builtins.int) -> builtins.list[builtins.float]:
+        r"""
+        Cumulative times [s] of ``material_id``'s states, indexed as its
+        per-step lists: ``times`` when every material shares one timeline, and
+        that material's own when a batch solved materials on different ones.
+        Empty if the material is not in the results.
+        """
+    def cooling_times(self, material_id: builtins.int, units: builtins.str = 's') -> builtins.list[builtins.float]:
+        r"""
+        Time since shutdown for each state, indexed as ``times``.
+        
+        Shutdown is the end of the material's last step with a non-zero source
+        rate, so a cooling curve's x axis is one call; a state before it has a
+        negative time. A schedule that never irradiates cools from the start.
+        
+        Args:
+            material_id: Material ID number.
+            units (str): Time unit, ``"s"`` by default, or ``"h"``, ``"d"``,
+                ``"a"`` for years and the like.
+        
+        Returns:
+            list[float]: Empty if the material is not in the results, as for
+            ``step_materials``.
+        
+        Examples:
+            >>> # A single pulse then cooling: step 1 is shutdown, cooling follows.
+            >>> years = results.cooling_times(m.id, units="a")[2:]
+            >>> doses = [mat.contact_dose(units="uSv/h") for mat in results.step_materials(m.id)[2:]]
+        """
     def get_source_rates(self, material_id: builtins.int) -> typing.Optional[builtins.list[builtins.float]]:
         r"""
-        The rate each step drove a material at, one per timestep, zero for a
-        cooldown.
+        The rate each step drove a material at, indexed as ``times``: entry
+        ``i`` is the step that ends at ``times[i]``, zero for a cooldown, and
+        entry 0, the initial composition, is zero.
         
         A spectrum solve (``Material.transmute``, ``transmute``) gives each
         material's own flux magnitude in n/cm^2/s, which differs between
@@ -3610,7 +3858,8 @@ class TransmutationResults:
         
         Args:
             material_id: Material ID number.
-            step: Schedule step index, as in ``get_reaction_rates``.
+            step: The step that ends at ``times[step]``, as
+                ``get_reaction_rates`` takes it.
         """
     def get_nuclide_evolution(self, material_id: builtins.int, nuclide: builtins.str) -> typing.Optional[builtins.list[builtins.float]]:
         r"""
@@ -3827,7 +4076,7 @@ class TransmutationResults:
             ValueError: if a total is asked for and the material has no
                 ``volume`` in cm^3, or ``units`` is not a power.
         """
-    def get_contact_dose_uncertainty(self, material_id: builtins.int, step: builtins.int, *, dose_quantity: builtins.str = 'absorbed-air', build_up: builtins.float = 2.0, by_nuclide: builtins.bool = False, units: typing.Optional[builtins.str] = None) -> typing.Any:
+    def get_contact_dose_uncertainty(self, material_id: builtins.int, step: builtins.int, *, units: builtins.str = 'Gy/h', build_up: typing.Optional[builtins.float] = None, by_nuclide: builtins.bool = False) -> typing.Any:
         r"""
         Contact dose rate at one timestep, with the nuclear-data spread on it.
         
@@ -3847,7 +4096,7 @@ class TransmutationResults:
         photon line intensities and energies and continuum normalisations when
         the ``"decay_photon_lines"`` source is on. The photon attenuation
         (XCOM), air energy absorption (NIST SRD 126), ICRP-116 dose
-        coefficients and the build-up factor are held at their nominal values
+        coefficients and the build-up factors are held at their nominal values
         and contribute nothing to it.
         
         With the ``"decay_photon_lines"`` source on, the band is a range:
@@ -3865,14 +4114,14 @@ class TransmutationResults:
             step: Timestep index (0 = initial composition). As in
                 ``get_activity_uncertainty``, step 0 has a spread whenever the
                 ``"half_life"`` or ``"decay_photon_lines"`` source is sampled.
-            dose_quantity (str): ``'absorbed-air'`` (Gy/h, the default) or
-                ``'effective'`` (Sv/h), as ``Material.contact_dose`` takes them.
-            build_up (float): Build-up factor, a plain multiplier on the answer.
+            units (str): As ``Material.contact_dose`` takes it: a rate in Sv
+                (``"uSv/h"``) for the effective dose, or in Gy (``"Gy/h"``, the
+                default) for the absorbed dose in air.
+            build_up (float | None): As ``Material.contact_dose`` takes it:
+                ``None`` (the default) for the tabulated build-up per line and
+                material, or a constant factor.
             by_nuclide (bool): Return a ``dict[str, Estimate]`` instead of one
                 ``Estimate`` for the total.
-            units (str | None): As ``Material.contact_dose`` takes it: ``None``
-                for Gy/h or Sv/h, or a rate of the same kind such as ``"uGy/h"``
-                or ``"mSv/h"``.
         
         Returns:
             Estimate | dict[str, Estimate] | None: None if the transmutation
@@ -4366,10 +4615,11 @@ class TransmutationResults:
           perturbed cross section on a transport run, and the per-branch decay
           emission of a parent whose branching was drawn.
         - ``samples`` / ``converged`` / ``convergence`` / ``hit_cap`` /
-          ``unconverged``: how many replicas ran; whether every tracked sigma
-          reached the target, ``convergence``, for the standard error of a
-          sigma relative to it; whether the 1024-replica cap stopped the run
-          first; and, worst first, every sigma that missed, as dicts of
+          ``stopped_early`` / ``unconverged``: how many replicas ran; whether
+          every tracked sigma reached the target, ``convergence``, for the
+          standard error of a sigma relative to it; whether the 1024-replica
+          cap stopped the run first; whether Ctrl-C stopped it at a block
+          boundary, with the replicas done then; and, worst first, every sigma that missed, as dicts of
           ``output`` (``"density"``, ``"activity"``, ``"decay_heat"`` or
           ``"decay_photon_rate"``), ``nuclide`` (``None`` for a total),
           ``step`` and the ``relative_standard_error`` it reached. Listed with
@@ -4487,8 +4737,9 @@ class TransmutationResults:
             material_id: Material ID number.
         
         Returns:
-            list[dict | None] | None: one entry per schedule step, indexed as
-            ``timesteps``, ``None`` for a decay-only step. ``None`` for a
+            list[dict | None] | None: indexed as ``times``, entry ``i`` for the
+            step that ends there, and ``None`` for the initial composition and
+            for a decay-only step. ``None`` for a
             material not in the results, and for every material of a solve that
             is not transport-coupled, whose rates do not change over a step.
         
@@ -4526,19 +4777,18 @@ class TransmutationResults:
         """
     def step_materials(self, material_id: builtins.int) -> builtins.list[Material]:
         r"""
-        Composition at the end of each schedule step, without the initial one.
-        
-        Indexed as ``timesteps``, so entry ``i`` is the state at the end of step
-        ``i`` and pairs with ``get_reaction_rates(material_id, i)``. This is the
-        list ``Material.transmute`` used to return on its own. Each keeps
-        ``material_id``, as ``get_material`` says.
+        Composition at every state, indexed as ``times``: entry 0 is the
+        initial composition and entry ``i`` the state step ``i`` ends in, so
+        ``zip(results.cooling_times(mid), results.step_materials(mid))`` pairs
+        each with its time. Each keeps ``material_id``, as ``get_material``
+        says.
         
         Args:
             material_id: Material ID number.
         
         Returns:
-            List[Material]: One material per step; empty if the material is
-            unknown or was never stepped.
+            List[Material]: One material per state; empty if the material is
+            unknown.
         """
     def get_final_material(self, material_id: builtins.int) -> typing.Optional[Material]:
         r"""
@@ -4588,8 +4838,10 @@ class TransmutationResults:
         
         Raises:
             ValueError: If ``element`` has no dpa: it is not in the material
-                on an irradiated step, or it is a transmutation product with no
-                displacement threshold energy.
+                on an irradiated step, or it has no displacement threshold
+                energy. With ``element`` omitted, if an element the material
+                starts with has none, naming it and its atom fraction: each
+                other element's dpa is still given.
         """
     def get_damage_energy(self, material_id: builtins.int, element: typing.Optional[builtins.str] = None) -> typing.Optional[builtins.list[builtins.float]]:
         r"""
@@ -4722,9 +4974,9 @@ class TransmutationResults:
         
         Args:
             material_id: Material ID number.
-            step: Schedule step index, the same index as ``timesteps`` and
-                ``get_source_rates``. This is one less than the ``step`` the
-                composition getters take, where 0 is the initial composition.
+            step: The step, indexed as ``times``: ``step`` ``i`` is the step
+                that ends at ``times[i]``, from 1 to ``num_steps``. Step 0 is
+                the initial composition, which no step led to, and is refused.
         
         Returns:
             dict[str, dict[str, list[tuple[str | None, float]]]] | None: parent
@@ -4735,7 +4987,7 @@ class TransmutationResults:
             or the step is unknown.
         
         Examples:
-            >>> rates = results.get_reaction_rates(material_id=1, step=0)
+            >>> rates = results.get_reaction_rates(material_id=1, step=1)
             >>> rates["Fe56"]["(n,gamma)"]
             [('Fe57', 1.7e-09)]
             >>> # share of Mn56 production arriving down each route
@@ -4777,7 +5029,8 @@ class TransmutationResults:
             nuclide: The parent the reaction happens on, e.g. ``"W186"``.
             kind: The reaction, spelled as the chain spells it, e.g.
                 ``"(n,gamma)"``.
-            step: Schedule step index, as ``get_reaction_rates`` takes it.
+            step: The step that ends at ``times[step]``, as
+                ``get_reaction_rates`` takes it.
         
         Returns:
             dict | None: ``boundaries``, the group boundaries [eV] ascending and
@@ -4792,7 +5045,7 @@ class TransmutationResults:
         
         Examples:
             >>> spectrum = results.get_reaction_rate_spectrum(
-            ...     material_id=1, nuclide="W186", kind="(n,gamma)", step=0
+            ...     material_id=1, nuclide="W186", kind="(n,gamma)", step=1
             ... )
             >>> sum(spectrum["rates"])  # the collapsed rate
             1.9e-09
@@ -4837,8 +5090,8 @@ class TransmutationResults:
         
         Args:
             material_id: Material ID number.
-            step: Schedule step index, the same index ``get_reaction_rates``
-                takes, which is one less than the composition getters' step.
+            step: The step that ends at ``times[step]``, as
+                ``get_reaction_rates`` takes it.
         
         Returns:
             list[dict] | None: one entry per splitting channel, most produced
@@ -4850,7 +5103,7 @@ class TransmutationResults:
             last rather than being dropped.
         
         Examples:
-            >>> results.get_isomeric_branching(material_id=1, step=0)[0]
+            >>> results.get_isomeric_branching(material_id=1, step=1)[0]
             {'parent': 'W186', 'reaction': '(n,2n)', 'production': 9.35e-14,
              'split': [('W185_m1', 0.535), ('W185', 0.465)]}
         """
@@ -4899,7 +5152,8 @@ class TransmutationResults:
         
         Args:
             material_id: Material ID number.
-            step: Schedule step index, as ``get_reaction_rates`` takes it.
+            step: The step that ends at ``times[step]``, as
+                ``get_reaction_rates`` takes it.
         
         Returns:
             dict | None: ``channels``, ``dropped``, ``unmodelled_mt5``,
@@ -4930,7 +5184,7 @@ class TransmutationResults:
             first. Empty for a decay-only step.
         
         Examples:
-            >>> report = results.get_branching_report(material_id=1, step=0)
+            >>> report = results.get_branching_report(material_id=1, step=1)
             >>> report["channels"][0]["representation"]
             'absolute'
             >>> # A Nb93 foil, transmutation_branch_ratios = ["irdff-ii", "endf-b8.1"]
@@ -4964,7 +5218,8 @@ class TransmutationResults:
         Args:
             material_id: Material ID number.
             product: The nuclide whose production is being explained.
-            step: Schedule step index, as ``get_reaction_rates`` takes it.
+            step: The step that ends at ``times[step]``, as
+                ``get_reaction_rates`` takes it.
             reaction_depth (int): Neutron reactions a route may use. 1 is what
                 the published pathway tables carry.
             decay_depth (int): Decays a route may follow after them.
@@ -4981,7 +5236,7 @@ class TransmutationResults:
             material, the step, or the chain is unknown.
         
         Examples:
-            >>> for r in results.get_production_routes(1, "W185", 0):
+            >>> for r in results.get_production_routes(1, "W185", 1):
             ...     print(f"{r['route']:<32} {r['share']:.1%}")
             W186(n,2n)W185_m1(IT)W185        53.0%
             W186(n,2n)W185                   46.8%
@@ -5486,9 +5741,112 @@ def cooldown_steps(start: typing.Any, stop: typing.Any, n: builtins.int, spacing
     evenly spaced PLOTTED points means log-spaced times.
     """
 
+def cooldown_to(times: typing.Sequence[typing.Any]) -> builtins.list[Cooldown]:
+    r"""
+    Cooling steps that end at the given times after shutdown, so a decay
+    curve is reported at exactly those times: ``[(1, "min"), (1, "h"),
+    (1, "d")]`` gives steps of 1 min, 59 min and 23 h.
+    
+    Args:
+        times (list[float | tuple]): Times after shutdown, increasing, each in
+            seconds or as ``(value, unit)``.
+    
+    Returns:
+        list[Cooldown]: One step per time.
+    """
+
 def create_test_reaction_product() -> ReactionProduct:
     r"""
     Test function to create a simple reaction product for testing
+    """
+
+def download_library(keyword: builtins.str, *, parts: typing.Optional[typing.Sequence[builtins.str]] = None, path: typing.Optional[builtins.str] = None) -> dict:
+    r"""
+    Download a whole published nuclear-data library, or some parts of it, for
+    use without a connection.
+    
+    Fetches every file of the release the library keyword resolves to now,
+    each checked against the size and sha256 the release's ``manifest.json``
+    gives it, as every download is. A file that does not match is refused,
+    naming it.
+    
+    By default the files go into the release's folder in :func:`cache_dir`,
+    where a run looks first, so every later run that names the keyword finds
+    them there and needs no connection:
+    
+    .. code-block:: python
+    
+        download_library("endf-b8.1")
+        neutron_cross_section_data = "endf-b8.1"
+    
+    With ``path`` they go into that folder instead, as a copy to keep. Only the
+    latest release of each library is hosted, so a copy is how to hold one
+    release fixed for as long as you like. It holds the release's
+    ``manifest.json`` byte for byte, so it is a library folder that every data
+    setting can name, and :func:`verify_library` checks it:
+    
+    .. code-block:: python
+    
+        download_library("endf-b8.1", path="/data/endf-b8.1")
+        neutron_cross_section_data = "/data/endf-b8.1"
+        transmutation_decay_data = "/data/endf-b8.1"
+    
+    Each file of a copy is copied from the cache when the cache holds it (and
+    the copy matches the manifest), and downloaded otherwise. A copy adds
+    nothing to the cache.
+    
+    Running it again fetches only what is not there yet, so an interrupted
+    download resumes, and a copy of some parts is completed by naming more.
+    Files are fetched several nuclides at a time, and each nuclide's files are
+    moved into place together once all of them have matched the manifest. A
+    ``<keyword> release <release>: k of N file(s)`` line reports progress.
+    
+    Parameters
+    ----------
+    keyword : str
+        The library: ``"endf-b8.1"``, ``"jeff-4.0"``, ``"jendl-5.0"``,
+        ``"tendl-2025"``, ``"tendl-2017"``, ``"fendl-3.2d"``, ``"irdff-ii"``,
+        ``"ukdd-2012"``, ``"ukdd-2020"`` or ``"ukfy-4.2"``.
+    parts : list of str, optional
+        Only these parts, of ``"neutron"``, ``"photon"``, ``"photonuclear"``,
+        ``"thermal"``, ``"decay"``, ``"reactions"``, ``"fission_yields"`` and
+        ``"branching"``, the names :func:`generate_library` uses. The default is
+        every part the release publishes, and a part it does not publish is
+        refused. The release's ``NOTICE.md`` (who made the library and what to
+        cite) comes with any selection. A copy of some parts keeps the whole
+        release's manifest, so :func:`verify_library` reports the other parts'
+        files missing. Temperatures cannot be chosen: a nuclide's files hold
+        all of its temperatures, and the manifest pins each file whole.
+    path : str, optional
+        A folder for a copy of your own, created if absent. It must be new,
+        empty or an earlier copy of the same release, and not inside
+        :func:`cache_dir`. Files it already holds are re-hashed: kept when they
+        match the manifest and fetched again when they do not.
+    
+    Returns
+    -------
+    dict
+        ``keyword``, ``release`` and ``manifest_sha256`` identify the release.
+        ``path`` is the folder holding it (the release's folder in the cache,
+        or ``path``), ``parts`` the parts fetched, and ``file_count`` and
+        ``total_bytes`` count their files, all of which the folder now holds.
+        Of those, ``downloaded`` (with ``downloaded_bytes``) came from the
+        origin, ``copied`` (with ``copied_bytes``) from the cache, and
+        ``already_present`` were in the folder already.
+    
+    Raises
+    ------
+    ValueError
+        An unknown keyword or part, or an empty ``parts``.
+    RuntimeError
+        The data origin could not be reached (the release to download is the
+        one it names; runs still read what the cache holds), the release does
+        not publish a part named, ``path`` is a folder a copy cannot go into,
+        or a file failed its check. Whatever was in place stays, and running
+        again fetches only the rest.
+    KeyboardInterrupt
+        On Ctrl-C, once the files being fetched finish. Running again fetches
+        only the rest.
     """
 
 def enriched(fraction: builtins.float, *, target: builtins.str, percent: builtins.float, fraction_type: builtins.str = 'atom') -> Enriched:
@@ -5692,6 +6050,11 @@ def get_transmutation_reactions() -> typing.Optional[builtins.str | typing.Liter
     is unset.
     """
 
+def get_verbose() -> builtins.list[builtins.str]:
+    r"""
+    Get what yani prints, as the list of flags set (see :func:`set_verbose`).
+    """
+
 def group_structure(name: builtins.str) -> builtins.list[builtins.float]:
     r"""
     Energy boundaries of a built-in group structure, in eV.
@@ -5738,6 +6101,41 @@ def group_structure_names() -> builtins.list[builtins.str]:
         {'XMAS-172': 172, 'VITAMIN-J-175': 175}
     """
 
+def largest_contributors(materials: typing.Sequence[Material], units: builtins.str, count: builtins.int = 5) -> dict:
+    r"""
+    The dominant nuclides over a series of steps, and the rest summed.
+    
+    The dominant nuclides are the ``count`` with the largest share of the total,
+    at any of the steps, of the quantity ``units`` measures: activity for a unit
+    such as ``"Bq"``, ``"TBq"``, ``"Ci"`` or ``"Bq/kg"``, decay heat for ``"W"``,
+    ``"MeV/s"`` or ``"W/kg"``, and contact dose rate for ``"Gy/h"`` (absorbed
+    dose in air) or ``"Sv/h"`` (effective dose), with any SI prefix. Ranking by
+    share rather than by value keeps a long-lived nuclide that carries the late
+    tail of a cooling curve, however far below the starting total that tail is.
+    The values are those ``activity``, ``decay_heat`` and ``contact_dose`` give
+    in those units (contact dose with the tabulated build-up). Every other
+    nuclide is summed into ``"other"``, so at every step the values add up to
+    the total.
+    
+    Args:
+        materials: One ``Material`` per step, such as
+            ``results.step_materials(material_id=...)`` or a slice of it.
+        units: The unit to rank and report in, which also picks the quantity.
+            A total (``"Bq"``, ``"W"``) needs the material's ``volume``; per
+            volume or per mass does not.
+        count: How many nuclides to keep. Defaults to 5.
+    
+    Returns:
+        dict[str, list[float]]: Nuclide to its value in ``units`` at every
+        step, in descending order of largest share (ties by name), followed by
+        ``"other"``, the sum of every nuclide not kept, at every step.
+    
+    Examples:
+        >>> steps = results.step_materials(material_id=foil.id)
+        >>> series = yani.largest_contributors(steps, units="Bq")
+        >>> list(series)   # the five dominant nuclides, then "other"
+    """
+
 def lookup_neutron_cross_section_data(nuclide: builtins.str) -> typing.Optional[builtins.str]:
     r"""
     Look up the cross-section data path for a single nuclide, applying the global
@@ -5747,6 +6145,27 @@ def lookup_neutron_cross_section_data(nuclide: builtins.str) -> typing.Optional[
 def lookup_photon_cross_section_data(element: builtins.str) -> typing.Optional[builtins.str]:
     r"""
     Resolve one photon element from the explicit photon selection only.
+    """
+
+def pulse_train(pulse: Pulse, dwell: typing.Any, count: builtins.int) -> list[Pulse | Cooldown]:
+    r"""
+    ``count`` pulses with a dwell between each, ending on a burn: the steps of
+    a pulsed machine's operation, ``[pulse, dwell, pulse, ..., pulse]``.
+    
+    Args:
+        pulse (Pulse): One burn, repeated (the same object, so its source is
+            shared by every burn).
+        dwell (float | tuple): The time between burns, in seconds or as
+            ``(value, unit)``.
+        count (int): How many burns.
+    
+    Returns:
+        list[Pulse | Cooldown]: ``2 * count - 1`` steps. ``PulseSchedule(...)``
+        of them gives the train's ``duration`` and ``fluence``.
+    
+    Examples:
+        >>> train = yani.pulse_train(burn, (10, "min"), 332)
+        >>> schedule = yani.PulseSchedule(train + yani.cooldown_to([(1, "d"), (1, "a")]))
     """
 
 def radionuclide_production(neutron_files: typing.Sequence[builtins.str]) -> list:
@@ -6015,7 +6434,7 @@ def set_transmutation_reactions(value: typing.Optional[builtins.str | typing.Lit
     r"""
     Set the reaction-topology source.
     
-    Pass a library keyword or a path to choose one. An irradiation, a D1S
+    Pass a library keyword or a path to choose one. An irradiation, a N1S
     decay-photon run, ``Model.radionuclides`` and
     ``PulseSchedule.time_correct_tally`` read it, and there is no default
     library, so one with it unset is refused before any work, naming the
@@ -6025,6 +6444,19 @@ def set_transmutation_reactions(value: typing.Optional[builtins.str | typing.Lit
     a material with no reaction rates. A rate that then needs it is refused
     when the burnup matrix is built, naming the nuclide and the reaction,
     rather than being solved as though the reaction produced nothing.
+    """
+
+def set_verbose(value: typing.Sequence[builtins.str]) -> None:
+    r"""
+    Set what yani prints: any of ``"progress"`` (downloads and
+    ``DataUncertainty`` replicas done), ``"eta"`` (elapsed time and time left
+    on those lines; implies ``"progress"``), ``"summary"`` (one line per
+    ``DataUncertainty`` run, covariance repairs counted in one line, notices
+    about the data a run reads), ``"nuclear_data"`` (one line per data file
+    loaded) and ``"data_gaps"`` (every data gap and covariance repair in
+    full). The default is ``["progress", "eta", "summary"]``; ``[]`` prints
+    nothing but the warnings. A data gap that holds 0.1% or more of a rate
+    warns whatever this is.
     """
 
 def stellarator_source(*, shape: StellaratorShape, mode: builtins.str, ion_density_centre: builtins.float, ion_density_peaking_factor: builtins.float, ion_density_pedestal: builtins.float, ion_density_separatrix: builtins.float, ion_temperature_centre: builtins.float, ion_temperature_peaking_factor: builtins.float, ion_temperature_beta: builtins.float, ion_temperature_pedestal: builtins.float, ion_temperature_separatrix: builtins.float, pedestal_rho: builtins.float, fuel: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> builtins.list[NeutronSource]:
@@ -6297,9 +6729,11 @@ def transmute(materials: typing.Sequence[Material], schedules: PulseSchedule | t
             material, or one per material in the same order. Each material's
             schedule carries its own spectra (the pulse sources) and flux
             magnitudes (the pulse rates), which is how each cell of a mesh gets
-            its own flux. They must share one timeline, the same durations and
-            irradiation on the same steps, because the result has one series of
-            times.
+            its own flux. Materials on different timelines (durations, or
+            which steps irradiate) are solved one timeline at a time into the
+            one result, each with its own ``get_material_times(material_id)``; with
+            ``processing``, which solves its materials together, they must
+            share one.
         data_uncertainty (DataUncertainty, optional): Nuclear-data uncertainty,
             applied to every material as ``Material.transmute`` applies it to
             one. The same seed perturbs a given evaluation the same way in every

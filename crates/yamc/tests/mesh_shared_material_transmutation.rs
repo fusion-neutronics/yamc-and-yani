@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geometry::body::{BodyGeometry, BodySpec};
 use yamc::geometry::cell::Cell;
-use yamc::geometry::fill::CellFillSpec;
 use yamc::geometry::mesh::MeshGeometry;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
@@ -308,12 +308,13 @@ fn csg_sphere(path: &str) -> Model {
 fn host_plus_fill(path: &str) -> Model {
     let host = Cell::new(Some(1), sphere(), None, Some(0));
     let complement = 4.0 / 3.0 * std::f64::consts::PI * R.powi(3) - 1.0;
-    let geometry = Geometry::new_with_fills(
+    let geometry = Geometry::new_with_bodies(
         vec![host],
         vec![iron_with_volume(path, complement)],
-        vec![CellFillSpec {
+        vec![BodySpec {
             host_cell_index: 0,
-            mesh_geometry: one_volume(path),
+            name: None,
+            geometry: BodyGeometry::Mesh(one_volume(path)),
             translation: [0.0; 3],
             rotation_degrees: [0.0; 3],
             allow_clipping: false,

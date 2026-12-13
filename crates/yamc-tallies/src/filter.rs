@@ -29,7 +29,7 @@ pub enum Filter {
     #[cfg(feature = "mesh")]
     UnstructuredMesh(crate::UnstructuredMeshFilter),
     ParticleType(ParticleTypeFilter),
-    /// Parent nuclide filter for D1S decay photon tallies.
+    /// Parent nuclide filter for N1S decay photon tallies.
     /// Bins photon scores by the nuclide that produced the decay photon.
     ParentNuclide(ParentNuclideFilter),
     /// Surfaces a surface-current tally scores crossings on. A tally with

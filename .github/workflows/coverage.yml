@@ -23,6 +23,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_NET_RETRY: 10
+  # A staged nuclear-data release for scripts/fetch_test_fixtures.py to fetch
+  # the test fixtures from instead of the one latest.json names. Empty, so
+  # latest.json, unless the repository variable is set: see the script.
+  YAMC_FIXTURES_RELEASE: ${{ vars.YAMC_FIXTURES_RELEASE }}
 
 jobs:
   coverage:

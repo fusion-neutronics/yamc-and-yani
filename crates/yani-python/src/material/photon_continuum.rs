@@ -16,7 +16,7 @@ use yani_decay::PhotonContinuum;
 /// of ``decay_photon_continua()``: for the whole material, or per volume or
 /// per mass.
 #[gen_stub_pyclass]
-#[pyclass(name = "PhotonContinuum", frozen, skip_from_py_object)]
+#[pyclass(name = "PhotonContinuum", frozen)]
 #[derive(Clone)]
 pub struct PyPhotonContinuum {
     inner: PhotonContinuum,

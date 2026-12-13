@@ -4,7 +4,7 @@ use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
-use yamc_materials::collections::{pnnl, CollectionEntry};
+use yamc_materials::collections::{all, Collection, CollectionEntry};
 
 use crate::material::PyMaterial;
 
@@ -23,38 +23,20 @@ use crate::material::PyMaterial;
 #[gen_stub_pyclass]
 #[pyclass(name = "MaterialCollection", frozen)]
 pub struct PyMaterialCollection {
-    key: &'static str,
-    citation: &'static str,
-    url: &'static str,
+    inner: &'static Collection,
 }
 
 impl PyMaterialCollection {
-    pub fn pnnl() -> Self {
-        PyMaterialCollection {
-            key: "pnnl",
-            citation: "PNNL-15870, Rev. 2",
-            url: "https://www.pnnl.gov/main/publications/external/technical_reports/\
-                  PNNL-15870Rev2.pdf",
-        }
+    pub fn new(inner: &'static Collection) -> Self {
+        PyMaterialCollection { inner }
     }
 
     fn entries(&self) -> &'static [CollectionEntry] {
-        match self.key {
-            "pnnl" => pnnl::entries(),
-            other => unreachable!("unknown collection {other}"),
-        }
+        self.inner.entries()
     }
 
     fn lookup(&self, name: &str) -> PyResult<&'static CollectionEntry> {
-        pnnl::entry(name).ok_or_else(|| PyKeyError::new_err(unknown(name)))
-    }
-}
-
-fn unknown(name: &str) -> String {
-    // Reuse the core's suggestion logic so Rust and Python fail identically.
-    match pnnl::material(name) {
-        Err(msg) => msg,
-        Ok(_) => unreachable!("lookup succeeded on the error path"),
+        self.inner.lookup(name).map_err(PyKeyError::new_err)
     }
 }
 
@@ -89,7 +71,7 @@ impl PyMaterialCollection {
 
     /// Whether a name is in the collection (exact match).
     fn __contains__(&self, name: &str) -> bool {
-        pnnl::entry(name).is_some()
+        self.inner.entry(name).is_some()
     }
 
     /// Iterate over the material names, in source-document order.
@@ -103,9 +85,9 @@ impl PyMaterialCollection {
     fn __repr__(&self) -> String {
         format!(
             "<MaterialCollection '{}': {} materials from {}>",
-            self.key,
+            self.inner.key,
             self.entries().len(),
-            self.citation
+            self.inner.citation
         )
     }
 
@@ -125,7 +107,7 @@ impl PyMaterialCollection {
     /// Returns:
     ///     list[str]: Matching names, ready to pass straight back to ``[]``.
     fn search(&self, query: &str) -> Vec<&'static str> {
-        pnnl::search(query)
+        self.inner.search(query)
     }
 
     /// Build the named material, overriding fields the collection does not set.
@@ -199,7 +181,7 @@ impl PyMaterialCollection {
                         "density {d} {density_units} is {ratio:.3} times the reference \
                          density of '{key}' ({} g/cm3, {}); a void fraction or porosity \
                          only lowers it",
-                        entry.density, self.citation
+                        entry.density, self.inner.citation
                     ))
                     .map_err(|e| PyValueError::new_err(e.to_string()))?;
                     PyErr::warn(
@@ -245,8 +227,9 @@ impl PyMaterialCollection {
     /// Returns:
     ///     dict: ``name``, ``number`` (the entry number in the source
     ///     document), ``density`` (g/cm3), ``formula`` (or None),
-    ///     ``composition`` (element symbol or nuclide name -> atom
-    ///     fraction), ``citation`` and ``url``.
+    ///     ``composition`` (element symbol or nuclide name -> fraction),
+    ///     ``fraction`` (``"atom"`` or ``"mass"``), ``source`` (the entry's
+    ///     own source, or None), ``citation`` and ``url``.
     fn entry<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyDict>> {
         let e = self.lookup(name)?;
         let d = PyDict::new(py);
@@ -259,21 +242,23 @@ impl PyMaterialCollection {
             comp.set_item(*k, *v)?;
         }
         d.set_item("composition", comp)?;
-        d.set_item("citation", self.citation)?;
-        d.set_item("url", self.url)?;
+        d.set_item("fraction", e.fraction)?;
+        d.set_item("source", e.source)?;
+        d.set_item("citation", self.inner.citation)?;
+        d.set_item("url", self.inner.url)?;
         Ok(d)
     }
 
     /// Short citation for the source document, e.g. ``"PNNL-15870, Rev. 2"``.
     #[getter]
     fn citation(&self) -> &'static str {
-        self.citation
+        self.inner.citation
     }
 
     /// URL of the source document.
     #[getter]
     fn url(&self) -> &'static str {
-        self.url
+        self.inner.url
     }
 }
 
@@ -305,5 +290,5 @@ impl NameIter {
 #[gen_stub_pyfunction]
 #[pyfunction]
 pub fn collections() -> Vec<&'static str> {
-    vec!["pnnl"]
+    all().iter().map(|c| c.key).collect()
 }

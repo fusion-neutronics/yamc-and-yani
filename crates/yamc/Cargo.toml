@@ -25,6 +25,8 @@ rand = "0.10"
 rand_chacha = { version = "0.10", optional = true }
 rayon = "1.10"
 parking_lot = "0.12"
+# `CachePadded`: per-thread transport state on its own cache line.
+crossbeam-utils = "0.8"
 serde = { version = "1.0", features = ["derive", "rc"] }
 # `float_roundtrip` parses every float in a model file back to the one that
 # was saved. The default parser can land a 17-digit float, such as a flux

@@ -1,0 +1,11 @@
+{#- Shared by the yamc and yani docs sites (theme.custom_dir), with partials/logo.html.
+    Logos and icons are drawn by docs/make_logos.py. -#}
+{% extends "base.html" %}
+{% block extrahead %}
+  {#- The icon a phone uses for a bookmark on its home screen. -#}
+  <link rel="apple-touch-icon" href="{{ 'assets/apple-touch-icon.png' | url }}">
+  <style>
+    .md-logo img.logo-dark, [data-md-color-scheme="slate"] .md-logo img.logo-light { display: none; }
+    [data-md-color-scheme="slate"] .md-logo img.logo-dark { display: block; }
+  </style>
+{% endblock %}

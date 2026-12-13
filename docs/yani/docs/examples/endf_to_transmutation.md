@@ -1,4 +1,7 @@
-# From an ENDF file to a transmutation
+# Does my own ENDF evaluation activate iron the way the library does?
+
+**Examples: complete calculations, start to finish.** Each step links to the
+[Usage](../usage.md) page that lists every option it uses.
 
 Nuclear data evaluations are published as ENDF files, and yani reads Arrow.
 This example takes the TENDL-2025 evaluations of iron's four stable isotopes,
@@ -87,7 +90,8 @@ def decay_heat(cross_sections: str) -> list[float]:
     yani.neutron_cross_section_data = cross_sections
     foil = yani.Material(composition={"Fe": 1.0}, density=7.874, volume=1 / 7.874)  # 1 g
     results = foil.transmute(schedule=schedule)
-    return [m.decay_heat() for m in results.step_materials(material_id=foil.id)[1:]]
+    # After the initial state and the irradiation step: one per cooling step.
+    return [m.decay_heat() for m in results.step_materials(material_id=foil.id)[2:]]
 
 
 converted = decay_heat("my_data/neutron")

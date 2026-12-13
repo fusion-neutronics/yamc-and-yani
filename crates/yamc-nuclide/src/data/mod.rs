@@ -362,6 +362,54 @@ pub static REACTION_MT: Lazy<HashMap<&'static str, i32>> = Lazy::new(|| {
     map
 });
 
+/// Tally score names that stand for one neutron reaction, with its MT.
+///
+/// A `Tally` scores these names, and none of them is a reaction's own ENDF
+/// name, so [`REACTION_MT`] (the ENDF names and its two aliases) does not hold
+/// them. The cross-section lookups accept them through [`reaction_mt`], so a
+/// name means the same reaction in a tally and in a cross-section plot:
+/// `"H3-production"` is MT 205, which ENDF calls `"(n,Xt)"`. `yamc-tallies`
+/// checks this table against the score names it parses.
+pub const SCORE_REACTION_MT: &[(&str, i32)] = &[
+    ("total", 1),
+    ("elastic", 2),
+    ("inelastic", 4),
+    ("absorption", 27),
+    ("H1-production", 203),
+    ("H2-production", 204),
+    ("H3-production", 205),
+    ("He3-production", 206),
+    ("He4-production", 207),
+];
+
+/// The MT a reaction name stands for in the cross-section lookups: a
+/// reaction's ENDF name or one of [`REACTION_MT`]'s aliases, or a tally score
+/// name from [`SCORE_REACTION_MT`].
+pub fn reaction_mt(name: &str) -> Option<i32> {
+    REACTION_MT.get(name).copied().or_else(|| {
+        SCORE_REACTION_MT
+            .iter()
+            .find(|(score, _)| *score == name)
+            .map(|&(_, mt)| mt)
+    })
+}
+
+/// The error for a reaction name [`reaction_mt`] does not know, with a
+/// case-insensitive suggestion when one exists.
+pub fn unknown_reaction_message(name: &str) -> String {
+    let lower = name.to_lowercase();
+    let suggestion = REACTION_MT
+        .keys()
+        .copied()
+        .chain(SCORE_REACTION_MT.iter().map(|(score, _)| *score))
+        .find(|candidate| candidate.to_lowercase() == lower);
+    let hint = suggestion.map_or(String::new(), |s| format!(" Did you mean {s:?}?"));
+    format!(
+        "unknown reaction name {name:?}.{hint} Give an MT number, an ENDF reaction name such as \
+         \"(n,gamma)\" or \"(n,Xt)\", or a tally score name such as \"H3-production\""
+    )
+}
+
 // ----------------------------- Tests -----------------------------
 
 #[cfg(test)]
@@ -395,6 +443,19 @@ mod tests {
     /// one name, so anything else has to be added back. `"fission"` is the
     /// trap: MT 18's own name is `"(n,fission)"`, and a naive rebuild loses
     /// the short form that every fission tally is written with.
+    #[test]
+    fn score_names_resolve_to_their_reaction() {
+        use super::{reaction_mt, unknown_reaction_message};
+        assert_eq!(reaction_mt("H3-production"), Some(205));
+        assert_eq!(reaction_mt("(n,Xt)"), Some(205));
+        assert_eq!(reaction_mt("He4-production"), Some(207));
+        assert_eq!(reaction_mt("fission"), Some(18));
+        assert_eq!(reaction_mt("(n,gamma)"), Some(102));
+        assert_eq!(reaction_mt("tritium"), None);
+        let message = unknown_reaction_message("h3-production");
+        assert!(message.contains("Did you mean \"H3-production\""), "{message}");
+    }
+
     #[test]
     fn the_aliases_survive_the_derivation() {
         for (name, mt) in [("nonelastic", 3), ("fission", 18)] {

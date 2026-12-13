@@ -244,12 +244,21 @@ impl DataGaps {
 /// How many names a summary line shows before it counts the rest.
 const SHOWN: usize = 3;
 
+/// The share below which a gap is left out of the warning: of the activity at
+/// the end, for products of unknown fate, and of the fission rate, for fission
+/// without yields. A gap that small cannot move an answer read to three
+/// figures. Every gap stays in `data_gaps` whatever its share, and the
+/// `"data_gaps"` verbose flag reports them all.
+pub const GAP_WARN_SHARE: f64 = 1e-3;
+
 impl crate::results::TransmutationResults {
     /// One message saying how much of this result rests on data the libraries
     /// do not give, or `None` when it rests on none: per kind of gap, how many
     /// and how large against the result, and where the detail is. Every
     /// material is covered; the largest share across them is the one quoted.
-    pub fn data_gaps_summary(&self) -> Option<String> {
+    /// A kind of gap whose share is under [`GAP_WARN_SHARE`] is left out
+    /// unless `all` is set.
+    pub fn data_gaps_summary(&self, all: bool) -> Option<String> {
         let chain = self.chain.as_ref()?;
         let mut lines = Vec::new();
 
@@ -307,7 +316,7 @@ impl crate::results::TransmutationResults {
                     largest.push((f.activity_bound.last().copied().unwrap_or(0.0), name));
                 }
             }
-            let Some((share, id)) = worst else {
+            let Some((share, id)) = worst.filter(|(w, _)| all || *w >= GAP_WARN_SHARE) else {
                 continue;
             };
             largest.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
@@ -362,7 +371,7 @@ impl crate::results::TransmutationResults {
                 .copied()
                 .fold(share, f64::max);
         }
-        if share > 0.0 {
+        if share > 0.0 && (all || share >= GAP_WARN_SHARE) {
             let names: Vec<&str> = parents.iter().take(SHOWN).copied().collect();
             let more = parents.len().saturating_sub(names.len());
             lines.push(format!(
@@ -431,6 +440,38 @@ mod tests {
         assert_eq!(lu.activity_bound, [0.0, 1.0, 3.0, 3.0]);
         assert_eq!(gaps.produced()[0].0, "Lu185");
         assert!(!gaps.is_empty());
+    }
+
+    /// A gap under [`GAP_WARN_SHARE`] is left out of the warning, unless
+    /// every gap is asked for; one over it is always in.
+    #[test]
+    fn a_negligible_gap_warns_only_when_every_gap_is_asked_for() {
+        let chain = ChainGaps {
+            without_yields: BTreeSet::from(["U238".to_string()]),
+            ..Default::default()
+        };
+        let summary = |u238: f64, all: bool| {
+            let rates: EdgeRates = HashMap::from([
+                (
+                    "U235".to_string(),
+                    HashMap::from([("fission".to_string(), vec![(None, 1.0)])]),
+                ),
+                (
+                    "U238".to_string(),
+                    HashMap::from([("fission".to_string(), vec![(None, u238)])]),
+                ),
+            ]);
+            let start = HashMap::from([("U235".to_string(), 1.0), ("U238".to_string(), 1.0)]);
+            let mut gaps = DataGaps::default();
+            gaps.record_fission(&chain, &rates, &start);
+            let mut results = crate::results::TransmutationResults::new(vec![1.0]);
+            results.chain = Some(std::sync::Arc::new(HashMap::new()));
+            results.data_gaps.insert(1, gaps);
+            results.data_gaps_summary(all)
+        };
+        assert_eq!(summary(1e-5, false), None);
+        assert!(summary(1e-5, true).is_some_and(|s| s.contains("U238")));
+        assert!(summary(0.01, false).is_some_and(|s| s.contains("U238")));
     }
 
     #[test]

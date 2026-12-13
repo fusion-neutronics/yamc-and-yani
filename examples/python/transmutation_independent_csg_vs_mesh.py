@@ -58,7 +58,7 @@ def build_csg():
     cell = yamc.Cell(name="iron_cube", region=region, material=iron)
     geom = yamc.Geometry([cell])
 
-    volumes = geom.calculate_volume(samples=1_000_000)
+    volumes = geom.calculate_volume(samples_per_cell=1_000_000)
     return geom, volumes[1].volume
 
 

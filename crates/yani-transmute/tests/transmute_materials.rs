@@ -378,18 +378,21 @@ fn a_repeated_id_is_refused() {
     assert!(err.to_string().contains("both have id 4"), "{err}");
 }
 
-/// The result has one series of times, so the timelines must agree on the
-/// durations and on which steps irradiate.
+/// Materials on different timelines, the durations or which steps
+/// irradiate, are solved one timeline at a time into one result: each comes
+/// out bit-identical to solving it alone, on its own times. With processing,
+/// which solves its materials together, the timelines must agree.
 #[test]
-fn a_different_timeline_is_refused() {
-    let (Some(mut a), Some(mut b)) = (iron(1, 8.5e-2), iron(2, 8.5e-2)) else {
+fn a_different_timeline_is_solved_on_its_own() {
+    use yani_transmute::{Processing, ProcessingRun};
+    let (Some(a), Some(b)) = (iron(1, 8.5e-2), iron(2, 8.5e-2)) else {
         eprintln!("skipping -- Fe56 fixture absent");
         return;
     };
     let fast = spectrum(&[0.0, 0.1, 0.3, 0.6]);
-    let mut longer = steps(1.0e14);
-    longer[1].dt = 2.0 * DAY;
-    let mut run = |other: Vec<TransmuteStep>| {
+    let none = Processing::new();
+    let run = |other: &[TransmuteStep], processing: bool| {
+        let (mut a, mut b) = (a.clone(), b.clone());
         transmute_materials(
             vec![
                 TransmuteCase {
@@ -402,7 +405,7 @@ fn a_different_timeline_is_refused() {
                 TransmuteCase {
                     material: &mut b,
                     spectra: vec![fast.clone()],
-                    steps: other,
+                    steps: other.to_vec(),
                     shielding: None,
                     product_threshold: yani_transmute::DEFAULT_PRODUCT_THRESHOLD,
                 },
@@ -412,16 +415,53 @@ fn a_different_timeline_is_refused() {
             Default::default(),
             None,
             None,
-            None,
+            processing.then(|| ProcessingRun {
+                processing: &none,
+                receivers: Vec::new(),
+            }),
         )
-        .expect_err("timelines differ")
-        .to_string()
     };
-    let err = run(longer);
-    assert!(err.contains("step 1 lasts"), "{err}");
+    let mut longer = steps(1.0e14);
+    longer[1].dt = 2.0 * DAY;
     let mut cooled = steps(1.0e14);
     cooled[0].irradiation = None;
-    let err = run(cooled);
+    let mut fewer = steps(1.0e14);
+    fewer.pop();
+    for other in [&longer, &cooled, &fewer] {
+        let joined = run(other, false).expect("independent timelines");
+        assert_same_material(&joined, &alone(a.clone(), &fast, 1.0e14), 1);
+        let mut b = b.clone();
+        let single = transmute_material(
+            &mut b,
+            std::slice::from_ref(&fast),
+            other,
+            chain(),
+            branch(),
+            Default::default(),
+            None,
+        )
+        .expect("transmute alone");
+        for step in 0..=other.len() {
+            assert_eq!(
+                joined.get_material(2, step).unwrap().nuclides,
+                single.get_material(2, step).unwrap().nuclides,
+                "material 2 step {step}"
+            );
+        }
+        assert_eq!(joined.times_of(1), &[0.0, 2.0 * DAY, 3.0 * DAY]);
+        assert_eq!(joined.times_of(2), single.times.as_slice());
+        assert_eq!(joined.cooling_times(2), single.cooling_times(2));
+    }
+    let err = run(&longer, true)
+        .expect_err("processing links them")
+        .to_string();
+    assert!(
+        err.contains("step 1 lasts") && err.contains("processing"),
+        "{err}"
+    );
+    let err = run(&cooled, true)
+        .expect_err("processing links them")
+        .to_string();
     assert!(err.contains("step 0 is a cooldown"), "{err}");
 }
 

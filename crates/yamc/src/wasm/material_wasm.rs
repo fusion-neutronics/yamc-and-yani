@@ -211,7 +211,9 @@ impl WasmMaterial {
             ));
         }
         let temp_ref = temperature.as_deref();
-        let (xs_values, energy_grid) = inner.macroscopic_cross_section(reaction, temp_ref);
+        let (xs_values, energy_grid) = inner
+            .macroscopic_cross_section(reaction, temp_ref)
+            .map_err(|e| JsValue::from_str(&e))?;
         let result = Array::new();
         result.push(&Float64Array::from(xs_values.as_slice()));
         result.push(&Float64Array::from(energy_grid.as_slice()));

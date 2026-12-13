@@ -353,6 +353,25 @@ pub fn check_convergence(convergence: f64) -> Result<(), String> {
 
 /// Replicas are added in blocks, and convergence is judged between blocks.
 pub(crate) const BLOCK: usize = 64;
+
+/// How a front end tells a replica loop the user interrupted it.
+static INTERRUPT: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
+
+/// Install the check a replica loop calls at each block boundary. When it
+/// returns true the run stops there, with the replicas done, and its info
+/// records `stopped_early`. Python installs one that consumes a Ctrl-C.
+pub fn set_interrupt_check(check: fn() -> bool) {
+    let _ = INTERRUPT.set(check);
+}
+
+/// Whether the user asked the run to stop; says so on stderr when they did.
+pub(crate) fn interrupted(replicas: usize) -> bool {
+    let stop = INTERRUPT.get().is_some_and(|check| check());
+    if stop {
+        eprintln!("interrupted: stopping with the {replicas} replicas done");
+    }
+    stop
+}
 /// Below this the run does not stop whatever the target says. The standard
 /// error rests on a sample kurtosis, which is itself noisy on a few dozen
 /// replicas and reads low on a heavy tail that has not shown yet, so a loose
@@ -382,7 +401,7 @@ pub enum Output {
     /// The total emission rate of the decay photon lines, the photon spectrum
     /// summed over its lines.
     DecayPhotonRate,
-    /// A D1S time-correction factor: one emitter in one campaign.
+    /// A N1S time-correction factor: one emitter in one campaign.
     TimeCorrectionFactor {
         /// The campaign, in schedule order.
         campaign: usize,
@@ -509,11 +528,15 @@ pub struct Info {
     /// Whether the run stopped on `MAX_SAMPLES` with some tracked sigma
     /// still short of the target, or with replica weights, on the replicas
     /// its transport carried ([`transport_replicas_for`]). Never set on a
-    /// fixed sample count.
+    /// fixed sample count or an interrupted run.
     pub hit_cap: bool,
     /// Every tracked sigma, by output and step, that did not reach the
     /// target, with the `SE(sigma) / sigma` it did reach, worst first.
     pub unconverged: Vec<Unconverged>,
+    /// Whether the run was interrupted and stopped at a block boundary, with
+    /// the `samples` done then; `unconverged` says how far the sigmas got.
+    #[serde(default)]
+    pub stopped_early: bool,
     /// Whether the Monte Carlo noise in the replicas' spread was measured
     /// and removed from every sigma reported: with transport replica weights,
     /// each replica solved a second time from the even half of the
@@ -1101,6 +1124,46 @@ impl Info {
         })
     }
 
+    /// The one line `verbose` `"summary"` prints for a run: replicas, how
+    /// the sigmas ended against the target, the sources perturbed and the
+    /// share of the reaction rate with covariance data.
+    pub fn summary_line(&self) -> String {
+        if self.samples == 0 {
+            return "no replicas: nothing in the run carries uncertainty data, so every sigma is zero"
+                .into();
+        }
+        let target = 100.0 * self.convergence;
+        let mut line = format!("{} replicas, ", self.samples);
+        match self.unconverged.first() {
+            None => line += &format!("every sigma converged to {target}%"),
+            Some(worst) => {
+                line += &format!(
+                    "{} sigma(s) short of the {target}% target",
+                    self.unconverged.len()
+                );
+                if let Some(se) = worst.relative_standard_error {
+                    line += &format!(" (worst {:.2}%)", 100.0 * se);
+                }
+                if self.hit_cap {
+                    line += " at the replica cap";
+                }
+            }
+        }
+        if self.stopped_early {
+            line += ", stopped early by an interrupt";
+        }
+        if !self.sources.is_empty() {
+            line += &format!("; perturbed {}", self.sources.join(", "));
+        }
+        if let Some(f) = self.rate_fraction_covered_total {
+            line += &format!(
+                "; {:.1}% of the reaction rate has covariance data",
+                100.0 * f
+            );
+        }
+        line
+    }
+
     /// Record how a replica run ended: the count, the target, every tracked
     /// sigma still short of it, and whether the cap stopped it.
     pub(crate) fn conclude(
@@ -1116,7 +1179,7 @@ impl Info {
         self.converged = self.unconverged.is_empty();
         self.noise_removed = ensemble.noise_scale().is_some();
         self.noisy = ensemble.noisy();
-        self.hit_cap = request.samples.is_none() && !self.converged;
+        self.hit_cap = request.samples.is_none() && !self.converged && !self.stopped_early;
     }
 
     pub(crate) fn add_flux_coverage(&mut self, c: &crate::flux_uncertainty::FluxCoverage) {
@@ -1631,11 +1694,21 @@ impl Ensemble {
         chain: &HashMap<String, yani::ChainNuclide>,
         convergence: f64,
     ) -> bool {
+        self.unconverged_left(chain, convergence) == Some(0)
+    }
+
+    /// How many tracked sigmas still miss `convergence`, from
+    /// [`MIN_SAMPLES`] replicas on; `None` before.
+    pub(crate) fn unconverged_left(
+        &mut self,
+        chain: &HashMap<String, yani::ChainNuclide>,
+        convergence: f64,
+    ) -> Option<usize> {
         if self.replicas() < MIN_SAMPLES {
-            return false;
+            return None;
         }
         self.track_derived(chain);
-        self.unconverged(convergence).is_empty()
+        Some(self.unconverged(convergence).len())
     }
 
     /// Call `visit` with every tracked output at every step, its value in
@@ -2271,7 +2344,7 @@ pub(crate) fn folded_photon_spectra(cn: &yani::ChainNuclide) -> Vec<String> {
 
 /// Whether any of a nuclide's photon normalisations (FD or FC) carries a sigma
 /// a draw can sample from: the part of its photon data that scales a whole
-/// spectrum, and so the only part a per-emitter D1S tally can follow.
+/// spectrum, and so the only part a per-emitter N1S tally can follow.
 pub(crate) fn has_decay_photon_normalisation_sigma(cn: &yani::ChainNuclide) -> bool {
     photon_sources(cn).any(|source| {
         source.uncertainty.as_deref().is_some_and(|u| {
@@ -2283,10 +2356,10 @@ pub(crate) fn has_decay_photon_normalisation_sigma(cn: &yani::ChainNuclide) -> b
 
 /// One replica's scale on a nuclide's whole photon emission from its spectrum
 /// normalisations alone, the deviates those of [`sample_decay_photons`] for
-/// the same seed and replica, so a D1S dose and a transmutation draw the same
+/// the same seed and replica, so a N1S dose and a transmutation draw the same
 /// FD.
 ///
-/// A per-emitter D1S tally does not resolve spectra, so a nuclide with several
+/// A per-emitter N1S tally does not resolve spectra, so a nuclide with several
 /// is scaled by their multipliers weighted by each spectrum's share of its
 /// photon energy, the closest the tally allows to its share of the dose. In
 /// the libraries at most one spectrum of a nuclide states a normalisation
@@ -2494,7 +2567,7 @@ fn standard_error_from_sums(n: f64, m2: f64, m4: f64) -> f64 {
 
 /// A sample's standard deviation and its standard error, accumulated one
 /// value at a time, for a spread over more values than are worth keeping
-/// (a D1S dose per mesh bin, say).
+/// (a N1S dose per mesh bin, say).
 ///
 /// The running central moments to the fourth, updated as Pebay (Sandia
 /// SAND2008-6212, 2008) gives them, so the answer is
@@ -3821,10 +3894,10 @@ mod tests {
         }
     }
 
-    /// The D1S scale is the normalisation multiplier a transmutation draws for
+    /// The N1S scale is the normalisation multiplier a transmutation draws for
     /// the same seed and replica, so the two agree draw for draw.
     #[test]
-    fn the_d1s_scale_is_the_transmutation_draw_of_the_normalisation() {
+    fn the_n1s_scale_is_the_transmutation_draw_of_the_normalisation() {
         let cn = emitter_of(vec![line_source(
             "gamma",
             &[5.0e5, 7.0e5],

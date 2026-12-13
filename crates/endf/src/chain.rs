@@ -17,660 +17,102 @@ use crate::error::{Error, Result};
 use crate::material::Material;
 use crate::reaction::FISSION_MTS;
 
-/// One transmutation reaction: which MTs mean it, what it does to the mass and
-/// atomic numbers, and what else comes out.
+/// The particle that induces a reaction, as a reaction name spells it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReactionInfo {
-    /// The reaction's name, e.g. `"(n,2n)"`.
-    pub name: &'static str,
-    /// Every MT that means this reaction. More than one where the format
-    /// numbers the levels separately.
-    pub mts: &'static [i32],
-    /// Change in the mass number.
-    pub delta_a: i64,
-    /// Change in the atomic number.
-    pub delta_z: i64,
-    /// The light nuclides emitted alongside.
-    pub secondaries: &'static [&'static str],
+pub struct Projectile {
+    /// The symbol a reaction name opens with: the `n` of `"(n,2n)"`.
+    pub symbol: &'static str,
+    /// Mass number.
+    pub a: i64,
+    /// Atomic number.
+    pub z: i64,
 }
 
-/// Every transmutation reaction a chain can follow.
-pub const REACTIONS: [ReactionInfo; 84] = [
-    ReactionInfo {
-        name: "(n,2nd)",
-        mts: &[11],
-        delta_a: -3,
-        delta_z: -1,
-        secondaries: &["H2"],
-    },
-    ReactionInfo {
-        name: "(n,2n)",
-        mts: &[
-            16, 875, 876, 877, 878, 879, 880, 881, 882, 883, 884, 885, 886, 887, 888, 889, 890, 891,
-        ],
-        delta_a: -1,
-        delta_z: 0,
-        secondaries: &[],
-    },
-    ReactionInfo {
-        name: "(n,3n)",
-        mts: &[17],
-        delta_a: -2,
-        delta_z: 0,
-        secondaries: &[],
-    },
-    ReactionInfo {
-        name: "(n,na)",
-        mts: &[22],
-        delta_a: -4,
-        delta_z: -2,
-        secondaries: &["He4"],
-    },
-    ReactionInfo {
-        name: "(n,n3a)",
-        mts: &[23],
-        delta_a: -12,
-        delta_z: -6,
-        secondaries: &["He4", "He4", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,2na)",
-        mts: &[24],
-        delta_a: -5,
-        delta_z: -2,
-        secondaries: &["He4"],
-    },
-    ReactionInfo {
-        name: "(n,3na)",
-        mts: &[25],
-        delta_a: -6,
-        delta_z: -2,
-        secondaries: &["He4"],
-    },
-    ReactionInfo {
-        name: "(n,np)",
-        mts: &[28],
-        delta_a: -1,
-        delta_z: -1,
-        secondaries: &["H1"],
-    },
-    ReactionInfo {
-        name: "(n,n2a)",
-        mts: &[29],
-        delta_a: -8,
-        delta_z: -4,
-        secondaries: &["He4", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,2n2a)",
-        mts: &[30],
-        delta_a: -9,
-        delta_z: -4,
-        secondaries: &["He4", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,nd)",
-        mts: &[32],
-        delta_a: -2,
-        delta_z: -1,
-        secondaries: &["H2"],
-    },
-    ReactionInfo {
-        name: "(n,nt)",
-        mts: &[33],
-        delta_a: -3,
-        delta_z: -1,
-        secondaries: &["H3"],
-    },
-    ReactionInfo {
-        name: "(n,n3He)",
-        mts: &[34],
-        delta_a: -3,
-        delta_z: -2,
-        secondaries: &["He3"],
-    },
-    ReactionInfo {
-        name: "(n,nd2a)",
-        mts: &[35],
-        delta_a: -10,
-        delta_z: -5,
-        secondaries: &["H2", "He4", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,nt2a)",
-        mts: &[36],
-        delta_a: -11,
-        delta_z: -5,
-        secondaries: &["H3", "He4", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,4n)",
-        mts: &[37],
-        delta_a: -3,
-        delta_z: 0,
-        secondaries: &[],
-    },
-    ReactionInfo {
-        name: "(n,2np)",
-        mts: &[41],
-        delta_a: -2,
-        delta_z: -1,
-        secondaries: &["H1"],
-    },
-    ReactionInfo {
-        name: "(n,3np)",
-        mts: &[42],
-        delta_a: -3,
-        delta_z: -1,
-        secondaries: &["H1"],
-    },
-    ReactionInfo {
-        name: "(n,n2p)",
-        mts: &[44],
-        delta_a: -2,
-        delta_z: -2,
-        secondaries: &["H1", "H1"],
-    },
-    ReactionInfo {
-        name: "(n,npa)",
-        mts: &[45],
-        delta_a: -5,
-        delta_z: -3,
-        secondaries: &["H1", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,gamma)",
-        mts: &[102],
-        delta_a: 1,
-        delta_z: 0,
-        secondaries: &[],
-    },
-    ReactionInfo {
-        name: "(n,p)",
-        mts: &[
-            103, 600, 601, 602, 603, 604, 605, 606, 607, 608, 609, 610, 611, 612, 613, 614, 615,
-            616, 617, 618, 619, 620, 621, 622, 623, 624, 625, 626, 627, 628, 629, 630, 631, 632,
-            633, 634, 635, 636, 637, 638, 639, 640, 641, 642, 643, 644, 645, 646, 647, 648, 649,
-        ],
-        delta_a: 0,
-        delta_z: -1,
-        secondaries: &["H1"],
-    },
-    ReactionInfo {
-        name: "(n,d)",
-        mts: &[
-            104, 650, 651, 652, 653, 654, 655, 656, 657, 658, 659, 660, 661, 662, 663, 664, 665,
-            666, 667, 668, 669, 670, 671, 672, 673, 674, 675, 676, 677, 678, 679, 680, 681, 682,
-            683, 684, 685, 686, 687, 688, 689, 690, 691, 692, 693, 694, 695, 696, 697, 698, 699,
-        ],
-        delta_a: -1,
-        delta_z: -1,
-        secondaries: &["H2"],
-    },
-    ReactionInfo {
-        name: "(n,t)",
-        mts: &[
-            105, 700, 701, 702, 703, 704, 705, 706, 707, 708, 709, 710, 711, 712, 713, 714, 715,
-            716, 717, 718, 719, 720, 721, 722, 723, 724, 725, 726, 727, 728, 729, 730, 731, 732,
-            733, 734, 735, 736, 737, 738, 739, 740, 741, 742, 743, 744, 745, 746, 747, 748, 749,
-        ],
-        delta_a: -2,
-        delta_z: -1,
-        secondaries: &["H3"],
-    },
-    ReactionInfo {
-        name: "(n,3He)",
-        mts: &[
-            106, 750, 751, 752, 753, 754, 755, 756, 757, 758, 759, 760, 761, 762, 763, 764, 765,
-            766, 767, 768, 769, 770, 771, 772, 773, 774, 775, 776, 777, 778, 779, 780, 781, 782,
-            783, 784, 785, 786, 787, 788, 789, 790, 791, 792, 793, 794, 795, 796, 797, 798, 799,
-        ],
-        delta_a: -2,
-        delta_z: -2,
-        secondaries: &["He3"],
-    },
-    ReactionInfo {
-        name: "(n,a)",
-        mts: &[
-            107, 800, 801, 802, 803, 804, 805, 806, 807, 808, 809, 810, 811, 812, 813, 814, 815,
-            816, 817, 818, 819, 820, 821, 822, 823, 824, 825, 826, 827, 828, 829, 830, 831, 832,
-            833, 834, 835, 836, 837, 838, 839, 840, 841, 842, 843, 844, 845, 846, 847, 848, 849,
-        ],
-        delta_a: -3,
-        delta_z: -2,
-        secondaries: &["He4"],
-    },
-    ReactionInfo {
-        name: "(n,2a)",
-        mts: &[108],
-        delta_a: -7,
-        delta_z: -4,
-        secondaries: &["He4", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,3a)",
-        mts: &[109],
-        delta_a: -11,
-        delta_z: -6,
-        secondaries: &["He4", "He4", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,2p)",
-        mts: &[111],
-        delta_a: -1,
-        delta_z: -2,
-        secondaries: &["H1", "H1"],
-    },
-    ReactionInfo {
-        name: "(n,pa)",
-        mts: &[112],
-        delta_a: -4,
-        delta_z: -3,
-        secondaries: &["H1", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,t2a)",
-        mts: &[113],
-        delta_a: -10,
-        delta_z: -5,
-        secondaries: &["H3", "He4", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,d2a)",
-        mts: &[114],
-        delta_a: -9,
-        delta_z: -5,
-        secondaries: &["H2", "He4", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,pd)",
-        mts: &[115],
-        delta_a: -2,
-        delta_z: -2,
-        secondaries: &["H1", "H2"],
-    },
-    ReactionInfo {
-        name: "(n,pt)",
-        mts: &[116],
-        delta_a: -3,
-        delta_z: -2,
-        secondaries: &["H1", "H3"],
-    },
-    ReactionInfo {
-        name: "(n,da)",
-        mts: &[117],
-        delta_a: -5,
-        delta_z: -3,
-        secondaries: &["H2", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,5n)",
-        mts: &[152],
-        delta_a: -4,
-        delta_z: 0,
-        secondaries: &[],
-    },
-    ReactionInfo {
-        name: "(n,6n)",
-        mts: &[153],
-        delta_a: -5,
-        delta_z: 0,
-        secondaries: &[],
-    },
-    ReactionInfo {
-        name: "(n,2nt)",
-        mts: &[154],
-        delta_a: -4,
-        delta_z: -1,
-        secondaries: &["H3"],
-    },
-    ReactionInfo {
-        name: "(n,ta)",
-        mts: &[155],
-        delta_a: -6,
-        delta_z: -3,
-        secondaries: &["H3", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,4np)",
-        mts: &[156],
-        delta_a: -4,
-        delta_z: -1,
-        secondaries: &["H1"],
-    },
-    ReactionInfo {
-        name: "(n,3nd)",
-        mts: &[157],
-        delta_a: -4,
-        delta_z: -1,
-        secondaries: &["H2"],
-    },
-    ReactionInfo {
-        name: "(n,nda)",
-        mts: &[158],
-        delta_a: -6,
-        delta_z: -3,
-        secondaries: &["H2", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,2npa)",
-        mts: &[159],
-        delta_a: -6,
-        delta_z: -3,
-        secondaries: &["H1", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,7n)",
-        mts: &[160],
-        delta_a: -6,
-        delta_z: 0,
-        secondaries: &[],
-    },
-    ReactionInfo {
-        name: "(n,8n)",
-        mts: &[161],
-        delta_a: -7,
-        delta_z: 0,
-        secondaries: &[],
-    },
-    ReactionInfo {
-        name: "(n,5np)",
-        mts: &[162],
-        delta_a: -5,
-        delta_z: -1,
-        secondaries: &["H1"],
-    },
-    ReactionInfo {
-        name: "(n,6np)",
-        mts: &[163],
-        delta_a: -6,
-        delta_z: -1,
-        secondaries: &["H1"],
-    },
-    ReactionInfo {
-        name: "(n,7np)",
-        mts: &[164],
-        delta_a: -7,
-        delta_z: -1,
-        secondaries: &["H1"],
-    },
-    ReactionInfo {
-        name: "(n,4na)",
-        mts: &[165],
-        delta_a: -7,
-        delta_z: -2,
-        secondaries: &["He4"],
-    },
-    ReactionInfo {
-        name: "(n,5na)",
-        mts: &[166],
-        delta_a: -8,
-        delta_z: -2,
-        secondaries: &["He4"],
-    },
-    ReactionInfo {
-        name: "(n,6na)",
-        mts: &[167],
-        delta_a: -9,
-        delta_z: -2,
-        secondaries: &["He4"],
-    },
-    ReactionInfo {
-        name: "(n,7na)",
-        mts: &[168],
-        delta_a: -10,
-        delta_z: -2,
-        secondaries: &["He4"],
-    },
-    ReactionInfo {
-        name: "(n,4nd)",
-        mts: &[169],
-        delta_a: -5,
-        delta_z: -1,
-        secondaries: &["H2"],
-    },
-    ReactionInfo {
-        name: "(n,5nd)",
-        mts: &[170],
-        delta_a: -6,
-        delta_z: -1,
-        secondaries: &["H2"],
-    },
-    ReactionInfo {
-        name: "(n,6nd)",
-        mts: &[171],
-        delta_a: -7,
-        delta_z: -1,
-        secondaries: &["H2"],
-    },
-    ReactionInfo {
-        name: "(n,3nt)",
-        mts: &[172],
-        delta_a: -5,
-        delta_z: -1,
-        secondaries: &["H3"],
-    },
-    ReactionInfo {
-        name: "(n,4nt)",
-        mts: &[173],
-        delta_a: -6,
-        delta_z: -1,
-        secondaries: &["H3"],
-    },
-    ReactionInfo {
-        name: "(n,5nt)",
-        mts: &[174],
-        delta_a: -7,
-        delta_z: -1,
-        secondaries: &["H3"],
-    },
-    ReactionInfo {
-        name: "(n,6nt)",
-        mts: &[175],
-        delta_a: -8,
-        delta_z: -1,
-        secondaries: &["H3"],
-    },
-    ReactionInfo {
-        name: "(n,2n3He)",
-        mts: &[176],
-        delta_a: -4,
-        delta_z: -2,
-        secondaries: &["He3"],
-    },
-    ReactionInfo {
-        name: "(n,3n3He)",
-        mts: &[177],
-        delta_a: -5,
-        delta_z: -2,
-        secondaries: &["He3"],
-    },
-    ReactionInfo {
-        name: "(n,4n3He)",
-        mts: &[178],
-        delta_a: -6,
-        delta_z: -2,
-        secondaries: &["He3"],
-    },
-    ReactionInfo {
-        name: "(n,3n2p)",
-        mts: &[179],
-        delta_a: -4,
-        delta_z: -2,
-        secondaries: &["H1", "H1"],
-    },
-    ReactionInfo {
-        name: "(n,3n2a)",
-        mts: &[180],
-        delta_a: -10,
-        delta_z: -4,
-        secondaries: &["He4", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,3npa)",
-        mts: &[181],
-        delta_a: -7,
-        delta_z: -3,
-        secondaries: &["H1", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,dt)",
-        mts: &[182],
-        delta_a: -4,
-        delta_z: -2,
-        secondaries: &["H2", "H3"],
-    },
-    ReactionInfo {
-        name: "(n,npd)",
-        mts: &[183],
-        delta_a: -3,
-        delta_z: -2,
-        secondaries: &["H1", "H2"],
-    },
-    ReactionInfo {
-        name: "(n,npt)",
-        mts: &[184],
-        delta_a: -4,
-        delta_z: -2,
-        secondaries: &["H1", "H3"],
-    },
-    ReactionInfo {
-        name: "(n,ndt)",
-        mts: &[185],
-        delta_a: -5,
-        delta_z: -2,
-        secondaries: &["H2", "H3"],
-    },
-    ReactionInfo {
-        name: "(n,np3He)",
-        mts: &[186],
-        delta_a: -4,
-        delta_z: -3,
-        secondaries: &["H1", "He3"],
-    },
-    ReactionInfo {
-        name: "(n,nd3He)",
-        mts: &[187],
-        delta_a: -5,
-        delta_z: -3,
-        secondaries: &["H2", "He3"],
-    },
-    ReactionInfo {
-        name: "(n,nt3He)",
-        mts: &[188],
-        delta_a: -6,
-        delta_z: -3,
-        secondaries: &["H3", "He3"],
-    },
-    ReactionInfo {
-        name: "(n,nta)",
-        mts: &[189],
-        delta_a: -7,
-        delta_z: -3,
-        secondaries: &["H3", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,2n2p)",
-        mts: &[190],
-        delta_a: -3,
-        delta_z: -2,
-        secondaries: &["H1", "H1"],
-    },
-    ReactionInfo {
-        name: "(n,p3He)",
-        mts: &[191],
-        delta_a: -3,
-        delta_z: -3,
-        secondaries: &["H1", "He3"],
-    },
-    ReactionInfo {
-        name: "(n,d3He)",
-        mts: &[192],
-        delta_a: -4,
-        delta_z: -3,
-        secondaries: &["H2", "He3"],
-    },
-    ReactionInfo {
-        name: "(n,3Hea)",
-        mts: &[193],
-        delta_a: -6,
-        delta_z: -4,
-        secondaries: &["He3", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,4n2p)",
-        mts: &[194],
-        delta_a: -5,
-        delta_z: -2,
-        secondaries: &["H1", "H1"],
-    },
-    ReactionInfo {
-        name: "(n,4n2a)",
-        mts: &[195],
-        delta_a: -11,
-        delta_z: -4,
-        secondaries: &["He4", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,4npa)",
-        mts: &[196],
-        delta_a: -8,
-        delta_z: -3,
-        secondaries: &["H1", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,3p)",
-        mts: &[197],
-        delta_a: -2,
-        delta_z: -3,
-        secondaries: &["H1", "H1", "H1"],
-    },
-    ReactionInfo {
-        name: "(n,n3p)",
-        mts: &[198],
-        delta_a: -3,
-        delta_z: -3,
-        secondaries: &["H1", "H1", "H1"],
-    },
-    ReactionInfo {
-        name: "(n,3n2pa)",
-        mts: &[199],
-        delta_a: -8,
-        delta_z: -4,
-        secondaries: &["H1", "H1", "He4"],
-    },
-    ReactionInfo {
-        name: "(n,5n2p)",
-        mts: &[200],
-        delta_a: -6,
-        delta_z: -2,
-        secondaries: &["H1", "H1"],
-    },
-];
+/// The neutron, the projectile of every reaction in [`transmutation_reactions`].
+pub const NEUTRON: Projectile = Projectile {
+    symbol: "n",
+    a: 1,
+    z: 0,
+};
 
-/// The reactions a chain includes unless told otherwise. Fission is always
-/// included where the evaluation has it.
-pub const DEFAULT_REACTIONS: [&str; 6] =
-    ["(n,2n)", "(n,3n)", "(n,4n)", "(n,gamma)", "(n,p)", "(n,a)"];
+/// The chain's name for MT=5, `(n,anything)`: [`NEUTRON`]'s symbol and `X`.
+///
+/// Unlike every other kind, its channels carry no fixed branching. A row
+/// names one product of the reaction, a residual nucleus or a light particle,
+/// and the converter writes beside it the product's multiplicity against
+/// incident energy, from the evaluation's MF=6 MT=5, and whether it is a share
+/// (see `reactions/reactions.arrow` in `nuclear-data-schema`). The split is
+/// folded against each spectrum (yani-transmute's branching rule): the
+/// residuals as shares of the MT=5 total, pointwise, and every other product
+/// as its multiplicity times that total. Until a fold sets it, a row's
+/// `branching` is NaN, which the matrix builder refuses to solve with. A row
+/// with no target says the evaluation gives no residual for MT=5, and carries
+/// zero.
+///
+/// Defined here, the one crate both the converter and the reader link, so the
+/// two cannot spell it differently. It is not a list of emitted particles, so
+/// [`reaction_particles`] does not read it.
+pub const ANYTHING: &str = "(n,X)";
 
-/// Look a reaction up by name.
-/// The particles a reaction name says leave, as `(nuclide, A, Z)`, one entry
-/// per particle: `"(n,2npa)"` gives n, n, H1, He4. `None` for a name that is
-/// not a list of emitted particles (`"(n,total)"`, `"(n,misc)"`) or that
-/// names a particle this grammar does not know. `"(n,gamma)"` emits nothing
-/// but the photon, which is not counted.
-pub fn emitted_particles(name: &str) -> Option<Vec<(&'static str, i64, i64)>> {
-    let body = name.strip_prefix("(n,")?.strip_suffix(')')?;
-    if body == "gamma" {
-        return Some(Vec::new());
+/// Every projectile a reaction name may open with. A name opening with any
+/// other symbol is not a reaction this crate can read.
+pub const PROJECTILES: [Projectile; 1] = [NEUTRON];
+
+/// A reaction name read as the particle that goes in and the ones that come
+/// out. What the reaction does to its target follows from these alone, so it
+/// is worked out here rather than tabulated beside each name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReactionParticles {
+    /// The particle that induces the reaction.
+    pub projectile: Projectile,
+    /// The particles the name says leave, as `(nuclide, A, Z)`, one entry per
+    /// particle: `"(n,2npa)"` gives n, n, H1, He4. The photon of `gamma` is
+    /// not counted.
+    pub emitted: Vec<(&'static str, i64, i64)>,
+}
+
+impl ReactionParticles {
+    /// The change in the target's `(Z, A)`: the projectile goes in and the
+    /// emitted particles come out.
+    pub fn delta(&self) -> (i64, i64) {
+        self.emitted
+            .iter()
+            .fold((self.projectile.z, self.projectile.a), |(z, a), p| {
+                (z - p.2, a - p.1)
+            })
     }
-    let mut out = Vec::new();
-    let mut rest = body;
+
+    /// The light nuclides left in the inventory with how many of each, in the
+    /// order the name first gives them: every emitted particle but neutrons.
+    pub fn light_nuclides(&self) -> Vec<(&'static str, f64)> {
+        let mut out: Vec<(&'static str, f64)> = Vec::new();
+        for &(nuclide, _, z) in &self.emitted {
+            if z == 0 {
+                continue;
+            }
+            match out.iter_mut().find(|(n, _)| *n == nuclide) {
+                Some((_, count)) => *count += 1.0,
+                None => out.push((nuclide, 1.0)),
+            }
+        }
+        out
+    }
+}
+
+/// Read a reaction name as [`ReactionParticles`]. `None` for a name that does
+/// not open with a known [`Projectile`], that is not a list of emitted
+/// particles (`"(n,total)"`, `"(n,X)"`, the bare `"fission"`) or that names a
+/// particle this grammar does not know.
+pub fn reaction_particles(name: &str) -> Option<ReactionParticles> {
+    let (symbol, body) = name.strip_prefix('(')?.strip_suffix(')')?.split_once(',')?;
+    let projectile = *PROJECTILES.iter().find(|p| p.symbol == symbol)?;
+    let mut emitted = Vec::new();
+    let mut rest = if body == "gamma" { "" } else { body };
     while !rest.is_empty() {
         // "3He" is a particle, not three of something, so it is matched
         // before a leading digit is read as a count.
         if let Some(r) = rest.strip_prefix("3He") {
-            out.push(("He3", 3, 2));
+            emitted.push(("He3", 3, 2));
             rest = r;
             continue;
         }
@@ -690,13 +132,70 @@ pub fn emitted_particles(name: &str) -> Option<Vec<(&'static str, i64, i64)>> {
             _ => return None,
         };
         rest = &rest[1..];
-        out.extend(std::iter::repeat_n(particle, count));
+        emitted.extend(std::iter::repeat_n(particle, count));
     }
-    Some(out)
+    Some(ReactionParticles {
+        projectile,
+        emitted,
+    })
 }
 
+/// One transmutation reaction: its name and which MTs mean it. What it does to
+/// the target is read from the name ([`ReactionInfo::particles`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReactionInfo {
+    /// The reaction's name, e.g. `"(n,2n)"`.
+    pub name: &'static str,
+    /// Every MT that means this reaction, its own first. More than one where
+    /// the format numbers the levels separately.
+    pub mts: Vec<i32>,
+}
+
+impl ReactionInfo {
+    /// The reaction's name read as particles. Every name in [`transmutation_reactions`]
+    /// reads (`every_reaction_name_reads_as_particles`).
+    pub fn particles(&self) -> ReactionParticles {
+        reaction_particles(self.name)
+            .unwrap_or_else(|| panic!("{} is not a reaction name", self.name))
+    }
+}
+
+/// Every transmutation reaction a chain can follow, in MT order: each reaction
+/// the format names for an incident neutron whose name is a list of emitted
+/// particles ([`reaction_particles`]), which leaves out totals, elastic,
+/// fission, MT=5 and the gas-production sums. Each takes its own MT and, where
+/// the format numbers its levels separately (`(n,p)` as 600 to 649, `(n,2n)`
+/// as 875 to 891), every MT of that run. Built once, from the format's tables
+/// in [`crate::reaction`], so the chain and the MT names cannot disagree.
+pub fn transmutation_reactions() -> &'static [ReactionInfo] {
+    use crate::reaction::{NEUTRON_LEVEL_FAMILIES, NEUTRON_REACTION_NAME_BASE};
+    static TABLE: std::sync::OnceLock<Vec<ReactionInfo>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        NEUTRON_REACTION_NAME_BASE
+            .iter()
+            .filter(|(_, name)| reaction_particles(name).is_some())
+            .map(|&(mt, name)| {
+                let mut mts = vec![mt];
+                for &(first, end, particle, _) in &NEUTRON_LEVEL_FAMILIES {
+                    if name.strip_prefix("(n,").and_then(|r| r.strip_suffix(')')) == Some(particle)
+                    {
+                        mts.extend(first..=end);
+                    }
+                }
+                ReactionInfo { name, mts }
+            })
+            .collect()
+    })
+}
+
+/// The reactions a chain includes unless told otherwise. Fission is always
+/// included where the evaluation has it.
+pub const DEFAULT_REACTIONS: [&str; 6] =
+    ["(n,2n)", "(n,3n)", "(n,4n)", "(n,gamma)", "(n,p)", "(n,a)"];
+
+/// Look a reaction up by name.
 pub fn reaction_info(name: &str) -> Option<&'static ReactionInfo> {
-    REACTIONS.iter().find(|r| r.name == name)
+    transmutation_reactions().iter().find(|r| r.name == name)
 }
 
 /// Scale evaluated decay branching ratios so they sum to one.
@@ -997,7 +496,7 @@ pub fn collect_q_values(material: &Material, into: &mut QValues) {
 
 /// The inelastic levels (MT=51-91) that break up, by the MT their `LR` flag
 /// names, in ascending level order. Only flags naming a reaction of
-/// [`REACTIONS`] are kept: LR=39 and LR=40 (internal conversion, pair
+/// [`transmutation_reactions`] are kept: LR=39 and LR=40 (internal conversion, pair
 /// production) leave the nucleus as it was.
 pub fn breakup_levels(material: &Material) -> BTreeMap<i32, Vec<i32>> {
     let mut out: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
@@ -1008,7 +507,11 @@ pub fn breakup_levels(material: &Material) -> BTreeMap<i32, Vec<i32>> {
         let Ok(lr) = i32::try_from(section.lr) else {
             continue;
         };
-        if lr != 0 && REACTIONS.iter().any(|r| r.mts.contains(&lr)) {
+        if lr != 0
+            && transmutation_reactions()
+                .iter()
+                .any(|r| r.mts.contains(&lr))
+        {
             out.entry(lr).or_default().push(mt);
         }
     }
@@ -1260,7 +763,8 @@ impl Chain {
                     // any decay library has it: a product a decay library
                     // lacks is that library's gap, reported where a run pairs
                     // the two, never booked onto a neighbour.
-                    let (pz, pa) = (z + info.delta_z, a + info.delta_a);
+                    let (dz, da) = info.particles().delta();
+                    let (pz, pa) = (z + dz, a + da);
                     let daughter = (pz > 0 && pa >= pz)
                         .then(|| ATOMIC_SYMBOL.get(pz as usize))
                         .flatten()
@@ -1460,48 +964,82 @@ mod tests {
         let nt = li7.reactions.iter().find(|r| r.kind == "(n,nt)").unwrap();
         assert_eq!(nt.target.as_deref(), Some("He4"));
         assert_eq!(nt.q_value, -2467000.0);
-        assert_eq!(reaction_info("(n,nt)").unwrap().secondaries, ["H3"]);
+        let nt = reaction_info("(n,nt)").unwrap().particles();
+        assert_eq!(nt.light_nuclides(), [("H3", 1.0)]);
     }
 
     #[test]
     fn the_reaction_table_matches_the_format() {
         // A few entries, spot-checked against what the reaction does.
         let two_n = reaction_info("(n,2n)").unwrap();
-        assert_eq!((two_n.delta_a, two_n.delta_z), (-1, 0));
+        assert_eq!(two_n.particles().delta(), (0, -1));
         // The level reactions all mean the same transmutation.
         assert!(two_n.mts.contains(&16));
         assert!(two_n.mts.contains(&891));
 
-        let capture = reaction_info("(n,gamma)").unwrap();
-        assert_eq!((capture.delta_a, capture.delta_z), (1, 0));
-        assert!(capture.secondaries.is_empty());
+        let capture = reaction_info("(n,gamma)").unwrap().particles();
+        assert_eq!(capture.delta(), (0, 1));
+        assert!(capture.light_nuclides().is_empty());
 
-        let alpha = reaction_info("(n,a)").unwrap();
-        assert_eq!((alpha.delta_a, alpha.delta_z), (-3, -2));
-        assert_eq!(alpha.secondaries, ["He4"]);
+        let alpha = reaction_info("(n,a)").unwrap().particles();
+        assert_eq!(alpha.delta(), (-2, -3));
+        assert_eq!(alpha.light_nuclides(), [("He4", 1.0)]);
+
+        let two_p = reaction_info("(n,2npa)").unwrap().particles();
+        assert_eq!(two_p.delta(), (-3, -6));
+        assert_eq!(two_p.light_nuclides(), [("H1", 1.0), ("He4", 1.0)]);
+        assert_eq!(
+            reaction_info("(n,n3p)")
+                .unwrap()
+                .particles()
+                .light_nuclides(),
+            [("H1", 3.0)]
+        );
+        assert_eq!(
+            reaction_info("(n,3Hea)")
+                .unwrap()
+                .particles()
+                .light_nuclides(),
+            [("He3", 1.0), ("He4", 1.0)]
+        );
 
         assert!(reaction_info("(n,nonsense)").is_none());
+    }
 
-        // Every entry follows from the particles its name says leave: the
-        // product is the target plus the incident neutron less what was
-        // emitted, so delta_a = 1 - sum(A) and delta_z = -sum(Z), and the
-        // secondaries are the emitted particles other than neutrons.
-        for rx in &REACTIONS {
-            let emitted = emitted_particles(rx.name)
-                .unwrap_or_else(|| panic!("{} is not of the form (n,...)", rx.name));
-            let (a, z) = emitted.iter().fold((0, 0), |(a, z), p| (a + p.1, z + p.2));
-            assert_eq!(
-                (rx.delta_a, rx.delta_z),
-                (1 - a, -z),
-                "{} does not match the particles it emits",
-                rx.name
-            );
-            let mut charged: Vec<&str> =
-                emitted.iter().filter(|p| p.0 != "n").map(|p| p.0).collect();
-            let mut secondaries = rx.secondaries.to_vec();
-            charged.sort_unstable();
-            secondaries.sort_unstable();
-            assert_eq!(secondaries, charged, "{} secondaries", rx.name);
+    #[test]
+    fn every_reaction_name_reads_as_particles() {
+        // `ReactionInfo::particles` panics on a name that does not read, so
+        // every entry has to, and every one is neutron induced and conserves
+        // charge and mass: target + projectile = product + emitted.
+        for rx in transmutation_reactions() {
+            let parts = rx.particles();
+            assert_eq!(parts.projectile, NEUTRON, "{}", rx.name);
+            let (dz, da) = parts.delta();
+            let (z, a) = parts
+                .emitted
+                .iter()
+                .fold((dz, da), |(z, a), p| (z + p.2, a + p.1));
+            assert_eq!((z, a), (NEUTRON.z, NEUTRON.a), "{}", rx.name);
+        }
+    }
+
+    #[test]
+    fn the_anything_kind_is_the_neutrons() {
+        assert_eq!(ANYTHING, format!("({},X)", NEUTRON.symbol));
+    }
+
+    #[test]
+    fn names_that_are_not_particle_lists_do_not_read() {
+        for name in [
+            "fission",
+            "(n,fission)",
+            "(n,X)",
+            "(n,total)",
+            "(p,n)",
+            "(n,2n",
+            "",
+        ] {
+            assert!(reaction_particles(name).is_none(), "{name}");
         }
     }
 

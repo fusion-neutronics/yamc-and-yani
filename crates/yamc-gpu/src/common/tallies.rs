@@ -508,7 +508,7 @@ pub struct TalliesPack {
     /// for every entry that is not a surface current). EMPTY when the pack has
     /// no surface-current entry; the kernels read it only when it has.
     pub surface_to_bin: Vec<u32>,
-    /// Number of `parent_nuclides` bins per tally (D1S). `1` for any tally
+    /// Number of `parent_nuclides` bins per tally (N1S). `1` for any tally
     /// without a `ParentNuclideFilter` -- the parent dimension collapses and
     /// the flat index `(cell_bin * 1 + 0) * n_bins + e == cell_bin * n_bins + e`
     /// stays byte-identical to a run without the parent dimension. Length

@@ -575,7 +575,7 @@ impl SurfaceScoring {
         let Some(surface) = self.surfaces.get(&id) else {
             return;
         };
-        let normal = surface_normal(surface, point);
+        let normal = surface.normal(point);
         let d = particle.direction;
         let mu = (d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2]).clamp(-1.0, 1.0);
         for (tally_idx, tally) in tallies.iter().enumerate() {
@@ -591,48 +591,5 @@ impl SurfaceScoring {
                 );
             }
         }
-    }
-}
-
-/// The unit normal of `surface` at `point`, pointing to its positive side
-/// (`Surface.above`, where `evaluate > 0`): the gradient of `evaluate` by
-/// central differences, which serves every surface kind alike, formula and
-/// flux surfaces included.
-fn surface_normal(surface: &crate::geo::Surface, point: [f64; 3]) -> [f64; 3] {
-    let scale = 1.0 + point.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-    let h = 1e-6 * scale;
-    let at =
-        |dx: f64, dy: f64, dz: f64| surface.evaluate((point[0] + dx, point[1] + dy, point[2] + dz));
-    let g = [
-        at(h, 0.0, 0.0) - at(-h, 0.0, 0.0),
-        at(0.0, h, 0.0) - at(0.0, -h, 0.0),
-        at(0.0, 0.0, h) - at(0.0, 0.0, -h),
-    ];
-    let norm = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
-    if norm > 0.0 {
-        [g[0] / norm, g[1] / norm, g[2] / norm]
-    } else {
-        [0.0, 0.0, 0.0]
-    }
-}
-
-#[cfg(test)]
-mod surface_normal_tests {
-    use super::*;
-
-    #[test]
-    fn sphere_normal_points_outwards() {
-        let sphere = crate::geo::Surface::sphere(0.0, 0.0, 0.0, 5.0, Some(1), None);
-        let n = surface_normal(&sphere, [0.0, 5.0, 0.0]);
-        assert!((n[1] - 1.0).abs() < 1e-9 && n[0].abs() < 1e-9 && n[2].abs() < 1e-9);
-    }
-
-    #[test]
-    fn plane_normal_points_to_positive_side() {
-        let plane = crate::geo::Surface::new_plane(1.0, 0.0, 0.0, 2.0, Some(1), None);
-        let n = surface_normal(&plane, [2.0, 3.0, -1.0]);
-        let above = plane.evaluate((3.0, 3.0, -1.0)) > 0.0;
-        assert_eq!(n[0] > 0.0, above);
-        assert!((n[0].abs() - 1.0).abs() < 1e-9);
     }
 }

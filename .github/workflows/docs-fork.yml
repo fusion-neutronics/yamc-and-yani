@@ -1,0 +1,21 @@
+name: Fork docs
+
+# On a fork, keep its GitHub Pages site showing main. Each merge to main starts
+# Python CI with deploy_docs ticked, the same run a manual dispatch starts.
+# The upstream repository is skipped: it deploys its docs on a release, so its
+# site matches what is on PyPI.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  actions: write
+
+jobs:
+  deploy:
+    if: github.event.repository.fork
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci-python.yml --repo "$GITHUB_REPOSITORY" --ref main -f deploy_docs=true

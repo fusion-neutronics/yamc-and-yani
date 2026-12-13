@@ -219,7 +219,7 @@ impl PyMaterial {
     /// result returns, which keep their original's. Setting it replaces it,
     /// but a tally keeps the IDs it was built with. Two different Material
     /// objects with one ID are refused where they meet, in a ``yamc.Geometry``
-    /// (its cells and their mesh fills) or a ``yamc.MeshGeometry``, and a
+    /// (its cells and their bodies) or a ``yamc.MeshGeometry``, and a
     /// ``yamc.Tally`` refuses one ID listed twice.
     #[getter]
     fn id(&self) -> PyResult<u32> {
@@ -436,6 +436,10 @@ impl PyMaterial {
     /// transmutation stepper -- keep full precision. ``density`` then reports the
     /// sum of the values. This replaces the old ``Material(comp, density="sum")``.
     ///
+    /// An empty dict is a material holding nothing yet: a ``Processing``
+    /// destination such as a tank that only receives what is extracted, with
+    /// a volume and no made-up composition.
+    ///
     /// Args:
     ///     atom_densities (dict[str, float]): nuclide name -> atoms/barn-cm.
     ///     name (Optional[str]): Name for the material.
@@ -477,11 +481,6 @@ impl PyMaterial {
                 input_order.push(nuclide.clone());
             }
             densities.insert(nuclide, value);
-        }
-        if densities.is_empty() {
-            return Err(PyValueError::new_err(
-                "from_atom_densities requires at least one nuclide",
-            ));
         }
         // "sum" mode stores composition values as absolute atom densities.
         let mut internal =
@@ -823,6 +822,41 @@ impl PyMaterial {
             .map_err(PyValueError::new_err)
     }
 
+    /// How much of the material, or of each nuclide, there is.
+    ///
+    /// Args:
+    ///     by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
+    ///         of the total.
+    ///     units (str): A mass (``"g"``, the default, or ``"kg"``), a count
+    ///         (``"atoms"``) or an amount of substance (``"mol"``, ``"mmol"``).
+    ///         Alone it is a total, which needs ``volume``. Per volume, such as
+    ///         ``"g/cm3"`` or ``"atoms/cm3"``, needs nothing. Per mass, such as
+    ///         ``"mol/kg"``, or ``"g/kg"`` for a mass fraction in thousandths,
+    ///         needs only ``density``.
+    ///
+    /// Returns:
+    ///     float | dict[str, float]: The amount in ``units``. Masses are
+    ///     AME2020 atomic masses.
+    ///
+    /// Examples:
+    ///     >>> results.get_material(tank.id, step).amount(units="g", by_nuclide=True)["H3"]
+    ///     >>> steel.amount(units="kg")
+    #[pyo3(signature = (*, by_nuclide=false, units="g"))]
+    fn amount(&self, py: Python<'_>, by_nuclide: bool, units: &str) -> PyResult<Py<PyAny>> {
+        let amounts = self
+            .internal
+            .amount_by_nuclide(units)
+            .map_err(PyValueError::new_err)?;
+        Ok(if by_nuclide {
+            amounts.into_pyobject(py)?.into_any().unbind()
+        } else {
+            // Summed in name order, so the total does not depend on hashing.
+            let named: std::collections::BTreeMap<_, _> = amounts.into_iter().collect();
+            let total: f64 = named.values().sum();
+            total.into_pyobject(py)?.into_any().unbind()
+        })
+    }
+
     /// Calculate the radioactive activity of the current material inventory.
     ///
     /// A total (the default, Bq) needs the material's ``volume`` in cm³: atom
@@ -1073,7 +1107,7 @@ impl PyMaterial {
     /// and a bigger lump of the same material reads the same.
     ///
     /// Per photon line of energy ``E`` and per-atom emission rate ``S`` the
-    /// estimate is ``(build_up / 2) * (response(E) / mu_material(E)) * S * E``
+    /// estimate is ``(B(E) / 2) * (response(E) / mu_material(E)) * S * E``
     /// for the absorbed dose in air, and the same without the trailing ``E``
     /// for the effective dose. ``mu_material`` is the material's own linear
     /// attenuation coefficient, built from the NIST XCOM mass attenuation
@@ -1081,10 +1115,19 @@ impl PyMaterial {
     /// mass energy-absorption coefficient of air, or the ICRP-116 photon
     /// effective-dose coefficient for anterior-posterior irradiation.
     ///
-    /// Follows the FISPACT-II manual (UKAEA-CCFE-RE(21)02, Appendix C.7.1) for
-    /// the absorbed-air quantity. For photon lines it agrees with OpenMC's
-    /// ``Material.get_photon_contact_dose_rate``. A photon continuum is
-    /// integrated exactly under its evaluated interpolation law.
+    /// ``B(E)`` is the build-up factor for the photons that scatter in the
+    /// material and still reach the surface. By default it is taken per line
+    /// energy and per material from a table made by photon transport of this
+    /// half-space for every element from H to Pu, with a material that is not
+    /// one element taking the build-up of its equivalent atomic number. Lines
+    /// below 10 keV or above 20 MeV take the table's value at its end.
+    ///
+    /// With ``build_up`` a number it is that constant instead, the
+    /// FISPACT-II estimate (UKAEA-CCFE-RE(21)02, Appendix C.7.1); for photon
+    /// lines that agrees with OpenMC's ``Material.get_photon_contact_dose_rate``.
+    /// The constant 2 the FISPACT-II manual suggests is 16 to 18% high for
+    /// Co60 in steel. A photon continuum is integrated exactly under its
+    /// evaluated interpolation law either way.
     ///
     /// Bremsstrahlung from decay electrons is not modelled, and nuclides whose
     /// radiation the chain file does not describe contribute nothing. Photon
@@ -1093,19 +1136,16 @@ impl PyMaterial {
     /// continuum is integrated over its part of that range.
     ///
     /// Args:
-    ///     dose_quantity (str): ``'absorbed-air'`` for the absorbed dose in air
-    ///         in Gy/h (the default, following FISPACT-II), or ``'effective'``
-    ///         for the ICRP-116 effective dose in Sv/h.
-    ///     build_up (float): Build-up factor standing in for the photons that
-    ///         scatter in the slab and still arrive. Default 2.0, as the
-    ///         FISPACT-II manual suggests.
+    ///     units (str): The dose rate, and through it the dose quantity: a
+    ///         rate in Sv (``"uSv/h"``, ``"mSv/h"``) is the ICRP-116 effective
+    ///         dose, and a rate in Gy (``"Gy/h"``, the default, following
+    ///         FISPACT-II, or ``"uGy/h"``) the absorbed dose in air.
+    ///     build_up (float | None): ``None`` (the default) for the tabulated
+    ///         build-up per line and material, or a constant factor for every
+    ///         line, such as the 2.0 FISPACT-II suggests, to force a value or
+    ///         reproduce earlier results.
     ///     by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
     ///         of the total. Nuclides that contribute nothing are left out.
-    ///     units (str | None): The unit of the dose rate. ``None`` (the
-    ///         default) gives Gy/h for ``'absorbed-air'`` and Sv/h for
-    ///         ``'effective'``; any rate of the same kind is accepted, such as
-    ///         ``"uGy/h"`` or ``"mGy/h"`` for the absorbed dose and
-    ///         ``"uSv/h"`` or ``"mSv/h"`` for the effective dose.
     ///
     /// Returns:
     ///     float | dict[str, float]: Contact dose rate in ``units``.
@@ -1124,29 +1164,21 @@ impl PyMaterial {
     ///     380.088...
     ///     >>> activated.contact_dose(by_nuclide=True)
     ///     {'Co60': 380.088...}
-    ///     >>> activated.contact_dose(dose_quantity='effective')
+    ///     >>> activated.contact_dose(units='Sv/h')
     ///     380.728...
-    ///     >>> activated.contact_dose(dose_quantity='effective', units='mSv/h')
+    ///     >>> activated.contact_dose(units='mSv/h')
     ///     380728.0...
-    #[pyo3(signature = (*, dose_quantity="absorbed-air", build_up=2.0, by_nuclide=false, units=None))]
+    #[pyo3(signature = (*, units="Gy/h", build_up=None, by_nuclide=false))]
     fn contact_dose(
         &self,
         py: Python<'_>,
-        dose_quantity: &str,
-        build_up: f64,
+        units: &str,
+        build_up: Option<f64>,
         by_nuclide: bool,
-        units: Option<&str>,
     ) -> PyResult<Py<PyAny>> {
-        let quantity = match dose_quantity {
-            "absorbed-air" => yani_decay::DoseQuantity::AbsorbedAir,
-            "effective" => yani_decay::DoseQuantity::Effective,
-            other => {
-                return Err(PyValueError::new_err(format!(
-                    "dose_quantity must be 'absorbed-air' or 'effective', got '{other}'"
-                )));
-            }
-        };
-        let factor = quantity.unit_factor(units).map_err(PyValueError::new_err)?;
+        let (quantity, factor) =
+            yani_decay::DoseQuantity::from_units(units).map_err(PyValueError::new_err)?;
+        let build_up = yani_decay::BuildUp::new(build_up).map_err(PyValueError::new_err)?;
         let atom_densities = self
             .internal
             .get_atoms_per_barn_cm()
@@ -1174,7 +1206,11 @@ impl PyMaterial {
     /// Each radionuclide's activity is divided by its limit in the set and the
     /// ratios are summed; the material meets the limits when the sum is below
     /// the set's threshold, normally 1. The limit sets cover UK, German, US, EU
-    /// and IAEA clearance, exemption and disposal tables, and come from the
+    /// and IAEA clearance, exemption and disposal tables, and the UK LLW and
+    /// VLLW waste categories (``"UK_LLW"``, ``"UK_VLLW"``), which limit gross
+    /// activity rather than each nuclide, so their ``index`` is the largest
+    /// of their limits' ratios and ``ClearanceResult.gross`` gives each. They
+    /// come from the
     /// ``radiological-material-clearance-finder`` crate, whose documentation
     /// describes each one and where its numbers come from.
     ///
@@ -1286,6 +1322,92 @@ impl PyMaterial {
             .collect())
     }
 
+    /// How long this material must decay before a quantity stays below a
+    /// limit.
+    ///
+    /// The unit says which quantity: an activity for a unit such as ``"Bq"``,
+    /// ``"Bq/g"`` or ``"Ci"``, a decay heat for ``"W"``, ``"W/kg"`` or
+    /// ``"MeV/s"``, and a contact dose rate for ``"Sv/h"`` (effective dose) or
+    /// ``"Gy/h"`` (absorbed dose in air), with any SI prefix. The values are
+    /// those ``activity``, ``decay_heat`` and ``contact_dose`` give (contact
+    /// dose with the tabulated build-up).
+    ///
+    /// The inventory is decayed exactly, on the configured transmutation
+    /// chain, to whatever time it takes, so the answer does not depend on a
+    /// cooling schedule's steps and is never cut off at the last of them.
+    /// Call it on the material at shutdown, such as the irradiated step of
+    /// ``results.step_materials(...)``.
+    ///
+    /// The time returned is the one after which the limit holds for good. A
+    /// daughter growing in can lift a quantity back over a limit it had passed,
+    /// and passing it only to fail it later is not meeting it. Every
+    /// radionuclide decays away in the end, so a positive limit is always met.
+    ///
+    /// Args:
+    ///     limit (float): The limit, in ``units``.
+    ///     units (str): The unit of ``limit``, which also picks the quantity.
+    ///         A total (``"Bq"``, ``"W"``) needs the material's ``volume``.
+    ///     time_units (str): The unit of the time returned: ``"s"`` (the
+    ///         default), ``"min"``, ``"h"``, ``"d"`` or ``"a"``.
+    ///
+    /// Returns:
+    ///     float: The decay time, zero if the limit holds from the start.
+    ///
+    /// Examples:
+    ///     >>> shutdown = results.step_materials(material_id=tile.id)[1]
+    ///     >>> shutdown.time_below(10, "uSv/h", time_units="a")
+    ///     1.1...e+05
+    #[pyo3(signature = (limit, units, *, time_units="s"))]
+    fn time_below(&self, limit: f64, units: &str, time_units: &str) -> PyResult<f64> {
+        let chain = crate::distribution::resolve_chain(ChainUse::Decay)?.chain;
+        let seconds =
+            yani_transmute::cooling_time::time_below(&self.internal, limit, units, &chain)
+                .map_err(PyValueError::new_err)?;
+        Ok(seconds * yamc_units::convert("s", time_units).map_err(PyValueError::new_err)?)
+    }
+
+    /// How long this material must decay before it meets a clearance limit
+    /// set for good.
+    ///
+    /// The assessment is ``clearance_index``'s, made on the inventory decayed
+    /// exactly on the configured transmutation chain, so the answer does not
+    /// depend on a cooling schedule's steps. As for ``time_below``, the time is
+    /// the one after which the material stays clear.
+    ///
+    /// Args:
+    ///     limit_set (str): Name of the limit set, such as
+    ///         ``"UK_EPR16_out_of_scope"``.
+    ///     metal (bool): As for ``clearance_index()``.
+    ///     apply_default_limit (bool): As for ``clearance_index()``.
+    ///     exclude_daughters (bool): As for ``clearance_index()``.
+    ///     time_units (str): The unit of the time returned, as for
+    ///         ``time_below``.
+    ///
+    /// Returns:
+    ///     float: The decay time, zero if the material is clear from the start.
+    ///
+    /// Raises:
+    ///     KeyError: If no limit set has that name.
+    ///
+    /// Examples:
+    ///     >>> shutdown.time_to_clear("UK_EPR16_out_of_scope", time_units="a")
+    #[pyo3(signature = (limit_set, *, metal=false, apply_default_limit=true, exclude_daughters=true, time_units="s"))]
+    fn time_to_clear(
+        &self,
+        limit_set: &str,
+        metal: bool,
+        apply_default_limit: bool,
+        exclude_daughters: bool,
+        time_units: &str,
+    ) -> PyResult<f64> {
+        let chain = crate::distribution::resolve_chain(ChainUse::Decay)?.chain;
+        let options = super::clearance::options(metal, apply_default_limit, exclude_daughters);
+        let seconds =
+            yani_transmute::cooling_time::time_to_clear(&self.internal, limit_set, options, &chain)
+                .map_err(super::clearance::to_py_err)?;
+        Ok(seconds * yamc_units::convert("s", time_units).map_err(PyValueError::new_err)?)
+    }
+
     #[cfg(feature = "transport")]
     /// Compute neutron mean free path at a given energy.
     ///
@@ -1347,7 +1469,9 @@ impl PyMaterial {
     /// for that reaction.
     ///
     /// Args:
-    ///     reaction (Union[int, str]): Either an MT number or reaction name.
+    ///     reaction (Union[int, str]): An MT number, an ENDF reaction name such
+    ///         as ``"(n,gamma)"``, or a tally score name such as
+    ///         ``"H3-production"`` (MT 205, which ENDF calls ``"(n,Xt)"``).
     ///     temperature (Optional[str]): Temperature key (e.g., "294"). If not provided,
     ///         uses material.temperature, else the only available temperature if
     ///         there is just one, else 294 K.
@@ -1355,6 +1479,10 @@ impl PyMaterial {
     /// Returns:
     ///     Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
     ///     the macroscopic cross section in 1/cm, on the energy grid in eV.
+    ///
+    /// Raises:
+    ///     ValueError: If the reaction name is unknown, or no nuclide of the
+    ///         material has data for the reaction.
     #[pyo3(text_signature = "(self, reaction, temperature=None)")]
     #[pyo3(signature = (reaction, temperature=None))]
     fn macroscopic_cross_section(
@@ -1369,13 +1497,13 @@ impl PyMaterial {
         let temp_ref = temperature.as_deref();
         // Handle both int and str inputs
         if let Ok(mt_number) = reaction.extract::<i32>() {
-            // Integer MT number
-            Ok(self.internal.macroscopic_cross_section(mt_number, temp_ref))
+            self.internal
+                .macroscopic_cross_section(mt_number, temp_ref)
+                .map_err(PyValueError::new_err)
         } else if let Ok(reaction_name) = reaction.extract::<String>() {
-            // String reaction name
-            Ok(self
-                .internal
-                .macroscopic_cross_section(reaction_name, temp_ref))
+            self.internal
+                .macroscopic_cross_section(reaction_name, temp_ref)
+                .map_err(PyValueError::new_err)
         } else {
             Err(pyo3::exceptions::PyTypeError::new_err(
                 "reaction must be an integer MT number or a string reaction name",

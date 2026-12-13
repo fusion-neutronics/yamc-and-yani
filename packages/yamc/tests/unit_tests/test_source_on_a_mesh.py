@@ -157,6 +157,21 @@ def test_an_element_holding_none_of_its_cells_is_refused():
         _births(geometry, MeshDistribution(mesh, [1.0, 1.0], cells=inner))
 
 
+@pytest.mark.parametrize("mesh_given", [True, False])
+def test_window_generation_refuses_an_element_holding_none_of_its_cells(mesh_given):
+    """As a run does, before it starts (with the generation's error type, as for its other
+    checks): sampling such a source spins, then panics (#306)."""
+    geometry, inner, _, mesh = _iron_ball()
+    model = yamc.Model(
+        geometry=geometry,
+        source=yamc.NeutronSource(position=MeshDistribution(mesh, [1.0, 1.0], cells=inner)),
+        tallies=[yamc.Tally(scores=["flux"], cells=inner, name="ball")],
+    )
+    generator = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, energy_bins=None) if mesh_given else None
+    with pytest.raises(RuntimeError, match="mesh element 1 has a strength but no point in its cells"):
+        model.generate_weight_windows(generator, total_particles=1000, seed=1)
+
+
 def test_a_cell_not_in_the_geometry_is_refused():
     geometry, _, _, mesh = _iron_ball()
     stray = yamc.Cell(id=99, region=yamc.Sphere(radius=0.5).below)

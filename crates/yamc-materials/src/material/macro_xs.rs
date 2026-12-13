@@ -553,11 +553,8 @@ impl Material {
 
             // Build element atom density cache for the photon hot path
             if !self.cached_elements.is_empty() {
-                self.cached_element_atom_densities = self
-                    .cached_elements
-                    .iter()
-                    .map(|(name, _)| atoms_per_bcm_map.get(name).copied().unwrap_or(0.0))
-                    .collect();
+                self.cached_element_atom_densities =
+                    self.photon_element_atom_densities(&atoms_per_bcm_map);
             }
             // Cache the results in the material
             self.macroscopic_xs_neutron = macro_xs.clone();
@@ -719,7 +716,9 @@ impl Material {
     /// Calculate macroscopic neutron cross sections with flexible reaction parameter.
     ///
     /// This method calculates the macroscopic cross section by accepting either
-    /// integer MT numbers or string reaction names (like "(n,gamma)", "fission").
+    /// integer MT numbers or string reaction names: an ENDF name such as
+    /// "(n,gamma)", or a tally score name such as "H3-production" (see
+    /// [`yamc_nuclide::data::reaction_mt`]).
     ///
     /// # Arguments
     /// * `reaction` - Either an integer MT number or a string reaction name
@@ -728,18 +727,21 @@ impl Material {
     ///
     /// # Returns
     /// * A tuple of (cross_section_values, energy_grid)
+    ///
+    /// # Errors
+    /// When the nuclides cannot be loaded, the reaction name is unknown, or no
+    /// nuclide of the material has data for the reaction.
     pub fn macroscopic_cross_section<R>(
         &mut self,
         reaction: R,
         temperature: Option<&str>,
-    ) -> (Vec<f64>, Vec<f64>)
+    ) -> Result<(Vec<f64>, Vec<f64>), String>
     where
         R: Into<yamc_nuclide::nuclide::ReactionIdentifier>,
     {
         // Ensure nuclides are loaded first (needed for temperature resolution)
-        if let Err(e) = self.ensure_nuclides_loaded() {
-            panic!("Error loading nuclides: {e}");
-        }
+        self.ensure_nuclides_loaded()
+            .map_err(|e| format!("Error loading nuclides: {e}"))?;
 
         // Resolve temperature with fallback chain
         let resolved_temp = self.resolve_temperature(temperature);
@@ -749,10 +751,8 @@ impl Material {
         let mt = match reaction_id {
             yamc_nuclide::nuclide::ReactionIdentifier::Mt(mt_num) => mt_num,
             yamc_nuclide::nuclide::ReactionIdentifier::Name(name) => {
-                yamc_nuclide::data::REACTION_MT
-                    .get(name.as_str())
-                    .copied()
-                    .unwrap_or_else(|| panic!("Unknown reaction name '{name}'"))
+                yamc_nuclide::data::reaction_mt(&name)
+                    .ok_or_else(|| yamc_nuclide::data::unknown_reaction_message(&name))?
             }
         };
 
@@ -770,10 +770,12 @@ impl Material {
         // Extract the cross section for the requested MT
         let xs_values = xs_map
             .get(&mt)
-            .unwrap_or_else(|| panic!("No cross section data found for MT {mt}"))
+            .ok_or_else(|| {
+                format!("no nuclide of the material has cross section data for MT {mt}")
+            })?
             .clone();
 
-        (xs_values, energy_grid)
+        Ok((xs_values, energy_grid))
     }
 
     /// Calculate the neutron mean free path at a given energy

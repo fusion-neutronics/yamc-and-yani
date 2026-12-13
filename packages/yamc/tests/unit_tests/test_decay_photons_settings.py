@@ -10,7 +10,7 @@ def _minimal_geometry():
 
 
 def test_decay_photons_settings_defaults():
-    """Test that D1S settings have correct defaults."""
+    """Test that N1S settings have correct defaults."""
     source = mmc.NeutronSource()
     geometry = _minimal_geometry()
     model = mmc.Model(geometry, source=source)
@@ -18,7 +18,7 @@ def test_decay_photons_settings_defaults():
 
 
 def test_decay_photons_settings_enabled():
-    """Test that D1S settings can be enabled properly."""
+    """Test that N1S settings can be enabled properly."""
     source = mmc.NeutronSource()
     geometry = _minimal_geometry()
     model = mmc.Model(
@@ -40,7 +40,7 @@ def test_decay_photons_requires_transport_secondary_photons():
 
 
 def test_decay_photons_settings_getters():
-    """Test getters for D1S-related model properties."""
+    """Test getters for N1S-related model properties."""
     source = mmc.NeutronSource()
     geometry = _minimal_geometry()
     model = mmc.Model(

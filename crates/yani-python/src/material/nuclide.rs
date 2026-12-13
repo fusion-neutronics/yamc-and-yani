@@ -314,13 +314,32 @@ impl PyNuclide {
         Ok(py_dict.into())
     }
 
-    /// List of MT numbers available for the (first) loaded temperature.
+    /// The MT numbers the nuclide has reaction data for, sorted.
+    ///
+    /// When no data has been loaded yet it loads from
+    /// ``yamc.neutron_cross_section_data``, as
+    /// :meth:`microscopic_cross_section` does.
     ///
     /// Returns:
-    ///     Optional[List[int]]: List of MT identifiers or None if no data.
+    ///     List[int]: The MT numbers.
+    ///
+    /// Raises:
+    ///     ValueError: If no data is loaded and none can be: the nuclide has no
+    ///         name, or no cross-section library is configured for it.
     #[getter]
-    pub fn reaction_mts(&self) -> Option<Vec<i32>> {
-        Nuclide::from(self.clone()).reaction_mts()
+    pub fn reaction_mts(&self) -> PyResult<Vec<i32>> {
+        let mut nuclide = Nuclide::from(self.clone());
+        if nuclide.loaded_temperatures.is_empty() {
+            let name = nuclide.name.clone().ok_or_else(|| {
+                pyo3::exceptions::PyValueError::new_err(
+                    "this Nuclide has no data loaded and no name to load it by",
+                )
+            })?;
+            nuclide
+                .auto_load_from_config(&name, None)
+                .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+        }
+        Ok(nuclide.reaction_mts().unwrap_or_default())
     }
 
     /// Energy grids by temperature.
@@ -379,8 +398,9 @@ impl PyNuclide {
     /// Get microscopic cross section data for a specific reaction and temperature.
     ///
     /// Args:
-    ///     reaction (Union[int, str]): Either an ENDF/MT number (int) or reaction name (str)
-    ///         like "(n,gamma)", "(n,elastic)", "fission", etc.
+    ///     reaction (Union[int, str]): An ENDF/MT number (int), an ENDF reaction
+    ///         name such as "(n,gamma)" or "fission", or a tally score name such
+    ///         as "H3-production" (MT 205, which ENDF calls "(n,Xt)").
     ///     temperature (Optional[str]): Temperature to use. If None, uses the single
     ///         loaded temperature if only one is available.
     ///

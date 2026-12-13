@@ -1,10 +1,13 @@
 //! Local mesh operations for tet mesh quality improvement.
 //!
-//! Iteratively applies four local operations to bring all tet edges
+//! Iteratively applies two local operations to bring all tet edges
 //! close to `target_edge_length`:
 //!
 //! 1. **Edge split**: split edges > split_threshold (default 1.4h)
 //! 2. **Edge swap**: 2-to-3 flips to improve quality
+//!
+//! Before and after, flat tets (no volume) are flipped out of the mesh with
+//! their neighbours, so dropping them does not leave holes.
 //!
 //! Each operation is LOCAL and preserves mesh validity (no overlaps, no gaps).
 use super::dethash::{HashMap, HashSet};
@@ -179,6 +182,38 @@ impl TetMesh {
             }
         }
         ti
+    }
+
+    /// Mark a tet dead and take it out of `face_tets`, so adjacency stays
+    /// exact through a sequence of flips.
+    fn kill_tet_and_faces(&mut self, ti: usize) {
+        self.is_dead[ti] = true;
+        for f in tet_faces(&self.tets[ti]) {
+            if let Some(v) = self.face_tets.get_mut(&f) {
+                v.retain(|x| *x != ti);
+                if v.is_empty() {
+                    self.face_tets.remove(&f);
+                }
+            }
+        }
+    }
+
+    /// [`Self::push_tet`], registering the tet in `face_tets` too.
+    fn push_tet_and_faces(&mut self, t: [usize; 4]) -> usize {
+        let ti = self.push_tet(t);
+        for f in tet_faces(&t) {
+            self.face_tets.entry(f).or_default().push(ti);
+        }
+        ti
+    }
+
+    fn orient(&self, t: [usize; 4]) -> f64 {
+        orient_3d(
+            self.vertices[t[0]],
+            self.vertices[t[1]],
+            self.vertices[t[2]],
+            self.vertices[t[3]],
+        )
     }
 
     /// Compact dead tets and rebuild adjacency.
@@ -473,6 +508,479 @@ fn swap_edges(mesh: &mut TetMesh, _target_h: f64) -> usize {
     swaps
 }
 
+// ── Flat tet removal ────────────────────────────────────────────────────
+
+/// Volume at or below which a tet is flat: the threshold the improved mesh
+/// drops degenerate tets at, and [`super::DEGENERATE_TET_VOLUME`].
+const FLAT_VOLUME: f64 = 1e-12;
+
+/// Remove the flat tets of `mesh` by flips with their neighbours, rather than
+/// deleting them. Returns how many were removed; any left are dropped by the
+/// caller.
+///
+/// A flat tet has four (nearly) coplanar corners. The carve leaves them where
+/// four boundary points are coplanar, as on the side of a cone, whose quads
+/// between two generators are planar: the tet sits between the surface's
+/// triangulation of the quad and the interior tets' triangulation of it, the
+/// other diagonal. Deleting it leaves those two triangulations facing each
+/// other across a void, so the surface triangles stop being tet faces and
+/// faces inside the volume bound the mesh, and the solid is not conformal
+/// with its surface. Measured: the cone of the model zoo had 6 such tets of
+/// 982 after the carve, and a nested spherical shell 374.
+///
+/// Three moves, each applied only when every new tet has volume above
+/// [`FLAT_VOLUME`] and the tets it replaces hold the same volume, so it can
+/// neither invert a tet nor move a face:
+///
+/// - **edge removal on an edge of the flat tet** with 3 to 7 tets around it
+///   (with three, the 3-2 flip): on a quad's other diagonal, with the
+///   surface on one side and an interior tet's apex on the other, the new
+///   tets present the surface triangles;
+/// - **2-3 across a face**: a corner lying inside the opposite face joins
+///   the neighbour's apex;
+/// - **re-meshing a cluster**: the flat tets touching this one, with up to
+///   three layers of their neighbours, re-meshed as a star from one of the
+///   region's corners or, failing that, from a new point inside it (for
+///   stacks of flat tets no single flip undoes, as recovery leaves on a
+///   planar region).
+///
+/// None removes a face of `protected` (the surface triangles), unless a flat
+/// tet lies on it (a triangle recovery split with a point inside it, its
+/// pieces now the surface), or a face bounding the mesh. Each move removes
+/// at least one flat tet and makes none, so the loop ends.
+fn remove_flat_tets(mesh: &mut TetMesh, protected: &HashSet<[usize; 3]>) -> usize {
+    let flat6 = 6.0 * FLAT_VOLUME;
+    let mut removed = 0;
+    // A flip can open the way for another (two flat tets around one edge),
+    // so sweep until a sweep removes none.
+    loop {
+        let flats: Vec<usize> = (0..mesh.tets.len())
+            .filter(|&ti| !mesh.is_dead[ti] && mesh.orient(mesh.tets[ti]).abs() <= flat6)
+            .collect();
+        let before = removed;
+        for ti in flats {
+            if !mesh.is_dead[ti]
+                && (remove_flat_tet(mesh, ti, protected, flat6)
+                    || remesh_flat_cluster(mesh, ti, protected, flat6))
+            {
+                removed += 1;
+            }
+        }
+        if removed == before {
+            break;
+        }
+    }
+    if removed > 0 {
+        mesh.compact_and_rebuild();
+    }
+    removed
+}
+
+/// Remove the edge `pq` and the tets around it: the ring of their other
+/// corners, a closed polygon, is cut into a fan of triangles from one corner,
+/// and each triangle joined to `p` and to `q`. Tried from each corner in turn
+/// (for three tets around the edge, the one triangle: the 3-2 flip), and
+/// applied for the first fan whose tets all have volume above `flat6 / 6` and
+/// hold the volume the old ones did. Rings over 7 tets are left alone.
+fn remove_edge(
+    mesh: &mut TetMesh,
+    p: usize,
+    q: usize,
+    interior: &dyn Fn(&TetMesh, [usize; 3]) -> bool,
+    flat6: f64,
+) -> bool {
+    let ring = mesh.tets_around_edge(p, q);
+    if !(3..=7).contains(&ring.len()) {
+        return false;
+    }
+    // The ring's corners in cyclic order: each tet joins two of them.
+    let pairs: Vec<[usize; 2]> = ring
+        .iter()
+        .map(|&k| {
+            let mut o = mesh.tets[k].into_iter().filter(|&v| v != p && v != q);
+            [
+                o.next().unwrap_or(usize::MAX),
+                o.next().unwrap_or(usize::MAX),
+            ]
+        })
+        .collect();
+    let mut cycle = vec![pairs[0][0], pairs[0][1]];
+    let mut used = vec![false; pairs.len()];
+    used[0] = true;
+    while cycle.len() < pairs.len() {
+        let last = *cycle.last().unwrap();
+        let Some(k) = (0..pairs.len()).find(|&k| !used[k] && pairs[k].contains(&last)) else {
+            return false;
+        };
+        used[k] = true;
+        cycle.push(if pairs[k][0] == last {
+            pairs[k][1]
+        } else {
+            pairs[k][0]
+        });
+    }
+    // closed: the last tet joins the last corner back to the first
+    let Some(k) = (0..pairs.len()).find(|&k| !used[k]) else {
+        return false;
+    };
+    if !(pairs[k].contains(&cycle[0]) && pairs[k].contains(cycle.last().unwrap())) {
+        return false;
+    }
+    let mut corners = cycle.clone();
+    corners.sort_unstable();
+    corners.dedup();
+    if corners.len() != cycle.len() || cycle.iter().any(|&v| !interior(mesh, [p, q, v])) {
+        return false;
+    }
+    let old: f64 = ring.iter().map(|&k| mesh.orient(mesh.tets[k]).abs()).sum();
+    let n = cycle.len();
+    for start in 0..n {
+        let c = |k: usize| cycle[(start + k) % n];
+        let mut new = Vec::with_capacity(2 * (n - 2));
+        let mut volume = 0.0;
+        let mut sign = 0.0;
+        let mut ok = true;
+        for k in 1..n - 1 {
+            for apex in [p, q] {
+                let mut t = [apex, c(0), c(k), c(k + 1)];
+                let o = mesh.orient(t);
+                // every tet on p's side one way, on q's the other
+                let s = if apex == p { o } else { -o };
+                if o.abs() <= flat6 || s * sign < 0.0 {
+                    ok = false;
+                    break;
+                }
+                sign = s.signum();
+                volume += o.abs();
+                if o < 0.0 {
+                    t.swap(2, 3);
+                }
+                new.push(t);
+            }
+            if !ok {
+                break;
+            }
+        }
+        if !ok || (volume - old).abs() > 1e-9 * old.max(flat6) {
+            continue;
+        }
+        for &k in &ring {
+            mesh.kill_tet_and_faces(k);
+        }
+        for t in new {
+            mesh.push_tet_and_faces(t);
+        }
+        return true;
+    }
+    false
+}
+
+/// Re-mesh the flat tet `ti`, the flat tets it touches and their
+/// neighbours as a star from one of their corners, for the flat tets no flip
+/// removes: the stacks of flat tets the coplanar-region recovery builds, and
+/// flat tets on a plane its neighbours also lie in. The region `U` is grown
+/// by a layer of neighbours at a time, up to three. It is re-meshed only if
+/// a corner of `U` sees every face of its boundary not through that corner
+/// from inside, by more than `flat6 / 6` of volume each, and the new tets
+/// hold the volume the old ones did: then joining that corner to each such
+/// face fills `U` exactly and keeps its boundary faces, the surface's among
+/// them. Returns whether it did.
+fn remesh_flat_cluster(
+    mesh: &mut TetMesh,
+    ti: usize,
+    protected: &HashSet<[usize; 3]>,
+    flat6: f64,
+) -> bool {
+    let is_flat = |mesh: &TetMesh, k: usize| mesh.orient(mesh.tets[k]).abs() <= flat6;
+    let neighbours = |mesh: &TetMesh, k: usize| -> Vec<usize> {
+        tet_faces(&mesh.tets[k])
+            .iter()
+            .filter_map(|f| mesh.face_tets.get(f))
+            .flat_map(|v| v.iter().copied())
+            .filter(|&j| j != k && !mesh.is_dead[j])
+            .collect()
+    };
+    // the flat tets connected to `ti` through faces
+    let mut region: Vec<usize> = vec![ti];
+    let mut seen: HashSet<usize> = HashSet::default();
+    seen.insert(ti);
+    let mut i = 0;
+    while i < region.len() {
+        for j in neighbours(mesh, region[i]) {
+            if is_flat(mesh, j) && seen.insert(j) {
+                region.push(j);
+            }
+        }
+        i += 1;
+        if region.len() > 64 {
+            return false;
+        }
+    }
+    for _layer in 0..3 {
+        let grown: Vec<usize> = region
+            .iter()
+            .flat_map(|&k| neighbours(mesh, k))
+            .filter(|j| !seen.contains(j))
+            .collect();
+        for j in grown {
+            if seen.insert(j) {
+                region.push(j);
+            }
+        }
+        if region.len() > 256 {
+            return false;
+        }
+        region.sort_unstable();
+        if let Some((new, point)) = star_remesh(mesh, &region, protected, flat6) {
+            for &k in &region {
+                mesh.kill_tet_and_faces(k);
+            }
+            let centre = point.map(|x| {
+                mesh.vertices.push(x);
+                mesh.pinned.push(false);
+                mesh.ensure_vert_tets();
+                mesh.vertices.len() - 1
+            });
+            for mut t in new {
+                if t[3] == usize::MAX {
+                    t[3] = centre.expect("a star from a new point has the point");
+                }
+                mesh.push_tet_and_faces(t);
+            }
+            return true;
+        }
+    }
+    false
+}
+
+/// The tets that fill the union of `region` as a star from one of its
+/// corners, if one sees its whole boundary from inside (see
+/// [`remesh_flat_cluster`]).
+fn star_remesh(
+    mesh: &TetMesh,
+    region: &[usize],
+    protected: &HashSet<[usize; 3]>,
+    flat6: f64,
+) -> Option<(Vec<[usize; 4]>, Option<[f64; 3]>)> {
+    let inside: HashSet<usize> = region.iter().copied().collect();
+    // Boundary faces of the region, each oriented so that orient(face, x) is
+    // positive for x inside, where a non-flat tet says so: the region's tet
+    // on it, or the tet across it outside. Faces between two region tets go,
+    // so none may be a surface triangle.
+    let mut boundary: Vec<([usize; 3], Option<bool>)> = Vec::new();
+    for &k in region {
+        let t = mesh.tets[k];
+        let o = mesh.orient(t);
+        for (fi, f) in tet_faces(&t).into_iter().enumerate() {
+            let across = mesh
+                .face_tets
+                .get(&f)
+                .and_then(|v| v.iter().find(|&&j| j != k));
+            if across.is_some_and(|j| inside.contains(j)) {
+                if surface_face(mesh, protected, f, flat6) {
+                    return None;
+                }
+                continue;
+            }
+            // inward orientation of the face opposite t[fi] in a positive tet
+            let inward = match fi {
+                0 => [t[1], t[3], t[2]],
+                1 => [t[0], t[2], t[3]],
+                2 => [t[0], t[3], t[1]],
+                _ => [t[0], t[1], t[2]],
+            };
+            let sign = if o.abs() > flat6 {
+                Some(o > 0.0)
+            } else if let Some(&j) = across {
+                let apex = *mesh.tets[j].iter().find(|v| !f.contains(v))?;
+                let oj = mesh.orient([inward[0], inward[1], inward[2], apex]);
+                // the outside tet's apex lies on the negative side
+                (oj.abs() > flat6).then_some(oj < 0.0)
+            } else {
+                None
+            };
+            boundary.push((inward, sign));
+        }
+    }
+    // Faces whose side no tet decides take it from their neighbours: across
+    // a shared edge, two consistently oriented faces run it opposite ways.
+    let mut faces: Vec<Option<[usize; 3]>> = boundary
+        .iter()
+        .map(|&(f, s)| s.map(|up| if up { f } else { [f[0], f[2], f[1]] }))
+        .collect();
+    loop {
+        let mut directed: HashMap<(usize, usize), bool> = HashMap::default();
+        for f in faces.iter().flatten() {
+            for e in [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])] {
+                directed.insert(e, true);
+            }
+        }
+        let mut changed = false;
+        for (k, (f, _)) in boundary.iter().enumerate() {
+            if faces[k].is_some() {
+                continue;
+            }
+            let edges = [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])];
+            if edges.iter().any(|&(a, b)| directed.contains_key(&(b, a))) {
+                faces[k] = Some(*f);
+                changed = true;
+            } else if edges.iter().any(|&(a, b)| directed.contains_key(&(a, b))) {
+                faces[k] = Some([f[0], f[2], f[1]]);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let faces: Vec<[usize; 3]> = faces.into_iter().collect::<Option<_>>()?;
+    let old: f64 = region
+        .iter()
+        .map(|&k| mesh.orient(mesh.tets[k]).abs())
+        .sum();
+    let mut corners: Vec<usize> = faces.iter().flatten().copied().collect();
+    corners.sort_unstable();
+    corners.dedup();
+    'corner: for v in corners {
+        let mut new = Vec::new();
+        let mut volume = 0.0;
+        for f in &faces {
+            if f.contains(&v) {
+                continue;
+            }
+            let t = [f[0], f[1], f[2], v];
+            let o = mesh.orient(t);
+            if o <= flat6 {
+                continue 'corner;
+            }
+            volume += o;
+            new.push(t);
+        }
+        if (volume - old).abs() <= 1e-9 * old.max(flat6) {
+            return Some((new, None));
+        }
+    }
+    // No corner sees it all: try a new point inside the region, its centroid
+    // or one of its tets', as the centre. The surface keeps its triangles;
+    // the point is one more interior vertex.
+    let centroid = |t: [usize; 4]| {
+        let p = t.map(|i| mesh.vertices[i]);
+        [0, 1, 2].map(|k| (p[0][k] + p[1][k] + p[2][k] + p[3][k]) / 4.0)
+    };
+    let mut candidates = Vec::with_capacity(region.len() + 1);
+    let mut weighted = [0.0; 3];
+    for &k in region {
+        let c = centroid(mesh.tets[k]);
+        let w = mesh.orient(mesh.tets[k]).abs() / old.max(f64::MIN_POSITIVE);
+        for d in 0..3 {
+            weighted[d] += w * c[d];
+        }
+        candidates.push(c);
+    }
+    candidates.insert(0, weighted);
+    'point: for x in candidates {
+        let mut new = Vec::with_capacity(faces.len());
+        let mut volume = 0.0;
+        for f in &faces {
+            let o = orient_3d(
+                mesh.vertices[f[0]],
+                mesh.vertices[f[1]],
+                mesh.vertices[f[2]],
+                x,
+            );
+            if o <= flat6 {
+                continue 'point;
+            }
+            volume += o;
+            // usize::MAX stands for the new point until it has an index
+            new.push([f[0], f[1], f[2], usize::MAX]);
+        }
+        if (volume - old).abs() <= 1e-9 * old.max(flat6) {
+            return Some((new, Some(x)));
+        }
+    }
+    None
+}
+
+/// Whether the sorted face `f` is a surface triangle a flip must keep: one
+/// of `protected`, unless a flat tet lies on it. That is a point the carve's
+/// recovery put on the triangle, splitting it, so the surface there is the
+/// pieces and the whole triangle may go.
+fn surface_face(
+    mesh: &TetMesh,
+    protected: &HashSet<[usize; 3]>,
+    f: [usize; 3],
+    flat6: f64,
+) -> bool {
+    protected.contains(&f)
+        && !mesh
+            .face_tets
+            .get(&f)
+            .is_some_and(|v| v.iter().any(|&k| mesh.orient(mesh.tets[k]).abs() <= flat6))
+}
+
+/// One flip of [`remove_flat_tets`] taking the flat tet `ti` out, if any
+/// applies.
+fn remove_flat_tet(
+    mesh: &mut TetMesh,
+    ti: usize,
+    protected: &HashSet<[usize; 3]>,
+    flat6: f64,
+) -> bool {
+    let t = mesh.tets[ti];
+    // A face a flip may remove: inside the mesh, and not a surface triangle.
+    let interior = |mesh: &TetMesh, f: [usize; 3]| {
+        let f = sorted_face(f[0], f[1], f[2]);
+        mesh.face_tets.get(&f).is_some_and(|v| v.len() == 2)
+            && !surface_face(mesh, protected, f, flat6)
+    };
+    let conserved = |old: f64, new: f64| (new - old).abs() <= 1e-9 * old.max(flat6);
+
+    // Edge removal (3-2 for three tets around the edge).
+    for (i, j) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+        if remove_edge(mesh, t[i], t[j], &interior, flat6) {
+            return true;
+        }
+    }
+
+    // 2-3 across a face.
+    for (fi, f) in tet_faces(&t).into_iter().enumerate() {
+        if !interior(mesh, f) {
+            continue;
+        }
+        let v = t[fi];
+        let Some(&nb) = mesh.face_tets[&f].iter().find(|&&k| k != ti) else {
+            continue;
+        };
+        let Some(&e) = mesh.tets[nb].iter().find(|x| !f.contains(x)) else {
+            continue;
+        };
+        let [a, b, c] = f;
+        let o = mesh.orient([a, b, c, e]);
+        let mut new = [[a, b, v, e], [b, c, v, e], [c, a, v, e]];
+        let on = new.map(|n| mesh.orient(n));
+        if o.abs() <= flat6 || on.iter().any(|&x| x * o <= 0.0 || x.abs() <= flat6) {
+            continue;
+        }
+        let old = mesh.orient(t).abs() + o.abs();
+        if !conserved(old, on.iter().map(|x| x.abs()).sum()) {
+            continue;
+        }
+        for (n, x) in new.iter_mut().zip(on) {
+            if x < 0.0 {
+                n.swap(2, 3);
+            }
+        }
+        mesh.kill_tet_and_faces(ti);
+        mesh.kill_tet_and_faces(nb);
+        for n in new {
+            mesh.push_tet_and_faces(n);
+        }
+        return true;
+    }
+    false
+}
+
 // ── Main improvement loop ───────────────────────────────────────────────
 
 /// Edges longer than this multiple of the target edge length are split.
@@ -499,7 +1007,11 @@ pub fn improve_mesh(
     let _collapse_threshold = target_edge_length * 0.4;
     // Boundary stays fixed: edge splits use the linear midpoint, so the input
     // surface triangulation (the authoritative DAGMC surface) is never moved.
-    let _ = (boundary_vertices, boundary_triangles);
+    let _ = boundary_vertices;
+    let surface: HashSet<[usize; 3]> = boundary_triangles
+        .iter()
+        .map(|t| sorted_face(t[0], t[1], t[2]))
+        .collect();
 
     let mut mesh = TetMesh::new_pinned(
         std::mem::take(vertices),
@@ -508,10 +1020,13 @@ pub fn improve_mesh(
         pinned,
     );
 
+    // Flat tets block the splits of every edge they hold; take them out first.
+    let flats_in = remove_flat_tets(&mut mesh, &surface);
+
     for pass in 0..max_passes {
         let splits = split_long_edges(&mut mesh, split_threshold);
         let swaps = swap_edges(&mut mesh, target_edge_length);
-        eprintln!(
+        crate::progress!(
             "    [improve] pass {}/{}: {} splits, {} swaps, {} tets",
             pass + 1,
             max_passes,
@@ -526,12 +1041,17 @@ pub fn improve_mesh(
         // Early exit when work is negligible relative to mesh size (<0.01% of tets modified).
         // Late passes on large meshes do tiny work but still rebuild adjacency.
         if (splits + swaps) * 10_000 < mesh.tets.len() {
-            eprintln!("    [improve] converged (< 0.01% tets modified)");
+            crate::progress!("    [improve] converged (< 0.01% tets modified)");
             break;
         }
     }
 
     // Smoothing disabled - causes volume loss near boundary
+
+    let flats_out = remove_flat_tets(&mut mesh, &surface);
+    if flats_in + flats_out > 0 {
+        crate::progress!("    [improve] removed {flats_in} + {flats_out} flat tets by flips");
+    }
 
     // Fix orientation after all operations
     for t in &mut mesh.tets {
@@ -546,14 +1066,13 @@ pub fn improve_mesh(
         }
     }
 
-    // Remove degenerate tets. Threshold 1e-12 ABSOLUTE - the quality bar the
-    // zoo asserts (and far below any real tet: the smallest legitimate
-    // elements are ~(0.1·target)³). Flat pancakes in the 1e-15..1e-12 band
-    // survive every flip/swap (their removal configurations are themselves
-    // degenerate - the flat singleton class), so dropping is the
-    // only local resolution; the cost is a zero-volume void whose 4 faces
-    // show up as cosmetic non-manifold edges in the tet-boundary complex
-    // (volume and tallies unaffected - the void carries no measure).
+    // Drop the degenerate tets `remove_flat_tets` could not flip away.
+    // Threshold 1e-12 ABSOLUTE - the quality bar the zoo asserts (and far
+    // below any real tet: the smallest legitimate elements are
+    // ~(0.1·target)³). A dropped tet leaves a hole: its faces bound the mesh
+    // inside the volume, or the surface triangles it presented go bare, so
+    // the tets are no longer conformal with their surface. `mesh_volume`
+    // refuses a mesh with such faces rather than returning it.
     mesh.tets.retain(|t| {
         predicates3d::tet_volume(
             mesh.vertices[t[0]],
@@ -576,6 +1095,129 @@ pub fn improve_mesh(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn volume(mesh: &TetMesh) -> f64 {
+        mesh.tets.iter().map(|&t| mesh.orient(t) / 6.0).sum()
+    }
+
+    /// The faces bounding the mesh (in one tet only), sorted.
+    fn bounding_faces(mesh: &TetMesh) -> Vec<[usize; 3]> {
+        let mut out: Vec<[usize; 3]> = mesh
+            .face_tets
+            .iter()
+            .filter(|(_, v)| v.len() == 1)
+            .map(|(f, _)| *f)
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// The carve's pillow on a planar quad: a flat tet between the surface's
+    /// triangles (diagonal ab) and the interior tets' (diagonal cd). Deleting
+    /// it would leave the surface triangles bare; the 3-2 flip on cd puts
+    /// them on the interior tets instead.
+    #[test]
+    fn a_flat_tet_on_the_surface_is_flipped_out() {
+        let (a, b, c, d, e) = (0, 1, 2, 3, 4);
+        let vertices = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.5, 0.5, -1.0],
+        ];
+        let mut tets = vec![[a, b, c, d], [a, c, d, e], [b, c, d, e]];
+        for t in &mut tets {
+            if orient_3d(
+                vertices[t[0]],
+                vertices[t[1]],
+                vertices[t[2]],
+                vertices[t[3]],
+            ) < 0.0
+            {
+                t.swap(2, 3);
+            }
+        }
+        let mut mesh = TetMesh::new_pinned(vertices, tets, 5, None);
+        let surface: HashSet<[usize; 3]> = [[a, b, c], [a, b, d]]
+            .into_iter()
+            .map(|f| sorted_face(f[0], f[1], f[2]))
+            .collect();
+        let before = volume(&mesh);
+
+        assert_eq!(remove_flat_tets(&mut mesh, &surface), 1);
+        assert_eq!(mesh.tets.len(), 2);
+        assert!(mesh
+            .tets
+            .iter()
+            .all(|&t| mesh.orient(t) > 6.0 * FLAT_VOLUME));
+        assert!((volume(&mesh) - before).abs() < 1e-15);
+        let bounding = bounding_faces(&mesh);
+        for f in &surface {
+            assert!(
+                bounding.contains(f),
+                "surface triangle {f:?} is not a tet face"
+            );
+        }
+        // the pyramid's four sides and the two surface triangles, nothing else
+        assert_eq!(bounding.len(), 6, "{bounding:?}");
+    }
+
+    /// A point recovery put inside a surface triangle, with the flat tet it
+    /// makes with that triangle: the 2-3 flip joins the point to the apex
+    /// beyond, though the whole triangle is one of the surface's (the
+    /// surface there is now its three pieces).
+    #[test]
+    fn a_flat_tet_on_a_split_surface_triangle_is_flipped_out() {
+        let (a, b, c, v, e) = (0, 1, 2, 3, 4);
+        let vertices = vec![
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0],
+            [0.5, 0.5, 0.0],
+            [0.3, 0.3, 1.0],
+        ];
+        let mut tets = vec![[a, b, c, v], [a, b, c, e]];
+        if orient_3d(vertices[a], vertices[b], vertices[c], vertices[e]) < 0.0 {
+            tets[1].swap(2, 3);
+        }
+        let mut mesh = TetMesh::new_pinned(vertices, tets, 5, None);
+        let surface: HashSet<[usize; 3]> = [sorted_face(a, b, c)].into_iter().collect();
+        let before = volume(&mesh);
+
+        assert_eq!(remove_flat_tets(&mut mesh, &surface), 1);
+        assert_eq!(mesh.tets.len(), 3);
+        assert!(mesh
+            .tets
+            .iter()
+            .all(|&t| mesh.orient(t) > 6.0 * FLAT_VOLUME));
+        assert!((volume(&mesh) - before).abs() < 1e-15);
+        let bounding = bounding_faces(&mesh);
+        for f in [[a, b, v], [b, c, v], [a, c, v]] {
+            assert!(
+                bounding.contains(&sorted_face(f[0], f[1], f[2])),
+                "{f:?} is not a tet face"
+            );
+        }
+    }
+
+    /// A flat tet with no neighbours has no volume to share: no move can
+    /// remove it, so it is left for the caller to drop.
+    #[test]
+    fn a_lone_flat_tet_is_left_for_the_caller() {
+        let vertices = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let mut mesh = TetMesh::new_pinned(vertices, vec![[0, 1, 2, 3]], 4, None);
+        let surface: HashSet<[usize; 3]> = HashSet::default();
+
+        assert_eq!(remove_flat_tets(&mut mesh, &surface), 0);
+        assert_eq!(mesh.tets, vec![[0, 1, 2, 3]]);
+        assert_eq!(mesh.vertices.len(), 4);
+    }
 
     #[test]
     fn three_element_face_sort_matches_slice_sort() {

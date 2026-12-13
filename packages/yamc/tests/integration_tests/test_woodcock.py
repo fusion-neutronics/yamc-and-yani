@@ -140,7 +140,7 @@ def test_tracking_mode_rejects_unknown_string():
 # ---------------------------------------------------------------------------
 #
 # Woodcock now transports photons too: photon sources, coupled
-# neutron->photon production, and D1S decay photons (all share the
+# neutron->photon production, and N1S decay photons (all share the
 # banked-secondary path). These mirror the Rust photon Woodcock tests.
 
 
@@ -233,7 +233,7 @@ def test_woodcock_coupled_neutron_photon():
 # ---------------------------------------------------------------------------
 #
 # These close the remaining "smaller gap" interactions from the Woodcock
-# roadmap: free-gas thermal scattering and D1S decay photons
+# roadmap: free-gas thermal scattering and N1S decay photons
 # composing with delta tracking, plus an xfail regression that pins the
 # known URR + Woodcock self-shielding bias.
 
@@ -290,10 +290,10 @@ def test_woodcock_free_gas_matches_surface():
 
 
 def test_woodcock_decay_photons_match_surface():
-    """D1S decay photons must transport correctly under Woodcock.
+    """N1S decay photons must transport correctly under Woodcock.
 
     Neutron source on an Fe sphere with the SFR transmutation chain and
-    photon data; secondary D1S decay photons are produced at neutron
+    photon data; secondary N1S decay photons are produced at neutron
     collisions and transported as photons. Fat dense sphere + collision
     estimator keeps the delta-tracking estimator's variance low, so the
     decay-photon flux matches surface tracking within 3σ.
@@ -328,10 +328,10 @@ def test_woodcock_decay_photons_match_surface():
         return model, {"total_particles": 200_000, "seed": 1}
 
     ms, ss, mw = _collision_flux_match(build)
-    assert mw > 0.0, "no D1S decay photons transported under Woodcock"
+    assert mw > 0.0, "no N1S decay photons transported under Woodcock"
     assert ms > 0.0
     assert abs(ms - mw) < 3.0 * ss, (
-        f"D1S decay-photon Woodcock flux {mw:.6e} vs surface {ms:.6e} "
+        f"N1S decay-photon Woodcock flux {mw:.6e} vs surface {ms:.6e} "
         f"exceeds 3σ ({3.0 * ss:.2e})"
     )
 

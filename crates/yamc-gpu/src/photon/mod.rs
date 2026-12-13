@@ -30,7 +30,7 @@ pub mod from_bank;
 pub mod ttb_energy;
 
 /// On-device discrete photon-line energy sampling (intensity-weighted line
-/// walk for D1S decay spectra / ENDF discrete-photon production; tested
+/// walk for N1S decay spectra / ENDF discrete-photon production; tested
 /// bit-for-bit against the CPU twin).
 #[cfg(not(target_os = "macos"))]
 pub mod discrete_spectrum;

@@ -169,7 +169,7 @@ fn extract_sources(source: &Bound<'_, PyAny>) -> PyResult<Vec<ParticleSource>> {
 ///     transport_secondary_photons: Transport secondary photons produced by
 ///         neutron interactions, i.e. coupled neutron->photon (default: False).
 ///         A PhotonSource transports photons regardless of this flag.
-///     use_decay_photons: Enable D1S decay photon mode (default: False). It
+///     use_decay_photons: Enable N1S decay photon mode (default: False). It
 ///         reads ``yamc.transmutation_decay_data`` and
 ///         ``yamc.transmutation_reactions``, which have no default: a run with
 ///         either unset raises ``ValueError`` before any data is loaded.
@@ -223,18 +223,21 @@ fn extract_sources(source: &Bound<'_, PyAny>) -> PyResult<Vec<ParticleSource>> {
 ///           model has no voids.
 ///
 ///         All three support neutrons and photons (photon sources, coupled
-///         neutron->photon production, and D1S decay photons) and give the
+///         neutron->photon production, and N1S decay photons) and give the
 ///         same answer within statistics. CPU only: the GPU kernels always
 ///         surface-track, so ``compute='gpu'`` with ``"hybrid"`` or
 ///         ``"woodcock"`` prints a one-line notice to stderr (at every
 ///         ``verbose`` setting) and proceeds with surface tracking, whose
 ///         flux is an unbiased estimate of the same quantity.
-///     variance_reduction: List of variance-reduction technique objects
-///         applied during transport; an empty list or ``None`` (default)
-///         is fully analog. Currently accepts ``yamc.SurvivalBiasing``
-///         (at most one entry) and ``yamc.WeightWindowBounds``; source
-///         biasing joins this list in a future release. Techniques compose
-///         and the list order carries no meaning.
+///     variance_reduction: Variance-reduction technique objects applied
+///         during transport, one or a list of them; an empty list or
+///         ``None`` (default) is fully analog. Currently accepts
+///         ``yamc.SurvivalBiasing`` (at most one entry) and
+///         ``yamc.WeightWindowBounds`` (at most one per particle), so what
+///         ``generate_weight_windows`` returns, one window or a list, can be
+///         passed straight on. Source biasing joins these in a future
+///         release. Techniques compose and the list order carries no
+///         meaning.
 ///
 /// Examples:
 ///     >>> import yamc
@@ -284,9 +287,9 @@ impl PyModel {
         verbose: Option<Vec<String>>,
         tracking_mode: &str,
         #[gen_stub(override_type(
-            type_repr = "typing.Sequence[SurvivalBiasing | WeightWindowBounds] | None"
+            type_repr = "SurvivalBiasing | WeightWindowBounds | typing.Sequence[SurvivalBiasing | WeightWindowBounds] | None"
         ))]
-        variance_reduction: Option<Vec<Bound<'_, pyo3::PyAny>>>,
+        variance_reduction: Option<Bound<'_, pyo3::PyAny>>,
         gpu_fission_bank: bool,
     ) -> PyResult<Self> {
         // Validate: use_decay_photons requires transport_secondary_photons
@@ -299,9 +302,10 @@ impl PyModel {
         // Parse + validate the variance-reduction list (entry types,
         // multiplicity, weight parameters) so a misconfigured model fails
         // at construction rather than at simulate_transport.
-        let variance_reduction = crate::variance_reduction::parse_variance_reduction(
-            variance_reduction.unwrap_or_default(),
-        )?;
+        let generation_tally_estimates =
+            crate::variance_reduction::generation_tally_estimates(variance_reduction.as_ref());
+        let variance_reduction =
+            crate::variance_reduction::parse_variance_reduction(variance_reduction.as_ref())?;
 
         // Resolve the verbose flag list early so the user gets a sensible
         // error before any expensive geometry conversion. `None` uses the
@@ -391,6 +395,13 @@ impl PyModel {
             last_stop_reason: None,
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
+            scatter_aim_cache: Default::default(),
+            last_weight_window_maps: Vec::new(),
+            importance_estimation: None,
+            last_importance: None,
+            last_score_origins: None,
+            last_weight_window_findings: Vec::new(),
+            generation_tally_estimates: generation_tally_estimates.clone(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         };
@@ -408,15 +419,10 @@ impl PyModel {
         // Mesh geometry path
         #[cfg(feature = "mesh")]
         if let Ok(mesh) = geometry.extract::<PyRef<'_, PyMeshGeometry>>() {
-            let mut inner = make_model(yamc::geometry::backend::GeometryKind::Mesh(Box::new(
+            // a clone shares the geometry's per-tet fields, read each run
+            let inner = make_model(yamc::geometry::backend::GeometryKind::Mesh(Box::new(
                 mesh.inner.clone(),
             )));
-            // the model starts from the geometry's field, as from its materials
-            if let Some(factors) = &mesh.tet_density_factors {
-                inner
-                    .set_tet_density_factors(Some(factors.to_vec()))
-                    .map_err(pyo3::exceptions::PyValueError::new_err)?;
-            }
             return Ok(PyModel {
                 inner,
                 gpu_max_steps_explicit: gpu_max_steps_per_particle.is_some(),
@@ -530,8 +536,9 @@ impl PyModel {
     ///       sorted fission multiplicity MTs, of 452, 455 and 456, the
     ///       evaluation carries MF=31 covariance for) and
     ///       ``spectrum_covariance`` (whether it carries MF=35, the covariance
-    ///       of the fission spectrum). Both are reported so the data is
-    ///       visible; neither is sampled yet. ``drawn_with`` is the sorted
+    ///       of the fission spectrum). A transport uncertainty run draws the
+    ///       MF=31 covariance and moves each fission's neutrons by it; MF=35
+    ///       is reported only, and not sampled yet. ``drawn_with`` is the sorted
     ///       names of the other nuclides of the model it is drawn jointly
     ///       with, those a cross-material covariance block correlates it with
     ///       (the neutron standards, such as ENDF/B-VIII.1 U235 fission with
@@ -653,7 +660,7 @@ impl PyModel {
     ///
     /// For every nuclide in the model's materials, looks up its chain reactions
     /// and collects the photon-emitting nuclides they make, directly or through
-    /// decay. Pass the result to ``Tally(parent_nuclides=...)`` for a D1S
+    /// decay. Pass the result to ``Tally(parent_nuclides=...)`` for a N1S
     /// decay-photon tally.
     ///
     /// An emitter a reaction makes directly is named as itself (``"Co60"``); one
@@ -738,7 +745,7 @@ impl PyModel {
         self.inner.transport_secondary_photons
     }
 
-    /// Whether D1S decay photon mode is enabled.
+    /// Whether N1S decay photon mode is enabled.
     #[getter]
     pub fn use_decay_photons(&self) -> bool {
         self.inner.use_decay_photons
@@ -880,36 +887,53 @@ impl PyModel {
     }
 
     #[setter(variance_reduction)]
-    pub fn set_variance_reduction(&mut self, value: Vec<Bound<'_, pyo3::PyAny>>) -> PyResult<()> {
-        self.inner.variance_reduction = crate::variance_reduction::parse_variance_reduction(value)?;
+    pub fn set_variance_reduction(
+        &mut self,
+        #[gen_stub(override_type(
+            type_repr = "SurvivalBiasing | WeightWindowBounds | typing.Sequence[SurvivalBiasing | WeightWindowBounds] | None"
+        ))]
+        value: Option<Bound<'_, pyo3::PyAny>>,
+    ) -> PyResult<()> {
+        self.inner.variance_reduction =
+            crate::variance_reduction::parse_variance_reduction(value.as_ref())?;
+        self.inner.generation_tally_estimates =
+            crate::variance_reduction::generation_tally_estimates(value.as_ref());
         Ok(())
     }
 
     /// Generate weight windows with the DeGVR method (density-extrapolation).
     ///
-    /// Runs two reduced-density fixed-source passes internally and returns the
-    /// resulting ``WeightWindowBounds`` for a clean production run (add it to a
-    /// Model's ``variance_reduction`` list). The current model is not mutated.
+    /// Runs two reduced-density fixed-source passes internally, and with
+    /// windows from importances (the default) a full-density importance pass
+    /// after them, and returns the resulting ``WeightWindowBounds`` for a
+    /// clean production run (add it to a Model's ``variance_reduction``
+    /// list). The current model is not mutated.
     ///
     /// Each generation pass runs until the first of its stop conditions trips:
     /// the window mesh is converged (``relative_error``, on by default), a
-    /// particle budget (``total_particles``), or a wall-time budget
-    /// (``max_runtime``). So by default no budget has to be guessed: each pass
-    /// stops once it has enough histories for the windows and no later. A
-    /// time budget lets a weight-window generation cost be compared
-    /// apples-to-apples against an equally time-bounded analog run.
+    /// particle budget (``total_particles``), or its share of the
+    /// generation's wall-time budget (``max_runtime``). So by default no
+    /// budget has to be guessed: each pass stops once it has enough histories
+    /// for the windows and no later. A time budget bounds the whole
+    /// generation, so its cost can be compared apples-to-apples against an
+    /// equally time-bounded analog run.
     ///
     /// Args:
     ///     generator: A ``WeightWindowGeneratorDeGVR`` configuring the mesh,
-    ///         energy groups, particle, and DeGVR parameters.
+    ///         energy groups, particle, and DeGVR parameters, or ``None``
+    ///         (default) for ``WeightWindowGeneratorDeGVR()``, which chooses
+    ///         all of them from the model.
     ///     total_particles: Histories per generation pass, or ``None``
     ///         (default) for no particle cap. Must be positive when given.
     ///     seed: Base RNG seed (default 1).
     ///     threads: CPU worker threads (default: all cores).
-    ///     max_runtime: Optional wall-time budget PER PASS. A float (seconds)
-    ///         or a ``(value, unit)`` tuple with unit ``'s'``, ``'min'``,
-    ///         ``'h'``, ``'d'``, or ``'a'`` for a year (annum),
-    ///         e.g. ``(5, 'min')``.
+    ///     max_runtime: Optional wall-time budget for the whole generation.
+    ///         A float (seconds) or a ``(value, unit)`` tuple with unit
+    ///         ``'s'``, ``'min'``, ``'h'``, ``'d'``, or ``'a'`` for a year
+    ///         (annum), e.g. ``(5, 'min')``. The passes share it in the
+    ///         proportions they take when nothing binds (the importance pass
+    ///         as long as the two before it for each of its energy groups),
+    ///         and time a pass leaves goes to the passes after it.
     ///     relative_error: Per-pass convergence target (default 0.1): a pass
     ///         stops once 95% of the window-mesh voxels that have scored, in
     ///         every energy group and particle field, reach this relative
@@ -929,15 +953,15 @@ impl PyModel {
     ///     returns a single ``WeightWindowBounds``; a **list** ``particle``
     ///     returns a ``list`` in that order (even a one-element list), e.g. a
     ///     coupled ``["neutron", "photon"]`` generation returns ``[neutron_ww,
-    ///     photon_ww]``. Add a single window to a Model as
-    ///     ``variance_reduction=[ww]``; pass a returned list straight through as
-    ///     ``variance_reduction=windows``.
-    #[pyo3(signature = (generator, total_particles=None, seed=1, threads=None, max_runtime=None, compute="cpu", relative_error=Some(yamc::variance_reduction::DEGVR_RELATIVE_ERROR)))]
+    ///     photon_ww]``; particles chosen from the model return one window for
+    ///     one particle and a list for two. Either way, pass what comes back
+    ///     straight on: ``model.variance_reduction = windows``.
+    #[pyo3(signature = (generator=None, total_particles=None, seed=1, threads=None, max_runtime=None, compute="cpu", relative_error=Some(yamc::variance_reduction::DEGVR_RELATIVE_ERROR)))]
     #[allow(clippy::too_many_arguments)]
     pub fn generate_weight_windows<'py>(
         &self,
         py: Python<'py>,
-        generator: crate::variance_reduction::PyWeightWindowGeneratorDeGVR,
+        generator: Option<crate::variance_reduction::PyWeightWindowGeneratorDeGVR>,
         total_particles: Option<usize>,
         seed: u64,
         threads: Option<usize>,
@@ -964,7 +988,7 @@ impl PyModel {
                 "total_particles must be positive (use None for no particle cap)",
             ));
         }
-        // Parse the optional per-pass wall-time budget (float seconds or a
+        // Parse the optional wall-time budget (float seconds or a
         // (value, unit) tuple), while the GIL is held, before py.detach.
         let max_runtime_secs = match max_runtime {
             Some(obj) => Some(crate::distribution::parse_duration(obj.bind(py))?),
@@ -973,7 +997,7 @@ impl PyModel {
         // Each pass needs at least one stop condition, else it never ends.
         if total_particles.is_none() && max_runtime_secs.is_none() && relative_error.is_none() {
             return Err(pyo3::exceptions::PyValueError::new_err(
-                "generate_weight_windows needs a per-pass stop condition: set relative_error, \
+                "generate_weight_windows needs a stop condition: set relative_error, \
                  total_particles and/or max_runtime.",
             ));
         }
@@ -989,12 +1013,37 @@ impl PyModel {
             max_runtime: max_runtime_secs,
             data_uncertainty: None,
             convergence: Default::default(),
+            weight_window_maps: false,
+        };
+        // No generator: ``WeightWindowGeneratorDeGVR()``, which chooses
+        // everything from the model (built through Python, so its defaults
+        // are the constructor's own).
+        let generator = match generator {
+            Some(g) => g,
+            None => py
+                .get_type::<crate::variance_reduction::PyWeightWindowGeneratorDeGVR>()
+                .call0()?
+                .extract()?,
         };
         let result = py.detach(|| {
-            self.inner
-                .generate_weight_windows(&generator.inner, &settings, relative_error)
+            let mut chosen = generator.inner.clone();
+            if generator.particle_auto {
+                chosen.particles = self.inner.default_window_particles();
+                chosen.validate()?;
+            }
+            if generator.mesh_auto {
+                self.inner.generate_weight_windows_on_adapted_mesh(
+                    &chosen,
+                    &settings,
+                    relative_error,
+                )
+            } else {
+                self.inner
+                    .generate_weight_windows(&chosen, &settings, relative_error)
+            }
         });
         let (windows, report) = result.map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
+        let n_windows = windows.len();
         // Each window carries the report, and which particle field it is.
         let mut windows = windows.into_iter().enumerate().map(|(field, inner)| {
             crate::variance_reduction::PyWeightWindowBounds {
@@ -1009,7 +1058,14 @@ impl PyModel {
         // request yields one WeightWindowBounds; a list request yields a list in
         // request order (even of one). `particle_is_list` records that intent so
         // `["photon"]` round-trips as a one-element list, not a bare bounds.
-        if !generator.particle_is_list {
+        // A request for one particle returns one window; with the particles
+        // left to the model, so does a model that needs only one.
+        let one = if generator.particle_auto {
+            n_windows == 1
+        } else {
+            !generator.particle_is_list
+        };
+        if one {
             let single = windows.next().unwrap();
             Ok(single.into_pyobject(py)?.into_any())
         } else {
@@ -1020,16 +1076,37 @@ impl PyModel {
         }
     }
 
-    /// Problems with the model's weight windows that show before any transport,
-    /// as the messages a run prints as warnings: windows that sit more than ten
-    /// times below or above the source weight where most source particles are
-    /// born, energy bins that miss most source particles, and a weight floor
-    /// above some lower bounds. An empty list when there is nothing to say;
-    /// ``ValueError`` when a run would refuse the model.
-    pub fn weight_window_warnings(&self) -> PyResult<Vec<String>> {
-        self.inner
-            .weight_window_warnings()
-            .map_err(pyo3::exceptions::PyValueError::new_err)
+    /// Check the model's weight windows without transporting anything.
+    ///
+    /// Returns findings, the same dicts as ``TransportResults.diagnose()``
+    /// (see there for the keys). Against 1,000 source particles: windows more
+    /// than ten times below or above the source weight where most source
+    /// particles are born (``windows_below_source_weight``,
+    /// ``windows_above_source_weight``) and energy bins that miss most of them
+    /// (``energy_bins_above_source``, ``energy_bins_below_source``). From the
+    /// windows alone: a weight floor above some lower bounds
+    /// (``weight_floor_above_windows``), neighbouring voxels whose windows
+    /// differ by more than ``max_split`` (``steep_neighbours``), the same
+    /// between neighbouring energy groups (``steep_groups``), and bins without
+    /// a window (``missing_windows``). From the model: particles it transports
+    /// and its tallies score that no window is for, which run analog
+    /// (``particles_without_windows``). A run prints the ``"warning"`` ones.
+    /// An empty list when there is nothing to say.
+    ///
+    /// Raises:
+    ///     ValueError: A run would refuse the model.
+    pub fn check_weight_windows<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
+        let findings = self
+            .inner
+            .check_weight_windows()
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        findings
+            .iter()
+            .map(|f| crate::simulation::finding_dict(py, f))
+            .collect()
     }
 
     /// Estimate the auto DeGVR density-reduction factor N and the optical depth
@@ -1238,6 +1315,12 @@ impl PyModel {
     ///         refused with the reason:
     ///         ``compute='gpu'``, overlay tallies,
     ///         mesh tallies and per-nuclide tally bins.
+    ///     weight_window_maps: Keep per-voxel maps of what the weight windows
+    ///         did, read back from ``results.weight_window_maps`` and written
+    ///         beside the windows by ``windows.to_vtkhdf(path, results=...)``.
+    ///         About 120 bytes per window bin (energy group times voxel)
+    ///         and about 12% more transport time, so off by default. Ignored
+    ///         without weight windows; CPU only.
     ///         ``model.data_uncertainty_coverage()`` lists what the evaluations
     ///         cover. Default ``None``.
     ///
@@ -1266,7 +1349,7 @@ impl PyModel {
     ///     >>> results = model.simulate_transport(total_particles=1_000_000, compute=adapters[0])
     ///     >>> # no particle cap: run for about 5 minutes, take whatever converged:
     ///     >>> results = model.simulate_transport(max_runtime=(5, "min"))
-    #[pyo3(signature = (total_particles=None, seed=1, threads=None, capture_tracks=None, compute="cpu", max_runtime=None, data_uncertainty=None, convergence=None))]
+    #[pyo3(signature = (total_particles=None, seed=1, threads=None, capture_tracks=None, compute="cpu", max_runtime=None, data_uncertainty=None, convergence=None, weight_window_maps=false))]
     #[allow(clippy::too_many_arguments)]
     pub fn simulate_transport(
         &mut self,
@@ -1278,6 +1361,7 @@ impl PyModel {
         max_runtime: Option<pyo3::Py<pyo3::types::PyAny>>,
         data_uncertainty: Option<yani_python::data_uncertainty::PyDataUncertainty>,
         convergence: Option<&str>,
+        weight_window_maps: bool,
         py: Python,
     ) -> PyResult<crate::simulation::PyTransportResults> {
         // `total_particles=0` is an error (0 is not "unlimited"; use `None`).
@@ -1335,7 +1419,13 @@ impl PyModel {
                 .map(|d| transport_data_uncertainty(&d.inner, d.sources_given, d.convergence_given))
                 .transpose()?,
             convergence,
+            weight_window_maps,
         };
+        if weight_window_maps && compute != "cpu" {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "weight_window_maps is CPU only: the GPU applies no weight windows.",
+            ));
+        }
         self.check_mesh_boundary(py)?;
         if compute == "cpu" {
             self.warn_if_max_steps_ignored(py, "simulate_transport(compute='cpu')")?;
@@ -1435,38 +1525,6 @@ impl PyModel {
             .map_err(pyo3::exceptions::PyValueError::new_err)
     }
 
-    /// Scale the density of each tet of a mesh geometry, for the next run.
-    ///
-    /// For per-element density feedback, e.g. from a thermal solve on the same
-    /// tet mesh. The model starts from ``MeshGeometry.tet_density_factors``;
-    /// this changes the model's copy, as ``set_material_density`` does for a
-    /// material, and leaves the geometry as it is. Inside a tet every macroscopic cross section is
-    /// ``f * Σ_material``, so this needs no extra nuclear data. Heating and
-    /// reaction-rate scores follow the scaled density. Needs
-    /// ``tracking_mode="hybrid"`` (or ``"woodcock"``).
-    ///
-    /// Args:
-    ///     factors: One non-negative factor per tet, in the order of
-    ///         ``MeshGeometry.tetrahedra`` (a list, a numpy array or any
-    ///         iterable of numbers), or ``None`` to clear them.
-    #[pyo3(signature = (factors))]
-    pub fn set_tet_density_factors(
-        &mut self,
-        #[gen_stub(override_type(type_repr = "typing.Iterable[builtins.float] | None"))]
-        factors: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<()> {
-        let factors = factors
-            .map(|f| {
-                f.try_iter()?
-                    .map(|x| x?.extract::<f64>())
-                    .collect::<PyResult<Vec<f64>>>()
-            })
-            .transpose()?;
-        self.inner
-            .set_tet_density_factors(factors)
-            .map_err(pyo3::exceptions::PyValueError::new_err)
-    }
-
     /// Generate 2D maps of cell IDs and material IDs for the model's geometry.
     ///
     /// Args:
@@ -1514,7 +1572,7 @@ impl PyModel {
     /// Args:
     ///     origin: Origin of the plot (tuple/list of 3 floats). Defaults to bbox center or (0,0,0).
     ///     width: Width of the plot (tuple/list of 2 floats). Defaults to bbox width or (10,10).
-    ///     resolution: Raster resolution as a total pixel budget (int) or an explicit (h, v) tuple. Defaults to 40000.
+    ///     resolution: Raster resolution as a total pixel budget (int) or an explicit (h, v) tuple. Defaults to 400000, a picture about 630 pixels square.
     ///     basis: The plane to slice - "xy", "xz", or "yz". Defaults to "xy".
     ///     color_by: What to color by - "cell" or "material". Defaults to "cell".
     ///     outline: Add outline around regions - "material", "cell", or None. Defaults to "cell".
@@ -1570,7 +1628,15 @@ impl PyModel {
         let contour = parse_contour_kwargs(contour_kwargs.as_ref())?;
         let source = parse_source_kwargs(source_kwargs.as_ref())?;
         let bbox = self.inner.geometry.bounding_box();
-        let params = parse_sample_slice_params(origin, width, resolution, basis, &bbox, py)?;
+        let params = parse_sample_slice_params(
+            origin,
+            width,
+            resolution,
+            basis,
+            &bbox,
+            crate::id_map_helper::PLOT_PIXELS,
+            py,
+        )?;
 
         // Convert geometry depending on backend
         let (geometry_json, geometry_kind, cell_names, material_names) = match &self.inner.geometry
@@ -1680,14 +1746,14 @@ impl PyModel {
             })
         };
 
-        // A mesh-filled CSG cell must ship its raster too: the
-        // browser sampler reads `geometry_json`, where a fill is only an identity
-        // fingerprint, so it would draw the bare CSG frame and hide the fill body
-        // the particles actually see. `presampled` resolves fills (it goes
+        // A geometry with bodies must ship its raster too: the browser
+        // sampler reads `geometry_json`, where a body is only an identity
+        // fingerprint, so it would draw the bare CSG frame and hide the body
+        // the particles actually see. `presampled` resolves bodies (it goes
         // through `Geometry::find_cell`), so it is the authoritative view and
-        // `viewer.js` refuses to re-sample when `HAS_MESH_FILLS` is set.
-        let has_mesh_fills = match &self.inner.geometry {
-            yamc::geometry::backend::GeometryKind::Csg(g) => g.has_mesh_fills(),
+        // `viewer.js` refuses to re-sample when `HAS_BODIES` is set.
+        let has_bodies = match &self.inner.geometry {
+            yamc::geometry::backend::GeometryKind::Csg(g) => g.has_bodies(),
             #[cfg(feature = "mesh")]
             yamc::geometry::backend::GeometryKind::Mesh(_) => false,
         };
@@ -1704,12 +1770,11 @@ impl PyModel {
         // hides WASM compile + first-sample latency behind the pre-sample. For
         // plain CSG the browser sampler is fast enough to render directly and the
         // ~3-4 MB base64 grid was pure file-size bloat.
-        let presampled_for_html =
-            if geometry_kind == "mesh" || has_mesh_fills || !browser_can_sample {
-                Some(&presampled)
-            } else {
-                None
-            };
+        let presampled_for_html = if geometry_kind == "mesh" || has_bodies || !browser_can_sample {
+            Some(&presampled)
+        } else {
+            None
+        };
         // Surface name + identity table for hover tooltips. CSG-only;
         // mesh geometries don't have a CsgGeometry to walk.
         let surface_table = match &self.inner.geometry {
@@ -1730,7 +1795,7 @@ impl PyModel {
             color_map.as_ref(),
             Some(&source_dist_json),
             presampled_for_html,
-            has_mesh_fills,
+            has_bodies,
             surface_table.as_deref(),
         );
 
@@ -1760,6 +1825,8 @@ impl PyModel {
             &contour.colors,
             contour.linewidths,
             source_overlay.as_ref(),
+            &cell_names,
+            &material_names,
         )
     }
 
@@ -2033,6 +2100,7 @@ impl PyModel {
             max_runtime: max_runtime_secs,
             data_uncertainty: None,
             convergence: Default::default(),
+            weight_window_maps: false,
         };
         // Unpack the PulseSchedule into the (timesteps, source_rates) the core
         // transmutation driver expects. Done while the GIL is held, before
@@ -2058,53 +2126,47 @@ impl PyModel {
 
         // With verbose "nuclear_data", log the chain file and each nuclide file
         // as they load (resolve_chain loads the chain; transmute loads the
-        // per-nuclide cross sections). Process-global toggle, reset on every
-        // path so it never leaks past this call.
+        // per-nuclide cross sections), then put the module setting back.
         let log_loads = self.inner.verbose.nuclear_data;
-        if log_loads {
-            yamc_nuclide::set_load_logging(true);
-        }
-        // A step with a source rate runs transport and irradiates, so it reads
-        // every subsection; a schedule that only cools reads the decay data.
-        let materials = self.inner.geometry.materials();
-        let chain_use = yamc_nuclide::config::ChainUse::transmutation(
-            core_schedule.steps().iter().any(|step| step.rate > 0.0),
-            materials
-                .iter()
-                .flat_map(|m| m.nuclides.keys().map(String::as_str)),
-        );
-        let outcome = crate::distribution::resolve_chain(chain_use).and_then(|loaded| {
-            let chain = loaded.chain;
-            let branch = loaded.branch;
-            let parts = loaded.parts;
-            // Release GIL during long-running transport computation
-            let uncertainty = data_uncertainty.map(|u| u.inner);
-            let result = py.detach(|| {
-                self.inner
-                    .transmute_with_tallies(
-                        &method,
-                        &core_schedule,
-                        chain,
-                        branch,
-                        parts,
-                        &settings,
-                        uncertainty.as_ref(),
-                        product_threshold,
-                        processing,
-                    )
-                    .map_err(|e| e.to_string())
-            });
-            match result {
-                Ok((results, tallies)) => {
-                    crate::simulation::PyModelTransmutationResults::new(py, results, tallies)
+        yamc_nuclide::output::with_nuclear_data(log_loads, || {
+            // A step with a source rate runs transport and irradiates, so it reads
+            // every subsection; a schedule that only cools reads the decay data.
+            let materials = self.inner.geometry.materials();
+            let chain_use = yamc_nuclide::config::ChainUse::transmutation(
+                core_schedule.steps().iter().any(|step| step.rate > 0.0),
+                materials
+                    .iter()
+                    .flat_map(|m| m.nuclides.keys().map(String::as_str)),
+            );
+            crate::distribution::resolve_chain(chain_use).and_then(|loaded| {
+                let chain = loaded.chain;
+                let branch = loaded.branch;
+                let parts = loaded.parts;
+                // Release GIL during long-running transport computation
+                let uncertainty = data_uncertainty.map(|u| u.inner);
+                let result = py.detach(|| {
+                    self.inner
+                        .transmute_with_tallies(
+                            &method,
+                            &core_schedule,
+                            chain,
+                            branch,
+                            parts,
+                            &settings,
+                            uncertainty.as_ref(),
+                            product_threshold,
+                            processing,
+                        )
+                        .map_err(|e| e.to_string())
+                });
+                match result {
+                    Ok((results, tallies)) => {
+                        crate::simulation::PyModelTransmutationResults::new(py, results, tallies)
+                    }
+                    Err(e) => Err(pyo3::exceptions::PyRuntimeError::new_err(e)),
                 }
-                Err(e) => Err(pyo3::exceptions::PyRuntimeError::new_err(e)),
-            }
-        });
-        if log_loads {
-            yamc_nuclide::set_load_logging(false);
-        }
-        outcome
+            })
+        })
     }
 }
 

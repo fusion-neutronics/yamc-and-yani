@@ -241,6 +241,29 @@ def test_a_solid_inside_another_is_refused():
         process_assembly(assy, material_tags=["a", "b"])
 
 
+def test_touching_solids_keep_their_volumes_through_the_imprint():
+    """Two boxes that share a face come out of the imprint as two solids, each
+    with the volume it went in with, so the input check passes them."""
+    result = process_assembly(make_two_touching_boxes(), material_tags=["a", "b"])
+    assert len(result.material_tags) == 2
+
+
+def test_solids_overlapping_in_part_are_refused_naming_both():
+    """Two boxes overlapping by 2 cm: the imprint makes the overlap one region
+    with both as its origins, which would take only one material. Refused,
+    naming both solids and the region's volume (2 x 10 x 10 cm^3)."""
+    from yamc.cad import OverlappingSolidsError
+
+    assy = cq.Assembly()
+    assy.add(cq.Workplane("XY").box(10, 10, 10), name="left")
+    assy.add(cq.Workplane("XY").box(10, 10, 10).translate((8, 0, 0)), name="right")
+    with pytest.raises(
+        OverlappingSolidsError,
+        match=r"'(left|right)' and '(left|right)' came out as one region of volume 200\b",
+    ):
+        process_assembly(assy, material_tags=["a", "b"])
+
+
 def test_one_of_two_solids_under_a_name_being_absorbed_is_refused():
     """One child holds two cubes, one inside a box that was never cut and one
     far away: the far cube still carries the child's name out of the imprint,

@@ -21,6 +21,7 @@ Usage::
     python scripts/fetch_test_fixtures.py --check          # report, download nothing
     python scripts/fetch_test_fixtures.py --force          # re-download everything
     python scripts/fetch_test_fixtures.py --print-release  # print the current release id
+    python scripts/fetch_test_fixtures.py --release 2026-12-10  # a staged release
 
 A cached file whose sha256 matches the manifest is left alone, so re-running
 is cheap: the pointer is one request, the manifest is read back from the cache
@@ -29,6 +30,19 @@ whose sha256 differs is downloaded again, and an optional section the release
 no longer lists is removed and marked absent, so a new release reaches the
 fixtures rather than leaving a mix of two releases behind a symlink a test is
 reading.
+
+A new release can be tested before ``latest.json`` names it. A republish
+uploads the release folder and its manifest first and moves the pointer last,
+so in between the release is complete but staged: ``--release <id>``, or the
+``YAMC_FIXTURES_RELEASE`` environment variable, fetches the fixtures from it
+instead (``--release`` wins; an empty variable counts as unset). CI passes the
+repository variable of the same name, so setting it
+(``gh variable set YAMC_FIXTURES_RELEASE --body <id>``) runs every suite that
+reads the fixtures against the staged release; promote it by moving
+``latest.json``, then delete the variable. A staged release has no pointer to
+check its manifest against, so the manifest is taken as the origin serves it,
+checked for naming this library, release and format, and its sha256 printed
+to compare with the one the publish reported.
 """
 
 from __future__ import annotations
@@ -39,6 +53,7 @@ import http.client
 import json
 import os
 import pathlib
+import re
 import shutil
 import sys
 import time
@@ -51,6 +66,12 @@ USER_AGENT = "yamc-fetch-test-fixtures/2.0"
 # The release format this build reads (SUPPORTED_FORMAT_VERSIONS in
 # crates/yamc-nuclide/src/storage/release.rs).
 FORMAT_VERSION = 2
+
+# The variable naming a staged release to fetch instead of the one latest.json
+# names. CI sets it from the repository variable of the same name.
+RELEASE_ENV = "YAMC_FIXTURES_RELEASE"
+# A release id is one path segment under the keyword, such as 2026-11-13.
+RELEASE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIXTURE_DIR = REPO_ROOT / "crates" / "yamc" / "tests"
@@ -311,16 +332,62 @@ def fetch_pointer() -> dict:
     return pointer
 
 
-def release_files(pointer: dict, cache: pathlib.Path, check: bool) -> dict:
+def chosen_release(flag: str | None) -> tuple[str, str] | None:
+    """The staged release asked for and what asked for it: ``--release``, else
+    ``YAMC_FIXTURES_RELEASE``. None when neither names one, for the release
+    ``latest.json`` names. An empty value counts as unset, since that is what a
+    workflow passing an unset repository variable gives."""
+    for value, source in ((flag, "--release"), (os.environ.get(RELEASE_ENV), RELEASE_ENV)):
+        if value is None or not value.strip():
+            continue
+        value = value.strip()
+        if not RELEASE_ID.match(value):
+            raise SystemExit(f"{source} {value!r} is not a release id, such as 2026-11-13")
+        return value, source
+    return None
+
+
+def staged_pointer(release: str) -> tuple[dict, bytes]:
+    """A pointer to ``release``, which ``latest.json`` need not name yet, and
+    its manifest, which it is built from.
+
+    There is no pointer to check this manifest's size and sha256 against, so it
+    is taken as the origin serves it; ``release_files`` checks it names this
+    library, release and format.
+    """
+    url = f"{ORIGIN}/{LIBRARY}/{release}/manifest.json"
+    payload = get(url)
+    try:
+        manifest = json.loads(payload)
+    except ValueError as exc:
+        raise SystemExit(f"{url} is not a valid release manifest: {exc}")
+    pointer = {
+        "keyword": LIBRARY,
+        "release": release,
+        "manifest": f"{release}/manifest.json",
+        "manifest_bytes": len(payload),
+        "manifest_sha256": sha256_hex(payload),
+        "format_version": manifest.get("format_version"),
+    }
+    return pointer, payload
+
+
+def release_files(
+    pointer: dict, cache: pathlib.Path, check: bool, fetched: bytes | None = None
+) -> dict:
     """The files of the release ``pointer`` names, by path.
 
     The manifest is checked against the pointer's size and sha256 and kept
     beside the fixtures, so a warm run reads it back instead of fetching it
-    again while the pointer still names it.
+    again while the pointer still names it. ``fetched`` is a manifest already
+    in hand (a staged release's), used as it is and not kept.
     """
     record = {"bytes": pointer["manifest_bytes"], "sha256": pointer["manifest_sha256"]}
     cached = cache / f"{LIBRARY}-fixtures-manifest.json"
-    payload = cached.read_bytes() if cached.is_file() else b""
+    if fetched is not None:
+        payload = fetched
+    else:
+        payload = cached.read_bytes() if cached.is_file() else b""
     if len(payload) != record["bytes"] or sha256_hex(payload) != record["sha256"]:
         url = f"{ORIGIN}/{LIBRARY}/{pointer['manifest']}"
         payload = get(url)
@@ -444,18 +511,36 @@ def main() -> int:
     parser.add_argument(
         "--print-release",
         action="store_true",
-        help="print the release latest.json names and exit (the CI cache key)",
+        help="print the release the fixtures come from and exit (the CI cache key)",
+    )
+    parser.add_argument(
+        "--release",
+        help=f"a staged release to fetch instead of the one latest.json names "
+        f"(default: ${RELEASE_ENV}, if set)",
     )
     args = parser.parse_args()
 
-    pointer = fetch_pointer()
-    release = pointer["release"]
-    if args.print_release:
-        print(release)
-        return 0
+    staged = chosen_release(args.release)
+    if staged is not None:
+        release, source = staged
+        if args.print_release:
+            print(release)
+            return 0
+        pointer, fetched = staged_pointer(release)
+        print(
+            f"release {release} of {LIBRARY}, from {source} rather than latest.json; "
+            f"manifest sha256 {pointer['manifest_sha256']}",
+            file=sys.stderr,
+        )
+    else:
+        pointer, fetched = fetch_pointer(), None
+        release = pointer["release"]
+        if args.print_release:
+            print(release)
+            return 0
 
     cache = cache_root()
-    files = release_files(pointer, cache, args.check)
+    files = release_files(pointer, cache, args.check, fetched)
     # (name, cache directory, [(release path prefix, subdirectory, sections)])
     # per fixture. The chain fixture is one directory per subsection.
     plan = [

@@ -55,12 +55,16 @@ pub struct ConformStats {
     /// Surface triangles refined differently by their two owners, or not in a
     /// way that tiles them (left as is).
     pub conflicts: usize,
-    /// Solids whose tets are not conformal with their own surface (a
-    /// legacy-clip fallback, say): left out of the repair entirely.
+    /// Solids with tet faces off their own surface (a legacy-clip fallback,
+    /// or a face cut across two nearly coplanar facets): the surface
+    /// triangles about those faces are left as they are, the rest repaired.
     pub skipped_solids: usize,
     /// The repair would have left a surface that is not closed, so nothing
     /// was changed.
     pub reverted: bool,
+    /// Flat patches of one face that a solid's tets triangulate their own
+    /// way, adopted whole (see [`make_conformal`]'s `labels`).
+    pub patches_adopted: usize,
 }
 
 pub(super) fn sorted3(f: [usize; 3]) -> [usize; 3] {
@@ -79,7 +83,7 @@ fn tet_faces(t: [usize; 4]) -> [[usize; 3]; 4] {
 }
 
 /// Faces bounding exactly one tet of `tets` (sorted vertex ids).
-fn boundary_faces(tets: &[[usize; 4]]) -> Vec<[usize; 3]> {
+pub(super) fn boundary_faces(tets: &[[usize; 4]]) -> Vec<[usize; 3]> {
     let mut faces: Vec<[usize; 3]> = tets
         .iter()
         .flat_map(|&t| tet_faces(t).map(sorted3))
@@ -312,14 +316,20 @@ fn shares_edge(vertices: &[[f64; 3]], t: [usize; 3], u: usize, v: usize) -> bool
 /// each solid lists the surface triangles bounding it. Surface triangles are
 /// refined in place, new ones appended with their parent recorded, and every
 /// solid's `surface` list is updated to the refined triangles.
+///
+/// `labels`, one per surface triangle (the CAD face it meshes), lets a flat
+/// patch of one face that a solid's tets triangulate their own way take the
+/// tets' triangulation whole. A triangle of such a patch can then end with no
+/// part of the patch, so a parent index can be missing from `parent`.
 pub fn make_conformal(
     vertices: &[[f64; 3]],
     surface: &mut Vec<[usize; 3]>,
     parent: &mut Vec<usize>,
     solids: &mut [SolidTets],
+    labels: Option<&[usize]>,
 ) -> ConformStats {
     let (s0, p0, t0) = (surface.clone(), parent.clone(), solids.to_vec());
-    let mut stats = repair(vertices, surface, parent, solids);
+    let mut stats = repair(vertices, surface, parent, solids, labels);
     // the surface is what transport tracks against: it must stay closed
     if !solids.iter().all(|s| closed(surface, &s.surface)) {
         *surface = s0;
@@ -346,11 +356,184 @@ fn closed(surface: &[[usize; 3]], tris: &[usize]) -> bool {
     uses.values().all(|&n| n == 2)
 }
 
+/// Whether `v` lies on the edge `key` of triangle `t` (an end, or between).
+fn on_edge(vertices: &[[f64; 3]], t: [usize; 3], key: (usize, usize), v: usize) -> bool {
+    v == key.0
+        || v == key.1
+        || matches!(locate(vertices, t, vertices[v]),
+            Some(OnTriangle::Edge(i, j)) if (t[i].min(t[j]), t[i].max(t[j])) == key)
+}
+
+/// The edges of `patch`'s triangles that only one of them uses, each with
+/// that triangle, in a fixed order.
+fn outer_edges(surface: &[[usize; 3]], patch: &[usize]) -> Vec<((usize, usize), usize)> {
+    let mut uses: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
+    for &ti in patch {
+        let t = surface[ti];
+        for k in 0..3 {
+            let (u, v) = (t[k], t[(k + 1) % 3]);
+            uses.entry((u.min(v), u.max(v))).or_default().push(ti);
+        }
+    }
+    let mut out: Vec<((usize, usize), usize)> = uses
+        .into_iter()
+        .filter(|(_, ts)| ts.len() == 1)
+        .map(|(e, ts)| (e, ts[0]))
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// `candidates` grouped into flat patches: connected through shared edges,
+/// one label, every triangle in the plane of its neighbour (within the
+/// tolerance [`locate`] uses). Patches of one triangle are left out.
+fn flat_patches(
+    vertices: &[[f64; 3]],
+    surface: &[[usize; 3]],
+    candidates: &[usize],
+    labels: &[usize],
+) -> Vec<Vec<usize>> {
+    let mut by_edge: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
+    for &ti in candidates {
+        let t = surface[ti];
+        for k in 0..3 {
+            let (u, v) = (t[k], t[(k + 1) % 3]);
+            by_edge.entry((u.min(v), u.max(v))).or_default().push(ti);
+        }
+    }
+    let mut root: HashMap<usize, usize> = candidates.iter().map(|&t| (t, t)).collect();
+    fn find(root: &mut HashMap<usize, usize>, x: usize) -> usize {
+        let mut r = x;
+        while root[&r] != r {
+            r = root[&r];
+        }
+        let mut y = x;
+        while root[&y] != r {
+            let next = root[&y];
+            root.insert(y, r);
+            y = next;
+        }
+        r
+    }
+    let mut edges: Vec<(usize, usize)> = by_edge.keys().copied().collect();
+    edges.sort_unstable();
+    for e in edges {
+        let ts = &by_edge[&e];
+        if ts.len() != 2 || labels.get(ts[0]) != labels.get(ts[1]) {
+            continue;
+        }
+        let (a, b) = (surface[ts[0]], surface[ts[1]]);
+        let Some(d) = b.iter().copied().find(|v| !a.contains(v)) else {
+            continue;
+        };
+        // d within `locate`'s tolerance of a's plane
+        let n = cross(vertices[a[0]], vertices[a[1]], vertices[a[2]]);
+        let norm = dot(n, n).sqrt();
+        let p = vertices[d];
+        let o = vertices[a[0]];
+        let off = dot(n, [p[0] - o[0], p[1] - o[1], p[2] - o[2]]).abs() / norm;
+        let size = [0, 1, 2]
+            .iter()
+            .map(|&k| dist(vertices[a[k]], vertices[a[(k + 1) % 3]]))
+            .fold(0.0, f64::max);
+        if norm == 0.0 || off > 1e-9 * size {
+            continue;
+        }
+        let (ra, rb) = (find(&mut root, ts[0]), find(&mut root, ts[1]));
+        if ra != rb {
+            root.insert(ra, rb);
+        }
+    }
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::default();
+    for &ti in candidates {
+        let r = find(&mut root, ti);
+        groups.entry(r).or_default().push(ti);
+    }
+    let mut out: Vec<Vec<usize>> = groups.into_values().filter(|g| g.len() >= 2).collect();
+    for g in &mut out {
+        g.sort_unstable();
+    }
+    out.sort();
+    out
+}
+
+/// Solid `si`'s faces in flat `patch`, assigned to the patch triangle each
+/// one's centroid lies in, when they tile the whole patch exactly: their
+/// areas sum to its area, every corner lies on it, and every edge is shared
+/// by two of them or lies on one of the patch's outer edges. `None` otherwise.
+fn tile_patch(
+    vertices: &[[f64; 3]],
+    surface: &[[usize; 3]],
+    patch: &[usize],
+    si: usize,
+    refinement: &HashMap<usize, Vec<(usize, Vec<[usize; 3]>)>>,
+) -> Option<Vec<(usize, Vec<[usize; 3]>)>> {
+    let faces: Vec<[usize; 3]> = patch
+        .iter()
+        .filter_map(|ti| refinement.get(ti))
+        .flat_map(|list| list.iter().filter(|(s, _)| *s == si))
+        .flat_map(|(_, f)| f.iter().copied())
+        .collect();
+    if faces.is_empty() {
+        return None;
+    }
+    let area = |f: [usize; 3]| {
+        let n = cross(vertices[f[0]], vertices[f[1]], vertices[f[2]]);
+        dot(n, n).sqrt() / 2.0
+    };
+    let whole: f64 = patch.iter().map(|&ti| area(surface[ti])).sum();
+    let parts: f64 = faces.iter().map(|&f| area(f)).sum();
+    if (parts - whole).abs() > 1e-9 * whole {
+        return None;
+    }
+    let on_patch = |v: usize| {
+        patch.iter().any(|&ti| {
+            surface[ti].contains(&v) || locate(vertices, surface[ti], vertices[v]).is_some()
+        })
+    };
+    if faces.iter().flatten().any(|&v| !on_patch(v)) {
+        return None;
+    }
+    let outer = outer_edges(surface, patch);
+    let mut uses: HashMap<(usize, usize), u32> = HashMap::default();
+    for f in &faces {
+        for k in 0..3 {
+            let (u, v) = (f[k], f[(k + 1) % 3]);
+            *uses.entry((u.min(v), u.max(v))).or_default() += 1;
+        }
+    }
+    for (&(u, v), &n) in &uses {
+        match n {
+            2 => {}
+            1 => {
+                let along = outer.iter().any(|&(key, ti)| {
+                    on_edge(vertices, surface[ti], key, u) && on_edge(vertices, surface[ti], key, v)
+                });
+                if !along {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    let mut per: Vec<(usize, Vec<[usize; 3]>)> = patch.iter().map(|&ti| (ti, Vec::new())).collect();
+    for f in faces {
+        let c =
+            [0, 1, 2].map(|k| (vertices[f[0]][k] + vertices[f[1]][k] + vertices[f[2]][k]) / 3.0);
+        let k = patch
+            .iter()
+            .position(|&ti| locate(vertices, surface[ti], c).is_some())?;
+        per[k].1.push(f);
+    }
+    Some(per)
+}
+
 fn repair(
     vertices: &[[f64; 3]],
     surface: &mut Vec<[usize; 3]>,
     parent: &mut Vec<usize>,
     solids: &mut [SolidTets],
+    labels: Option<&[usize]>,
 ) -> ConformStats {
     let mut stats = ConformStats::default();
     if solids.is_empty() || surface.is_empty() {
@@ -368,6 +551,12 @@ fn repair(
     // inside one: find which (its centroid is interior to exactly one).
     let mut refinement: HashMap<usize, Vec<(usize, Vec<[usize; 3]>)>> = HashMap::default();
     let mut messy = vec![false; solids.len()];
+    // Surface triangles about a face off its solid's surface: no refinement of
+    // them can match that solid's tets, so they are left alone. The rest of
+    // the solid is repaired: a refinement is only adopted where its faces
+    // tile the triangle exactly (`tiles`), so one stray face does not leave
+    // every other triangle of the solid with hanging nodes.
+    let mut dirty: HashSet<usize> = HashSet::default();
     for (si, s) in solids.iter().enumerate() {
         let own: HashSet<usize> = s.surface.iter().copied().collect();
         let mut per_tri: HashMap<usize, Vec<[usize; 3]>> = HashMap::default();
@@ -377,19 +566,40 @@ fn repair(
             }
             let c = [0, 1, 2]
                 .map(|k| (vertices[f[0]][k] + vertices[f[1]][k] + vertices[f[2]][k]) / 3.0);
-            match grid.near(c).iter().find(|&&ti| {
-                own.contains(&(ti as usize))
-                    && locate(vertices, surface[ti as usize], c) == Some(OnTriangle::Interior)
-            }) {
+            // A face inside one triangle has its centroid inside it; one whose
+            // centroid lies on an edge between two spans both (a flat patch
+            // cut along the other diagonal): it goes with either, fails to
+            // tile it alone, and is left to the flat-patch pass.
+            let near = grid.near(c);
+            let inside = |ti: &&u32, want: fn(Option<OnTriangle>) -> bool| {
+                own.contains(&(**ti as usize)) && want(locate(vertices, surface[**ti as usize], c))
+            };
+            match near
+                .iter()
+                .find(|ti| inside(ti, |o| o == Some(OnTriangle::Interior)))
+                .or_else(|| {
+                    near.iter()
+                        .find(|ti| inside(ti, |o| matches!(o, Some(OnTriangle::Edge(..)))))
+                }) {
                 Some(&ti) => per_tri.entry(ti as usize).or_default().push(f),
-                // a boundary face off its own surface: the solid's tets are
-                // not conformal with it, so leave this solid alone
-                None => messy[si] = true,
+                // a boundary face off its own surface: leave the triangles
+                // it touches (those its corners lie on) alone
+                None => {
+                    messy[si] = true;
+                    for &v in &f {
+                        dirty.extend(grid.near(vertices[v]).iter().map(|&ti| ti as usize).filter(
+                            |ti| {
+                                own.contains(ti)
+                                    && (surface[*ti].contains(&v)
+                                        || locate(vertices, surface[*ti], vertices[v]).is_some())
+                            },
+                        ));
+                    }
+                }
             }
         }
         if messy[si] {
             stats.skipped_solids += 1;
-            continue;
         }
         for (ti, mut faces) in per_tri {
             faces.sort_unstable();
@@ -414,10 +624,7 @@ fn repair(
     tris.sort_unstable();
     for ti in tris {
         let refined = &refinement[&ti];
-        if owners
-            .get(&ti)
-            .is_some_and(|o| o.iter().any(|&si| messy[si]))
-        {
+        if dirty.contains(&ti) {
             continue;
         }
         let canonical = refined[0].1.clone();
@@ -450,6 +657,61 @@ fn repair(
             }
         }
         replace.push((ti, canonical));
+    }
+
+    // ── 2b. Flat patches a solid triangulated its own way ─────────────────
+    // On a plane every triangulation encloses the same volume, so a solid's
+    // tets can present a different triangulation of a flat patch (a disk, say)
+    // than the surface has, which no single triangle's refinement tiles.
+    // Where one solid alone owns coplanar triangles of one face (`labels`)
+    // that it neither presents nor could adopt one by one, and its faces in
+    // them tile the whole patch, the patch takes those faces.
+    let mut removed: HashSet<usize> = HashSet::default();
+    if let Some(labels) = labels {
+        let adopted: HashSet<usize> = replace.iter().map(|(ti, _)| *ti).collect();
+        for (si, s) in solids.iter().enumerate() {
+            let presented: HashSet<[usize; 3]> = boundary_faces(&s.tets).into_iter().collect();
+            let candidates: Vec<usize> = s
+                .surface
+                .iter()
+                .copied()
+                .filter(|&ti| {
+                    !dirty.contains(&ti)
+                        && !adopted.contains(&ti)
+                        && owners.get(&ti).is_some_and(|o| o.len() == 1)
+                        && !presented.contains(&sorted3(surface[ti]))
+                })
+                .collect();
+            for patch in flat_patches(vertices, surface, &candidates, labels) {
+                let Some(per) = tile_patch(vertices, surface, &patch, si, &refinement) else {
+                    continue;
+                };
+                // points the patch's faces put on its outer edges split the
+                // triangles beyond them
+                for (key, ti) in outer_edges(surface, &patch) {
+                    let t = surface[ti];
+                    for v in per.iter().flat_map(|(_, f)| f.iter().flatten()).copied() {
+                        if v == key.0 || v == key.1 {
+                            continue;
+                        }
+                        if on_edge(vertices, t, key, v) {
+                            let e = edge_points.entry(key).or_default();
+                            if !e.contains(&v) {
+                                e.push(v);
+                            }
+                        }
+                    }
+                }
+                for (ti, faces) in per {
+                    if faces.is_empty() {
+                        removed.insert(ti);
+                    } else {
+                        replace.push((ti, faces));
+                    }
+                }
+                stats.patches_adopted += 1;
+            }
+        }
     }
 
     let mut cone_list: Vec<_> = cones.into_iter().collect();
@@ -511,12 +773,34 @@ fn repair(
         }
         stats.surface_triangles_refined += 1;
     }
+    for &ti in &removed {
+        children[ti].clear();
+    }
     for s in solids.iter_mut() {
         s.surface = s
             .surface
             .iter()
             .flat_map(|&i| children[i].clone())
             .collect();
+    }
+    // a patch triangle none of the adopted faces fell in is gone
+    if !removed.is_empty() {
+        let mut remap = vec![usize::MAX; surface.len()];
+        let (mut kept, mut kept_parent) = (Vec::new(), Vec::new());
+        for i in 0..surface.len() {
+            if !removed.contains(&i) {
+                remap[i] = kept.len();
+                kept.push(surface[i]);
+                kept_parent.push(parent[i]);
+            }
+        }
+        *surface = kept;
+        *parent = kept_parent;
+        for s in solids.iter_mut() {
+            for i in &mut s.surface {
+                *i = remap[*i];
+            }
+        }
     }
 
     // ── 3. Split what still has an edge a refinement put points on ────────
@@ -628,7 +912,7 @@ mod tests {
         }
         let before: Vec<f64> = solids.iter().map(|s| volume(&v, &s.tets)).collect();
         let mut parent: Vec<usize> = (0..surface.len()).collect();
-        let stats = make_conformal(&v, &mut surface, &mut parent, &mut solids);
+        let stats = make_conformal(&v, &mut surface, &mut parent, &mut solids, None);
         assert_eq!(stats.edges_split, 1, "{stats:?}");
         assert_eq!(stats.conflicts, 0);
         assert!(stats.cones >= 1);
@@ -681,10 +965,74 @@ mod tests {
         let (s0, t0) = (surface.clone(), solids.clone());
         let mut surface = surface;
         let mut parent: Vec<usize> = (0..surface.len()).collect();
-        let stats = make_conformal(&v, &mut surface, &mut parent, &mut solids);
+        let stats = make_conformal(&v, &mut surface, &mut parent, &mut solids, None);
         assert_eq!(stats.skipped_solids, 1, "{stats:?}");
         assert_eq!(stats.cones, 0);
         assert_eq!(surface, s0);
         assert_eq!(solids[0].tets, t0[0].tets);
+    }
+
+    /// A pyramid whose square base the surface cuts along one diagonal and
+    /// the tets along the other: with the base's face labelled, the patch
+    /// takes the tets' two triangles (one of the surface's goes, as both tet
+    /// faces' centroids lie on its diagonal); without labels nothing changes.
+    #[test]
+    fn a_flat_patch_takes_the_tets_triangulation() {
+        let v = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.5, 0.5, 1.0],
+        ];
+        let surface0 = vec![
+            [0, 2, 1],
+            [0, 3, 2],
+            [0, 1, 4],
+            [1, 2, 4],
+            [2, 3, 4],
+            [3, 0, 4],
+        ];
+        let labels = [0, 0, 1, 2, 3, 4];
+        let mut tets = vec![[0, 1, 3, 4], [1, 2, 3, 4]];
+        for t in &mut tets {
+            if orient_3d(v[t[0]], v[t[1]], v[t[2]], v[t[3]]) < 0.0 {
+                t.swap(0, 1);
+            }
+        }
+        let solids0 = vec![SolidTets {
+            tets,
+            surface: (0..6).collect(),
+        }];
+
+        let (mut surface, mut solids) = (surface0.clone(), solids0.clone());
+        let mut parent: Vec<usize> = (0..6).collect();
+        let stats = make_conformal(&v, &mut surface, &mut parent, &mut solids, None);
+        assert_eq!(stats.patches_adopted, 0, "{stats:?}");
+        assert_eq!(surface, surface0);
+
+        let (mut surface, mut solids) = (surface0.clone(), solids0.clone());
+        let mut parent: Vec<usize> = (0..6).collect();
+        let stats = make_conformal(&v, &mut surface, &mut parent, &mut solids, Some(&labels));
+        assert_eq!(stats.patches_adopted, 1, "{stats:?}");
+        assert!(!stats.reverted);
+        assert_eq!(surface.len(), 6);
+        assert!(!parent.contains(&1), "{parent:?}");
+        let mut b = boundary_faces(&solids[0].tets);
+        let mut surf: Vec<[usize; 3]> = solids[0]
+            .surface
+            .iter()
+            .map(|&i| sorted3(surface[i]))
+            .collect();
+        b.sort_unstable();
+        surf.sort_unstable();
+        assert_eq!(b, surf);
+        // the base still faces out (down)
+        for &i in &solids[0].surface {
+            let t = surface[i];
+            if t.iter().all(|&k| v[k][2] == 0.0) {
+                assert!(cross(v[t[0]], v[t[1]], v[t[2]])[2] < 0.0);
+            }
+        }
     }
 }

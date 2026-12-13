@@ -1,4 +1,4 @@
-"""Regression tests: Type 5 -- D1S decay-photon transport vs reference data."""
+"""Regression tests: Type 5 -- N1S decay-photon transport vs reference data."""
 
 import shutil
 import tempfile
@@ -39,7 +39,7 @@ def get_result(nuclide):
 
 
 def run_yamc_decay_photons(nuclide):
-    """Run yamc D1S simulation with broomstick geometry."""
+    """Run yamc N1S simulation with broomstick geometry."""
     element = NUCLIDE_TO_ELEMENT[nuclide]
     neutron_path = str(TESTS_DATA_DIR / f"{nuclide}.arrow")
     photon_path = str(TESTS_DATA_DIR / f"{element}.arrow")
@@ -124,7 +124,7 @@ def run_yamc_decay_photons(nuclide):
 
 @pytest.mark.parametrize("nuclide", COUPLED_NUCLIDES)
 def test_decay_photons_total_flux(nuclide):
-    """Test D1S total photon flux per timestep matches reference."""
+    """Test N1S total photon flux per timestep matches reference."""
     ref = load_reference("decay_photons", nuclide)
     skip_if_no_reference(ref, "decay_photons", nuclide)
 
@@ -139,7 +139,7 @@ def test_decay_photons_total_flux(nuclide):
 
 @pytest.mark.parametrize("nuclide", COUPLED_NUCLIDES)
 def test_decay_photons_spectrum_shape(nuclide):
-    """Every D1S spectrum bin and uncertainty retains its same-seed answer."""
+    """Every N1S spectrum bin and uncertainty retains its same-seed answer."""
     ref = load_reference("decay_photons", nuclide)
     skip_if_no_reference(ref, "decay_photons", nuclide)
 

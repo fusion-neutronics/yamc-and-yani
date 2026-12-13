@@ -20,16 +20,19 @@ path = "src/lib.rs"
 doctest = false
 
 [[bin]]
-# Emits packages/yani/python/yani/_core.pyi. Must be built WITHOUT
-# `extension-module` so it can link libpython.
+# Emits packages/yani/python/yani/_core.pyi. It links libpython, which a plain
+# cargo build does and a maturin build does not.
 name = "stub_gen"
 path = "src/bin/stub_gen.rs"
 required-features = ["stub-gen"]
 doc = false
 
 [dependencies]
-pyo3 = { version = "0.29", features = ["abi3-py310"] }
-pyo3-stub-gen = "0.23.0"
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
+pyo3-stub-gen = "0.23.3"
+# `DoseResult` holds its values as float64 arrays: a mesh tally's values as
+# Python floats cost four times the memory.
+numpy = "0.30"
 # Sampling demos on `Nuclide`/`ReactionProduct` (sample_scatter_cosine and
 # friends) draw from a seeded StdRng so the Python examples are reproducible.
 rand = "0.10"
@@ -59,7 +62,7 @@ yani-decay = { path = "../yani-decay" }
 yamc-units = { path = "../yamc-units" }
 # Clearance indexes for Material. Only here, not in yani-decay, so the wasm
 # build and the transport crates do not carry the regulatory tables.
-radiological-material-clearance-finder = "0.2"
+radiological-material-clearance-finder = "0.2.2"
 
 # The library builder, which `generate_library` runs. Native only: it downloads
 # through the TLS client and runs NJOY, neither of which a Pyodide build has.
@@ -75,13 +78,14 @@ download-tls = [
     "yamc-materials/download-tls",
 ]
 # Builds the `_core` pymodule entry point. Off by default so the symbol exists
-# only in the `yani` wheel and can never collide inside yamc's cdylib, and so
-# the `stub_gen` binary can link libpython.
-extension-module = ["pyo3/extension-module"]
+# only in the `yani` wheel and can never collide inside yamc's cdylib. It says
+# nothing about linking libpython: maturin handles that for every wheel build
+# (see the note in yamc-python's manifest).
+entry-point = []
 # Build gate for the `stub_gen` binary (see [[bin]] above).
 stub-gen = []
 # The transport-only Python surface: particle sampling, the source shapes a
-# transport run is built from, and the D1S time correction. Enabled by the yamc
+# transport run is built from, and the N1S time correction. Enabled by the yamc
 # wheel only; an inventory calculation never uses any of it.
 transport = []
 # Collision-history tracking, mirrored from yamc-particle so a workspace-level

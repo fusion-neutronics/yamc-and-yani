@@ -44,6 +44,24 @@ pub struct WorstBin {
     pub histories_needed: u64,
 }
 
+/// How many histories a set of bins of a tally result needs before each
+/// reaches a target relative error; see [`TallyResult::histories_to_error`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ErrorProjection {
+    /// The bin projected to need the most histories (flat index, in the order
+    /// of `mean`), or `None` when no selected bin scored.
+    pub bin: Option<usize>,
+    /// That bin's relative error now.
+    pub relative_error: f64,
+    /// Projected total histories at which every selected bin that scored
+    /// reaches the target, from the 1/sqrt(N) fall of the relative error.
+    /// At least the histories already run. `None` when a selected bin has
+    /// not scored, since nothing projects its error.
+    pub histories_needed: Option<u64>,
+    /// Selected bins that have not scored.
+    pub unscored: usize,
+}
+
 /// Immutable snapshot of a tally's finalized results.
 #[derive(Debug, Clone)]
 pub struct TallyResult {
@@ -352,12 +370,32 @@ impl TallyResult {
         }
     }
 
-    /// Mass in g of each bin, flat in the same order as `mean`: the cell's
-    /// volume times its material's mass density, for a cell-filtered tally.
-    /// A mesh element can straddle materials, so its mass is not known.
+    /// Mass in g of each bin, flat in the same order as `mean`.
+    ///
+    /// A tally with `response=` a material scores that material wherever the
+    /// bin is, so a bin's mass is its volume (cell or mesh element) times the
+    /// response material's density: a small detector of silicon in an air
+    /// cell reads in Gy of silicon. Otherwise, for a cell-filtered tally, it
+    /// is the cell's volume times its own material's density. A mesh element
+    /// can straddle materials, so without a response material its mass is not
+    /// known.
     pub fn bin_masses(&self) -> Result<Vec<f64>, String> {
         let t = &self.tally;
         let name = t.display_name();
+        if let Some(density) = self.response_mass_density() {
+            let density = density.map_err(|e| format!("tally {name}: {e}"))?;
+            return Ok(self
+                .bin_volumes()?
+                .into_iter()
+                .map(|v| v * density)
+                .collect());
+        }
+        if !t.multiply_density {
+            return Err(format!(
+                "tally {name} scores the microscopic cross sections of response= nuclides, \
+                 which have no mass; give response= a Material to convert to a per-mass unit"
+            ));
+        }
         let Some(cf) = t.get_cell_filter() else {
             return Err(format!(
                 "tally {name} has no bin masses: a per-mass unit needs a cell filter on cells \
@@ -390,6 +428,21 @@ impl TallyResult {
         Ok((0..n)
             .map(|b| volumes[b] * densities[(b / stride.max(1)) % densities.len()])
             .collect())
+    }
+
+    /// Mass density in g/cm3 of the material a `response=` tally scores, from
+    /// its atom densities, or `None` for a tally without one.
+    fn response_mass_density(&self) -> Option<Result<f64, String>> {
+        const AVOGADRO: f64 = 6.02214076e23;
+        let overlay = self.tally.overlay_material.as_ref()?;
+        Some(
+            overlay
+                .iter()
+                .try_fold(0.0, |density, (nuclide, &atoms_per_barn_cm)| {
+                    yamc_nuclide::composition::atomic_mass(nuclide)
+                        .map(|mass| density + atoms_per_barn_cm * 1.0e24 * mass / AVOGADRO)
+                }),
+        )
     }
 
     /// Per-bin nuclear-data standard deviation of the score, when the run
@@ -600,6 +653,65 @@ impl TallyResult {
             }
         }
         worst
+    }
+
+    /// How many histories the bins `bins` (flat indices into `mean`; every bin
+    /// when `None`) need before each reaches `target` relative error, from the
+    /// 1/sqrt(N) fall of the error. A bin that has not scored has no error to
+    /// project, so any such bin leaves `histories_needed` `None` and is
+    /// counted in `unscored`.
+    pub fn histories_to_error(
+        &self,
+        target: f64,
+        bins: Option<&[usize]>,
+    ) -> Result<ErrorProjection, String> {
+        if !(target > 0.0 && target.is_finite()) {
+            return Err(format!(
+                "the target relative error must be positive and finite, got {target}"
+            ));
+        }
+        let n_bins = self.mean.len();
+        let all: Vec<usize>;
+        let selected = match bins {
+            Some(b) => {
+                if let Some(&bad) = b.iter().find(|&&i| i >= n_bins) {
+                    return Err(format!(
+                        "bin {bad} is out of range for a tally with {n_bins} bins"
+                    ));
+                }
+                if b.is_empty() {
+                    return Err("bins is empty: select at least one bin".to_string());
+                }
+                b
+            }
+            None => {
+                all = (0..n_bins).collect();
+                &all
+            }
+        };
+        let n = self.n_histories.max(1) as f64;
+        let mut worst: Option<(usize, f64)> = None;
+        let mut unscored = 0;
+        for &bin in selected {
+            let rel = self.relative_error[bin];
+            if self.mean[bin] == 0.0 || !rel.is_finite() {
+                unscored += 1;
+                continue;
+            }
+            if worst.is_none_or(|(_, r)| rel > r) {
+                worst = Some((bin, rel));
+            }
+        }
+        let histories_needed = match (worst, unscored) {
+            (Some((_, rel)), 0) => Some((n * (rel / target).powi(2)).ceil().max(n) as u64),
+            _ => None,
+        };
+        Ok(ErrorProjection {
+            bin: worst.map(|(b, _)| b),
+            relative_error: worst.map_or(f64::NAN, |(_, r)| r),
+            histories_needed,
+            unscored,
+        })
     }
 
     /// Relative variance of the variance of the per-history total score.
@@ -1580,6 +1692,32 @@ mod tests {
         assert!(r.worst_bin().is_none());
     }
 
+    /// The projection takes the worst selected bin, never asks for fewer
+    /// histories than were run, and says when a selected bin never scored.
+    #[test]
+    fn histories_to_error_projects_the_worst_selected_bin() {
+        let mut r = with_mean(scored(Score::Flux(FluxScore)), vec![1.0, 2.0, 0.0]);
+        r.n_histories = 1000;
+        r.relative_error = vec![0.20, 0.05, 0.0];
+        let all = r.histories_to_error(0.10, Some(&[0, 1])).unwrap();
+        assert_eq!(
+            (all.bin, all.histories_needed, all.unscored),
+            (Some(0), Some(4000), 0)
+        );
+        // Bin 1 has already reached 0.10, so the histories run are enough.
+        let met = r.histories_to_error(0.10, Some(&[1])).unwrap();
+        assert_eq!(met.histories_needed, Some(1000));
+        // Every bin, including the one that never scored.
+        let unscored = r.histories_to_error(0.10, None).unwrap();
+        assert_eq!(
+            (unscored.bin, unscored.histories_needed, unscored.unscored),
+            (Some(0), None, 1)
+        );
+        assert!(r.histories_to_error(0.0, None).is_err());
+        assert!(r.histories_to_error(0.1, Some(&[3])).is_err());
+        assert!(r.histories_to_error(0.1, Some(&[])).is_err());
+    }
+
     /// A strength replaces the one before rather than multiplying it, and
     /// leaves the relative error alone.
     #[test]
@@ -1668,6 +1806,56 @@ mod tests {
         let got = gy.scaled(&gy.mean);
         assert!((got[0] - 1.602_176_634e-16 / 16.0).abs() < 1e-28, "{got:?}");
         assert_eq!(gy.units(), vec!["Gy/s"]);
+    }
+
+    /// With `response=` a material, a per-mass unit divides by the bin volume
+    /// times the response material's density, not the cell's own material:
+    /// a silicon detector in an air cell reads in Gy of silicon. It works on a
+    /// mesh too, where a cell's material would not be known.
+    #[test]
+    fn per_mass_units_of_a_response_tally_use_the_response_material() {
+        use crate::filter::Filter;
+        // Silicon at 2.33 g/cm3, as atom densities.
+        let si28 = yamc_nuclide::composition::atomic_mass("Si28").unwrap();
+        let atoms = 2.33 * 6.02214076e23 / si28 * 1.0e-24;
+        let response_tally = |filter: Filter, silicon: bool| {
+            let mut t = scored(Score::Heating(crate::score::HeatingScore));
+            t.filters = vec![filter];
+            t.multiply_density = false;
+            t.overlay_material =
+                silicon.then(|| std::collections::BTreeMap::from([("Si28".to_string(), atoms)]));
+            t
+        };
+        let cell = || Filter::Cell(crate::CellFilter::from_ids(vec![4]));
+        let mut r = with_mean(response_tally(cell(), true), vec![1.0]);
+        r.normalisation.cell_volumes = vec![Some(10.0)];
+        // The cell itself is air.
+        r.normalisation.cell_densities = vec![Some(0.0012)];
+        let per_g = r.to_units(&["eV/g".to_string()]).unwrap();
+        let got = per_g.scaled(&per_g.mean)[0];
+        assert!((got - 1.0 / (10.0 * 2.33)).abs() < 1e-12, "{got}");
+        // A void cell is no obstacle: the mass is the response material's.
+        r.normalisation.cell_densities = vec![None];
+        assert!(r.to_units(&["eV/g".to_string()]).is_ok());
+
+        // On a mesh, each element's volume times the response density.
+        let mesh = crate::RegularRectangularMesh::new([0.0; 3], [2.0, 1.0, 1.0], [2, 1, 1]);
+        let r = with_mean(
+            response_tally(Filter::Mesh(crate::MeshFilter::new(mesh)), true),
+            vec![1.0, 2.0],
+        );
+        let per_g = r.to_units(&["eV/g".to_string()]).unwrap();
+        let got = per_g.scaled(&per_g.mean);
+        assert!(
+            (got[0] - 1.0 / 2.33).abs() < 1e-12 && (got[1] - 2.0 / 2.33).abs() < 1e-12,
+            "{got:?}"
+        );
+
+        // Nuclides scored at unit density have no mass.
+        let err = with_mean(response_tally(cell(), false), vec![1.0])
+            .to_units(&["eV/g".to_string()])
+            .unwrap_err();
+        assert!(err.contains("no mass") && err.contains("Material"), "{err}");
     }
 
     /// One unit per score, each converted on its own; a total over scores of

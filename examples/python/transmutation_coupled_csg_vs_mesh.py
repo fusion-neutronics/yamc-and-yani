@@ -58,7 +58,7 @@ def build_csg():
     geom = yamc.Geometry([cell])
 
     # Stochastic volume -- sets both cell.volume and material.volume
-    volumes = geom.calculate_volume(samples=1_000_000)
+    volumes = geom.calculate_volume(samples_per_cell=1_000_000)
     return geom, volumes[1].volume
 
 

@@ -11,9 +11,12 @@ use std::fmt;
 pub enum GpuTranslateError {
     /// Mesh geometry isn't supported by the GPU kernel -- only CSG.
     MeshGeometryUnsupported,
-    /// A CSG cell is filled by a mesh body; the kernel has
-    /// no mesh-in-cell tracking.
-    MeshFillUnsupported,
+    /// A CSG cell hosts a body (a CSG universe or mesh body); the kernel
+    /// has no body tracking.
+    BodiesUnsupported,
+    /// A surface boundary condition the kernel has no arm for: it only
+    /// transmits or kills (vacuum).
+    BoundaryUnsupported { boundary: &'static str },
     /// A surface kind the kernel has no arm for yet: flux, offset and
     /// implicit surfaces run on the CPU only for now.
     SurfaceKindUnsupported { kind: &'static str },
@@ -32,7 +35,7 @@ pub enum GpuTranslateError {
     /// A photon source reached the NEUTRON translation. Defensive: the
     /// dispatch routes photon-source models to the photon kernel first.
     /// Coupled neutron->photon transport (`transport_secondary_photons`) and
-    /// D1S decay photons both run on the GPU, so neither is rejected here.
+    /// N1S decay photons both run on the GPU, so neither is rejected here.
     PhotonSourceOnNeutronPath,
     /// A material extracted XS that didn't include both elastic and
     /// absorption -- usually means the source data is missing the MT.
@@ -57,9 +60,15 @@ impl fmt::Display for GpuTranslateError {
                 f,
                 "mesh geometry is not supported by the GPU kernel -- use CSG geometry"
             ),
-            Self::MeshFillUnsupported => write!(
+            Self::BodiesUnsupported => write!(
                 f,
-                "mesh-filled cells are not supported by the GPU kernel -- run with compute='cpu'"
+                "bodies (Cell(bodies=...)) are not supported by the GPU \
+                 kernel -- run with compute='cpu'"
+            ),
+            Self::BoundaryUnsupported { boundary } => write!(
+                f,
+                "{boundary} boundaries are not supported by the GPU kernel yet -- run with \
+                 compute='cpu'"
             ),
             Self::SurfaceKindUnsupported { kind } => write!(
                 f,

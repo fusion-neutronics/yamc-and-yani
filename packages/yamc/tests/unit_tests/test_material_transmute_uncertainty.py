@@ -14,16 +14,18 @@ contract a Python caller actually meets:
 The fixtures are fetched without ``covariance.arrow``, which is what makes them
 the right data for the second case. They are links into (on Windows, copies of)
 the download cache, though, which other tests fill with covariance now that the
-published data carries it, so this module moves any ``covariance.arrow`` there
-aside while it runs.
+published data carries it, so this module reads a private mirror of them
+without any ``covariance.arrow``. The shared files are left alone: moving them
+aside raced other pytest-xdist workers running this module or reading them.
 """
 
+import os
 import pathlib
+import shutil
 
 import pytest
 import yamc
 
-NUC_DATA = "tests"
 DAY = 86400.0
 
 ENERGY_GROUPS = [1e-5, 0.625, 1e5, 2e7]
@@ -31,26 +33,28 @@ MULTIGROUP_FLUX = [1e12, 5e12, 1e14]
 RATE = sum(MULTIGROUP_FLUX)
 
 
-@pytest.fixture(autouse=True, scope="module")
-def _fixtures_without_covariance():
-    """Hide every fixture's ``covariance.arrow`` for this module, restoring it
-    afterwards: the tests here are about data that carries none."""
+@pytest.fixture(scope="module")
+def _fixtures_without_covariance(tmp_path_factory):
+    """A mirror of the fixtures without their ``covariance.arrow``, private to
+    this worker: the tests here are about data that carries none. Files are
+    symlinked (copied on Windows, where a symlink needs developer mode)."""
     root = pathlib.Path(__file__).resolve().parents[4] / "tests"
-    hidden = []
-    for cov in root.glob("*.arrow/covariance.arrow"):
-        aside = cov.with_name("covariance.arrow.hidden-by-test")
-        cov.rename(aside)
-        hidden.append((aside, cov))
-    try:
-        yield
-    finally:
-        for aside, cov in hidden:
-            aside.rename(cov)
+    mirror = tmp_path_factory.mktemp("fixtures_without_covariance")
+    link = shutil.copy2 if os.name == "nt" else os.symlink
+    for fixture in root.glob("*.arrow"):
+        if fixture.is_dir():
+            shutil.copytree(
+                fixture,
+                mirror / fixture.name,
+                ignore=shutil.ignore_patterns("covariance.arrow"),
+                copy_function=link,
+            )
+    return str(mirror)
 
 
 @pytest.fixture(autouse=True)
-def _set_cross_sections():
-    yamc.neutron_cross_section_data = NUC_DATA
+def _set_cross_sections(_fixtures_without_covariance):
+    yamc.neutron_cross_section_data = _fixtures_without_covariance
     yield
     yamc.neutron_cross_section_data = None
 
@@ -657,20 +661,16 @@ def test_the_contact_dose_is_the_one_derived_quantity_needing_no_volume():
 
 def test_the_contact_dose_nominal_is_the_number_the_material_api_gives():
     results, mid = _uncertain_results()
-    for dose_quantity in ("absorbed-air", "effective"):
-        estimate = results.get_contact_dose_uncertainty(
-            mid, 1, dose_quantity=dose_quantity, build_up=2.0
-        )
-        on_the_material = results.get_material(mid, 1).contact_dose(
-            dose_quantity=dose_quantity, build_up=2.0
-        )
+    for units in ("Gy/h", "uSv/h"):
+        estimate = results.get_contact_dose_uncertainty(mid, 1, units=units, build_up=2.0)
+        on_the_material = results.get_material(mid, 1).contact_dose(units=units, build_up=2.0)
         assert estimate.nominal == on_the_material
 
 
-def test_an_unknown_dose_quantity_is_refused_as_it_is_on_the_material():
+def test_a_unit_that_is_no_dose_rate_is_refused_as_it_is_on_the_material():
     results, mid = _uncertain_results()
-    with pytest.raises(ValueError, match="absorbed-air"):
-        results.get_contact_dose_uncertainty(mid, 1, dose_quantity="rem")
+    with pytest.raises(ValueError, match="Sv"):
+        results.get_contact_dose_uncertainty(mid, 1, units="rem/h")
 
 
 def test_the_photon_spectrum_uncertainty_mirrors_the_spectrum_it_annotates():

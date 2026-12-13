@@ -1,12 +1,41 @@
 # Geometry
 
+!!! example "See it in use"
+    Pictures: [Geometry gallery](gallery/geometry.md), [Visualisation gallery](gallery/visualise.md).
+
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md).
+
+## Units
+
+yamc works in cm: CSG surfaces, cell volumes, mesh vertices, sources and tally
+volumes are all in cm, and densities in g/cm³. CSG geometry is always given in
+cm. Mesh geometry can be given in mm or m too: ``MeshGeometry.from_cadquery``,
+``from_tets``, ``from_arrow`` and ``UnstructuredMesh`` take
+``length_unit="mm"``, ``"cm"`` (the default) or ``"m"``. The other lengths
+given to those constructors (``target_edge_length``, ``tolerance``,
+``graveyard_offset``, ``contact_tolerance``) are taken in the same unit, and
+the mesh is scaled to cm on the way in. Everything read back (vertices,
+volumes, bounding boxes, ``to_arrow`` files) is in cm. A mesh smaller than
+1 mm or larger than 50 m across is warned about, since that is what a model
+read in the wrong unit looks like. Exports convert back:
+``to_vtkhdf(length_units="m")``, and tally results through ``TallyResult.to``.
+
+<!-- doctest: skip -->
+```python
+# A STEP file drawn in mm; tolerance and target_edge_length are in mm too
+geometry = yamc.MeshGeometry.from_cadquery(
+    cq.importers.importStep("blanket.step"), materials, length_unit="mm",
+    tet_volumes=["breeder"], target_edge_length=20.0,
+)
+```
+
 ## CSG Geometry
 
 YAMC uses constructive solid geometry (CSG) to define simulation domains. Surfaces partition space into half-spaces, which are combined with boolean operations to form regions, cells, and ultimately a geometry.
 
 ### Surfaces
 
-All surfaces take an optional ``surface_id`` and ``boundary`` (``"transmission"`` or ``"vacuum"``).
+All surfaces take an optional ``surface_id`` and ``boundary`` (``None`` to transmit, ``"vacuum"``, ``"reflective"``, ``"periodic"`` or ``"stellarator"``; see [Boundary conditions](#boundary-conditions)).
 
 **Planes** are infinite planar surfaces:
 
@@ -143,6 +172,124 @@ bounds directly. A formula value is not necessarily a signed distance; see the
 outer = yamc.Sphere(radius=50.0, boundary="vacuum")
 ```
 
+### Boundary conditions
+
+A surface's ``boundary`` says what happens to a particle that reaches it:
+
+| ``boundary`` | The particle | Used for |
+|---|---|---|
+| ``None`` (default) | crosses into the next cell | every internal surface |
+| ``"vacuum"`` | leaves the problem (a leak) | the outer edge of the model |
+| ``"reflective"`` | turns back into its cell, mirrored in the surface | a plane of symmetry |
+| ``"periodic"`` | comes back in through the plane paired with it | a cell of a repeating lattice, a sector of a machine |
+| ``"stellarator"`` | comes back in through the same plane, turned over | half a field period of a stellarator |
+
+A mirror lets a symmetric model be cut in half (or in quarters, with two
+mirrors), at a fraction of the cost:
+
+```python
+mirror = yamc.Plane(axis="x", offset=0.0, boundary="reflective")
+world = yamc.Sphere(radius=100.0, boundary="vacuum")
+half = yamc.Cell(region=world.below & mirror.above, material=steel)
+```
+
+Only a model whose geometry, materials and source are all symmetric about
+the mirror can be cut this way. Every source particle of the half model
+starts in the half, so per source particle its tallies are twice the whole
+model's in the same cells (four times with two mirrors): divide by 2 (or
+4) to compare with the whole model, or to normalise to the whole source. A surface tally on a mirror scores each
+particle twice, arriving and leaving, so its net current is zero.
+
+Periodic planes come in pairs, which yamc finds itself: two parallel
+periodic planes facing each other across the model are a pair, and a
+particle leaving through one comes back in through the other at the same
+place along it, in the same direction. One cell of a lattice of identical
+cells, with periodic sides, stands for the whole infinite lattice:
+
+```python
+sides = None
+for axis in "xy":
+    slab = (
+        yamc.Plane(axis=axis, offset=-5.0, boundary="periodic").above
+        & yamc.Plane(axis=axis, offset=5.0, boundary="periodic").below
+    )
+    sides = slab if sides is None else sides & slab
+ends = yamc.Plane(axis="z", offset=-20.0, boundary="vacuum").above & yamc.Plane(
+    axis="z", offset=20.0, boundary="vacuum"
+).below
+pin = yamc.Sphere(radius=3.0)
+lattice_cell = [
+    yamc.Cell(region=pin.below, material=steel),
+    yamc.Cell(region=pin.above & sides & ends, material=water),
+]
+```
+
+Where the cell is symmetric about its faces, mirrors would do as well;
+periodic sides are needed where it is not (an off-centre pin, say).
+
+Two periodic planes that meet, with no parallel partner, are a rotational
+pair instead: a particle leaving the sector between them through one comes
+back in through the other, turned about the line where they meet by the
+sector's angle. One sector of a machine that repeats around an axis, such
+as one of a tokamak's 18 toroidal field coil sectors, stands for the whole
+machine:
+
+```python
+import math
+
+sector = math.radians(20.0)  # 360° / 18
+floor = yamc.Plane(axis="y", offset=0.0, boundary="periodic")
+side = yamc.Plane(
+    axis=(math.sin(sector), -math.cos(sector), 0.0), offset=0.0, boundary="periodic"
+)
+wedge = floor.above & side.above  # the 20° between the two planes
+```
+
+Unlike mirrors on the sector's sides, a rotational pair carries a particle
+on into the next sector the way it was going, which is right for paths
+across the sector (along a gap or a port, say) even where the sector is not
+mirror-symmetric. The sector's angle must divide 360°.
+
+Only planes can be periodic. Each periodic plane pairs with the one
+parallel periodic plane facing it, if there is one; the two periodic planes
+left without one pair as a rotation, so there can be at most one rotational
+pair.
+
+A stellarator repeats around its axis every field period (72° for five
+periods), and each field period is the same as itself turned 180° about a
+line across the axis in the midplane: (R, φ, Z) to (R, -φ, -Z). So half a
+field period, between two ``"stellarator"`` planes through the axis, stands
+for the whole machine. A particle leaving through either plane comes back
+in through the same plane, turned 180° about the line in it along the
+midplane, which carries it into the neighbouring half period as it is seen
+from inside this one:
+
+```python
+import math
+
+half_period = math.radians(36.0)  # 360° / (2 × 5 periods)
+floor = yamc.Plane(axis="y", offset=0.0, boundary="stellarator")
+side = yamc.Plane(
+    axis=(math.sin(half_period), -math.cos(half_period), 0.0),
+    offset=0.0,
+    boundary="stellarator",
+)
+half = floor.above & side.above  # the 36° between the two planes
+```
+
+The two planes must meet on the machine's axis at an angle that is half a
+field period (360° over it an even number), with the midplane through the
+origin: the turn is about the line in each plane that crosses the axis at
+right angles at the axis's point nearest the origin. Mirrors on these
+planes would be wrong, as they keep Z where the machine turns it to -Z.
+
+Any CSG surface can reflect; only planes can be periodic or stellarator
+surfaces. All three need surface tracking (the default ``tracking_mode``)
+on the CPU: Woodcock and hybrid tracking and the GPU refuse a model with
+one, as does a mesh geometry with a ``boundary:reflective`` surface. A
+particle that turns back 10,000 times without a collision (in a void closed
+by mirrors or periodic planes, say) is reported as lost.
+
 ### Halfspaces and regions
 
 Surfaces divide space into two halfspaces. The ``.below`` property gives the inside/below side (negative sense), ``.above`` gives the outside/above side (positive sense).
@@ -218,12 +365,119 @@ void_cell = yamc.Cell(region=box & outer_cyl.above, name="void")
 
 ### Geometry
 
-A ``Geometry`` is constructed from a list of cells. Cell IDs are auto-assigned if not set. Material IDs are not assigned by the ``Geometry``: every ``Material`` gets one when it is built (the ``id=`` given, or else a fresh one), and a ``Geometry`` refuses two different materials with the same ID.
+A ``Geometry`` is constructed from a list of cells. IDs are not assigned by the ``Geometry``: every ``Cell`` and every ``Material`` gets one when it is built (the ``id=`` given, or else a fresh one), so a ``Tally`` can filter on cells or materials before the ``Geometry`` exists. A ``Geometry`` refuses two cells with the same ID, and two different materials with the same ID.
 
 <!-- doctest: skip -->
 ```python
 geometry = yamc.Geometry([pipe_cell, water_cell, void_cell])
 ```
+
+### Bodies
+
+A ``Body`` is geometry with its own local frame, placed inside a *host
+cell*: either a list of cells (a CSG universe) or a ``MeshGeometry`` (a CAD
+body). The placed body overlays its host. A point inside one of the body's
+cells belongs to that cell; anywhere else inside the host region belongs to
+the host, whose own ``material`` fills the space around the body. No region
+has to be cut to make room for it.
+
+<!-- doctest: skip -->
+```python
+steel = yamc.Material(composition={"Fe": 1.0}, density=7.874, name="steel")
+air = yamc.Material(composition={"N": 0.78, "O": 0.22}, density=0.0012, name="air")
+
+# The plug in its own frame: a steel core in a shell, centred on the origin
+core = yamc.Sphere(radius=20.0)
+shell = yamc.Sphere(radius=30.0)
+plug = yamc.Body(
+    name="port plug",
+    cells=[
+        yamc.Cell(region=core.below, material=steel, name="plug core"),
+        yamc.Cell(region=core.above & shell.below, material=steel, name="plug shell"),
+    ],
+    translation=(0.0, 0.0, 150.0),   # cm, in the host's frame
+    rotation=(0.0, 0.0, 30.0),       # degrees about x, then y, then z
+)
+
+# The hall hosts the plug; its air fills the space around it
+wall = yamc.Sphere(radius=500.0, boundary="vacuum")
+hall = yamc.Cell(region=wall.below, material=air, name="hall", bodies=[plug])
+geometry = yamc.Geometry([hall])
+```
+
+| Argument | Meaning |
+|---|---|
+| ``name`` | Optional name, unique within a geometry. A body is moved between configurations by its name. A mesh body's cells are named ``"name/volume"`` (after the host cell when the body has no name). |
+| ``cells`` | The body's cells, in its own frame. Give them to the body only, not to the ``Geometry`` too. |
+| ``mesh`` | A ``MeshGeometry`` instead of ``cells``. Its volumes keep their materials; it must not set an implicit complement material (the host's material is the complement). |
+| ``translation`` | ``(x, y, z)`` placement in the host's frame, cm. Default ``(0, 0, 0)``. |
+| ``rotation`` | ``(rx, ry, rz)`` degrees about the x, then y, then z axes, applied before the translation. Default none. |
+| ``allow_clipping`` | Let the body protrude past its host; the host's surfaces clip it. Default ``False``, which refuses a protruding body. A clipped body's cells, and materials held only by them, have no volume until ``Geometry.calculate_volume`` estimates the clipped one (``simulate_shutdown_dose`` estimates it itself). |
+
+A host may hold several bodies (``Cell(bodies=[a, b])``). The geometry
+checks, when it is built:
+
+- each body lies inside its host (every vertex of a mesh body, and a grid of
+  points inside a CSG body), unless ``allow_clipping``;
+- bodies sharing a host do not overlap (exactly when their bounding boxes
+  are apart, else by a grid of points);
+- every cell of a CSG body is bounded, and its surfaces transmit (no vacuum
+  or reflective boundary: the host's surfaces bound the problem) and belong
+  to that body alone (a surface lives in one frame);
+- bodies do not nest: a body's cells cannot host bodies themselves.
+
+The body's cells join the geometry as ordinary cells: ``geometry.cells``
+lists them after the cells given to the ``Geometry``, and a ``Tally`` filters
+on them with the same ``Cell`` objects. ``Cell.calculate_volume`` on a host
+estimates the space around its bodies, which is what its material fills.
+
+Bodies need surface tracking (the default ``tracking_mode``) and run on the
+CPU. A model with bodies cannot be written to JSON and read back: bodies are
+saved as a fingerprint only.
+
+A body can move or be taken out between the steps of an irradiation and
+cooling schedule, with its activation going with it: ``Pulse(layout=...)``
+and ``Cooldown(layout=...)`` place it by name for
+``yamc.simulate_shutdown_dose``. See
+[A machine that changes between steps](simulate_shutdown_dose.md#a-machine-that-changes-between-steps).
+
+#### Bodies and universes
+
+A CSG body is close to a *universe*, as Monte Carlo codes made for fission
+cores use them: cells in their own
+frame, translated and rotated into a cell of the model. The difference is
+what happens to the cell it goes into.
+
+| | Universe | YAMC body |
+|---|---|---|
+| The cell it goes into | is *filled*: it holds the universe and no material of its own | *hosts* it: its own material fills the space around the body |
+| Making room | the universe must cover the whole cell, so the space around a component is a cell of the universe too | none: the body overlays the host, no region is cut |
+| Too big for the cell | silently clipped by the cell | refused, unless ``allow_clipping`` |
+| Several in one cell | one fill per cell | many bodies per host, checked not to overlap |
+| CAD | a separate DAGMC universe | a ``MeshGeometry`` body in a CSG host |
+| Moving between steps | a new geometry for each step | a named body moves, or is taken out, between the steps of a shutdown dose schedule, its activation going with it |
+| Nesting and lattices | universes nest, and lattices repeat them | one level, no lattices |
+
+Universes were made for fission cores: a pin in an assembly in a core, the
+same parts repeated thousands of times in lattices, each filling its cell
+completely. A fusion model is the other way round. It is a few large, distinct
+components (a port plug, a blanket module, a diagnostic, a magnet) in large
+spaces (a hall, a port, a vacuum vessel) that already have a material. That is
+exactly what a body is for:
+
+- a component is dropped into a space, and the space keeps its material
+  around it, so no hole is cut by hand and no cell is made just to hold the
+  space around the component;
+- a CAD component sits inside a CSG building or port, with no separate mesh
+  of the space around it;
+- a mistake in placement is an error, not a silently clipped part;
+- maintenance is modelled directly. A port plug pulled out, or a cask moved
+  into the hall, is a body moved between the steps of a schedule, so one
+  model gives the dose rate before and after
+  (see [A machine that changes between steps](simulate_shutdown_dose.md#a-machine-that-changes-between-steps)).
+
+What bodies leave out is what fusion models seldom need: deep nesting and
+lattices of identical parts.
 
 #### Point lookup and voxel data
 
@@ -254,15 +508,25 @@ The interactive plot renders in Jupyter notebooks and can be saved as HTML (with
 
 <!-- doctest: skip -->
 ```python
-plot = geometry.plot(basis="xz", color_by="material", outline="cell", resolution=400000)
+plot = geometry.plot(basis="xz", color_by="material", outline="cell")
 plot.to_html("geometry.html")   # interactive HTML
 plot.to_png("geometry.png")     # static image
 png = plot.to_png()             # or the bytes, with no file
 
 # Also works on individual cells and regions
-plot = cell.plot(basis="xz", resolution=400000)
-plot = region.plot(basis="xz", resolution=400000)
+plot = cell.plot(basis="xz")
+plot = region.plot(basis="xz")
 ```
+
+``resolution`` is the slice's pixel budget, 400,000 by default (about 630
+pixels square), or an explicit ``(h, v)``. ``color_by="material"`` gives every
+cell of a material the material's colour, whether the cell is CSG or a mesh
+volume of a CAD body; ``"cell"`` (the default) gives each cell its own. A
+colour comes from the id alone, so a material or cell has the same colour in
+every plot, and void is light grey. ``colors={id: "#rrggbb"}`` overrides it.
+The PNG has a legend beside the slice naming each material or cell shown (by
+its ``name``, or ``Material 3`` / ``Cell 3`` without one); the interactive
+viewer has the same legend, where a click on a swatch changes the colour.
 
 The geometry viewer below is rendered live when the docs are built (drag to pan, scroll to zoom):
 
@@ -386,8 +650,31 @@ print(
 
 ### Volume calculation
 
-Stochastic volume calculation samples random points and checks which cell
-contains each one. Use it to find the volumes of CSG cells.
+A cell whose region has a provable closed form gets its exact volume when it
+is built, with no sampling, unless it hosts bodies or is a cell of one. Proven shapes are the inside of a sphere or torus,
+a cylinder or cone closed by planes across its axis, any bounded polyhedron of
+planes, and unions, intersections and differences of these where one provably
+holds or misses the others: spherical, cylindrical and toroidal shells, pipes,
+and a block with holes inside it. A geometry also gives a material with no
+volume the total of its cells' volumes once every one of them is known, so a
+transmutable material in such cells needs no volume calculation.
+
+<!-- doctest: skip -->
+```python
+outer = yamc.Cylinder(axis="z", radius=3.0)
+inner = yamc.Cylinder(axis="z", radius=2.0)
+pipe = yamc.Cell(
+    region=outer.below & inner.above
+    & yamc.Plane(axis="z", offset=0.0).above & yamc.Plane(axis="z", offset=5.0).below
+)
+print(pipe.volume)  # pi (3^2 - 2^2) 5 = 78.54 cm^3
+```
+
+Any other cell is left without a volume, and ``calculate_volume`` estimates
+it by sampling random points and checking which cell contains each one. For a
+cell with an exact volume it returns that, with ``std_dev`` 0 and
+``stop_reason`` ``"analytical"``; ``Geometry.calculate_volume`` samples only the
+cells without one, and nothing when every cell is exact.
 
 <!-- doctest: skip -->
 ```python
@@ -396,9 +683,44 @@ result = cell.calculate_volume(samples=1_000_000)
 print(f"Volume: {result.volume:.2f} +/- {result.std_dev:.2f} cm^3")
 
 # All cells in geometry
-volumes = geometry.calculate_volume(samples=1_000_000)
+volumes = geometry.calculate_volume(samples_per_cell=1_000_000)
 for cell_id, result in volumes.items():
     print(f"Cell {cell_id}: {result.volume:.2f} cm^3")
+
+# Every cell to 0.5%, or ten minutes, whichever comes first
+volumes = geometry.calculate_volume(relative_error=0.005, max_runtime=(10, "min"))
+```
+
+The run stops on ``samples`` (``samples_per_cell`` on a geometry),
+``max_runtime`` or ``relative_error``, whichever is met first, and with none
+of them takes 100,000 samples per volume. Each ``VolumeResult`` says why it
+stopped (``stop_reason``) and how many points it took (``samples``). A
+geometry samples each cell either in the whole box, where one point serves
+every cell, or in the cell's own bounding box, where a small cell is hit far
+more often; the split is chosen from the box volumes. A cell no sample lands
+in reports a volume of 0 with ``stop_reason="no_hits"`` and, as ``std_dev``,
+the 95% upper bound on its volume (3 / samples of its box); with only a
+``relative_error``, such a cell stops after 100,000 samples. The result does
+not depend on the number of threads, so a run stopped by a count or a
+precision target is reproducible; one stopped by ``max_runtime`` is not. A
+cell sampled in its own box is seeded from its id, so its volume does not
+change when other cells do.
+
+Volume calculation assumes cells do not overlap: a point in two cells counts
+for the first one found. ``Geometry.check_overlaps`` looks for overlapping
+cells, and for gaps inside the vacuum boundary that no cell holds. It tests
+each sampled point against every cell that could hold it, in the geometry's
+box and in each cell's own box, so an overlap with a small cell is found too.
+When every cell and the space inside the vacuum boundary have exact volumes,
+it compares their sums first and samples only if they differ. "No overlaps"
+means none larger than ``missed_volume`` was seen.
+
+<!-- doctest: skip -->
+```python
+report = geometry.check_overlaps()  # or samples=..., max_runtime=...
+for overlap in report.overlaps:
+    print(f"cells {overlap.cell_ids} share {overlap.volume:.3g} cm^3")
+print(report.gap_volume, report.missed_volume, report.stop_reason)
 ```
 
 Meshed geometries do not need stochastic volume calculation. Each volume's
@@ -414,15 +736,13 @@ for name, vol in zip(mesh_geom.volume_names, mesh_geom.volume_measures):
     print(f"{name}: {vol:.2f} cm^3")
 ```
 
-For consistency with the CSG API, ``MeshGeometry.calculate_volume()`` is
-also available. It returns the same dict-of-VolumeResult shape as
-``Geometry.calculate_volume()`` but with exact values (``std_dev=0``)
-computed from the analytic measures, so the same calling code works
-for both CSG and mesh geometries.
+``MeshGeometry.calculate_volume()`` takes no arguments and returns the same
+dict-of-VolumeResult shape as ``Geometry.calculate_volume()``, with the exact
+values (``std_dev=0``).
 
 <!-- doctest: skip -->
 ```python
-volumes = mesh_geom.calculate_volume()  # samples= and bounding_box= are ignored
+volumes = mesh_geom.calculate_volume()
 for vol_id, result in volumes.items():
     print(f"Volume {vol_id}: {result.volume:.2f} cm^3 (exact)")
 ```
@@ -489,6 +809,23 @@ and their outer faces are exactly the surface triangles transport tracks
 against. ``geometry.mesh_report`` says what the mesher did, including what it
 repaired to make the tets conformal.
 
+A volume the tet mesher cannot fill conformally is refused rather than
+returned with tets that leave its surface. Before refusing, the mesher tries
+again with the volume's long surface edges split finer, then with its
+interior points kept further from the surface. ``from_cadquery`` and
+``add_tets`` then raise ``RuntimeError`` naming the volume, how many faces of
+its tets lie off its surface, and what the mesher could not recover (usually
+boundary edges along long, thin triangles or nearly coplanar faces, with
+their lengths and fold angles). To mesh the rest, leave that volume out of
+``tet_volumes`` (or out of the volumes given to ``add_tets``) so it stays
+surface-only, or try another ``target_edge_length`` or a finer ``tolerance``
+for it.
+
+The mesher prints nothing as it works. Set the ``YAMM_VERBOSE`` environment
+variable to see its progress (candidate points, filters, improvement passes
+and timings) on stderr, and ``YAMT_VERBOSE`` to have the SIMD instruction set
+the tracker uses printed when the first mesh is built.
+
 The volumes are named after the assembly's parts. ``material_tags="assembly_materials"`` names them by each part's ``cq.Material`` instead, and a list gives a tag per solid.
 
 ``tolerance`` (chordal deflection, cm, default 0.5) and ``angular_tolerance`` (radians, default 0.2, about 11.5 degrees) each take one number for every solid, or a dict keyed by material tag (every solid with that tag) or by 1-based solid ID. Solids the dict does not name take the default. A surface two solids share is meshed at the finer of their two values, so the mesh stays watertight, and the ``from_cadquery`` docstring lists the other cases where a solid is meshed finer than it asks. On curved surfaces the angular tolerance is what limits how far the facets sag from the CAD, so it is the one to tighten for a thin curved wall.
@@ -496,6 +833,8 @@ The volumes are named after the assembly's parts. ``material_tags="assembly_mate
 Facets lie inside a curved surface, so a plain mesh of a curved solid is slightly smaller than the CAD. The mesher corrects this without adding triangles: it moves the vertices of each curved face and edge off the CAD, by less than the face's tolerance, until each face's mesh encloses the same volume as the CAD face. Shared vertices move once, so an imprinted mesh stays conformal, and planar faces are left as they are. A coarse mesh therefore keeps its solids' volumes, and the facets sit up to one tolerance either side of the CAD surface. Meshed at the defaults, the 10 cm sphere above has a ``volume_measures`` of 4188.790205 cm^3, against 4188.790205 cm^3 for the exact sphere.
 
 Each solid is meshed from the faces that bound it. A face the solid lies on both sides of (an internal face, such as one left by splitting a solid with a face that stops short of its boundary) or on neither side bounds nothing, so it is left out of the mesh, as it is left out of the solid's CAD volume. The copies two faces hold of a point on their common edge are welded together within a millionth of the model's extent, but two vertices of one face only within a billionth of it, so the two sides of a thin plate stay apart and it keeps its volume. Only a solid thinner than about a billionth of the extent collapses, and the check below refuses it.
+
+Before meshing, the imprint is checked against the input solids: each input's imprinted pieces must add up to its own volume (within 1e-4), and no piece may come from two inputs. Two solids that overlap in the CAD come out of the imprint with the overlap as one piece, which can take only one of their materials, and a solid inside another that was never cut from it disappears into it altogether; either way transport loses no particles to show it. Both raise ``OverlappingSolidsError``, naming the solids and the volume concerned. Solids that only touch pass.
 
 ``from_cadquery`` checks the result against the CAD (``fidelity_check=True``, the default) and raises ``MeshFidelityError`` for a mesh whose face areas or solid volumes are far from the CAD's, for a solid whose surface is open (an edge its triangles run along more often one way than the other, other than the hairline cracks two facetings of one CAD edge leave), for a solid that has collapsed (its mesh encloses less than 1% of its CAD volume, or has facets lying on each other), or for one whose own surface crosses itself. The last happens when a wall thinner than its facets' sag is meshed at a loose angular tolerance: its two faces cut through each other over a strip, the volume hardly changes, and particles crossing the strip meet the boundary in the wrong order. The error names each such solid, where the crossing is and the angular tolerance to tighten. ``fidelity_check=False`` skips the checks.
 
@@ -629,8 +968,8 @@ and no surface with a vacuum condition) is closed before transport: with a void
 implicit complement it gets a vacuum box 10 cm outside its bounding box, and with
 a material in the implicit complement the run is refused, since where the box
 sits would decide how much of that material surrounds the model. Pass
-``graveyard_offset`` to choose the margin. A mesh used as the fill of a CSG cell
-is bounded by the CSG geometry and gets nothing added.
+``graveyard_offset`` to choose the margin. A mesh used as a body inside a CSG
+cell is bounded by the CSG geometry and gets nothing added.
 
 Properties:
 
@@ -643,7 +982,7 @@ print(mesh_geom.volume_measures)  # analytical volume per volume [cm^3]
 
 A mesh with tet-meshed volumes also exposes the tets, for passing to another
 code, tallying (``Tally(mesh=mesh_geom)``, see [Tallies](tallies.md)) or
-setting per-tet data such as density factors (see
+setting per-tet fields: density factors, temperatures and materials (see
 [Changing materials between runs](models.md#changing-materials-between-runs)):
 
 <!-- doctest: skip -->
@@ -652,7 +991,8 @@ vertices = mesh_geom.vertices              # [x, y, z] per vertex [cm]
 tets = mesh_geom.tetrahedra                # four vertex indices per tet
 tet_names = mesh_geom.tet_volume_names     # volume name of each tet, None outside every volume
 tet_volumes = mesh_geom.tet_volumes        # cm3 per tet
-mesh_geom.tet_density_factors = factors    # one per tet: the model starts from these
+mesh_geom.tet_density_factors = factors    # one per tet, read by the model each run
+mesh_geom.tet_temperatures = temperatures  # K per tet, nan for the material's own
 ```
 
 Plotting works the same as CSG geometry:

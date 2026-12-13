@@ -2,7 +2,9 @@
 //! synthetic release tree, so every case runs without the network.
 
 use super::*;
-use crate::storage::release::{sha256_hex, CACHE_BUST_PARAM};
+use crate::storage::release::{
+    held_pointer_name, sha256_hex, POINTER_WINDOW_SECONDS, RELEASE_CHECK_PARAM,
+};
 use crate::LoadScope;
 use nuclear_data_schema::energy_ranges::EnergyRanges;
 use nuclear_data_schema::reaction_ranges::{Hashes, Range, ReactionRanges};
@@ -131,7 +133,8 @@ impl Origin {
             })
             .collect();
         let mut manifest = serde_json::json!({
-            "schema": "test",
+            "schema": "yamc-data-manifest",
+            "schema_version": 1,
             "keyword": keyword,
             "release": release,
             "format_version": 2,
@@ -294,18 +297,17 @@ fn answer(mut stream: TcpStream, state: &State) {
     }
 }
 
-/// `hits` with the value of every cache-busting query replaced by `*`, each
-/// checked first to be the 16 hex digits [`pointer_url`] writes, so a test can
-/// compare whole request lists although every pointer request carries a value
-/// of its own.
+/// `hits` with the value of every pointer query replaced by `*`, each checked
+/// first to be a window number [`pointer_url`] writes (decimal digits), so a
+/// test can compare whole request lists whichever window it runs in.
 fn masked(hits: &[String]) -> Vec<String> {
-    let marker = format!("?{CACHE_BUST_PARAM}=");
+    let marker = format!("?{RELEASE_CHECK_PARAM}=");
     hits.iter()
         .map(|hit| match hit.split_once(&marker) {
             Some((path, value)) => {
                 assert!(
-                    value.len() == 16 && value.chars().all(|c| c.is_ascii_hexdigit()),
-                    "{hit}: the cache-busting value is not 16 hex digits"
+                    !value.is_empty() && value.chars().all(|c| c.is_ascii_digit()),
+                    "{hit}: the release-check value is not a window number"
                 );
                 format!("{path}{marker}*")
             }
@@ -344,8 +346,49 @@ const FAST: Timeouts = Timeouts {
     read: Duration::from_secs(5),
 };
 
+/// A process that starts in a pointer window of its own, later than every
+/// process a test made before it, so it finds no pointer held for its window
+/// and asks the origin, as a run an hour or more after the last one does.
+/// Most cases here are about what a process does once it has asked; the ones
+/// about processes that share a window say so with [`registry_at`].
 fn registry(origin: &str, root: &Scratch) -> Registry {
-    Registry::new(origin, Some(root.0.clone()), FAST)
+    static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nth = STARTED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    registry_at(origin, root, opens(600_000 + nth))
+}
+
+/// A process that starts at `unix_seconds`.
+fn registry_at(origin: &str, root: &Scratch, unix_seconds: u64) -> Registry {
+    Registry::new(origin, Some(root.0.clone()), FAST).with_clock(move || unix_seconds)
+}
+
+/// The first second of pointer window `window`.
+fn opens(window: u64) -> u64 {
+    window * POINTER_WINDOW_SECONDS
+}
+
+/// A window the cases about shared windows run in, far from the ones
+/// [`registry`] hands out.
+const WINDOW: u64 = 499_000;
+
+/// The requests for the pointer among `hits`.
+fn pointer_hits(origin: &Origin) -> Vec<String> {
+    origin
+        .hits()
+        .into_iter()
+        .filter(|hit| hit.starts_with("endf-b8.1/latest.json"))
+        .collect()
+}
+
+/// The pointers held in the cache for `endf-b8.1`, by file name.
+fn held_pointers(root: &Scratch) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(root.0.join("endf-b8.1"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("latest."))
+        .collect();
+    names.sort();
+    names
 }
 
 /// An origin that closes connections without answering, keeping its port bound.
@@ -658,28 +701,22 @@ fn a_new_release_replaces_the_old_for_every_file_and_never_mixes() {
     );
 }
 
-/// Every resolution asks for the pointer with a cache-busting value of its
-/// own, and for nothing else: the manifest and the release files never change,
-/// and asking for them plainly is what lets the CDN's edge cache them.
+/// A process asks for the pointer with the number of the window it starts in,
+/// and nothing else carries a query: the manifest and the release files never
+/// change, and asking for them plainly is what lets the edge cache them.
 #[test]
-fn each_resolution_busts_the_cache_for_the_pointer_and_only_the_pointer() {
+fn a_resolution_asks_for_the_pointer_of_its_window_and_only_the_pointer() {
     let origin = Origin::start();
     publish(&origin, "2026-10-01", &["Fe56"], &[]);
-    let root = Scratch::new("bust");
-    // Two processes, the second reading what the first cached.
-    fetch(&registry(&origin.url, &root), "Fe56").expect("download");
-    fetch(&registry(&origin.url, &root), "Fe56").expect("cache hit");
+    let root = Scratch::new("window");
+    fetch(&registry_at(&origin.url, &root, opens(WINDOW) + 17), "Fe56").expect("download");
 
     let hits = origin.hits();
     let (pointers, rest): (Vec<String>, Vec<String>) = hits
         .iter()
         .cloned()
         .partition(|hit| hit.starts_with("endf-b8.1/latest.json"));
-    assert_eq!(
-        masked(&pointers),
-        ["endf-b8.1/latest.json?release-check=*"; 2]
-    );
-    assert_ne!(pointers[0], pointers[1], "two resolutions, two values");
+    assert_eq!(pointers, ["endf-b8.1/latest.json?release-check=499000"]);
     assert!(
         rest.iter().any(|hit| hit.ends_with("/manifest.json"))
             && rest.iter().any(|hit| hit.ends_with("/reactions.arrow")),
@@ -691,11 +728,186 @@ fn each_resolution_busts_the_cache_for_the_pointer_and_only_the_pointer() {
     );
 }
 
+/// The pointer a process fetched is kept in the cache under its window, like
+/// the files it names, so the processes that start later in that window ask
+/// the origin nothing at all: a test suite, a sweep or an afternoon's reruns
+/// cost one request. The first process of the next window asks again, and its
+/// answer replaces the copy.
+#[test]
+fn the_pointer_is_held_for_its_window_and_asked_for_again_in_the_next() {
+    let origin = Origin::start();
+    publish(&origin, "2026-10-01", &["Fe56"], &[]);
+    let root = Scratch::new("held");
+    fetch(&registry_at(&origin.url, &root, opens(WINDOW)), "Fe56").expect("download");
+    assert_eq!(held_pointers(&root), ["latest.499000.json"]);
+    assert_eq!(
+        fs::read(root.0.join("endf-b8.1/latest.499000.json")).unwrap(),
+        published(&origin, "endf-b8.1/latest.json"),
+        "held byte for byte"
+    );
+
+    // Later in the window, to its last second: nothing is asked.
+    let asked = origin.hits().len();
+    for later in [1, 60, POINTER_WINDOW_SECONDS - 1] {
+        let reg = registry_at(&origin.url, &root, opens(WINDOW) + later);
+        let dir = fetch(&reg, "Fe56").expect("cache hit");
+        assert_eq!(dir, root.0.join("endf-b8.1/2026-10-01/neutron/Fe56.arrow"));
+        let record = &reg.data_releases()["endf-b8.1"];
+        assert_eq!(record.release, "2026-10-01");
+        assert!(!record.offline);
+    }
+    assert_eq!(origin.hits().len(), asked, "{:?}", &origin.hits()[asked..]);
+
+    // The next window: the pointer is asked for, by that window's number.
+    fetch(&registry_at(&origin.url, &root, opens(WINDOW + 1)), "Fe56").expect("cache hit");
+    assert_eq!(
+        origin.hits()[asked..],
+        ["endf-b8.1/latest.json?release-check=499001"]
+    );
+    assert_eq!(held_pointers(&root), ["latest.499001.json"]);
+}
+
+/// A pointer that moves is followed from the next window on. Until then a
+/// machine that has already asked in this window goes on reading the release
+/// it was told about, whole and verified, which is why a superseded release
+/// stays on the origin for longer than a window.
+#[test]
+fn a_pointer_that_moves_is_followed_from_the_next_window() {
+    let origin = Origin::start();
+    publish(&origin, "2026-10-10", &["Fe56"], &[]);
+    let root = Scratch::new("moved");
+    fetch(&registry_at(&origin.url, &root, opens(WINDOW)), "Fe56").expect("download");
+
+    // The pointer moves, and the release it left is still up.
+    publish(&origin, "2026-10-12", &["Fe56", "Li6"], &[]);
+
+    // Same window: the held pointer's release, for a nuclide not fetched yet too.
+    let reg = registry_at(&origin.url, &root, opens(WINDOW) + 600);
+    let dir = fetch(&reg, "Li6");
+    assert!(
+        dir.is_err(),
+        "2026-10-10 does not publish Li6, and it is the release in use: {dir:?}"
+    );
+    let dir = fetch(&reg, "Fe56").expect("cache hit");
+    assert_eq!(dir, root.0.join("endf-b8.1/2026-10-10/neutron/Fe56.arrow"));
+    assert_eq!(reg.data_releases()["endf-b8.1"].release, "2026-10-10");
+    assert_eq!(pointer_hits(&origin).len(), 1);
+
+    // Next window: the new release, for every file.
+    let reg = registry_at(&origin.url, &root, opens(WINDOW + 1));
+    let dir = fetch(&reg, "Fe56").expect("download");
+    assert_eq!(dir, root.0.join("endf-b8.1/2026-10-12/neutron/Fe56.arrow"));
+    fetch(&reg, "Li6").expect("published by the new release");
+    assert_eq!(reg.data_releases()["endf-b8.1"].release, "2026-10-12");
+}
+
+/// With the pointer held for the window, a machine that has lost its
+/// connection reads what the cache holds without waiting out the pointer's
+/// timeouts, and the run records the release as resolved, not as an offline
+/// fallback. A file the cache does not hold still needs the origin.
+#[test]
+fn a_held_pointer_serves_the_window_with_no_connection() {
+    let origin = Origin::start();
+    publish(&origin, "2026-10-01", &["Fe56", "Li6"], &[]);
+    let root = Scratch::new("held-offline");
+    fetch(&registry_at(&origin.url, &root, opens(WINDOW)), "Fe56").expect("download");
+
+    let reg = registry_at(&dead_origin(), &root, opens(WINDOW) + 60);
+    let started = Instant::now();
+    let dir = fetch(&reg, "Fe56").expect("cache hit");
+    assert!(
+        started.elapsed() < FAST.pointer,
+        "no request was waited for: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(dir, root.0.join("endf-b8.1/2026-10-01/neutron/Fe56.arrow"));
+    assert!(!reg.data_releases()["endf-b8.1"].offline);
+    let err = fetch(&reg, "Li6").unwrap_err();
+    assert!(err.contains("Failed to download"), "{err}");
+    assert!(err.contains("Li6.arrow"), "{err}");
+}
+
+/// A held pointer is only a saved request. One that does not parse, or that
+/// names a release whose manifest can no longer be had, is passed over and
+/// the origin asked, as if nothing were held.
+#[test]
+fn a_held_pointer_that_cannot_be_used_is_asked_for_again() {
+    let origin = Origin::start();
+    publish(&origin, "2026-10-10", &["Fe56"], &[]);
+    let root = Scratch::new("held-unusable");
+    let held = root.0.join("endf-b8.1").join(held_pointer_name(WINDOW));
+
+    // Not a pointer at all.
+    fs::create_dir_all(held.parent().unwrap()).unwrap();
+    fs::write(&held, b"{ not json").unwrap();
+    let reg = registry_at(&origin.url, &root, opens(WINDOW));
+    fetch(&reg, "Fe56").expect("the origin's pointer");
+    assert_eq!(reg.data_releases()["endf-b8.1"].release, "2026-10-10");
+    assert_eq!(pointer_hits(&origin).len(), 1);
+    assert_eq!(
+        fs::read(&held).unwrap(),
+        published(&origin, "endf-b8.1/latest.json"),
+        "replaced by the answer"
+    );
+
+    // A pointer to a release that is gone from the origin and whose manifest
+    // the cache has lost: the origin is asked, and names the current one.
+    publish(&origin, "2026-10-12", &["Fe56"], &[]);
+    origin
+        .files
+        .lock()
+        .unwrap()
+        .retain(|path, _| !path.starts_with("endf-b8.1/2026-10-10/"));
+    fs::remove_dir_all(root.0.join("endf-b8.1/2026-10-10")).unwrap();
+    let reg = registry_at(&origin.url, &root, opens(WINDOW) + 60);
+    let dir = fetch(&reg, "Fe56").expect("the origin's pointer");
+    assert_eq!(dir, root.0.join("endf-b8.1/2026-10-12/neutron/Fe56.arrow"));
+    assert_eq!(pointer_hits(&origin).len(), 2);
+    assert_eq!(held_pointers(&root), ["latest.499000.json"]);
+    assert_eq!(
+        fs::read(&held).unwrap(),
+        published(&origin, "endf-b8.1/latest.json")
+    );
+}
+
+/// A cache that cannot be written still serves a run: the pointer is simply
+/// asked for by every process, as it was before it was held.
+#[cfg(unix)]
+#[test]
+fn a_pointer_that_cannot_be_held_is_not_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let origin = Origin::start();
+    publish(&origin, "2026-10-01", &["Fe56"], &[]);
+    let root = Scratch::new("held-readonly");
+    fetch(&registry_at(&origin.url, &root, opens(WINDOW)), "Fe56").expect("download");
+    let library = root.0.join("endf-b8.1");
+    fs::remove_file(library.join(held_pointer_name(WINDOW))).unwrap();
+    fs::set_permissions(&library, fs::Permissions::from_mode(0o555)).unwrap();
+    // Root writes through the mode, so there is nothing to see as root.
+    let writable = fs::write(library.join("probe"), b"").is_ok();
+
+    let first = fetch(&registry_at(&origin.url, &root, opens(WINDOW) + 1), "Fe56");
+    let second = fetch(&registry_at(&origin.url, &root, opens(WINDOW) + 2), "Fe56");
+    fs::set_permissions(&library, fs::Permissions::from_mode(0o755)).unwrap();
+    first.expect("cache hit");
+    second.expect("cache hit");
+    if !writable {
+        assert_eq!(
+            pointer_hits(&origin).len(),
+            3,
+            "{:?}",
+            pointer_hits(&origin)
+        );
+        assert!(held_pointers(&root).is_empty());
+    }
+}
+
 /// The CDN's edge once answered `latest.json` with a copy 5.8 days old that
 /// named a release which had since been deleted, so every download from an
-/// empty cache failed with a 404. The edge holds no copy for a query it has
-/// not seen, so with a cache-busting value the origin answers, with the
-/// release that is current.
+/// empty cache failed with a 404. The edge keeps what it cached under the
+/// plain URL and under every earlier window's URL for as long as the zone
+/// says, and holds no copy for a window it has not been asked about, so the
+/// origin answers this window's request, with the release that is current.
 #[test]
 fn a_stale_pointer_at_the_edge_does_not_decide_the_release() {
     let origin = Origin::start();
@@ -708,15 +920,20 @@ fn a_stale_pointer_at_the_edge_does_not_decide_the_release() {
         .lock()
         .unwrap()
         .retain(|path, _| !path.starts_with("endf-b8.1/2026-10-10/"));
-    // ... while the edge still answers the plain URL with the old pointer.
-    origin
-        .edge
-        .lock()
-        .unwrap()
-        .insert("endf-b8.1/latest.json".into(), stale);
+    // ... while the edge still answers the plain URL, and the URLs of the
+    // windows before the pointer moved, with the old pointer.
+    let mut edge = origin.edge.lock().unwrap();
+    edge.insert("endf-b8.1/latest.json".into(), stale.clone());
+    for earlier in WINDOW - 12..WINDOW {
+        edge.insert(
+            format!("endf-b8.1/latest.json?release-check={earlier}"),
+            stale.clone(),
+        );
+    }
+    drop(edge);
 
     let root = Scratch::new("stale-edge");
-    let reg = registry(&origin.url, &root);
+    let reg = registry_at(&origin.url, &root, opens(WINDOW));
     let dir = fetch(&reg, "Fe56").expect("the pointer the origin serves now");
     assert_eq!(dir, root.0.join("endf-b8.1/2026-10-12/neutron/Fe56.arrow"));
     assert_eq!(reg.data_releases()["endf-b8.1"].release, "2026-10-12");
@@ -725,6 +942,36 @@ fn a_stale_pointer_at_the_edge_does_not_decide_the_release() {
         "{:?}",
         origin.hits()
     );
+}
+
+/// Within a window the edge answers with what it cached at the window's first
+/// request, which is the price of sharing one read: a pointer that moves is
+/// seen from the next window on, so the release it left has to outlast the
+/// window. A machine that first asks in the window reads the release the edge
+/// names, whole and verified, and one that asks after it reads the new one.
+#[test]
+fn a_pointer_the_edge_cached_this_window_is_used_until_the_window_turns() {
+    let origin = Origin::start();
+    publish(&origin, "2026-10-10", &["Fe56"], &[]);
+    let cached = published(&origin, "endf-b8.1/latest.json");
+    // The pointer moves, and the release it left is still up.
+    publish(&origin, "2026-10-12", &["Fe56"], &[]);
+    // The edge was asked in this window before the move.
+    origin.edge.lock().unwrap().insert(
+        format!("endf-b8.1/latest.json?release-check={WINDOW}"),
+        cached,
+    );
+
+    let root = Scratch::new("edge-window");
+    let reg = registry_at(&origin.url, &root, opens(WINDOW) + 1800);
+    let dir = fetch(&reg, "Fe56").expect("the release the edge names is still published");
+    assert_eq!(dir, root.0.join("endf-b8.1/2026-10-10/neutron/Fe56.arrow"));
+    assert_eq!(reg.data_releases()["endf-b8.1"].release, "2026-10-10");
+
+    // The next window is a URL the edge has not been asked for.
+    let later = registry_at(&origin.url, &root, opens(WINDOW + 1));
+    let dir = fetch(&later, "Fe56").expect("the pointer the origin serves now");
+    assert_eq!(dir, root.0.join("endf-b8.1/2026-10-12/neutron/Fe56.arrow"));
 }
 
 /// The builds that wrote a release, as its manifest lists them: a full
@@ -911,8 +1158,17 @@ fn origin_serves_a_readable_release_for_every_keyword() {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let client = build_client(Timeouts::DEFAULT).expect("client");
-    let get = |url: &str| -> Result<Option<Vec<u8>>, String> {
+    // This checks what the origin serves, not how fast: the cache-busting
+    // query reaches the origin itself, whose multi-megabyte manifests can take
+    // longer than a download's timeouts from a busy CI runner, so it allows
+    // minutes and retries a request that times out or fails to connect.
+    let client = build_client(Timeouts {
+        connect: std::time::Duration::from_secs(30),
+        read: std::time::Duration::from_secs(300),
+        ..Timeouts::DEFAULT
+    })
+    .expect("client");
+    let get_once = |url: &str| -> Result<Option<Vec<u8>>, String> {
         let r = client
             .get(format!("{url}?release-check={bust}"))
             .send()
@@ -922,6 +1178,16 @@ fn origin_serves_a_readable_release_for_every_keyword() {
         }
         let r = r.error_for_status().map_err(|e| describe(&e))?;
         Ok(Some(r.bytes().map_err(|e| describe(&e))?.to_vec()))
+    };
+    let get = |url: &str| -> Result<Option<Vec<u8>>, String> {
+        let mut last = String::new();
+        for _ in 0..3 {
+            match get_once(url) {
+                Ok(found) => return Ok(found),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
     };
     let allow_unpublished =
         std::env::var("YAMC_DATA_RELEASE_ALLOW_UNPUBLISHED").is_ok_and(|v| v == "1");
@@ -1836,4 +2102,409 @@ fn a_thermal_table_is_not_extrapolated() {
     let reg = registry(&origin.url, &root);
     let err = fetch_thermal(&reg, "c_Graphite", "250").unwrap_err();
     assert!(err.contains("296K"), "{err}");
+}
+
+// download_library: a whole release, or some of its parts, into the cache or
+// into a folder of its own.
+
+const LIBRARY_RELEASE: &str = "2026-10-01";
+
+/// Two nuclides, the neutron index, a decay subsection and the notice: 16
+/// files of the parts `neutron` and `decay`.
+fn publish_library(origin: &Origin, release: &str) {
+    publish(
+        origin,
+        release,
+        &["Fe56", "Li6"],
+        &[
+            ("neutron/index.json", b"{\"format\":1}"),
+            (
+                "transmutation/decay.arrow/nuclides.arrow",
+                b"decay nuclides",
+            ),
+            ("transmutation/decay.arrow/provenance.json", b"{}"),
+            ("NOTICE.md", b"# endf-b8.1\n"),
+        ],
+    );
+}
+
+/// Requests for release files, leaving out the pointer and the manifest.
+fn data_hits(origin: &Origin) -> usize {
+    origin
+        .hits()
+        .iter()
+        .filter(|h| !h.contains("latest.json") && !h.ends_with("manifest.json"))
+        .count()
+}
+
+/// The entries of `dir` whose names start with a dot: staging left behind.
+fn hidden(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with('.'))
+        .collect()
+}
+
+#[test]
+fn a_library_downloads_whole_into_the_cache_and_serves_later_runs_offline() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library");
+    let reg = registry(&origin.url, &root);
+
+    let report = reg
+        .download_library("endf-b8.1", None, None, None)
+        .expect("download");
+    let release_dir = root.0.join("endf-b8.1").join(LIBRARY_RELEASE);
+    assert_eq!(report.path, release_dir);
+    assert_eq!(report.release, LIBRARY_RELEASE);
+    assert_eq!(report.parts, ["neutron", "decay"]);
+    assert_eq!(
+        (
+            report.file_count,
+            report.downloaded,
+            report.copied,
+            report.already_present
+        ),
+        (16, 16, 0, 0)
+    );
+    assert_eq!(report.downloaded_bytes, report.total_bytes);
+    // Every file the manifest lists is in place as published.
+    let check = crate::storage::release::verify_folder(&release_dir).unwrap();
+    assert!(check.ok(), "{check:?}");
+    assert_eq!(report.manifest_sha256, check.release.manifest_sha256);
+    assert!(hidden(&release_dir).is_empty());
+    // A download is not a run reading data, so it records no release used.
+    assert!(reg.data_releases().is_empty());
+
+    // A later run needs no connection.
+    let offline = registry(&dead_origin(), &root);
+    let dir = fetch(&offline, "Li6").expect("served from the cache");
+    assert_eq!(
+        fs::read(dir.join("energy.arrow")).unwrap(),
+        b"Li6 energy.arrow of 2026-10-01"
+    );
+    fetch_subsection(&offline, "endf-b8.1", "decay").expect("decay from the cache");
+    assert!(offline.data_releases()["endf-b8.1"].offline);
+}
+
+#[test]
+fn a_library_download_fetches_only_what_the_cache_lacks() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-topup");
+    let reg = registry(&origin.url, &root);
+    fetch(&reg, "Fe56").expect("a run's download");
+    assert_eq!(data_hits(&origin), 6);
+
+    let report = reg.download_library("endf-b8.1", None, None, None).unwrap();
+    assert_eq!((report.downloaded, report.already_present), (10, 6));
+    assert_eq!(data_hits(&origin), 16);
+
+    let again = reg.download_library("endf-b8.1", None, None, None).unwrap();
+    assert_eq!((again.downloaded, again.already_present), (0, 16));
+    assert_eq!(data_hits(&origin), 16, "nothing is fetched twice");
+}
+
+#[test]
+fn parts_choose_what_a_library_download_fetches() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-parts");
+    let reg = registry(&origin.url, &root);
+
+    let report = reg
+        .download_library("endf-b8.1", Some(&["decay"]), None, None)
+        .unwrap();
+    assert_eq!(report.parts, ["decay"]);
+    // The subsection's two files, and the notice that goes with any part.
+    assert_eq!((report.file_count, report.downloaded), (3, 3));
+    let release_dir = root.0.join("endf-b8.1").join(LIBRARY_RELEASE);
+    assert!(release_dir.join("NOTICE.md").is_file());
+    assert!(release_dir
+        .join("transmutation/decay.arrow/nuclides.arrow")
+        .is_file());
+    assert!(!release_dir.join("neutron").exists());
+}
+
+#[test]
+fn a_library_download_refuses_what_it_cannot_fetch_before_fetching_anything() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-refused");
+    let reg = registry(&origin.url, &root);
+
+    let err = reg
+        .download_library("endf-b8.0", None, None, None)
+        .unwrap_err();
+    assert!(
+        err.contains("\"endf-b8.0\" is not a hosted library") && err.contains("endf-b8.1"),
+        "{err}"
+    );
+    let err = reg
+        .download_library("endf-b8.1", Some(&["gamma"]), None, None)
+        .unwrap_err();
+    assert!(
+        err.contains("\"gamma\" is not a part of a library")
+            && err.contains("neutron, photon, photonuclear, thermal, decay"),
+        "{err}"
+    );
+    let err = reg
+        .download_library("endf-b8.1", Some(&[]), None, None)
+        .unwrap_err();
+    assert!(err.contains("no parts are named"), "{err}");
+    assert!(origin.hits().is_empty(), "{:?}", origin.hits());
+
+    // A part the release does not publish needs its manifest to tell.
+    let err = reg
+        .download_library("endf-b8.1", Some(&["neutron", "photon"]), None, None)
+        .unwrap_err();
+    assert!(
+        err.contains("release 2026-10-01 publishes no photon data; it publishes neutron, decay"),
+        "{err}"
+    );
+    assert_eq!(data_hits(&origin), 0);
+}
+
+#[test]
+fn a_library_download_needs_the_origin() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-offline");
+    registry(&origin.url, &root)
+        .download_library("endf-b8.1", Some(&["decay"]), None, None)
+        .unwrap();
+
+    let offline = registry(&dead_origin(), &root);
+    let err = offline
+        .download_library("endf-b8.1", None, None, None)
+        .unwrap_err();
+    assert!(err.contains("could not be reached"), "{err}");
+    assert!(err.contains("the cache holds"), "{err}");
+}
+
+#[test]
+fn a_file_that_does_not_verify_fails_the_download_and_a_second_call_finishes_it() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let path = "endf-b8.1/2026-10-01/neutron/Li6.arrow/reactions.arrow";
+    let good = origin.files.lock().unwrap()[path].clone();
+    let mut bad = good.clone();
+    bad[0] ^= 1;
+    origin.put(path, &bad);
+    let root = Scratch::new("library-corrupt");
+    let reg = registry(&origin.url, &root);
+
+    let err = reg
+        .download_library("endf-b8.1", None, None, None)
+        .unwrap_err();
+    assert!(
+        err.contains("sha256 mismatch") && err.contains("neutron/Li6.arrow/reactions.arrow"),
+        "{err}"
+    );
+    assert!(err.contains("running again fetches only the rest"), "{err}");
+    let release_dir = root.0.join("endf-b8.1").join(LIBRARY_RELEASE);
+    // Li6's files are placed together or not at all.
+    assert!(!release_dir.join("neutron/Li6.arrow").exists());
+    assert!(hidden(&release_dir).is_empty());
+
+    origin.put(path, &good);
+    let report = reg.download_library("endf-b8.1", None, None, None).unwrap();
+    assert_eq!(
+        report.downloaded + report.already_present,
+        report.file_count
+    );
+    assert!(crate::storage::release::verify_folder(&release_dir)
+        .unwrap()
+        .ok());
+}
+
+#[test]
+fn a_stopped_library_download_fetches_nothing_more() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-stopped");
+    let stop = AtomicBool::new(true);
+    let err = registry(&origin.url, &root)
+        .download_library("endf-b8.1", None, None, Some(&stop))
+        .unwrap_err();
+    assert!(err.contains("stopped"), "{err}");
+    assert!(err.contains("0 of the 16 file(s) are in place"), "{err}");
+    assert_eq!(data_hits(&origin), 0);
+}
+
+#[test]
+fn a_copy_at_a_path_is_a_local_library_that_verifies() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-copy-cache");
+    let mine = Scratch::new("library-copy");
+    let dest = mine.0.join("endf-b8.1");
+    let reg = registry(&origin.url, &root);
+
+    let report = reg
+        .download_library("endf-b8.1", None, Some(&dest), None)
+        .unwrap();
+    assert_eq!(report.path, dest);
+    assert_eq!(
+        (report.downloaded, report.copied, report.already_present),
+        (16, 0, 0)
+    );
+    // The manifest is the one published, byte for byte.
+    let published = origin.files.lock().unwrap()["endf-b8.1/2026-10-01/manifest.json"].clone();
+    assert_eq!(fs::read(dest.join("manifest.json")).unwrap(), published);
+    let check = crate::storage::release::verify_folder(&dest).unwrap();
+    assert!(check.ok(), "{check:?}");
+    assert_eq!(check.release.manifest_sha256, report.manifest_sha256);
+    assert!(hidden(&dest).is_empty());
+
+    // It is a local library.
+    let local = super::super::local_release::open(&dest)
+        .unwrap()
+        .expect("a release folder");
+    let fe56 = local.particle(DataKind::Neutron, "Fe56").expect("Fe56");
+    assert_eq!(
+        fs::read(fe56.join("reactions.arrow")).unwrap(),
+        b"Fe56 reactions.arrow of 2026-10-01"
+    );
+    local.subsection("decay").expect("decay");
+
+    // The copy added no data to the cache.
+    let cached: Vec<String> = fs::read_dir(root.0.join("endf-b8.1").join(LIBRARY_RELEASE))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(cached, ["manifest.json"]);
+}
+
+#[test]
+fn a_copy_takes_what_the_cache_holds_once_it_verifies() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-copy-from-cache");
+    let mine = Scratch::new("library-copy-reuse");
+    let dest = mine.0.join("lib");
+    let reg = registry(&origin.url, &root);
+    let fe56 = fetch(&reg, "Fe56").expect("a run's download");
+    // One cached file no longer matches its manifest entry.
+    fs::write(
+        fe56.join("energy.arrow"),
+        b"Fe56 energy.arrow of 2026-10-0X",
+    )
+    .unwrap();
+    let before = data_hits(&origin);
+
+    let report = reg
+        .download_library("endf-b8.1", None, Some(&dest), None)
+        .unwrap();
+    assert_eq!((report.copied, report.downloaded), (5, 11));
+    assert_eq!(data_hits(&origin), before + 11);
+    assert!(crate::storage::release::verify_folder(&dest).unwrap().ok());
+}
+
+#[test]
+fn a_copy_of_some_parts_is_completed_and_repaired_by_a_second_call() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-partial-cache");
+    let mine = Scratch::new("library-partial");
+    let reg = registry(&origin.url, &root);
+
+    let report = reg
+        .download_library("endf-b8.1", Some(&["neutron"]), Some(&mine.0), None)
+        .unwrap();
+    assert_eq!(
+        (report.parts.as_slice(), report.file_count),
+        (&["neutron".to_string()][..], 14)
+    );
+    // The manifest is the whole release's, so the other part is missing.
+    let check = crate::storage::release::verify_folder(&mine.0).unwrap();
+    assert_eq!(
+        check.missing,
+        [
+            "transmutation/decay.arrow/nuclides.arrow",
+            "transmutation/decay.arrow/provenance.json"
+        ]
+    );
+    assert!(check.changed.is_empty() && check.unlisted.is_empty());
+
+    // An edited file is replaced, the rest kept.
+    fs::write(mine.0.join("neutron/Li6.arrow/energy.arrow"), b"edited").unwrap();
+    let report = reg
+        .download_library("endf-b8.1", None, Some(&mine.0), None)
+        .unwrap();
+    assert_eq!((report.downloaded, report.already_present), (3, 13));
+    assert!(crate::storage::release::verify_folder(&mine.0)
+        .unwrap()
+        .ok());
+}
+
+#[test]
+fn a_copy_refuses_a_folder_it_must_not_write_into() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-dest-cache");
+    let mine = Scratch::new("library-dest");
+    let reg = registry(&origin.url, &root);
+    let copy = |dest: &Path| reg.download_library("endf-b8.1", None, Some(dest), None);
+
+    let err = copy(&root.0.join("mine")).unwrap_err();
+    assert!(err.contains("inside the nuclear data cache"), "{err}");
+    let file = mine.0.join("file");
+    fs::write(&file, b"x").unwrap();
+    let err = copy(&file).unwrap_err();
+    assert!(err.contains("is not a folder"), "{err}");
+    let other = mine.0.join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("notes.txt"), b"mine").unwrap();
+    let err = copy(&other).unwrap_err();
+    assert!(
+        err.contains("already holds files and no manifest.json"),
+        "{err}"
+    );
+    assert!(origin.hits().is_empty(), "{:?}", origin.hits());
+    assert!(!root.0.join("mine").exists());
+
+    // A copy of one release is not filled from another.
+    let older = mine.0.join("older");
+    copy(&older).unwrap();
+    publish_library(&origin, "2026-11-01");
+    let err = registry(&origin.url, &root)
+        .download_library("endf-b8.1", None, Some(&older), None)
+        .unwrap_err();
+    assert!(
+        err.contains("already holds 'endf-b8.1' release 2026-10-01")
+            && err.contains("not 'endf-b8.1' release 2026-11-01"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_release_file_is_placed_with_its_folder() {
+    assert_eq!(
+        folder_of("neutron/Fe56.arrow/reactions.arrow"),
+        "neutron/Fe56.arrow"
+    );
+    assert_eq!(folder_of("neutron/Fe56.arrow/a/b"), "neutron/Fe56.arrow");
+    assert_eq!(folder_of("neutron/index.json"), "neutron");
+    assert_eq!(folder_of("NOTICE.md"), "");
+    assert_eq!(readable_size(999), "999 bytes");
+    assert_eq!(readable_size(1_250_000), "1.2 MB");
+    assert_eq!(readable_size(9_800_000_000), "9.8 GB");
+}
+
+#[test]
+fn a_missing_subsection_names_the_libraries_that_publish_it() {
+    let decay = subsection_publishers("transmutation/decay.arrow").unwrap();
+    assert!(
+        decay.starts_with("Libraries that publish decay data: endf-b8.1"),
+        "{decay}"
+    );
+    assert!(!decay.contains("tendl"), "{decay}");
+    assert!(subsection_publishers("transmutation/fission_yields.arrow")
+        .unwrap()
+        .contains("ukfy-4.2"));
+    assert_eq!(subsection_publishers("neutron/Fe56.arrow"), None);
 }

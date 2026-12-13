@@ -17,7 +17,7 @@ pub mod survival_biasing;
 pub mod thermal_inputs;
 
 /// On-device collision-nuclide selection (the per-nuclide sampling walk;
-/// prerequisite for per-nuclide secondary-photon production and D1S).
+/// prerequisite for per-nuclide secondary-photon production and N1S).
 #[cfg(not(target_os = "macos"))]
 pub mod nuclide_select;
 #[cfg(not(target_os = "macos"))]

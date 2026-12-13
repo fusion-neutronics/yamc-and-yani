@@ -8,6 +8,7 @@ from yamc._core import (
     Material,
     NeutronSource,
     PhotonCoefficients,
+    PhotonSource,
 )
 
 __all__ = [

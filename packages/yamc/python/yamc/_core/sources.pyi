@@ -8,6 +8,7 @@ from yamc._core import (
     Material,
     NeutronSource,
     PhotonCoefficients,
+    PhotonSource,
 )
 
 __all__ = [
@@ -20,6 +21,7 @@ __all__ = [
     "CylindricalRing",
     "MeshDistribution",
     "fusion_neutron_spectrum",
+    "sample_n",
     "TokamakShape",
     "tokamak_source",
     "tokamak_ion_density",
@@ -500,6 +502,36 @@ def fusion_neutron_spectrum(ion_temp: builtins.float, reactants: builtins.str = 
         >>> energy_dist = yamc.fusion_neutron_spectrum(20000.0)
         >>> # D-D fusion neutron spectrum
         >>> energy_dist = yamc.fusion_neutron_spectrum(20000.0, reactants='DD')
+    """
+
+def sample_n(sources: NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource], n: builtins.int, seed: typing.Optional[builtins.int] = None) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.float]]:
+    r"""
+    Sample ``n`` particles from a list of sources, sharing them out by
+    strength as transport does.
+    
+    Each particle comes from a source picked with probability proportional to
+    its ``strength``, so the points follow the emission: a parametric plasma
+    source from :func:`tokamak_source` (thousands of sources, one per voxel and
+    reaction) is denser where the plasma burns hottest, and its D-D fraction is
+    right. Sampling every source the same number of times would instead give
+    every voxel the same weight. No transport runs.
+    
+    Args:
+        sources: A ``NeutronSource`` or ``PhotonSource``, or a list of them.
+        n: Number of particles to sample, in all.
+        seed: Seed for a reproducible draw. Without one each call differs.
+    
+    Returns:
+        A ``(positions, energies)`` tuple, as :meth:`NeutronSource.sample_n`
+        returns: ``positions`` is a list of ``[x, y, z]`` in cm and
+        ``energies`` a list of floats in eV, ``n`` of each.
+    
+    Raises:
+        TypeError: If ``sources`` is not a source or a list of them.
+        ValueError: If the list is empty or its strengths add up to zero.
+    
+    Examples:
+        >>> positions, energies = yamc.sources.sample_n(plasma, 40_000, seed=1)
     """
 
 @typing.final

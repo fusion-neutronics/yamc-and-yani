@@ -75,7 +75,7 @@ def test_each_material_matches_its_own_transmute():
         assert together.get_source_rates(material_id) == single.get_source_rates(
             material_id
         )
-    assert together.get_source_rates(2) == [3e13, 0.0]
+    assert together.get_source_rates(2) == [0.0, 3e13, 0.0]
 
 
 def test_a_shared_spectrum_on_one_steel_is_collapsed_once():
@@ -123,14 +123,31 @@ def test_the_schedule_count_must_match():
         )
 
 
-def test_timelines_must_agree():
+def _longer():
     spectrum = yamc.NeutronSource(energy=yamc.sources.Histogram(ENERGY_GROUPS, HARD))
-    longer = yamc.PulseSchedule([
+    return yamc.PulseSchedule([
         yamc.Pulse(rate=1e14, duration=DAY, source=spectrum),
         yamc.Cooldown(duration=2 * DAY),
     ])
-    with pytest.raises(ValueError, match="step 1 lasts"):
-        yamc.transmute([_iron(1), _iron(2)], [_schedule(1e14, HARD), longer])
+
+
+def test_different_timelines_are_each_solved_on_their_own():
+    # Without processing nothing links the materials, so each timeline is
+    # solved alone and the answers are those of separate calls.
+    together = yamc.transmute([_iron(1), _iron(2)], [_schedule(1e14, HARD), _longer()])
+    _same(together, _iron(1).transmute(_schedule(1e14, HARD)), 1)
+    _same(together, _iron(2).transmute(_longer()), 2)
+    assert together.get_material_times(1) != together.get_material_times(2)
+    with pytest.raises(ValueError):
+        together.times
+
+
+def test_processing_needs_one_timeline():
+    first, second = _iron(1), _iron(2)
+    loop = yamc.Processing()
+    loop.add_transfer(first, "Fe", rate=1e-6, destination=second)
+    with pytest.raises(ValueError, match="share one timeline"):
+        yamc.transmute([first, second], [_schedule(1e14, HARD), _longer()], processing=loop)
 
 
 def test_an_error_names_the_material():

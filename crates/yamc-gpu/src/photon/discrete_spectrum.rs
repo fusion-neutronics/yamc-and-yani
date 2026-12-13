@@ -1,7 +1,7 @@
 //! On-device discrete photon-line energy sampling.
 //!
 //! A discrete photon spectrum is a set of fixed line energies, each emitted
-//! with probability proportional to its intensity. This is how D1S decay
+//! with probability proportional to its intensity. This is how N1S decay
 //! photons are emitted (a parent nuclide's gamma lines) and how ENDF
 //! discrete-photon production spectra are represented. At emission the
 //! transport must pick line `i` with probability
@@ -26,7 +26,7 @@
 //! Deferred to later slices: continuous photon energy laws (P3b), the
 //! reaction/product selection walk and direction sampling (P3c), and wiring
 //! into a production photon-production kernel that appends to the device
-//! particle bank (P4 / D1S P5).
+//! particle bank (P4 / N1S P5).
 //!
 //! [`sample_discrete_photon_energy_cpu`]: crate::photon::discrete_spectrum::sample_discrete_photon_energy_cpu
 

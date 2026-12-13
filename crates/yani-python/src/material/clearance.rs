@@ -8,7 +8,6 @@
 //! than the crate's own ENDF/B-VIII.0 table.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
@@ -25,48 +24,17 @@ pub(crate) fn to_py_err(error: clearance::Error) -> PyErr {
     }
 }
 
-/// Decay data whose half-lives are the chain's.
-///
-/// A nuclide the chain calls stable, or does not hold at all, is stable here
-/// too, which is how `yani_decay::activity_by_nuclide` already treats it.
-/// Atomic masses come from the crate's AME2020 table. Chain names the crate
-/// cannot read as a single nuclide are left out rather than failing the whole
-/// table over one entry.
-pub(crate) fn decay_data_from_chain(
-    chain: &HashMap<String, ChainNuclide>,
-) -> PyResult<Arc<clearance::DecayData>> {
-    let half_lives = chain.iter().filter_map(|(name, nuclide)| {
-        let half_life = nuclide.half_life?;
-        (half_life > 0.0 && half_life.is_finite() && clearance::nuclide::is_valid(name))
-            .then_some((name.as_str(), half_life))
-    });
-    let masses = clearance::DecayData::shared_default()
-        .atomic_masses()
-        .clone();
-    Ok(Arc::new(
-        clearance::DecayData::new(half_lives, masses).map_err(to_py_err)?,
-    ))
-}
-
-/// The material as the clearance crate sees it: atom densities, the volume
-/// when one is set (only the total activity sets need it) and the name.
+/// The material as the clearance crate sees it, with the chain's half-lives.
 pub(crate) fn inventory(
     material: &Material,
     chain: &HashMap<String, ChainNuclide>,
 ) -> PyResult<clearance::Material> {
+    use yani_transmute::cooling_time::{clearance_decay_data, clearance_inventory};
     let densities = material
         .get_atoms_per_barn_cm()
         .map_err(PyValueError::new_err)?;
-    let mut inventory = clearance::Material::from_atom_densities(densities)
-        .map_err(to_py_err)?
-        .with_decay_data(decay_data_from_chain(chain)?);
-    if let Some(volume) = material.volume {
-        inventory = inventory.with_volume(volume).map_err(to_py_err)?;
-    }
-    if let Some(name) = &material.name {
-        inventory = inventory.with_name(name.clone());
-    }
-    Ok(inventory)
+    let decay_data = clearance_decay_data(chain).map_err(to_py_err)?;
+    clearance_inventory(densities, material, decay_data).map_err(to_py_err)
 }
 
 pub(crate) fn options(
@@ -151,6 +119,17 @@ impl PyClearanceResult {
     #[getter]
     fn out_of_scope(&self) -> bool {
         self.inner.out_of_scope
+    }
+
+    /// Each gross limit's ratio, largest first, for a set that limits summed
+    /// activity rather than each nuclide (``UK_LLW``: alpha and beta-gamma;
+    /// ``UK_VLLW``: everything but H3 and C14, and those two together). Each
+    /// must be met on its own, so ``index`` is the largest, and ``by_nuclide``
+    /// and ``limits_used`` describe that one. Empty for a per-nuclide set.
+    #[getter]
+    #[gen_stub(override_return_type(type_repr = "dict[str, float]"))]
+    fn gross<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        pairs_to_dict(py, &self.inner.gross)
     }
 
     /// Each nuclide's contribution to the index, largest first.
@@ -295,6 +274,7 @@ impl PyClearanceResult {
             "credited": object(&r.credited),
             "uncovered": object(&r.uncovered),
             "unlimited": r.unlimited,
+            "gross": object(&r.gross),
             "uncovered_fraction": r.uncovered_fraction(),
         });
         let bytes = serde_json::to_vec_pretty(&json)
@@ -317,72 +297,5 @@ impl PyClearanceResult {
                 "False"
             }
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn nuclide(name: &str, half_life: Option<f64>) -> (String, ChainNuclide) {
-        (
-            name.to_string(),
-            ChainNuclide {
-                name: name.to_string(),
-                half_life,
-                decay_energy: 0.0,
-                reactions: vec![].into(),
-                decays: vec![],
-                fission_yields: None,
-                sources: Default::default(),
-                half_life_uncertainty: None,
-                decay_energy_uncertainty: None,
-                decay_evaluated: true,
-                excitation_energy: None,
-                level_index: None,
-                decay_energy_components: Default::default(),
-            },
-        )
-    }
-
-    #[test]
-    fn the_chain_half_lives_are_the_ones_used() {
-        let chain: HashMap<String, ChainNuclide> = [
-            nuclide("Co60", Some(1.0)),
-            nuclide("Fe56", None),
-            nuclide("Ag108_m1", Some(2.0)),
-            nuclide("not a nuclide", Some(3.0)),
-        ]
-        .into();
-        let data = decay_data_from_chain(&chain).unwrap();
-        assert_eq!(data.half_life("Co60").unwrap(), Some(1.0));
-        assert_eq!(data.half_life("Ag108m").unwrap(), Some(2.0));
-        assert_eq!(data.half_life("Fe56").unwrap(), None);
-        // Absent from the chain, so stable here, as activity() treats it.
-        assert_eq!(data.half_life("Cs137").unwrap(), None);
-    }
-
-    #[test]
-    fn a_cobalt_steel_index_follows_the_chain_half_life() {
-        let half_life = 1.663_2e8;
-        let chain: HashMap<String, ChainNuclide> =
-            [nuclide("Co60", Some(half_life)), nuclide("Fe56", None)].into();
-        let atoms_per_barn_cm = [("Fe56", 0.0849), ("Co60", 1e-10)];
-        let inventory = clearance::Material::from_atom_densities(atoms_per_barn_cm)
-            .unwrap()
-            .with_decay_data(decay_data_from_chain(&chain).unwrap());
-        let set = clearance::get_limit_set("UK_EPR16_out_of_scope").unwrap();
-        let result =
-            clearance::clearance_index(&inventory, &set, options(false, true, true)).unwrap();
-
-        let data = clearance::DecayData::shared_default();
-        let mass_per_cm3 = (0.0849 * data.atomic_mass("Fe56").unwrap()
-            + 1e-10 * data.atomic_mass("Co60").unwrap())
-            * 1e24
-            / clearance::AVOGADRO;
-        let bq_per_g = 1e-10 * 1e24 * std::f64::consts::LN_2 / half_life / mass_per_cm3;
-        // UK EPR 2016 limits Co-60 to 0.1 Bq/g.
-        let expected = bq_per_g / 0.1;
-        assert!((result.index - expected).abs() <= 1e-12 * expected);
     }
 }

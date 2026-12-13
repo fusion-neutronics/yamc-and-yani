@@ -55,6 +55,10 @@ pub struct BremsstrahlungData {
 pub struct Bremsstrahlung {
     pub electron: BremsstrahlungData,
     pub positron: BremsstrahlungData,
+    /// ln(E) of the shared TTB electron energy grid the tables are on, the
+    /// grid the sampler searches. A copy per material, so sampling reads it
+    /// directly rather than cloning the shared one out of its lock.
+    pub e_grid_log: Vec<f64>,
 }
 
 // ============================================================================
@@ -391,6 +395,7 @@ pub fn init_bremsstrahlung(
     let n_k = ttb_k_grid.len();
 
     let mut bremsstrahlung = Bremsstrahlung {
+        e_grid_log: ttb_e_grid.iter().map(|v| v.ln()).collect(),
         electron: BremsstrahlungData {
             pdf: vec![vec![0.0; n_e]; n_e],
             cdf: vec![vec![0.0; n_e]; n_e],

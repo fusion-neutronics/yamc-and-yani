@@ -1,6 +1,9 @@
 # Nuclear data
 
+!!! example "See it in use"
+    Pictures: [Nuclear data gallery](gallery/nuclear_data.md).
 
+    Used in: [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md), [What TBR does my blanket give?](examples/tbr_sweep.md).
 
 ### Config the nuclear data
 
@@ -60,7 +63,7 @@ clears it. What a calculation reads:
 | neutron transport | ``neutron_cross_section_data`` |
 | transport from a ``PhotonSource`` | ``photon_cross_section_data`` |
 | coupled neutron-photon transport (``transport_secondary_photons=True``) | both |
-| a D1S shutdown dose run (``use_decay_photons=True``) | both, plus the decay data and reactions network |
+| a N1S shutdown dose run (``use_decay_photons=True``) | both, plus the decay data and reactions network |
 | an irradiation: ``Material.transmute()``, ``yamc.transmute()`` and ``Model.simulate_transmutation()`` | ``neutron_cross_section_data``, plus the transmutation settings |
 | activity, decay heat, decay photon lines and contact dose, and a schedule that only cools | neither, only ``transmutation_decay_data`` |
 
@@ -106,6 +109,10 @@ print(nuclide.available_temperatures)  # ["250", "294", "600", "900", "1200", "2
 print(nuclide.reaction_mts)            # [1, 2, 3, 4, 27, 32, ..., 444, 901]
 ```
 
+``reaction_mts`` loads the nuclide's data on first use, from
+``yamc.neutron_cross_section_data``, and raises ``ValueError`` when no library
+is configured for it.
+
 Microscopic cross sections are retrieved by reaction name or MT number. Each call returns ``(xs_values, energy_grid)``. Different reactions may have different energy grids.
 
 ```python
@@ -113,7 +120,26 @@ xs_total, energy = nuclide.microscopic_cross_section(reaction=1, temperature="29
 xs_elastic, energy = nuclide.microscopic_cross_section(reaction=2, temperature="294")         # elastic
 xs_ngamma, energy = nuclide.microscopic_cross_section(reaction="(n,gamma)", temperature="294")
 xs_nt, energy = nuclide.microscopic_cross_section(reaction="(n,t)", temperature="294")
+xs_h3, energy = nuclide.microscopic_cross_section(reaction="H3-production", temperature="294")  # MT 205
 ```
+
+A reaction name is an ENDF name such as ``"(n,gamma)"`` or ``"(n,Xt)"``, or one
+of the names a tally scores that stands for one reaction, so the same name
+works in a cross-section plot and in a ``Tally``:
+
+| Name | MT | ENDF name |
+|---|---|---|
+| ``"total"`` | 1 | ``(n,total)`` |
+| ``"elastic"`` | 2 | ``(n,elastic)`` |
+| ``"inelastic"`` | 4 | ``(n,level)`` |
+| ``"absorption"`` | 27 | ``(n,absorption)`` |
+| ``"fission"`` | 18 | ``(n,fission)`` |
+| ``"H1-production"`` to ``"He4-production"`` | 203 to 207 | ``(n,Xp)`` to ``(n,Xa)`` |
+
+An unknown name raises ``ValueError``, with a suggestion when it differs from a
+known one only in case. ``Material.macroscopic_cross_section`` takes the same
+names, and raises ``ValueError`` when none of the material's nuclides has data
+for the reaction.
 
 Plotting cross sections with matplotlib (the figure below is rendered live from this code when the docs are built):
 
@@ -147,6 +173,14 @@ _b = _S(); plt.savefig(_b, format="svg", bbox_inches="tight"); print(_b.getvalue
 ```
 
 ### Elements and natural abundances
+
+An element's microscopic cross section, in barns, weights its isotopes' cross
+sections by their natural abundances. It takes the same reaction names as a
+nuclide:
+
+```python
+xs, energy = yamc.Element("Li").microscopic_cross_section(reaction="H3-production", temperature="294")
+```
 
 Element data is available via the ``yamc.data`` module.
 
@@ -268,13 +302,11 @@ from a library that has them while sourcing ``reactions`` and/or ``branching``
 from TENDL: a complete library, or UKAEA's ``ukdd-2012``, ``ukdd-2020`` and
 ``ukfy-4.2``, which publish decay data or fission yields and nothing else (see
 [UKAEA decay data and UKFY fission yields](nuclear_data_libraries.md#ukaea-decay-data-and-ukfy-fission-yields)). TENDL publishes no photoatomic data, so for coupled neutron/photon
-transport set ``photon_cross_section_data`` to a library that does. The next
-TENDL release adds
-[photonuclear evaluated data](nuclear_data_libraries.md#photonuclear-data-in-the-next-tendl-release),
+transport set ``photon_cross_section_data`` to a library that does. TENDL also
+publishes
+[photonuclear evaluated data](nuclear_data_libraries.md#tendl-photonuclear-data),
 which does not replace photoatomic transport data. Pointing a transmutation part
 at a library that does not provide it still fails immediately.
-
-TENDL-2025's Li6 and Li7 make no tritium below 30 MeV, whether used as cross sections or as a ``reactions`` network, so use another library wherever lithium matters: see [Lithium in TENDL-2025](nuclear_data_libraries.md#lithium-in-tendl-2025).
 
 A keyword resolves, once per process, to the library's current published
 release: a dated folder such as ``2026-10-10.1`` with a manifest that lists every
@@ -284,6 +316,12 @@ used; otherwise it is downloaded first, checked against the manifest (a byte
 range against its own hash), and only then kept. A file that does not match is
 refused with an error naming it. A load of many nuclides downloads them in
 concurrent batches and prints a ``Downloaded k of N nuclides`` counter.
+
+Which release is current is asked at most once an hour. The answer is kept in
+the cache beside the release folders (``latest.<hour>.json``) and reused by
+every run that starts in the same clock hour, so a run whose files are all in
+the cache starts without contacting the server at all. A newly published
+release is therefore picked up by the first run of the next hour.
 
 The cache is a ``yamc`` folder in the platform's per-user cache directory, and
 ``yamc.cache_dir()`` returns it:
@@ -305,12 +343,14 @@ Each release has its own folder, laid out as the published tree:
 
 No setting or environment variable moves the cache (``YAMC_CACHE_DIR`` is gone).
 To read data from somewhere else, point the setting at a local directory, as
-below, which bypasses the cache. When a newer release is published, the next run
-downloads what it needs from it, says so once, and leaves the older folder in
-place; every file one run reads from a library comes from a single release.
+below, which bypasses the cache. When a newer release is published, the first
+run of the next hour downloads what it needs from it, says so once, and leaves
+the older folder in place; every file one run reads from a library comes from a single release.
 Without a connection, yamc uses the newest cached release that already holds
 every file the run needs and says which; only a file missing from the cache is
-then an error. Results record the release of each library they used:
+then an error. To have every file in the cache before going without one, see
+[Downloading a whole library](#downloading-a-whole-library). Results record the
+release of each library they used:
 ``TransportResults.runs[i]["data_releases"]`` and
 ``TransmutationResults.data_releases``, each mapping a keyword to its
 ``release``, ``manifest_sha256``, ``format_version``, ``offline`` and
@@ -349,8 +389,10 @@ yamc.transmutation_fission_yields = "/data/endf-b8.1"
 
 A copy of every file a published release's ``manifest.json`` lists, from
 ``https://yamc-data.xsplot.com/<keyword>/<release>/``, with the manifest itself
-at the top, is such a folder, and so is a release folder in the cache
-(``<cache dir>/<keyword>/<release>/``) for the files it holds.
+at the top, is such a folder (``yamc.download_library`` makes one: see
+[Downloading a whole library](#downloading-a-whole-library)), and so is a
+release folder in the cache (``<cache dir>/<keyword>/<release>/``) for the
+files it holds.
 
 Nothing is downloaded. The manifest is read as a published release's is: a
 ``format_version`` this build does not read is refused with the advice to
@@ -389,12 +431,115 @@ pprint.pprint(report, sort_dicts=False)
 ``ok`` is ``True`` when ``missing``, ``changed`` and ``unlisted`` are all empty.
 An unlisted file fails the check, because results identify the library by the
 manifest's sha256 and a file the manifest does not list is data that identity
-does not cover. A release folder in the cache holds only the files runs have
-downloaded, so the rest are reported missing.
+does not cover. A release folder in the cache holds only the files runs (or
+``yamc.download_library``) have downloaded, so the rest are reported missing.
 
 A bare name that is both a keyword and a folder in the working directory
 (``endf-b8.1`` with a folder ``./endf-b8.1`` beside it) is refused rather than
 guessed at. Write ``./endf-b8.1`` or an absolute path to mean the folder.
+
+#### Downloading a whole library
+
+A run downloads only the files it reads. ``yamc.download_library`` downloads a
+whole library, or the parts of it you name, ahead of time: every file of the
+release the keyword resolves to now, each checked against the size and sha256
+its ``manifest.json`` gives it, as every download is.
+
+By default the files go into the release's folder in the cache, where a run
+looks first, so every later run that names the keyword finds them there with no
+connection, and nothing about the run changes:
+
+<!-- doctest: skip -->
+```python
+yamc.download_library("endf-b8.1")
+
+# Later, online or not:
+yamc.neutron_cross_section_data = "endf-b8.1"
+```
+
+Files the cache already holds are kept and not fetched again, so running it
+again fetches only what is missing, and an interrupted download resumes.
+
+With ``path`` the files go into a folder of your own instead, a copy to keep.
+Only the latest release of each library is hosted, so a copy (or a library you
+build yourself, below) is how to hold one release fixed for as long as you like.
+The folder gets the release's ``manifest.json`` byte for byte, so it is a
+library folder as above: every setting can name it, and ``yamc.verify_library``
+checks it:
+
+<!-- doctest: skip -->
+```python
+import pprint
+
+report = yamc.download_library("irdff-ii", path="/data/irdff-ii")
+pprint.pprint(report, sort_dicts=False)
+assert yamc.verify_library("/data/irdff-ii")["ok"]
+
+yamc.transmutation_branch_ratios = "/data/irdff-ii"
+```
+
+Here the cache already held the release, so every file was copied from it
+rather than downloaded:
+
+```text
+{'keyword': 'irdff-ii',
+ 'release': '2026-11-13',
+ 'manifest_sha256': '531a37f2c9e526edc404a586bb1159f9edcbd9656dbeed769cf8204570a4a80b',
+ 'path': '/data/irdff-ii',
+ 'parts': ['branching'],
+ 'file_count': 3,
+ 'total_bytes': 6509599,
+ 'downloaded': 0,
+ 'downloaded_bytes': 0,
+ 'copied': 3,
+ 'copied_bytes': 6509599,
+ 'already_present': 0}
+```
+
+``downloaded`` (with ``downloaded_bytes``) counts the files fetched from the
+origin, ``copied`` (with ``copied_bytes``) those taken from the cache, and
+``already_present`` those the folder held already. A copy takes each file the
+cache holds from there, checked against the manifest, rather than downloading it
+again, and adds nothing to the cache. The folder must be new, empty or an earlier copy of the
+same release, and not inside ``yamc.cache_dir()``; a folder holding other files,
+or another release's manifest, is refused. Running it again on an earlier copy
+re-hashes the files it holds, keeps those that match the manifest and fetches the
+rest, so it both resumes and repairs.
+
+``parts`` chooses what to download, by the names ``yamc.generate_library`` uses:
+``"neutron"``, ``"photon"``, ``"photonuclear"``, ``"thermal"``, ``"decay"``,
+``"reactions"``, ``"fission_yields"`` and ``"branching"``. The default is every
+part the release publishes. A name that is not a part is a ``ValueError``, and a
+part the release does not publish is refused naming those it does. The release's
+``NOTICE.md`` (who made the library, what to cite) comes with any selection:
+
+<!-- doctest: skip -->
+```python
+# ENDF/B-VIII.1's decay data, fission yields and isomeric branching, and no
+# cross sections.
+yamc.download_library("endf-b8.1", parts=["decay", "fission_yields", "branching"])
+
+# Add the neutron data to the same copy later.
+yamc.download_library("endf-b8.1", parts=["decay"], path="/data/endf-b8.1")
+yamc.download_library("endf-b8.1", parts=["neutron"], path="/data/endf-b8.1")
+```
+
+A copy of some parts keeps the whole release's manifest, so
+``yamc.verify_library`` reports the other parts' files as ``missing`` until they
+are downloaded too. Temperatures cannot be chosen: a nuclide's files hold all of
+its temperatures, and the manifest pins each file whole.
+
+Files are fetched several nuclides at a time. Each nuclide's files are moved into
+place together once all of them have matched the manifest, so a folder never
+holds half a nuclide, and a
+``<keyword> release <release>: k of N file(s), x GB of y GB`` line reports
+progress. A file that does not match the manifest stops the download with an
+error naming it; so does Ctrl-C, once the files being fetched finish. What is in
+place stays either way, and running again fetches only the rest.
+
+The data origin must answer, since the release to download is the one it names:
+without a connection ``yamc.download_library`` is an error, while runs go on
+reading what the cache holds.
 
 #### Building a library yourself
 
@@ -621,7 +766,7 @@ if reaction is not None:    # None where no reaction can be sampled
 
 ### Transmutation data
 
-For transmutation (``Material.transmute()``), coupled transport-transmutation (``Model.simulate_transmutation()``) and shutdown dose rate (D1S), YAMC also needs a transmutation network: the chain of reactions, decays and decay-photon sources used to evolve nuclide inventories.
+For transmutation (``Material.transmute()``), coupled transport-transmutation (``Model.simulate_transmutation()``) and shutdown dose rate (N1S), YAMC also needs a transmutation network: the chain of reactions, decays and decay-photon sources used to evolve nuclide inventories.
 
 The network is assembled from four independently sourced parts, each set globally to a library keyword (its subsection's files are downloaded from the library's current release on first use, verified and cached) or a path to a local chain directory:
 
@@ -678,6 +823,6 @@ The transmutation APIs and the decay-photon post-processing (``PulseSchedule.tim
 | calculation | reads |
 | --- | --- |
 | activity, decay heat, decay photon lines and contact dose of a result, and a schedule that only cools | ``transmutation_decay_data`` |
-| a D1S run (``use_decay_photons=True``), ``Model.radionuclides()`` and ``PulseSchedule.time_correct_tally`` | ``transmutation_decay_data`` and ``transmutation_reactions`` |
+| a N1S run (``use_decay_photons=True``), ``Model.radionuclides()`` and ``PulseSchedule.time_correct_tally`` | ``transmutation_decay_data`` and ``transmutation_reactions`` |
 | a schedule with an irradiating step: ``Material.transmute()``, ``yamc.transmute()`` and ``Model.simulate_transmutation()`` | all three |
 

@@ -12,7 +12,7 @@
 //! An id is a label, and two materials can still share one: an explicit id
 //! set later can repeat an automatic one, and a copy keeps the id of the
 //! material it copies. A Python geometry refuses two different `Material`
-//! objects with one id wherever they meet, in its cells or their mesh fills,
+//! objects with one id wherever they meet, in its cells or their bodies,
 //! and a material filter refuses one id twice. No computed result goes by an
 //! id's value, since an automatic id depends on what else the process built:
 //! the model fingerprint, `combine_results` and the statistical uncertainty
@@ -28,9 +28,14 @@ use super::Material;
 use std::collections::BTreeSet;
 use std::sync::{Mutex, MutexGuard};
 
-/// Hands out the lowest material id nothing in the process has used.
+/// Hands out the lowest id nothing in the process has used, for one kind of
+/// object. Materials have one here; cells have their own in
+/// `yamc::geometry::cell`, so a tally can filter on either before any
+/// geometry exists.
 #[derive(Debug)]
-struct IdAllocator {
+pub struct IdAllocator {
+    /// What the ids label ("material", "cell"), for the exhaustion error.
+    kind: &'static str,
     /// The next candidate. Every id below it has been handed out or passed
     /// over and is never offered again. Wider than `u32` so that running past
     /// `u32::MAX` is an error rather than a wrap back to 0.
@@ -41,25 +46,31 @@ struct IdAllocator {
 }
 
 impl IdAllocator {
-    const fn new() -> Self {
+    pub const fn new(kind: &'static str) -> Self {
         Self {
+            kind,
             next: 1,
             reserved: BTreeSet::new(),
         }
     }
 
-    fn reserve(&mut self, id: u32) {
+    /// Record an explicit id so `allocate` never hands it out.
+    pub fn reserve(&mut self, id: u32) {
         if u64::from(id) >= self.next {
             self.reserved.insert(id);
         }
     }
 
-    fn allocate(&mut self) -> Result<u32, String> {
+    /// The lowest id not yet handed out or reserved.
+    ///
+    /// # Errors
+    /// When every id from 1 to `u32::MAX` is in use.
+    pub fn allocate(&mut self) -> Result<u32, String> {
         loop {
             let Ok(id) = u32::try_from(self.next) else {
                 return Err(format!(
-                    "no material id is left: every id from 1 to {} is already in use in this \
-                     process",
+                    "no {} id is left: every id from 1 to {} is already in use in this process",
+                    self.kind,
                     u32::MAX
                 ));
             };
@@ -71,7 +82,7 @@ impl IdAllocator {
     }
 }
 
-static IDS: Mutex<IdAllocator> = Mutex::new(IdAllocator::new());
+static IDS: Mutex<IdAllocator> = Mutex::new(IdAllocator::new("material"));
 
 fn ids() -> MutexGuard<'static, IdAllocator> {
     // Each update is a single step, so a panic elsewhere while the lock was
@@ -123,7 +134,7 @@ mod tests {
 
     #[test]
     fn allocator_counts_up_from_one_skipping_reserved_ids() {
-        let mut ids = IdAllocator::new();
+        let mut ids = IdAllocator::new("material");
         ids.reserve(2);
         ids.reserve(3);
         assert_eq!(ids.allocate(), Ok(1));
@@ -137,7 +148,7 @@ mod tests {
 
     #[test]
     fn allocator_reports_exhaustion_instead_of_wrapping() {
-        let mut ids = IdAllocator::new();
+        let mut ids = IdAllocator::new("material");
         ids.next = u64::from(u32::MAX);
         assert_eq!(ids.allocate(), Ok(u32::MAX));
         for _ in 0..2 {
@@ -145,7 +156,7 @@ mod tests {
             assert!(err.contains("no material id is left"), "{err}");
         }
 
-        let mut ids = IdAllocator::new();
+        let mut ids = IdAllocator::new("material");
         ids.next = u64::from(u32::MAX);
         ids.reserve(u32::MAX);
         assert!(ids.allocate().is_err());
@@ -153,7 +164,7 @@ mod tests {
 
     #[test]
     fn an_explicit_maximum_id_does_not_use_up_the_allocator() {
-        let mut ids = IdAllocator::new();
+        let mut ids = IdAllocator::new("material");
         ids.reserve(u32::MAX);
         ids.reserve(u32::MAX - 1);
         assert_eq!(ids.allocate(), Ok(1));

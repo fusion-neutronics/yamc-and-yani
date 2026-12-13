@@ -138,7 +138,7 @@ pub enum GpuDispatchError {
     },
     /// `Model::ensure_photon_data_for_gpu` failed -- a photon model's
     /// materials are missing photon data (`photon_data_paths` empty). Also a
-    /// D1S run whose decay-photon data cannot be prepared, an unset
+    /// N1S run whose decay-photon data cannot be prepared, an unset
     /// transmutation source among the reasons.
     PhotonDataPrep(String),
     /// A mesh source limited to cells or materials it cannot emit in.
@@ -158,7 +158,7 @@ pub enum GpuDispatchError {
         count: u64,
         capacity: usize,
     },
-    /// A mixed neutron+photon primary source combined with D1S decay photons
+    /// A mixed neutron+photon primary source combined with N1S decay photons
     /// (`use_decay_photons`). Secondary-photon production
     /// (`transport_secondary_photons`) IS supported on the mixed path: the
     /// neutron share runs through the coupled kernel and its secondary bank is
@@ -302,7 +302,7 @@ impl std::fmt::Display for GpuDispatchError {
             Self::MixedSourceWithSecondariesUnsupported => write!(
                 f,
                 "compute='gpu' does not yet support a mixed neutron+photon source combined \
-                 with D1S decay photons. Set use_decay_photons=False, or run on the CPU."
+                 with N1S decay photons. Set use_decay_photons=False, or run on the CPU."
             ),
             Self::OverlayTallyUnsupported { tally_index } => write!(
                 f,
@@ -753,12 +753,15 @@ fn run_on_gpu_dispatch(
         #[cfg(feature = "mesh")]
         GeometryKind::Mesh(_) => {}
     }
-    // An unset transmutation source a D1S run reads, before any data loads.
+    // An unset transmutation source a N1S run reads, before any data loads.
     model
         .check_decay_photon_sources()
         .map_err(GpuDispatchError::PhotonDataPrep)?;
     model
         .validate_source_domains()
+        .map_err(GpuDispatchError::InvalidSource)?;
+    model
+        .check_source_in_geometry()
         .map_err(GpuDispatchError::InvalidSource)?;
     // The neutron kernel supports survival biasing (implicit capture); any
     // other variance-reduction technique is rejected rather than silently
@@ -785,13 +788,9 @@ fn run_on_gpu_dispatch(
     // `neutron_cross_section_data` setting when `read_nuclear_data` was never called:
     // the same step `run_internal` runs before CPU transport. Logged like the
     // CPU's data-load phase when verbose "nuclear_data" is set.
-    if model.verbose.nuclear_data {
-        yamc_nuclide::set_load_logging(true);
-    }
-    let loaded = model.ensure_nuclear_data_loaded(model.has_photons());
-    if model.verbose.nuclear_data {
-        yamc_nuclide::set_load_logging(false);
-    }
+    let loaded = yamc_nuclide::output::with_nuclear_data(model.verbose.nuclear_data, || {
+        model.ensure_nuclear_data_loaded(model.has_photons())
+    });
     loaded.map_err(GpuDispatchError::NeutronDataPrep)?;
     // Photon models need the same photon prep the CPU runs inline in
     // `run_internal` (`init_photon_data` + `init_bremsstrahlung`).
@@ -856,10 +855,10 @@ fn run_on_gpu_dispatch(
     // request is not silent -- `warn_if_tracking_mode_ignored` above emits a
     // notice; the resulting flux is still unbiased. `ensure_photon_data_for_
     // gpu` above already validated the photon data is present.
-    // D1S (`use_decay_photons`) also routes through the coupled path even if a
+    // N1S (`use_decay_photons`) also routes through the coupled path even if a
     // caller left `transport_secondary_photons` unset: the coupled dispatch
     // builds the decay tables and emits decay photons. Routing on either flag
-    // (rather than asserting the Python-enforced implication) guarantees a D1S
+    // (rather than asserting the Python-enforced implication) guarantees a N1S
     // model never falls through to the neutron-only path -- which would
     // silently drop every decay photon in a release build.
     if model.transport_secondary_photons || model.use_decay_photons {
@@ -1138,7 +1137,7 @@ fn validate_tallies(
                 Filter::Mesh(_) => {
                     have_mesh = true;
                 }
-                // D1S `parent_nuclides` filter: only meaningful on the photon
+                // N1S `parent_nuclides` filter: only meaningful on the photon
                 // pass (decay photons carry a parent-nuclide tag; neutrons do
                 // not). The pack builder maps the filter's resolved ids into a
                 // per-tally parent-bin dimension; the photon kernel bins each
@@ -1601,19 +1600,19 @@ fn build_tallies_pack(
         log_edges.extend(bin_edges);
         n_bins_per_tally.push(n_bins);
 
-        // D1S `parent_nuclides` dimension. A tally without a parent filter
+        // N1S `parent_nuclides` dimension. A tally without a parent filter
         // collapses to n_parent == 1 (parent_bin 0), byte-identical to a run
         // without the parent dimension. A parent-filtered photon tally gets one
         // bin per resolved id, in filter order; the kernel maps a photon's
         // banked parent id to a bin by linear scan over these ids (matching the
         // CPU `ParentNuclideFilter::get_bin`). The ids must be resolved against
-        // the same registry D1S precompute used (see
+        // the same registry N1S precompute used (see
         // `prepare_decay_photon_data_for_gpu`); an unresolved filter yields zero
         // ids and contributes nothing.
         let n_ids_pushed = match v.tally.get_parent_nuclide_filter() {
             Some(pnf) => {
                 let ids = pnf.resolved_ids();
-                for id in ids {
+                for id in &ids {
                     parent_ids.push(id.get() as u32);
                 }
                 ids.len() as u32
@@ -3793,7 +3792,7 @@ pub(super) fn run_on_gpu_photon(
         inputs.positions = positions;
         inputs.directions = directions;
 
-        // Fresh-source photons carry weight 1.0 and no D1S parent.
+        // Fresh-source photons carry weight 1.0 and no N1S parent.
         let weights = vec![1.0_f64; launch_n];
         let parent_ids = vec![0u32; launch_n];
         let result = run_photon_primary_pass(
@@ -3963,7 +3962,7 @@ fn run_on_gpu_coupled(
     // per-source loop below re-samples each launch chunk (total-independent).
     let seed_sample = INITIAL_TRANSLATE_SAMPLE;
 
-    // D1S decay-photon prep (only when use_decay_photons): builds one shared
+    // N1S decay-photon prep (only when use_decay_photons): builds one shared
     // NuclideRegistry, precomputes per-nuclide decay photon data interning the
     // chain emitters, re-Arcs the materials with sorted_nuclide_ids, and
     // resolves every tally's `ParentNuclideFilter` against the SAME registry.
@@ -4017,13 +4016,13 @@ fn run_on_gpu_coupled(
         build_tallies_pack(&validated_n, geometry, n_cells, &score_mts, &per_mt_scales)?
     };
 
-    // Coupled photon-production inputs (prompt) and D1S decay-photon inputs are
-    // MUTUALLY EXCLUSIVE: a D1S run emits decay photons (decay gate 1, coupled
-    // gate 0); a non-D1S coupled run emits prompt photons (coupled gate 1,
+    // Coupled photon-production inputs (prompt) and N1S decay-photon inputs are
+    // MUTUALLY EXCLUSIVE: a N1S run emits decay photons (decay gate 1, coupled
+    // gate 0); a non-N1S coupled run emits prompt photons (coupled gate 1,
     // decay gate 0). Both are built in `geometry.materials` order (the same
     // order `cell_to_material` indexes into).
     let (coupled, decay) = if let Some((decay_data, registry)) = &decay_prep {
-        // D1S path: build the decay tables with `n_material_slots` (>=
+        // N1S path: build the decay tables with `n_material_slots` (>=
         // n_materials) so they include the synthetic void slot
         // `translate_for_gpu` appends for void cells, keeping `cell_to_material`
         // indexing in-bounds. The coupled-off / decay-off sizing uses the same
@@ -4481,7 +4480,7 @@ fn run_on_gpu_mixed(
 /// source. Any photon-source model produces neutron-induced gammas whenever
 /// photon transport is on (a photon source requires it); the CPU auto-enables
 /// `transport_secondary_photons` for such a model (`run_internal`), so the mixed
-/// photon tally is primary + secondary, not primary alone. D1S decay photons on
+/// photon tally is primary + secondary, not primary alone. N1S decay photons on
 /// top of a mixed source are not supported yet.
 #[cfg(not(target_os = "macos"))]
 fn run_on_gpu_mixed(
@@ -4576,7 +4575,7 @@ fn run_on_gpu_mixed(
         build_tallies_pack(&validated_n, geometry, n_cells, &score_mts, &per_mt_scales)?
     };
     let survival = survival_inputs(model);
-    // Prompt secondary-photon production from the neutron share. No D1S here
+    // Prompt secondary-photon production from the neutron share. No N1S here
     // (rejected above), so decay-off. The bank is sized per source neutron.
     let coupled =
         build_coupled_photon_inputs(geometry, &n_inputs.log_energy_grid, n_material_slots)?;
@@ -5188,7 +5187,7 @@ fn build_coupled_photon_inputs(
 /// onto `master_grid` (linear E). Mirrors the kernel's linear-E interpolation
 /// and the CPU `interp_value` / `Material::lookup_xs` convention. Below/above
 /// the source grid the endpoints are held (the source grids span the relevant
-/// neutron energy range; D1S yields are zero in the thermal tail anyway).
+/// neutron energy range; N1S yields are zero in the thermal tail anyway).
 #[cfg(not(target_os = "macos"))]
 fn resample_linear_e(src: &[f64], src_grid: &[f64], master_grid: &[f64]) -> Vec<f64> {
     let mut out = vec![0.0_f64; master_grid.len()];
@@ -5213,7 +5212,7 @@ fn resample_linear_e(src: &[f64], src_grid: &[f64], master_grid: &[f64]) -> Vec<
     out
 }
 
-/// Append a D1S channel's spectrum to `table` in the layout the kernel reads
+/// Append a N1S channel's spectrum to `table` in the layout the kernel reads
 /// (`decay_photon_emission` documents it), pushing its base, count and kind.
 /// Returns false, appending nothing, when the spectrum holds no emission to
 /// draw from.
@@ -5289,7 +5288,7 @@ fn pack_decay_photon_spectrum(
     true
 }
 
-/// Build the per-material D1S decay-photon tables for the GPU neutron kernel,
+/// Build the per-material N1S decay-photon tables for the GPU neutron kernel,
 /// in `geometry.materials` order (the same order `cell_to_material` indexes).
 ///
 /// For each material, every nuclide with precomputed `DecayPhotonNuclideData`
@@ -5726,8 +5725,8 @@ fn run_kernel_path_impl(
         // coupled path passes `from_materials(..)` (gate flag 1) to emit
         // secondary photons into the device bank.
         coupled,
-        // D1S decay-photon production. `decay_off` (gate 0) keeps neutron
-        // transport byte-identical; the D1S path passes `from_materials(..)`
+        // N1S decay-photon production. `decay_off` (gate 0) keeps neutron
+        // transport byte-identical; the N1S path passes `from_materials(..)`
         // (gate 1). Mutually exclusive with `coupled`.
         decay,
         // Per-collision nuclide selection: per-(material, nuclide)
@@ -5767,7 +5766,7 @@ fn run_kernel_path_impl(
 /// bank) and return the full kernel result. The source SoA
 /// (`seeds`/`energies`/`positions`/`directions`) is read from `inputs`; the
 /// caller supplies the per-photon `weights` (1.0 for an analog source) and
-/// `parent_ids` (0 when there is no D1S parent). Shared by the photon-only
+/// `parent_ids` (0 when there is no N1S parent). Shared by the photon-only
 /// dispatch (`run_on_gpu_photon`) and the photon share of the mixed-source
 /// dispatch (`run_on_gpu_mixed`) so the ~60-argument kernel call lives in one
 /// place.

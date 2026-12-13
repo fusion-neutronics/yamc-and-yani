@@ -1,0 +1,83 @@
+# Builds on main what the Rust tests build, and tests nothing.
+#
+# A pull request's run restores caches saved on its base branch, never those
+# saved by another pull request. The Rust tests no longer run on a push to main
+# (the pull request already ran them), so without this every new pull request
+# would build the whole workspace from nothing on each OS, and fetch the test
+# fixtures again. Same OS list, cache keys and build steps as the
+# `build_and_test` job of ci-rust.yml; keep the two in step.
+name: Warm caches
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore: ['**/*.md', 'docs/**', 'LICENSE*']
+  workflow_dispatch:
+
+# A run is never cancelled for a newer push: merges land every 20 minutes or so
+# and a cold build takes longer, so cancelling would mean no run ever finished
+# and saved a cache. One run at a time; GitHub keeps only the newest waiting
+# push queued behind it, so a burst of merges costs at most two runs.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
+
+jobs:
+  rust:
+    name: Warm the Rust cache on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Free disk space (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force > /dev/null || true
+      - name: Install system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y libhdf5-dev cmake
+      - name: Set up Rust
+        run: rustup update stable && rustup default stable
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci
+          cache-on-failure: true
+      # yamc-python's test binary links libpython (see ci-rust.yml).
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Resolve nuclear-data release
+        id: fixtures-release
+        shell: bash
+        run: |
+          release=$(python scripts/fetch_test_fixtures.py --print-release)
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+      - name: Cache nuclear-data test fixtures
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/yamc
+            ~/Library/Caches/yamc
+            ~/AppData/Local/yamc
+          key: yamc-test-fixtures-endf-b8.1-${{ steps.fixtures-release.outputs.release }}-${{ hashFiles('scripts/fetch_test_fixtures.py') }}
+      - name: Fetch nuclear-data test fixtures
+        shell: bash
+        run: python scripts/fetch_test_fixtures.py
+      # What ci-rust.yml compiles: clippy's check build and the test build.
+      - name: Check build
+        run: cargo clippy --workspace --lib --bins --tests --examples
+      - name: Test build
+        run: cargo test --workspace --no-run

@@ -192,15 +192,40 @@ def test_surface_id_validation():
         yamc.Geometry([duplicate_complex_cell])
 
 
-def test_auto_assign_cell_ids():
-    surf = yamc.Sphere(x0=0, y0=0, z0=0, radius=2)
-    region = surf.below
-    cell1 = yamc.Cell(region=region)
-    geometry = yamc.Geometry([cell1])
-    assert geometry.cells[0].id == 1
-    # Note: The original Python cell object is NOT updated - only the geometry's copy is.
-    # This matches typical MC framework behavior where the model owns copies of objects.
-    # assert cell1.id == 1  # This would fail - original cell still has None
+def test_cells_get_ids_at_construction():
+    """Every cell has an id when it is built, unique in the process, and the
+    geometry keeps it rather than renumbering."""
+    inner = yamc.Sphere(radius=2)
+    outer = yamc.Sphere(radius=3)
+    cell1 = yamc.Cell(region=inner.below)
+    cell2 = yamc.Cell(region=inner.above & outer.below)
+    assert isinstance(cell1.id, int) and isinstance(cell2.id, int)
+    assert cell1.id != cell2.id
+    ids_before = (cell1.id, cell2.id)
+    geometry = yamc.Geometry([cell1, cell2])
+    assert [c.id for c in geometry.cells] == list(ids_before)
+    assert (cell1.id, cell2.id) == ids_before
+
+
+def test_automatic_cell_ids_skip_explicit_ones():
+    """An automatic id issued after an explicit one skips it. Absolute
+    automatic ids depend on what ran earlier in the process, so the explicit
+    ids are chosen relative to a fresh one."""
+    region = yamc.Sphere(radius=1).below
+    probe = yamc.Cell(region=region)
+    by_constructor = yamc.Cell(region=region, id=probe.id + 1)
+    by_setter = yamc.Cell(region=region)
+    by_setter.id = by_setter.id + 2
+    later = [yamc.Cell(region=region) for _ in range(4)]
+    ids = [probe.id, by_constructor.id, by_setter.id] + [c.id for c in later]
+    assert len(set(ids)) == len(ids), ids
+
+
+def test_explicit_cell_id_repeating_an_automatic_one_is_rejected():
+    first = yamc.Cell(region=yamc.Sphere(radius=1).below)
+    second = yamc.Cell(region=yamc.Sphere(x0=3, radius=1).below, id=first.id)
+    with pytest.raises(ValueError, match=f"Duplicate Cell id {first.id} found"):
+        yamc.Geometry([first, second])
 
 def test_cell_ids_stays_the_same():
     surf = yamc.Sphere(x0=0, y0=0, z0=0, radius=2)
@@ -250,10 +275,8 @@ def test_material_id_auto_assignment():
     mat2.id = 15
     assert mat2.id == 15
 
-    # Cell ids are still assigned by the geometry.
-    assert cell1.id == 1
-    assert cell2.id == 2
-    assert cell3.id == 3
+    # Cell ids come from construction too, and the geometry keeps them.
+    assert [c.id for c in geometry.cells] == [cell1.id, cell2.id, cell3.id]
 
 
 def test_material_id_auto_and_manual_assignment():

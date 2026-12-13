@@ -11,7 +11,7 @@ use yamc_nuclide::nuclide_registry::NuclideId;
 
 /// Tuple returned from [`Material::sample_collision_data`]:
 /// `(distance, nuclide_name, nuclide, urr_random, nuclide_id)`.
-/// `nuclide_id` is populated only when D1S setup has run; otherwise `None`.
+/// `nuclide_id` is populated only when N1S setup has run; otherwise `None`.
 pub type CollisionData<'a> = (
     f64,
     &'a str,
@@ -47,9 +47,11 @@ use std::sync::Arc;
 
 mod composition;
 mod id;
+pub use id::IdAllocator;
 mod loading;
 mod macro_xs;
 mod photon;
+pub use photon::PhotonXsCache;
 pub mod thermal;
 
 /// Fast O(1) energy grid lookup using logarithmic binning.
@@ -368,11 +370,15 @@ pub struct Material {
     /// element in the global photon element store. Parallel to sorted nuclide keys.
     /// Populated by `init_photon_data()` when `transport_secondary_photons` is enabled.
     pub element_indices: Vec<(String, usize)>,
-    /// Cached Arc references to photon elements, parallel to `element_indices`.
-    /// Populated once during `init_photon_data()` to avoid RwLock + Arc clone
-    /// on every `get_element_by_index()` call in the hot path.
+    /// The material's photon elements, one entry per element under its symbol
+    /// however many of its nuclides the material holds, so a photon's cross
+    /// sections interpolate each element once. Populated once during
+    /// `init_photon_data()` to avoid RwLock + Arc clone on every
+    /// `get_element_by_index()` call in the hot path.
     pub cached_elements: Vec<(String, Arc<yamc_element::photon::PhotonInteraction>)>,
-    /// Atom densities (atoms/barn-cm) aligned 1:1 with `cached_elements`.
+    /// Atom densities (atoms/barn-cm) aligned 1:1 with `cached_elements`, each
+    /// the sum over the element's nuclides (see
+    /// [`Material::photon_element_atom_densities`]).
     /// Populated after `calculate_macroscopic_xs` + `init_photon_data` so the
     /// photon hot path avoids a `HashMap<String, _>` lookup per collision.
     pub cached_element_atom_densities: Vec<f64>,
@@ -388,9 +394,9 @@ pub struct Material {
     /// `macroscopic_xs_neutron_total_by_nuclide`. Populated alongside that map
     /// in `calculate_macroscopic_xs` so the hot path avoids re-sorting every collision.
     pub sorted_nuclide_keys: Option<Vec<String>>,
-    /// NuclideIds aligned 1:1 with `sorted_nuclide_keys`. Populated at D1S setup
+    /// NuclideIds aligned 1:1 with `sorted_nuclide_keys`. Populated at N1S setup
     /// so the hot path can read the interned id without a HashMap<String, _> lookup.
-    /// `None` when D1S is not used; shape matches `sorted_nuclide_keys` when set.
+    /// `None` when N1S is not used; shape matches `sorted_nuclide_keys` when set.
     pub sorted_nuclide_ids: Option<Vec<NuclideId>>,
     /// `Arc<Nuclide>` handles aligned 1:1 with `sorted_nuclide_keys`. Populated
     /// alongside the keys in `calculate_macroscopic_xs`. Lets `sample_collision_data`
@@ -557,7 +563,7 @@ fn perturbed_macro_total(
 }
 
 /// Macroscopic photon cross sections computed per-collision.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct MacroPhotonXS {
     pub total: f64,
     pub coherent: f64,
@@ -856,7 +862,7 @@ impl Material {
     }
 
     /// Populate `sorted_nuclide_ids` by interning each `sorted_nuclide_keys`
-    /// entry into the supplied registry. Called once at D1S setup time so the
+    /// entry into the supplied registry. Called once at N1S setup time so the
     /// hot path can read interned ids without a `HashMap<String, _>` lookup.
     /// No-op if `sorted_nuclide_keys` is not set.
     pub fn populate_sorted_nuclide_ids(
@@ -1098,7 +1104,7 @@ impl Material {
         rng: &mut R,
     ) -> Option<CollisionData<'_>> {
         let Some(ref fast_xs) = self.fast_xs else {
-            // Slow fallback path: no per-nuclide macroscopic tables yet → no URR, no D1S id.
+            // Slow fallback path: no per-nuclide macroscopic tables yet → no URR, no N1S id.
             let distance = self.sample_distance_to_collision(energy, rng)?;
             let (name, nuclide) = self.sample_interacting_nuclide_data(energy, rng)?;
             return Some((distance, name, nuclide, None, None));

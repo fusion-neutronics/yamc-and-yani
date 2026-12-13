@@ -15,6 +15,7 @@
 
 use std::collections::BTreeMap;
 
+use numpy::{PyArray1, PyArrayMethods};
 #[cfg(feature = "transport")]
 use pyo3::exceptions::PyIndexError;
 use pyo3::exceptions::{PyTypeError, PyValueError};
@@ -56,27 +57,33 @@ pub fn parse_duration(obj: &Bound<'_, PyAny>) -> PyResult<f64> {
     ))
 }
 
-/// Where a step's moved cells sit: cell name -> homogeneous 4x4 rigid motion
-/// from the cell's reference position (cm). Checked to be rigid by yamc.
-pub type Moves = Vec<(String, [[f64; 4]; 4])>;
+/// Where a step's moved bodies sit: body name -> homogeneous 4x4 rigid move
+/// from where the body was built (cm), or `None` for taken out. Checked to be
+/// rigid by yamc.
+pub type Layout = Vec<(String, Option<[[f64; 4]; 4]>)>;
 
-/// One step of a staged schedule, with its machine configuration resolved
-/// (a step that names no `model` takes the previous step's).
-pub struct StagedStep {
+/// One step of a schedule for `yamc.simulate_shutdown_dose`, its layout
+/// resolved (a step that gives none keeps the previous step's).
+pub struct DoseStep {
     pub rate: f64,
     pub duration: f64,
-    pub model: Py<PyAny>,
-    pub moves: Moves,
+    /// The pulse's source, `None` for a cooldown or a pulse that takes the
+    /// model's.
+    pub source: Option<Py<PyAny>>,
+    pub layout: Layout,
 }
 
-/// Parse `moves`: ``{cell or cell name: (dx, dy, dz) or 4x4 matrix}``. A key
-/// that is not a str is read by its ``name``, so a ``Cell`` works directly.
-fn parse_moves(obj: Option<&Bound<'_, PyAny>>) -> PyResult<Moves> {
+/// Parse `layout`: ``{body or body name: None, (dx, dy, dz) or 4x4 matrix}``.
+/// A key that is not a str is read by its ``name``, so a ``Body`` works
+/// directly.
+fn parse_layout(obj: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Layout>> {
     let Some(obj) = obj else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let dict = obj.cast::<PyDict>().map_err(|_| {
-        PyTypeError::new_err("moves must be a dict {cell: translation or 4x4 matrix}")
+        PyTypeError::new_err(
+            "layout must be a dict {body: None, a translation (dx, dy, dz) or a 4x4 matrix}",
+        )
     })?;
     let mut out = Vec::new();
     for (k, v) in dict.iter() {
@@ -89,60 +96,36 @@ fn parse_moves(obj: Option<&Bound<'_, PyAny>>) -> PyResult<Moves> {
                 .flatten()
                 .ok_or_else(|| {
                     PyValueError::new_err(
-                        "moves keys must be cell names or named cells: cells are matched \
-                         across models by name",
+                        "layout keys must be body names or named bodies: a layout moves a \
+                         body by its name",
                     )
                 })?,
         };
-        let m = if let Ok(t) = v.extract::<[f64; 3]>() {
-            [
+        let m = if v.is_none() {
+            None
+        } else if let Ok(t) = v.extract::<[f64; 3]>() {
+            Some([
                 [1.0, 0.0, 0.0, t[0]],
                 [0.0, 1.0, 0.0, t[1]],
                 [0.0, 0.0, 1.0, t[2]],
                 [0.0, 0.0, 0.0, 1.0],
-            ]
+            ])
         } else if let Ok(rows) = v.extract::<[[f64; 4]; 4]>() {
-            rows
+            Some(rows)
         } else {
             return Err(PyValueError::new_err(format!(
-                "moves['{name}'] must be a translation (dx, dy, dz) in cm or a 4x4 rigid \
-                 transformation matrix"
+                "layout['{name}'] must be None (taken out), a translation (dx, dy, dz) in cm \
+                 or a 4x4 rigid transformation matrix"
             )));
         };
         out.push((name, m));
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
-/// The `model` / `moves` pair a step was given, checked for shape only (the
-/// model's type is yamc's to check).
-fn parse_stage(
-    model: Option<&Bound<'_, PyAny>>,
-    moves: Option<&Bound<'_, PyAny>>,
-) -> PyResult<Option<(Py<PyAny>, Moves)>> {
-    let moves = parse_moves(moves)?;
-    match model {
-        Some(m) => Ok(Some((m.clone().unbind(), moves))),
-        None if moves.is_empty() => Ok(None),
-        None => Err(PyValueError::new_err(
-            "moves needs the model the cells moved within: give model= as well",
-        )),
-    }
-}
-
-fn stage_model(py: Python<'_>, stage: &Option<(Py<PyAny>, Moves)>) -> Option<Py<PyAny>> {
-    stage.as_ref().map(|(m, _)| m.clone_ref(py))
-}
-
-fn stage_moves(stage: &Option<(Py<PyAny>, Moves)>) -> BTreeMap<String, [[f64; 4]; 4]> {
-    stage
-        .as_ref()
-        .map(|(_, m)| m.iter().cloned().collect())
-        .unwrap_or_default()
-}
-
-fn clone_stage(py: Python<'_>, stage: &Option<(Py<PyAny>, Moves)>) -> Option<(Py<PyAny>, Moves)> {
-    stage.as_ref().map(|(m, mv)| (m.clone_ref(py), mv.clone()))
+/// `layout` as the getters return it.
+fn layout_dict(layout: &Option<Layout>) -> Option<BTreeMap<String, Option<[[f64; 4]; 4]>>> {
+    layout.as_ref().map(|l| l.iter().cloned().collect())
 }
 
 /// One irradiation campaign: a neutron source held at a constant `rate` (n/s)
@@ -164,9 +147,9 @@ pub struct PyPulse {
     /// transport source distribution and this is an activation-only concern.
     /// It also sits beside `rate`, which is the other half of the flux.
     flux_error: Option<FluxErrorInput>,
-    /// The machine configuration this pulse irradiates in, for
-    /// `yamc.simulate_shutdown_dose`: a yamc `Model` and its moved cells.
-    stage: Option<(Py<PyAny>, Moves)>,
+    /// Where the model's bodies sit during this pulse, for
+    /// `yamc.simulate_shutdown_dose`; `None` keeps the previous step's.
+    layout: Option<Layout>,
 }
 
 /// A pulse's flux error as given, before the spectrum it is relative to is
@@ -218,17 +201,12 @@ impl PyPulse {
     ///         the other. It must be symmetric and positive semi-definite, and
     ///         is checked. Each replica's flux perturbation is drawn through
     ///         its factor, so correlated bins move together.
-    ///     model: The yamc ``Model`` this pulse irradiates, for
-    ///         ``yamc.simulate_shutdown_dose``: its geometry, materials and
-    ///         neutron source are the machine during this pulse. Give it
-    ///         instead of ``source``. A later step without a ``model`` stays in
-    ///         this one.
-    ///     moves: Cells of ``model`` that sit away from their reference
-    ///         position, as ``{cell or cell name: (dx, dy, dz)}`` in cm or a
-    ///         4x4 rigid transformation matrix. Only with ``model``; see
-    ///         ``Cooldown`` for how moves work.
+    ///     layout: Where the bodies of the model sit during this pulse, for
+    ///         ``yamc.simulate_shutdown_dose``; see ``Cooldown``. ``None``
+    ///         keeps the previous step's layout (the bodies where they were
+    ///         built, for the first step).
     #[new]
-    #[pyo3(signature = (rate, duration, source=None, flux_std_dev=None, flux_covariance=None, model=None, moves=None))]
+    #[pyo3(signature = (rate, duration, source=None, flux_std_dev=None, flux_covariance=None, layout=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         rate: f64,
@@ -236,16 +214,9 @@ impl PyPulse {
         source: Option<&Bound<'_, PyAny>>,
         flux_std_dev: Option<Vec<f64>>,
         flux_covariance: Option<Vec<Vec<f64>>>,
-        model: Option<&Bound<'_, PyAny>>,
-        moves: Option<&Bound<'_, PyAny>>,
+        layout: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        if source.is_some() && model.is_some() {
-            return Err(PyValueError::new_err(
-                "give a Pulse a source or a model, not both: a model's own source \
-                 irradiates it",
-            ));
-        }
-        let stage = parse_stage(model, moves)?;
+        let layout = parse_layout(layout)?;
         // Validate any source is a neutron source (activation is by neutrons),
         // but keep the original object so identity grouping works across steps.
         if let Some(s) = source
@@ -288,20 +259,14 @@ impl PyPulse {
             rate,
             duration_seconds: parse_duration(duration)?,
             flux_error,
-            stage,
+            layout,
         })
     }
 
-    /// The Model this pulse irradiates, or ``None``.
+    /// The layout given, ``{body name: 4x4 matrix or None}``, or ``None``.
     #[getter]
-    fn model(&self, py: Python<'_>) -> Option<Py<PyAny>> {
-        stage_model(py, &self.stage)
-    }
-
-    /// The moved cells, ``{name: 4x4 matrix}``.
-    #[getter]
-    fn moves(&self) -> BTreeMap<String, [[f64; 4]; 4]> {
-        stage_moves(&self.stage)
+    fn layout(&self) -> Option<BTreeMap<String, Option<[[f64; 4]; 4]>>> {
+        layout_dict(&self.layout)
     }
 
     /// The neutron source active during this pulse, or ``None`` if sourceless.
@@ -353,9 +318,9 @@ impl PyPulse {
 #[pyclass(name = "Cooldown")]
 pub struct PyCooldown {
     duration_seconds: f64,
-    /// The machine configuration during cooling, for
-    /// `yamc.simulate_shutdown_dose`.
-    stage: Option<(Py<PyAny>, Moves)>,
+    /// Where the model's bodies sit while it cools, for
+    /// `yamc.simulate_shutdown_dose`; `None` keeps the previous step's.
+    layout: Option<Layout>,
 }
 
 #[gen_stub_pymethods]
@@ -367,41 +332,28 @@ impl PyCooldown {
     ///     duration: A number of seconds, or a ``(value, unit)`` tuple such as
     ///         ``(7, "d")``. Units: s (and ms, us, ns), min, h, d, and a for a
     ///         year (annum, 365.25 days).
-    ///     model: The yamc ``Model`` the machine is in while it cools, for
-    ///         ``yamc.simulate_shutdown_dose``: the decay photons of every
-    ///         earlier irradiation are transported through its geometry. It
-    ///         needs no source. Cells absent from it have been removed and no
-    ///         longer emit; a cell of the same name is the same component. A
-    ///         later step without a ``model`` stays in this one.
-    ///     moves: Cells of ``model`` that sit away from their reference
-    ///         position (where they were built in the model they were
-    ///         irradiated in, unless that step moved them too), as
-    ///         ``{cell or cell name: (dx, dy, dz)}`` in cm or a 4x4 rigid
-    ///         transformation matrix. The activation moves with the cell;
-    ///         ``model`` must already hold the cell at its moved position.
+    ///     layout: Where the bodies of the model (``yamc.Body``) sit while it
+    ///         cools, for ``yamc.simulate_shutdown_dose``, as ``{body or body
+    ///         name: move}``. A move is a translation ``(dx, dy, dz)`` in cm
+    ///         or a 4x4 rigid transformation matrix, applied to the body where
+    ///         it was built, or ``None`` for a body taken out. A body not
+    ///         listed is where it was built. Its activation moves with it, and
+    ///         a body taken out no longer emits (what it made still decays,
+    ///         should it come back). ``None`` keeps the previous step's
+    ///         layout; ``{}`` puts every body back where it was built.
     #[new]
-    #[pyo3(signature = (duration, model=None, moves=None))]
-    fn new(
-        duration: &Bound<'_, PyAny>,
-        model: Option<&Bound<'_, PyAny>>,
-        moves: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Self> {
+    #[pyo3(signature = (duration, layout=None))]
+    fn new(duration: &Bound<'_, PyAny>, layout: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
         Ok(PyCooldown {
             duration_seconds: parse_duration(duration)?,
-            stage: parse_stage(model, moves)?,
+            layout: parse_layout(layout)?,
         })
     }
 
-    /// The Model the machine cools in, or ``None``.
+    /// The layout given, ``{body name: 4x4 matrix or None}``, or ``None``.
     #[getter]
-    fn model(&self, py: Python<'_>) -> Option<Py<PyAny>> {
-        stage_model(py, &self.stage)
-    }
-
-    /// The moved cells, ``{name: 4x4 matrix}``.
-    #[getter]
-    fn moves(&self) -> BTreeMap<String, [[f64; 4]; 4]> {
-        stage_moves(&self.stage)
+    fn layout(&self) -> Option<BTreeMap<String, Option<[[f64; 4]; 4]>>> {
+        layout_dict(&self.layout)
     }
 
     /// Cooldown duration in seconds.
@@ -485,7 +437,7 @@ pub fn cooldown_steps(
     let mut previous = 0.0;
     for time in cumulative {
         steps.push(PyCooldown {
-            stage: None,
+            layout: None,
             duration_seconds: time - previous,
         });
         previous = time;
@@ -493,11 +445,88 @@ pub fn cooldown_steps(
     Ok(steps)
 }
 
+/// ``count`` pulses with a dwell between each, ending on a burn: the steps of
+/// a pulsed machine's operation, ``[pulse, dwell, pulse, ..., pulse]``.
+///
+/// Args:
+///     pulse (Pulse): One burn, repeated (the same object, so its source is
+///         shared by every burn).
+///     dwell (float | tuple): The time between burns, in seconds or as
+///         ``(value, unit)``.
+///     count (int): How many burns.
+///
+/// Returns:
+///     list[Pulse | Cooldown]: ``2 * count - 1`` steps. ``PulseSchedule(...)``
+///     of them gives the train's ``duration`` and ``fluence``.
+///
+/// Examples:
+///     >>> train = yani.pulse_train(burn, (10, "min"), 332)
+///     >>> schedule = yani.PulseSchedule(train + yani.cooldown_to([(1, "d"), (1, "a")]))
+#[gen_stub_pyfunction]
+#[pyfunction]
+#[gen_stub(override_return_type(type_repr = "list[Pulse | Cooldown]"))]
+pub fn pulse_train(
+    py: Python<'_>,
+    pulse: Py<PyPulse>,
+    dwell: &Bound<'_, PyAny>,
+    count: usize,
+) -> PyResult<Vec<Py<PyAny>>> {
+    if count == 0 {
+        return Err(PyValueError::new_err("count must be at least 1"));
+    }
+    let dwell: Py<PyAny> = Py::new(
+        py,
+        PyCooldown {
+            layout: None,
+            duration_seconds: parse_duration(dwell)?,
+        },
+    )?
+    .into_any();
+    let pulse = pulse.into_any();
+    Ok((0..2 * count - 1)
+        .map(|i| {
+            if i % 2 == 0 {
+                pulse.clone_ref(py)
+            } else {
+                dwell.clone_ref(py)
+            }
+        })
+        .collect())
+}
+
+/// Cooling steps that end at the given times after shutdown, so a decay
+/// curve is reported at exactly those times: ``[(1, "min"), (1, "h"),
+/// (1, "d")]`` gives steps of 1 min, 59 min and 23 h.
+///
+/// Args:
+///     times (list[float | tuple]): Times after shutdown, increasing, each in
+///         seconds or as ``(value, unit)``.
+///
+/// Returns:
+///     list[Cooldown]: One step per time.
+#[gen_stub_pyfunction]
+#[pyfunction]
+pub fn cooldown_to(times: Vec<Bound<'_, PyAny>>) -> PyResult<Vec<PyCooldown>> {
+    let seconds = times
+        .iter()
+        .map(parse_duration)
+        .collect::<PyResult<Vec<f64>>>()?;
+    Ok(yani_transmute::cooldown_durations(&seconds)
+        .map_err(PyValueError::new_err)?
+        .into_iter()
+        .map(|duration_seconds| PyCooldown {
+            layout: None,
+            duration_seconds,
+        })
+        .collect())
+}
+
 /// The result of time-correcting a tally: dose at the selected cooling step(s).
 ///
-/// `mean` / `std_dev` are 1-D (one selected step, when ``steps`` was a single
-/// int) or 2-D (one row per selected step). `by_nuclide` maps each parent
-/// radionuclide to its mean contribution, in the same shape. `times` is the
+/// `mean` / `std_dev` are float64 arrays, 1-D (one selected step, when
+/// ``steps`` was a single int) or 2-D (one row per selected step). `by_nuclide`
+/// maps each parent radionuclide to its mean contribution, an array in the
+/// same shape. `times` is the
 /// elapsed time (seconds) at the end of each selected step.
 ///
 /// The values are per bin, in ``units``: the tally's unit per source
@@ -510,6 +539,9 @@ pub fn cooldown_steps(
 pub struct PyDoseResult {
     mean: Py<PyAny>,
     std_dev: Py<PyAny>,
+    /// The radionuclides of `by_nuclide`'s first axis, in order.
+    nuclides: Vec<String>,
+    /// Every radionuclide's contribution in one array, `(nuclides, *mean.shape)`.
     by_nuclide: Py<PyAny>,
     times: Py<PyAny>,
     data_std_dev: Option<Py<PyAny>>,
@@ -525,6 +557,12 @@ pub struct PyDoseResult {
     volumes: Option<Vec<f64>>,
     /// Whether the arrays are one row (1-D) rather than one per step.
     single: bool,
+    /// A shutdown dose run's relative variance of the variance, as `mean`.
+    variance_of_variance: Option<Py<PyAny>>,
+    /// What a shutdown dose run found, as finding dicts.
+    findings: Option<Py<PyAny>>,
+    /// What a shutdown dose run's weight windows did, as a dict of counts.
+    weight_window_stats: Option<Py<PyAny>>,
 }
 
 impl PyDoseResult {
@@ -540,14 +578,12 @@ impl PyDoseResult {
         units: Vec<String>,
         volumes: Option<Vec<f64>>,
     ) -> PyResult<Self> {
-        let by_nuc = PyDict::new(py);
-        for (name, rows) in by_nuclide {
-            by_nuc.set_item(name, shape_rows(py, rows, false)?)?;
-        }
+        let (nuclides, by_nuclide) = nuclide_array(py, by_nuclide, &row_shape(&mean, false))?;
         Ok(Self {
             mean: shape_rows(py, mean, false)?,
             std_dev: shape_rows(py, std_dev, false)?,
-            by_nuclide: by_nuc.into_any().unbind(),
+            nuclides,
+            by_nuclide,
             times: times.into_pyobject(py)?.into_any().unbind(),
             data_std_dev: None,
             data_std_dev_standard_error: None,
@@ -558,32 +594,37 @@ impl PyDoseResult {
             units,
             volumes,
             single: false,
+            variance_of_variance: None,
+            findings: None,
+            weight_window_stats: None,
         })
     }
 
-    /// Each array value times its bin's factor, keeping the shape.
-    fn scaled(&self, py: Python<'_>, obj: &Py<PyAny>, factors: &[f64]) -> PyResult<Py<PyAny>> {
-        let scale = |row: Vec<f64>| -> Vec<f64> {
-            row.into_iter().zip(factors).map(|(v, f)| v * f).collect()
-        };
-        if self.single {
-            let row: Vec<f64> = obj.bind(py).extract()?;
-            Ok(scale(row).into_pyobject(py)?.into_any().unbind())
+    /// This result with what its shutdown dose run measured beyond the dose:
+    /// each step's relative variance of the variance (rows as `mean`; none
+    /// when the run kept no per-bin moments), its findings, as dicts, and
+    /// what its weight windows did, as a dict of counts (`None` without).
+    pub fn with_run(
+        mut self,
+        py: Python<'_>,
+        variance_of_variance: Vec<Vec<f64>>,
+        findings: Py<PyAny>,
+        weight_window_stats: Option<Py<PyAny>>,
+    ) -> PyResult<Self> {
+        self.weight_window_stats = weight_window_stats;
+        self.variance_of_variance = if variance_of_variance.is_empty() {
+            None
         } else {
-            let rows: Vec<Vec<f64>> = obj.bind(py).extract()?;
-            let rows: Vec<Vec<f64>> = rows.into_iter().map(scale).collect();
-            Ok(PyList::new(py, rows)?.into_any().unbind())
-        }
+            Some(shape_rows(py, variance_of_variance, false)?)
+        };
+        self.findings = Some(findings);
+        Ok(self)
     }
 
     /// The number of values in a row.
     fn row_len(&self, py: Python<'_>) -> PyResult<usize> {
-        if self.single {
-            Ok(self.mean.bind(py).len()?)
-        } else {
-            let rows: Vec<Vec<f64>> = self.mean.bind(py).extract()?;
-            Ok(rows.first().map_or(0, Vec::len))
-        }
+        let shape: Vec<usize> = self.mean.bind(py).getattr("shape")?.extract()?;
+        Ok(shape.last().copied().unwrap_or(0))
     }
 }
 
@@ -662,24 +703,74 @@ impl PyDoseResult {
     /// sigmas (``decay_photon_spectra_folded``), the replica count, the
     /// ``convergence`` target, whether every time-correction factor's sigma
     /// reached it (``converged``), whether the replica cap stopped the run
-    /// (``hit_cap``), the ones that missed (``unconverged``), and what was
+    /// (``hit_cap``), whether Ctrl-C stopped it at a block boundary
+    /// (``stopped_early``), the ones that missed (``unconverged``), and what was
     /// held at nominal (``not_perturbed``).
     #[getter]
     fn data_uncertainty_info(&self, py: Python<'_>) -> Option<Py<PyAny>> {
         self.data_uncertainty_info.as_ref().map(|v| v.clone_ref(py))
     }
 
-    /// Per-radionuclide mean contribution: ``{nuclide: values}`` in the same
-    /// shape as `mean`.
+    /// Per-radionuclide mean contribution: ``{nuclide: values}``, each an
+    /// array in the shape of `mean`. The values are views into one array, so
+    /// the dict costs no copy.
     #[getter]
-    fn by_nuclide(&self, py: Python<'_>) -> Py<PyAny> {
-        self.by_nuclide.clone_ref(py)
+    fn by_nuclide<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let values = self.by_nuclide.bind(py);
+        let dict = PyDict::new(py);
+        for (i, name) in self.nuclides.iter().enumerate() {
+            dict.set_item(name, values.get_item(i)?)?;
+        }
+        Ok(dict)
     }
 
     /// Elapsed time (seconds) at the end of each selected step.
     #[getter]
     fn times(&self, py: Python<'_>) -> Py<PyAny> {
         self.times.clone_ref(py)
+    }
+
+    /// Per step and bin, the relative variance of the variance of the
+    /// transport's estimate, ``M4 / M2^2 - 1/n``, the shape of ``mean``,
+    /// from ``yamc.simulate_shutdown_dose`` (N1S); ``None`` otherwise. Above
+    /// 0.10 a bin's ``std_dev`` is itself unreliable: a few large scores
+    /// carry it. Unitless, so ``to()`` leaves it as it is.
+    #[getter]
+    fn variance_of_variance(&self, py: Python<'_>) -> Option<Py<PyAny>> {
+        self.variance_of_variance.as_ref().map(|v| v.clone_ref(py))
+    }
+
+    /// What the weight windows did in the ``yamc.simulate_shutdown_dose``
+    /// (N1S) run behind this result, as a dict of counts with the keys of
+    /// ``TransportResults.weight_window_stats`` (``histories``,
+    /// ``particles``, ``max_particles_per_history``, ``split_events``,
+    /// ``split_copies``, ``roulette_kills``, ...; no ``coverage``); ``None``
+    /// for a run without windows and for other results. ``particles /
+    /// histories`` is what a history costs.
+    #[getter]
+    fn weight_window_stats(&self, py: Python<'_>) -> Option<Py<PyAny>> {
+        self.weight_window_stats.as_ref().map(|v| v.clone_ref(py))
+    }
+
+    /// What the ``yamc.simulate_shutdown_dose`` (N1S) run behind this result
+    /// found, as dicts with ``code``, ``severity``, ``particle``, ``tally``,
+    /// ``message``, ``suggest``, ``values`` and ``bins`` (as
+    /// ``TransportResults.diagnose()`` gives them). First what the weight
+    /// windows did, as a single-model run reports it (``split_budget``,
+    /// ``weight_floor_roulettes``, ``no_window_collisions``,
+    /// ``splits_capped``, ...); then, for this result's tally,
+    /// ``step_unscored`` and ``step_undersampled`` per step (``values``
+    /// holds its ``step`` and ``layout``; ``bins`` index that step's row of
+    /// ``mean``). The run printed the warnings. An empty list for other
+    /// results.
+    ///
+    /// Returns:
+    ///     list[dict]: The findings.
+    fn diagnose<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        match &self.findings {
+            Some(f) => PyList::new(py, f.bind(py).cast::<PyList>()?.iter()),
+            None => Ok(PyList::empty(py)),
+        }
     }
 
     /// The unit of the values, one per score: the tally's unit per source
@@ -726,17 +817,16 @@ impl PyDoseResult {
                     .map_err(PyValueError::new_err)?,
             );
         }
-        let opt = |o: &Option<Py<PyAny>>| -> PyResult<Option<Py<PyAny>>> {
-            o.as_ref().map(|v| self.scaled(py, v, &factors)).transpose()
-        };
-        let by_nuclide = PyDict::new(py);
-        for (name, values) in self.by_nuclide.bind(py).cast::<PyDict>()?.iter() {
-            by_nuclide.set_item(name, self.scaled(py, &values.unbind(), &factors)?)?;
-        }
+        // Broadcast along the last (bin) axis, whatever the array's rank.
+        let factors = PyArray1::from_vec(py, factors);
+        let scaled =
+            |v: &Py<PyAny>| -> PyResult<Py<PyAny>> { Ok(v.bind(py).mul(&factors)?.unbind()) };
+        let opt = |o: &Option<Py<PyAny>>| o.as_ref().map(scaled).transpose();
         Ok(Self {
-            mean: self.scaled(py, &self.mean, &factors)?,
-            std_dev: self.scaled(py, &self.std_dev, &factors)?,
-            by_nuclide: by_nuclide.into_any().unbind(),
+            mean: scaled(&self.mean)?,
+            std_dev: scaled(&self.std_dev)?,
+            nuclides: self.nuclides.clone(),
+            by_nuclide: scaled(&self.by_nuclide)?,
             times: self.times.clone_ref(py),
             data_std_dev: opt(&self.data_std_dev)?,
             data_std_dev_standard_error: opt(&self.data_std_dev_standard_error)?,
@@ -747,6 +837,9 @@ impl PyDoseResult {
             units: targets,
             volumes: self.volumes.clone(),
             single: self.single,
+            variance_of_variance: self.variance_of_variance.as_ref().map(|v| v.clone_ref(py)),
+            findings: self.findings.as_ref().map(|v| v.clone_ref(py)),
+            weight_window_stats: self.weight_window_stats.as_ref().map(|v| v.clone_ref(py)),
         })
     }
 
@@ -774,8 +867,8 @@ pub struct PyPulseSchedule {
     sources: Vec<Option<Py<PyAny>>>,
     /// Per-step flux error, parallel to `sources`.
     flux_error: Vec<Option<FluxErrorInput>>,
-    /// Per-step machine configuration as given, parallel to `sources`.
-    stages: Vec<Option<(Py<PyAny>, Moves)>>,
+    /// Per-step layout as given, parallel to `sources`.
+    layouts: Vec<Option<Layout>>,
 }
 
 #[gen_stub_pymethods]
@@ -787,12 +880,12 @@ impl PyPulseSchedule {
         let mut core_steps = Vec::new();
         let mut sources: Vec<Option<Py<PyAny>>> = Vec::new();
         let mut flux_error: Vec<Option<FluxErrorInput>> = Vec::new();
-        let mut stages: Vec<Option<(Py<PyAny>, Moves)>> = Vec::new();
+        let mut layouts: Vec<Option<Layout>> = Vec::new();
         for item in steps.try_iter()? {
             let item = item?;
             if let Ok(pulse) = item.cast::<PyPulse>() {
                 let p = pulse.borrow();
-                stages.push(clone_stage(item.py(), &p.stage));
+                layouts.push(p.layout.clone());
                 sources.push(p.source.as_ref().map(|s| s.clone_ref(item.py())));
                 flux_error.push(p.flux_error.clone());
                 core_steps.push(yani_transmute::ScheduleStep {
@@ -802,7 +895,7 @@ impl PyPulseSchedule {
                 });
             } else if let Ok(cool) = item.cast::<PyCooldown>() {
                 let c = cool.borrow();
-                stages.push(clone_stage(item.py(), &c.stage));
+                layouts.push(c.layout.clone());
                 sources.push(None);
                 flux_error.push(None);
                 core_steps.push(yani_transmute::ScheduleStep {
@@ -817,25 +910,11 @@ impl PyPulseSchedule {
             }
         }
         let schedule = yani_transmute::Schedule::new(core_steps).map_err(PyValueError::new_err)?;
-        if stages.iter().any(Option::is_some) {
-            if stages[0].is_none() {
-                return Err(PyValueError::new_err(
-                    "the first step of a schedule with models needs a model: later steps \
-                     without one stay in the previous step's",
-                ));
-            }
-            if sources.iter().any(Option::is_some) {
-                return Err(PyValueError::new_err(
-                    "a schedule with models takes each pulse's source from its model; \
-                     leave Pulse.source unset",
-                ));
-            }
-        }
         Ok(PyPulseSchedule {
             schedule,
             sources,
             flux_error,
-            stages,
+            layouts,
         })
     }
 
@@ -848,6 +927,21 @@ impl PyPulseSchedule {
             .into_iter()
             .map(|(s, _)| s)
             .collect()
+    }
+
+    /// The whole timeline in seconds, pulses and cooldowns.
+    #[getter]
+    fn duration(&self) -> f64 {
+        self.schedule.duration()
+    }
+
+    /// Each pulse's ``rate`` times its duration, summed: n/cm² when the rates
+    /// are flux magnitudes (``Material.transmute``), n when they are source
+    /// strengths (``Model.simulate_transmutation``). ``fluence / duration``
+    /// is the rate of the pulse that averages the schedule.
+    #[getter]
+    fn fluence(&self) -> f64 {
+        self.schedule.fluence()
     }
 
     /// Number of steps in the schedule.
@@ -927,10 +1021,10 @@ impl PyPulseSchedule {
         steps: Option<&Bound<'_, PyAny>>,
         data_uncertainty: Option<crate::data_uncertainty::PyDataUncertainty>,
     ) -> PyResult<PyDoseResult> {
-        if self.is_staged() {
+        if self.has_layouts() {
             return Err(PyValueError::new_err(
-                "this schedule changes the machine between steps (its steps have models); \
-                 use yamc.simulate_shutdown_dose(schedule, tallies=...) instead",
+                "this schedule moves bodies between steps (its steps have layouts); \
+                 use yamc.simulate_shutdown_dose(model, schedule, tallies=...) instead",
             ));
         }
         let distinct = self.distinct_sources(py);
@@ -1077,7 +1171,7 @@ impl PyPulseSchedule {
         if let Some(request) = data_uncertainty {
             let emitters = campaigns.first().map(|c| c.0.clone()).unwrap_or_default();
             let rates: Vec<Vec<f64>> = campaigns.iter().map(|c| c.4.clone()).collect();
-            let ensemble = yani_transmute::d1s_uncertainty::time_correction_factor_ensemble(
+            let ensemble = yani_transmute::n1s_uncertainty::time_correction_factor_ensemble(
                 &emitters,
                 &timesteps,
                 &rates,
@@ -1089,7 +1183,7 @@ impl PyPulseSchedule {
             // Each bin's sigma and the standard error of that sigma.
             type Spread = (Vec<Vec<f64>>, Vec<Vec<f64>>);
             let spread =
-                |replicas: &[yani_transmute::d1s_uncertainty::ReplicaTcfs]| -> PyResult<Spread> {
+                |replicas: &[yani_transmute::n1s_uncertainty::ReplicaTcfs]| -> PyResult<Spread> {
                     let mut acc: Vec<Vec<SpreadAccumulator>> = total_mean
                         .iter()
                         .map(|r| vec![SpreadAccumulator::default(); r.len()])
@@ -1196,6 +1290,7 @@ impl PyPulseSchedule {
             info.set_item("converged", ensemble.converged)?;
             info.set_item("convergence", ensemble.convergence)?;
             info.set_item("hit_cap", ensemble.hit_cap)?;
+            info.set_item("stopped_early", ensemble.stopped_early)?;
             info.set_item(
                 "unconverged",
                 crate::data_uncertainty::unconverged_to_list(py, &ensemble.unconverged)?,
@@ -1211,6 +1306,8 @@ impl PyPulseSchedule {
         }
 
         // Shape the output: drop the step dimension for a single int selection.
+        let (nuclides, by_nuclide) =
+            nuclide_array(py, by_nuclide, &row_shape(&total_mean, single))?;
         let mean_obj = shape_rows(py, total_mean, single)?;
         let std_obj = shape_rows(py, total_std, single)?;
         let times_obj: Py<PyAny> = if single {
@@ -1219,15 +1316,11 @@ impl PyPulseSchedule {
             times.into_pyobject(py)?.into_any().unbind()
         };
 
-        let by_nuc_dict = PyDict::new(py);
-        for (name, rows) in by_nuclide {
-            by_nuc_dict.set_item(name, shape_rows(py, rows, single)?)?;
-        }
-
         Ok(PyDoseResult {
             mean: mean_obj,
             std_dev: std_obj,
-            by_nuclide: by_nuc_dict.into_any().unbind(),
+            nuclides,
+            by_nuclide,
             times: times_obj,
             data_std_dev,
             data_std_dev_standard_error,
@@ -1238,6 +1331,9 @@ impl PyPulseSchedule {
             units,
             volumes,
             single,
+            variance_of_variance: None,
+            findings: None,
+            weight_window_stats: None,
         })
     }
 }
@@ -1325,42 +1421,40 @@ impl PyPulseSchedule {
         Ok((spectra, steps))
     }
 
-    /// Distinct pulse sources in first-appearance order, paired with the index
-    /// of the first step that uses each.
-    /// True when the steps carry models (a schedule for
+    /// True when a step gives a layout (a schedule that moves bodies, for
     /// `yamc.simulate_shutdown_dose`).
-    pub fn is_staged(&self) -> bool {
-        self.stages.iter().any(Option::is_some)
+    pub fn has_layouts(&self) -> bool {
+        self.layouts.iter().any(Option::is_some)
     }
 
-    /// Every step with its configuration resolved: a step without a model
-    /// takes the previous step's. Errors if the schedule has no models.
-    pub fn staged_steps(&self, py: Python<'_>) -> PyResult<Vec<StagedStep>> {
-        if !self.is_staged() {
-            return Err(PyValueError::new_err(
-                "simulate_shutdown_dose needs a schedule whose steps name the Model the \
-                 machine is in (Pulse(model=...), Cooldown(model=...)); for one machine \
-                 throughout, use Model(use_decay_photons=True) and \
-                 schedule.time_correct_tally",
-            ));
-        }
-        let mut out: Vec<StagedStep> = Vec::with_capacity(self.stages.len());
-        for (step, stage) in self.schedule.steps().iter().zip(&self.stages) {
-            let (model, moves) = match (stage, out.last()) {
-                (Some((m, mv)), _) => (m.clone_ref(py), mv.clone()),
-                (None, Some(prev)) => (prev.model.clone_ref(py), prev.moves.clone()),
-                (None, None) => unreachable!("the first step's model is checked at construction"),
+    /// Every step with its layout resolved: a step without one keeps the
+    /// previous step's, and the first the bodies as built.
+    pub fn dose_steps(&self, py: Python<'_>) -> Vec<DoseStep> {
+        let mut out: Vec<DoseStep> = Vec::with_capacity(self.layouts.len());
+        for ((step, layout), source) in self
+            .schedule
+            .steps()
+            .iter()
+            .zip(&self.layouts)
+            .zip(&self.sources)
+        {
+            let layout = match (layout, out.last()) {
+                (Some(l), _) => l.clone(),
+                (None, Some(prev)) => prev.layout.clone(),
+                (None, None) => Vec::new(),
             };
-            out.push(StagedStep {
+            out.push(DoseStep {
                 rate: step.rate,
                 duration: step.dt,
-                model,
-                moves,
+                source: source.as_ref().map(|s| s.clone_ref(py)),
+                layout,
             });
         }
-        Ok(out)
+        out
     }
 
+    /// Distinct pulse sources in first-appearance order, paired with the index
+    /// of the first step that uses each.
     fn distinct_sources(&self, py: Python<'_>) -> Vec<(Py<PyAny>, usize)> {
         let mut out: Vec<(Py<PyAny>, usize)> = Vec::new();
         for (i, source) in self.sources.iter().enumerate() {
@@ -1584,13 +1678,54 @@ fn resolve_steps(steps: Option<&Bound<'_, PyAny>>, n: usize) -> PyResult<(Vec<us
     }
 }
 
-/// Turn per-step rows into a Python object: a flat 1-D list for a single
-/// selected step, else a 2-D list (one row per step).
-fn shape_rows(py: Python<'_>, mut rows: Vec<Vec<f64>>, single: bool) -> PyResult<Py<PyAny>> {
+/// The shape of per-step rows as an array: `(width,)` for a single selected
+/// step, else `(rows, width)`.
+fn row_shape(rows: &[Vec<f64>], single: bool) -> Vec<usize> {
+    let width = rows.first().map_or(0, Vec::len);
     if single {
-        let row = rows.pop().unwrap_or_default();
-        Ok(row.into_pyobject(py)?.into_any().unbind())
+        vec![width]
     } else {
-        Ok(PyList::new(py, rows)?.into_any().unbind())
+        vec![rows.len(), width]
     }
+}
+
+/// `rows` flattened, consuming each as it is copied so the peak is one copy
+/// plus a row, into a float64 array of `shape`.
+fn array(
+    py: Python<'_>,
+    rows: impl IntoIterator<Item = Vec<f64>>,
+    shape: &[usize],
+) -> PyResult<Py<PyAny>> {
+    let mut flat = Vec::with_capacity(shape.iter().product());
+    for row in rows {
+        flat.extend(row);
+    }
+    Ok(PyArray1::from_vec(py, flat)
+        .reshape(shape)?
+        .into_any()
+        .unbind())
+}
+
+/// Per-step rows as a float64 array: 1-D for a single selected step, else
+/// 2-D (one row per step).
+fn shape_rows(py: Python<'_>, rows: Vec<Vec<f64>>, single: bool) -> PyResult<Py<PyAny>> {
+    let shape = row_shape(&rows, single);
+    array(py, rows, &shape)
+}
+
+/// Each radionuclide's rows stacked into one float64 array of shape
+/// `(nuclides, *row_shape)`, with the radionuclides in order.
+fn nuclide_array(
+    py: Python<'_>,
+    by_nuclide: BTreeMap<String, Vec<Vec<f64>>>,
+    row_shape: &[usize],
+) -> PyResult<(Vec<String>, Py<PyAny>)> {
+    let names: Vec<String> = by_nuclide.keys().cloned().collect();
+    let shape: Vec<usize> = std::iter::once(names.len())
+        .chain(row_shape.iter().copied())
+        .collect();
+    Ok((
+        names,
+        array(py, by_nuclide.into_values().flatten(), &shape)?,
+    ))
 }

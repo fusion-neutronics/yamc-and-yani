@@ -19,8 +19,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
-use yani_transmute::d1s_uncertainty::{
-    time_correction_factor_ensemble, D1S_LINES_NOT_PERTURBED, D1S_PHOTONS_NOT_PERTURBED,
+use yani_transmute::n1s_uncertainty::{
+    time_correction_factor_ensemble, N1S_LINES_NOT_PERTURBED, N1S_PHOTONS_NOT_PERTURBED,
 };
 use yani_transmute::uncertainty::{DataUncertainty, Info, Source};
 use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
@@ -496,9 +496,9 @@ fn the_contributor_is_the_parent_with_its_whole_variance() {
     );
 }
 
-/// D1S draws no branching, and says so.
+/// N1S draws no branching, and says so.
 #[test]
-fn a_d1s_time_correction_lists_the_branching_as_not_perturbed() {
+fn a_n1s_time_correction_lists_the_branching_as_not_perturbed() {
     let emitters = vec!["Bi212".to_string()];
     let ensemble = time_correction_factor_ensemble(
         &emitters,
@@ -512,15 +512,15 @@ fn a_d1s_time_correction_lists_the_branching_as_not_perturbed() {
         ensemble.not_perturbed,
         vec![
             "decay branching ratio".to_string(),
-            D1S_LINES_NOT_PERTURBED.to_string()
+            N1S_LINES_NOT_PERTURBED.to_string()
         ]
     );
 }
 
-/// A D1S request without the half-life source says the half-lives were held
+/// A N1S request without the half-life source says the half-lives were held
 /// at nominal too, as a transmutation report does.
 #[test]
-fn a_d1s_time_correction_without_half_lives_lists_them_as_not_perturbed() {
+fn a_n1s_time_correction_without_half_lives_lists_them_as_not_perturbed() {
     let emitters = vec!["Bi212".to_string()];
     let ensemble = time_correction_factor_ensemble(
         &emitters,
@@ -536,7 +536,7 @@ fn a_d1s_time_correction_without_half_lives_lists_them_as_not_perturbed() {
         vec![
             "half-life".to_string(),
             "decay branching ratio".to_string(),
-            D1S_PHOTONS_NOT_PERTURBED.to_string()
+            N1S_PHOTONS_NOT_PERTURBED.to_string()
         ]
     );
 }

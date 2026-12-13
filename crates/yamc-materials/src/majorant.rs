@@ -154,7 +154,7 @@ impl Majorant for GlobalMajorant {
 
 /// Global majorant for **photon** total cross section, used by Woodcock
 /// tracking when photons are transported (photon sources, coupled
-/// neutron->photon production, or D1S decay photons).
+/// neutron->photon production, or N1S decay photons).
 ///
 /// Built exactly like [`GlobalMajorant`] but over the photon physics:
 /// the energy grid is the union of every element's photon grid (stored

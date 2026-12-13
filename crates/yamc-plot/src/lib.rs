@@ -15,6 +15,7 @@
 //! PNG/RGBA rasterizer, the bitmap-font axis labels, the JS source --
 //! lives here so both consumers compile against the same source of truth.
 
+mod font5x7;
 pub mod surfaces;
 pub mod tally_html;
 pub mod viewer_html;

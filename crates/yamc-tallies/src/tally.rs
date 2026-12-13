@@ -369,7 +369,7 @@ impl Tally {
 
     /// Get the number of parent nuclide bins (1 if no ParentNuclideFilter).
     ///
-    /// An empty ParentNuclideFilter (a D1S dose tally on a material with no
+    /// An empty ParentNuclideFilter (a N1S dose tally on a material with no
     /// gamma-emitting activation products) collapses to a single all-zero bin
     /// rather than zero bins, so the tally keeps its energy dimension and
     /// reports a zero spectrum. This matches the GPU dispatch, which already

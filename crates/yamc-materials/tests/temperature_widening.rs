@@ -58,7 +58,7 @@ fn every_advertised_temperature_can_be_queried() {
 
     let mut seen: Vec<(String, Vec<f64>, Vec<f64>)> = Vec::new();
     for temperature in &temperatures {
-        let (xs, grid) = m.macroscopic_cross_section(1, Some(temperature));
+        let (xs, grid) = m.macroscopic_cross_section(1, Some(temperature)).unwrap();
         assert!(!xs.is_empty(), "MT 1 missing at {temperature} K");
         assert_eq!(
             xs.len(),
@@ -106,8 +106,8 @@ fn the_k_suffix_is_the_same_temperature() {
     };
     let mut m = h1_at("294", &cache);
 
-    let (bare, _) = m.macroscopic_cross_section(1, Some("900"));
-    let (suffixed, _) = m.macroscopic_cross_section(1, Some("900K"));
+    let (bare, _) = m.macroscopic_cross_section(1, Some("900")).unwrap();
+    let (suffixed, _) = m.macroscopic_cross_section(1, Some("900K")).unwrap();
     assert_eq!(
         bare, suffixed,
         "'900' and '900K' are the same temperature; the Arrow files use the \
@@ -130,12 +130,12 @@ fn a_query_at_another_temperature_does_not_poison_the_material() {
 
     let expected = {
         let mut clean = h1_at("294", &cache);
-        clean.macroscopic_cross_section(1, None).0
+        clean.macroscopic_cross_section(1, None).unwrap().0
     };
 
     let mut m = h1_at("294", &cache);
-    let (hot, _) = m.macroscopic_cross_section(1, Some("900"));
-    let (own, _) = m.macroscopic_cross_section(1, None);
+    let (hot, _) = m.macroscopic_cross_section(1, Some("900")).unwrap();
+    let (own, _) = m.macroscopic_cross_section(1, None).unwrap();
 
     assert_ne!(hot, expected, "the 900 K query returned the 294 K numbers");
     assert_eq!(
@@ -177,7 +177,7 @@ fn a_foreign_temperature_query_leaves_a_loaded_material_alone() {
     );
     let grid_before = m.unified_energy_grid_neutron.clone();
 
-    let _ = m.macroscopic_cross_section(1, Some("900"));
+    let _ = m.macroscopic_cross_section(1, Some("900")).unwrap();
 
     assert_eq!(
         m.unified_energy_grid_neutron, grid_before,
@@ -215,7 +215,7 @@ fn an_unlabelled_material_still_caches_what_transport_needs() {
         .expect("read H1");
     assert_eq!(m.temperature(), "", "precondition: no label");
 
-    let (xs, _) = m.macroscopic_cross_section(1, Some("294"));
+    let (xs, _) = m.macroscopic_cross_section(1, Some("294")).unwrap();
     assert!(!xs.is_empty());
 
     assert!(

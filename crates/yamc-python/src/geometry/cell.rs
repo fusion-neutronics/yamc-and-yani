@@ -11,15 +11,16 @@ use yamc::geometry::cell::Cell;
 /// boolean operators ``&``, ``|``, ``~`` and the halfspace operators
 /// ``+``, ``-``) with an optional :class:`Material`. Cells with no
 /// material are void -- particles free-stream through them with no
-/// interactions. Each cell may carry an optional integer id and string
-/// name; ids are auto-assigned when the cell is added to a
-/// :class:`Geometry` if the user did not set one.
+/// interactions. Every cell has an integer id from construction: the
+/// ``id=`` given, or else a fresh one, as materials and surfaces do, so a
+/// :class:`Tally` can filter on a cell before its :class:`Geometry` is
+/// built. A cell may also carry a string name.
 ///
-/// A cell may also be *filled* by a :class:`MeshGeometry` (a
-/// triangulated CAD body): inside the cell's region a particle is
-/// either inside one of the mesh volumes (that volume's material) or in
-/// the gap (the cell's own ``material``, which acts as the complement).
-/// ``translation`` and ``rotation`` place the body in the CSG frame.
+/// A cell may also host *bodies* (see :class:`Body`): geometry in its
+/// own frame, CSG cells or a CAD mesh, placed inside the cell's region.
+/// A point inside a body's cells belongs to them; anywhere else in the
+/// region belongs to this cell, whose ``material`` fills the space around
+/// the bodies.
 ///
 /// Examples:
 ///     >>> import yamc
@@ -32,39 +33,44 @@ pub struct PyCell {
     pub inner: Cell,
     /// Reference to the original Python Material object (for ID propagation)
     pub py_material: Option<Py<PyMaterial>>,
-    /// Mesh body filling this cell, consumed by
-    /// PyGeometry::new like py_material.
-    #[cfg(feature = "mesh")]
-    pub py_fill: Option<Py<crate::geometry::PyMeshGeometry>>,
-    /// Placement of the fill body in the CSG frame, in cm.
-    #[cfg(feature = "mesh")]
-    pub fill_translation: Option<[f64; 3]>,
-    /// Rotation of the fill body about the CSG-frame x, y, z axes in
-    /// degrees, applied in that order before the translation.
-    #[cfg(feature = "mesh")]
-    pub fill_rotation: Option<[f64; 3]>,
-    /// Permit the fill body to protrude past the region (it is clipped
-    /// by the CSG surface).
-    #[cfg(feature = "mesh")]
-    pub fill_allow_clipping: bool,
+    /// Bodies placed in this cell, consumed by PyGeometry::new.
+    pub py_bodies: Vec<Py<crate::geometry::PyBody>>,
 }
 
 impl PyCell {
-    /// Wrap an existing Rust cell (no fill: reconstructed views of a
-    /// geometry's cells carry the fill on the geometry itself).
+    /// Wrap an existing Rust cell (no bodies: reconstructed views of a
+    /// geometry's cells carry the bodies on the geometry itself).
     pub(crate) fn from_parts(inner: Cell, py_material: Option<Py<PyMaterial>>) -> Self {
         PyCell {
             inner,
             py_material,
-            #[cfg(feature = "mesh")]
-            py_fill: None,
-            #[cfg(feature = "mesh")]
-            fill_translation: None,
-            #[cfg(feature = "mesh")]
-            fill_rotation: None,
-            #[cfg(feature = "mesh")]
-            fill_allow_clipping: false,
+            py_bodies: Vec::new(),
         }
+    }
+
+    /// Views of this cell's bodies at their own placement, for point
+    /// queries off the Python thread.
+    fn body_views(&self, py: Python<'_>) -> PyResult<Vec<BodyView>> {
+        let mut views = Vec::new();
+        for body in &self.py_bodies {
+            let body = body.bind(py).try_borrow()?;
+            let placement = body.placement();
+            #[cfg(feature = "mesh")]
+            if let Some(mesh) = &body.py_mesh {
+                views.push(BodyView::Mesh(
+                    std::sync::Arc::clone(&mesh.bind(py).try_borrow()?.inner.mesh),
+                    placement,
+                ));
+                continue;
+            }
+            let cells = body
+                .py_cells
+                .iter()
+                .map(|c| Ok(c.bind(py).try_borrow()?.inner.clone()))
+                .collect::<PyResult<Vec<_>>>()?;
+            views.push(BodyView::Cells(cells, placement));
+        }
+        Ok(views)
     }
 }
 
@@ -73,14 +79,7 @@ impl Clone for PyCell {
         Python::attach(|py| PyCell {
             inner: self.inner.clone(),
             py_material: self.py_material.as_ref().map(|p| p.clone_ref(py)),
-            #[cfg(feature = "mesh")]
-            py_fill: self.py_fill.as_ref().map(|p| p.clone_ref(py)),
-            #[cfg(feature = "mesh")]
-            fill_translation: self.fill_translation,
-            #[cfg(feature = "mesh")]
-            fill_rotation: self.fill_rotation,
-            #[cfg(feature = "mesh")]
-            fill_allow_clipping: self.fill_allow_clipping,
+            py_bodies: self.py_bodies.iter().map(|b| b.clone_ref(py)).collect(),
         })
     }
 }
@@ -124,79 +123,64 @@ impl PyCell {
         }
         None
     }
-    /// Create a cell from a region, with an optional material and an
-    /// optional mesh fill.
+    /// Create a cell from a region, with an optional material and optional
+    /// bodies.
     ///
     /// Args:
     ///     region: CSG region bounding the cell.
-    ///     id: Optional unique integer id (auto-assigned by Geometry).
+    ///     id: Optional unique integer id. Without one the cell gets a
+    ///         fresh id that no other cell in the process has used.
     ///     name: Optional name label.
-    ///     material: Material for the cell. When ``fill`` is given this
-    ///         is the complement, filling the region minus the mesh body.
-    ///     volume: Optional known volume in cm^3.
-    ///     fill: Optional :class:`MeshGeometry` body embedded in the
-    ///         cell. Its volumes keep their own materials; the cell's
-    ///         CSG surfaces still bound everything.
-    ///     translation: Optional (x, y, z) placement of the fill body in
-    ///         the CSG frame, in cm.
-    ///     rotation: Optional (rx, ry, rz) rotation of the fill body in
-    ///         degrees about the CSG-frame x, then y, then z axes,
-    ///         applied before the translation.
-    ///     allow_clipping: Permit the fill body to protrude past the
-    ///         region; the protruding part is clipped by the CSG surface.
-    ///         Without it, a protruding fill is a construction error.
+    ///     material: Material for the cell. With ``bodies`` it fills the
+    ///         region around them.
+    ///     volume: Optional known volume in cm^3. When not given, a cell
+    ///         without bodies whose region has a provable closed form (a
+    ///         sphere, torus, cylinder or cone closed by planes across its
+    ///         axis, a polyhedron of planes, or shells, pipes and holes made
+    ///         from these) takes its exact volume.
+    ///     bodies: Optional list of :class:`Body` objects placed in the
+    ///         cell: CSG cells or a CAD :class:`MeshGeometry`, each in its
+    ///         own frame. The cell's surfaces still bound everything.
     #[new]
-    #[pyo3(signature = (region, id=None, name=None, material=None, volume=None, fill=None, translation=None, rotation=None, allow_clipping=false))]
-    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (region, id=None, name=None, material=None, volume=None, bodies=None))]
     pub fn new(
-        _py: Python<'_>,
+        py: Python<'_>,
         region: PyRegion,
         id: Option<u32>,
         name: Option<String>,
         material: Option<Py<PyMaterial>>,
         volume: Option<f64>,
-        #[gen_stub(override_type(type_repr = "MeshGeometry | None"))] fill: Option<
-            &Bound<'_, PyAny>,
-        >,
-        translation: Option<(f64, f64, f64)>,
-        rotation: Option<(f64, f64, f64)>,
-        allow_clipping: bool,
+        bodies: Option<Vec<Py<crate::geometry::PyBody>>>,
     ) -> PyResult<Self> {
-        #[cfg(feature = "mesh")]
-        let py_fill: Option<Py<crate::geometry::PyMeshGeometry>> = match fill {
-            Some(obj) => Some(obj.extract().map_err(|_| {
-                pyo3::exceptions::PyTypeError::new_err("fill must be a MeshGeometry")
-            })?),
-            None => None,
-        };
-        #[cfg(not(feature = "mesh"))]
-        if fill.is_some() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "fill requires yamc built with the 'mesh' feature",
-            ));
-        }
-        if fill.is_none() && (translation.is_some() || rotation.is_some() || allow_clipping) {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "translation, rotation and allow_clipping only apply to a cell \
-                 with a fill",
-            ));
+        let py_bodies = bodies.unwrap_or_default();
+        let mut seen = std::collections::HashSet::new();
+        for body in &py_bodies {
+            if !seen.insert(body.as_ptr() as usize) {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "{} is given to the cell twice",
+                    body.bind(py).try_borrow()?.label()
+                )));
+            }
         }
         // The Cell itself only carries a `material_idx` assigned when it's
         // placed into a Geometry; keep the original PyMaterial reference so
         // PyGeometry::new can dedupe and flatten materials at construction.
-        let mut inner = Cell::new(id, region.region, name, None);
-        inner.volume = volume;
+        let mut inner = Cell::new(None, region.region, name, None);
+        inner
+            .assign_cell_id(id)
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        // A cell with bodies holds its material in the region around them,
+        // so only a cell without bodies takes its region's exact volume.
+        inner.volume = volume.or_else(|| {
+            py_bodies
+                .is_empty()
+                .then(|| inner.region.exact_volume())
+                .flatten()
+        });
         Ok(PyCell {
             inner,
             py_material: material,
-            #[cfg(feature = "mesh")]
-            py_fill,
-            #[cfg(feature = "mesh")]
-            fill_translation: translation.map(|t| [t.0, t.1, t.2]),
-            #[cfg(feature = "mesh")]
-            fill_rotation: rotation.map(|r| [r.0, r.1, r.2]),
-            #[cfg(feature = "mesh")]
-            fill_allow_clipping: allow_clipping,
+            py_bodies,
         })
     }
 
@@ -214,10 +198,11 @@ impl PyCell {
         self.inner.set_cell_id(id);
     }
 
-    /// Volume of the cell in cm^3.
+    /// Volume of the cell in cm^3: the one given, the exact one for a
+    /// region with a provable closed form, or the last calculated.
     ///
     /// Returns:
-    ///     Float volume or None if not set
+    ///     Float volume or None if not known
     #[getter]
     pub fn volume(&self) -> Option<f64> {
         self.inner.volume
@@ -253,54 +238,13 @@ impl PyCell {
         self.py_material.as_ref().map(|m| m.clone_ref(py))
     }
 
-    /// Mesh body filling this cell.
+    /// Bodies placed in this cell.
     ///
     /// Returns:
-    ///     MeshGeometry or None for an ordinary cell
-    // Type-erased signature: the stub macro resolves signature types
-    // outside the method's cfg, so naming PyMeshGeometry here breaks
-    // non-mesh builds. The returned object IS the MeshGeometry.
+    ///     List of Body objects (empty for a cell without bodies)
     #[getter]
-    #[gen_stub(override_return_type(type_repr = "MeshGeometry | None"))]
-    pub fn fill(&self, py: Python<'_>) -> Option<Py<pyo3::PyAny>> {
-        #[cfg(feature = "mesh")]
-        {
-            self.py_fill.as_ref().map(|p| p.clone_ref(py).into_any())
-        }
-        #[cfg(not(feature = "mesh"))]
-        {
-            let _ = py;
-            None
-        }
-    }
-
-    /// Placement of the fill body in the CSG frame, in cm.
-    ///
-    /// Returns:
-    ///     (x, y, z) tuple or None
-    #[cfg(feature = "mesh")]
-    #[getter]
-    pub fn translation(&self) -> Option<(f64, f64, f64)> {
-        self.fill_translation.map(|t| (t[0], t[1], t[2]))
-    }
-
-    /// Rotation of the fill body in degrees about the CSG-frame x, y, z
-    /// axes, applied in that order before the translation.
-    ///
-    /// Returns:
-    ///     (rx, ry, rz) tuple or None
-    #[cfg(feature = "mesh")]
-    #[getter]
-    pub fn rotation(&self) -> Option<(f64, f64, f64)> {
-        self.fill_rotation.map(|r| (r[0], r[1], r[2]))
-    }
-
-    /// Whether the fill body may protrude past the region (clipped by
-    /// the CSG surface).
-    #[cfg(feature = "mesh")]
-    #[getter]
-    pub fn allow_clipping(&self) -> bool {
-        self.fill_allow_clipping
+    pub fn bodies(&self, py: Python<'_>) -> Vec<Py<crate::geometry::PyBody>> {
+        self.py_bodies.iter().map(|b| b.clone_ref(py)).collect()
     }
 
     /// Get the axis-aligned bounding box for this cell's region.
@@ -325,60 +269,58 @@ impl PyCell {
         self.inner.contains((x, y, z))
     }
 
-    /// Estimate the volume of this cell by stochastic sampling.
+    /// The volume of this cell: exact where its region has a provable closed
+    /// form and it hosts no bodies, otherwise estimated by stochastic sampling.
     ///
-    /// Sets `cell.volume` to the estimated value and returns a VolumeResult.
-    /// For a cell with a mesh ``fill`` the estimate covers the complement
-    /// only (the region minus the placed body), which is the space the
-    /// cell's own material occupies.
+    /// Sets `cell.volume` to the result and returns a VolumeResult.
+    /// For a cell with bodies the estimate covers the space around them
+    /// only (the region minus the bodies at their own placement), which is
+    /// the space the cell's own material occupies.
     ///
     /// Args:
-    ///     samples: Number of random points to sample (default 100,000)
+    ///     samples: Samples to take.
+    ///     max_runtime: Wall-time limit: seconds, or a ``(value, unit)``
+    ///         tuple. A run stopped by time is not reproducible.
+    ///     relative_error: Relative standard deviation to reach, such as
+    ///         0.01. Alone, a volume no sample lands in stops after 100,000
+    ///         samples with ``stop_reason="no_hits"``.
     ///     bounding_box: Optional BoundingBox to sample within. Defaults to the cell's region bounding box.
     ///     seed: Optional RNG seed for reproducibility (default 1)
     ///
+    /// The first condition met stops the run; with none given, it takes
+    /// 100,000 samples.
+    ///
     /// Returns:
-    ///     VolumeResult with volume, std_dev, and num_hits
-    #[pyo3(signature = (samples=100_000, bounding_box=None, seed=None))]
+    ///     VolumeResult with volume, std_dev, num_hits, samples and stop_reason
+    #[pyo3(signature = (samples=None, max_runtime=None, relative_error=None, bounding_box=None, seed=None))]
     pub fn calculate_volume(
         &mut self,
         py: Python<'_>,
-        samples: u64,
+        samples: Option<u64>,
+        #[gen_stub(override_type(type_repr = "float | tuple[float, str] | None"))]
+        max_runtime: Option<&Bound<'_, PyAny>>,
+        relative_error: Option<f64>,
         bounding_box: Option<&crate::geometry::PyBoundingBox>,
         seed: Option<u64>,
     ) -> pyo3::PyResult<crate::geometry::PyVolumeResult> {
         let cell = &self.inner;
-        // Points inside the placed fill body do not belong to this
-        // cell's material. The rayon classifier needs a Sync view, not a
-        // Python borrow, so it takes a share of the mesh.
-        #[cfg(feature = "mesh")]
-        let fill_view = match &self.py_fill {
-            Some(py_fill) => Some(yamc::geometry::fill::MeshFill::for_queries(
-                std::sync::Arc::clone(&py_fill.bind(py).try_borrow()?.inner.mesh),
-                self.fill_translation.unwrap_or([0.0; 3]),
-                self.fill_rotation.unwrap_or([0.0; 3]),
-            )),
-            None => None,
-        };
-        #[cfg(not(feature = "mesh"))]
-        let _ = py;
+        // Points inside a placed body do not belong to this cell's
+        // material. The rayon classifier needs Sync views, not Python
+        // borrows, so it takes copies of the body cells and shares of the
+        // meshes.
+        let bodies = self.body_views(py)?;
+        let exact = bodies
+            .is_empty()
+            .then(|| cell.region.exact_volume())
+            .flatten();
         let result = crate::geometry::compute_single_volume(
-            samples,
+            exact,
+            crate::geometry::stop_conditions(samples, max_runtime, relative_error)?,
             bounding_box,
             seed,
             cell.region.bounding_box(),
             "Cell",
-            |point| {
-                if !cell.contains(point) {
-                    return false;
-                }
-                #[cfg(feature = "mesh")]
-                if let Some(fv) = &fill_view {
-                    return fv.find_volume_world([point.0, point.1, point.2])
-                        == fv.mesh.topology.implicit_complement;
-                }
-                true
-            },
+            |point| cell.contains(point) && !bodies.iter().any(|b| b.contains(point)),
         )?;
         self.inner.volume = Some(result.volume);
         Ok(result)
@@ -386,9 +328,8 @@ impl PyCell {
 
     /// Generate 2D maps of cell ID and material ID for this cell.
     ///
-    /// A mesh ``fill`` is not resolved here (the whole region maps to
-    /// the cell's own ids); use ``Geometry.sample_slice`` to see the
-    /// fill bodies.
+    /// Bodies are not resolved here (the whole region maps to the cell's
+    /// own ids); use ``Geometry.sample_slice`` to see them.
     ///
     /// Args:
     ///     origin: Origin of the plot (tuple/list of 3 floats). Defaults to bbox center or (0,0,0).
@@ -480,7 +421,7 @@ impl PyCell {
     /// Args:
     ///     origin: Origin of the plot (tuple/list of 3 floats). Defaults to bbox center or (0,0,0).
     ///     width: Width of the plot (tuple/list of 2 floats). Defaults to bbox width or (10,10).
-    ///     resolution: Raster resolution as a total pixel budget (int) or an explicit (h, v) tuple. Defaults to 40000.
+    ///     resolution: Raster resolution as a total pixel budget (int) or an explicit (h, v) tuple. Defaults to 400000, a picture about 630 pixels square.
     ///     basis: The plane to slice - "xy", "xz", or "yz". Defaults to "xy".
     ///     color_by: What to color by - "cell" or "material". Defaults to "cell".
     ///     outline: Add outline around regions - "material", "cell", or None. Defaults to "cell".
@@ -544,5 +485,31 @@ impl PyCell {
             contour_kwargs,
             py,
         )
+    }
+}
+
+/// A body of a cell at its own placement, for point queries.
+enum BodyView {
+    Cells(Vec<Cell>, yamc::geometry::body::Placement),
+    #[cfg(feature = "mesh")]
+    Mesh(
+        std::sync::Arc<yamt::MeshGeometry>,
+        yamc::geometry::body::Placement,
+    ),
+}
+
+impl BodyView {
+    fn contains(&self, point: (f64, f64, f64)) -> bool {
+        let p = [point.0, point.1, point.2];
+        match self {
+            BodyView::Cells(cells, placement) => {
+                let [x, y, z] = placement.to_local(p);
+                cells.iter().any(|c| c.contains((x, y, z)))
+            }
+            #[cfg(feature = "mesh")]
+            BodyView::Mesh(mesh, placement) => {
+                mesh.find_volume(placement.to_local(p)) != mesh.topology.implicit_complement
+            }
+        }
     }
 }

@@ -187,10 +187,13 @@ fn a_dropped_neighbour_reloads_when_asked_for() {
     // Asking the same material for 294 K must reload it, not find it missing,
     // and must give what a material loaded at 294 K from the start gives.
     let mut widened = (*blended).clone();
-    let (widened_xs, widened_grid) = widened.macroscopic_cross_section(1, Some("294"));
+    let (widened_xs, widened_grid) = widened.macroscopic_cross_section(1, Some("294")).unwrap();
     let (fresh_flux, fresh) = run(material(nuclide, Some("294")));
     assert!(fresh_flux[0] > 0.0, "no flux scored");
-    let (fresh_xs, fresh_grid) = (*fresh).clone().macroscopic_cross_section(1, Some("294"));
+    let (fresh_xs, fresh_grid) = (*fresh)
+        .clone()
+        .macroscopic_cross_section(1, Some("294"))
+        .unwrap();
     assert!(!widened_xs.is_empty(), "no 294 K total after widening");
     assert_eq!(widened_grid, fresh_grid, "the 294 K grids differ");
     assert_eq!(widened_xs, fresh_xs, "the 294 K totals differ");

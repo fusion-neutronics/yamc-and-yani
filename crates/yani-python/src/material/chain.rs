@@ -234,7 +234,7 @@ impl PyChain {
         dict.into()
     }
 
-    /// Decay photon sources of each nuclide that has them (D1S data).
+    /// Decay photon sources of each nuclide that has them (N1S data).
     ///
     /// A source is lines or a continuum, and the two are in different units,
     /// so each one says which it is. Each ENDF spectrum is its own source, so

@@ -11,6 +11,8 @@ The end-to-end case downloads ENDF/B-VIII.1 and IRDFF-II data, as the other
 transmutation tests download theirs.
 """
 
+import time
+
 import pytest
 
 yani = pytest.importorskip("yani", reason="standalone yani wheel not installed")
@@ -81,8 +83,23 @@ def _nb93_report(sources):
     foil = yani.Material({"Nb93": 1.0}, density=8.57, temperature=294, volume=1.0)
     spectrum = yani.NeutronSource(energy=yani.sources.Histogram([1.35e7, 1.45e7], [1.0]))
     schedule = yani.PulseSchedule([yani.Pulse(rate=1.0e10, duration=(1, "h"), source=spectrum)])
-    results = foil.transmute(schedule=schedule)
-    return results.get_branching_report(foil.id, 0)
+    results = _retrying_downloads(lambda: foil.transmute(schedule=schedule))
+    return results.get_branching_report(foil.id, 1)
+
+
+def _retrying_downloads(run, attempts=3, pause=10.0):
+    """``run()``, tried again after a pause when it fails only because the
+    nuclear-data origin could not be reached: the libraries this test needs
+    are downloaded when it runs, and from a busy CI runner the origin
+    sometimes misses the short first-contact timeout."""
+    for attempt in range(attempts):
+        try:
+            return run()
+        except OSError as e:
+            if "could not be reached" not in str(e) or attempt == attempts - 1:
+                raise
+            time.sleep(pause)
+    raise AssertionError("unreachable")
 
 
 def test_the_report_names_the_source_of_each_split():

@@ -24,6 +24,28 @@
 //! [`utils`] (merge / remap / T-junction repair primitives shared with
 //! the Python layer over PyO3).
 
+/// Whether routine mesher progress is printed: the `[bcc]`, `[vol]` and
+/// `[improve]` lines with candidate counts, filter results, improvement passes
+/// and timings. Off unless the `YAMM_VERBOSE` environment variable is set,
+/// like the `YAMM_*_DBG` debug switches, so a script that meshes a model gets
+/// a clean output. Warnings about a degraded mesh (a conforming fallback,
+/// boundary triangles missing) print regardless.
+pub fn progress_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("YAMM_VERBOSE").is_some())
+}
+
+/// `eprintln!` for routine mesher progress, printed only when
+/// [`progress_enabled`].
+#[macro_export]
+macro_rules! progress {
+    ($($arg:tt)*) => {
+        if $crate::progress_enabled() {
+            eprintln!($($arg)*);
+        }
+    };
+}
+
 pub mod cdt;
 pub mod curves;
 pub mod error;

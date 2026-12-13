@@ -30,14 +30,14 @@
 //!
 //! * `not_conserving`: where the products, neutrons included and weighted by
 //!   multiplicity, do not give back the charge and mass number of the target
-//!   plus the neutron, by more than [`CONSERVATION_TOLERANCE`] averaged over
-//!   MT=5. ENDF/B-VIII.1's Cr50 to Cr54 are the large ones: their
+//!   plus the projectile (the neutron), by more than
+//!   [`CONSERVATION_TOLERANCE`] averaged over MT=5. ENDF/B-VIII.1's Cr50 to Cr54 are the large ones: their
 //!   V51 (Cr52) and similar "multiplicities" run to 1e9, a cross section in
 //!   barns divided by a vanishing MT=5. Every parent's worst imbalance is
 //!   under `conservation`, defects or not, so the check is whole.
 //! * `impossible_multiplicity`: a product more numerous than the target plus
-//!   the neutron has nucleons for, `floor((A + 1) / A_product)`, which the
-//!   solver clips and refuses by the size of the rate it would carry.
+//!   the projectile has nucleons for, `floor((A + A_projectile) / A_product)`,
+//!   which the solver clips and refuses by the size of the rate it would carry.
 //! * `residual_not_given`: an evaluation whose MF=6 MT=5 does not leave a
 //!   residual per reaction while its products do not carry the target's
 //!   charge (95 ENDF/B-VIII.1 evaluations, Fe58 and the Zr isotopes among
@@ -70,13 +70,12 @@ use endf::Material;
 
 use crate::branching::{linearize, merge_duplicates, BranchingRow, DEFAULT_LINEARIZE_TOL};
 
-/// The chain kind MT=5's rows are written under. The reader's
-/// `yani::reactions::ANYTHING`, which this crate does not link.
-pub const ANYTHING: &str = "(n,X)";
+pub use endf::chain::ANYTHING;
 
 /// How far the products of MT=5 may sit from conserving the target's charge
 /// and mass number, averaged over MT=5, before the evaluation is listed as
-/// not conserving: as a fraction of the target's Z, and of its A plus one.
+/// not conserving: as a fraction of the charge and mass number of the target
+/// plus the projectile.
 /// The published evaluations that conserve at all do so to a few parts in a
 /// thousand (ENDF/B-VIII.1 Fe54 3.8e-3 and Fe56 4.5e-3 at their worst where
 /// MT=5 is a percent of its peak or more), so this lists the ones that do not
@@ -128,6 +127,10 @@ pub struct Evaluation {
     pub parent: String,
     pub z: i64,
     pub a: i64,
+    /// The particle that induces the reaction. Only neutron evaluations are
+    /// read, but the balances below are of target plus projectile, so they
+    /// hold for any.
+    pub projectile: endf::Projectile,
     /// MT=5's QI, the Q every other reaction row carries.
     pub q_value: f64,
     /// MT=5 in MF=3, as tabulated (with its own interpolation laws).
@@ -230,6 +233,7 @@ pub fn read(material: &Material) -> Option<Evaluation> {
         parent,
         z,
         a,
+        projectile: endf::NEUTRON,
         q_value: mf3.qi,
         sigma: mf3.sigma.clone(),
         products,
@@ -313,7 +317,7 @@ fn charge_share(evaluation: &Evaluation, products: &[Product], emitted: &[&Produ
             .iter()
             .map(|p| curve_at(&p.energy, &p.multiplicity, e) * (p.zap / 1000) as f64)
             .sum()
-    }) / evaluation.z as f64
+    }) / (evaluation.z + evaluation.projectile.z) as f64
 }
 
 /// The imbalance of charge and mass number, both relative: the worst at any
@@ -325,7 +329,10 @@ fn charge_share(evaluation: &Evaluation, products: &[Product], emitted: &[&Produ
 /// Fe54 at 5.5 MeV); the average weighs each energy by what MT=5 carries
 /// there.
 fn conservation(evaluation: &Evaluation, products: &[Product]) -> serde_json::Value {
-    let (z_t, a_t) = (evaluation.z as f64, (evaluation.a + 1) as f64);
+    let (z_t, a_t) = (
+        (evaluation.z + evaluation.projectile.z) as f64,
+        (evaluation.a + evaluation.projectile.a) as f64,
+    );
     let imbalance = |e: f64| -> (f64, f64, f64) {
         let (mut z, mut a, mut residuals) = (0.0, 0.0, 0.0);
         for p in products {
@@ -440,11 +447,11 @@ pub fn name_all(evaluations: &BTreeMap<String, Evaluation>, parents: &BTreeSet<S
         }
         conservation_all.insert(parent.clone(), balance);
 
-        // The most of one product the target and the neutron have nucleons
-        // for, at any energy where MT=5 is open.
+        // The most of one product the target and the projectile have
+        // nucleons for, at any energy where MT=5 is open.
         let grid = open_grid(evaluation, products);
         for p in products.iter().filter(|p| p.zap != 1) {
-            let bound = ((evaluation.a + 1) / (p.zap % 1000).max(1)) as f64;
+            let bound = ((evaluation.a + evaluation.projectile.a) / (p.zap % 1000).max(1)) as f64;
             let worst = grid
                 .iter()
                 .map(|&e| (e, curve_at(&p.energy, &p.multiplicity, e)))

@@ -2,6 +2,8 @@
 
 ### Model.simulate_transmutation()
 
+<!-- run-online: activated_sphere -->
+
 Coupled transport-transmutation runs transport at each timestep with updated material compositions. Materials must have ``transmutable=True`` and a ``volume`` set.
 
 <!-- doctest: skip -->
@@ -67,8 +69,8 @@ alone would move it:
 ```python
 estimates = results.get_step_estimates(material_id=material.id)
 assert estimates is not None               # None only off a coupled solve
-for step, e in enumerate(estimates):
-    if e is not None:                      # None for a cooldown
+for step, e in enumerate(estimates):        # indexed as results.times
+    if e is not None:                      # None at the start and for a cooldown
         print(step, e["density_nuclide"], e["density"], e["density_noise"],
               e["activity"], e["activity_noise"])
 ```
@@ -259,24 +261,31 @@ tbr = yamc.Tally(name="tbr", cells=breeder, scores=["H3-production"])
 model = yamc.Model(geometry=geometry, source=source, tallies=[tbr])
 results = model.simulate_transmutation(method="coupled", schedule=schedule, total_particles=5000)
 
-for step, t in enumerate(results.timesteps):
+for step in range(1, results.num_steps + 1):
     step_results = results.tally_results(step)   # a TransportResults, or None
     if step_results is not None:
-        print(t, step_results[tbr].mean, step_results[tbr].standard_deviation)
+        print(results.times[step], step_results[tbr].mean, step_results[tbr].standard_deviation)
 
-means, std_devs = results.tally_evolution(tbr)   # one list of bins per transport step
+tbrs, std_devs = results.tally_evolution(tbr)   # per source particle, one list per transport step
 ```
 
 ``tally_results(step)`` returns the whole ``TransportResults`` of that step's
 transport, read exactly as ``simulate_transport``'s are (by tally or name,
-``to_numpy``, mesh tallies included). ``step`` indexes ``timesteps``, as
-``get_source_rates`` and ``get_reaction_rates`` do: step ``i`` is the transport
-that drove the materials from composition ``i`` to composition ``i + 1``. Each
+``to_numpy``, mesh tallies included). ``step`` is indexed as ``times``, as
+``get_reaction_rates`` takes it: step ``i``, from 1 to ``num_steps``, is the
+transport that drove the materials from composition ``i - 1`` to composition
+``i``, the one at ``times[i]``. Each
 step's tallies are reset before its transport, so they reflect that step's
 compositions only.
 
-- Values are per source particle, as ``simulate_transport`` returns them;
-  multiply by ``get_source_rates(material_id)[step]`` for absolute rates.
+- ``tally_results(step)`` has the step's source rate applied, per second, so
+  its units say so (``particles/s`` for tritium production) and heating
+  converts straight to W with ``.to("W")``; ``.with_source_strength(None)``
+  gives it per source particle.
+- ``tally_evolution`` is per source particle, as ``simulate_transport``
+  returns results, so a tritium production tally gives the TBR at each step.
+  Multiply by the step's ``get_source_rates(material_id)`` entry for a rate per
+  second.
 - A decay-only step (a ``Cooldown``, or a ``Pulse`` with rate 0) runs no
   transport and returns ``None``; ``tally_evolution`` skips it.
 - Only the model's own tallies come back. The transmutation's internal reaction
@@ -333,13 +342,13 @@ The solve computes the rate of every individual production edge to build its bur
 ```python
 # None for a material_id or step the run does not have; `or {}` keeps the rest
 # of the page working on a plain dict.
-rates = results.get_reaction_rates(material_id=material.id, step=0) or {}   # step indexes timesteps
+rates = results.get_reaction_rates(material_id=material.id, step=1) or {}   # the first step
 rates["Fe58"]["(n,2n)"]        # [('Fe57', 1.205e-09)]            # rate in 1/s
 ```
 
 ``parent -> reaction kind -> [(target, rate [1/s])]``. A ``target`` of ``None`` is a channel naming no single product, which in practice means fission, whose products come from the yields rather than from an edge. A decay-only step drove no reaction and reports an empty map.
 
-Here ``step`` is the schedule step, the same index as ``timesteps`` and ``get_source_rates(material_id)``, which is one less than the ``step`` the composition getters take (where 0 is the initial composition).
+Here ``step`` shares its index with ``times`` and every other getter: step ``i``, from 1 to ``num_steps``, is the step that ends at ``times[i]``, in the composition ``get_material(material_id, i)`` returns. Step 0, the initial composition, has no rates and is refused.
 
 Both methods report the same quantity in the same shape. ``method="coupled"`` takes the rates from that step's own two transports, as the mean over the step of the rates running linearly from the first's to the second's, and ``method="independent"`` from the single transport's tallies, scaled by the step's source rate. Either way an edge rate is that rate times the branching of the chain the step was solved with, isomeric overlay included, so a consumer does not have to know which method produced the result.
 
@@ -497,7 +506,7 @@ uncertain = model.simulate_transmutation(
     data_uncertainty=yamc.DataUncertainty(sources=["statistical"]),
 )
 for nuclide, reaction, target, rate, std_dev in (
-    uncertain.get_reaction_rate_uncertainty(material_id=material.id, step=0) or []
+    uncertain.get_reaction_rate_uncertainty(material_id=material.id, step=1) or []
 ):
     print(nuclide, reaction, target, rate, std_dev)   # 1/s per atom
 ```
@@ -518,7 +527,7 @@ the parent's removal rate rests on anything the evaluation does not give.
 
 <!-- doctest: skip -->
 ```python
-report = results.get_branching_report(material_id=material.id, step=0)
+report = results.get_branching_report(material_id=material.id, step=1)
 if report is not None:
     report["channels"]         # one dict per channel: parent, reaction, mt, file,
                                # representation ("share", "absolute" or
@@ -534,9 +543,11 @@ rate, and likewise when the material's own nuclides lose more than that to MT=5
 residuals the chain does not model. Each channel's own shares are of its
 parent's removal rate, so a trace parent can read above 0.1% in a run that was
 not refused.
-The step is the schedule step, as ``get_reaction_rates`` takes it, and a
+The step is the one that ends at ``times[step]``, as ``get_reaction_rates`` takes it, and a
 decay-only step gives empty lists.
 
 ### Material.transmute()
+
+<!-- run-online: lithium_activation -->
 
 For standalone transmutation with a pre-computed flux spectrum (no transport), see [Material transmutation](materials.md#transmutation) in the Materials section.

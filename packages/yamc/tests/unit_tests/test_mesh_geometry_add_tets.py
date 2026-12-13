@@ -71,7 +71,7 @@ def test_surface_mesh_then_tets():
     assert meshed.volume_measures == pytest.approx(surface.volume_measures, rel=1e-12)
     assert set(meshed.mesh_report["conform"]) == {
         "edges_split", "cones", "surface_triangles_refined", "conflicts",
-        "skipped_solids", "reverted",
+        "skipped_solids", "reverted", "patches_adopted",
     }
     # the geometry it was called on is unchanged
     assert surface.tetrahedra == []
@@ -105,3 +105,45 @@ def test_a_round_trip_keeps_the_tets(tmp_path):
     assert again.tetrahedra == meshed.tetrahedra
     assert again.tet_volume_names == meshed.tet_volume_names
     assert again.mesh_report is None
+
+
+def test_a_volume_that_cannot_be_tet_meshed_is_named(monkeypatch):
+    """A volume the tet mesher refuses raises an error naming it, so it can be
+    left out and meshed surface-only, and the rest still tet-mesh."""
+    import yamc._core
+
+    surface = _surface()
+    mesh_volume_rs = yamc._core.mesh_volume_rs
+
+    def refuse_the_box(vertices, triangles, target, threads):
+        if max(abs(c) for p in vertices for c in p) > 4.0:  # the box, not the sphere
+            raise RuntimeError("meshing failed: 6 of the 566 faces lie off its surface")
+        return mesh_volume_rs(vertices, triangles, target, threads)
+
+    monkeypatch.setattr(yamc._core, "mesh_volume_rs", refuse_the_box)
+    with pytest.raises(RuntimeError, match="volume 'box' could not be tet-meshed: meshing failed"):
+        surface.add_tets(["sphere", "box"], target_edge_length=1.5)
+    with pytest.raises(RuntimeError, match="leave 'box' out of the volumes to tet-mesh"):
+        surface.add_tets(target_edge_length=1.5)
+    _assert_conformal(surface.add_tets(["sphere"], target_edge_length=1.5), {"sphere"})
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        cq.Solid.makeCone(4.0, 0.0, 8.0),
+        cq.Solid.makeCone(4.0, 2.0, 6.0),
+    ],
+    ids=["cone", "frustum"],
+)
+@pytest.mark.parametrize("target_edge_length", [1.0, 1.5])
+def test_tets_of_a_cone_are_conformal(shape, target_edge_length):
+    """The side of a cone is made of planar quads, where the carve leaves tets
+    of no volume between the surface's diagonal and the interior's. Dropped,
+    they left holes, so faces inside the cone bounded its tets; they are
+    flipped out instead (issue #29)."""
+    assembly = cq.Assembly()
+    assembly.add(cq.Workplane("XY").add(shape), name="cone")
+    iron = yamc.Material(composition={"Fe56": 1.0}, density=7.8)
+    surface = yamc.MeshGeometry.from_cadquery(assembly, {"cone": iron})
+    _assert_conformal(surface.add_tets(["cone"], target_edge_length), {"cone"})

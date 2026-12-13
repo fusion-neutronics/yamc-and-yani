@@ -182,6 +182,32 @@ def _bake_mirrored_parts(assembly):
     return parts
 
 
+def scaled_parts(assembly, factor):
+    """The assembly's parts as iterating it gives them, scaled by *factor*
+    about the origin.
+
+    Each distinct shape is scaled once, and each placement keeps its rotation
+    with its translation scaled, so the placements of one shape still share
+    it (and its surface mesh).
+
+    Returns:
+        List of ``(shape, name, location, color)``, one per part, in the
+        assembly's order.
+    """
+    scaled = {}
+    parts = []
+    for obj, name, loc, color in assembly:
+        if obj not in scaled:
+            scaled[obj] = obj.scale(factor)
+        placed = loc.wrapped.Transformation()
+        trsf = gp_Trsf()
+        trsf.SetValues(
+            *(placed.Value(r, c) * (factor if c == 4 else 1.0) for r in (1, 2, 3) for c in (1, 2, 3, 4))
+        )
+        parts.append((scaled[obj], name, cq.Location(trsf), color))
+    return parts
+
+
 def resolve_threads(threads: int | Literal["all"], name: str = "threads") -> int:
     """A thread count from ``"all"`` (every logical processor) or a positive
     integer; *name* is the argument named in the error otherwise."""

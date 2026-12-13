@@ -1,4 +1,4 @@
-# From an ENDF file to a transport simulation
+# Does my own ENDF evaluation give the same answer as the published library?
 
 Nuclear data evaluations are published as ENDF files, and yamc reads Arrow. This
 example takes one evaluation, aluminium-27 from TENDL-2025, converts it to Arrow
@@ -9,6 +9,10 @@ yamc's published TENDL-2025 data, so you can check the conversion against it.
 
 The same steps work for any neutron evaluation: one from another library, a
 patched one, or a new one produced by a code such as TALYS.
+
+**Uses:** converting evaluations and choosing data ([Nuclear data](../nuclear_data.md),
+[Nuclear data libraries](../nuclear_data_libraries.md)), energy-binned surface
+[tallies](../tallies.md) and [Simulate transport](../simulate_transport.md).
 
 ## Installing
 

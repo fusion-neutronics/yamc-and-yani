@@ -59,7 +59,7 @@ pub use neutron::xs::{
     PerNuclideMacroXs,
 };
 pub use photon::xs::atomic_relaxation_xs::{
-    extract_atomic_relaxation_for_gpu, GpuAtomicRelaxation, MAX_AR_SHELLS, MAX_AR_TRANS,
+    extract_atomic_relaxation_for_gpu, GpuAtomicRelaxation,
 };
 pub use photon::xs::bremsstrahlung_xs::{
     extract_bremsstrahlung_for_gpu, GpuBremsstrahlung, MaterialTtb,

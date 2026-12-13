@@ -594,7 +594,7 @@ def test_cell_to_vtkhdf(tmp_path, sphere_geometry):
         cd = root["CellData"]
         assert "material_id" in cd
         assert "cell_id" in cd
-        assert np.any(cd["cell_id"][()] == 1)
+        assert np.any(cd["cell_id"][()] == cell.id)
 
 
 def test_region_to_vtkhdf(tmp_path, sphere_geometry):
@@ -723,28 +723,28 @@ def test_source_single(tmp_path):
 
 
 def test_source_multiple(tmp_path):
-    """Multiple sources get distinct source_id values."""
+    """samples is the total, shared out by strength; each point carries the
+    index of the source it came from."""
+    origins = [(0, 0, 0), (10, 0, 0), (0, 10, 0)]
     sources = [
-        yamc.NeutronSource(position=(0, 0, 0), energy=14.06e6),
-        yamc.NeutronSource(position=(10, 0, 0), energy=2.5e6),
-        yamc.NeutronSource(position=(0, 10, 0), energy=1e6),
+        yamc.NeutronSource(position=origins[0], energy=14.06e6, strength=2.0),
+        yamc.NeutronSource(position=origins[1], energy=2.5e6, strength=1.0),
+        yamc.NeutronSource(position=origins[2], energy=1e6, strength=1.0),
     ]
     path = str(tmp_path / "sources.vtkhdf")
-    source_to_vtkhdf(path, sources, samples=20)
+    source_to_vtkhdf(path, sources, samples=4000)
 
     with h5py.File(path, "r") as f:
         root = f["VTKHDF"]
-        n = 3 * 20
-        assert root["NumberOfPoints"][()][0] == n
-        assert root["Points"].shape == (n, 3)
+        assert root["NumberOfPoints"][()][0] == 4000
+        assert root["Points"].shape == (4000, 3)
         sid = root["PointData"]["source_id"][()]
-        assert np.sum(sid == 0) == 20
-        assert np.sum(sid == 1) == 20
-        assert np.sum(sid == 2) == 20
-        # First 20 points at origin, next 20 at (10,0,0), last 20 at (0,10,0)
-        np.testing.assert_allclose(root["Points"][:20], [[0, 0, 0]] * 20)
-        np.testing.assert_allclose(root["Points"][20:40], [[10, 0, 0]] * 20)
-        np.testing.assert_allclose(root["Points"][40:60], [[0, 10, 0]] * 20)
+        points = root["Points"][()]
+    assert np.mean(sid == 0) == pytest.approx(0.5, abs=0.03)
+    assert np.mean(sid == 1) == pytest.approx(0.25, abs=0.03)
+    assert np.mean(sid == 2) == pytest.approx(0.25, abs=0.03)
+    for index, origin in enumerate(origins):
+        np.testing.assert_allclose(points[sid == index], [origin] * int(np.sum(sid == index)))
 
 
 # ---------------------------------------------------------------------------

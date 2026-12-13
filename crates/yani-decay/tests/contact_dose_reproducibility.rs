@@ -19,7 +19,7 @@
 use std::collections::HashMap;
 
 use yani::{ChainNuclide, DecaySource, DecaySourceDistribution};
-use yani_decay::{contact_dose_by_nuclide, contact_dose_total, DoseQuantity};
+use yani_decay::{contact_dose_by_nuclide, contact_dose_total, BuildUp, DoseQuantity};
 
 /// How many independent builds to compare. Enough that a seed-dependent order
 /// is overwhelmingly likely to differ at least once across them.
@@ -89,10 +89,12 @@ fn chain() -> HashMap<String, ChainNuclide> {
 fn the_total_is_bit_identical_across_builds() {
     let chain = chain();
     for quantity in [DoseQuantity::AbsorbedAir, DoseQuantity::Effective] {
-        let first = contact_dose_total(&inventory(), &chain, quantity, 2.0).expect("dose");
+        let first =
+            contact_dose_total(&inventory(), &chain, quantity, BuildUp::Tabulated).expect("dose");
         assert!(first > 0.0, "the fixture must produce a dose to compare");
         for i in 1..BUILDS {
-            let again = contact_dose_total(&inventory(), &chain, quantity, 2.0).expect("dose");
+            let again = contact_dose_total(&inventory(), &chain, quantity, BuildUp::Tabulated)
+                .expect("dose");
             assert_eq!(
                 again.to_bits(),
                 first.to_bits(),
@@ -111,16 +113,26 @@ fn every_nuclides_share_is_bit_identical_across_builds() {
         out
     };
 
-    let first = contact_dose_by_nuclide(&inventory(), &chain, DoseQuantity::AbsorbedAir, 2.0)
-        .expect("dose");
+    let first = contact_dose_by_nuclide(
+        &inventory(),
+        &chain,
+        DoseQuantity::AbsorbedAir,
+        BuildUp::Tabulated,
+    )
+    .expect("dose");
     assert!(
         first.len() > 1,
         "more than one nuclide must contribute for this to mean anything"
     );
     let expected = bits(&first);
     for i in 1..BUILDS {
-        let again = contact_dose_by_nuclide(&inventory(), &chain, DoseQuantity::AbsorbedAir, 2.0)
-            .expect("dose");
+        let again = contact_dose_by_nuclide(
+            &inventory(),
+            &chain,
+            DoseQuantity::AbsorbedAir,
+            BuildUp::Tabulated,
+        )
+        .expect("dose");
         assert_eq!(bits(&again), expected, "build {i} differs from build 0");
     }
 }
@@ -130,9 +142,19 @@ fn every_nuclides_share_is_bit_identical_across_builds() {
 #[test]
 fn the_total_agrees_with_the_by_nuclide_breakdown() {
     let chain = chain();
-    let total =
-        contact_dose_total(&inventory(), &chain, DoseQuantity::AbsorbedAir, 2.0).expect("dose");
-    let parts = contact_dose_by_nuclide(&inventory(), &chain, DoseQuantity::AbsorbedAir, 2.0)
-        .expect("dose");
+    let total = contact_dose_total(
+        &inventory(),
+        &chain,
+        DoseQuantity::AbsorbedAir,
+        BuildUp::Tabulated,
+    )
+    .expect("dose");
+    let parts = contact_dose_by_nuclide(
+        &inventory(),
+        &chain,
+        DoseQuantity::AbsorbedAir,
+        BuildUp::Tabulated,
+    )
+    .expect("dose");
     assert_eq!(total.to_bits(), yani_decay::total(&parts).to_bits());
 }

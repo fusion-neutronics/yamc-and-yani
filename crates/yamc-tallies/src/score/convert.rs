@@ -59,7 +59,7 @@ type MakeScore = fn() -> Score;
 ///
 /// The parser and the "Unknown score" message both read this table, so the
 /// list of valid names in the error cannot drift from what actually parses.
-const NAMED_SCORES: &[(&str, MakeScore)] = &[
+pub(super) const NAMED_SCORES: &[(&str, MakeScore)] = &[
     ("flux", || Score::Flux(FluxScore)),
     ("current-net", || Score::Current(CurrentScore::NET)),
     ("current-above", || Score::Current(CurrentScore::ABOVE)),

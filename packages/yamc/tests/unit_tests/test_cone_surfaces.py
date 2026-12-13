@@ -171,19 +171,13 @@ def test_conical_frustum_volume():
     body = yamc.Cell(region=f.below & ball.below, material=material, id=1)
     rest = yamc.Cell(region=f.above & ball.below, material=material, id=2)
     geometry = yamc.Geometry(cells=[body, rest])
-    samples = 2_000_000
-    volumes = geometry.calculate_volume(samples=samples, seed=3)
+    volumes = geometry.calculate_volume()
     exact = math.pi * h * (r1 * r1 + r1 * r2 + r2 * r2) / 3.0
-    got = volumes[1]
-    assert abs(got.volume - exact) < 4.0 * got.std_dev, (got.volume, exact)
-    # Together the cells are the sphere, to the sampling error of the
-    # fraction of the sphere's box it fills.
-    box = (2.0 * radius) ** 3
-    total = volumes[1].volume + volumes[2].volume
-    p = total / box
-    sd = box * math.sqrt(p * (1.0 - p) / samples)
+    # The frustum lies inside the sphere, so both cells have exact volumes.
+    assert volumes[1].stop_reason == volumes[2].stop_reason == "analytical"
+    assert volumes[1].volume == pytest.approx(exact, rel=1e-12)
     sphere = 4.0 / 3.0 * math.pi * radius**3
-    assert abs(total - sphere) < 4.0 * sd, (total, sphere)
+    assert volumes[1].volume + volumes[2].volume == pytest.approx(sphere, rel=1e-12)
 
 
 def test_conical_frustum_transports_as_its_quadric_and_planes():

@@ -434,6 +434,46 @@ fn the_adaptive_driver_converges_and_says_so() {
     assert!(!info.hit_cap && info.unconverged.is_empty(), "{info:?}");
 }
 
+/// Ctrl-C ends the run at the first block boundary with the replicas done,
+/// which is not the cap stopping it.
+#[test]
+fn an_interrupt_keeps_the_replicas_done() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let Some(dir) = fe56_with_covariance(tmp.path()) else {
+        return skip("an_interrupt_keeps_the_replicas_done");
+    };
+    let mut material = iron(&dir);
+    let request = DataUncertainty {
+        seed: 11,
+        samples: None,
+        ..Default::default()
+    };
+    let id = material.get_material_id().unwrap_or(0);
+    let results = interrupted(|| run(&mut material, Some(&request)));
+    let info = &results.uncertainty_info[&id];
+    assert_eq!(info.samples, 64);
+    assert!(info.stopped_early && !info.hit_cap, "{info:?}");
+    assert_eq!(
+        results.uncertainty_inventories(id, 1).map(|i| i.len()),
+        Some(64)
+    );
+    assert!(results.get_nuclide_uncertainty(id, "Mn56", 1).unwrap() > 0.0);
+}
+
+thread_local! {
+    /// Set by a test on its own thread, so the interrupt reaches only its run.
+    static INTERRUPTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with Ctrl-C pressed during its first block.
+fn interrupted<T>(f: impl FnOnce() -> T) -> T {
+    yani_transmute::uncertainty::set_interrupt_check(|| INTERRUPTED.with(|c| c.get()));
+    INTERRUPTED.with(|c| c.set(true));
+    let out = f();
+    INTERRUPTED.with(|c| c.set(false));
+    out
+}
+
 /// Switching the only source off leaves nothing to sample, and says so.
 ///
 /// The baseline for "add a source, watch sigma grow": with every source off the

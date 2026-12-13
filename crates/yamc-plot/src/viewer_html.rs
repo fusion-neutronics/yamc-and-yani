@@ -165,9 +165,63 @@ pub fn parse_hex_color(color: &str) -> [u8; 3] {
     }
 }
 
-/// Pre-parsed discrete color palette.
-fn discrete_palette() -> Vec<[u8; 3]> {
-    DISCRETE_COLORS.iter().map(|c| parse_hex_color(c)).collect()
+/// Colour of void (a cell with no material) when colouring by material, in
+/// the PNG and the interactive viewer alike.
+pub const VOID_COLOR: &str = "#e6e6e6";
+
+/// The colour a cell or material id gets when no custom colour is given.
+///
+/// It comes from the id alone, `DISCRETE_COLORS[(id - 1) mod 16]`, so a
+/// material or cell keeps its colour from one plot to the next, whatever
+/// else the slice shows and in which order it meets it. The interactive
+/// viewer (viewer.js `getColor`) uses the same rule. Void, material id -1
+/// when colouring by material, is [`VOID_COLOR`].
+pub fn auto_color(id: i32, color_by: &str) -> [u8; 3] {
+    if color_by != "cell" && id == -1 {
+        return parse_hex_color(VOID_COLOR);
+    }
+    let n = DISCRETE_COLORS.len() as i64;
+    parse_hex_color(DISCRETE_COLORS[(i64::from(id) - 1).rem_euclid(n) as usize])
+}
+
+/// The legend for a slice: one `(colour, label)` per cell or material the
+/// slice shows, in id order. Labels follow the interactive viewer's: the
+/// name from `names` (keyed by the ids `color_by` colours by), else
+/// `"Cell 3"` or `"Material 3"`, and `"Void"` for material id -1.
+pub fn legend_entries(
+    grid: &PresampledGrid,
+    color_by: &str,
+    colors: Option<&HashMap<i32, String>>,
+    names: &HashMap<i32, String>,
+) -> Vec<([u8; 3], String)> {
+    let by_cell = color_by == "cell";
+    let mut ids: Vec<i32> = grid
+        .data
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .filter(|[cell, _]| *cell != -1)
+        .map(|&[cell, material]| if by_cell { cell } else { material })
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.into_iter()
+        .map(|id| {
+            let color = colors
+                .and_then(|c| c.get(&id))
+                .map_or_else(|| auto_color(id, color_by), |c| parse_hex_color(c));
+            let label = if !by_cell && id == -1 {
+                "Void".to_string()
+            } else if let Some(name) = names.get(&id) {
+                name.clone()
+            } else if by_cell {
+                format!("Cell {id}")
+            } else {
+                format!("Material {id}")
+            };
+            (color, label)
+        })
+        .collect()
 }
 
 /// Render pre-sampled grid data to RGBA pixels using the same logic as the JS renderGrid.
@@ -181,27 +235,7 @@ pub fn render_grid_rgba(
 ) -> Vec<u8> {
     let ph = grid.ph;
     let pv = grid.pv;
-    let palette = discrete_palette();
     let mut rgba = vec![255u8; ph * pv * 4]; // white opaque default
-
-    // Build auto-color assignment: first-encounter order (matches JS)
-    let mut id_to_color_idx: HashMap<i32, usize> = HashMap::new();
-    let mut next_idx = 0usize;
-    for i in 0..pv {
-        for j in 0..ph {
-            let idx = (i * ph + j) * 2;
-            let cell_id = grid.data[idx];
-            let mat_id = grid.data[idx + 1];
-            if cell_id == -1 {
-                continue;
-            }
-            let display_id = if color_by == "cell" { cell_id } else { mat_id };
-            if display_id != -1 && !id_to_color_idx.contains_key(&display_id) {
-                id_to_color_idx.insert(display_id, next_idx);
-                next_idx += 1;
-            }
-        }
-    }
 
     // Render pixels
     for i in 0..pv {
@@ -220,10 +254,8 @@ pub fn render_grid_rgba(
             let display_id = if color_by == "cell" { cell_id } else { mat_id };
             let rgb = if let Some(custom) = colors.and_then(|c| c.get(&display_id)) {
                 parse_hex_color(custom)
-            } else if let Some(&ci) = id_to_color_idx.get(&display_id) {
-                palette[ci % palette.len()]
             } else {
-                [200, 200, 200] // fallback grey
+                auto_color(display_id, color_by)
             };
 
             rgba[pix] = rgb[0];
@@ -446,9 +478,11 @@ fn glyph(ch: char) -> [u8; 7] {
         ')' => [
             0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000,
         ],
-        _ => [
+        // Everything else printable from the full ASCII table (the legend's
+        // names); a box for what that does not cover.
+        _ => crate::font5x7::glyph(ch).unwrap_or([
             0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111,
-        ], // box
+        ]),
     }
 }
 
@@ -515,7 +549,7 @@ fn text_width(text: &str, scale: usize) -> usize {
     }
     let sw = GLYPH_W * scale;
     let sp = GLYPH_SPACING * scale;
-    text.len() * (sw + sp) - sp
+    text.chars().count() * (sw + sp) - sp
 }
 
 /// Scaled glyph height.
@@ -633,7 +667,9 @@ pub fn axis_unit_scale(axis_units: &str) -> Result<f64, String> {
         })
 }
 
-/// Render a full PNG image: plot grid + border + tick marks + axis labels.
+/// Render a full PNG image: plot grid + border + tick marks + axis labels,
+/// and a legend to the right when `legend` (from [`legend_entries`]) is not
+/// empty.
 ///
 /// `font_scale` is an integer multiplier on the 5x7 bitmap glyphs (1 = tiny, 2 = normal, 3 = large).
 #[allow(clippy::too_many_arguments)]
@@ -646,6 +682,7 @@ pub fn render_png_rgba(
     basis: &str,
     axis_units: &str,
     font_scale: usize,
+    legend: &[([u8; 3], String)],
 ) -> Result<(Vec<u8>, u32, u32), String> {
     let uscale = axis_unit_scale(axis_units)?;
     let fs = font_scale.max(1);
@@ -679,7 +716,30 @@ pub fn render_png_rgba(
 
     // Margins scaled to font size
     let margin_left = max_vtick_w + tick_len + gap + th + gap * 2; // vtick labels + tick + gap + axis label + padding
-    let margin_right = gap * 3;
+                                                                   // Legend: a swatch the height of the text and the label beside it, one
+                                                                   // row per entry from the top of the plot. Rows that do not fit beside
+                                                                   // the plot are summarised in a last "+N more" row.
+    let swatch = th;
+    let row_h = th + gap * 2;
+    let max_rows = (pv / row_h).max(1);
+    let (shown, hidden) = if legend.len() > max_rows {
+        (&legend[..max_rows - 1], legend.len() - (max_rows - 1))
+    } else {
+        (legend, 0)
+    };
+    let more = (hidden > 0).then(|| format!("+{hidden} more"));
+    let label_w = shown
+        .iter()
+        .map(|(_, label)| text_width(label, fs))
+        .chain(more.iter().map(|m| text_width(m, fs)))
+        .max()
+        .unwrap_or(0);
+    let legend_w = if legend.is_empty() {
+        0
+    } else {
+        gap * 4 + swatch + gap * 2 + label_w
+    };
+    let margin_right = gap * 3 + legend_w;
     let margin_top = gap * 3;
     let margin_bottom = tick_len + gap + th + gap + th + gap; // tick + gap + tick labels + gap + axis label + padding
 
@@ -797,6 +857,47 @@ pub fn render_png_rgba(
         black,
         fs,
     );
+
+    // Legend
+    let legend_left = plot_right + 1 + gap * 4;
+    for (row, (rgb, label)) in shown.iter().enumerate() {
+        let y0 = plot_top + row * row_h + gap;
+        for y in y0..y0 + swatch {
+            for x in legend_left..legend_left + swatch {
+                let edge = y == y0
+                    || y == y0 + swatch - 1
+                    || x == legend_left
+                    || x == legend_left + swatch - 1;
+                let c = if edge {
+                    grey
+                } else {
+                    [rgb[0], rgb[1], rgb[2], 255]
+                };
+                set_px(&mut buf, x, y, c);
+            }
+        }
+        draw_text(
+            &mut buf,
+            total_w,
+            (legend_left + swatch + gap * 2) as i32,
+            y0 as i32,
+            label,
+            black,
+            fs,
+        );
+    }
+    if let Some(more) = &more {
+        let y0 = plot_top + shown.len() * row_h + gap;
+        draw_text(
+            &mut buf,
+            total_w,
+            legend_left as i32,
+            y0 as i32,
+            more,
+            black,
+            fs,
+        );
+    }
 
     Ok((buf, total_w as u32, total_h as u32))
 }
@@ -1034,13 +1135,13 @@ pub fn build_interactive_html(
     colors: Option<&HashMap<i32, String>>,
     source_dist_json: Option<&str>,
     presampled: Option<&PresampledGrid>,
-    // `true` when the geometry has mesh-filled cells. The browser
-    // sampler works from `geometry_json`, whose fills carry only an identity
-    // fingerprint rather than triangles, so it cannot see a fill body: it would
-    // draw the bare CSG frame and hide exactly the geometry the particles see.
-    // For such a model the server-side `presampled` raster (which does resolve
-    // fills) is authoritative and live re-sampling is disabled.
-    has_mesh_fills: bool,
+    // `true` when the geometry has bodies placed in cells. The browser
+    // sampler works from `geometry_json`, whose bodies carry only an identity
+    // fingerprint, so it cannot see a body: it would draw the bare CSG frame
+    // and hide exactly the geometry the particles see. For such a model the
+    // server-side `presampled` raster (which does resolve bodies) is
+    // authoritative and live re-sampling is disabled.
+    has_bodies: bool,
     surface_table: Option<&[crate::surfaces::SurfaceTableEntry]>,
 ) -> String {
     // Build color map JSON
@@ -1292,14 +1393,15 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans
 // Embedded data
 const GEOMETRY_JSON = {geometry_json_literal};
 const GEOMETRY_KIND = "{geometry_kind}";
-// Mesh-filled CSG cells: the browser sampler cannot resolve fill
-// bodies, so the server-rendered raster below is the only correct view and
+// Bodies placed in cells: the browser sampler cannot resolve them, so the
+// server-rendered raster below is the only correct view and
 // re-sampling is refused rather than silently drawing the bare CSG frame.
-const HAS_MESH_FILLS = {has_mesh_fills};
+const HAS_BODIES = {has_bodies};
 const CUSTOM_COLORS = {color_map_json};
 const CELL_NAMES = {cell_names_json};
 const MATERIAL_NAMES = {material_names_json};
 const DISCRETE_COLORS = {discrete_colors_json};
+const VOID_COLOR = "{void_color}";
 // Source distribution: JS samples from this on page load and on every
 // change of the "n_samples" input box. Shape: null (no source) or
 // {{sources: [{{strength, spatial, energy}}, ...]}}.
@@ -1419,7 +1521,7 @@ init();
         geometry_kind = geometry_kind,
         mesh_wasm_section = mesh_wasm_section,
         presampled_section = presampled_section,
-        has_mesh_fills = if has_mesh_fills { "true" } else { "false" },
+        has_bodies = if has_bodies { "true" } else { "false" },
         csg_worker_source = CSG_WORKER_SOURCE,
         viewer_js_body = VIEWER_JS,
         color_map_json = color_map_json,
@@ -1427,6 +1529,7 @@ init();
         material_names_json = material_names_json,
         discrete_colors_json =
             serde_json::to_string(DISCRETE_COLORS).unwrap_or_else(|_| "[]".to_string()),
+        void_color = VOID_COLOR,
         source_dist_literal = source_dist_json.unwrap_or("null"),
         source_sampler_source = SOURCE_SAMPLER_SOURCE,
         source_section_display = if source_dist_json.is_some() {
@@ -1465,4 +1568,78 @@ pub fn escape_js(s: &str) -> String {
         .replace('"', "\\\"")
         .replace('\n', "\\n")
         .replace('\r', "\\r")
+}
+
+#[cfg(test)]
+mod plot_colour_tests {
+    use super::*;
+
+    /// A 4 x 1 slice: cell 7 (material 2), cell 3 (void), outside, cell 9
+    /// (material 2).
+    fn grid() -> PresampledGrid {
+        PresampledGrid {
+            data: vec![7, 2, 3, -1, -1, -1, 9, 2],
+            ph: 4,
+            pv: 1,
+        }
+    }
+
+    #[test]
+    fn colours_come_from_the_id_not_the_order_met() {
+        assert_eq!(
+            auto_color(1, "material"),
+            parse_hex_color(DISCRETE_COLORS[0])
+        );
+        assert_eq!(auto_color(17, "material"), auto_color(1, "material"));
+        assert_eq!(auto_color(2, "cell"), parse_hex_color(DISCRETE_COLORS[1]));
+        assert_eq!(auto_color(-1, "material"), parse_hex_color(VOID_COLOR));
+        // The same material renders the same colour whatever the slice
+        // shows and in which order.
+        let forward = render_grid_rgba(&grid(), "material", None, None, "#000000", 1);
+        let mut reversed = grid();
+        reversed.data = vec![9, 2, -1, -1, 3, -1, 7, 2];
+        let backward = render_grid_rgba(&reversed, "material", None, None, "#000000", 1);
+        assert_eq!(forward[0..4], backward[12..16]);
+        assert_eq!(&forward[0..3], &auto_color(2, "material"));
+        assert_eq!(&forward[4..7], &parse_hex_color(VOID_COLOR));
+        assert_eq!(forward[11], 0, "outside the geometry is transparent");
+    }
+
+    #[test]
+    fn the_legend_lists_what_the_slice_shows_in_id_order() {
+        let names = HashMap::from([(2, "steel".to_string())]);
+        let by_material = legend_entries(&grid(), "material", None, &names);
+        let labels: Vec<_> = by_material.iter().map(|(_, l)| l.as_str()).collect();
+        assert_eq!(labels, ["Void", "steel"]);
+        assert_eq!(by_material[1].0, auto_color(2, "material"));
+
+        let cell_names = HashMap::from([(9, "pipe".to_string())]);
+        let custom = HashMap::from([(3, "#ff0000".to_string())]);
+        let by_cell = legend_entries(&grid(), "cell", Some(&custom), &cell_names);
+        let labels: Vec<_> = by_cell.iter().map(|(_, l)| l.as_str()).collect();
+        assert_eq!(labels, ["Cell 3", "Cell 7", "pipe"]);
+        assert_eq!(by_cell[0].0, [255, 0, 0]);
+    }
+
+    #[test]
+    fn a_legend_widens_the_png_and_names_fit() {
+        let rgba = render_grid_rgba(&grid(), "material", None, None, "#000000", 1);
+        let plain =
+            render_png_rgba(&rgba, 4, 1, (0.0, 0.0, 0.0), (4.0, 1.0), "xy", "cm", 2, &[]).unwrap();
+        let legend = legend_entries(&grid(), "material", None, &HashMap::new());
+        let with = render_png_rgba(
+            &rgba,
+            4,
+            1,
+            (0.0, 0.0, 0.0),
+            (4.0, 1.0),
+            "xy",
+            "cm",
+            2,
+            &legend,
+        )
+        .unwrap();
+        assert!(with.1 > plain.1 + text_width("Material 2", 2) as u32);
+        assert_eq!(with.2, plain.2);
+    }
 }

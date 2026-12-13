@@ -33,11 +33,17 @@ pub struct RunProvenance {
     pub n_histories: u64,
     /// Wall-clock seconds of the run.
     pub elapsed_secs: f64,
+    /// Seconds of the run spent transporting particles, without loading data
+    /// or setting up: the cost per history that a longer run of the same model
+    /// would pay. `None` when reading results written before it was recorded.
+    #[serde(default)]
+    pub transport_secs: Option<f64>,
     /// Stable hash of the model's physics identity: geometry, materials,
     /// sources and physics settings plus the nuclear-data-library map;
     /// excludes seed, total_particles, verbose, diagnostics, the
     /// tallies subtree (tallies are observation-only) and the values of
-    /// the material ids (see `material_slots`).
+    /// the material, cell and surface ids (see `material_slots` and
+    /// `cell_slots`).
     pub fingerprint: String,
     /// Per-isotope / per-element nuclear-data provenance, e.g.
     /// `"n:Co58" -> "endf-b8.1"`, `"p:Fe" -> "endf-b8.1"`. Also folded
@@ -58,6 +64,21 @@ pub struct RunProvenance {
     /// slot holds. Empty when reading results written before it was recorded.
     #[serde(default)]
     pub material_slots: BTreeMap<u32, u32>,
+    /// Each geometry cell's id, mapped to the cell's slot in the geometry's
+    /// cell list. `combine_results` matches cell filters through it, as it
+    /// does material filters through `material_slots`: every cell gets an id
+    /// when it is built, so two builds of one model number their cells
+    /// differently. Empty when reading results written before it was
+    /// recorded.
+    #[serde(default)]
+    pub cell_slots: BTreeMap<u32, u32>,
+    /// The weight windows each particle ran under, by particle name
+    /// (`"neutron"`, `"photon"`): their fingerprint (a SHA-256 hex digest of
+    /// the mesh, energy bins, bounds and settings), which loaded windows can
+    /// be checked against. Empty for a run without windows, and when reading
+    /// results written before it was recorded.
+    #[serde(default)]
+    pub weight_windows: BTreeMap<String, String>,
     /// Compute path that produced the run: `"cpu"` or `"gpu"`. GPU runs
     /// carry no Welford merge state and are refused by `combine_results`.
     pub compute: String,
@@ -106,6 +127,12 @@ pub struct TransportResults {
 }
 
 impl TransportResults {
+    /// Seconds spent transporting particles, summed over the runs behind
+    /// these results, or `None` when any run did not record it.
+    pub fn transport_secs(&self) -> Option<f64> {
+        self.runs.iter().map(|r| r.transport_secs).sum()
+    }
+
     /// Build a `TransportResults` by finalizing each tally in order.
     ///
     /// Returns `Err` if two tallies share the same name or the same id.

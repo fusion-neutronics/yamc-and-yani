@@ -316,5 +316,6 @@ fn generate_cube_mesh(n: usize) -> ArrowMeshData {
         contact_tolerance: None,
         overlaps: Vec::new(),
         separated: Vec::new(),
+        tet_fields: Default::default(),
     }
 }

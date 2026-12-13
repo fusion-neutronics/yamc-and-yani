@@ -1,0 +1,3 @@
+{#- Both logos, light and dark; main.html shows the one that suits the colour scheme. -#}
+<img src="{{ config.theme.logo | url }}" alt="logo" class="logo-light">
+<img src="{{ config.theme.logo | replace('.svg', '-dark.svg') | url }}" alt="logo" class="logo-dark">

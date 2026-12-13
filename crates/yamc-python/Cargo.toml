@@ -23,8 +23,8 @@ doctest = false
 
 [[bin]]
 # Emits packages/yamc/python/yamc/_core.pyi from the PyO3 bindings' embedded type metadata.
-# Gated behind `stub-gen` so normal `cargo build`/`test` skip it -- it must be
-# built WITHOUT `extension-module` so it can link libpython.
+# Gated behind `stub-gen` so normal `cargo build`/`test` skip it. It links
+# libpython, which a plain cargo build does and a maturin build does not.
 #   cargo run --bin stub_gen --features "stub-gen,mesh,cad,gpu"
 name = "stub_gen"
 path = "src/bin/stub_gen.rs"
@@ -32,12 +32,18 @@ required-features = ["stub-gen"]
 doc = false
 
 [dependencies]
-pyo3 = { version = "0.29", features = ["abi3-py310"] }
-pyo3-stub-gen = "0.23.0"
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
+pyo3-stub-gen = "0.23.3"
 rand = "0.10"
 rayon = "1.10"
 serde_json = "1.0"
 png = "0.17"
+# HDF5 output for the VTK-HDF exporters (src/hdf5_writer.rs). Pure Rust, so the
+# wheel needs no HDF5 C library and still builds for Pyodide. `deflate` is left
+# off: nothing is written compressed, and it would pull in a compression crate.
+hdf5-pure = { version = "0.48", default-features = false, features = ["std", "checksum"] }
+# Reads the numpy arrays the exporters hand over without copying them.
+numpy = "0.30"
 getrandom = { version = "0.3", features = ["wasm_js"] }
 getrandom_v04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
@@ -57,8 +63,8 @@ yamt = { path = "../yamt", features = ["arrow"] }
 yamm = { path = "../yamm" }
 yani = { path = "../yani" }
 yani-transmute = { path = "../yani-transmute", features = ["arrow", "download"] }
-# Shared transmutation bindings. `default-features = false` keeps its
-# `extension-module` off, so only the `yani` wheel defines `PyInit__core`.
+# Shared transmutation bindings. Its `entry-point` feature is left off, so only
+# the `yani` wheel defines `PyInit__core`.
 yani-python = { path = "../yani-python", default-features = false, features = ["transport"] }
 yani-decay = { path = "../yani-decay" }
 yamc-gpu = { path = "../yamc-gpu", optional = true }
@@ -94,11 +100,10 @@ download-tls = [
     "yamc-nuclide/download-tls",
     "yamc-materials/download-tls",
 ]
-# `extension-module` suppresses libpython linking so the cdylib loads as a
-# Python extension. It is intentionally NOT in `default` so the `stub_gen`
-# binary (and plain `cargo build`/`test`) can link libpython. maturin
-# re-enables it for wheels via `[tool.maturin] features` in the root pyproject.
-extension-module = ["pyo3/extension-module"]
+# There is no `extension-module` feature: PyO3 deprecated it. maturin sets
+# PYO3_BUILD_EXTENSION_MODULE for every wheel and develop build, which keeps
+# libpython out of the cdylib's link line, and a plain cargo build (the
+# `stub_gen` binary, `cargo test`) leaves it unset and links libpython.
 # Build gate for the `stub_gen` binary (see [[bin]] above).
 stub-gen = []
 mesh = ["yamc/mesh"]

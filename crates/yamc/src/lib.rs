@@ -2,18 +2,23 @@
 //! kernel, materials/source wiring, and the `Model` simulation driver.
 pub mod coupled_xs;
 pub mod data_uncertainty;
+pub mod forward_importance;
 pub mod geo;
 pub mod geometry;
 pub mod model;
 pub mod mpi_context;
 pub mod options;
+pub mod overlap_check;
 pub mod r2s;
 pub mod shutdown_dose;
+pub mod shutdown_dose_windows;
 pub mod stochastic_volume;
 pub mod track;
 mod transport;
 pub mod util;
 pub mod variance_reduction;
+pub mod ww_diagnose;
+pub mod ww_maps;
 
 // `Model::transmute`: the transport-coupled driver over `yani-transmute`.
 // Nothing but an inherent impl, so the module itself stays private.

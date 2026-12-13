@@ -228,6 +228,7 @@ def test_both_wheels_expose_the_same_converters():
         "convert_photonuclear",
         "radionuclide_production",
         "generate_library",
+        "download_library",
         "verify_library",
     }
     missing_yamc = {n for n in expected if not callable(getattr(yamc, n, None))}

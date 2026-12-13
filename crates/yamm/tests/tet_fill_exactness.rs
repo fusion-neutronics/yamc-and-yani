@@ -157,9 +157,11 @@ fn the_tet_mesh_is_reproducible() {
 ///
 /// Two cubes overlapping by half are a boundary no tet mesh can fill: the
 /// surfaces cross, so the enclosed volume counts the overlap twice while any
-/// tets fill it once. Before the refusal this came back as a mesh short by a
+/// tets fill it once. Before the refusals this came back as a mesh short by a
 /// quarter of its boundary's volume, the shape of what a legacy-clip fallback
-/// gave W7-X and FWTBM1 solids.
+/// gave W7-X and FWTBM1 solids. The crossing edges are segments recovery
+/// cannot make, so the carve fails and the fallback's tets have faces off the
+/// surface: the refusal names how many, and why.
 #[test]
 fn a_mesh_that_does_not_fill_its_boundary_is_refused() {
     let (mut verts, mut tris) = cube(1.0);
@@ -173,8 +175,9 @@ fn a_mesh_that_does_not_fill_its_boundary_is_refused() {
         target_edge_length: 0.25,
     };
     let err = mesh_volume(&input).expect_err("an unfillable boundary must be refused");
+    let msg = err.to_string();
     assert!(
-        err.to_string().contains("their boundary encloses"),
-        "unexpected error: {err}"
+        msg.contains("lie off its surface") && msg.contains("boundary segments"),
+        "unexpected error: {msg}"
     );
 }

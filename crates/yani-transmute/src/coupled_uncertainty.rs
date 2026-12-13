@@ -437,6 +437,7 @@ impl CoupledReplicas {
         }
         let cap = request.samples.unwrap_or(MAX_SAMPLES);
         let mut replica: u64 = 0;
+        let progress = yamc_nuclide::output::Progress::start("DataUncertainty replicas");
         while (replica as usize) < cap {
             let end = (replica as usize + BLOCK).min(cap) as u64;
             while replica < end {
@@ -466,11 +467,30 @@ impl CoupledReplicas {
                 }
                 replica += 1;
             }
-            if request.samples.is_none()
-                && reports
+            if request.samples.is_some() {
+                progress.line(replica as usize, Some(cap), "");
+            } else {
+                // Every material holds the same replica count, so either all
+                // judge or none do.
+                let left: Option<usize> = reports
                     .values_mut()
-                    .all(|(e, _)| e.may_stop(chain, request.convergence))
-            {
+                    .map(|(e, _)| e.unconverged_left(chain, request.convergence))
+                    .sum();
+                let detail = left.map_or(String::new(), |n| {
+                    format!(
+                        "{n} sigma(s) above the {}% target",
+                        100.0 * request.convergence
+                    )
+                });
+                progress.line(replica as usize, None, &detail);
+                if left == Some(0) {
+                    break;
+                }
+            }
+            if (replica as usize) < cap && crate::uncertainty::interrupted(replica as usize) {
+                reports
+                    .values_mut()
+                    .for_each(|(_, info)| info.stopped_early = true);
                 break;
             }
         }
@@ -564,7 +584,16 @@ impl CoupledReplicas {
                 "decay photon line energy and intensity, and continuum normalisation".to_string(),
             );
         }
-        if !self.cross_sections {
+        if self.cross_sections {
+            // Its transports rerun on perturbed cross sections, and the
+            // perturbed nuclides keep the nominal nubar. Independent mode's
+            // replica weights move it.
+            info.not_perturbed.push(
+                "fission multiplicity (MF=31), which each replica's own transports hold at \
+                 nominal"
+                    .to_string(),
+            );
+        } else {
             info.not_perturbed
                 .insert(0, "activation cross section (MF=33)".to_string());
         }

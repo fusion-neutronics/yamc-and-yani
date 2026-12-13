@@ -25,7 +25,7 @@ commercial tool is not a licensing question, just an engineering one.
 
 **It runs in a browser too, with nothing installed at all.** The solver is Rust
 and compiles to `wasm32` cleanly, so
-[the browser build](https://fusion-neutronics.github.io/yani-online/) is that
+[the browser build](https://fusion-neutronics.github.io/yamc-and-yani/yani-online/) is that
 same solver against the same continuous-energy data, not a reduced version of
 it. There is no server, no account and no upload: the calculation runs on your
 own machine, and the page is a single file you can save and open offline. It is
@@ -263,6 +263,14 @@ with one averaged spectrum. A fusion reactor's operating life is the obvious
 case: DD-phase pulses and DT-phase pulses each get their own spectrum in the
 same `PulseSchedule`, back to back, and the network sees the real spectrum
 shape for each phase. See [Schedules](usage.md#schedules).
+
+**Continuous feeds, extraction and transfers between materials.** A
+`Processing` adds removal, transfer and feed terms to the solve, constant or
+following a table in time, or proportional to a nuclide's own inventory, for
+tritium extraction from a breeder, lithium make-up or flow between loop
+regions. Every term is linear, so each step is still one exact matrix
+exponential, with linked materials solved together as one block. See
+[Continuous processing](usage.md#continuous-processing).
 
 **Any spectrum group structure works**, not just a preset list. A `Histogram`
 takes whatever ascending list of energy boundaries your spectrum happens to

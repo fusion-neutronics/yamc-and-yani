@@ -13,12 +13,13 @@
 //! [`CollectiveOps`].
 
 pub mod branching_rule;
+pub mod contributors;
+pub mod cooling_time;
 pub mod coupled_uncertainty;
 pub mod covariance_fold;
 pub mod covariance_provenance;
 pub mod covariance_sample;
 pub mod cross_material;
-pub mod d1s_uncertainty;
 pub mod damage;
 pub mod data_gaps;
 mod decay_branching_uncertainty;
@@ -31,8 +32,10 @@ mod isomer_branching_uncertainty;
 mod joint_fit;
 mod material_transmute;
 pub mod multigroup;
+pub mod n1s_uncertainty;
 pub mod nearest_correlation;
 pub mod processing;
+pub mod quantity;
 mod replica_inventories;
 pub mod resonance_rates;
 pub mod resonance_sampling;
@@ -188,7 +191,7 @@ pub use processing::{Member, Processing, ProcessingRun, Rate};
 pub use results::{
     CollapseInputs, CollapseReuse, RateSpectrum, TransmutationResults, UncertaintyBreakdown,
 };
-pub use schedule::{duration_to_seconds, Schedule, ScheduleStep};
+pub use schedule::{cooldown_durations, duration_to_seconds, Schedule, ScheduleStep};
 pub use screening::{ProductScreening, DEFAULT_PRODUCT_THRESHOLD};
 pub use self_shielding::{Shape, Shielding, ShieldingInfo};
 pub use step_estimate::{estimate_step, RateNoise, StepErrorEstimate};

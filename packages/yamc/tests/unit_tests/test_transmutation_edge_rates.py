@@ -56,7 +56,7 @@ def _run(method, *, rate=1.0e18, schedule=None, seed=42):
 @pytest.mark.parametrize("method", ["coupled", "independent"])
 def test_edges_are_reported_for_both_methods(method):
     """Same shape from either method, and the dominant edge is in it."""
-    rates = _run(method).get_reaction_rates(material_id=MAT_ID, step=0)
+    rates = _run(method).get_reaction_rates(material_id=MAT_ID, step=1)
 
     assert rates, "no per-edge rates recorded for the irradiation step"
     (target, rate), = rates["Fe56"]["(n,gamma)"]
@@ -81,7 +81,7 @@ def test_the_reported_rate_is_the_one_that_drove_the_step(method):
     first-order estimate holds to well under a percent.
     """
     results = _run(method)
-    rates = results.get_reaction_rates(material_id=MAT_ID, step=0)
+    rates = results.get_reaction_rates(material_id=MAT_ID, step=1)
     (_, rate), = rates["Fe56"]["(n,gamma)"]
 
     n_fe56 = results.get_nuclide_density(MAT_ID, "Fe56", 0)
@@ -96,8 +96,8 @@ def test_independent_rates_scale_with_the_source_rate():
     slow = _run("independent", rate=1.0e18)
     fast = _run("independent", rate=2.0e18)
 
-    (_, slow_rate), = slow.get_reaction_rates(MAT_ID, 0)["Fe56"]["(n,gamma)"]
-    (_, fast_rate), = fast.get_reaction_rates(MAT_ID, 0)["Fe56"]["(n,gamma)"]
+    (_, slow_rate), = slow.get_reaction_rates(MAT_ID, 1)["Fe56"]["(n,gamma)"]
+    (_, fast_rate), = fast.get_reaction_rates(MAT_ID, 1)["Fe56"]["(n,gamma)"]
 
     assert fast_rate == pytest.approx(2.0 * slow_rate, rel=1e-12)
 
@@ -115,20 +115,23 @@ def test_a_cooldown_step_reports_no_edges():
     )
     results = _run("independent", schedule=schedule)
 
-    assert results.get_reaction_rates(MAT_ID, 0)
-    assert results.get_reaction_rates(MAT_ID, 1) == {}
+    assert results.get_reaction_rates(MAT_ID, 1)
+    assert results.get_reaction_rates(MAT_ID, 2) == {}
 
 
-def test_unknown_material_or_step_is_none():
-    """A step index past the schedule is None, distinct from an empty step."""
+def test_an_unknown_material_is_none_and_a_step_outside_the_schedule_refused():
+    """None for a material not in the results, distinct from an empty step;
+    step 0, the initial composition, and a step past the schedule are errors."""
     results = _run("independent")
 
-    assert results.get_reaction_rates(material_id=999, step=0) is None
-    assert results.get_reaction_rates(material_id=MAT_ID, step=1) is None
+    assert results.get_reaction_rates(material_id=999, step=1) is None
+    for step in (0, 2):
+        with pytest.raises(IndexError, match="step"):
+            results.get_reaction_rates(material_id=MAT_ID, step=step)
 
 
-def test_step_index_follows_timesteps_not_the_composition_index():
-    """One rate map per schedule step, one more composition than that."""
+def test_the_rates_share_the_composition_index():
+    """Step i's rates and the composition step i ends in share the index i."""
     source = yamc.NeutronSource(
         position=(0, 0, 0), energy=yamc.sources.Discrete([0.0253], [1.0])
     )
@@ -140,8 +143,7 @@ def test_step_index_follows_timesteps_not_the_composition_index():
     )
     results = _run("independent", schedule=schedule)
 
-    assert results.num_steps == len(results.timesteps) == 2
-    assert results.get_reaction_rates(MAT_ID, len(results.timesteps) - 1) is not None
-    assert results.get_reaction_rates(MAT_ID, len(results.timesteps)) is None
-    # The composition index has the initial state at 0, so it runs one further.
-    assert results.get_material(MAT_ID, len(results.timesteps)) is not None
+    assert results.num_steps == 2
+    assert len(results.timesteps) == len(results.times) == 3
+    assert results.get_reaction_rates(MAT_ID, results.num_steps) == {}
+    assert results.get_material(MAT_ID, results.num_steps) is not None

@@ -94,8 +94,7 @@ def test_calculate_volume_uses_analytic_values():
     moderator = _dummy_material("moderator")
     mesh = yamc.MeshGeometry.from_arrow(TWO_REGION_ARROW, {"fuel": fuel, "moderator": moderator})
 
-    # samples/bounding_box/seed are accepted for signature compatibility but ignored
-    volumes = mesh.calculate_volume(samples=12345, seed=99)
+    volumes = mesh.calculate_volume()
 
     assert isinstance(volumes, dict)
     assert len(volumes) == mesh.num_volumes
@@ -151,7 +150,8 @@ def _embedded_cells(materials):
     """
     sphere = yamc.Sphere(x0=0.5, y0=0.5, z0=0.5, radius=3.0, boundary="vacuum")
     cell = yamc.Cell(
-        region=sphere.below, fill=yamc.MeshGeometry.from_arrow(TWO_REGION_ARROW, materials),
+        region=sphere.below,
+        bodies=[yamc.Body(mesh=yamc.MeshGeometry.from_arrow(TWO_REGION_ARROW, materials))],
     )
     cells = yamc.Geometry([cell]).cells
     assert len(cells) == 3, "host + two embedded mesh volumes"
@@ -197,10 +197,16 @@ def test_calculate_volume_gives_a_shared_material_the_total():
     sphere = yamc.Sphere(x0=0.5, y0=0.5, z0=0.5, radius=3.0, boundary="vacuum")
     cell = yamc.Cell(
         region=sphere.below,
-        fill=yamc.MeshGeometry.from_arrow(TWO_REGION_ARROW, {"fuel": shared, "moderator": shared}),
+        bodies=[
+            yamc.Body(
+                mesh=yamc.MeshGeometry.from_arrow(
+                    TWO_REGION_ARROW, {"fuel": shared, "moderator": shared}
+                )
+            )
+        ],
     )
     geometry = yamc.Geometry([cell])
-    geometry.calculate_volume(samples=200_000, seed=3)
+    geometry.calculate_volume(samples_per_cell=200_000, seed=3)
 
     fuel, moderator = geometry.cells[1:]
     assert fuel.volume == pytest.approx(0.5, rel=0.2)

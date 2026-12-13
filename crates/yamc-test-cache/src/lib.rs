@@ -220,23 +220,26 @@ pub fn element(element: &str) -> Option<String> {
     std::path::Path::new(&path).is_dir().then_some(path)
 }
 
-/// Root of the raw ENDF/B-VIII.1 evaluation tree the NJOY-backed tests read.
+/// Whether `njoy` is on PATH, for the tests that run the real NJOY.
 ///
-/// `YAMC_ENDF_DIR` when set, else `<home>/nuclear_data/endfb-viii.1-endf`. A
-/// different thing from the fixture cache and deliberately kept apart from it:
-/// these are the multi-gigabyte source evaluations, no CI job fetches them, and
-/// the tests that want them need NJOY as well. They skip everywhere but a
-/// machine that has both.
-///
-/// Here rather than spelled out per test because the home half is the same rule:
-/// `std::env::var("HOME")` resolves to nothing on Windows, and a per-test path
-/// built from it lands under an empty string.
-pub fn endf_evaluations() -> PathBuf {
-    if let Some(dir) = std::env::var_os("YAMC_ENDF_DIR").filter(|v| !v.is_empty()) {
-        return PathBuf::from(dir);
+/// PATH is searched rather than NJOY run, since NJOY writes its listing
+/// (`output`) wherever it is started. Without one the test is to skip, so this
+/// prints the skip and returns false. `YAMC_REQUIRE_NJOY=1` turns that into a
+/// failure, as `YAMC_REQUIRE_FIXTURES=1` does for the fixtures: CI installs
+/// NJOY and sets it, so a runner that loses NJOY fails rather than passing
+/// every NJOY test having checked nothing, which is how they ran on CI before
+/// it installed NJOY.
+pub fn njoy_on_path() -> bool {
+    let found = std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path)
+            .any(|dir| dir.join("njoy").is_file() || dir.join("njoy.exe").is_file())
+    });
+    if !found {
+        assert!(
+            std::env::var("YAMC_REQUIRE_NJOY").as_deref() != Ok("1"),
+            "YAMC_REQUIRE_NJOY=1, so the NJOY tests must run, but there is no njoy on PATH"
+        );
+        eprintln!("SKIP: no njoy on PATH; this test checked nothing");
     }
-    yamc_nuclide::url_cache::home_dir()
-        .expect("no home directory: set YAMC_ENDF_DIR, or HOME (USERPROFILE on Windows)")
-        .join("nuclear_data")
-        .join("endfb-viii.1-endf")
+    found
 }

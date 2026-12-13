@@ -403,3 +403,129 @@ particle_source_pyclass! {
     struct_doc = " A photon particle source with spatial, energy, and angular distributions.",
     new_doc = " Create a photon source.\n\n Args:\n     position: Birth location. Pass a tuple/list ``(x, y, z)`` in cm for a fixed\n            point (recommended), or a spatial distribution object\n            (yamc.sources.CylindricalRing, yamc.sources.MeshDistribution) for finer control.\n            Defaults to the origin (0, 0, 0).\n     energy: Birth energy. Pass a float in eV for a single energy (recommended),\n            or an energy distribution (yamc.Discrete, yamc.Uniform, yamc.Normal)\n            for a spectrum. Required: photons have no default birth energy, so\n            omitting this raises a ValueError.\n     direction: Angular distribution (e.g., yamc.Isotropic()).\n            Defaults to Isotropic.\n     strength: Source strength for multi-source weighting. Defaults to 1.0.\n\n Returns:\n     PhotonSource: A photon source.\n\n Raises:\n     ValueError: If ``energy`` is omitted, ``position`` has a NaN or infinite\n         coordinate, ``energy`` is a NaN or infinite number, or ``strength`` is\n         NaN, infinite or negative. The message names the parameter and its\n         value.",
 }
+
+/// The sources a `sample_n` call draws from: one `NeutronSource` or
+/// `PhotonSource`, or an iterable of them.
+#[cfg(feature = "transport")]
+fn extract_source_list(sources: &Bound<'_, PyAny>) -> PyResult<Vec<ParticleSource>> {
+    let one = |item: &Bound<'_, PyAny>| -> Option<ParticleSource> {
+        item.extract::<PyNeutronSource>()
+            .map(|s| s.inner)
+            .or_else(|_| item.extract::<PyPhotonSource>().map(|s| s.inner))
+            .ok()
+    };
+    if let Some(source) = one(sources) {
+        return Ok(vec![source]);
+    }
+    let not_sources = || {
+        pyo3::exceptions::PyTypeError::new_err(
+            "sources must be a NeutronSource, a PhotonSource, or a list of them",
+        )
+    };
+    let list: Vec<ParticleSource> = sources
+        .try_iter()
+        .map_err(|_| not_sources())?
+        .map(|item| one(&item?).ok_or_else(not_sources))
+        .collect::<PyResult<_>>()?;
+    if list.is_empty() {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "sources must not be empty",
+        ));
+    }
+    Ok(list)
+}
+
+/// Draw `n` particles from `sources`, each from a source picked by strength
+/// with the same selector transport uses, returning their birth positions,
+/// energies and the index of the source each came from.
+#[cfg(feature = "transport")]
+fn sample_by_strength(
+    sources: &[ParticleSource],
+    n: usize,
+    seed: Option<u64>,
+) -> PyResult<(Vec<[f64; 3]>, Vec<f64>, Vec<u32>)> {
+    use rand::{RngExt, SeedableRng};
+    let selector = yamc_source::source::SourceSelector::new(sources);
+    let total = selector.total();
+    if total.is_nan() || total <= 0.0 {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "the sources' strengths add up to zero, so none can be picked",
+        ));
+    }
+    let mut rng = match seed {
+        Some(seed) => rand::rngs::StdRng::seed_from_u64(seed),
+        None => rand::rngs::StdRng::from_rng(&mut rand::rng()),
+    };
+    let mut positions = Vec::with_capacity(n);
+    let mut energies = Vec::with_capacity(n);
+    let mut source_ids = Vec::with_capacity(n);
+    for _ in 0..n {
+        let index = if sources.len() == 1 {
+            0
+        } else {
+            selector.index_for(rng.random::<f64>() * selector.total())
+        };
+        let particle = sources[index].sample(&mut rng);
+        positions.push(particle.position);
+        energies.push(particle.energy);
+        source_ids.push(index as u32);
+    }
+    Ok((positions, energies, source_ids))
+}
+
+/// Sample ``n`` particles from a list of sources, sharing them out by
+/// strength as transport does.
+///
+/// Each particle comes from a source picked with probability proportional to
+/// its ``strength``, so the points follow the emission: a parametric plasma
+/// source from :func:`tokamak_source` (thousands of sources, one per voxel and
+/// reaction) is denser where the plasma burns hottest, and its D-D fraction is
+/// right. Sampling every source the same number of times would instead give
+/// every voxel the same weight. No transport runs.
+///
+/// Args:
+///     sources: A ``NeutronSource`` or ``PhotonSource``, or a list of them.
+///     n: Number of particles to sample, in all.
+///     seed: Seed for a reproducible draw. Without one each call differs.
+///
+/// Returns:
+///     A ``(positions, energies)`` tuple, as :meth:`NeutronSource.sample_n`
+///     returns: ``positions`` is a list of ``[x, y, z]`` in cm and
+///     ``energies`` a list of floats in eV, ``n`` of each.
+///
+/// Raises:
+///     TypeError: If ``sources`` is not a source or a list of them.
+///     ValueError: If the list is empty or its strengths add up to zero.
+///
+/// Examples:
+///     >>> positions, energies = yamc.sources.sample_n(plasma, 40_000, seed=1)
+#[cfg(feature = "transport")]
+#[pyo3_stub_gen::derive::gen_stub_pyfunction]
+#[pyfunction(name = "sample_n")]
+#[pyo3(signature = (sources, n, seed=None))]
+pub fn py_sample_n(
+    #[gen_stub(override_type(
+        type_repr = "NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource]"
+    ))]
+    sources: &Bound<'_, PyAny>,
+    n: usize,
+    seed: Option<u64>,
+) -> PyResult<(Vec<[f64; 3]>, Vec<f64>)> {
+    let sources = extract_source_list(sources)?;
+    let (positions, energies, _) = sample_by_strength(&sources, n, seed)?;
+    Ok((positions, energies))
+}
+
+/// [`py_sample_n`] that also returns the index of the source each particle
+/// came from, for the VTK-HDF source export's ``source_id`` array.
+#[cfg(feature = "transport")]
+#[pyfunction(name = "_sample_n_by_source")]
+#[pyo3(signature = (sources, n, seed=None))]
+pub fn py_sample_n_by_source(
+    sources: &Bound<'_, PyAny>,
+    n: usize,
+    seed: Option<u64>,
+) -> PyResult<(Vec<[f64; 3]>, Vec<f64>, Vec<u32>)> {
+    let sources = extract_source_list(sources)?;
+    sample_by_strength(&sources, n, seed)
+}

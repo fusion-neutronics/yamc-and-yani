@@ -16,7 +16,12 @@ import numbers
 import os
 import warnings
 
-from .assembly_processor import process_assembly, release_freed_memory, resolve_threads
+from .assembly_processor import (
+    process_assembly,
+    release_freed_memory,
+    resolve_threads,
+    scaled_parts,
+)
 from . import cad_mesh_labels as _cad_mesh_labels
 from . import cad_mesh_to_arrow as _cad_mesh_to_arrow
 
@@ -931,9 +936,18 @@ class _CadMesher:
 
             boundary_verts, boundary_tris = _solid_boundary(mesh.vertices, solid_tris)
 
-            interior_verts, tets = mesh_volume_rs(
-                boundary_verts, boundary_tris, float(targets[solid_id]), threads
-            )
+            try:
+                interior_verts, tets = mesh_volume_rs(
+                    boundary_verts, boundary_tris, float(targets[solid_id]), threads
+                )
+            except RuntimeError as e:
+                tags = mesh.material_tags
+                name = tags[solid_id - 1] if solid_id - 1 < len(tags) else None
+                raise RuntimeError(
+                    f"solid {solid_id} ({name!r}) could not be tet-meshed: {e}. To keep "
+                    "the rest, leave it out of the volumes to tet-mesh, so it is meshed "
+                    "surface-only"
+                ) from e
 
             # tets index boundary_verts (0..N) then interior_verts (N..).
             tet_v = boundary_verts + [
@@ -998,17 +1012,28 @@ class _CadMesher:
             own = [tri_index[i] for i in order if mesh.triangle_face_ids[i] in faces_of[sid]]
             solids.append((own, [[imap[t[0]], imap[t[1]], imap[t[2]], imap[t[3]]] for t in tet_t]))
 
-        refined, parent, solids, stats = conform_tet_meshes(mesh.vertices, surface, solids)
+        refined, parent, solids, stats = conform_tet_meshes(
+            mesh.vertices,
+            surface,
+            solids,
+            [mesh.triangle_face_ids[i] for i in order],
+        )
         self._conform_stats = stats
 
         # surface: each parent keeps its slot (first child) and appends the rest;
         # a child corner that is a parent corner keeps the parent's own vertex id
         original = {src: list(mesh.triangles[src]) for src in order}
+        # A child of a flat patch can take a corner of another triangle of the
+        # patch: that corner keeps its surface vertex id too.
+        surface_id = {}
+        for par, src in enumerate(order):
+            for t, v in zip(surface[par], original[src]):
+                surface_id.setdefault(t, v)
         first = {}
         for j, (tri, par) in enumerate(zip(refined, parent)):
             src = order[par]
             corner = dict(zip(surface[par], original[src]))
-            child = [corner.get(v, v) for v in tri]
+            child = [corner.get(v, surface_id.get(v, v)) for v in tri]
             if par not in first:
                 first[par] = j
                 mesh.triangles[src] = child
@@ -1016,6 +1041,14 @@ class _CadMesher:
                 mesh.triangles.append(child)
                 mesh.triangle_face_ids.append(mesh.triangle_face_ids[src])
                 mesh.triangle_surface_ids.append(mesh.triangle_surface_ids[src])
+        # A flat patch the tets triangulated their own way takes their
+        # triangles whole, and a triangle of it that none of them fell in is
+        # gone.
+        gone = sorted((order[par] for par in range(len(order)) if par not in first), reverse=True)
+        for src in gone:
+            del mesh.triangles[src]
+            del mesh.triangle_face_ids[src]
+            del mesh.triangle_surface_ids[src]
         # tets: back to each solid's local (vertices, connectivity) form
         for sid, (_own, tets) in zip(solid_ids, solids):
             used = sorted({g for t in tets for g in t})
@@ -1188,7 +1221,7 @@ class _CadMesher:
         mesh = self._surface_mesh
 
         # Per-triangle volume/material labels and tet offsetting run in the
-        # Rust core; Python keeps only the h5py write.
+        # Rust core; Python keeps only the file layout.
         volume_ids, material_ids, all_tets, tet_volume_ids = _cad_mesh_labels(
             mesh.triangle_face_ids,
             list(mesh.solid_faces.items()),
@@ -1227,13 +1260,33 @@ def _mesh_geometry_from_cadquery(
     implicit_complement_material=None,
     graveyard_offset=None,
     boundary_tags=None,
+    cm_per_unit=1.0,
     **mesh_options,
 ):
     """The body of ``MeshGeometry.from_cadquery``: mesh the surfaces here,
-    then fill *tet_volumes* with ``MeshGeometry.add_tets``."""
+    then fill *tet_volumes* with ``MeshGeometry.add_tets``.
+
+    The assembly and every length given (in the caller's unit) are scaled by
+    *cm_per_unit* first, so the mesher, its defaults and its checks all work
+    in cm."""
     if tet_volumes and target_edge_length is None:
         raise ValueError("target_edge_length is required when tet_volumes is specified")
     mesher = _CadMesher()
+    if isinstance(material_tags, str):
+        material_tags = _resolve_material_tags(assembly, material_tags)
+    if cm_per_unit != 1.0:
+        assembly = scaled_parts(assembly, cm_per_unit)
+
+        def scale(x):
+            return None if x is None else x * cm_per_unit
+
+        target_edge_length = scale(target_edge_length)
+        graveyard_offset = scale(graveyard_offset)
+        for key in ("tolerance", "contact_tolerance"):
+            if isinstance(mesh_options.get(key), dict):
+                mesh_options[key] = {k: scale(v) for k, v in mesh_options[key].items()}
+            elif key in mesh_options:
+                mesh_options[key] = scale(mesh_options[key])
     mesher.add_cadquery_object(assembly, material_tags=material_tags)
     mesher.mesh(**mesh_options)
     tags = {

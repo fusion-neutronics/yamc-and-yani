@@ -142,7 +142,7 @@ pub(super) fn distance_to_geometry_exit(
             start[1] + direction[1] * traveled,
             start[2] + direction[2] * traveled,
         ];
-        match geometry.locate_cell(neighbor_lists, (next[0], next[1], next[2]), cell_index) {
+        match geometry.locate_cell(neighbor_lists, (next[0], next[1], next[2]), cell_index, 0) {
             Some(idx) => cell_index = idx,
             None => return traveled.min(max_distance),
         }
@@ -235,7 +235,7 @@ pub(super) fn woodcock_flight_exit(
             start[1] + direction[1] * probe_dist,
             start[2] + direction[2] * probe_dist,
         ];
-        match geometry.locate_cell(neighbor_lists, (probe[0], probe[1], probe[2]), cell_hint) {
+        match geometry.locate_cell(neighbor_lists, (probe[0], probe[1], probe[2]), cell_hint, 0) {
             None => return Some(hit),
             Some(idx) => {
                 cell_hint = idx;

@@ -87,6 +87,16 @@ impl ReactionProduct {
             .collect()
     }
 
+    /// Whether the product is emitted evenly over directions in the
+    /// laboratory frame, whatever its energy: no distribution, or each an
+    /// uncorrelated one whose angles are even.
+    pub fn emits_isotropically(&self) -> bool {
+        self.distribution.iter().all(|d| match d {
+            AngleEnergyDistribution::UncorrelatedAngleEnergy { angle, .. } => angle.is_isotropic(),
+            _ => false,
+        })
+    }
+
     pub fn is_particle_type(&self, particle_type: &ParticleType) -> bool {
         self.particle == *particle_type
     }

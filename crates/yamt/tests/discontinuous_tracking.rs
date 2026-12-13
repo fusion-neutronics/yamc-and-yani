@@ -111,6 +111,7 @@ fn two_boxes_data(
         contact_tolerance,
         overlaps: vec![],
         separated: vec![],
+        tet_fields: Default::default(),
     }
 }
 
@@ -330,6 +331,7 @@ fn boxes(spec: &[([f64; 3], [f64; 3])], overlaps: Vec<[u32; 2]>) -> Result<MeshG
         contact_tolerance: Some(0.01),
         overlaps,
         separated: vec![],
+        tet_fields: Default::default(),
     };
     build_topology(data)
         .map(MeshGeometry::from_topology)
@@ -453,6 +455,7 @@ fn solids(
         contact_tolerance: Some(tolerance),
         overlaps: vec![],
         separated,
+        tet_fields: Default::default(),
     };
     MeshGeometry::from_topology(build_topology(data).unwrap())
 }
@@ -716,6 +719,7 @@ fn a_particle_passes_an_internal_face_and_leaves_its_solid_beyond_it() {
             contact_tolerance: Some(0.01),
             overlaps: vec![],
             separated: vec![],
+            tet_fields: Default::default(),
         };
         let geom = MeshGeometry::from_topology(build_topology(data).unwrap());
         let n = (0.1f64 * 0.1 + 0.05 * 0.05 + 1.0).sqrt();

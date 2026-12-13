@@ -1,5 +1,9 @@
 # Usage
 
+**Usage: what each feature does and every option it takes.** For a complete
+calculation from an evaluation to a validated answer, see the
+[Examples](examples/endf_to_transmutation.md).
+
 The examples on this page assume the nuclear data settings are made, as in
 [Getting started](getting_started.md): `neutron_cross_section_data` and the
 three `transmutation_*` subsections have no default, and a calculation that
@@ -9,15 +13,18 @@ reads an unset one is refused (see [Nuclear data settings](#nuclear-data-setting
 
 An irradiation history is one `PulseSchedule` built from `Pulse` (irradiation) and
 `Cooldown` (decay only) steps, in order. Every step carries a duration, either
-seconds as a plain number or a `(value, unit)` tuple:
+seconds as a plain number or a `(value, unit)` tuple. Each unit has one symbol,
+the same as everywhere else in yani and yamc:
 
-| unit | accepted spellings |
+| unit | symbol |
 | --- | --- |
-| seconds | `s`, `sec`, `second`, `seconds` |
-| minutes | `min`, `minute`, `minutes` |
-| hours | `h`, `hr`, `hour`, `hours` |
-| days | `d`, `day`, `days` |
-| years | `a`, `y`, `yr`, `year`, `years` (365.25 days) |
+| seconds | `s` (and `ms`, `us`, `ns`) |
+| minutes | `min` |
+| hours | `h` |
+| days | `d` |
+| years | `a` (a Julian year of 365.25 days) |
+
+Any other spelling, such as `"hours"` or `"yr"`, raises and names the symbol.
 
 <!-- doctest: skip -->
 ```python
@@ -49,6 +56,19 @@ The steps land at cumulative times from `start` to `stop`, log-spaced by
 default: decay is exponential, so a linear sweep spends its points on the flat
 tail and misses the early fall. `spacing="linear"` is the other one, and
 anything else raises.
+
+For a curve read at chosen times rather than a sweep, `cooldown_to()` takes the
+times after shutdown each step ends at, and a pulsed machine's operation is
+`pulse_train()`: burns with a dwell between each, ending on a burn. A
+`PulseSchedule` gives its `duration` and `fluence`, so the steady pulse with the
+same fluence is one line:
+
+<!-- doctest: skip -->
+```python
+train = yani.PulseSchedule(yani.pulse_train(burn, (10, "min"), 332))
+average = yani.Pulse(rate=train.fluence / train.duration, duration=train.duration, source=spectrum)
+cooling = yani.cooldown_to([(1, "min"), (1, "h"), (1, "d"), (30, "d"), (1, "a"), (10, "a")])
+```
 
 !!! note "What `rate` means depends on the entry point"
     For standalone `Material.transmute()`, `rate` is the **total flux magnitude**
@@ -167,6 +187,35 @@ concrete = yani.materials.pnnl.material(key="Concrete, Ordinary (NIST)", volume=
 list(yani.materials.pnnl)          # every name in the compendium
 ```
 
+`yani.materials.fusion` holds the common fusion materials at their specified
+compositions by mass. Activation is decided by the impurities (cobalt, niobium,
+tantalum, uranium), so these are included at their specified maxima wherever a
+specification gives them. `entry(name)["source"]` says which values are targets,
+which are maxima and which a heat's analysis, and where each comes from.
+
+| Name | Density (g/cm³) | Source |
+| --- | --- | --- |
+| `Eurofer97` | 7.75 | F4E-2008-GRT-010 specification: targets, impurities at their maxima |
+| `F82H` | 7.87 | IEA heat 9741 alloying elements (no impurities) |
+| `316L(N)-IG` | 7.93 | ITER grade: mid-range alloying, Co, Nb, Ta at their maxima |
+| `V-4Cr-4Ti` | 6.05 | NIFS-HEAT-2 Cr, Ti, C, N, O (no metallic impurities) |
+| `CuCrZr-IG` | 8.90 | ITER grade: mid-range Cr and Zr, O at its maximum |
+| `Tungsten` | 19.25 | Plansee pure tungsten, impurities at their guaranteed maxima |
+| `Beryllium S-65C` | 1.85 | S-65C maxima, uranium at ITER's 30 wppm |
+| `Pb-17Li` | 9.84 | eutectic, natural lithium, density at 300 °C |
+| `Li4SiO4` | 2.40 | stoichiometric, natural lithium, theoretical density |
+| `Li2TiO3` | 3.43 | stoichiometric, natural lithium, theoretical density |
+
+Breeders come with natural lithium and ceramics at full density: for an
+enriched or porous breeder, build the material from its composition with
+`yani.enriched` and the density you want, or pass `density=` to `material()`.
+
+<!-- doctest: skip -->
+```python
+wall = yani.materials.fusion.material(key="Eurofer97", volume=1000.0)
+yani.materials.fusion.entry("Eurofer97")["source"]
+```
+
 Pass `volume` at construction for either route: it is what turns the solver's
 atom densities into the atom counts that activity and decay heat need.
 
@@ -209,17 +258,20 @@ usable, and the next call that needs the data loads it again.
 Every material has one from construction: the `id` passed to it, or else a
 fresh one that no earlier yani material in the process was given (yamc numbers
 its own materials separately).
-`step_materials()` unpacks the results into `list[Material]`, one per step,
-each holding the inventory at the end of that step and keeping the original's
-`id`. Extensive quantities need the material's `volume` in cm³:
+`step_materials()` unpacks the results into `list[Material]`, one per state:
+the initial composition first, then the inventory at the end of each step, each
+keeping the original's `id`. Every list the results give and every `step`
+argument share that index with `times`, so entry `i` is the state at
+`times[i]`, which step `i` ends in. Extensive quantities need the material's
+`volume` in cm³:
 
 <!-- doctest: skip -->
 ```python
 results = material.transmute(schedule=schedule)
 steps = results.step_materials(material_id=material.id)
 
-for step, mat in enumerate(steps, start=1):
-    print(step, mat.activity(), "Bq", mat.decay_heat(), "W")
+for t, mat in zip(results.times, steps):
+    print(t, mat.activity(), "Bq", mat.decay_heat(), "W")
 
 final = steps[-1]
 final.activity(by_nuclide=True)      # dict[str, float], Bq per nuclide
@@ -230,6 +282,23 @@ final.get_atoms_per_barn_cm()        # dict[str, float], the solver's own units
 
 Stable nuclides contribute nothing to activity or decay heat and are omitted from
 the by-nuclide dictionaries.
+
+A breakdown over many steps has far more nuclides than a plot can show.
+`largest_contributors()` keeps the dominant ones, those with the largest share
+of the total at any step, and sums the rest into `"other"`, so the series still
+add up to the total at every step. Ranking by share rather than by value keeps
+a long-lived nuclide that carries the tail of a cooling curve, however far
+below the starting total that tail is. The unit picks what they are ranked by: activity
+(`"Bq"`, `"Ci"`, `"Bq/kg"`), decay heat (`"W"`, `"MeV/s"`) or contact dose rate
+(`"Gy/h"`, `"uSv/h"`):
+
+<!-- doctest: skip -->
+```python
+series = yani.largest_contributors(steps, units="Bq", count=5)  # dict[str, list[float]]
+for name, values in series.items():   # largest share first, then "other"
+    print(name, values)
+yani.largest_contributors(steps, units="Sv/h")  # ranked by effective contact dose
+```
 
 `units=` gives the result in the unit you report in. The default is the total,
 in Bq or W, which needs `volume`. A per-volume unit needs neither `volume` nor
@@ -257,6 +326,11 @@ final.decay_photon_spectrum(units="1/(s cm3)")  # photons/s/cm3
 | `decay_heat` | `"W"` | `"W/cm3"`, `"MW/m3"` | `"W/g"`, `"W/kg"` | `"kW"`, `"MeV/s"` |
 | `decay_photon_spectrum` | `"1/s"` | `"1/(s cm3)"` | `"1/(s kg)"` | |
 | `decay_photon_continua` | `"1/(s eV)"` | `"1/(s eV cm3)"` | `"1/(s eV kg)"` | |
+| `amount` | `"g"` | `"g/cm3"`, `"atoms/cm3"`, `"mol/cm3"` | `"g/kg"`, `"mol/kg"` | `"kg"`, `"atoms"`, `"mol"` |
+
+`amount` is the inventory itself, as a mass, a count of atoms or moles: the
+tritium in a tank at a step is
+`results.get_material(tank.id, step).amount(units="g", by_nuclide=True)["H3"]`.
 
 A unit of the wrong kind, such as `decay_heat(units="Bq/kg")`, raises a
 `ValueError` naming what was expected.
@@ -281,24 +355,28 @@ contact.
 
 <!-- doctest: skip -->
 ```python
-final.contact_dose()                          # Gy/h, absorbed dose in air
-final.contact_dose(by_nuclide=True)           # dict[str, float], Gy/h per nuclide
-final.contact_dose(dose_quantity="effective") # Sv/h, ICRP-116 effective dose
-final.contact_dose(units="uGy/h")             # the same dose in another rate unit
-final.contact_dose(dose_quantity="effective", units="mSv/h")
+final.contact_dose()                      # Gy/h, absorbed dose in air
+final.contact_dose(by_nuclide=True)       # dict[str, float], Gy/h per nuclide
+final.contact_dose(units="uGy/h")         # the same dose in another rate unit
+final.contact_dose(units="Sv/h")          # ICRP-116 effective dose
+final.contact_dose(units="uSv/h")
 ```
 
-A contact dose is already per unit of something, so `units=` takes only a rate
-of the same kind: Gy for the absorbed dose in air and Sv for the effective
-dose, with any prefix and time unit (`"mGy/h"`, `"uSv/h"`, `"mSv/a"` for a
-year, `"Gy/s"`).
+The unit names the dose quantity as well as the scale. A rate in Gy is the
+absorbed dose in air (the FISPACT-II quantity, and the default), and a rate in
+Sv is the ICRP-116 effective dose, the one radiation protection limits such as
+a hands-on or remote-handling dose rate are set in. Any prefix and time unit
+works (`"mGy/h"`, `"uSv/h"`, `"mSv/a"` for a year, `"Gy/s"`). A contact dose is
+already per unit of something, so a per-volume or per-mass unit is refused.
 
 It is a slab estimate rather than a transport result. The material is taken to
 be a half-space, so half the photons emitted at any depth head for the surface,
 and the ones that arrive are the ones the material did not attenuate itself.
 Integrating over depth cancels the geometry, which is why no distance and no
-volume appear in the answer. A `build_up` factor, 2.0 by default, stands in for
-the photons that scatter on the way out and still arrive.
+volume appear in the answer. A build-up factor stands in for the photons that
+scatter on the way out and still arrive. By default it is tabulated by line
+energy and material from photon transport of the same half-space; `build_up=2.0`
+or any other number uses that constant instead, as FISPACT-II does.
 
 The two NIST tabulations it folds against are public, so a response function of
 your own can be built from the same data: `mu/rho` for any element from Z = 1 to
@@ -362,11 +440,15 @@ for continuum in final.decay_photon_continua(units="1/(s eV cm3)"):
 ### Inventory and gas-production diagnostics
 
 Composition getters include the initial state at index zero; `times` is the
-matching cumulative-time array. Unknown material IDs or states return `None`:
+matching cumulative-time array, and `cooling_times()` the time since shutdown,
+the end of the last irradiating step, negative before it. Unknown material
+IDs or states return `None`, or an empty list from `cooling_times()` and
+`step_materials()`:
 
 ```python
 print(results.material_ids, results.num_steps, results.times)
 co60 = results.get_nuclide_evolution(material_id=material.id, nuclide="Co60")
+cooling = results.cooling_times(material_id=material.id, units="a")
 state = results.get_material(material_id=material.id, step=1)
 if state is not None:
   print(state.get_nuclide_names())
@@ -432,8 +514,11 @@ at each step's composition; cooldowns add nothing. An element's dpa is
 `0.8 * E_damage / (2 * E_d)` (the NRT model, ASTM E521), with the displacement
 threshold energy `E_d` from ASTM E521, or from the OECD-NEA 2015 report
 "Primary Radiation Damage in Materials" for an element E521 does not cover.
-`displacement_energies={"Fe": 40.0}` replaces them, and an element in neither
-must be given there. The material total weights the elements by atom fraction.
+`displacement_energies={"Fe": 40.0}` replaces them. The material total weights
+the elements by atom fraction, so it needs an `E_d` for every element the
+material starts with: without one, `get_dpa(material_id)` raises, naming the
+element and its atom fraction, while `get_dpa(material_id, element=...)` still
+gives every other element's dpa.
 `get_displacement_damage_info` names the `E_d` used for each element and its
 source, the transmutation products whose data has no MT=444
 (`without_damage_energy`) and the product elements with no `E_d`, hydrogen and
@@ -479,9 +564,9 @@ A material can also be checked against the regulatory clearance, exemption and
 disposal limits directly, from yani 0.19.0. `clearance_index()` divides
 each radionuclide's activity by its limit in a set and sums the ratios; the
 material meets the limits when the sum is below the set's threshold, normally 1.
-The sets cover the UK (EPR 2016, IRR 2017), Germany (StrlSchV), the US (NRC 10
-CFR 61, Fetter), the EU Basic Safety Standards and IAEA GSR Part 3, and come
-from the
+The sets cover the UK (EPR 2016, IRR 2017, and the LLW and VLLW waste
+categories), Germany (StrlSchV), the US (NRC 10 CFR 61, Fetter), the EU Basic
+Safety Standards and IAEA GSR Part 3, and come from the
 [radiological-material-clearance-finder](https://github.com/fusion-energy/radiological_material_clearance_finder)
 crate, whose documentation describes each one and where its numbers come from.
 
@@ -501,6 +586,18 @@ print(result)          # a short report of the dominant nuclides
 
 results = final.clearance_indices()   # dict[str, ClearanceResult], every set
 routes = [name for name, r in results.items() if r.clearable]
+```
+
+The UK waste categories limit gross activity rather than each nuclide, so
+`UK_LLW` (4 GBq/t alpha, 12 GBq/t beta and gamma) and `UK_VLLW` (4 MBq/t, with
+40 MBq/t for H3 and C14 together) are met only when every one of their limits
+is; their `index` is the largest ratio, and `gross` gives each one. A material
+below `UK_LLW` but not `UK_VLLW` is LLW, and above `UK_LLW` it is ILW.
+
+<!-- doctest: skip -->
+```python
+llw = final.clearance_index("UK_LLW")
+llw.gross              # {'beta_gamma': ..., 'alpha': ...}, largest first
 ```
 
 `metal=True` applies the NRC's activated metal rows, `apply_default_limit` and
@@ -525,6 +622,30 @@ The rest of a `ClearanceResult` says how the index was reached:
   `to_json()` returns the JSON as bytes, so `json.loads(result.to_json())`
   gives it as plain Python.
 
+### How long until a limit is met
+
+`time_below()` and `time_to_clear()` answer "how long must this cool?" from
+one material, usually the one at shutdown. They decay its inventory exactly on
+the transmutation chain, to whatever time it takes, so the answer does not
+depend on the steps of a cooling schedule and is never cut off at the last of
+them. The unit picks the quantity, as for `largest_contributors`: Bq for
+activity, W for decay heat, Sv/h for effective contact dose and Gy/h for
+absorbed dose in air.
+
+<!-- doctest: skip -->
+```python
+shutdown = material   # the material at shutdown, the irradiated step of step_materials()
+shutdown.time_below(10, "uSv/h", time_units="a")          # hands-on contact dose
+shutdown.time_below(12e3, "Bq/g", time_units="a")         # a specific activity
+shutdown.time_to_clear("UK_EPR16_out_of_scope", time_units="a")
+```
+
+The time is the one after which the limit holds for good, which is later than
+the first crossing when a daughter grows back in over the limit. It is zero
+when the limit holds from the start. Every radionuclide decays away in the end,
+so a positive limit is always met, if only after a very long time: a number in
+the hundreds of thousands of years is the answer, not a failure.
+
 ### Several materials at once
 
 `yani.transmute()` is the plural of `Material.transmute()`, for the cells of a
@@ -547,9 +668,14 @@ results.collapse_reuse                           # {"performed": ..., "requested
 ```
 
 Pass one schedule for every material, or one per material in the same order.
-Each schedule carries that material's own spectra and flux magnitudes, but all
-of them must share one timeline: the same durations, irradiating on the same
-steps. What a Python loop would repeat is done once: the chain is read once,
+Each schedule carries that material's own spectra and flux magnitudes. The
+schedules need not share a timeline: materials whose durations, or whose
+irradiating steps, differ are solved one timeline at a time into the one
+result, and `results.get_material_times(material_id)` gives each material's
+times (`times`, `timesteps` and `num_steps`, which answer for every material at
+once, then raise). With `processing`, which solves its materials together step
+by step, every schedule must share one timeline. What a Python loop would
+repeat is done once: the chain is read once,
 each nuclide's cross sections are decoded once for every material that needs
 them, and a collapse runs once per distinct spectrum, composition, temperature
 and shielding, so cells of one steel that saw the same spectrum share it
@@ -559,8 +685,8 @@ saved, and the solves then run in parallel. `data_uncertainty`,
 `Material.transmute()` applies them to one, and the same seed perturbs a given
 evaluation the same way in every material.
 
-`get_source_rates()` gives the rate each step drove a material at, zero for a
-cooldown. On a spectrum solve that is the material's own flux magnitude in
+`get_source_rates()` gives the rate each step drove a material at, indexed as
+`times`, so entry 0, the initial composition, is zero, as is a cooldown. On a spectrum solve that is the material's own flux magnitude in
 n/cm²/s; on a yamc transport run it is the source strength in n/s.
 
 ### Saving results
@@ -636,7 +762,9 @@ print(processing.material_ids)
 ```
 
 The transfer removes a fraction of the named component per second; omitting
-`destination` removes it from the system. An element name selects every isotope,
+`destination` removes it from the system. A destination that only receives,
+such as a tank for extracted tritium, can start empty:
+`yani.Material.from_atom_densities({}, volume=1e5, name="tank")`. An element name selects every isotope,
 and omitting `component` transfers the whole composition. Feed compositions are
 atom fractions, normalized internally. Absolute feed units such as `g/s`,
 `kg/d`, `mol/h` and `atoms/s` need the receiving material's volume.
@@ -727,6 +855,10 @@ chain.decays["Hf183"]     # [('beta-', 'Ta183', 1.0)]
 chain.decays["W185_m1"]   # [('IT', 'W185', 1.0)]
 ```
 
+`from_arrow` needs a chain with a `decay` subsection, so it cannot open a TENDL
+or FENDL chain, which have none; a solve takes those through the settings
+instead.
+
 Stable nuclides have no decay modes and are absent from `decays`, as they are
 from `half_lives`. A `target` of `None` means the channel names no single
 product: fission on the reaction side, a product outside the chain on the decay
@@ -773,7 +905,7 @@ the example above:
 
 <!-- doctest: skip -->
 ```python
-routes = results.get_production_routes(material_id=mid, product="Ta183", step=0)
+routes = results.get_production_routes(material_id=mid, product="Ta183", step=1)
 for route in routes or []:          # None if the material or the step is unknown
     print(f"{route['route']:<32} {route['share']:.1%}")
 
@@ -806,7 +938,7 @@ The flux-weighted isomeric branching comes from the same place:
 
 <!-- doctest: skip -->
 ```python
-branching = results.get_isomeric_branching(material_id=mid, step=0) or []
+branching = results.get_isomeric_branching(material_id=mid, step=1) or []
 branching[0]
 # {'parent': 'W186', 'reaction': '(n,2n)', 'production': 9.35e-14,
 #  'split': [('W185_m1', 0.535), ('W185', 0.465)]}
@@ -840,7 +972,7 @@ parent's removal rate rests on anything the evaluation does not give:
 
 <!-- doctest: skip -->
 ```python
-report = results.get_branching_report(material_id=mid, step=0)
+report = results.get_branching_report(material_id=mid, step=1)
 if report is not None:
     channel = report["channels"][0]
     channel["parent"], channel["reaction"], channel["representation"]
@@ -884,7 +1016,7 @@ the spectrum that drove it:
 <!-- doctest: skip -->
 ```python
 capture = results.get_reaction_rate_spectrum(
-    material_id=mid, nuclide="W186", kind="(n,gamma)", step=0
+    material_id=mid, nuclide="W186", kind="(n,gamma)", step=1
 ) or {}
 
 edges = capture["boundaries"]     # group boundaries in eV, one longer than rates
@@ -1050,6 +1182,37 @@ irradiated schedule whose material has no drivable nuclide is therefore refused
 up front, naming both what the material holds and what the network has reactions
 for. A decay-only schedule is exempt, since driving nothing is correct for it.
 
+## Output
+
+`yani.verbose` lists what yani prints, as independent flags named as yamc's
+`Model(verbose=...)` names them. It is one setting with `yamc.verbose`.
+
+- `"progress"`: library downloads, and the replicas a `DataUncertainty` run has
+  done, with how many sigmas are still above its convergence target.
+- `"eta"`: elapsed time on those lines, and the time left when the replica count
+  is fixed. Implies `"progress"`.
+- `"summary"`: one line per material at the end of a `DataUncertainty` run
+  (replicas, how the sigmas ended against the target, the sources perturbed and
+  the share of the reaction rate with covariance data), covariance repairs
+  counted in one line, and notices about the data a run reads (a newer release,
+  an offline fallback).
+- `"nuclear_data"`: one line per nuclear-data file as it loads.
+- `"data_gaps"`: every data gap in full, however small, and each covariance
+  repair with its library and reactions.
+
+The default is `["progress", "eta", "summary"]`. An empty list prints nothing
+but warnings: a data gap that holds 0.1% or more of a rate warns whatever the
+setting, since it can change an answer. Everything printed is also in the
+results (`get_data_uncertainty_info()`, the data-gap accessors), so a silent run
+loses nothing.
+
+<!-- doctest: skip -->
+```python
+yani.verbose = []                          # silent, for scripts
+yani.verbose = ["summary", "data_gaps"]    # no progress, every gap in full
+print(yani.verbose)                        # ['summary', 'data_gaps']
+```
+
 ## Where the data comes from
 
 A keyword is resolved on first use, once per process, to the library's current
@@ -1057,9 +1220,13 @@ published release: a dated folder such as `2026-10-10.1` with a manifest listing
 every file in it with its size and sha256. The sections needed are downloaded
 from that release, each checked against the manifest (a byte range against its
 own hash) before it is kept, then reused. A file that does not match is refused
-with an error naming it, never cached. Only the sections activation reads are
+with an error naming it, never cached. Which release is current is asked at most
+once an hour: the answer is kept in the cache (`latest.<hour>.json`) and reused
+by every run that starts in the same clock hour, so a run whose files are all
+cached starts without contacting the server. Only the sections activation reads are
 fetched, never a whole library, so this is a small fraction of a transport data
-set. A load of many nuclides fetches them in concurrent batches and prints a
+set; to fetch a whole library ahead of time, see
+[Downloading a whole library](#downloading-a-whole-library). A load of many nuclides fetches them in concurrent batches and prints a
 `Downloaded k of N nuclides` counter as it goes.
 
 The cache is a `yamc` folder in the platform's per-user cache directory, shared
@@ -1081,8 +1248,8 @@ Each release keeps a folder of its own, laid out as the published tree:
 
 There is no setting that moves the cache. To read data from somewhere else,
 point the setting at a local directory instead (below), which bypasses the
-cache. When a newer release is published, the next run downloads what it needs
-from the new release, says so once, and leaves the older folder in place; every
+cache. When a newer release is published, the first run of the next hour
+downloads what it needs from the new release, says so once, and leaves the older folder in place; every
 file of one library a run reads comes from a single release. With no connection,
 yani uses the newest cached release that already holds every file the run needs
 and says which; only a file missing from the cache is then an error.
@@ -1136,8 +1303,10 @@ yani.transmutation_fission_yields = "/data/endf-b8.1"
 
 A copy of every file a published release's `manifest.json` lists, from
 `https://yamc-data.xsplot.com/<keyword>/<release>/`, with the manifest itself
-at the top, is such a folder, and so is a release folder in the cache
-(`<cache dir>/<keyword>/<release>/`) for the files it holds.
+at the top, is such a folder (`yani.download_library` makes one: see
+[Downloading a whole library](#downloading-a-whole-library)), and so is a
+release folder in the cache (`<cache dir>/<keyword>/<release>/`) for the files
+it holds.
 
 Nothing is downloaded. The manifest is read as a published release's is: a
 `format_version` this build does not read is refused with the advice to upgrade,
@@ -1175,8 +1344,8 @@ pprint.pprint(report, sort_dicts=False)
 `ok` is `True` when `missing`, `changed` and `unlisted` are all empty. An
 unlisted file fails the check, because results identify the library by the
 manifest's sha256 and a file the manifest does not list is data that identity
-does not cover. A release folder in the cache holds only the files runs have
-downloaded, so the rest are reported missing.
+does not cover. A release folder in the cache holds only the files runs (or
+`yani.download_library`) have downloaded, so the rest are reported missing.
 
 Wherever a reactions or fission-yields source resolves, the folder must hold
 `reactions.arrow` or `fission_yields.arrow`: one without it is refused, naming
@@ -1185,6 +1354,96 @@ would make every rate through it zero. Set the subsection to `False` to leave
 it out. A bare name that is both a keyword and a folder in the working directory
 (`endf-b8.1` with a folder `./endf-b8.1` beside it) is refused rather than
 guessed at; write `./endf-b8.1` or an absolute path to mean the folder.
+
+### Downloading a whole library
+
+A run downloads only the sections it reads. `yani.download_library` downloads a
+whole library, or the parts of it you name, ahead of time: every file of the
+release the keyword resolves to now, each checked against the size and sha256 its
+`manifest.json` gives it, as every download is.
+
+By default the files go into the release's folder in the cache, where a run looks
+first, so every later run that names the keyword finds them there with no
+connection, and nothing about the run changes:
+
+<!-- doctest: skip -->
+```python
+yani.download_library("endf-b8.1", parts=["neutron", "decay", "reactions", "fission_yields", "branching"])
+
+# Later, online or not:
+yani.neutron_cross_section_data = "endf-b8.1"
+yani.transmutation_decay_data = "endf-b8.1"
+```
+
+Files the cache already holds are kept and not fetched again, so running it again
+fetches only what is missing, and an interrupted download resumes.
+
+With `path` the files go into a folder of your own instead, a copy to keep. Only
+the latest release of each library is hosted, so a copy (or a library you build
+yourself, below) is how to hold one release fixed for as long as you like. The
+folder gets the release's `manifest.json` byte for byte, so it is a library
+folder as above: every setting can name it, and `yani.verify_library` checks it:
+
+<!-- doctest: skip -->
+```python
+import pprint
+
+report = yani.download_library("irdff-ii", path="/data/irdff-ii")
+pprint.pprint(report, sort_dicts=False)
+assert yani.verify_library("/data/irdff-ii")["ok"]
+
+yani.transmutation_branch_ratios = "/data/irdff-ii"
+```
+
+Here the cache already held the release, so every file was copied from it
+rather than downloaded:
+
+```text
+{'keyword': 'irdff-ii',
+ 'release': '2026-11-13',
+ 'manifest_sha256': '531a37f2c9e526edc404a586bb1159f9edcbd9656dbeed769cf8204570a4a80b',
+ 'path': '/data/irdff-ii',
+ 'parts': ['branching'],
+ 'file_count': 3,
+ 'total_bytes': 6509599,
+ 'downloaded': 0,
+ 'downloaded_bytes': 0,
+ 'copied': 3,
+ 'copied_bytes': 6509599,
+ 'already_present': 0}
+```
+
+`downloaded` (with `downloaded_bytes`) counts the files fetched from the origin,
+`copied` (with `copied_bytes`) those taken from the cache, and `already_present`
+those the folder held already. A copy takes each file the cache holds from there,
+checked against the manifest, rather than downloading it again, and adds nothing
+to the cache. The folder must be new, empty or an earlier copy of the same
+release, and not inside `yani.cache_dir()`; a folder holding other files, or
+another release's manifest, is refused. Running it again on an earlier copy
+re-hashes the files it holds, keeps those that match the manifest and fetches the
+rest, so it both resumes and repairs.
+
+`parts` chooses what to download, by the names `generate_library` uses:
+`"neutron"`, `"photon"`, `"photonuclear"`, `"thermal"`, `"decay"`, `"reactions"`,
+`"fission_yields"` and `"branching"`. The default is every part the release
+publishes, photon and thermal data included, which activation does not read. A
+name that is not a part is a `ValueError`, and a part the release does not
+publish is refused naming those it does. The release's `NOTICE.md` (who made the
+library, what to cite) comes with any selection. A copy of some parts keeps the
+whole release's manifest, so `yani.verify_library` reports the other parts'
+files as `missing` until they are downloaded too. Temperatures cannot be chosen:
+a nuclide's files hold all of its temperatures, and the manifest pins each file
+whole.
+
+Files are fetched several nuclides at a time. Each nuclide's files are moved into
+place together once all of them have matched the manifest, so a folder never
+holds half a nuclide, and a `<keyword> release <release>: k of N file(s), x GB of
+y GB` line reports progress. A file that does not match the manifest stops the
+download with an error naming it; so does Ctrl-C, once the files being fetched
+finish. What is in place stays either way, and running again fetches only the
+rest. The data origin must answer, since the release to download is the one it
+names: without a connection `yani.download_library` is an error, while runs go on
+reading what the cache holds.
 
 To build the data yourself from ENDF tapes rather than download it, the
 converters ship on this wheel: see [Making your own data](#making-your-own-data).
@@ -1479,7 +1738,8 @@ yani.convert_photon("photoat-026_Fe_000.endf", "out/photon",
 
 `convert_photonuclear` keeps a photonuclear evaluation (TENDL's gamma
 sublibrary) as evaluated, its MF=3 cross sections on their own grids and every
-original section, without NJOY.
+original section, without NJOY. It is for yamc; see
+[TENDL photonuclear data](https://fusion-neutronics.github.io/yamc-and-yani/yamc/nuclear_data_libraries/#tendl-photonuclear-data) in the yamc docs.
 
 NJOY is needed for the ENDF route and nothing avoids it: an ENDF evaluation
 describes the resonance region with resonance parameters rather than pointwise
@@ -1529,6 +1789,11 @@ fixes its count before the transport, 256 at the default target. The photon
 spectrum line by line and the contact dose are not judged, since their dose
 quantity and build-up are chosen when they are read; every `Estimate` carries
 its own `std_dev_standard_error`.
+
+Ctrl-C does not lose the replicas solved so far: the run stops at the end of
+the 64 it is solving and returns results built from those done, with
+`stopped_early` set in `get_data_uncertainty_info` and `unconverged` saying how
+far each sigma got.
 
 Nine sources can be perturbed, and `DataUncertainty.available_sources()` names
 them:
@@ -1833,7 +2098,7 @@ activity.mean, activity.std_dev     # None below two replicas
 activity.relative_std_dev
 
 results.get_decay_heat_uncertainty(material_id=mid, step=1)
-results.get_contact_dose_uncertainty(material_id=mid, step=1, dose_quantity="effective")
+results.get_contact_dose_uncertainty(material_id=mid, step=1, units="uSv/h")
 results.get_activity_uncertainty(material_id=mid, step=1, by_nuclide=True)   # dict[str, Estimate]
 ```
 
@@ -1937,8 +2202,11 @@ if activity_estimate is not None:
 The evolution includes the initial state, matching `get_nuclide_evolution()`.
 Unknown IDs or unavailable uncertainty results return `None`; they do not
 establish zero uncertainty. The noise tuple holds the replica spread and the
-Monte Carlo noise removed from it. `std_dev_range` describes how well the
-estimated sigma is settled, not a confidence interval on the physical value.
+Monte Carlo noise removed from it. `std_dev_range` is `(std_dev,
+std_dev_correlated)`: the spread with a nuclide's decay photon intensities
+taken as independent and as fully correlated, which differ only for a quantity
+those intensities enter. How well the sigma itself is settled is
+`std_dev_standard_error`.
 
 ## Limits worth knowing
 

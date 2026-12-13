@@ -13,7 +13,6 @@
 use crate::common::pcg32::{expand_seed, pcg_out};
 use crate::common::polyfills::exp_f64;
 use crate::common::rng::{PCG_INCR, PCG_MULT};
-use crate::photon::transport::AR_MAX_SHELLS;
 use crate::GpuContext;
 use cubecl::prelude::*;
 
@@ -27,7 +26,7 @@ pub struct PeSubshellSample {
 }
 
 /// Sample which subshell photo-absorbs. `ar_pe_subshell_xs_log` is the flat
-/// `[energy_point × AR_MAX_SHELLS]` per-subshell **log** XS table;
+/// `[energy_point × shell_stride]` per-subshell **log** XS table;
 /// `mat_pe_off`, `idx_lo`/`idx_hi`, `frac` select and interpolate the energy
 /// row; `ar_ns` is the number of valid subshells. Must be called with
 /// `ar_ns > 0`. THE single source of truth, called by both the test launcher
@@ -40,6 +39,7 @@ pub fn sample_pe_subshell(
     idx_lo: u32,
     idx_hi: u32,
     frac: f64,
+    shell_stride: u32,
     ar_pe_subshell_xs_log: &[f64],
 ) -> PeSubshellSample {
     let mut st = state;
@@ -49,8 +49,8 @@ pub fn sample_pe_subshell(
     let mut total_sub = frac * 0.0_f64;
     let mut s_p1 = 0u32;
     while s_p1 < ar_ns {
-        let off_lo = (mat_pe_off + idx_lo) * AR_MAX_SHELLS + s_p1;
-        let off_hi = (mat_pe_off + idx_hi) * AR_MAX_SHELLS + s_p1;
+        let off_lo = (mat_pe_off + idx_lo) * shell_stride + s_p1;
+        let off_hi = (mat_pe_off + idx_hi) * shell_stride + s_p1;
         let xs_lo_v = ar_pe_subshell_xs_log[off_lo as usize];
         let xs_hi_v = ar_pe_subshell_xs_log[off_hi as usize];
         if !(xs_lo_v == 0.0_f64 && xs_hi_v == 0.0_f64) {
@@ -78,8 +78,8 @@ pub fn sample_pe_subshell(
     let mut sampled_shell = ar_ns - 1u32;
     let mut s_p2 = 0u32;
     while s_p2 < ar_ns && found_pe == 0u32 {
-        let off_lo = (mat_pe_off + idx_lo) * AR_MAX_SHELLS + s_p2;
-        let off_hi = (mat_pe_off + idx_hi) * AR_MAX_SHELLS + s_p2;
+        let off_lo = (mat_pe_off + idx_lo) * shell_stride + s_p2;
+        let off_hi = (mat_pe_off + idx_hi) * shell_stride + s_p2;
         let xs_lo_v = ar_pe_subshell_xs_log[off_lo as usize];
         let xs_hi_v = ar_pe_subshell_xs_log[off_hi as usize];
         if !(xs_lo_v == 0.0_f64 && xs_hi_v == 0.0_f64) {
@@ -119,19 +119,30 @@ fn pe_subshell_kernel(
     if ABSOLUTE_POS >= seeds.len() {
         terminate!();
     }
-    // ar_ns / frac as single-element buffers (this cubecl has no scalar
-    // launch args; the codebase passes scalars this way).
+    // ar_ns, the row stride and frac in small buffers (this cubecl has no
+    // scalar launch args; the codebase passes scalars this way).
     let ar_ns = ns_buf[0usize];
+    let shell_stride = ns_buf[1usize];
     let frac = frac_buf[0usize];
     let state = expand_seed(seeds[ABSOLUTE_POS]);
-    let s = sample_pe_subshell(state, ar_ns, 0u32, 0u32, 1u32, frac, ar_pe_subshell_xs_log);
+    let s = sample_pe_subshell(
+        state,
+        ar_ns,
+        0u32,
+        0u32,
+        1u32,
+        frac,
+        shell_stride,
+        ar_pe_subshell_xs_log,
+    );
     out_shell[ABSOLUTE_POS] = s.shell;
 }
 
 /// Run the photoelectric subshell sampler. `xs_log_two_rows` is the flat
-/// `[2 × AR_MAX_SHELLS]` log-XS table (row 0 / row 1 = the two energy grid
-/// points bracketing the event), `frac` the interpolation factor, `ar_ns`
-/// the valid subshell count. Returns the sampled subshell index per seed.
+/// `[2 × shell_stride]` log-XS table (row 0 / row 1 = the two energy grid
+/// points bracketing the event, `shell_stride` = half its length), `frac`
+/// the interpolation factor, `ar_ns` the valid subshell count. Returns the
+/// sampled subshell index per seed.
 pub fn run_pe_subshell(
     ctx: &GpuContext,
     seeds: &[u32],
@@ -142,7 +153,12 @@ pub fn run_pe_subshell(
     let client = ctx.client();
     let n = seeds.len();
     let seeds_handle = client.create_from_slice(bytemuck::cast_slice(seeds));
-    let ns_handle = client.create_from_slice(bytemuck::cast_slice(&[ar_ns]));
+    assert!(
+        xs_log_two_rows.len().is_multiple_of(2) && ar_ns as usize <= xs_log_two_rows.len() / 2,
+        "xs_log_two_rows holds two rows of at least ar_ns subshells"
+    );
+    let shell_stride = (xs_log_two_rows.len() / 2) as u32;
+    let ns_handle = client.create_from_slice(bytemuck::cast_slice(&[ar_ns, shell_stride]));
     let frac_handle = client.create_from_slice(bytemuck::cast_slice(&[frac]));
     let xs_handle = client.create_from_slice(bytemuck::cast_slice(xs_log_two_rows));
     let out_handle = client.empty(std::mem::size_of_val(seeds));
@@ -156,7 +172,7 @@ pub fn run_pe_subshell(
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
         BufferArg::from_raw_parts(seeds_handle, n),
-        BufferArg::from_raw_parts(ns_handle, 1),
+        BufferArg::from_raw_parts(ns_handle, 2),
         BufferArg::from_raw_parts(frac_handle, 1),
         BufferArg::from_raw_parts(xs_handle, xs_log_two_rows.len()),
         BufferArg::from_raw_parts(out_handle.clone(), n),

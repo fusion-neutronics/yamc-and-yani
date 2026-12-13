@@ -1,15 +1,15 @@
 name: Python CI
 
 on:
-  push:
-    branches: [main]
+  # Not on a push to main: every change reaches main through a pull request,
+  # which already ran this workflow.
   # Every pull request, whatever its base, so a PR stacked on another
   # PR's branch is tested before it is retargeted at main.
   pull_request:
     # The docs sites under docs/yamc and docs/yani are built here against the
     # wheels this run builds, and check_examples.py reads the package READMEs,
     # so only the root README, the developer guide and the licences are prose
-    # that nothing builds. Pushes to main and releases are not filtered.
+    # that nothing builds. Releases are not filtered.
     paths-ignore: ['*.md', 'docs/developer/**', 'LICENSE*']
   release:
     types: [published]
@@ -66,7 +66,7 @@ on:
         default: false
 
 # A newer push to a pull request makes its older run moot, so that run is
-# cancelled. Only pull-request runs: a push to main, a release and a manual
+# cancelled. Only pull-request runs: a release and a manual
 # dispatch always finish, so nothing that builds or publishes is cut short.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -84,6 +84,10 @@ concurrency:
 # runner's environment.
 env:
   CARGO_NET_RETRY: 10
+  # A staged nuclear-data release for scripts/fetch_test_fixtures.py to fetch
+  # the test fixtures from instead of the one latest.json names. Empty, so
+  # latest.json, unless the repository variable is set: see the script.
+  YAMC_FIXTURES_RELEASE: ${{ vars.YAMC_FIXTURES_RELEASE }}
 
 jobs:
   # What this run builds and publishes, decided once, from the event.
@@ -97,6 +101,10 @@ jobs:
   plan:
     name: Plan what this run builds and publishes
     runs-on: ubuntu-latest
+    # Reading a pull request's changed files, below, needs the API.
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       # 'true'/'false' as strings, because expressions compare them as strings.
       build_yamc: ${{ steps.plan.outputs.build_yamc }}
@@ -104,13 +112,23 @@ jobs:
       publish_yamc: ${{ steps.plan.outputs.publish_yamc }}
       publish_yani: ${{ steps.plan.outputs.publish_yani }}
       # The version each wheel is built at: the dispatch override if one is
-      # given, else the tag's. Empty for push and pull_request, where the
+      # given, else the tag's. Empty for pull_request, where the
       # wheels keep the committed placeholder.
       yamc_version: ${{ steps.plan.outputs.yamc_version }}
       yani_version: ${{ steps.plan.outputs.yani_version }}
       # The projects whose Pyodide wheel this run publishes, as the JSON list
       # ci-pyodide.yml's `projects` input takes. `[]` when it publishes none.
       pyodide_projects: ${{ steps.plan.outputs.pyodide_projects }}
+      # 'true' for a pull request that changes only prose: the docs sites,
+      # Markdown and licences. Its run builds the one Linux wheel of each
+      # project the docs job installs, and builds those sites and checks their
+      # examples; it skips the other wheels, the tests, MPI, CAD, parity and
+      # stubs, which nothing it changes can break.
+      docs_only: ${{ steps.plan.outputs.docs_only }}
+      # The rows of the linux and yani-wheel matrices: all of them, or only
+      # the Linux x86_64 one the docs job installs when docs_only.
+      linux_rows: ${{ steps.plan.outputs.linux_rows }}
+      yani_rows: ${{ steps.plan.outputs.yani_rows }}
     steps:
       # No checkout: this reads the event, not the tree, which is what keeps it
       # a sub-minute job in front of everything else. Python only to put each
@@ -128,6 +146,8 @@ jobs:
           PUBLISH: ${{ inputs.publish }}
           YAMC_OVERRIDE: ${{ inputs.yamc_version }}
           YANI_OVERRIDE: ${{ inputs.yani_version }}
+          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # Defaults are "nothing", so a case that falls through publishes
@@ -135,6 +155,7 @@ jobs:
           build_yamc=false; build_yani=false
           publish_yamc=false; publish_yani=false
           tagged_yamc=""; tagged_yani=""
+          docs_only=false
 
           case "$GITHUB_EVENT_NAME" in
             release)
@@ -213,10 +234,54 @@ jobs:
               fi
               ;;
             *)
-              # push and pull_request: build and test everything, publish
-              # nothing. That is ordinary CI, and this change leaves it alone.
-              build_yamc=true; build_yani=true ;;
+              # pull_request: build and test everything, publish
+              # nothing. That is ordinary CI.
+              build_yamc=true; build_yani=true
+              # Unless every file the pull request changes is prose. The
+              # Rust, wasm and Pyodide workflows already skip such a change
+              # (their paths-ignore); this one still builds the docs sites
+              # against the wheels it builds. An empty list, or the API
+              # failing, keeps the full run.
+              if [ -n "${PR:-}" ] && files="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename')" && [ -n "$files" ]; then
+                docs_only=true
+                while IFS= read -r f; do
+                  case "$f" in
+                    docs/*|*.md|LICENSE*) ;;
+                    *) docs_only=false; echo "not prose: $f"; break ;;
+                  esac
+                done <<< "$files"
+              fi
+              ;;
           esac
+
+          # The wheel matrices' rows, kept here so a docs-only run can drop
+          # all but the Linux x86_64 ones. yamc publishes no sdist and yani
+          # none either, so a platform without a row is one where
+          # `pip install` fails outright.
+          #
+          # ARM Linux (aarch64): most cloud ARM machines, Apple silicon
+          # containers and ARM HPC nodes. On GitHub's ARM runner, so the
+          # aarch64 manylinux container runs natively and its wheel is imported
+          # like any other row: cross-compiling from x86_64 cannot work,
+          # because maturin runs the container's interpreter to read its
+          # metadata, and an aarch64 binary on an x86_64 host is an exec format
+          # error before any build starts.
+          #
+          # yani's Linux rows use the manylinux container's own interpreter,
+          # not the runner's.
+          linux_x86='{"target": "x86_64", "runs-on": "ubuntu-latest"}'
+          linux_arm='{"target": "aarch64", "runs-on": "ubuntu-24.04-arm"}'
+          yani_x86='{"name": "linux-x86_64", "runs-on": "ubuntu-latest", "target": "x86_64", "interpreter": "-i /opt/python/cp310-cp310/bin/python", "manylinux": "auto"}'
+          yani_win='{"name": "windows-x64", "runs-on": "windows-latest", "target": "x64", "interpreter": "", "manylinux": "auto"}'
+          yani_mac='{"name": "macos-aarch64", "runs-on": "macos-15", "target": "aarch64-apple-darwin", "interpreter": "", "manylinux": "auto"}'
+          yani_arm='{"name": "linux-aarch64", "runs-on": "ubuntu-24.04-arm", "target": "aarch64", "interpreter": "-i /opt/python/cp310-cp310/bin/python", "manylinux": "auto"}'
+          if [ "$docs_only" = true ]; then
+            linux_rows="[$linux_x86]"
+            yani_rows="[$yani_x86]"
+          else
+            linux_rows="[$linux_x86, $linux_arm]"
+            yani_rows="[$yani_x86, $yani_win, $yani_mac, $yani_arm]"
+          fi
 
           pyodide=()
           if [ "$publish_yamc" = true ]; then pyodide+=('"yamc"'); fi
@@ -253,6 +318,9 @@ jobs:
             echo "yamc_version=$yamc_version"
             echo "yani_version=$yani_version"
             echo "pyodide_projects=[$(IFS=,; echo "${pyodide[*]-}")]"
+            echo "docs_only=$docs_only"
+            echo "linux_rows=$linux_rows"
+            echo "yani_rows=$yani_rows"
           } | tee -a "$GITHUB_OUTPUT"
 
   # The wasm blobs the yamc wheel ships.
@@ -380,16 +448,22 @@ jobs:
     # This is also the job the test matrix below hangs off, so skipping it here
     # is most of the runner time a yani-only release used to burn.
     if: needs.plan.outputs.build_yamc == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runs-on }}
     strategy:
+      # yamc publishes no sdist, so a platform without a wheel here is one
+      # where `pip install yamc` fails outright. One platform's failure should
+      # not cancel the other's build.
+      fail-fast: false
       matrix:
-        target: [x86_64]
+        # x86_64 and aarch64 (ARM Linux), or x86_64 alone for a docs-only
+        # pull request: see the plan job.
+        include: ${{ fromJSON(needs.plan.outputs.linux_rows) }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Set yamc's version
         # The version the tag (or a dispatch override) names, written into
-        # project.version. Skipped on push and pull_request, which build the
+        # project.version. Skipped on pull_request, which builds the
         # committed placeholder.
         if: needs.plan.outputs.yamc_version != ''
         shell: bash
@@ -473,41 +547,15 @@ jobs:
       # row exists.
       fail-fast: false
       matrix:
-        include:
-          - name: linux-x86_64
-            runs-on: ubuntu-latest
-            target: x86_64
-            # The manylinux container's own interpreter, not the runner's.
-            interpreter: "-i /opt/python/cp310-cp310/bin/python"
-            manylinux: auto
-          - name: windows-x64
-            runs-on: windows-latest
-            target: x64
-            interpreter: ""
-            manylinux: auto
-          - name: macos-aarch64
-            runs-on: macos-15
-            target: aarch64-apple-darwin
-            interpreter: ""
-            manylinux: auto
-          # ARM Linux, which is most of the cloud and every Apple silicon
-          # container. On GitHub's ARM runner, so the aarch64 manylinux
-          # container runs natively and the wheel is imported below like any
-          # other row. Cross-compiling this from x86_64 instead cannot work
-          # here: maturin runs the container's interpreter to read its
-          # metadata, and an aarch64 binary on an x86_64 host is an exec
-          # format error before any build starts.
-          - name: linux-aarch64
-            runs-on: ubuntu-24.04-arm
-            target: aarch64
-            interpreter: "-i /opt/python/cp310-cp310/bin/python"
-            manylinux: auto
+        # linux-x86_64, windows-x64, macos-aarch64 and linux-aarch64, or
+        # linux-x86_64 alone for a docs-only pull request: see the plan job.
+        include: ${{ fromJSON(needs.plan.outputs.yani_rows) }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Set yani's version
         # The version the tag (or a dispatch override) names, written into
-        # project.version. Skipped on push and pull_request, which build the
+        # project.version. Skipped on pull_request, which builds the
         # committed placeholder.
         if: needs.plan.outputs.yani_version != ''
         shell: bash
@@ -568,8 +616,9 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          pip install pytest
-          pip install packages/yani/dist/yani-*.whl
+          # The test extra is the one list of what the tests import.
+          wheel=$(ls packages/yani/dist/yani-*.whl)
+          pip install "${wheel}[test]"
           python -c "import yani; print('yani', yani.__version__)"
           pytest packages/yani/tests -v
 
@@ -583,7 +632,9 @@ jobs:
   # Build wheels for Windows
   windows:
     needs: [plan, wasm-blobs]
-    if: needs.plan.outputs.build_yamc == 'true'
+    if: >-
+      needs.plan.outputs.build_yamc == 'true' &&
+      needs.plan.outputs.docs_only != 'true'
     runs-on: windows-latest
     strategy:
       matrix:
@@ -593,7 +644,7 @@ jobs:
 
       - name: Set yamc's version
         # The version the tag (or a dispatch override) names, written into
-        # project.version. Skipped on push and pull_request, which build the
+        # project.version. Skipped on pull_request, which builds the
         # committed placeholder.
         if: needs.plan.outputs.yamc_version != ''
         shell: bash
@@ -652,14 +703,16 @@ jobs:
   # Build wheels for macOS (Apple Silicon only)
   macos:
     needs: [plan, wasm-blobs]
-    if: needs.plan.outputs.build_yamc == 'true'
+    if: >-
+      needs.plan.outputs.build_yamc == 'true' &&
+      needs.plan.outputs.docs_only != 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
 
       - name: Set yamc's version
         # The version the tag (or a dispatch override) names, written into
-        # project.version. Skipped on push and pull_request, which build the
+        # project.version. Skipped on pull_request, which builds the
         # committed placeholder.
         if: needs.plan.outputs.yamc_version != ''
         shell: bash
@@ -713,7 +766,7 @@ jobs:
   # The Pyodide (Emscripten) wheels, which yamc and yani publish
   # alongside the native ones: `micropip.install("yani")` in a browser
   # resolves one from PyPI. ci-pyodide.yml builds each and smoke-tests it
-  # inside Pyodide, and runs on its own for pushes and pull requests. It is
+  # inside Pyodide, and runs on its own for pull requests. It is
   # called from here only for the projects this run publishes, because the
   # trusted publishers are bound to this file and the uploads have to come
   # from the publish jobs below. Its artifacts are `wheels-pyodide-<project>`,
@@ -742,7 +795,9 @@ jobs:
     # Builds the transport extension from source rather than from the wheel
     # artifacts, so it needs no wheel job. It is still yamc-only work, and a
     # yani release has no use for it.
-    if: needs.plan.outputs.build_yamc == 'true'
+    if: >-
+      needs.plan.outputs.build_yamc == 'true' &&
+      needs.plan.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -886,7 +941,7 @@ jobs:
         # context, and the MPI test files. The rest of the yamc suite runs,
         # without the mpi feature, in the Rust tests workflow, and running all
         # of it again here took over 20 minutes on each of two runners.
-        # Everywhere else (pushes to main, releases): the whole yamc suite with
+        # Everywhere else (releases, a manual dispatch): the whole yamc suite with
         # the mpi feature on, so every code path is also checked against the
         # real MPI calls on a single rank.
         shell: bash
@@ -914,7 +969,9 @@ jobs:
     # and a failed wheel build still stops this. The condition only adds the
     # case the cascade cannot express on its own: nothing to test when nothing
     # was built.
-    if: needs.plan.outputs.build_yamc == 'true'
+    if: >-
+      needs.plan.outputs.build_yamc == 'true' &&
+      needs.plan.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       # GitHub-hosted runners hit "shutdown signal" infra flakes about once
@@ -926,23 +983,22 @@ jobs:
       # Only the oldest and newest supported Python: middle versions exercise
       # the same abi3 wheel and rarely surface unique regressions.
       #
-      # A pull request runs both on Linux and one on each other platform (the
-      # oldest on Windows, the newest on macOS), so both ends are covered
-      # somewhere and the macOS pool, the one PRs queue on, carries one job
-      # instead of two. A push to main runs all six.
+      # A pull request runs both on x86_64 Linux and one on each other
+      # platform (the oldest on Windows, the newest on macOS and ARM Linux), so
+      # both ends are covered somewhere and the macOS pool, the one PRs queue
+      # on, carries one job instead of two. A manual dispatch runs all eight.
       #
-      # A release runs the pull-request four. It tags a commit on main whose
-      # push already ran all six against the same source, so the release run
+      # A release runs the pull-request five, so the release run
       # tests what it built on every platform and both Python ends, and `collect`
-      # gates publishing on that. The two it drops are the second macOS and
-      # Windows jobs, and the macOS one is the job most likely to wait on
-      # GitHub's macOS pool: the yamc 0.21.0 release first failed to publish
+      # gates publishing on that. The three it drops are the second macOS,
+      # Windows and ARM Linux jobs, and the macOS one is the job most likely
+      # to wait on GitHub's macOS pool: the yamc 0.21.0 release first failed to publish
       # because a macos-15 job was never picked up and was cancelled.
       matrix:
         include: >-
           ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'release')
-          && '[{"os":"ubuntu-latest","python-version":"3.10"},{"os":"ubuntu-latest","python-version":"3.14"},{"os":"windows-latest","python-version":"3.10"},{"os":"macos-15","python-version":"3.14"}]'
-          || '[{"os":"ubuntu-latest","python-version":"3.10"},{"os":"ubuntu-latest","python-version":"3.14"},{"os":"windows-latest","python-version":"3.10"},{"os":"windows-latest","python-version":"3.14"},{"os":"macos-15","python-version":"3.10"},{"os":"macos-15","python-version":"3.14"}]') }}
+          && '[{"os":"ubuntu-latest","python-version":"3.10"},{"os":"ubuntu-latest","python-version":"3.14"},{"os":"windows-latest","python-version":"3.10"},{"os":"macos-15","python-version":"3.14"},{"os":"ubuntu-24.04-arm","python-version":"3.14"}]'
+          || '[{"os":"ubuntu-latest","python-version":"3.10"},{"os":"ubuntu-latest","python-version":"3.14"},{"os":"windows-latest","python-version":"3.10"},{"os":"windows-latest","python-version":"3.14"},{"os":"macos-15","python-version":"3.10"},{"os":"macos-15","python-version":"3.14"},{"os":"ubuntu-24.04-arm","python-version":"3.10"},{"os":"ubuntu-24.04-arm","python-version":"3.14"}]') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -957,6 +1013,8 @@ jobs:
         run: |
           if [[ "${{ matrix.os }}" == "ubuntu-latest" ]]; then
             echo "name=wheels-linux-x86_64" >> $GITHUB_OUTPUT
+          elif [[ "${{ matrix.os }}" == "ubuntu-24.04-arm" ]]; then
+            echo "name=wheels-linux-aarch64" >> $GITHUB_OUTPUT
           elif [[ "${{ matrix.os }}" == "windows-latest" ]]; then
             echo "name=wheels-windows-x64" >> $GITHUB_OUTPUT
           elif [[ "${{ matrix.os }}" == "macos-15" ]]; then
@@ -973,9 +1031,10 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest numpy pandas pyarrow h5py
-          # Install the abi3 wheel (works with any Python 3.9+)
-          python -m pip install dist/*.whl
+          # The abi3 wheel (works with any Python 3.10+) with its test extra,
+          # the one list of what the tests import (packages/yamc/pyproject.toml).
+          wheel=$(ls dist/yamc-*.whl)
+          python -m pip install "${wheel}[test]"
 
       # The cache below is keyed on the release latest.json names, so
       # a new release starts from a fresh cache rather than restoring
@@ -1027,7 +1086,9 @@ jobs:
   test-cad:
     name: Test the CAD pipeline
     needs: [plan, linux]
-    if: needs.plan.outputs.build_yamc == 'true'
+    if: >-
+      needs.plan.outputs.build_yamc == 'true' &&
+      needs.plan.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -1046,9 +1107,8 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest numpy pyarrow h5py
           wheel=$(ls dist/yamc-*.whl)
-          python -m pip install "${wheel}[cad]"
+          python -m pip install "${wheel}[test,cad]"
 
       - name: Resolve nuclear-data release
         id: fixtures-release
@@ -1072,6 +1132,9 @@ jobs:
           pytest packages/yamc/tests/cad
           # the unit tests that importorskip cadquery
           pytest $(grep -l 'importorskip("cadquery")' packages/yamc/tests/unit_tests/*.py)
+          # the unit tests that importorskip vtk, which the cad extra brings in:
+          # they open the to_vtkhdf files with VTK's own reader
+          pytest $(grep -l 'importorskip("vtk")' packages/yamc/tests/unit_tests/*.py)
 
       - name: Run the CAD examples
         shell: bash
@@ -1104,7 +1167,8 @@ jobs:
     # and there is no parity to check with one of them.
     if: >-
       needs.plan.outputs.build_yamc == 'true' &&
-      needs.plan.outputs.build_yani == 'true'
+      needs.plan.outputs.build_yani == 'true' &&
+      needs.plan.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -1134,9 +1198,9 @@ jobs:
           python -m pip install --upgrade pip
           # pyarrow is not optional here. test_yani_yamc_converter_parity reads
           # the Arrow both wheels wrote back through it, so an environment
-          # without it compares nothing.
-          python -m pip install pytest pyarrow
-          python -m pip install dist-yamc/*.whl dist-yani/*.whl
+          # without it compares nothing. yamc's test extra brings it in.
+          yamc_wheel=$(ls dist-yamc/yamc-*.whl)
+          python -m pip install "${yamc_wheel}[test]" dist-yani/*.whl
           # The two extension modules must coexist rather than merely install.
           python -c "import yamc, yani; assert yamc.Material is not yani.Material; print(yamc.__version__, yani.__version__)"
           # Each wheel names the commit it was built from and says it was clean.
@@ -1193,13 +1257,14 @@ jobs:
     name: Stubs + type checking
     # Ordered after yani-wheel so "yani works with no transport stack
     # installed" is established before `maturin develop` below brings yamc in.
-    needs: [yani-wheel]
+    needs: [plan, yani-wheel]
     # `needs` here is ORDERING ONLY, and `!cancelled()` is what makes it so: it
     # opts out of the default success() gating, so no outcome of yani-wheel can
     # take this job with it. Both outcomes would, otherwise. A yamc-only
     # release skips yani-wheel, and a failed yani-wheel is exactly the run whose
-    # repo-wide lint and stub drift you still want reported.
-    if: ${{ !cancelled() }}
+    # repo-wide lint and stub drift you still want reported. A docs-only pull
+    # request changes no code, stub or type, so it skips this.
+    if: ${{ !cancelled() && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -1327,7 +1392,7 @@ jobs:
           # `#[gen_stub(override_type(...))]` override survived: with the bare
           # `typing.Any` pyo3-stub-gen infers, these three lines go quiet.
           echo "$out" | grep -q 'Argument "mesh" to "WeightWindowBounds".*expected "RegularRectangularMesh".*\[arg-type\]' || { echo "::error::missing expected WeightWindowBounds mesh [arg-type] error" >&2; exit 1; }
-          echo "$out" | grep -q 'Argument "mesh" to "WeightWindowGeneratorDeGVR".*expected "RegularRectangularMesh".*\[arg-type\]' || { echo "::error::missing expected WeightWindowGeneratorDeGVR mesh [arg-type] error" >&2; exit 1; }
+          echo "$out" | grep -q 'Argument "mesh" to "WeightWindowGeneratorDeGVR".*expected "RegularRectangularMesh[^"]*".*\[arg-type\]' || { echo "::error::missing expected WeightWindowGeneratorDeGVR mesh [arg-type] error" >&2; exit 1; }
           echo "$out" | grep -q 'Argument "particle" to "WeightWindowGeneratorDeGVR".*\[arg-type\]' || { echo "::error::missing expected WeightWindowGeneratorDeGVR particle [arg-type] error" >&2; exit 1; }
           echo "Stubs correctly rejected the negative cases."
 
@@ -1412,7 +1477,8 @@ jobs:
               sys.exit(0 if ok else "the yamc reference is missing or untyped")
           undocumented = {f"{a}_{k}" for a in ("get", "set") for k in (
               "neutron_cross_section_data", "photon_cross_section_data", "transmutation_reactions",
-              "transmutation_decay_data", "transmutation_fission_yields", "transmutation_branch_ratios")}
+              "transmutation_decay_data", "transmutation_fission_yields", "transmutation_branch_ratios",
+              "verbose")}
           missing = sorted({n for n in mod.__all__ if not n.startswith("_")} - undocumented - rendered)
           print(f"{site} {mod.__version__}: {len(rendered)} members rendered")
           sys.exit(f"not in the yani reference: {missing}" if missing else 0)
@@ -1425,12 +1491,19 @@ jobs:
           path: docs/${{ matrix.site }}/site
           retention-days: 7
 
-  # The splash page and both sites as one GitHub Pages deployment, on a
-  # release, so the published docs describe what is on PyPI, or on a dispatch
-  # from main with deploy_docs ticked (to republish without releasing). The
-  # github-pages environment must allow the release tags (Settings >
-  # Environments > github-pages > deployment branches and tags: `yamc-*`,
-  # `yani-*`), since by default it accepts only the default branch.
+  # The splash page, both docs sites and both online pages (yamc-online and
+  # yani-online, from online/) as one GitHub Pages deployment, on a release,
+  # so the published docs describe what is on PyPI, or on a dispatch from main
+  # with deploy_docs ticked (to republish without releasing). The github-pages
+  # environment must allow the release tags (Settings > Environments >
+  # github-pages > deployment branches and tags: `yamc-*`, `yani-*`), since by
+  # default it accepts only the default branch.
+  #
+  # After `assert-published`, when the run publishes: each online page pins the
+  # newest release on PyPI when it is built (online/versions.mjs), so it has to
+  # be built once this release is there, and the docs go out with it rather
+  # than ahead of a release that then fails. ci-pyodide.yml checks both pages
+  # on every pull request, against the wheels built from it.
   #
   # Assembling the Pages artifact and deploying it are two jobs, not two steps.
   # deploy-pages looks the artifact up by listing the run's artifacts, and that
@@ -1441,10 +1514,11 @@ jobs:
   # uploading a second `github-pages` artifact into the same run.
   docs-pages-artifact:
     name: Assemble the GitHub Pages site
-    needs: [plan, docs]
+    needs: [plan, docs, assert-published]
     if: >-
       ${{ !cancelled() &&
           needs.docs.result == 'success' &&
+          needs['assert-published'].result != 'failure' &&
           (github.event_name == 'release' ||
            (github.event_name == 'workflow_dispatch' && inputs.deploy_docs)) }}
     runs-on: ubuntu-latest
@@ -1459,6 +1533,40 @@ jobs:
           name: site-yani
           path: _site/yani
       - run: cp docs/index.html _site/index.html
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: wasm32
+          cache-on-failure: true
+      - name: Build the yani-online solver
+        working-directory: crates/yani-wasm
+        run: |
+          for attempt in 1 2 3; do
+            if curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep "$((attempt * 5))"
+          done
+          wasm-pack build --target web --out-dir pkg
+      - name: Build the online pages
+        run: |
+          set -euo pipefail
+          for project in yamc yani; do
+            (cd "online/$project" && node build.mjs) | tee -a "$GITHUB_STEP_SUMMARY"
+            cp -r "online/$project/dist" "_site/$project-online"
+          done
+
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

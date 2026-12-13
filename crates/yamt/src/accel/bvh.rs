@@ -846,6 +846,78 @@ impl Bvh {
         }
     }
 
+    /// Call `visit(a, b)` for every primitive `a` of this tree and `b` of
+    /// `other` whose leaves' bounds come within `margin` of each other, until
+    /// it returns true; returns whether it did. Descends both trees at once,
+    /// so the work follows the region where the two sets of primitives are
+    /// close, not the product of their sizes.
+    pub fn overlapping_leaves<F>(&self, other: &Bvh, margin: f64, mut visit: F) -> bool
+    where
+        F: FnMut(u32, u32) -> bool,
+    {
+        #[derive(Clone, Copy)]
+        struct Child {
+            lo: [f64; 3],
+            hi: [f64; 3],
+            meta: u64,
+        }
+        let (Some(ra), Some(rb)) = (&self.root_bounds, &other.root_bounds) else {
+            return false;
+        };
+        let root = |b: &Aabb| Child {
+            lo: b.min,
+            hi: b.max,
+            meta: Bvh4Node::make_interior_meta(0),
+        };
+        fn children(tree: &Bvh, c: Child) -> impl Iterator<Item = Child> + '_ {
+            let node = &tree.nodes[Bvh4Node::child_offset(c.meta) as usize];
+            (0..node.num_children as usize).map(move |i| Child {
+                lo: [
+                    node.child_min_x[i],
+                    node.child_min_y[i],
+                    node.child_min_z[i],
+                ],
+                hi: [
+                    node.child_max_x[i],
+                    node.child_max_y[i],
+                    node.child_max_z[i],
+                ],
+                meta: node.child_meta[i],
+            })
+        }
+        let leaf = |c: Child| Bvh4Node::is_child_leaf(c.meta);
+        let size = |c: Child| (0..3).map(|k| c.hi[k] - c.lo[k]).sum::<f64>();
+        let mut stack = vec![(root(ra), root(rb))];
+        while let Some((a, b)) = stack.pop() {
+            if (0..3).any(|k| a.lo[k] > b.hi[k] + margin || b.lo[k] > a.hi[k] + margin) {
+                continue;
+            }
+            match (leaf(a), leaf(b)) {
+                (true, true) => {
+                    let (oa, ob) = (
+                        Bvh4Node::child_offset(a.meta),
+                        Bvh4Node::child_offset(b.meta),
+                    );
+                    for i in oa..oa + Bvh4Node::child_count(a.meta) {
+                        for j in ob..ob + Bvh4Node::child_count(b.meta) {
+                            if visit(self.indices[i as usize], other.indices[j as usize]) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                // Split the interior side, or the larger box when both are.
+                (false, true) => stack.extend(children(self, a).map(|c| (c, b))),
+                (true, false) => stack.extend(children(other, b).map(|c| (a, c))),
+                (false, false) if size(a) >= size(b) => {
+                    stack.extend(children(self, a).map(|c| (c, b)))
+                }
+                (false, false) => stack.extend(children(other, b).map(|c| (a, c))),
+            }
+        }
+        false
+    }
+
     /// Find all primitives whose AABB contains the given point.
     /// Calls `test_fn` for each candidate and returns the first that returns `true`.
     pub fn point_query<F>(&self, point: [f64; 3], mut test_fn: F) -> Option<u32>

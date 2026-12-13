@@ -131,7 +131,8 @@ fn rectangular_mesh(mesh: &Bound<'_, PyAny>, owner: &str) -> PyResult<PyRegularR
     })
 }
 
-/// A mesh-based weight-window map applied at collisions: a particle whose
+/// A mesh-based weight-window map, applied at collisions and as particles
+/// enter window voxels (see ``checks``): a particle whose
 /// weight exceeds the local upper bound is split into equal-weight copies
 /// (capped by ``max_split``), one at or below the lower bound plays Russian
 /// roulette (survivor weight ``survival_factor * lower``), and one below
@@ -161,6 +162,38 @@ fn rectangular_mesh(mesh: &Bound<'_, PyAny>, owner: &str) -> PyResult<PyRegularR
 ///     max_split: Maximum copies produced in one split event (default 10).
 ///     weight_floor: Absolute weight below which a particle plays roulette
 ///         with the floor as its survivor weight (default 1e-38).
+///     checks: Where the windows are checked, any of ``"collision"``,
+///         ``"entry"`` (as a particle enters a window voxel, against that
+///         voxel's window) and ``"exit"`` (as it leaves one, against the
+///         window it leaves). At collisions only, a particle crossing several
+///         voxels in one flight (a duct, a void, thin material) keeps the
+///         weight of its last collision however far the windows fall on the
+///         way; checks at crossings correct that, at the cost of stopping the
+///         flight at the face. Unbiased either way. ``None`` (default):
+///         ``["collision", "entry"]`` under ``tracking_mode="surface"``, and
+///         ``["collision"]`` under delta tracking, which has no flight from
+///         face to face to stop at. Checks set to include ``"entry"`` or
+///         ``"exit"`` need surface tracking.
+///     crossing_factor: At a crossing, act only when the weight is more than
+///         this factor outside the window (default 3; 1 acts whenever it is
+///         outside). A larger factor leaves small corrections to the next
+///         collision and stops flights only where the windows have moved
+///         far.
+///     interpolated: Blend the window at a point between the centres of the
+///         eight voxels around it (the bounds' logarithms, weighted
+///         trilinearly) instead of taking the window of the voxel the point
+///         is in, so windows that fall steeply from voxel to voxel fall
+///         smoothly rather than in steps at the faces (default False).
+///     scatter_aim: Aim scatters at the cell and mesh tally regions the
+///         scattered particle can reach uncollided (default True): with
+///         photon windows a photon's coherent and incoherent scatters and
+///         the photons born evenly over directions (prompt photons, a
+///         positron's two annihilation photons), with neutron windows a
+///         neutron's elastic scatters. The outcome is kept from several
+///         physical draws by its importance and the weight corrected, so
+///         every result's expectation is unchanged; it catches the particle
+///         a wall scatters into a duct's narrow streaming cone, which windows
+///         alone leave to arrive unsplit and far above them.
 #[gen_stub_pyclass]
 #[pyclass(module = "yamc._core", name = "WeightWindowBounds", from_py_object)]
 #[derive(Clone)]
@@ -176,6 +209,36 @@ pub struct PyWeightWindowBounds {
 pub struct WindowGeneration {
     pub report: yamc::model::DeGVRReport,
     pub field: usize,
+}
+
+/// Window checks from the names in `checks` (`None`: the default for the
+/// tracking, see `WeightWindowBounds::checks_for`).
+fn window_checks(
+    checks: Option<&[String]>,
+) -> PyResult<Option<yamc::variance_reduction::WindowChecks>> {
+    let Some(checks) = checks else {
+        return Ok(None);
+    };
+    let mut out = yamc::variance_reduction::WindowChecks {
+        collision: false,
+        entry: false,
+        exit: false,
+    };
+    for name in checks {
+        match name.as_str() {
+            "collision" => out.collision = true,
+            "entry" => out.entry = true,
+            "exit" => out.exit = true,
+            other => {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "checks takes \"collision\", \"entry\" and \"exit\", got {other:?}"
+                )));
+            }
+        }
+    }
+    out.validate()
+        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    Ok(Some(out))
 }
 
 /// One pass of a DeGVR generation, for the field a window came from.
@@ -202,7 +265,7 @@ fn degvr_pass_dict<'py>(
 #[pymethods]
 impl PyWeightWindowBounds {
     #[new]
-    #[pyo3(signature = (mesh, lower_bounds, upper_bounds=None, ratio=5.0, energy_bins=None, particle="neutron", survival_factor=3.0, max_split=10, weight_floor=1e-38))]
+    #[pyo3(signature = (mesh, lower_bounds, upper_bounds=None, ratio=5.0, energy_bins=None, particle="neutron", survival_factor=3.0, max_split=10, weight_floor=1e-38, checks=None, crossing_factor=3.0, interpolated=false, scatter_aim=true))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         #[gen_stub(override_type(type_repr = "RegularRectangularMesh"))] mesh: &Bound<'_, PyAny>,
@@ -214,6 +277,13 @@ impl PyWeightWindowBounds {
         survival_factor: f64,
         max_split: u32,
         weight_floor: f64,
+        #[gen_stub(override_type(
+            type_repr = "typing.Sequence[typing.Literal[\"collision\", \"entry\", \"exit\"]] | None"
+        ))]
+        checks: Option<Vec<String>>,
+        crossing_factor: f64,
+        interpolated: bool,
+        scatter_aim: bool,
     ) -> PyResult<Self> {
         let particle = match particle {
             "neutron" => ParticleType::Neutron,
@@ -249,6 +319,11 @@ impl PyWeightWindowBounds {
             survival_factor,
             max_split,
             weight_floor,
+            checks: window_checks(checks.as_deref())?,
+            crossing_factor,
+            interpolated,
+            scatter_aim,
+            direction_lobes: None,
         };
         inner
             .validate()
@@ -271,7 +346,87 @@ impl PyWeightWindowBounds {
     ///   ``weight_window_stats`` (as ``TransportResults.weight_window_stats``;
     ///   ``None`` for the fiducial pass, which runs without windows).
     ///   ``bin_relative_error`` is the relative error 95% of this particle's
-    ///   scored window-mesh bins reached, which ``relative_error`` watches.
+    ///   scored window-mesh bins reached, which ``relative_error`` watches;
+    ///   with ``energy_bins="auto"``, of its flux summed over energy, which
+    ///   the stop watches there rather than the fine groups. When the
+    ///   probe's windows stood in for the chosen mesh's flux passes
+    ///   (``mesh["probe_guided"]``), these are the probe's passes.
+    /// - ``local``: for windows generated with ``targets``, a dict with the
+    ///   ``targets``' cell ids, the ``reverse`` pass from them, the ``ramp``
+    ///   of passes (each with its ``density_factor``), ``corridor_voxels``
+    ///   of the ``scored_voxels``, and for a coupled run's windows the
+    ///   full-density ``importance`` pass that estimated both particles'
+    ///   forward importances (``None`` otherwise). ``fiducial`` is then the analog pass from the
+    ///   sources and ``asymptotic`` the full-density pass. ``None`` for global
+    ///   windows.
+    /// - ``importance``: with ``importance=True``, the full-density pass that
+    ///   estimated the windows' forward importances, with ``tallies``, the
+    ///   names of the model's tallies it credited (empty when it credited the
+    ///   flux in the window mesh: a model without tallies, or none of whose
+    ///   tallies scored), ``unreached_tallies``, the model's tallies it never
+    ///   scored and so did not credit, ``known_share``, the share of this
+    ///   particle's window bins whose window came from an importance (the
+    ///   rest kept their flux-based windows), ``unresolved_raised``, how
+    ///   many of those flux-based windows were raised to the lowest window an
+    ///   importance set in their energy group, ``peaks_lowered``, how many
+    ///   of its windows sat more than ``max_split`` above the median of their
+    ///   neighbours and were lowered to that, ``troughs_raised``, how
+    ///   many sat more than ``max_split`` cubed below it and were raised to
+    ///   that (the windows the source particles start in are never moved),
+    ///   ``lobes``, for windows that depend on direction, a dict with
+    ///   ``bins``, how many window bins have a direction lobe,
+    ///   ``median_concentration`` and ``max_concentration`` (a lobe of
+    ///   concentration k falls by e at about ``sqrt(2 / k)`` radians from its
+    ///   peak), or ``None`` for windows without lobes (see
+    ///   ``direction_lobes``), and ``tally_estimates``, the model's tallies
+    ///   as the pass estimated them under its own windows: a dict by tally
+    ///   name of ``mean`` and ``std_dev`` per bin and ``n_histories``
+    ///   (tallies of more than 100,000 bins left out). A run with these
+    ///   windows compares its tallies with them
+    ///   (``tally_disagrees_with_generation``), and
+    ///   ``tally_means_from_probe``, whether the bin means its scores were
+    ///   weighted by came from the adapted mesh's probe rather than a first
+    ///   quarter of the pass; ``None`` otherwise.
+    /// - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
+    ///   passes scored this particle in (two per decade), or with
+    ///   ``importance=True`` the groups its importance was estimated in (one
+    ///   per decade or two), which these windows' ``energy_bins`` were merged
+    ///   from; ``None`` otherwise.
+    /// - ``window_relative_error``: for each window bin, flat in the order of
+    ///   ``lower_bounds``, the relative error of the extrapolated flux the
+    ///   window was built from, NaN where there is no window. The
+    ///   extrapolation ``F (H / F)^(N - 1)`` multiplies the passes' errors by
+    ///   about N, so a bin both passes resolved to 10% carries a window
+    ///   uncertain by about half at N = 5. ``None`` for windows saved before it
+    ///   was recorded.
+    /// - ``source_scale``: the factor the windows were scaled by so the
+    ///   source particles start at their survival weight
+    ///   (``survival_factor * lower``) on average, the geometric mean over
+    ///   4096 sampled source particles. Generation first scales each energy
+    ///   group to its flux peak, which puts a point source in a void there
+    ///   already (a factor of 1); a source spread over voxels of different
+    ///   flux, such as a plasma, moves the windows. ``None`` for a particle no
+    ///   source emits (the photons of a coupled run), whose windows stay
+    ///   scaled to the flux peak, and for windows saved before it was
+    ///   recorded.
+    /// - ``mesh``: when the generation chose the window mesh (no ``mesh``
+    ///   given), how: ``probe_shape``, the voxels of the coarse mesh a short
+    ///   probe generation ran on (``None`` without a probe: windows not from
+    ///   importances, or with ``targets``), ``probe_seconds``, its wall-clock
+    ///   time, ``gradient``, along x, y and z the importance gradient
+    ///   (e-folds per cm) below which 95% of the response crossed the probe's
+    ///   voxel faces (``None`` without a probe or when it resolved no
+    ///   importance: the mesh is then mean-free-path cubes), ``widths``,
+    ///   the chosen voxel widths (cm), and ``probe_guided``, whether the
+    ///   probe's windows stood in for the chosen mesh's flux passes, with its
+    ///   importance pass refining under them (a model with tallies whose
+    ///   probe's flux passes reached their relative error; otherwise the
+    ///   chosen mesh ran its own). ``None`` for a mesh the generator was
+    ///   given.
+    /// - ``decay_photons``: whether the model's photons were its decay
+    ///   photons (``use_decay_photons=True``). Their windows aim at the dose
+    ///   of every emitter as the run scores it, before any time correction
+    ///   (``diagnose()`` notes it).
     ///
     /// A pass that stopped on ``total_particles`` or ``max_runtime`` with
     /// ``bin_relative_error`` above the target left these windows on a flux
@@ -292,7 +447,150 @@ impl PyWeightWindowBounds {
             "asymptotic",
             degvr_pass_dict(py, &g.report.asymptotic, g.field)?,
         )?;
+        d.set_item(
+            "fine_energy_bins",
+            g.report.fine_energy_bins.get(g.field).cloned().flatten(),
+        )?;
+        d.set_item(
+            "window_relative_error",
+            g.report
+                .window_relative_error
+                .get(g.field)
+                .filter(|e| !e.is_empty())
+                .cloned(),
+        )?;
+        d.set_item(
+            "source_scale",
+            g.report.source_scale.get(g.field).copied().flatten(),
+        )?;
+        let local = match &g.report.local {
+            Some(l) => {
+                let ld = PyDict::new(py);
+                ld.set_item("targets", l.targets.clone())?;
+                ld.set_item("reverse", degvr_pass_dict(py, &l.reverse, g.field)?)?;
+                let ramp = pyo3::types::PyList::empty(py);
+                for (density, pass) in &l.ramp {
+                    let pd = degvr_pass_dict(py, pass, g.field)?;
+                    pd.set_item("density_factor", density)?;
+                    ramp.append(pd)?;
+                }
+                ld.set_item("ramp", ramp)?;
+                ld.set_item("corridor_voxels", l.corridor_voxels)?;
+                ld.set_item("scored_voxels", l.scored_voxels)?;
+                let importance = l
+                    .importance
+                    .as_ref()
+                    .map(|p| degvr_pass_dict(py, p, 0))
+                    .transpose()?;
+                ld.set_item("importance", importance)?;
+                Some(ld)
+            }
+            None => None,
+        };
+        d.set_item("local", local)?;
+        let importance = g
+            .report
+            .importance
+            .as_ref()
+            .map(|p| -> PyResult<_> {
+                let pd = degvr_pass_dict(py, p, g.field)?;
+                pd.set_item("tallies", g.report.importance_tallies.clone())?;
+                pd.set_item("unreached_tallies", g.report.importance_unreached.clone())?;
+                pd.set_item(
+                    "known_share",
+                    g.report.importance_known_share.get(g.field).copied(),
+                )?;
+                pd.set_item(
+                    "peaks_lowered",
+                    g.report.importance_peaks_lowered.get(g.field).copied(),
+                )?;
+                pd.set_item(
+                    "troughs_raised",
+                    g.report.importance_troughs_raised.get(g.field).copied(),
+                )?;
+                pd.set_item(
+                    "unresolved_raised",
+                    g.report.importance_unresolved_raised.get(g.field).copied(),
+                )?;
+                let lobes = self
+                    .inner
+                    .direction_lobes
+                    .as_ref()
+                    .map(|lobes| -> PyResult<_> {
+                        let mut k: Vec<f64> =
+                            lobes.iter().flatten().map(|l| l.concentration).collect();
+                        k.sort_by(f64::total_cmp);
+                        let ld = PyDict::new(py);
+                        ld.set_item("bins", k.len())?;
+                        ld.set_item(
+                            "median_concentration",
+                            (!k.is_empty()).then(|| k[k.len() / 2]),
+                        )?;
+                        ld.set_item("max_concentration", k.last().copied())?;
+                        Ok(ld)
+                    })
+                    .transpose()?;
+                pd.set_item("lobes", lobes)?;
+                let estimates = PyDict::new(py);
+                for e in &g.report.tally_estimates {
+                    let ed = PyDict::new(py);
+                    ed.set_item("mean", e.mean.clone())?;
+                    ed.set_item("std_dev", e.std_dev.clone())?;
+                    ed.set_item("n_histories", e.n_histories)?;
+                    estimates.set_item(&e.tally, ed)?;
+                }
+                pd.set_item("tally_estimates", estimates)?;
+                pd.set_item(
+                    "tally_means_from_probe",
+                    g.report.importance_tally_means_from_probe,
+                )?;
+                Ok(pd)
+            })
+            .transpose()?;
+        d.set_item("importance", importance)?;
+        let mesh = g
+            .report
+            .mesh
+            .as_ref()
+            .map(|m| -> PyResult<_> {
+                let md = PyDict::new(py);
+                md.set_item("probe_shape", m.probe_shape.map(|s| s.to_vec()))?;
+                md.set_item("probe_seconds", m.probe_seconds)?;
+                md.set_item("gradient", m.gradient.map(|g| g.to_vec()))?;
+                md.set_item("widths", m.widths.to_vec())?;
+                md.set_item("probe_guided", m.probe_guided)?;
+                Ok(md)
+            })
+            .transpose()?;
+        d.set_item("mesh", mesh)?;
+        d.set_item("decay_photons", g.report.decay_photons)?;
         Ok(Some(d))
+    }
+
+    /// Check these windows on their own, before any run: the checks of
+    /// ``Model.check_weight_windows()`` that need no source (a weight floor
+    /// above some windows, steps larger than ``max_split`` between neighbouring
+    /// voxels or energy groups, bins without a window) and, for windows
+    /// ``Model.generate_weight_windows`` returned, how the generation went: a
+    /// pass cut short before it converged (``generation_cut_short``) and
+    /// window bins whose extrapolated flux is uncertain by more than 100%
+    /// (``noisy_windows``), and photon windows a decay-photon model's
+    /// generation aimed at every emitter before time correction
+    /// (``decay_photons_not_time_corrected``). Returns findings, the dicts
+    /// ``TransportResults.diagnose()`` describes.
+    pub fn diagnose<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let mut findings = yamc::ww_diagnose::check_windows(&[&self.inner], &[]);
+        if let Some(g) = &self.generation {
+            findings.extend(yamc::ww_diagnose::check_generation(
+                &self.inner,
+                &g.report,
+                g.field,
+            ));
+        }
+        findings
+            .iter()
+            .map(|f| crate::simulation::finding_dict(py, f))
+            .collect()
     }
 
     /// Lower window bounds, flat over (group, voxel): index
@@ -319,6 +617,16 @@ impl PyWeightWindowBounds {
         }
     }
 
+    /// A SHA-256 hex digest of everything that decides what these windows do:
+    /// the mesh, particle, energy bins, bounds, direction lobes and settings. A run records
+    /// the fingerprint of each particle's windows in ``results.runs`` (its
+    /// ``weight_windows``), so results can be traced to the windows behind
+    /// them; ``to_arrow`` and ``from_arrow`` keep it.
+    #[getter]
+    pub fn fingerprint(&self) -> String {
+        self.inner.fingerprint()
+    }
+
     /// Roulette survivor factor.
     #[getter]
     pub fn survival_factor(&self) -> f64 {
@@ -338,6 +646,143 @@ impl PyWeightWindowBounds {
         self.inner.weight_floor
     }
 
+    /// Where the windows are checked: any of ``"collision"``, ``"entry"`` and
+    /// ``"exit"``, or ``None`` for the default (``["collision", "entry"]``
+    /// under surface tracking, ``["collision"]`` under delta tracking; see
+    /// the class docstring). Settable, for example on generated windows:
+    /// ``windows.checks = ["collision", "exit"]``.
+    #[getter]
+    pub fn checks(&self) -> Option<Vec<&'static str>> {
+        let c = self.inner.checks?;
+        Some(
+            [
+                (c.collision, "collision"),
+                (c.entry, "entry"),
+                (c.exit, "exit"),
+            ]
+            .into_iter()
+            .filter_map(|(on, name)| on.then_some(name))
+            .collect(),
+        )
+    }
+
+    #[setter]
+    pub fn set_checks(
+        &mut self,
+        #[gen_stub(override_type(
+            type_repr = "typing.Sequence[typing.Literal[\"collision\", \"entry\", \"exit\"]] | None"
+        ))]
+        checks: Option<Vec<String>>,
+    ) -> PyResult<()> {
+        self.inner.checks = window_checks(checks.as_deref())?;
+        Ok(())
+    }
+
+    /// At a voxel crossing, the factor the weight must be outside the window
+    /// by before the check acts (1: whenever it is outside; default 3).
+    /// Settable.
+    #[getter]
+    pub fn crossing_factor(&self) -> f64 {
+        self.inner.crossing_factor
+    }
+
+    #[setter]
+    pub fn set_crossing_factor(&mut self, factor: f64) -> PyResult<()> {
+        if !(factor >= 1.0 && factor.is_finite()) {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "crossing_factor must be finite and at least 1, got {factor}"
+            )));
+        }
+        self.inner.crossing_factor = factor;
+        Ok(())
+    }
+
+    /// Whether the window at a point is blended between the centres of the
+    /// eight voxels around it rather than taken from the voxel the point is
+    /// in (see the constructor). Settable.
+    #[getter]
+    pub fn interpolated(&self) -> bool {
+        self.inner.interpolated
+    }
+
+    #[setter]
+    pub fn set_interpolated(&mut self, interpolated: bool) {
+        self.inner.interpolated = interpolated;
+    }
+
+    /// Whether scatters are aimed at the tally regions the scattered
+    /// particle can reach uncollided (see the constructor). Settable.
+    #[getter]
+    pub fn scatter_aim(&self) -> bool {
+        self.inner.scatter_aim
+    }
+
+    #[setter]
+    pub fn set_scatter_aim(&mut self, scatter_aim: bool) {
+        self.inner.scatter_aim = scatter_aim;
+    }
+
+    /// Windows that depend on where a particle heads: per bin (``group *
+    /// num_voxels + voxel``), ``None`` or the lobe of its importance over
+    /// directions as ``(mean, concentration, scale)``. ``mean`` is the unit
+    /// direction the importance peaks in, ``concentration`` how narrow the lobe
+    /// is (a von Mises-Fisher concentration, at least 1), and ``scale`` the
+    /// importance averaged over the directions particles enter the bin with,
+    /// over its average over all directions. The importance toward ``u`` is
+    /// ``0.5 + 0.5 * g(u)`` of its average, ``g`` the lobe's density relative
+    /// to an even one. ``scale`` over it, at most 2 (off the directions
+    /// particles entered with, the model is an extrapolation), is the factor
+    /// on the window there. A particle heading into the lobe is worth more than
+    /// the average there and meets a lower bound lowered by it, so it is not
+    /// rouletted up to a weight far above what its path is worth; its upper
+    /// bound stays, as copies split from it would head the same way and, along
+    /// a duct, reach the tally together. One heading away meets both bounds
+    /// raised. A prompt
+    /// photon emitted evenly over directions in a bin with a lobe is sent into
+    /// it more often, its weight divided by the importance toward the direction
+    /// drawn, so tallies stay unbiased (a source's particles are not). Windows
+    /// generated from importances get a lobe in each bin enough scores credit.
+    /// ``None`` for one window in every direction. Settable, to a list of
+    /// ``len(lower_bounds)`` lobes or ``None`` (windows that ignore direction).
+    #[getter]
+    #[allow(clippy::type_complexity)]
+    pub fn direction_lobes(&self) -> Option<Vec<Option<([f64; 3], f64, f64)>>> {
+        self.inner.direction_lobes.as_ref().map(|lobes| {
+            lobes
+                .iter()
+                .map(|l| l.map(|l| (l.mean, l.concentration, l.scale)))
+                .collect()
+        })
+    }
+
+    #[setter]
+    #[allow(clippy::type_complexity)]
+    pub fn set_direction_lobes(
+        &mut self,
+        lobes: Option<Vec<Option<([f64; 3], f64, f64)>>>,
+    ) -> PyResult<()> {
+        let lobes = lobes.map(|lobes| {
+            lobes
+                .into_iter()
+                .map(|l| {
+                    l.map(
+                        |(mean, concentration, scale)| yamc::variance_reduction::DirectionLobe {
+                            mean,
+                            concentration,
+                            scale,
+                        },
+                    )
+                })
+                .collect()
+        });
+        let old = std::mem::replace(&mut self.inner.direction_lobes, lobes);
+        if let Err(e) = self.inner.validate() {
+            self.inner.direction_lobes = old;
+            return Err(pyo3::exceptions::PyValueError::new_err(e));
+        }
+        Ok(())
+    }
+
     /// The mesh the windows are defined on.
     #[getter]
     pub fn mesh(&self) -> PyRegularRectangularMesh {
@@ -355,7 +800,9 @@ impl PyWeightWindowBounds {
 
     /// The window a particle at ``position`` with ``energy`` gets, as
     /// ``(lower, upper)``, or ``None`` where it gets none: outside the mesh or
-    /// the energy bins, or in a voxel without a window.
+    /// the energy bins, or in a voxel without a window. With ``interpolated``
+    /// it is the window blended between the voxel centres around
+    /// ``position``.
     ///
     /// Args:
     ///     position: ``(x, y, z)`` in cm.
@@ -428,12 +875,46 @@ impl PyWeightWindowBounds {
 /// clean production run.
 ///
 /// Args:
-///     mesh: RegularRectangularMesh the windows are generated on.
-///     energy_bins: Energy group edges in eV, ascending. None = single group.
-///     particle: ``"neutron"`` (default) or ``"photon"``, or a list such as
+///     mesh: RegularRectangularMesh the windows are generated on. None
+///         (default): chosen at generation, over the geometry's bounding
+///         box. With windows from importances (``energy_bins="auto"``, no
+///         ``targets``), a short probe generation on about 8,000 cubes first
+///         measures, along each axis, how fast the importance changes where
+///         the response flows, and each axis gets voxels across which the
+///         importance falls about fivefold: thin through a shield, wide across it, narrow
+///         across a duct and long along it. No axis's voxels are more than 8
+///         times wider than another's, and the mesh has 1,000 to 50,000
+///         voxels. The probe takes a fifth of ``max_runtime``. Otherwise
+///         (and when the probe resolves no importance) the voxels are cubes
+///         about one mean free path of the source particle wide, at the
+///         source energy, in its most attenuating material (about 10 cm for
+///         14 MeV neutrons in concrete), with the same voxel limits; photons
+///         made in the run follow the neutrons that make them, so a coupled
+///         generation's cubes are the neutrons'. The windows' ``mesh`` is the
+///         one chosen, and ``generation["mesh"]`` says how.
+///     energy_bins: ``"auto"`` (default), energy group edges in eV,
+///         ascending, or None for a single group of flux-based windows,
+///         quicker to generate. Groups' windows are aligned to the
+///         single-group windows: each group
+///         takes its own extrapolated flux's shape only where that flux
+///         attenuates with density (not where collisions build it up, as for
+///         slowed-down neutrons), scaled to agree with the single-group
+///         windows there, and the single-group windows elsewhere.
+///         ``"auto"`` chooses the groups during generation: both passes score
+///         each particle's flux in fine groups (two per decade), and adjacent
+///         groups whose aligned windows agree within ``ratio`` in every voxel
+///         are merged. The windows returned carry the chosen groups as their
+///         ``energy_bins`` (each particle its own), and ``generation`` lists
+///         the fine groups they were chosen from.
+///     particle: ``"neutron"`` or ``"photon"``, or a list such as
 ///         ``["neutron", "photon"]`` to generate a window per particle from a
 ///         single coupled generation. A single string returns one
 ///         ``WeightWindowBounds``; a list returns a list, in the given order.
+///         None (default): chosen at generation from the model, the particles
+///         its sources emit, and photons too when it transports secondary
+///         photons and a tally scores them (one with a photon filter or none),
+///         neutrons first. One particle returns one ``WeightWindowBounds``;
+///         both return a list.
 ///     density_reduction: Factor N; the fiducial pass uses ``density / N`` and
 ///         the asymptotic pass ``density / (N / 2)``. None (default) = auto:
 ///         N is computed from a particle-free optical-depth ray-trace of the
@@ -448,6 +929,39 @@ impl PyWeightWindowBounds {
 ///         energy for a photon source, else ~1 MeV for neutron-driven secondary
 ///         / decay photons. Only affects the auto ``density_reduction``, never
 ///         bias.
+///     targets: Cells the windows should serve, for example a detector
+///         behind a shield. None (default) makes global windows, which spread
+///         the effort to reach every voxel evenly. With targets, generation
+///         runs an analog pass from the sources and one from the targets, takes
+///         the voxels where their fluxes' product is largest as the corridor
+///         particles take to the targets, and raises the windows outside it, so
+///         the effort goes along it; then it builds the windows through passes
+///         at densities rising to the full one. For the particle the sources
+///         emit, with given ``energy_bins``; or, with
+///         ``particle=["neutron", "photon"]`` in a coupled run, for both: a
+///         last full-density pass estimates each particle's forward importance
+///         for the targets (the score a particle in each window bin goes on to
+///         make, its photons' included), and both windows are the inverse of
+///         it, on one scale, within 100-fold of the corridor's neutron
+///         windows.
+///     importance: Build windows from forward importances instead of the
+///         extrapolated flux. None (default) is True with
+///         ``energy_bins="auto"`` and False otherwise. After the two passes, one
+///         more at full density, under the flux-based windows of the
+///         importance's energy groups, credits what the model's tallies score
+///         to the window bins the scoring track and its ancestors entered (a
+///         photon's ancestors being the neutrons that made it), each score
+///         weighted by the inverse of its bin's mean, so every bin of every
+///         tally counts for the same relative error (a N1S tally's emitters
+///         in one bin count as one, weighted by their summed mean, as parts
+///         of one dose). A model without tallies
+///         gets windows for the flux in every voxel of the mesh instead. Each
+///         bin's window is the inverse of its importance. With
+///         ``energy_bins="auto"`` the groups are chosen from the importances:
+///         those of one group per decade or two, with the tallies' energy
+///         edges, merged where they agree.
+///         The extra pass runs at most as long as the two before it took,
+///         for each energy group.
 #[gen_stub_pyclass]
 #[pyclass(
     module = "yamc._core",
@@ -463,17 +977,31 @@ pub struct PyWeightWindowGeneratorDeGVR {
     /// one, while a string request yields a scalar). Not part of the serialized
     /// Rust config; a Python-ergonomics flag only.
     pub particle_is_list: bool,
+    /// Whether `mesh` was left out, so `generate_weight_windows` chooses it
+    /// (`Model::generate_weight_windows_on_adapted_mesh`); `inner.mesh` is a
+    /// placeholder until then.
+    pub mesh_auto: bool,
+    /// Whether `particle` was left out, so `generate_weight_windows` chooses
+    /// the particles from the model (`Model::default_window_particles`) and
+    /// returns a list; `inner.particles` is a placeholder until then.
+    pub particle_auto: bool,
 }
 
 #[gen_stub_pymethods]
 #[pymethods]
 impl PyWeightWindowGeneratorDeGVR {
     #[new]
-    #[pyo3(signature = (mesh, energy_bins=None, particle=None, density_reduction=None, ratio=5.0, survival_factor=3.0, max_split=10, weight_floor=1e-38, photon_energy=None))]
+    #[pyo3(signature = (mesh=None, energy_bins=Some(EnergyBinsArg::Text("auto".to_string())), particle=None, density_reduction=None, ratio=5.0, survival_factor=3.0, max_split=10, weight_floor=1e-38, photon_energy=None, targets=None, importance=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        #[gen_stub(override_type(type_repr = "RegularRectangularMesh"))] mesh: &Bound<'_, PyAny>,
-        energy_bins: Option<Vec<f64>>,
+        #[gen_stub(override_type(type_repr = "RegularRectangularMesh | None"))] mesh: Option<
+            &Bound<'_, PyAny>,
+        >,
+        #[gen_stub(override_type(
+            type_repr = "typing.Sequence[builtins.float] | typing.Literal['auto'] | None",
+            imports = ("builtins", "typing")
+        ))]
+        energy_bins: Option<EnergyBinsArg>,
         #[gen_stub(override_type(
             type_repr = "typing.Optional[builtins.str | typing.Sequence[builtins.str]]",
             imports = ("builtins", "typing")
@@ -485,12 +1013,43 @@ impl PyWeightWindowGeneratorDeGVR {
         max_split: u32,
         weight_floor: f64,
         photon_energy: Option<f64>,
+        #[gen_stub(override_type(type_repr = "typing.Sequence[Cell] | None", imports = ("typing")))]
+        targets: Option<Vec<pyo3::PyRef<'_, crate::geometry::PyCell>>>,
+        importance: Option<bool>,
     ) -> PyResult<Self> {
+        let particle_auto = particle.is_none();
         let (particles, particle_is_list) = parse_particles(particle)?;
+        let targets: Vec<u32> = targets
+            .unwrap_or_default()
+            .iter()
+            .map(|c| {
+                c.id().ok_or_else(|| {
+                    pyo3::exceptions::PyValueError::new_err("a target cell has no id")
+                })
+            })
+            .collect::<PyResult<_>>()?;
+        let (energy_bins, auto_energy_groups) = match energy_bins {
+            None => (None, false),
+            Some(EnergyBinsArg::Text(s)) if s == "auto" => (None, true),
+            Some(EnergyBinsArg::Text(s)) => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+                    "energy_bins must be a list of group edges in eV, 'auto' or None, not {s:?}"
+                )));
+            }
+            Some(EnergyBinsArg::Edges(b)) => (Some(b), false),
+        };
+        // Local windows (`targets`) do not choose energy groups yet: with
+        // them, "auto" is one group of the local method.
+        let auto_energy_groups = auto_energy_groups && targets.is_empty();
+        let mesh_auto = mesh.is_none();
         let inner = WeightWindowGeneratorDeGVR {
-            mesh: rectangular_mesh(mesh, "WeightWindowGeneratorDeGVR")?
-                .internal
-                .clone(),
+            mesh: match mesh {
+                Some(m) => rectangular_mesh(m, "WeightWindowGeneratorDeGVR")?
+                    .internal
+                    .clone(),
+                // Replaced by the model's default at generation.
+                None => yamc_tallies::RegularRectangularMesh::new([0.0; 3], [1.0; 3], [1, 1, 1]),
+            },
             energy_bins,
             particles,
             photon_energy,
@@ -499,6 +1058,11 @@ impl PyWeightWindowGeneratorDeGVR {
             survival_factor,
             max_split,
             weight_floor,
+            auto_energy_groups,
+            targets,
+            // Automatic groups are chosen from importances unless asked not
+            // to: groups chosen from the flux's shape did not help.
+            importance: importance.unwrap_or(auto_energy_groups),
         };
         inner
             .validate()
@@ -506,7 +1070,16 @@ impl PyWeightWindowGeneratorDeGVR {
         Ok(Self {
             inner,
             particle_is_list,
+            mesh_auto,
+            particle_auto,
         })
+    }
+
+    /// Whether the windows come from forward importances (see the
+    /// constructor).
+    #[getter]
+    pub fn importance(&self) -> bool {
+        self.inner.importance
     }
 
     /// Density-reduction factor N (None = auto, computed at generation time).
@@ -527,6 +1100,9 @@ impl PyWeightWindowGeneratorDeGVR {
     /// list, even of one).
     #[getter]
     pub fn particle<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        if self.particle_auto {
+            return Ok(py.None().into_bound(py));
+        }
         let names: Vec<String> = self
             .inner
             .particles
@@ -568,7 +1144,7 @@ impl PyWeightWindowGeneratorDeGVR {
 }
 
 /// Map a particle-type name to the enum, rejecting anything else.
-fn particle_type_from_str(s: &str) -> PyResult<ParticleType> {
+pub(crate) fn particle_type_from_str(s: &str) -> PyResult<ParticleType> {
     match s {
         "neutron" => Ok(ParticleType::Neutron),
         "photon" => Ok(ParticleType::Photon),
@@ -584,6 +1160,15 @@ fn particle_type_name(p: ParticleType) -> &'static str {
         ParticleType::Neutron => "neutron",
         ParticleType::Photon => "photon",
     }
+}
+
+/// `WeightWindowGeneratorDeGVR`'s `energy_bins`: group edges, or a word
+/// (only `"auto"` is accepted). A Rust type of its own so the argument's
+/// default, `"auto"`, can differ from an explicit `None`, one group.
+#[derive(FromPyObject, IntoPyObject, Clone)]
+pub enum EnergyBinsArg {
+    Edges(Vec<f64>),
+    Text(String),
 }
 
 /// Parse the DeGVR generator's `particle` argument into the resolved particle
@@ -618,12 +1203,61 @@ fn parse_particles(obj: Option<Bound<'_, PyAny>>) -> PyResult<(Vec<ParticleType>
     ))
 }
 
-/// Parse a Python `variance_reduction` list into the Rust configuration,
-/// enforcing per-type multiplicity (at most one `SurvivalBiasing`). The
-/// per-entry `extract` keeps the door open for further technique types.
+/// Parse a Python `variance_reduction` value, one technique or a sequence of
+/// them, into the Rust configuration, enforcing per-type multiplicity (at
+/// most one `SurvivalBiasing`). One technique is taken as a list of one, so
+/// what `generate_weight_windows` returns, a window or a list of them, can be
+/// passed straight on. The per-entry `extract` keeps the door open for
+/// further technique types.
+/// The model's tallies as the generation of the first windows in `value`
+/// that kept any estimated them (see `DeGVRReport::tally_estimates`): a run
+/// with these windows compares its tallies with them. Empty for windows
+/// built by hand or not from importances.
+pub fn generation_tally_estimates(
+    value: Option<&Bound<'_, PyAny>>,
+) -> Vec<yamc::ww_diagnose::TallyEstimate> {
+    let entries: Vec<Bound<'_, PyAny>> = match value {
+        None => Vec::new(),
+        Some(v) if v.is_none() => Vec::new(),
+        Some(v) if v.is_instance_of::<PyWeightWindowBounds>() => vec![v.clone()],
+        Some(v) => match v.try_iter() {
+            Ok(it) => it.filter_map(Result::ok).collect(),
+            Err(_) => Vec::new(),
+        },
+    };
+    entries
+        .iter()
+        .filter_map(|e| e.extract::<PyWeightWindowBounds>().ok())
+        .filter_map(|w| w.generation.map(|g| g.report.tally_estimates))
+        .find(|e| !e.is_empty())
+        .unwrap_or_default()
+}
+
 pub fn parse_variance_reduction(
-    entries: Vec<Bound<'_, PyAny>>,
+    value: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Vec<VarianceReduction>> {
+    let entries: Vec<Bound<'_, PyAny>> =
+        match value {
+            None => Vec::new(),
+            Some(v) if v.is_none() => Vec::new(),
+            Some(v)
+                if v.is_instance_of::<PySurvivalBiasing>()
+                    || v.is_instance_of::<PyWeightWindowBounds>() =>
+            {
+                vec![v.clone()]
+            }
+            Some(v) => {
+                v.try_iter()
+                    .map_err(|_| {
+                        pyo3::exceptions::PyTypeError::new_err(format!(
+                    "variance_reduction must be a SurvivalBiasing, a WeightWindowBounds or a \
+                     list of them (got {})",
+                    v.get_type().name().map(|n| n.to_string()).unwrap_or_default()
+                ))
+                    })?
+                    .collect::<PyResult<_>>()?
+            }
+        };
     let mut parsed = Vec::with_capacity(entries.len());
     let mut survival_count = 0usize;
     // Windows already taken, so a second one for the same particle is caught
@@ -647,6 +1281,15 @@ pub fn parse_variance_reduction(
             }
             window_particles.push(particle);
             parsed.push(VarianceReduction::WeightWindowBounds(Box::new(ww.inner)));
+        } else if entry.is_instance_of::<pyo3::types::PyList>()
+            || entry.is_instance_of::<pyo3::types::PyTuple>()
+        {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "variance_reduction entries must be SurvivalBiasing or WeightWindowBounds, \
+                 not a list. generate_weight_windows returns a list (one window per particle) \
+                 for a coupled generation: pass it as variance_reduction=windows, or add its \
+                 entries to the list.",
+            ));
         } else {
             return Err(pyo3::exceptions::PyTypeError::new_err(format!(
                 "variance_reduction entries must be SurvivalBiasing or WeightWindowBounds (got {})",

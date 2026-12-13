@@ -309,7 +309,7 @@ impl PyStellaratorShape {
 /// The part of a stellarator plasma between two flux surfaces, the spatial
 /// distribution of a ``stellarator_source`` source.
 #[gen_stub_pyclass]
-#[pyclass(name = "FluxShell", frozen, skip_from_py_object)]
+#[pyclass(name = "FluxShell", frozen)]
 #[derive(Clone)]
 pub struct PyFluxShell {
     pub inner: FluxShell,

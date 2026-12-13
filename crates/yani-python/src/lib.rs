@@ -8,7 +8,7 @@
 //! Two consumers register the same classes:
 //!
 //! * the `yani` wheel, whose `_core` is the `_core` function below, built
-//!   with the `extension-module` feature; and
+//!   with the `entry-point` feature; and
 //! * the `yamc` wheel, whose own `#[pymodule]` calls [`register_classes`] and
 //!   then re-homes the classes' `__module__` onto `yamc._core`.
 //!
@@ -32,6 +32,7 @@ use pyo3::wrap_pyfunction;
 
 pub mod build_identity;
 pub mod config;
+pub mod contributors;
 pub mod convert;
 pub mod data_uncertainty;
 pub mod distribution;
@@ -60,6 +61,16 @@ pub use transmutation_results::PyTransmutationResults;
 pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) -> PyResult<()> {
     // The converters stamp what they write with the wheel that wrote it.
     build_identity::set_wheel(package);
+    // Ctrl-C ends a DataUncertainty run at its next block boundary with the
+    // replicas done. Only the thread that imported the module asks: Python
+    // delivers signals there alone, and a worker taking the GIL while that
+    // thread holds it would never get it.
+    static MAIN: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
+    MAIN.get_or_init(|| std::thread::current().id());
+    yani_transmute::uncertainty::set_interrupt_check(|| {
+        MAIN.get() == Some(&std::thread::current().id())
+            && Python::attach(|py| py.check_signals().is_err())
+    });
     // Transport-only surface. These are reachable from the shared types
     // (`Nuclide.reactions` -> `Reaction` -> `ReactionProduct` ->
     // `AngleDistribution`), so they must remain *usable* in both wheels, but
@@ -106,6 +117,9 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
     m.add_class::<distribution::PyCooldown>()?;
     m.add_class::<distribution::PyPulseSchedule>()?;
     m.add_function(wrap_pyfunction!(distribution::cooldown_steps, m)?)?;
+    m.add_function(wrap_pyfunction!(distribution::cooldown_to, m)?)?;
+    m.add_function(wrap_pyfunction!(distribution::pulse_train, m)?)?;
+    m.add_function(wrap_pyfunction!(contributors::largest_contributors, m)?)?;
     // What `PulseSchedule.time_correct_tally` returns, which needs a yamc tally.
     if transport {
         m.add_class::<distribution::PyDoseResult>()?;
@@ -139,7 +153,10 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
         library::available_nuclear_data_libraries,
         m
     )?)?;
-    // Building runs NJOY and writes a folder, which nothing in a browser does.
+    // Building runs NJOY and writes a folder, and a whole library is more than
+    // a browser holds, so neither is in the Pyodide build.
+    #[cfg(not(target_os = "emscripten"))]
+    m.add_function(wrap_pyfunction!(library::download_library, m)?)?;
     #[cfg(not(target_os = "emscripten"))]
     m.add_function(wrap_pyfunction!(library::generate_library, m)?)?;
     // The host's downloader on Pyodide, which has no sockets. Registered here
@@ -162,6 +179,8 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
         config::lookup_photon_cross_section_data,
         m
     )?)?;
+    m.add_function(wrap_pyfunction!(config::get_verbose, m)?)?;
+    m.add_function(wrap_pyfunction!(config::set_verbose, m)?)?;
     m.add_function(wrap_pyfunction!(config::get_transmutation_decay_data, m)?)?;
     m.add_function(wrap_pyfunction!(config::set_transmutation_decay_data, m)?)?;
     m.add_function(wrap_pyfunction!(config::get_transmutation_reactions, m)?)?;
@@ -224,11 +243,13 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
     data.add_function(wrap_pyfunction!(material::atomic_number, &data)?)?;
     add_submodule(py, m, &data, package, "data")?;
 
-    // Curated material collections. `pnnl` is an object, not a submodule, so
+    // Curated material collections. Each is an object, not a submodule, so
     // it can be subscripted with the source document's verbatim names.
     let materials = PyModule::new(py, "materials")?;
     materials.add_class::<material::PyMaterialCollection>()?;
-    materials.add("pnnl", Py::new(py, material::PyMaterialCollection::pnnl())?)?;
+    for c in yamc_materials::collections::all() {
+        materials.add(c.key, Py::new(py, material::PyMaterialCollection::new(c))?)?;
+    }
     materials.add_function(wrap_pyfunction!(material::collections, &materials)?)?;
     add_submodule(py, m, &materials, package, "materials")?;
 
@@ -301,10 +322,10 @@ fn rehome(m: &Bound<'_, PyModule>, package: &str) -> PyResult<()> {
 
 /// The `yani` wheel's extension module.
 ///
-/// Only compiled with the `extension-module` feature, which the `yani` wheel
+/// Only compiled with the `entry-point` feature, which the `yani` wheel
 /// turns on and the `yamc` wheel does not, so the two cdylibs never both
 /// define `PyInit__core`.
-#[cfg(feature = "extension-module")]
+#[cfg(feature = "entry-point")]
 #[pyo3::pymodule]
 fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     register_classes(py, m, "yani")

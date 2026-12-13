@@ -4,8 +4,8 @@
 //! the collapse's own group average (compared here with a trapezoid written
 //! out independently), the NRT conversion uses the element's E_d and reports
 //! where it came from, a solve that does not ask for damage neither fetches
-//! MT=444 nor changes, and a composition element with no E_d is refused
-//! before anything runs.
+//! MT=444 nor changes, and a composition element with no E_d leaves every
+//! other element's dpa and refuses only the material total.
 //!
 //! Self-skips when the Fe56 fixture is missing.
 
@@ -208,38 +208,34 @@ fn damage_energy_and_dpa_on_iron() {
     assert!((user.element_dpa["Fe"][1] - dpa[1] * 40.0 / 50.0).abs() <= 1e-12 * dpa[1]);
 }
 
-/// An element of the composition with no E_d is refused before the solve, and
-/// the message says how to supply it.
+/// An element of the composition with no E_d still solves: the other
+/// elements' dpa is reported and only the material total is refused, with a
+/// message naming the element and how to supply its E_d.
 #[test]
-fn an_element_without_a_displacement_energy_is_refused() {
-    let mut m = Material::new(
-        HashMap::from([("Li7".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .unwrap();
-    m.nuclides.insert("Li7".to_string(), 0.05);
-    let err = transmute_materials(
-        vec![TransmuteCase {
-            material: &mut m,
-            spectra: vec![spectrum()],
-            steps: steps(),
-            shielding: None,
-            product_threshold: yani_transmute::DEFAULT_PRODUCT_THRESHOLD,
-        }],
-        chain(),
-        branch(),
-        Default::default(),
-        None,
-        Some(&DamageRequest::default()),
-        None,
-    )
-    .unwrap_err()
-    .to_string();
+fn an_element_without_a_displacement_energy_blocks_only_the_total() {
+    let (Some(mut m), Some(li7)) = (iron(), yamc_test_cache::nuclide("Li7")) else {
+        return;
+    };
+    yamc_nuclide::config::CONFIG
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .set_cross_section("Li7", Some(&li7));
+    m.nuclides.insert("Li7".to_string(), 8.5e-3);
+    let results = run(&mut m, Some(&DamageRequest::default()));
+    let damage = results.get_displacement_damage(0).expect("damage reported");
+    let err = damage.total_dpa().unwrap_err();
     assert!(
         err.contains("Li") && err.contains("displacement_energies"),
         "{err}"
     );
-    assert!(m.nuclide_data.is_empty(), "nothing should have been loaded");
+    assert!(damage.element_dpa["Fe"][1] > 0.0);
+    let mut m = iron().unwrap();
+    m.nuclides.insert("Li7".to_string(), 8.5e-3);
+    let given = DamageRequest::new([("Li".to_string(), 25.0)]).unwrap();
+    let results = run(&mut m, Some(&given));
+    assert!(results
+        .get_displacement_damage(0)
+        .unwrap()
+        .total_dpa()
+        .is_ok());
 }

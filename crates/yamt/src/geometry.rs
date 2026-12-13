@@ -290,6 +290,15 @@ pub struct MeshGeometry {
     /// through which a particle in it enters one of them. `None` for a solid
     /// no higher-ranked solid overlaps.
     overlap_bvhs: Vec<Option<OverlapBvh>>,
+
+    /// Per volume, the real volumes with a surface that does not bound it
+    /// yet reaches inside it: all that [`MeshGeometry::segment_blocked`] has
+    /// to search. Found once, when tracking is conformal (see
+    /// [`build_foreign`]); every list is empty on a mesh whose volumes do not
+    /// overlap, which makes the crossing check free. The implicit
+    /// complement's entry lists every real volume. Empty while tracking is
+    /// discontinuous, which does not check crossings.
+    foreign: Vec<Vec<VolumeId>>,
 }
 
 /// Facets of higher-ranked solids that a particle in a lower-ranked solid can
@@ -314,8 +323,11 @@ impl MeshGeometry {
 
     /// Build from an existing topology (builds BVH trees and computes volumes).
     pub fn from_topology(mut topo: MeshTopology) -> Self {
+        // The SIMD tier this CPU runs, once per process, only when asked for
+        // with the `YAMT_VERBOSE` environment variable: a script that loads a
+        // mesh should not print it. `simd_info()` returns the same details.
         #[cfg(feature = "simd")]
-        {
+        if std::env::var_os("YAMT_VERBOSE").is_some() {
             static PRINT_ONCE: std::sync::Once = std::sync::Once::new();
             PRINT_ONCE.call_once(crate::accel::simd::print_simd_info);
         }
@@ -340,6 +352,7 @@ impl MeshGeometry {
             contacts: Contacts::default(),
             ranks: Vec::new(),
             overlap_bvhs: Vec::new(),
+            foreign: Vec::new(),
         };
         if geometry.topology.imprinted == Some(false) {
             let tol = geometry
@@ -347,6 +360,8 @@ impl MeshGeometry {
                 .contact_tolerance
                 .unwrap_or_else(|| default_contact_tolerance(&geometry.topology));
             geometry.set_contact_tolerance(Some(tol));
+        } else {
+            geometry.set_contact_tolerance(None);
         }
         geometry
     }
@@ -371,6 +386,7 @@ impl MeshGeometry {
             Some(tol) => {
                 self.discontinuous = true;
                 self.contact_tolerance = tol;
+                self.foreign = Vec::new();
                 let topo = &self.topology;
                 if topo.overlaps.is_empty() {
                     self.contacts = Contacts::build(topo, tol);
@@ -391,6 +407,9 @@ impl MeshGeometry {
                 self.contacts = Contacts::default();
                 self.ranks = Vec::new();
                 self.overlap_bvhs = Vec::new();
+                if self.foreign.is_empty() {
+                    self.foreign = build_foreign(&self.topology, &self.surface_bvhs);
+                }
             }
         }
     }
@@ -872,7 +891,9 @@ impl MeshGeometry {
     /// through any foreign surface when the geometry is valid, so a hit
     /// is a geometry error (overlapping or self-intersecting volumes).
     /// Uses the same early-exit nearest-hit queries as tracking; shared
-    /// surfaces (which also bound `volume`) are not flagged.
+    /// surfaces (which also bound `volume`) are not flagged. Searches only
+    /// the volumes found at load to reach inside `volume`, none on a mesh
+    /// without overlaps.
     pub fn segment_blocked(
         &self,
         volume: VolumeId,
@@ -885,12 +906,10 @@ impl MeshGeometry {
         if self.discontinuous {
             return None;
         }
+        let candidates = self.foreign.get(volume as usize)?;
         let eps = 1e-6_f64.max(t_max * 1e-9);
         let t_hi = t_max - eps;
-        for w in 0..self.topology.num_volumes {
-            if w == volume {
-                continue;
-            }
+        for &w in candidates {
             let bb = &self.topology.volume_aabbs[w as usize];
             if !intersect::segment_hits_aabb(origin, direction, t_max, bb) {
                 continue;
@@ -930,6 +949,14 @@ impl MeshGeometry {
             }
         }
         None
+    }
+
+    /// The volumes [`MeshGeometry::segment_blocked`] searches for a surface
+    /// foreign to `volume`: those found at load to have one inside it. Empty
+    /// for every real volume of a mesh without overlaps, and while tracking
+    /// is discontinuous.
+    pub fn foreign_volumes(&self, volume: VolumeId) -> &[VolumeId] {
+        self.foreign.get(volume as usize).map_or(&[], Vec::as_slice)
     }
 
     /// Test if a point is inside a volume.
@@ -1345,6 +1372,138 @@ fn build_surface_bvhs(topo: &MeshTopology) -> Vec<SurfaceBvhData> {
     #[cfg(not(feature = "parallel"))]
     {
         iter.map(mapper).collect()
+    }
+}
+
+/// Distance along an edge, as a fraction of its length, within which an end
+/// of the edge meeting a triangle counts as touching it, not crossing it.
+const EDGE_END: f64 = 1e-9;
+
+/// True when an edge of triangle `e` passes through triangle `t`, away from
+/// the edge's ends. Two triangles not in one plane meet only if an edge of
+/// one passes through the other, so with the edges of both ways round this
+/// finds every crossing, and not triangles that only touch at a vertex or
+/// along an edge, as those of neighbouring volumes do.
+fn edge_through(e: &[[f64; 3]; 3], t: &[[f64; 3]; 3]) -> bool {
+    (0..3).any(|i| {
+        let d = intersect::sub(e[(i + 1) % 3], e[i]);
+        let len = intersect::length(d);
+        len > 0.0
+            && matches!(
+                intersect::ray_triangle_intersect(e[i], intersect::scale(d, 1.0 / len), t[0], t[1], t[2]),
+                Some(s) if s > EDGE_END * len && s < (1.0 - EDGE_END) * len
+            )
+    })
+}
+
+/// One point inside each connected piece of every surface: a triangle's
+/// centroid, which lies on no other surface of a mesh whose surfaces meet only
+/// along their edges.
+fn surface_samples(topo: &MeshTopology) -> Vec<Vec<[f64; 3]>> {
+    (0..topo.num_surfaces as usize)
+        .map(|s| {
+            let tris: Vec<[VertexId; 3]> = topo.surface_tri_ranges[s]
+                .clone()
+                .map(|i| topo.triangles[topo.surface_tri_indices[i as usize] as usize])
+                .collect();
+            // Union-find over the triangles, joining those that share a vertex.
+            let mut parent: Vec<usize> = (0..tris.len()).collect();
+            fn root(p: &mut [usize], mut i: usize) -> usize {
+                while p[i] != i {
+                    p[i] = p[p[i]];
+                    i = p[i];
+                }
+                i
+            }
+            let mut first: std::collections::HashMap<VertexId, usize> =
+                std::collections::HashMap::new();
+            for (i, t) in tris.iter().enumerate() {
+                for &v in t {
+                    let j = *first.entry(v).or_insert(i);
+                    let (ri, rj) = (root(&mut parent, i), root(&mut parent, j));
+                    parent[ri] = rj;
+                }
+            }
+            (0..tris.len())
+                .filter(|&i| root(&mut parent, i) == i)
+                .map(|i| {
+                    let [a, b, c] = tris[i].map(|v| topo.vertices[v as usize]);
+                    std::array::from_fn(|k| (a[k] + b[k] + c[k]) / 3.0)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Per volume, the real volumes with a surface that does not bound it but
+/// reaches inside it (see [`MeshGeometry::segment_blocked`]): a surface that
+/// crosses the volume's boundary, found by testing the triangles of the two
+/// that come close, or one wholly inside it, found by testing a point of each
+/// connected piece. A surface that does neither lies wholly outside, and no
+/// chord of the volume can meet it. The implicit complement, which no point
+/// test bounds, keeps every real volume.
+fn build_foreign(topo: &MeshTopology, bvhs: &[SurfaceBvhData]) -> Vec<Vec<VolumeId>> {
+    let n = topo.num_volumes;
+    let ic = topo.implicit_complement;
+    let samples = surface_samples(topo);
+    let bounds = |s: SurfaceId, v: VolumeId| {
+        let (fwd, rev) = topo.surface_volumes[s as usize];
+        fwd == Some(v) || rev == Some(v)
+    };
+    let tri = |sd: &SurfaceBvhData, i: u32| {
+        let i = i as usize;
+        let v0 = sd.precomputed.v0[i];
+        [
+            v0,
+            intersect::add(v0, sd.precomputed.edge1[i]),
+            intersect::add(v0, sd.precomputed.edge2[i]),
+        ]
+    };
+    let near = |a: &[f64; 6], b: &[f64; 6], m: f64| {
+        (0..3).all(|k| a[k] <= b[k + 3] + m && b[k] <= a[k + 3] + m)
+    };
+    let list = |v: VolumeId| -> Vec<VolumeId> {
+        if v == ic {
+            return (0..n).collect();
+        }
+        let (bv, sv) = (&topo.volume_aabbs[v as usize], &bvhs[v as usize]);
+        let margin = 1e-9 * (0..3).map(|k| bv[k + 3] - bv[k]).fold(0.0, f64::max);
+        (0..n)
+            .filter(|&w| w != v && near(bv, &topo.volume_aabbs[w as usize], margin))
+            .filter(|&w| {
+                let sw = &bvhs[w as usize];
+                let crosses = sw.bvh.overlapping_leaves(&sv.bvh, margin, |a, b| {
+                    if bounds(sw.surf_ids[a as usize], v) {
+                        return false;
+                    }
+                    let (ta, tb) = (tri(sw, a), tri(sv, b));
+                    edge_through(&ta, &tb) || edge_through(&tb, &ta)
+                });
+                crosses
+                    || topo.volume_surfaces[w as usize].iter().any(|&(s, _)| {
+                        !bounds(s, v)
+                            && near(&topo.surface_aabbs[s as usize], bv, margin)
+                            && samples[s as usize].iter().any(|&p| {
+                                point_in_volume::point_in_volume(
+                                    &sv.bvh,
+                                    &sv.precomputed.v0,
+                                    &sv.precomputed.edge1,
+                                    &sv.precomputed.edge2,
+                                    p,
+                                )
+                            })
+                    })
+            })
+            .collect()
+    };
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        (0..=n).into_par_iter().map(list).collect()
+    }
+    #[cfg(not(feature = "parallel"))]
+    {
+        (0..=n).map(list).collect()
     }
 }
 

@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geometry::body::{BodyGeometry, BodySpec};
 use yamc::geometry::cell::Cell;
-use yamc::geometry::fill::CellFillSpec;
 use yamc::geometry::mesh::MeshGeometry;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
@@ -71,7 +71,7 @@ fn sphere_region(radius: f64, centre: [f64; 3], boundary: BoundaryType) -> Regio
 }
 
 /// Sphere host cell around the two-region cube, built with
-/// `Geometry::new_with_fills`. Returns the geometry; the host cell is
+/// `Geometry::new_with_bodies`. Returns the geometry; the host cell is
 /// index 0 and the two embedded cells follow.
 fn filled_sphere_geometry(
     translation: [f64; 3],
@@ -85,12 +85,13 @@ fn filled_sphere_geometry(
         Some("chamber".to_string()),
         Some(0),
     );
-    Geometry::new_with_fills(
+    Geometry::new_with_bodies(
         vec![host],
         vec![complement],
-        vec![CellFillSpec {
+        vec![BodySpec {
             host_cell_index: 0,
-            mesh_geometry: mesh,
+            name: None,
+            geometry: BodyGeometry::Mesh(mesh),
             translation,
             rotation_degrees,
             allow_clipping: false,
@@ -193,6 +194,50 @@ fn closest_boundary_takes_min_of_csg_and_mesh() {
 }
 
 #[test]
+fn configurations_move_and_remove_a_mesh_body() {
+    use yamc::geometry::body::Placement;
+    let mut g = filled_sphere_geometry([0.0; 3], [0.0; 3]).unwrap();
+    g.set_configurations(vec![
+        vec![Some(Placement::IDENTITY)],
+        vec![Some(Placement::translation([0.0, 0.0, 1.2]).unwrap())],
+        vec![None],
+    ])
+    .unwrap();
+    let fuel_idx = g.find_cell_index((0.25, 0.5, 0.5)).unwrap();
+    // Configuration 1 lifts the cube to z in [1.2, 2.2].
+    assert_eq!(g.find_cell_index_in((0.25, 0.5, 0.5), 1), Some(0));
+    assert_eq!(g.find_cell_index_in((0.25, 0.5, 1.7), 1), Some(fuel_idx));
+    // Configuration 2 has no cube.
+    assert_eq!(g.find_cell_index_in((0.25, 0.5, 0.5), 2), Some(0));
+    // From the gap down onto the cube: 1 cm to its top face in
+    // configuration 0, 0.8 cm to the lifted one in 1 (from z = 3 to 2.2),
+    // the sphere's vacuum exit in 2.
+    let start = [0.25, 0.5, 2.0];
+    let down = [0.0, 0.0, -1.0];
+    let hit = g
+        .closest_boundary_within(0, start, down, None, f64::INFINITY, 0)
+        .unwrap();
+    assert!((hit.distance - 1.0).abs() < 1e-9);
+    assert_eq!(hit.next_cell_index, Some(fuel_idx));
+    let hit = g
+        .closest_boundary_within(0, [0.25, 0.5, 3.0], down, None, f64::INFINITY, 1)
+        .unwrap();
+    assert!((hit.distance - 0.8).abs() < 1e-9, "got {}", hit.distance);
+    assert_eq!(hit.next_cell_index, Some(fuel_idx));
+    let hit = g
+        .closest_boundary_within(0, start, down, None, f64::INFINITY, 2)
+        .unwrap();
+    assert_eq!(hit.boundary, BoundaryType::Vacuum);
+    // Moving the cube out through the sphere is refused.
+    let err = g
+        .set_configurations(vec![vec![Some(
+            Placement::translation([0.0, 0.0, 2.5]).unwrap(),
+        )]])
+        .unwrap_err();
+    assert!(err.contains("protrudes"), "{err}");
+}
+
+#[test]
 fn translation_and_rotation_place_the_body() {
     // Translated up by 1.2: the cube occupies z in [1.2, 2.2].
     let g = filled_sphere_geometry([0.0, 0.0, 1.2], [0.0; 3]).unwrap();
@@ -228,15 +273,16 @@ fn protrusion_errors_unless_clipping_allowed() {
         Some("small".to_string()),
         Some(0),
     );
-    let spec = |mesh: MeshGeometry, allow: bool| CellFillSpec {
+    let spec = |mesh: MeshGeometry, allow: bool| BodySpec {
         host_cell_index: 0,
-        mesh_geometry: mesh,
+        name: None,
+        geometry: BodyGeometry::Mesh(mesh),
         translation: [0.0; 3],
         rotation_degrees: [0.0; 3],
         allow_clipping: allow,
     };
 
-    let err = Geometry::new_with_fills(
+    let err = Geometry::new_with_bodies(
         vec![host.clone()],
         vec![complement.clone()],
         vec![spec(mesh, false)],
@@ -249,7 +295,8 @@ fn protrusion_errors_unless_clipping_allowed() {
     // the min: from inside the body the nearest boundary is the sphere
     // (vacuum exit), not the clipped-off mesh skin.
     let mesh = two_region_mesh(dummy_material("fuel", 2), dummy_material("moderator", 3));
-    let g = Geometry::new_with_fills(vec![host], vec![complement], vec![spec(mesh, true)]).unwrap();
+    let g =
+        Geometry::new_with_bodies(vec![host], vec![complement], vec![spec(mesh, true)]).unwrap();
     let idx = g.find_cell_index((0.45, 0.5, 0.5)).unwrap();
     assert_eq!(material_name_of(&g, idx).as_deref(), Some("fuel"));
     // Clipping invalidates the analytic mesh volumes: the effective body
@@ -280,12 +327,13 @@ fn touching_box_geometry(offset: f64) -> Result<Geometry, String> {
         .intersection(&above(Surface::z_plane(offset, None, vac.clone())))
         .intersection(&below(Surface::z_plane(offset + 1.0, None, vac)));
     let host = Cell::new(Some(1), box_region, Some("box".to_string()), Some(0));
-    Geometry::new_with_fills(
+    Geometry::new_with_bodies(
         vec![host],
         vec![complement],
-        vec![CellFillSpec {
+        vec![BodySpec {
             host_cell_index: 0,
-            mesh_geometry: mesh,
+            name: None,
+            geometry: BodyGeometry::Mesh(mesh),
             translation: [offset; 3],
             rotation_degrees: [0.0; 3],
             allow_clipping: false,
@@ -350,12 +398,13 @@ fn non_watertight_fill_is_rejected() {
         None,
         Some(0),
     );
-    let err = Geometry::new_with_fills(
+    let err = Geometry::new_with_bodies(
         vec![host],
         vec![dummy_material("complement", 1)],
-        vec![CellFillSpec {
+        vec![BodySpec {
             host_cell_index: 0,
-            mesh_geometry: mesh,
+            name: None,
+            geometry: BodyGeometry::Mesh(mesh),
             translation: [0.0; 3],
             rotation_degrees: [0.0; 3],
             allow_clipping: false,
@@ -379,12 +428,13 @@ fn fill_with_implicit_complement_material_is_rejected() {
         None,
         Some(0),
     );
-    let err = Geometry::new_with_fills(
+    let err = Geometry::new_with_bodies(
         vec![host],
         vec![dummy_material("complement", 1)],
-        vec![CellFillSpec {
+        vec![BodySpec {
             host_cell_index: 0,
-            mesh_geometry: mesh,
+            name: None,
+            geometry: BodyGeometry::Mesh(mesh),
             translation: [0.0; 3],
             rotation_degrees: [0.0; 3],
             allow_clipping: false,
@@ -411,14 +461,15 @@ fn two_fill_geometry(
         Some("b".to_string()),
         Some(0),
     );
-    let spec = |host, mesh, tx| CellFillSpec {
+    let spec = |host, mesh, tx| BodySpec {
         host_cell_index: host,
-        mesh_geometry: mesh,
+        name: None,
+        geometry: BodyGeometry::Mesh(mesh),
         translation: [tx, 0.0, 0.0],
         rotation_degrees: [0.0; 3],
         allow_clipping: false,
     };
-    Geometry::new_with_fills(
+    Geometry::new_with_bodies(
         vec![host_a, host_b],
         vec![dummy_material("complement", 1)],
         vec![
@@ -478,12 +529,13 @@ fn fill_material_id_collision_with_different_material_is_rejected() {
         None,
         Some(0),
     );
-    let err = Geometry::new_with_fills(
+    let err = Geometry::new_with_bodies(
         vec![host],
         vec![complement],
-        vec![CellFillSpec {
+        vec![BodySpec {
             host_cell_index: 0,
-            mesh_geometry: mesh,
+            name: None,
+            geometry: BodyGeometry::Mesh(mesh),
             translation: [0.0; 3],
             rotation_degrees: [0.0; 3],
             allow_clipping: false,
@@ -512,10 +564,11 @@ fn geometry_with_fills_fingerprints_but_does_not_deserialize() {
     let v1 = serde_json::to_value(&g).expect("serialize");
     let v2 = serde_json::to_value(&g).expect("serialize again");
     assert_eq!(v1, v2, "fingerprint must be deterministic");
-    let fills = v1["fills"].as_array().expect("fills fingerprint present");
-    assert_eq!(fills.len(), 1);
-    assert_eq!(fills[0]["translation"][2], 1.2);
-    assert_eq!(fills[0]["num_volumes"], 2);
+    let bodies = v1["bodies"].as_array().expect("bodies fingerprint present");
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0]["placements"][0][2][3], 1.2);
+    assert_eq!(bodies[0]["num_cells"], 2);
+    assert_eq!(bodies[0]["kind"], "mesh");
 
     let err = serde_json::from_value::<Geometry>(v1).unwrap_err();
     assert!(
@@ -606,12 +659,13 @@ fn hybrid_matches_pure_csg_twin() {
         Some("chamber".to_string()),
         Some(0),
     );
-    let g = Geometry::new_with_fills(
+    let g = Geometry::new_with_bodies(
         vec![host],
         vec![Arc::clone(&complement)],
-        vec![CellFillSpec {
+        vec![BodySpec {
             host_cell_index: 0,
-            mesh_geometry: mesh,
+            name: None,
+            geometry: BodyGeometry::Mesh(mesh),
             translation: [0.0; 3],
             rotation_degrees: [0.0; 3],
             allow_clipping: false,
@@ -745,12 +799,13 @@ fn same_material_fill_is_invisible() {
         None,
         Some(0),
     );
-    let g = Geometry::new_with_fills(
+    let g = Geometry::new_with_bodies(
         vec![host],
         vec![Arc::clone(&mat)],
-        vec![CellFillSpec {
+        vec![BodySpec {
             host_cell_index: 0,
-            mesh_geometry: mesh,
+            name: None,
+            geometry: BodyGeometry::Mesh(mesh),
             translation: [0.0; 3],
             rotation_degrees: [0.0; 3],
             allow_clipping: false,
@@ -803,12 +858,13 @@ fn clipped_protrusion_loses_no_particles() {
         None,
         Some(0),
     );
-    let g = Geometry::new_with_fills(
+    let g = Geometry::new_with_bodies(
         vec![host],
         vec![complement],
-        vec![CellFillSpec {
+        vec![BodySpec {
             host_cell_index: 0,
-            mesh_geometry: mesh,
+            name: None,
+            geometry: BodyGeometry::Mesh(mesh),
             translation: [0.0; 3],
             rotation_degrees: [0.0; 3],
             allow_clipping: true,
@@ -853,7 +909,7 @@ fn woodcock_tracking_rejects_mesh_fills() {
             })
             .unwrap_err();
         assert!(
-            err.contains("mesh-filled") && err.contains("surface"),
+            err.contains("does not support bodies") && err.contains("surface"),
             "{mode:?}: got {err}"
         );
     }

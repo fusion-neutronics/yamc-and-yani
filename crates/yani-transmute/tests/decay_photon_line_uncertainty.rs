@@ -235,7 +235,13 @@ fn a_contact_dose_moves_by_the_common_normalisation() {
     let chain = chain(fd, false);
     let results = run(&chain, vec![Source::DecayPhotonLines], 4096);
     let dose = results
-        .contact_dose_uncertainty(0, 1, &chain, yani_decay::DoseQuantity::AbsorbedAir, 2.0)
+        .contact_dose_uncertainty(
+            0,
+            1,
+            &chain,
+            yani_decay::DoseQuantity::AbsorbedAir,
+            yani_decay::BuildUp::Constant(2.0),
+        )
         .unwrap()
         .expect("an ensemble");
     assert_close(dose.relative_std_dev().unwrap(), fd, 0.05, "dose sigma");
@@ -393,7 +399,13 @@ fn endf_b8_1_contact_dose_ranges_from_the_lines_alone() {
         .expect("transmute");
         let info = &results.uncertainty_info[&0];
         let dose = results
-            .contact_dose_uncertainty(0, 1, &chain, yani_decay::DoseQuantity::AbsorbedAir, 2.0)
+            .contact_dose_uncertainty(
+                0,
+                1,
+                &chain,
+                yani_decay::DoseQuantity::AbsorbedAir,
+                yani_decay::BuildUp::Constant(2.0),
+            )
             .unwrap()
             .expect("an ensemble");
         let by_nuclide = results
@@ -402,7 +414,7 @@ fn endf_b8_1_contact_dose_ranges_from_the_lines_alone() {
                 1,
                 &chain,
                 yani_decay::DoseQuantity::AbsorbedAir,
-                2.0,
+                yani_decay::BuildUp::Constant(2.0),
             )
             .unwrap()
             .expect("an ensemble");

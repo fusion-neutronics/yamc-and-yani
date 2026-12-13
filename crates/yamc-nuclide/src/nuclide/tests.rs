@@ -583,7 +583,7 @@ fn test_microscopic_cross_section_invalid_reaction_string() {
 
     let error_msg = result.unwrap_err().to_string();
     assert!(
-        error_msg.contains("Unknown reaction name"),
+        error_msg.contains("unknown reaction name"),
         "Error should mention unknown reaction name"
     );
 }

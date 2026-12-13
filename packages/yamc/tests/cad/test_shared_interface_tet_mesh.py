@@ -121,9 +121,10 @@ def test_the_box_is_tet_meshed(box_tets):
 
 
 def test_the_sphere_is_refused_not_corrupted(boundaries):
-    """Its surface encloses more than the CAD sphere, and the tets fill less."""
+    """Its surface encloses more than the CAD sphere, and the carve cannot
+    recover it: the tets left have faces off the surface, so it is refused."""
     verts, tris = boundaries[SPHERE]
-    with pytest.raises(RuntimeError, match="their boundary encloses"):
+    with pytest.raises(RuntimeError, match="lie off its surface.*boundary segments missing"):
         mesh_volume_rs(verts, tris, TARGET_EDGE_LENGTH, None)
 
 
