@@ -25,7 +25,7 @@
 //!   `photoelectric`) are flagged as known divergences from the CPU.
 //!
 //! Particle/physics modes (neutron · primary photon · secondary/coupled
-//! photons · D1S decay photons): the CPU behaviour of the photon, coupled,
+//! photons · N1S decay photons): the CPU behaviour of the photon, coupled,
 //! and hybrid-photon modes across tracking modes is already covered by
 //! `test_woodcock_validation.rs` (`woodcock_photon_source_*`,
 //! `woodcock_coupled_neutron_photon_produces_photons`,
@@ -396,10 +396,10 @@ mod gpu_guards {
         );
     }
 
-    /// D1S decay-photon transport IS supported on GPU now (it routes through the
+    /// N1S decay-photon transport IS supported on GPU now (it routes through the
     /// same coupled two-pass path; end-to-end coverage lives in
-    /// `gpu_d1s_decay_photon.rs`). It reads the decay data and the reactions,
-    /// and there is no default library for either, so a D1S run with neither
+    /// `gpu_n1s_decay_photon.rs`). It reads the decay data and the reactions,
+    /// and there is no default library for either, so a N1S run with neither
     /// set is refused naming both, before any data is loaded and BEFORE any
     /// GPU context, so this guard runs on any host. That is also before the
     /// photon-data check `gpu_coupled_requires_photon_data` trips and the
@@ -416,7 +416,7 @@ mod gpu_guards {
             s.contains("use_decay_photons: no transmutation data is configured")
                 && s.contains("transmutation_decay_data is not set")
                 && s.contains("transmutation_reactions is not set"),
-            "D1S run without decay data should be refused naming its sources, got: {s}"
+            "N1S run without decay data should be refused naming its sources, got: {s}"
         );
     }
 
@@ -449,7 +449,7 @@ mod gpu_guards {
     #[cfg(feature = "mesh")]
     #[test]
     fn gpu_rejects_mesh_filled_cells() {
-        use yamc::geometry::fill::CellFillSpec;
+        use yamc::geometry::body::{BodyGeometry, BodySpec};
         use yamc::geometry::mesh::MeshGeometry;
         let li6 = li6_fe56_material();
         let materials: HashMap<String, Arc<Material>> = HashMap::from([
@@ -478,12 +478,13 @@ mod gpu_guards {
             Some("host".to_string()),
             Some(0),
         );
-        let geometry = Geometry::new_with_fills(
+        let geometry = Geometry::new_with_bodies(
             vec![host],
             vec![li6],
-            vec![CellFillSpec {
+            vec![BodySpec {
                 host_cell_index: 0,
-                mesh_geometry: mesh,
+                name: None,
+                geometry: BodyGeometry::Mesh(mesh),
                 translation: [0.0; 3],
                 rotation_degrees: [0.0; 3],
                 allow_clipping: false,
@@ -495,8 +496,8 @@ mod gpu_guards {
         m.verbose = Verbose::silent();
         let s = err_string(&mut m);
         assert!(
-            s.contains("mesh-filled"),
-            "hybrid model must hit the mesh-fill guard, got: {s}"
+            s.contains("bodies (Cell(bodies=...)) are not supported by the GPU kernel"),
+            "a model with a mesh body must hit the GPU bodies guard, got: {s}"
         );
     }
 

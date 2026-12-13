@@ -1,6 +1,6 @@
-"""DeGVR weight windows for a D1S shutdown-dose (decay-photon) problem.
+"""DeGVR weight windows for a N1S shutdown-dose (decay-photon) problem.
 
-A 14 MeV neutron source activates an iron rod; the D1S method
+A 14 MeV neutron source activates an iron rod; the N1S method
 (``use_decay_photons=True``) emits the decay photons of the activation products
 at their production sites. Deep in the rod those decay photons are both rare and
 attenuated, so analog transport resolves the deep decay-dose poorly. A DeGVR
@@ -13,7 +13,7 @@ Caveat: reducing density for the DeGVR passes lowers the activation rate as well
 as the attenuation, so the decay-photon source scales with density and the
 density extrapolation is more approximate than for pure attenuation. The window
 stays unbiased regardless; only its efficiency is affected. Keep the generation
-budget modest (the D1S activation path runs twice at reduced density).
+budget modest (the N1S activation path runs twice at reduced density).
 
 Uses the ``tests/`` fixtures (Fe56 neutron + Fe element photon data + the
 SFR transmutation chain).
@@ -57,7 +57,7 @@ geom = yamc.Geometry(
 src = yamc.NeutronSource(position=(0.0, 0.0, 0.5),
                          energy=yamc.sources.Discrete([14.06e6], [1.0]))
 
-# activation products reachable from the model (D1S decay-photon parents)
+# activation products reachable from the model (N1S decay-photon parents)
 radionuclides = yamc.Model(geometry=geom, source=src).radionuclides()
 print(f"decay-photon parents: {radionuclides}")
 
@@ -73,7 +73,7 @@ def build(**kw):
                       transport_secondary_photons=True, use_decay_photons=True, **kw)
 
 
-# --- one DeGVR photon window from the D1S run ------------------------------
+# --- one DeGVR photon window from the N1S run ------------------------------
 wwb = build().generate_weight_windows(
     yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="photon"),
     total_particles=GEN_PARTICLES, seed=1)

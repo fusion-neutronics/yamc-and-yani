@@ -16,8 +16,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geometry::body::{BodyGeometry, BodySpec};
 use yamc::geometry::cell::Cell;
-use yamc::geometry::fill::CellFillSpec;
 use yamc::geometry::mesh::{MeshGeometry, DEFAULT_GRAVEYARD_OFFSET};
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
@@ -219,12 +219,13 @@ fn mesh_fill_gets_no_graveyard() {
         Some("chamber".to_string()),
         None,
     );
-    let geometry = Geometry::new_with_fills(
+    let geometry = Geometry::new_with_bodies(
         vec![host],
         vec![],
-        vec![CellFillSpec {
+        vec![BodySpec {
             host_cell_index: 0,
-            mesh_geometry: mesh(true, None, None),
+            name: None,
+            geometry: BodyGeometry::Mesh(mesh(true, None, None)),
             translation: [0.0; 3],
             rotation_degrees: [0.0; 3],
             allow_clipping: false,

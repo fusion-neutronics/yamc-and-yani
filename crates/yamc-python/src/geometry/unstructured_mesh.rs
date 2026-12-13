@@ -5,7 +5,7 @@ use std::sync::Arc;
 use pyo3::prelude::*;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
-use crate::geometry::mesh_geometry::tet_mesh_bytes;
+use crate::geometry::mesh_geometry::{tet_mesh_bytes, warn_on_implausible_extent};
 
 /// An unstructured mesh for tallies, apart from the transport geometry.
 ///
@@ -20,13 +20,16 @@ use crate::geometry::mesh_geometry::tet_mesh_bytes;
 /// (``Tally(mesh=geometry)``). The cells are tetrahedra for now.
 ///
 /// Args:
-///     vertices (Sequence[Sequence[float]]): ``[x, y, z]`` per vertex (cm).
+///     vertices (Sequence[Sequence[float]]): ``[x, y, z]`` per vertex, in
+///         *length_unit*.
 ///     cells (Sequence[Sequence[int]]): Four vertex indices per cell (a
 ///         tetrahedron); the tally's bins are in this order. Negatively
 ///         wound cells are re-wound.
 ///     cell_regions (Sequence[str] | None): A region name per cell, to tally
 ///         one region with ``mesh=(mesh, "name")``; ``None``
 ///         puts every cell in one region, ``"mesh"``.
+///     length_unit (str): ``"mm"``, ``"cm"`` (default) or ``"m"``. The mesh is
+///         scaled to cm, which ``vertices`` and the tally results are in.
 ///
 /// Raises:
 ///     ValueError: For a cell with no volume, a vertex index out of range, or
@@ -119,13 +122,20 @@ impl PyUnstructuredMesh {
 #[pymethods]
 impl PyUnstructuredMesh {
     #[new]
-    #[pyo3(signature = (vertices, cells, cell_regions=None))]
+    #[pyo3(signature = (vertices, cells, cell_regions=None, length_unit="cm"))]
     fn new(
         py: Python<'_>,
-        vertices: Vec<[f64; 3]>,
+        mut vertices: Vec<[f64; 3]>,
         cells: Vec<[u32; 4]>,
         cell_regions: Option<Vec<String>>,
+        length_unit: &str,
     ) -> PyResult<Self> {
+        let scale = yamt::cm_per_length_unit(length_unit)
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        if scale != 1.0 {
+            vertices.iter_mut().flatten().for_each(|x| *x *= scale);
+        }
+        warn_on_implausible_extent(py, "UnstructuredMesh", yamt::extent(&vertices))?;
         let regions = cell_regions.unwrap_or_else(|| vec!["mesh".to_string(); cells.len()]);
         Self::build(py, vertices, cells, regions)
     }

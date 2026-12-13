@@ -139,5 +139,5 @@ def test_a_coupled_field_goes_straight_on():
         tracking_mode="hybrid",
         verbose=[],
     )
-    model.set_tet_density_factors(factors)
+    geometry.tet_density_factors = factors
     model.simulate_transport(total_particles=2_000, seed=1)

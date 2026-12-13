@@ -65,6 +65,7 @@ SUBMODULES: dict[str, list[str]] = {
         "CylindricalRing",
         "MeshDistribution",
         "fusion_neutron_spectrum",
+        "sample_n",
         "TokamakShape",
         "tokamak_source",
         "tokamak_ion_density",
@@ -85,8 +86,8 @@ SUBMODULES: dict[str, list[str]] = {
     "_decay_photons": [
         "get_radionuclides_from_chain",
     ],
-    # Curated material collections. `pnnl` itself is a MaterialCollection
-    # instance added in lib.rs, so it has no stub-gen metadata and is
+    # Curated material collections. `pnnl` and `fusion` are MaterialCollection
+    # instances added in lib.rs, so it has no stub-gen metadata and is
     # declared in the submodule stub separately (see SUBMODULE_EXTRA).
     "materials": [
         "MaterialCollection",
@@ -104,6 +105,10 @@ SUBMODULE_EXTRA: dict[str, str] = {
         'r"""The PNNL Compendium of Material Composition Data for Radiation\n'
         "Transport Modeling (PNNL-15870, Rev. 2): 410 materials keyed by the\n"
         'report\'s own names."""\n'
+        "fusion: MaterialCollection\n"
+        'r"""Fusion structural, armour, breeder and multiplier materials at their\n'
+        "specified compositions by mass, impurities included; each entry cites\n"
+        'its source."""\n'
     ),
 }
 
@@ -113,7 +118,7 @@ def _m(sig: str, doc: str) -> str:
 
 _VTKHDF = ("to_vtkhdf", _m(
     "to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None",
-    "Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."))
+    "Write to a VTK-HDF file for ParaView."))
 
 # Methods added to _core classes at runtime in packages/yamc/python/yamc/__init__.py (monkey-
 # patched, so invisible to pyo3-stub-gen) plus the .plot()/interactive_plot()
@@ -134,20 +139,20 @@ INJECTED_METHODS: dict[str, list[tuple[str, str]]] = {
         'add_tets(self, volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: builtins.float | dict[builtins.str, builtins.float] | None = None, *, mesh_threads: builtins.int | typing.Literal["all"] = "all") -> MeshGeometry',
         "A copy of this geometry with the named volumes filled with tetrahedra, conformal with the surface and with each other. The geometry itself is unchanged.")), ("to_vtkhdf", _m(
         'to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
-        "Write the mesh's triangles and tets, with each cell's volume_id and material_id, to a VTKHDF UnstructuredGrid file for ParaView. Requires h5py (pip install yamc[viz]).")), ("plot", _m(
+        "Write the mesh's triangles and tets, with each cell's volume_id and material_id, to a VTKHDF UnstructuredGrid file for ParaView.")), ("plot", _m(
         "plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot",
         "Render an interactive plot of this mesh geometry. See the docs for keyword arguments."))],
     "UnstructuredMesh": [("to_vtkhdf", _m(
         'to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
-        "Write the cells with each one's region_id to a VTKHDF UnstructuredGrid file for ParaView. Requires h5py (pip install yamc[viz])."))],
+        "Write the cells with each one's region_id to a VTKHDF UnstructuredGrid file for ParaView."))],
     "NeutronSource": [_VTKHDF],
     "PhotonSource": [_VTKHDF],
     "WeightWindowBounds": [("to_vtkhdf", _m(
-        'to_vtkhdf(self, filename: builtins.str, *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
-        "Write the lower and upper bounds to a VTK-HDF ImageData file for ParaView, one pair of arrays per energy group, NaN where a voxel has no window. Requires h5py (pip install yamc[viz])."))],
+        'to_vtkhdf(self, filename: builtins.str, *, results: TransportResults | None = None, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
+        "Write the lower and upper bounds to a VTK-HDF ImageData file for ParaView, one pair of arrays per energy group, NaN where a voxel has no window. With results from a run with weight_window_maps=True, also write what the windows did there, voxel by voxel."))],
     "Tracks": [("to_vtkhdf", _m(
         'to_vtkhdf(self, filename: builtins.str, *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
-        "Write one polyline per particle track to a VTK-HDF PolyData file for ParaView. Requires h5py (pip install yamc[viz])."))],
+        "Write one polyline per particle track to a VTK-HDF PolyData file for ParaView."))],
     "Tally": [_VTKHDF, ("interactive_plot", _m(
         "interactive_plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractiveTallyPlot",
         "Render an interactive mesh-tally plot. See the docs for keyword arguments."))],
@@ -171,7 +176,7 @@ INJECTED_METHODS: dict[str, list[tuple[str, str]]] = {
             "Return mean/std_dev/rel_err as one labelled xarray.Dataset, each with attrs['units']. Requires xarray.")),
         ("to_vtkhdf", _m(
             'to_vtkhdf(self, filename: builtins.str, *, scores: typing.Optional[typing.Sequence[builtins.int | builtins.str]] = None, datasets: typing.Sequence[builtins.str] = ("mean", "standard_deviation", "relative_error"), sum_energy: builtins.bool = True, sum_nuclides: builtins.bool = True, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
-            "Write this mesh tally result to a VTK-HDF file for ParaView, values in this result's units (convert with to() first, e.g. to('W/m3')), each dataset with attrs['units']. Requires h5py (pip install yamc[viz]).")),
+            "Write this mesh tally result to a VTK-HDF file for ParaView, values in this result's units (convert with to() first, e.g. to('W/m3')), each dataset with attrs['units'].")),
     ],
 }
 
@@ -191,8 +196,14 @@ SUBMOD_HEADER = (
     "    Material,\n"
     "    NeutronSource,\n"
     "    PhotonCoefficients,\n"
+    "{transport_imports}"
     ")\n"
 )
+
+# Names the header imports only for a package whose _core has them: yani's
+# stub omits the transport surface (see OMITTED), so it has no PhotonSource
+# for sources.sample_n's signature to name.
+SUBMOD_TRANSPORT_IMPORTS = "    PhotonSource,\n"
 
 
 # Members the bindings crate defines but a given wheel does not register.
@@ -269,12 +280,27 @@ class Package:
         return self.core / "__init__.pyi"
 
 
+# Argument defaults pyo3-stub-gen writes as the Rust expression they are,
+# with the Python value each stands for. A default of a Rust type of its own
+# (one that lets the default differ from an explicit None) has no Python form
+# the generator knows.
+RUST_DEFAULTS: dict[str, str] = {
+    'Some(EnergyBinsArg :: Text("auto".to_string()))': '"auto"',
+}
+
+
 def regenerate(pkg: Package) -> None:
     subprocess.run(
         ["cargo", "run", "--quiet", "-p", pkg.crate, "--bin", "stub_gen",
          "--features", pkg.features],
         cwd=ROOT, check=True,
     )
+    src = pkg.init.read_text()
+    fixed = src
+    for rust, python in RUST_DEFAULTS.items():
+        fixed = fixed.replace(rust, python)
+    if fixed != src:
+        pkg.init.write_text(fixed)
 
 
 def relocate_submodules(pkg: Package) -> None:
@@ -306,9 +332,13 @@ def relocate_submodules(pkg: Package) -> None:
     for mod, fns in SUBMODULES.items():
         body = "\n\n".join(segments[fn] for fn in fns)
         extra = SUBMODULE_EXTRA.get(mod, "")
-        names = fns + ([extra.split(":", 1)[0]] if extra else [])
+        names = fns + re.findall(r"^(\w+): ", extra, re.M)
         all_list = "".join(f'    "{name}",\n' for name in names)
-        header = SUBMOD_HEADER.format(package=pkg.name)
+        header = SUBMOD_HEADER.format(
+            package=pkg.name,
+            transport_imports="" if "PhotonSource" in OMITTED.get(pkg.name, set())
+            else SUBMOD_TRANSPORT_IMPORTS,
+        )
         text = f"{header}\n__all__ = [\n{all_list}]\n\n{body}\n"
         if extra:
             text += f"\n{extra}"

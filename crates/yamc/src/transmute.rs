@@ -11,7 +11,7 @@ use crate::track::NoOpTracker;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
-use yamc_materials::material::{DensityUnits, Material};
+use yamc_materials::material::{DensityUnits, FractionType, Material};
 use yamc_tallies::tally::Tally;
 use yamc_tallies::transport_results::TransportResults;
 use yani_transmute::{
@@ -201,13 +201,16 @@ impl StepTallies {
     }
 
     /// `tally`'s per-bin means and standard deviations over the steps that
-    /// ran transport, in step order, each with its step's source rate applied.
+    /// ran transport, in step order, per source particle: a transport result
+    /// is per source particle until it is scaled, so a tritium production
+    /// tally gives the TBR. [`Self::get`] applies the steps' source rates;
+    /// `rates` holds them.
     pub fn evolution(&self, tally: &Arc<Tally>) -> Result<Evolution, String> {
-        (0..self.steps.len())
-            .filter_map(|step| self.get(step).transpose())
-            .map(|results| {
-                let results = results?;
-                let r = results
+        self.steps
+            .iter()
+            .flatten()
+            .map(|&run| {
+                let r = self.runs[run]
                     .get_by_tally(tally)
                     .ok_or_else(|| "tally is not one of the model's tallies".to_string())?;
                 Ok((r.scaled(&r.mean), r.scaled(&r.standard_deviation)))
@@ -516,8 +519,10 @@ impl Model {
             // The transports below run with transmutation tallies, which keeps
             // them quiet about the windows, so the warnings are said once here.
             if crate::mpi_context::MpiContext::init().is_root() {
-                for warning in self.weight_window_warnings()? {
-                    eprintln!("WARNING: {warning}");
+                for f in self.check_weight_windows()? {
+                    if f.severity == crate::ww_diagnose::Severity::Warning {
+                        eprintln!("WARNING: {}", f.printed());
+                    }
                 }
             }
             println!("Scouting transport for the flux spectrum the product screening needs...");
@@ -782,6 +787,7 @@ impl Model {
             let atoms_per_bcm = material.get_atoms_per_barn_cm()?;
             initial_material.nuclides = atoms_per_bcm;
             initial_material.density_units = DensityUnits::Sum;
+            initial_material.fraction_type = FractionType::Atom;
             initial_material.density = None;
             initial_material.volume = Some(self.transmutable_volume(cell_indices));
 

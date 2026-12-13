@@ -1,7 +1,13 @@
+!!! example "See it in use"
+    Pictures: [Particle tracks gallery](gallery/particle_tracks.md).
+
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md).
 
 ## Running the Simulation
 
 ### model.simulate_transport()
+
+<!-- run-online: neutrons_and_photons -->
 
 <!-- doctest: skip -->
 ```python
@@ -109,9 +115,17 @@ The ``verbose`` argument on ``Model`` is a list of independent flags selecting w
 - ``"eta"``: progress lines that also show elapsed wall-clock and ETA.
 - ``"tally"``: each tally's running mean ± std (rel. err) as it converges.
 - ``"summary"``: the end-of-run completion line and per-tally final statistics.
-- ``"nuclear_data"``: one line per nuclear-data file as it loads (nuclide and path), plus the transmutation chain file.
+- ``"nuclear_data"``: one line per nuclear-data file as it loads (nuclide and path), one per element's photon data, plus the transmutation chain file.
 
 Any combination is allowed. The default (pass nothing, or ``None``) is ``["eta", "tally", "summary"]``. An empty list ``[]`` prints nothing, not even the end-of-run summary.
+
+On a terminal the progress line is redrawn in place. When stdout is not a terminal (a log file, ``nohup``, CI) lines are appended instead: one per chunk for a run with ``total_particles``, and for a run stopped by ``max_runtime`` or convergence targets, with ``"eta"``, a line at doubling intervals (at most a minute apart) with the time left of the budget and the time the targets are projected to need:
+
+```text
+Progress: 1310720 particles  elapsed 41.0s, convergence targets projected in ~6m 12s, 19m 19s left of max_runtime
+```
+
+The projection scales each target from where it stands now: a relative error or standard deviation falls as one over the square root of the histories, and a variance of the variance as one over the histories.
 
 <!-- doctest: skip -->
 ```python
@@ -128,6 +142,13 @@ model = yamc.Model(geometry=geometry, source=source, tallies=[tally], verbose=["
 print(model.verbose)                       # ['eta', 'tally', 'summary']
 model.verbose = ["progress", "summary"]
 ```
+
+What the nuclear-data and transmutation side prints outside a transport run
+(library downloads, `DataUncertainty` replicas and summaries, data gaps) is the
+module setting `yamc.verbose`, the same flags plus `"data_gaps"` for every data
+gap and covariance repair in full. It defaults to
+`["progress", "eta", "summary"]`; `yamc.verbose = []` silences it. A `Model`
+asking for `"nuclear_data"` logs its own data loads whatever `yamc.verbose` is.
 
 ### Threading
 
@@ -167,11 +188,11 @@ results = model.simulate_transport(total_particles=1_000_000, compute=adapters[0
 
 The GPU path supports a defined subset of the options, verified to match the CPU path on real discrete hardware (NVIDIA RTX A500): `cpu_gpu_equivalence_two_materials` is bit-exact and the `gpu_*.rs` GPU-vs-CPU suite passes. It currently supports:
 
-- Neutron transport, primary-photon transport (a `PhotonSource`), coupled neutron-to-photon secondary production (`transport_secondary_photons=True`) and D1S decay photons (`use_decay_photons=True`). D1S on a mixed neutron and photon source is rejected.
+- Neutron transport, primary-photon transport (a `PhotonSource`), coupled neutron-to-photon secondary production (`transport_secondary_photons=True`) and N1S decay photons (`use_decay_photons=True`). N1S on a mixed neutron and photon source is rejected.
 - Tallies with either estimator: flux, heating / heating-local, damage-energy, reaction rates (total / elastic / absorption / (n,γ) / inelastic / fission), gas-production, and photon cross-section scores. Tally covariance (`covariance=True`) and virtual-overlay tallies (`response=`) are rejected.
 - Surface currents (`current-above`, `current-below`, `current-net` with `surfaces=`), for neutrons and photons, with `energy_bins=`, `particle=` and `energy_function=`. Each crossing is scored before a vacuum surface ends the particle, as on the CPU. `cosine_bins=` is rejected.
 - Tally filters: `cells=`, `materials=`, `mesh=`, `surfaces=`, `energy_bins=`, `particle=`, `nuclides=`, `parent_nuclides=`, and `energy_function=` / `dose_coefficients=`. The energy function weights rather than bins, so it still needs a spatial binner alongside it; its interpolation table (cubic, linear or log-log) is built on the host and evaluated in the kernel, so cubic and linear match the CPU bit for bit and log-log to about an ulp.
-- Full neutron physics: elastic (tabulated angular), inelastic (Kalbach-Mann, n-body, evaporation), free-gas thermal, URR, and the photon interactions on the photon path.
+- Full neutron physics: elastic (tabulated angular), inelastic (Kalbach-Mann, n-body, evaporation), free-gas thermal, thermal scattering tables ($S(\alpha,\beta)$), URR, and the photon interactions on the photon path.
 - CSG geometry only (mesh is rejected), with every CSG surface type.
 - Survival biasing is supported. Weight windows are rejected, not silently ignored.
 - The kernels always surface-track: a `tracking_mode` of `"woodcock"` or `"hybrid"` gives a warning and runs with surface tracking.
@@ -279,7 +300,7 @@ Each ``TrackEvent`` includes: ``particle_type``, ``event_type``, ``position``, `
 
 #### Viewing tracks in ParaView
 
-``tracks.to_vtkhdf()`` writes one polyline per particle track to a VTK-HDF file for [ParaView](https://www.paraview.org/) (needs ``h5py``, from ``pip install "yamc[viz]"``). The coordinates are in cm, as in ``model.to_vtkhdf()``, so the tracks overlay the geometry when both files are opened together; pass the same ``length_units="m"`` to both to write them in metres.
+``tracks.to_vtkhdf()`` writes one polyline per particle track to a VTK-HDF file for [ParaView](https://www.paraview.org/). The coordinates are in cm, as in ``model.to_vtkhdf()``, so the tracks overlay the geometry when both files are opened together; pass the same ``length_units="m"`` to both to write them in metres.
 
 <!-- doctest: skip -->
 ```python
@@ -292,6 +313,15 @@ Each point carries ``energy`` (eV, after the event), ``weight``, ``event_type`` 
 ### Lost particles and geometry debugging
 
 If a particle crosses into a region not covered by any cell, or reaches an unbounded cell with no surface ahead of it (a missing vacuum boundary), it is "lost". YAMC prints diagnostics, kills the particle and counts it towards ``max_lost_particles``.
+
+A source that puts particles outside the geometry is caught before transport.
+1,000 source particles are sampled by strength, as the run samples them, and
+when more of them than ``max_lost_particles`` are born in no cell (or, for a
+``MeshGeometry``, outside its vacuum box) the run is refused with a
+``ValueError`` that names the source, a site it missed with and the extent of
+the geometry. The usual cause is a CAD model that is not around the origin,
+where a ``NeutronSource()`` sits by default. Raise ``max_lost_particles`` to run
+anyway when losing those particles is intended.
 
 On a triangulated ``MeshGeometry`` a particle is also lost at a point the mesh cannot place (a stray or flipped facet makes the test rays disagree), and where it leaves a volume through a crack in the volume's surface (see [Mesh geometry](method.md#mesh-geometry)). A defective mesh therefore shows up as particles lost at the defect, rather than as particles carried on as void and leaking out uncounted.
 

@@ -2052,12 +2052,12 @@ pub(crate) fn multi_cell_transport_kernel(
     photon_n_product_per_material: &[u32],
     photon_prod_base_per_material: &[u32],
     photon_pp_base_per_material: &[u32],
-    // D1S (Direct-1-Step) decay-photon production. Mutually exclusive with the
+    // N1S (Novel-1-Step) decay-photon production. Mutually exclusive with the
     // prompt `coupled_enabled` gate above (the CPU treats them as
-    // `if use_decay_photons { decay } else { prompt }`): when D1S is on,
+    // `if use_decay_photons { decay } else { prompt }`): when N1S is on,
     // `coupled_enabled[0] == 0` and `decay_enabled[0] == 1`. Gated identically
     // to the prompt block -- OFF draws zero decay RNG and writes zero decay bank
-    // records, so a non-D1S run is byte-identical. See
+    // records, so a non-N1S run is byte-identical. See
     // `decay_photon_emission::DecayPhotonInputs` for the host packing.
     decay_enabled: &[u32],
     // Per-material aggregate decay photon-production macro xs on the shared
@@ -3884,7 +3884,7 @@ pub(crate) fn multi_cell_transport_kernel(
                     }
                 }
 
-                // 8c. D1S decay-photon production. Mutually exclusive with the
+                // 8c. N1S decay-photon production. Mutually exclusive with the
                 // prompt block (8b) above: only one of `coupled_enabled` /
                 // `decay_enabled` is ever 1. Emits EXACTLY ONE photon per
                 // collision with weight `w * y_t` (`y_t = decay_photon_prod /
@@ -4142,7 +4142,7 @@ pub(crate) fn multi_cell_transport_kernel(
                                 // schedule is unchanged.
                                 bank_u32[u + 2] = crate::common::pcg32::pcg_out(dstate);
                                 bank_u32[u + 3] = parent_id;
-                                // Per-source variance: D1S decay
+                                // Per-source variance: N1S decay
                                 // photons descend from the source neutron (via the
                                 // activated nuclide), so they inherit its source index.
                                 bank_source_idx[dslot as usize] = my_source_idx;

@@ -3316,6 +3316,101 @@ pub(crate) fn transport_field_over(
     Some(transport_field(name, &partials, blocks, &reactions))
 }
 
+/// The fission multiplicities MF=31 states covariances of: total, delayed
+/// and prompt ν̄.
+pub const NUBAR_MTS: [i32; 3] = [452, 455, 456];
+
+/// The field over a nuclide's MF=31 blocks (`nubar_covariance.arrow`), or
+/// `None` when no block of total, delayed or prompt ν̄ expands to anything.
+///
+/// The cells and covariance are built as [`transport_fields`] builds a cross
+/// section's, an `mt` of [`NUBAR_MTS`] in place of a reaction: relative cells
+/// from LB 1 to 6, absolute ones (in neutrons per fission) from LB 0, and a
+/// block between two of them filling both orientations. An NC block (MT 452
+/// as the sum of 455 and 456, as ENDF/B-VIII.1 Ac225 writes it) adds no cells:
+/// where 452 has none, the transport moves ν̄ by its components'
+/// ([`nubar_change`]). Short-range (LB=8) blocks are left out, as transport
+/// leaves a cross section's, and so is a block between ν̄ and another file.
+pub fn nubar_field(blocks: &[CovarianceBlock]) -> Option<CellField> {
+    let is_nubar = |mt: i32| NUBAR_MTS.contains(&mt);
+    let pair = |b: &CovarianceBlock| (b.mt, b.partner_mt());
+    let stated: BTreeSet<(i32, i32)> = blocks.iter().map(pair).collect();
+    let consumed: Vec<(&CovarianceBlock, ExpandedBlock)> = blocks
+        .iter()
+        .filter(|b| !b.is_cross_material() && b.xmf1 == 0.0 && b.xlfs1 == 0.0)
+        .filter(|b| is_nubar(b.mt) && is_nubar(b.partner_mt()))
+        // One orientation of a pair stated both ways, as the fold keeps one.
+        .filter(|b| b.mt <= b.partner_mt() || !stated.contains(&(b.partner_mt(), b.mt)))
+        .filter_map(|b| match &b.data {
+            CovarianceData::Ni(ni) => Some((b, expand_ni(ni).ok()?)),
+            _ => None,
+        })
+        .filter(|(_, e)| !e.is_empty() && e.scale != Scale::ShortRange)
+        .collect();
+    if consumed.is_empty() {
+        return None;
+    }
+    let Refined {
+        relative: (relative_cells, relative),
+        absolute: (absolute_cells, absolute),
+        ..
+    } = refine(&consumed);
+    (!relative_cells.is_empty() || !absolute_cells.is_empty()).then(|| CellField {
+        relative_cells,
+        relative,
+        absolute_cells,
+        absolute,
+        short: Vec::new(),
+        projections: Vec::new(),
+        damage: Vec::new(),
+    })
+}
+
+/// The relative change `Δν̄ / ν̄` of total ν̄ at `e` that one draw of a
+/// [`nubar_field`] makes, `relative` its `m - 1` per relative cell and
+/// `absolute` its shift per absolute cell, with `nu` the nominal total and
+/// `nu_delayed` the delayed ν̄ there (zero for an evaluation without delayed
+/// data).
+///
+/// Total ν̄ takes its own cells where it has one at `e`. Elsewhere it moves
+/// by its components', `Δν̄ = ν̄_d δ_d + ν̄_p δ_p` with `ν̄_p = ν̄ - ν̄_d`,
+/// which is the sum rule an NC block on MT 452 states. A cell holds `e` on
+/// `[lo, hi)`, the top one on `[lo, hi]` too.
+pub fn nubar_change(
+    field: &CellField,
+    relative: &[f64],
+    absolute: &[f64],
+    e: f64,
+    nu: f64,
+    nu_delayed: f64,
+) -> f64 {
+    if nu <= 0.0 {
+        return 0.0;
+    }
+    let at = |cells: &[Cell], mt: i32| {
+        let of = |c: &&Cell| c.mt == mt;
+        let inside = cells.iter().position(|c| of(&c) && c.lo <= e && e < c.hi);
+        inside.or_else(|| cells.iter().position(|c| of(&c) && e == c.hi))
+    };
+    let own = at(&field.relative_cells, 452).is_some() || at(&field.absolute_cells, 452).is_some();
+    let nu_delayed = nu_delayed.clamp(0.0, nu);
+    let terms: &[(i32, f64)] = if own {
+        &[(452, nu)]
+    } else {
+        &[(455, nu_delayed), (456, nu - nu_delayed)]
+    };
+    let mut change = 0.0;
+    for &(mt, of) in terms {
+        if let Some(c) = at(&field.relative_cells, mt) {
+            change += of * relative.get(c).copied().unwrap_or(0.0);
+        }
+        if let Some(c) = at(&field.absolute_cells, mt) {
+            change += absolute.get(c).copied().unwrap_or(0.0);
+        }
+    }
+    change / nu
+}
+
 /// Whether `mt` is one of `partials` or sums (under the ENDF sum rules,
 /// recursively) any of them.
 fn sums_held_partials(mt: i32, partials: &BTreeSet<i32>) -> bool {
@@ -3451,87 +3546,29 @@ fn transport_field(
     }
 }
 
-/// [`cell_fields`] for one nuclide.
-#[allow(clippy::too_many_arguments)]
-///
-/// `reach` names the channels whose reactions fix the cells, as `(kind, MT)`:
-/// the full chain's for activation, the transport reactions for transport.
-fn nuclide_field(
-    name: &str,
-    reach: &[(String, i32)],
-    blocks: &[CovarianceBlock],
-    reactions: &BTreeMap<i32, &Reaction>,
-    spectra: &[FoldSpectrum],
-    shapes: &[Option<CollapseShapes>],
-    deposits: Option<&BTreeMap<i32, Vec<f64>>>,
-) -> Option<CellField> {
-    let blocks = read_lumps(blocks);
-    let blocks = blocks.as_ref();
-    let sums = lump_cross_sections(blocks, reactions);
-    let mut reactions = reactions.clone();
-    reactions.extend(sums.iter().map(|r| (r.mt_number, r)));
-    let reactions = &reactions;
+/// What [`refine`] makes of a nuclide's expanded blocks.
+struct Refined {
+    short: Vec<ShortRange>,
+    /// Per (mt, absolute), the union of every grid it appears on.
+    grids: BTreeMap<(i32, bool), Vec<f64>>,
+    /// Per (mt, absolute), its first cell before merging.
+    offset: BTreeMap<(i32, bool), usize>,
+    /// Per scale, each cell before merging to its merged cell.
+    index: [BTreeMap<usize, usize>; 2],
+    /// The merged relative cells, in (mt, energy) order, and their row-major
+    /// covariance.
+    relative: (Vec<Cell>, Vec<f64>),
+    /// The same for the absolute cells, in barn^2.
+    absolute: (Vec<Cell>, Vec<f64>),
+}
 
-    // The damage channels widen the reach, so their cells are drawn with the
-    // activation channels' as one field.
-    let damage = deposits.map(|d| damage_channels(blocks, reactions, d));
-    let mut reach = reach.to_vec();
-    if let Some(d) = &damage {
-        reach.extend(d.channels.iter().map(|(label, mt, _)| (label.clone(), *mt)));
-    }
-    let reach = &reach[..];
-
-    // The cells come from `reach`, not from any spectrum's channels, so they do
-    // not depend on which spectra read them.
-    let reached: BTreeSet<i32> = channel_terms(blocks, reactions, reach)
-        .terms
-        .iter()
-        .map(|t| t.mt)
-        .collect();
-    if reached.is_empty() {
-        return None;
-    }
-    let mut skipped_copy: BTreeSet<(i32, i32)> = BTreeSet::new();
-    for (lo, hi) in mirrored_pairs(blocks, &reached) {
-        if orientation_expands(blocks, lo, hi) || !orientation_expands(blocks, hi, lo) {
-            skipped_copy.insert((hi, lo));
-        } else {
-            skipped_copy.insert((lo, hi));
-        }
-    }
-
-    // The blocks the fold consumes, by its rules.
-    let mut consumed: Vec<(&CovarianceBlock, ExpandedBlock)> = Vec::new();
-    for block in blocks {
-        if block.is_cross_material() || !block.names_cross_section() {
-            continue;
-        }
-        let CovarianceData::Ni(ni) = &block.data else {
-            continue;
-        };
-        let (row_mt, col_mt) = (block.mt, block.partner_mt());
-        if !reached.contains(&row_mt)
-            || !reached.contains(&col_mt)
-            || (on_tape(block) && skipped_copy.contains(&(row_mt, col_mt)))
-        {
-            continue;
-        }
-        let Ok(expanded) = expand_ni(ni) else {
-            continue;
-        };
-        if expanded.is_empty() || (expanded.scale == Scale::ShortRange && row_mt != col_mt) {
-            continue;
-        }
-        consumed.push((block, expanded));
-    }
-    if consumed.is_empty() {
-        return None;
-    }
-
+/// The cells and covariances `consumed`'s expanded blocks give, with the
+/// short-range blocks apart.
+fn refine(consumed: &[(&CovarianceBlock, ExpandedBlock)]) -> Refined {
     // Per (reaction, scale), the union of every grid it appears on.
     let mut edges: BTreeMap<(i32, bool), Vec<f64>> = BTreeMap::new();
     let mut short: Vec<ShortRange> = Vec::new();
-    for (block, expanded) in &consumed {
+    for (block, expanded) in consumed {
         let absolute = match expanded.scale {
             Scale::Relative => false,
             Scale::Absolute => true,
@@ -3585,7 +3622,7 @@ fn nuclide_field(
         vec![0.0; cells[0].len() * cells[0].len()],
         vec![0.0; cells[1].len() * cells[1].len()],
     ];
-    for (block, expanded) in &consumed {
+    for (block, expanded) in consumed {
         let absolute = match expanded.scale {
             Scale::Relative => false,
             Scale::Absolute => true,
@@ -3682,8 +3719,102 @@ fn nuclide_field(
     // A nuclide whose blocks state nothing but zeros keeps a field with no
     // cells, as the fold keeps its zero matrix: it was covered, and every
     // replica reads it at nominal, which is not the same as having no data.
-    let (relative_cells, relative) = compact(0);
-    let (absolute_cells, absolute) = compact(1);
+    let (relative, absolute) = (compact(0), compact(1));
+    Refined {
+        short,
+        grids,
+        offset,
+        index,
+        relative,
+        absolute,
+    }
+}
+
+/// [`cell_fields`] for one nuclide.
+#[allow(clippy::too_many_arguments)]
+///
+/// `reach` names the channels whose reactions fix the cells, as `(kind, MT)`:
+/// the full chain's for activation, the transport reactions for transport.
+fn nuclide_field(
+    name: &str,
+    reach: &[(String, i32)],
+    blocks: &[CovarianceBlock],
+    reactions: &BTreeMap<i32, &Reaction>,
+    spectra: &[FoldSpectrum],
+    shapes: &[Option<CollapseShapes>],
+    deposits: Option<&BTreeMap<i32, Vec<f64>>>,
+) -> Option<CellField> {
+    let blocks = read_lumps(blocks);
+    let blocks = blocks.as_ref();
+    let sums = lump_cross_sections(blocks, reactions);
+    let mut reactions = reactions.clone();
+    reactions.extend(sums.iter().map(|r| (r.mt_number, r)));
+    let reactions = &reactions;
+
+    // The damage channels widen the reach, so their cells are drawn with the
+    // activation channels' as one field.
+    let damage = deposits.map(|d| damage_channels(blocks, reactions, d));
+    let mut reach = reach.to_vec();
+    if let Some(d) = &damage {
+        reach.extend(d.channels.iter().map(|(label, mt, _)| (label.clone(), *mt)));
+    }
+    let reach = &reach[..];
+
+    // The cells come from `reach`, not from any spectrum's channels, so they do
+    // not depend on which spectra read them.
+    let reached: BTreeSet<i32> = channel_terms(blocks, reactions, reach)
+        .terms
+        .iter()
+        .map(|t| t.mt)
+        .collect();
+    if reached.is_empty() {
+        return None;
+    }
+    let mut skipped_copy: BTreeSet<(i32, i32)> = BTreeSet::new();
+    for (lo, hi) in mirrored_pairs(blocks, &reached) {
+        if orientation_expands(blocks, lo, hi) || !orientation_expands(blocks, hi, lo) {
+            skipped_copy.insert((hi, lo));
+        } else {
+            skipped_copy.insert((lo, hi));
+        }
+    }
+
+    // The blocks the fold consumes, by its rules.
+    let mut consumed: Vec<(&CovarianceBlock, ExpandedBlock)> = Vec::new();
+    for block in blocks {
+        if block.is_cross_material() || !block.names_cross_section() {
+            continue;
+        }
+        let CovarianceData::Ni(ni) = &block.data else {
+            continue;
+        };
+        let (row_mt, col_mt) = (block.mt, block.partner_mt());
+        if !reached.contains(&row_mt)
+            || !reached.contains(&col_mt)
+            || (on_tape(block) && skipped_copy.contains(&(row_mt, col_mt)))
+        {
+            continue;
+        }
+        let Ok(expanded) = expand_ni(ni) else {
+            continue;
+        };
+        if expanded.is_empty() || (expanded.scale == Scale::ShortRange && row_mt != col_mt) {
+            continue;
+        }
+        consumed.push((block, expanded));
+    }
+    if consumed.is_empty() {
+        return None;
+    }
+
+    let Refined {
+        short,
+        grids,
+        offset,
+        index,
+        relative: (relative_cells, relative),
+        absolute: (absolute_cells, absolute),
+    } = refine(&consumed);
 
     let projections = spectra
         .iter()
@@ -4149,6 +4280,65 @@ mod stated_variance_tests {
 
     fn fraction(coverage: &Coverage, kind: &str) -> f64 {
         coverage.rate_fraction_covered[&("W186".to_string(), kind.to_string())]
+    }
+
+    /// MF=31: the multiplicities' own blocks make the field, and a cross
+    /// section's block beside them is not read.
+    #[test]
+    fn the_nubar_field_holds_the_multiplicities_alone() {
+        let grid = [1.0e-5, 1.0e6, 2.0e7];
+        let capture = block(102, 102, diagonal(1, &grid, &[0.01, 0.01]));
+        let f = nubar_field(&[
+            block(452, 452, diagonal(1, &grid, &[1.0e-4, 4.0e-4])),
+            capture.clone(),
+        ])
+        .expect("total nubar is stated");
+        assert!(f.relative_cells.iter().all(|c| c.mt == 452));
+        assert_eq!(f.relative_cells.len(), 2);
+        assert_eq!(f.relative, vec![1.0e-4, 0.0, 0.0, 4.0e-4]);
+        assert!(f.absolute_cells.is_empty());
+        assert!(nubar_field(&[capture]).is_none());
+    }
+
+    /// Total nubar moves by its own cells where it has them, the top edge
+    /// included, and by nothing outside them.
+    #[test]
+    fn total_nubar_moves_by_its_own_cells() {
+        let grid = [1.0, 1.0e6, 2.0e7];
+        let f =
+            nubar_field(&[block(452, 452, diagonal(1, &grid, &[1.0e-4, 4.0e-4]))]).expect("stated");
+        let draw = [0.02, -0.01];
+        let change = |e: f64| nubar_change(&f, &draw, &[], e, 2.5, 0.016);
+        assert_eq!(change(1.0e3), 0.02);
+        assert_eq!(change(1.0e6), -0.01);
+        assert_eq!(change(2.0e7), -0.01);
+        assert_eq!(change(0.5), 0.0);
+        assert_eq!(nubar_change(&f, &draw, &[], 1.0e3, 0.0, 0.0), 0.0);
+    }
+
+    /// Where total nubar has no cells (an NC block sums it from 455 and
+    /// 456), it moves by its components', each weighted by its share; an
+    /// absolute shift moves it by the shift over the total.
+    #[test]
+    fn total_nubar_without_cells_moves_by_its_components() {
+        let grid = [1.0e-5, 2.0e7];
+        let f = nubar_field(&[
+            block(455, 455, diagonal(1, &grid, &[0.01])),
+            block(456, 456, diagonal(1, &grid, &[1.0e-4])),
+        ])
+        .expect("stated");
+        let mts: Vec<i32> = f.relative_cells.iter().map(|c| c.mt).collect();
+        assert_eq!(mts, vec![455, 456]);
+        let (nu, nu_d) = (2.5, 0.02);
+        let got = nubar_change(&f, &[0.1, 0.02], &[], 1.0e6, nu, nu_d);
+        let want = (nu_d * 0.1 + (nu - nu_d) * 0.02) / nu;
+        assert!((got - want).abs() < 1e-15, "{got} vs {want}");
+
+        let absolute =
+            nubar_field(&[block(452, 452, diagonal(0, &grid, &[0.0025]))]).expect("stated");
+        assert_eq!(absolute.absolute_cells.len(), 1);
+        let got = nubar_change(&absolute, &[], &[0.05], 1.0e6, nu, nu_d);
+        assert!((got - 0.02).abs() < 1e-15, "{got}");
     }
 
     /// ENDF/B-VIII.1 W186 `(n,gamma)` in miniature: one block over the whole

@@ -76,6 +76,69 @@ pub struct ArrowMeshData {
     /// Solid pairs (0-based volume ids) of a non-imprinted mesh that are
     /// within the contact tolerance in the mesh but do not touch in the CAD.
     pub separated: Vec<[u32; 2]>,
+    /// Per-tet fields saved with the mesh.
+    pub tet_fields: TetFieldData,
+}
+
+/// The per-tet fields a mesh file can carry, each parallel to the tets or
+/// empty when not set.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TetFieldData {
+    /// Density of each tet relative to its material's.
+    pub density_factors: Vec<f64>,
+    /// Temperature of each tet in K, NaN for its material's own.
+    pub temperatures: Vec<f64>,
+    /// Index into `material_names` for each tet, -1 for its volume's material.
+    pub materials: Vec<i32>,
+    /// The names `materials` indexes.
+    pub material_names: Vec<String>,
+}
+
+/// The centimetres in one of the length units a mesh is accepted in: `mm`,
+/// `cm` or `m`. yamc works in cm, so a mesh given in another unit is scaled
+/// on the way in.
+pub fn cm_per_length_unit(unit: &str) -> Result<f64, String> {
+    match unit {
+        "mm" => Ok(0.1),
+        "cm" => Ok(1.0),
+        "m" => Ok(100.0),
+        _ => Err(format!(
+            "length_unit must be 'mm', 'cm' or 'm', got '{unit}'"
+        )),
+    }
+}
+
+impl ArrowMeshData {
+    /// Scale every length by `factor`: vertices, bounding boxes, the contact
+    /// tolerance, and volume measures by its cube.
+    pub fn scale_lengths(&mut self, factor: f64) {
+        for v in self.vertices.iter_mut().flatten() {
+            *v *= factor;
+        }
+        for b in self
+            .triangle_aabbs
+            .iter_mut()
+            .chain(&mut self.tet_aabbs)
+            .flatten()
+        {
+            *b *= factor;
+        }
+        let cube = factor * factor * factor;
+        self.volume_measures.iter_mut().for_each(|m| *m *= cube);
+        self.contact_tolerance = self.contact_tolerance.map(|t| t * factor);
+    }
+}
+
+/// The largest side of the bounding box of `vertices`, or 0 for none.
+pub fn extent(vertices: &[[f64; 3]]) -> f64 {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for v in vertices {
+        for k in 0..3 {
+            lo[k] = lo[k].min(v[k]);
+            hi[k] = hi[k].max(v[k]);
+        }
+    }
+    (0..3).map(|k| hi[k] - lo[k]).fold(0.0, f64::max)
 }
 
 /// Flat mesh data for writing to Arrow IPC files.
@@ -105,6 +168,8 @@ pub struct MeshData {
     pub overlaps: Vec<[u32; 2]>,
     /// Written as `yamc.separated` when not empty.
     pub separated: Vec<[u32; 2]>,
+    /// Written as optional `tet_*` columns, each when not empty.
+    pub tet_fields: TetFieldData,
 }
 
 impl From<&ArrowMeshData> for MeshData {
@@ -141,6 +206,7 @@ impl From<&ArrowMeshData> for MeshData {
             contact_tolerance: data.contact_tolerance,
             overlaps: data.overlaps.clone(),
             separated: data.separated.clone(),
+            tet_fields: data.tet_fields.clone(),
         }
     }
 }
@@ -158,6 +224,12 @@ const TET_COLUMNS: [(&str, i32); 4] = [
     ("tet_physical_groups", 1),
     ("tet_adjacency", 4),
 ];
+
+/// The optional per-tet field columns: density factors, temperatures and
+/// materials. A file without them has no per-tet fields.
+const TET_FIELD_COLUMNS: [&str; 3] = ["tet_density_factors", "tet_temperatures", "tet_materials"];
+/// Metadata key of the per-tet material names, one per line.
+const TET_MATERIAL_NAMES: &str = "yamc.tet_material_names";
 
 /// One table column: `values` as a single list row of `width`-sized items.
 fn table_column<T: ArrowPrimitiveType>(
@@ -219,7 +291,19 @@ pub fn write_arrow_mesh_to<W: std::io::Write>(
         }
     }
 
-    let columns: Vec<(&str, ListArray)> = vec![
+    let TetFieldData {
+        density_factors,
+        temperatures,
+        materials,
+        material_names,
+    } = data.tet_fields;
+    if !material_names.is_empty() {
+        if let Some(name) = material_names.iter().find(|n| n.contains('\n')) {
+            return Err(format!("a per-tet material name holds a line break: {name:?}").into());
+        }
+        metadata.insert(TET_MATERIAL_NAMES.into(), material_names.join("\n"));
+    }
+    let mut columns: Vec<(&str, ListArray)> = vec![
         ("vertices", table_column::<Float64Type>(data.vertices, 3)?),
         (
             TRIANGLE_COLUMNS[0].0,
@@ -250,6 +334,18 @@ pub fn write_arrow_mesh_to<W: std::io::Write>(
             table_column::<Int32Type>(data.tet_adjacency, 4)?,
         ),
     ];
+    let [density_column, temperature_column, material_column] = TET_FIELD_COLUMNS;
+    for (name, values) in [
+        (density_column, density_factors),
+        (temperature_column, temperatures),
+    ] {
+        if !values.is_empty() {
+            columns.push((name, table_column::<Float64Type>(values, 1)?));
+        }
+    }
+    if !materials.is_empty() {
+        columns.push((material_column, table_column::<Int32Type>(materials, 1)?));
+    }
     let fields: Vec<Field> = columns
         .iter()
         .map(|(name, col)| Field::new(*name, col.data_type().clone(), false))
@@ -379,6 +475,7 @@ pub fn read_arrow_mesh_from<R: std::io::Read + std::io::Seek>(
             )));
         }
     }
+    let tet_fields = read_tet_fields(&batch, metadata, n_tets)?;
     let n_verts = vertices.len();
     let max_vertex = triangles
         .iter()
@@ -409,6 +506,61 @@ pub fn read_arrow_mesh_from<R: std::io::Read + std::io::Seek>(
         contact_tolerance,
         overlaps,
         separated,
+        tet_fields,
+    })
+}
+
+/// The per-tet field columns a file has, checked against its `n_tets` tets.
+fn read_tet_fields(
+    batch: &RecordBatch,
+    metadata: &arrow_schema::Metadata,
+    n_tets: usize,
+) -> Result<TetFieldData, MeshError> {
+    let [density_column, temperature_column, material_column] = TET_FIELD_COLUMNS;
+    let present = |name: &str| batch.column_by_name(name).is_some();
+    let floats = |name: &str| -> Result<Vec<f64>, MeshError> {
+        if present(name) {
+            read_column::<Float64Type>(batch, name, 1)
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    let density_factors = floats(density_column)?;
+    let temperatures = floats(temperature_column)?;
+    let materials = if present(material_column) {
+        read_column::<Int32Type>(batch, material_column, 1)?
+    } else {
+        Vec::new()
+    };
+    let material_names: Vec<String> = metadata
+        .get(TET_MATERIAL_NAMES)
+        .map(|names| names.split('\n').map(str::to_string).collect())
+        .unwrap_or_default();
+    for (name, len) in [
+        (density_column, density_factors.len()),
+        (temperature_column, temperatures.len()),
+        (material_column, materials.len()),
+    ] {
+        if len != 0 && len != n_tets {
+            return Err(MeshError::Parse(format!(
+                "{name} has {len} rows, expected one per tet ({n_tets})"
+            )));
+        }
+    }
+    if let Some(m) = materials
+        .iter()
+        .find(|&&m| m < -1 || m >= material_names.len() as i32)
+    {
+        return Err(MeshError::Parse(format!(
+            "{material_column} holds {m}, but {TET_MATERIAL_NAMES} names {} materials",
+            material_names.len()
+        )));
+    }
+    Ok(TetFieldData {
+        density_factors,
+        temperatures,
+        materials,
+        material_names,
     })
 }
 
@@ -1201,6 +1353,7 @@ mod tests {
             contact_tolerance: None,
             overlaps: vec![],
             separated: vec![],
+            tet_fields: Default::default(),
         };
 
         add_vacuum_boundary(&mut data, 5.0);
@@ -1711,6 +1864,7 @@ mod tests {
             contact_tolerance: Some(1e-3),
             overlaps: vec![[0, 1]],
             separated: vec![[1, 2]],
+            tet_fields: Default::default(),
         }
     }
 
@@ -1766,6 +1920,55 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!(read.triangles.len(), 3);
         assert!(read.tetrahedra.is_empty() && read.tet_aabbs.is_empty());
+    }
+
+    #[test]
+    fn test_tet_fields_round_trip_and_are_checked() {
+        let path = temp_path("tet-fields");
+        let fields = TetFieldData {
+            density_factors: vec![0.9],
+            temperatures: vec![f64::NAN],
+            materials: vec![1],
+            material_names: vec!["cold".into(), "hot breeder".into()],
+        };
+        let data = MeshData {
+            tet_fields: fields.clone(),
+            ..strip(5)
+        };
+        write_arrow_mesh(data.clone(), &path).unwrap();
+        let read = read_arrow_mesh(&path).unwrap().tet_fields;
+        assert_eq!(read.density_factors, fields.density_factors);
+        assert!(read.temperatures.len() == 1 && read.temperatures[0].is_nan());
+        assert_eq!(
+            (read.materials, read.material_names),
+            (fields.materials, fields.material_names)
+        );
+        // without the fields, a file has none
+        write_arrow_mesh(strip(5), &path).unwrap();
+        assert_eq!(
+            read_arrow_mesh(&path).unwrap().tet_fields,
+            TetFieldData::default()
+        );
+        // a field not one per tet, or a material index past the names
+        for bad in [
+            TetFieldData {
+                density_factors: vec![1.0, 1.0],
+                ..Default::default()
+            },
+            TetFieldData {
+                materials: vec![2],
+                material_names: vec!["a".into()],
+                ..Default::default()
+            },
+        ] {
+            let data = MeshData {
+                tet_fields: bad,
+                ..strip(5)
+            };
+            write_arrow_mesh(data, &path).unwrap();
+            assert!(read_arrow_mesh(&path).is_err());
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// No column carries another table's rows: the file is the data plus a

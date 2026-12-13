@@ -491,7 +491,7 @@ pub(crate) fn reachable<'a>(
                         {
                             queue.push_back(target.clone());
                         }
-                        for &(particle, _) in light_particle_products(&rx.kind) {
+                        for (particle, _) in light_particle_products(&rx.kind) {
                             let p = particle.to_string();
                             if chain.contains_key(&p) && visited.insert(p.clone()) {
                                 queue.push_back(p);

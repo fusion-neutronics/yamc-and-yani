@@ -18,6 +18,6 @@ pub mod particle;
 
 pub use particle::{
     cell_index_to_option, cell_index_to_u32, surface_id_to_option, surface_id_to_u32,
-    urr_from_option, urr_to_option, CollisionEvent, Particle, ParticleType, NO_CELL, NO_SURFACE,
-    NO_URR,
+    urr_from_option, urr_to_option, CollisionEvent, Particle, ParticleType, NO_CELL,
+    NO_DECAY_CLASS, NO_IMPORTANCE_ENTRY, NO_SURFACE, NO_URR,
 };

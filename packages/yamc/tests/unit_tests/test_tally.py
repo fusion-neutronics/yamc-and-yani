@@ -192,28 +192,22 @@ class TestTally:
 class TestTallyCellFilter:
     """Cell filters need cell ids, which the Geometry assigns."""
 
-    def test_cells_before_geometry_raises_value_error(self):
-        """A cell filter built before the Geometry is a normal Python error."""
-        sphere = yamc.Sphere(radius=10.0)
-        cell = yamc.Cell(region=sphere.below, name="ball")
+    def test_cells_before_geometry_works(self):
+        """Every cell has an id from construction, so a cell filter can be
+        built before the Geometry."""
+        cell = yamc.Cell(region=yamc.Sphere(radius=10.0).below, name="ball")
+        tally = yamc.Tally(scores=['flux'], cells=cell)
+        assert tally.cells == [cell.id]
 
-        with pytest.raises(ValueError) as excinfo:
-            yamc.Tally(scores=['flux'], cells=cell)
-
-        message = str(excinfo.value)
-        assert 'ball' in message
-        assert 'Geometry' in message
-
-    def test_set_cells_before_geometry_raises_value_error(self):
+    def test_set_cells_before_geometry_works(self):
         """The cells setter follows the same rule as the constructor."""
         cell = yamc.Cell(region=yamc.Sphere(radius=10.0).below)
         tally = yamc.Tally(scores=['flux'])
-
-        with pytest.raises(ValueError):
-            tally.cells = cell
+        tally.cells = cell
+        assert tally.cells == [cell.id]
 
     def test_cells_after_geometry_works(self):
-        """Building the Geometry first assigns ids, so the filter builds."""
+        """The Geometry keeps the cells' ids, so the order does not matter."""
         cell = yamc.Cell(region=yamc.Sphere(radius=10.0).below)
         yamc.Geometry(cells=[cell])
 

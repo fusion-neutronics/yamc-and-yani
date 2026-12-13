@@ -48,6 +48,24 @@ fn safe_log(values: &[f64]) -> Vec<f64> {
         .collect()
 }
 
+/// `f` at `e`, taking the value above `e` where the table steps there.
+///
+/// ENDF tabulates each photoionization subshell from its edge with two points
+/// at the binding energy, zero and then the edge value. The union grid holds
+/// the edge once, and `Tabulated1D::eval` returns the first of the two at a
+/// table's first abscissa (it takes the upper value only at interior steps).
+/// Stored that way, a subshell starts at zero on its edge point, and since the
+/// sampler interpolates between grid points, the shell is missing from the
+/// whole first grid interval above its edge: tungsten's K shell from 69,529 to
+/// 69,667 eV, for instance.
+fn eval_above(f: &Tabulated1D, e: f64) -> f64 {
+    let n_at_or_below = f.x.partition_point(|&x| x <= e);
+    match n_at_or_below.checked_sub(1) {
+        Some(i) if f.x[i] == e => f.y[i],
+        _ => f.eval(e),
+    }
+}
+
 /// The union of every reaction's energy grid, sorted and deduplicated.
 fn union_grid(data: &IncidentPhoton) -> Vec<f64> {
     let mut grid: Vec<f64> = data
@@ -191,10 +209,11 @@ fn write_subshells(
             continue;
         };
 
-        // The last grid point at or below the threshold, so the stored cross
-        // section starts one point before the edge rather than on it.
+        // The last grid point at or below the threshold. The subshell's own
+        // abscissa feeds the union grid, so this is the edge itself, and the
+        // stored curve starts there at the value above the edge.
         let idx = grid.partition_point(|&e| e <= threshold).saturating_sub(1);
-        let values: Vec<f64> = grid[idx..].iter().map(|&e| f.eval(e)).collect();
+        let values: Vec<f64> = grid[idx..].iter().map(|&e| eval_above(f, e)).collect();
 
         let (mut be, mut ne) = (0.0, 0.0);
         let (mut tdata, mut tshape) = (Vec::new(), Vec::new());

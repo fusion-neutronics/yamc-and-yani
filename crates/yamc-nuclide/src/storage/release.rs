@@ -20,7 +20,9 @@
 //! current for as long as its release is the one in use, and no stamp has to
 //! be compiled into a build to tell a stale cache from a current one. The
 //! pointer is the one object that changes, so every reader asks for it with a
-//! cache-busting query ([`pointer_url`]) and everything else plainly.
+//! query naming the current one-hour window ([`pointer_url`]), which lets
+//! the CDN's edge answer for that window and no longer, and for everything
+//! else plainly.
 //!
 //! This module is the one place that knows the shape of `latest.json` and
 //! `manifest.json`, and which `format_version`s this build reads. Parsing and
@@ -88,8 +90,39 @@ pub const NOTICE: &str = "NOTICE.md";
 /// The folder of a release that holds the transmutation chain's subsections.
 const TRANSMUTATION: &str = "transmutation";
 
-/// The query parameter every request for `latest.json` carries, with a random
-/// value, so the CDN in front of the origin cannot answer it from its cache.
+/// The parts of a library a release can carry, by the names a library build
+/// makes them under and a library download selects them by: the particle
+/// folders ([`PARTICLES`]), then the transmutation subsections, each published
+/// as `transmutation/<part>.arrow/`.
+pub const PARTS: [&str; 8] = [
+    "neutron",
+    "photon",
+    "photonuclear",
+    "thermal",
+    "decay",
+    "reactions",
+    "fission_yields",
+    "branching",
+];
+
+/// The part of [`PARTS`] the release path `path` belongs to, or `None` for a
+/// file outside every part, such as [`NOTICE`].
+pub fn part_of(path: &str) -> Option<&'static str> {
+    let (top, rest) = path.split_once('/')?;
+    let chain = top == TRANSMUTATION;
+    let name = if chain {
+        rest.split_once('/')?.0.strip_suffix(".arrow")?
+    } else {
+        top
+    };
+    PARTS
+        .into_iter()
+        .find(|part| *part == name && chain != PARTICLES.contains(part))
+}
+
+/// The query parameter every request for `latest.json` carries. Its value is
+/// the number of the [`POINTER_WINDOW_SECONDS`] window the request is made in
+/// (see [`pointer_url`]).
 ///
 /// `latest.json` is the one object of a library that changes, and the zone's
 /// cache settings, not the `Cache-Control` it is uploaded with, decide how long
@@ -97,21 +130,78 @@ const TRANSMUTATION: &str = "transmutation";
 /// release that had since been deleted, so every download from an empty cache
 /// failed with a 404. The edge keys its cache on the query string as well as
 /// the path, so a value it has not seen goes through to the origin, which
-/// answers with the pointer as it is now. The manifest and the release files
-/// are asked for without one: they never change, and the edge caching them is
-/// what the CDN is for.
-pub const CACHE_BUST_PARAM: &str = "release-check";
+/// answers with the pointer as it is now. A value that changes with the window
+/// therefore bounds the age of any copy the edge serves at one window, however
+/// long the zone would keep it, and that bound needs no purge on publish and
+/// no zone setting to hold. The manifest and the release files are asked for
+/// without a query: they never change, and the edge caching them is what the
+/// CDN is for.
+pub const RELEASE_CHECK_PARAM: &str = "release-check";
+
+/// How long one answer for `latest.json` may be shared, in seconds.
+///
+/// Every request made in the same window carries the same
+/// [`RELEASE_CHECK_PARAM`] value, so the edge answers all but the first of
+/// them at each of its locations, and the origin is read at most once per
+/// window per location however many processes start. A value of its own per
+/// request, which this replaced, sent every process start and every page load
+/// to the origin: the one cost of serving a library that grew with the number
+/// of runs rather than with the number of users.
+///
+/// The price is that a moved pointer can take up to one window to be seen
+/// where the edge still holds the old one, so a release that is replaced has
+/// to stay on the origin for at least this long after the pointer moves (plus
+/// the length of a run already reading it, as before). The publishing scripts
+/// keep it for seven days, and purge every cached copy of the pointer when
+/// they move it, so in practice the new release is seen at once and the
+/// window only bounds a purge that missed a copy. An hour is far inside that
+/// week, and long enough that the edge answers most requests at a location
+/// that sees a few an hour, not only the bursts of a test suite or a sweep.
+pub const POINTER_WINDOW_SECONDS: u64 = 3600;
 
 /// The URL of the `latest.json` of the library at `library_url`
-/// (`<origin>/<keyword>`), with a [`CACHE_BUST_PARAM`] value of 64 random
-/// bits, so in practice no two requests, from one process or from many, carry
-/// the same one.
-pub fn pointer_url(library_url: &str) -> String {
+/// (`<origin>/<keyword>`), as asked for at `unix_seconds` (seconds since the
+/// Unix epoch): the pointer's path with the number of the
+/// [`POINTER_WINDOW_SECONDS`] window that instant falls in as its
+/// [`RELEASE_CHECK_PARAM`] value.
+///
+/// The time is an argument because this module does no I/O and the browser
+/// build has no system clock to read: each caller passes its own.
+/// A clock that is wrong only names a window other clients are not in, which
+/// costs a read of the origin and nothing else.
+pub fn pointer_url(library_url: &str, unix_seconds: u64) -> String {
     format!(
-        "{}/{LATEST}?{CACHE_BUST_PARAM}={:016x}",
+        "{}/{LATEST}?{RELEASE_CHECK_PARAM}={}",
         library_url.trim_end_matches('/'),
-        rand::random::<u64>()
+        pointer_window(unix_seconds)
     )
+}
+
+/// The number of the [`POINTER_WINDOW_SECONDS`] window `unix_seconds` falls
+/// in: what a pointer request made then carries, and what a copy of the
+/// answer kept on disk is filed under ([`held_pointer_name`]).
+pub fn pointer_window(unix_seconds: u64) -> u64 {
+    unix_seconds / POINTER_WINDOW_SECONDS
+}
+
+/// The name, beside a library's release folders in the cache, of the copy of
+/// `latest.json` that was fetched in `window`: `latest.<window>.json`.
+///
+/// The window is in the name so the copy says by itself how long it is good
+/// for, with no modification time to trust: a process that starts in the same
+/// window reads it and asks the origin nothing, and one that starts later
+/// finds no file under its own window's name and asks.
+pub fn held_pointer_name(window: u64) -> String {
+    format!("latest.{window}.json")
+}
+
+/// The window a file called `name` holds the pointer of, when it is one
+/// [`held_pointer_name`] wrote.
+pub fn held_pointer_window(name: &str) -> Option<u64> {
+    let window = name.strip_prefix("latest.")?.strip_suffix(".json")?;
+    (!window.is_empty() && window.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| window.parse().ok())
+        .flatten()
 }
 
 /// `<origin>/<keyword>/latest.json`: which release of a library is current.
@@ -950,7 +1040,9 @@ fn converters(
 /// time: a library is thousands of files and gigabytes, and one reader leaves
 /// most of a disk's bandwidth unused. At most 16 readers, as
 /// `release_manifest.py` uses, and one in a wasm build, which has no threads.
-fn hash_files<P: AsRef<Path> + Sync>(paths: &[P]) -> Vec<std::io::Result<(u64, String)>> {
+pub(crate) fn hash_files<P: AsRef<Path> + Sync>(
+    paths: &[P],
+) -> Vec<std::io::Result<(u64, String)>> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let readers = if cfg!(target_family = "wasm") {
         1
@@ -1216,20 +1308,53 @@ mod tests {
     }
 
     #[test]
-    fn every_pointer_url_carries_a_cache_busting_value_of_its_own() {
+    fn a_pointer_url_names_the_window_it_is_asked_in() {
         let prefix = "https://yamc-data.xsplot.com/endf-b8.1/latest.json?release-check=";
-        let urls: Vec<String> = ["endf-b8.1", "endf-b8.1/"]
-            .iter()
-            .map(|library| pointer_url(&format!("https://yamc-data.xsplot.com/{library}")))
-            .collect();
-        for url in &urls {
-            let value = url.strip_prefix(prefix).unwrap_or_else(|| panic!("{url}"));
-            assert!(
-                value.len() == 16 && value.chars().all(|c| c.is_ascii_hexdigit()),
-                "{url}"
-            );
+        let window = 499_000;
+        let opens = window * POINTER_WINDOW_SECONDS;
+        let url = |library: &str, at: u64| {
+            pointer_url(&format!("https://yamc-data.xsplot.com/{library}"), at)
+        };
+        assert_eq!(url("endf-b8.1", opens), format!("{prefix}{window}"));
+        // Every request of one window is one URL, which is what lets the edge
+        // answer all but the first, with or without a trailing slash.
+        for at in [opens, opens + 1, opens + POINTER_WINDOW_SECONDS - 1] {
+            assert_eq!(url("endf-b8.1", at), url("endf-b8.1", opens), "{at}");
+            assert_eq!(url("endf-b8.1/", at), url("endf-b8.1", opens), "{at}");
         }
-        assert_ne!(urls[0], urls[1], "two requests, two values");
+        // The next window is another URL, so a copy the edge kept from this
+        // one, for however long, is not what answers then.
+        assert_eq!(
+            url("endf-b8.1", opens + POINTER_WINDOW_SECONDS),
+            format!("{prefix}{}", window + 1)
+        );
+        assert_eq!(
+            url("endf-b8.1", opens - 1),
+            format!("{prefix}{}", window - 1)
+        );
+        // A clock before the epoch reads as zero, which is still a URL.
+        assert_eq!(url("endf-b8.1", 0), format!("{prefix}0"));
+    }
+
+    #[test]
+    fn a_held_pointer_is_named_by_its_window() {
+        let at = 499_000 * POINTER_WINDOW_SECONDS + 17;
+        assert_eq!(pointer_window(at), 499_000);
+        assert_eq!(held_pointer_name(pointer_window(at)), "latest.499000.json");
+        assert_eq!(held_pointer_window("latest.499000.json"), Some(499_000));
+        assert_eq!(held_pointer_window("latest.0.json"), Some(0));
+        // Nothing else in a library's folder is taken for one.
+        for other in [
+            "latest.json",
+            "latest..json",
+            "latest.+1.json",
+            "latest.499000.json.tmp",
+            ".latest.499000.json.123.tmp",
+            "latest.2026-10-01.json",
+            "2026-10-01",
+        ] {
+            assert_eq!(held_pointer_window(other), None, "{other}");
+        }
     }
 
     #[test]
@@ -1381,6 +1506,37 @@ mod tests {
             "manifest": "x/manifest.json", "manifest_sha256": "00", "manifest_bytes": 1
         });
         assert!(parse_latest("endf-b8.1", pointer.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
+    fn every_published_path_names_its_part() {
+        for (path, part) in [
+            ("neutron/Fe56.arrow/reactions.arrow", Some("neutron")),
+            ("neutron/index.json", Some("neutron")),
+            ("photon/Fe.arrow/photon.arrow", Some("photon")),
+            (
+                "photonuclear/U238.arrow/reactions.arrow",
+                Some("photonuclear"),
+            ),
+            ("thermal/c_H_in_H2O.arrow/version.json", Some("thermal")),
+            ("transmutation/decay.arrow/nuclides.arrow", Some("decay")),
+            (
+                "transmutation/branching.arrow/branching.arrow",
+                Some("branching"),
+            ),
+            (
+                "transmutation/fission_yields.arrow/fission_yields.arrow",
+                Some("fission_yields"),
+            ),
+            (NOTICE, None),
+            ("manifest.json", None),
+            // A particle is not a subsection, nor a subsection a particle.
+            ("transmutation/neutron.arrow/x", None),
+            ("decay/x", None),
+            ("transmutation/decay/x", None),
+        ] {
+            assert_eq!(part_of(path), part, "{path}");
+        }
     }
 
     #[test]

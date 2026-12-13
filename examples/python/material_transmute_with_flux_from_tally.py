@@ -99,7 +99,7 @@ yamc.transmutation_decay_data = _CHAIN
 yamc.transmutation_reactions = _CHAIN
 yamc.transmutation_fission_yields = _CHAIN
 results = iron.transmute(schedule=schedule)
-step_materials = results.step_materials(iron.id)
+step_materials = results.step_materials(iron.id)[1:]  # the end of each step
 
 t_transmute = time.time() - t0
 print(f"Transmutation complete in {t_transmute:.2f}s\n")

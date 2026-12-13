@@ -6,7 +6,7 @@ contact dose, decay photon spectra and displacement damage (dpa) out. One call
 can solve many materials at once, such as the cells of a mesh, and the result
 can be checked against regulatory clearance and disposal limits.
 
-[Try it online](https://fusion-neutronics.github.io/yani-online/) 🌐 |
+[Try it online](https://fusion-neutronics.github.io/yamc-and-yani/yani-online/) 🌐 |
 [Documentation](https://fusion-neutronics.github.io/yamc-and-yani/yani/) 📝 |
 [Validation](https://fusion-neutronics.github.io/yani-verification-and-validation/) 📊 |
 [PyPI](https://pypi.org/project/yani/) 🐍

@@ -60,7 +60,7 @@ smoke test (see [Exercised by CI / pre-commit](#exercised-by-ci--pre-commit)).
 - [`transmutation_coupled_csg_vs_mesh.py`](transmutation_coupled_csg_vs_mesh.py) -- **(mesh)** coupled transmutation compared on CSG vs CAD-mesh geometry.
 - [`transmutation_independent_csg_vs_mesh.py`](transmutation_independent_csg_vs_mesh.py) -- **(mesh)** independent (transport-once) transmutation on CSG vs CAD-mesh geometry.
 - [`material_transmute_with_flux_from_tally.py`](material_transmute_with_flux_from_tally.py) -- standalone transmutation driven by a multigroup flux extracted from a tally.
-- [`shutdown_dose_changing_machine.py`](shutdown_dose_changing_machine.py) -- shutdown dose rate with `yamc.simulate_shutdown_dose` over a DD then DT campaign, a component pulled out for maintenance and then removed: a different model per step, with the activation following the moved cell.
+- [`shutdown_dose_changing_machine.py`](shutdown_dose_changing_machine.py) -- shutdown dose rate with `yamc.simulate_shutdown_dose` over a DD then DT campaign of a machine that changes: a port plug (a `yamc.Body`) put in for DT, pulled out for maintenance and then taken away, and a shield wall put up during maintenance. One model, with each step's `layout` naming the parts that are not as built; the activation follows the plug.
 
 ## Photon transport & heating
 

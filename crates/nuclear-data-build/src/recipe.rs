@@ -1109,6 +1109,28 @@ mod tests {
         assert_eq!(table, recipes);
     }
 
+    /// `download_library` selects parts by the names a build makes them
+    /// under, and places each published path in the part a build would.
+    #[test]
+    fn the_readers_parts_are_the_builders() {
+        use yamc_nuclide::storage::release;
+        let names: Vec<&str> = Part::ALL.iter().map(|p| p.name()).collect();
+        assert_eq!(names, release::PARTS);
+        for path in [
+            "neutron/Fe56.arrow/reactions.arrow",
+            "neutron/index.json",
+            "photon/Fe.arrow/photon.arrow",
+            "photonuclear/U238.arrow/reactions.arrow",
+            "thermal/c_H_in_H2O.arrow/version.json",
+            "transmutation/decay.arrow/nuclides.arrow",
+            "transmutation/branching.arrow/branching.arrow",
+            release::NOTICE,
+        ] {
+            let built = crate::carry::part_of(path).unwrap().map(Part::name);
+            assert_eq!(built, release::part_of(path), "{path}");
+        }
+    }
+
     #[test]
     fn a_library_with_thermal_tables_builds_them_and_only_then() {
         for r in RECIPES {

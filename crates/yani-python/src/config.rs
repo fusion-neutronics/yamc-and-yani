@@ -268,6 +268,31 @@ fn subsection_arg(source: &SubsectionSource) -> Option<SubsectionArg> {
 /// What a cross-section source is, as a refusal names it.
 const CROSS_SECTION_ROLE: &str = "the neutron cross-section library";
 
+/// Get what yani prints, as the list of flags set (see :func:`set_verbose`).
+#[gen_stub_pyfunction]
+#[pyfunction]
+pub fn get_verbose() -> Vec<String> {
+    yamc_nuclide::output::verbose().flags()
+}
+
+/// Set what yani prints: any of ``"progress"`` (downloads and
+/// ``DataUncertainty`` replicas done), ``"eta"`` (elapsed time and time left
+/// on those lines; implies ``"progress"``), ``"summary"`` (one line per
+/// ``DataUncertainty`` run, covariance repairs counted in one line, notices
+/// about the data a run reads), ``"nuclear_data"`` (one line per data file
+/// loaded) and ``"data_gaps"`` (every data gap and covariance repair in
+/// full). The default is ``["progress", "eta", "summary"]``; ``[]`` prints
+/// nothing but the warnings. A data gap that holds 0.1% or more of a rate
+/// warns whatever this is.
+#[gen_stub_pyfunction]
+#[pyfunction]
+pub fn set_verbose(value: Vec<String>) -> PyResult<()> {
+    let v = yamc_nuclide::output::Verbose::from_flags(&value)
+        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    yamc_nuclide::output::set_verbose(v);
+    Ok(())
+}
+
 /// Get the decay-data source for the transmutation network, or ``None`` when
 /// it is unset.
 #[gen_stub_pyfunction]
@@ -317,7 +342,7 @@ pub fn get_transmutation_reactions() -> Option<SubsectionArg> {
 
 /// Set the reaction-topology source.
 ///
-/// Pass a library keyword or a path to choose one. An irradiation, a D1S
+/// Pass a library keyword or a path to choose one. An irradiation, a N1S
 /// decay-photon run, ``Model.radionuclides`` and
 /// ``PulseSchedule.time_correct_tally`` read it, and there is no default
 /// library, so one with it unset is refused before any work, naming the

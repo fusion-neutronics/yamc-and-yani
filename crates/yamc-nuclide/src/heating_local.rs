@@ -180,6 +180,537 @@ pub fn rebuild(
     }
 }
 
+/// The highest incident energy [`fission_photon_gap`] compares at: an
+/// evaluation's fission energy release is fitted up to 20 MeV.
+pub const FISSION_PHOTON_GAP_MAX_ENERGY: f64 = 20.0e6;
+
+/// How far, as a fraction of the prompt photon energy its own fission energy
+/// release (MF=1/MT=458) states, a nuclide's fission photon products may fall
+/// short of it before the loader warns. ENDF/B-VIII.1's U235 agrees within
+/// 0.1%; its Th232 carries nothing below 6 MeV. Products carrying more are not
+/// warned about: some releases state a prompt photon energy that does not
+/// rise with the incident energy as the products' does (JEFF-4.0's U238), so
+/// there the release is the cruder of the two.
+pub const FISSION_PHOTON_GAP_TOLERANCE: f64 = 0.10;
+
+/// The reactions whose cross section includes fission's (total, nonelastic):
+/// an evaluation can lump fission's photons into their photon production.
+const SUMS_WITH_FISSION: [i32; 2] = [1, 3];
+
+/// A nuclide's fission photon products set against its own fission energy
+/// release, at one incident energy (see [`fission_photon_gap`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FissionPhotonGap {
+    /// Incident neutron energy, eV.
+    pub energy: f64,
+    /// Prompt photon energy per fission the fission channels' photon products
+    /// carry, eV: what the transport emits before the delayed-photon scaling.
+    pub from_products: f64,
+    /// Photon energy the evaluation lumps on a sum that includes fission
+    /// (nonelastic, MT 3, or total, MT 1), per fission, eV: the most of
+    /// fission's photons that could be there. The transport emits them, but
+    /// the delayed-photon scaling, which acts on fission channels, does not
+    /// reach them.
+    pub on_sums: f64,
+    /// Prompt photon energy per fission MF=1/MT=458 states, eV.
+    pub prompt: f64,
+    /// Delayed photon energy per fission MF=1/MT=458 states, eV.
+    pub delayed: f64,
+}
+
+impl FissionPhotonGap {
+    /// The products' prompt photon energy against the release's, as a
+    /// fraction of the release's: -1 where the products carry none.
+    pub fn relative(&self) -> f64 {
+        self.from_products / self.prompt - 1.0
+    }
+
+    /// The part of [`Self::relative`] no lumping explains: an excess in the
+    /// fission channels as it is, a shortfall less what the sums could hold
+    /// ([`Self::on_sums`]), up to none. What the loader warns on.
+    pub fn unexplained(&self) -> f64 {
+        if self.from_products >= self.prompt {
+            self.relative()
+        } else {
+            ((self.from_products + self.on_sums) / self.prompt).min(1.0) - 1.0
+        }
+    }
+
+    /// Photon energy per fission the transport emits (the products, scaled
+    /// for the delayed part by `(prompt + delayed) / prompt`) less the prompt
+    /// and delayed photon energy the release states, eV. A coupled run's
+    /// photons and a heating-local tally carry this much more (or, negative,
+    /// less) per fission than the evaluation's own energy balance.
+    pub fn emitted_minus_release(&self) -> f64 {
+        (self.from_products - self.prompt) * (self.prompt + self.delayed) / self.prompt
+    }
+}
+
+/// Fission's cross section and photon energy production at each point of
+/// `grid`, and the photon energy production lumped on the sums that include
+/// fission ([`SUMS_WITH_FISSION`]). `σ_f` is MT 18 where the evaluation gives
+/// it and the sum of its partials (MT 19, 20, 21, 38) otherwise; a production
+/// is `Σ_r σ_r Σ_γ y_γ Ē_γ` over the reactions with photon products, as
+/// [`photon_energy_production`] counts it before the delayed-photon scaling.
+fn fission_photon_production(
+    reactions: &HashMap<i32, Arc<Reaction>>,
+    grid: &[f64],
+    awr: f64,
+) -> [Vec<f64>; 3] {
+    let n = grid.len();
+    let [mut sigma_f, mut photons, mut on_sums] = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+    let has_total = reactions.contains_key(&18);
+    let mut mts: Vec<i32> = reactions
+        .keys()
+        .copied()
+        .filter(|&mt| is_fission_mt(mt) || SUMS_WITH_FISSION.contains(&mt))
+        .collect();
+    mts.sort_unstable();
+    for mt in mts {
+        let reaction = &reactions[&mt];
+        let fission = is_fission_mt(mt);
+        if !fission && !makes_photons(reaction) {
+            continue;
+        }
+        let counts_in_sigma = fission && (!has_total || mt == 18);
+        let energy = makes_photons(reaction).then(|| PhotonEnergy::new(reaction, awr));
+        let start = reaction.threshold_idx;
+        for (j, &xs) in reaction.cross_section.as_slice().iter().enumerate() {
+            let i = start + j;
+            if i >= n {
+                break;
+            }
+            if xs == 0.0 {
+                continue;
+            }
+            if counts_in_sigma {
+                sigma_f[i] += xs;
+            }
+            if let Some(energy) = &energy {
+                let production = xs * energy.at(grid[i]);
+                if fission {
+                    photons[i] += production;
+                } else {
+                    on_sums[i] += production;
+                }
+            }
+        }
+    }
+    [sigma_f, photons, on_sums]
+}
+
+/// Where a fissionable nuclide's fission photon products fall furthest short
+/// of its own fission energy release beyond what lumping explains (the
+/// lowest [`FissionPhotonGap::unexplained`]), over the points of `grid` up to
+/// [`FISSION_PHOTON_GAP_MAX_ENERGY`] where it fissions. `None` when it does
+/// not fission there or the release states no positive prompt photon energy.
+///
+/// The heating-local row and a coupled run take fission photons from the
+/// products, scaled by `(prompt + delayed) / prompt` for the delayed part;
+/// they reproduce the release's photon energy only when the products carry
+/// its prompt part. Where they do not (ENDF/B-VIII.1's Th232 carries almost
+/// none below 6 MeV), both lose or gain the difference.
+pub fn fission_photon_gap(
+    reactions: &HashMap<i32, Arc<Reaction>>,
+    grid: &[f64],
+    awr: f64,
+    release: &FissionPhotonRelease,
+) -> Option<FissionPhotonGap> {
+    let [sigma_f, photons, on_sums] = fission_photon_production(reactions, grid, awr);
+    let mut worst: Option<FissionPhotonGap> = None;
+    for (i, &e) in grid.iter().enumerate() {
+        if e > FISSION_PHOTON_GAP_MAX_ENERGY || sigma_f[i] <= 0.0 {
+            continue;
+        }
+        let prompt = release.prompt.eval(e);
+        if prompt.is_nan() || prompt <= 0.0 {
+            continue;
+        }
+        let gap = FissionPhotonGap {
+            energy: e,
+            from_products: photons[i] / sigma_f[i],
+            on_sums: on_sums[i] / sigma_f[i],
+            prompt,
+            delayed: release.delayed.eval(e),
+        };
+        if worst.is_none_or(|w| gap.unexplained() < w.unexplained()) {
+            worst = Some(gap);
+        }
+    }
+    worst
+}
+
+/// [`fission_photon_gap`]'s comparison at one incident energy `e`, at the
+/// grid point at or below it. `None` where the nuclide does not fission at
+/// that point or the release states no positive prompt photon energy.
+pub fn fission_photon_gap_at(
+    reactions: &HashMap<i32, Arc<Reaction>>,
+    grid: &[f64],
+    awr: f64,
+    release: &FissionPhotonRelease,
+    e: f64,
+) -> Option<FissionPhotonGap> {
+    let i = grid.partition_point(|&g| g <= e).checked_sub(1)?;
+    let at = grid[i];
+    let has_total = reactions.contains_key(&18);
+    let mut mts: Vec<i32> = reactions
+        .keys()
+        .copied()
+        .filter(|&mt| is_fission_mt(mt) || SUMS_WITH_FISSION.contains(&mt))
+        .collect();
+    mts.sort_unstable();
+    let (mut sigma_f, mut photons, mut on_sums) = (0.0, 0.0, 0.0);
+    for mt in mts {
+        let reaction = &reactions[&mt];
+        let Some(&xs) = i
+            .checked_sub(reaction.threshold_idx)
+            .and_then(|j| reaction.cross_section.as_slice().get(j))
+        else {
+            continue;
+        };
+        let fission = is_fission_mt(mt);
+        if fission && (!has_total || mt == 18) {
+            sigma_f += xs;
+        }
+        if makes_photons(reaction) {
+            let production = xs * PhotonEnergy::new(reaction, awr).at(at);
+            if fission {
+                photons += production;
+            } else {
+                on_sums += production;
+            }
+        }
+    }
+    let prompt = release.prompt.eval(at);
+    (sigma_f > 0.0 && prompt > 0.0).then(|| FissionPhotonGap {
+        energy: at,
+        from_products: photons / sigma_f,
+        on_sums: on_sums / sigma_f,
+        prompt,
+        delayed: release.delayed.eval(at),
+    })
+}
+
+/// An incident energy for a message: eV below a keV (in exponent form below
+/// 1 eV), keV below a MeV, MeV above.
+pub fn energy_label(e: f64) -> String {
+    if e < 1.0 {
+        format!("{e:.3e} eV")
+    } else if e < 1.0e3 {
+        format!("{e:.3} eV")
+    } else if e < 1.0e6 {
+        format!("{:.3} keV", e / 1.0e3)
+    } else {
+        format!("{:.3} MeV", e / 1.0e6)
+    }
+}
+
+/// The warning to print when `gap` falls short by more than
+/// [`FISSION_PHOTON_GAP_TOLERANCE`], naming the nuclide, its library and the
+/// size; `None` otherwise.
+pub fn fission_photon_warning(
+    nuclide: &str,
+    library: Option<&str>,
+    gap: &FissionPhotonGap,
+) -> Option<String> {
+    if gap.unexplained() >= -FISSION_PHOTON_GAP_TOLERANCE {
+        return None;
+    }
+    let mev = |ev: f64| ev / 1.0e6;
+    let lumped = if gap.on_sums > 0.0 {
+        format!(
+            ", or {:.2} MeV counting every photon it lumps on nonelastic as fission's",
+            mev(gap.from_products + gap.on_sums)
+        )
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "Warning: {nuclide}{} fission photon data carries {:.2} MeV of prompt photons per \
+         fission at {}, where the evaluation's own fission energy release \
+         (MF=1/MT=458) states {:.2} MeV ({:+.0}%){lumped}. Coupled runs and heating-local \
+         tallies therefore carry {:+.1} MeV per fission there against the {:.1} MeV of \
+         prompt and delayed photons the release states. The data is used as published; \
+         another library may carry these photons.",
+        library.map(|l| format!(" ({l})")).unwrap_or_default(),
+        mev(gap.from_products),
+        energy_label(gap.energy),
+        mev(gap.prompt),
+        100.0 * gap.relative(),
+        mev(gap.emitted_minus_release()),
+        mev(gap.prompt + gap.delayed),
+    ))
+}
+
+/// Radiative capture, MT 102.
+const MT_CAPTURE: i32 = 102;
+
+/// The reactions whose cross section includes capture's (total, nonelastic,
+/// disappearance): an evaluation can lump capture's photons into their photon
+/// production, as 17 of ENDF/B-VIII.1's do on nonelastic.
+const SUMS_WITH_CAPTURE: [i32; 3] = [1, 3, 101];
+
+/// Whether `mt` is inelastic scattering (the sum, MT 4, or a level, MT 51 to
+/// 91), whose photons [`capture_photon_gap`] cannot tell from capture's once
+/// they are lumped on nonelastic.
+fn is_inelastic_mt(mt: i32) -> bool {
+    mt == 4 || (51..=91).contains(&mt)
+}
+
+/// How far, as a fraction of the energy a capture releases, a nuclide's
+/// capture photon products may fall short of it before the loader warns.
+/// The photons of a capture carry its Q value plus the neutron's
+/// centre-of-mass energy, less a recoil of a few keV, so a well-formed
+/// evaluation agrees to well under a percent; ENDF/B-VIII.1's Kr86 carries
+/// 39% of it. The same 10% as [`FISSION_PHOTON_GAP_TOLERANCE`]: it warns for
+/// 30 of ENDF/B-VIII.1's nuclides, where 3% would add the 3% to 10% gaps of
+/// Fe56, Fe57, Fe58, Mn55 and Cr53 and warn on every steel model.
+pub const CAPTURE_PHOTON_GAP_TOLERANCE: f64 = 0.10;
+
+/// A nuclide's radiative capture photon products set against the energy a
+/// capture releases, at one incident energy (see [`capture_photon_gap`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CapturePhotonGap {
+    /// Incident neutron energy, eV.
+    pub energy: f64,
+    /// Photon energy per capture capture's (MT 102) photon products carry,
+    /// eV.
+    pub from_products: f64,
+    /// Photon energy the evaluation lumps on a sum that includes capture
+    /// (total, MT 1, nonelastic, MT 3, or disappearance, MT 101), per
+    /// capture, eV: the most of capture's photons that could be there. The
+    /// transport emits them on the sum's cross section.
+    pub on_sums: f64,
+    /// Energy a capture releases, eV: capture's Q value plus the incident
+    /// neutron's centre-of-mass energy, `Q + E A / (A + 1)`.
+    pub available: f64,
+}
+
+impl CapturePhotonGap {
+    /// The products' photon energy against the energy a capture releases, as
+    /// a fraction of it: -1 where the products carry none.
+    pub fn relative(&self) -> f64 {
+        self.from_products / self.available - 1.0
+    }
+
+    /// The part of [`Self::relative`] no lumping explains: an excess in
+    /// capture's products as it is, a shortfall less what the sums could hold
+    /// ([`Self::on_sums`]), up to none. What the loader warns on.
+    pub fn unexplained(&self) -> f64 {
+        if self.from_products >= self.available {
+            self.relative()
+        } else {
+            ((self.from_products + self.on_sums) / self.available).min(1.0) - 1.0
+        }
+    }
+
+    /// Photon energy per capture the transport emits (capture's products
+    /// and, as an upper bound, everything lumped on the sums) less the energy
+    /// a capture releases, eV: negative where coupled runs and heating-local
+    /// tallies come out short.
+    pub fn emitted_minus_available(&self) -> f64 {
+        self.from_products + self.on_sums - self.available
+    }
+}
+
+/// Capture's cross section and photon energy production at each point of
+/// `grid`, the photon energy production lumped on the sums that include
+/// capture ([`SUMS_WITH_CAPTURE`]), and whether inelastic scattering is open
+/// there. A production is `Σ_r σ_r Σ_γ y_γ Ē_γ` over the reactions with
+/// photon products, as [`photon_energy_production`] counts it.
+fn capture_photon_production(
+    reactions: &HashMap<i32, Arc<Reaction>>,
+    grid: &[f64],
+    awr: f64,
+) -> ([Vec<f64>; 3], Vec<bool>) {
+    let n = grid.len();
+    let [mut sigma_c, mut photons, mut on_sums] = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+    let mut inelastic = vec![false; n];
+    let mut mts: Vec<i32> = reactions
+        .keys()
+        .copied()
+        .filter(|&mt| mt == MT_CAPTURE || SUMS_WITH_CAPTURE.contains(&mt) || is_inelastic_mt(mt))
+        .collect();
+    mts.sort_unstable();
+    for mt in mts {
+        let reaction = &reactions[&mt];
+        let capture = mt == MT_CAPTURE;
+        let energy = ((capture || SUMS_WITH_CAPTURE.contains(&mt)) && makes_photons(reaction))
+            .then(|| PhotonEnergy::new(reaction, awr));
+        let start = reaction.threshold_idx;
+        for (j, &xs) in reaction.cross_section.as_slice().iter().enumerate() {
+            let i = start + j;
+            if i >= n {
+                break;
+            }
+            if xs == 0.0 {
+                continue;
+            }
+            if is_inelastic_mt(mt) {
+                inelastic[i] = true;
+                continue;
+            }
+            if capture {
+                sigma_c[i] += xs;
+            }
+            if let Some(energy) = &energy {
+                let production = xs * energy.at(grid[i]);
+                if capture {
+                    photons[i] += production;
+                } else {
+                    on_sums[i] += production;
+                }
+            }
+        }
+    }
+    ([sigma_c, photons, on_sums], inelastic)
+}
+
+/// The energy a capture releases at incident energy `e`: `q` plus the
+/// neutron's centre-of-mass energy, `e A / (A + 1)`.
+fn capture_available(q: f64, e: f64, awr: f64) -> f64 {
+    q + e * awr / (awr + 1.0)
+}
+
+/// Where a nuclide's radiative capture photon products fall furthest short
+/// of the energy a capture releases beyond what lumping explains (the lowest
+/// [`CapturePhotonGap::unexplained`]), over the points of `grid` where it
+/// captures and inelastic scattering is not open. `None` when it has no
+/// capture, no positive capture Q value, or captures only where inelastic
+/// scattering is open.
+///
+/// The comparison stops where inelastic scattering opens, because an
+/// evaluation that lumps capture's photons on nonelastic lumps the inelastic
+/// photons there too, and the two cannot be told apart. Below it capture is
+/// the only reaction those sums hold photons for (charged-particle channels
+/// aside, whose photons only make the bound looser), which is the energy
+/// range where captures heat.
+///
+/// The heating-local row and a coupled run take capture photons from the
+/// products. Where they carry less than the capture releases
+/// (ENDF/B-VIII.1's Kr86 carries 2.1 of its 5.5 MeV at thermal), both lose
+/// the difference.
+pub fn capture_photon_gap(
+    reactions: &HashMap<i32, Arc<Reaction>>,
+    grid: &[f64],
+    awr: f64,
+) -> Option<CapturePhotonGap> {
+    let q = reactions.get(&MT_CAPTURE)?.q_value;
+    if q.is_nan() || q <= 0.0 {
+        return None;
+    }
+    let ([sigma_c, photons, on_sums], inelastic) = capture_photon_production(reactions, grid, awr);
+    let mut worst: Option<CapturePhotonGap> = None;
+    for (i, &e) in grid.iter().enumerate() {
+        if inelastic[i] {
+            break;
+        }
+        if sigma_c[i] <= 0.0 {
+            continue;
+        }
+        let gap = CapturePhotonGap {
+            energy: e,
+            from_products: photons[i] / sigma_c[i],
+            on_sums: on_sums[i] / sigma_c[i],
+            available: capture_available(q, e, awr),
+        };
+        if worst.is_none_or(|w| gap.unexplained() < w.unexplained()) {
+            worst = Some(gap);
+        }
+    }
+    worst
+}
+
+/// [`capture_photon_gap`]'s comparison at one incident energy `e`, at the
+/// grid point at or below it, whether or not inelastic scattering is open
+/// there. `None` where the nuclide does not capture at that point or has no
+/// positive capture Q value.
+pub fn capture_photon_gap_at(
+    reactions: &HashMap<i32, Arc<Reaction>>,
+    grid: &[f64],
+    awr: f64,
+    e: f64,
+) -> Option<CapturePhotonGap> {
+    let q = reactions.get(&MT_CAPTURE)?.q_value;
+    if q.is_nan() || q <= 0.0 {
+        return None;
+    }
+    let i = grid.partition_point(|&g| g <= e).checked_sub(1)?;
+    let at = grid[i];
+    let (mut sigma_c, mut photons, mut on_sums) = (0.0, 0.0, 0.0);
+    for (&mt, reaction) in reactions {
+        let capture = mt == MT_CAPTURE;
+        if !capture && !SUMS_WITH_CAPTURE.contains(&mt) {
+            continue;
+        }
+        let Some(&xs) = i
+            .checked_sub(reaction.threshold_idx)
+            .and_then(|j| reaction.cross_section.as_slice().get(j))
+        else {
+            continue;
+        };
+        if capture {
+            sigma_c += xs;
+        }
+        if makes_photons(reaction) {
+            let production = xs * PhotonEnergy::new(reaction, awr).at(at);
+            if capture {
+                photons += production;
+            } else {
+                on_sums += production;
+            }
+        }
+    }
+    (sigma_c > 0.0).then(|| CapturePhotonGap {
+        energy: at,
+        from_products: photons / sigma_c,
+        on_sums: on_sums / sigma_c,
+        available: capture_available(q, at, awr),
+    })
+}
+
+/// The warning to print when `gap` falls short by more than
+/// [`CAPTURE_PHOTON_GAP_TOLERANCE`], naming the nuclide, its library and the
+/// size; `None` otherwise.
+pub fn capture_photon_warning(
+    nuclide: &str,
+    library: Option<&str>,
+    gap: &CapturePhotonGap,
+) -> Option<String> {
+    if gap.unexplained() >= -CAPTURE_PHOTON_GAP_TOLERANCE {
+        return None;
+    }
+    let mev = |ev: f64| ev / 1.0e6;
+    let what = if gap.from_products > 0.0 {
+        format!(
+            "carries {:.2} MeV of photons per capture",
+            mev(gap.from_products)
+        )
+    } else {
+        "carries no photons".to_string()
+    };
+    let lumped = if gap.on_sums > 0.0 {
+        format!(
+            ", or {:.2} MeV counting every photon it lumps on nonelastic as capture's",
+            mev(gap.from_products + gap.on_sums)
+        )
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "Warning: {nuclide}{} radiative capture (MT 102) {what} at {}, where a capture \
+         releases {:.2} MeV, its Q value plus the neutron's centre-of-mass energy \
+         ({:+.0}%){lumped}. Coupled runs and heating-local tallies therefore deposit \
+         {:.2} MeV less per capture there. The data is used as published; another library \
+         may carry these photons.",
+        library.map(|l| format!(" ({l})")).unwrap_or_default(),
+        energy_label(gap.energy),
+        mev(gap.available),
+        100.0 * gap.relative(),
+        mev(-gap.emitted_minus_available()),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,5 +938,202 @@ mod tests {
         );
         rebuild(&mut bare, &grid, 55.0, None);
         assert!(!bare.contains_key(&MT_HEATING_LOCAL));
+    }
+
+    /// Fission photon products set against the fission energy release:
+    /// products carrying the release's prompt energy agree; products carrying
+    /// a tenth of it fall short by the rest, and what a run emits by that
+    /// much of the prompt and delayed energy; without MT 18 its partials make
+    /// the fission cross section; and only a gap beyond the tolerance warns.
+    #[test]
+    fn fission_photon_gap_sets_the_products_against_the_release() {
+        let grid = F64Buffer::from_slice(&[1e-5, 1.0, 1e6, 6e6, 2e7, 3e7]);
+        let g = grid.as_slice();
+        let x = [0.0, 2.0e6, 6.0e6];
+        let p = [1.0, 1.0, 0.0];
+        let exact = 7.0e6 / closed_form_mean(&x, &p);
+        let release = FissionPhotonRelease {
+            prompt: ReleaseFunction::Polynomial(vec![7.0e6]),
+            delayed: ReleaseFunction::Polynomial(vec![3.5e6]),
+        };
+        let fission = |mt: i32, photons: f64| {
+            reaction(
+                mt,
+                &grid,
+                0,
+                &[3.0, 2.0, 1.0, 1.0, 2.0, 2.0],
+                vec![photon(spectrum(&x, &p), photons)],
+            )
+        };
+
+        let matched = HashMap::from([(18, fission(18, exact))]);
+        let gap = fission_photon_gap(&matched, g, 230.0, &release).unwrap();
+        assert!(gap.relative().abs() < 1e-12, "{gap:?}");
+        assert!(fission_photon_warning("U235", Some("endf-b8.1"), &gap).is_none());
+
+        // More than the release states is reported, not warned about.
+        let more = HashMap::from([(18, fission(18, 1.5 * exact))]);
+        let gap = fission_photon_gap(&more, g, 230.0, &release).unwrap();
+        assert!((gap.unexplained() - 0.5).abs() < 1e-12, "{gap:?}");
+        assert!(fission_photon_warning("U238", Some("jeff-4.0"), &gap).is_none());
+
+        let short = HashMap::from([(18, fission(18, 0.1 * exact))]);
+        let gap = fission_photon_gap(&short, g, 230.0, &release).unwrap();
+        assert!((gap.relative() + 0.9).abs() < 1e-12, "{gap:?}");
+        assert!((gap.emitted_minus_release() + 0.9 * 10.5e6).abs() < 1e-3);
+        assert!(gap.energy <= FISSION_PHOTON_GAP_MAX_ENERGY);
+        let warning = fission_photon_warning("Th232", Some("endf-b8.1"), &gap).unwrap();
+        assert!(warning.contains("Th232 (endf-b8.1)") && warning.contains("(-90%)"));
+        let at = fission_photon_gap_at(&short, g, 230.0, &release, 2e6).unwrap();
+        assert_eq!(at.energy, 1e6);
+
+        // No MT 18: first and second chance make the fission cross section,
+        // and only first chance carries photons, so at 6 MeV half of them.
+        let partials = HashMap::from([
+            (19, fission(19, exact)),
+            (20, reaction(20, &grid, 3, &[1.0, 1.0, 1.0], Vec::new())),
+        ]);
+        let at = fission_photon_gap_at(&partials, g, 230.0, &release, 6e6).unwrap();
+        assert!((at.relative() + 0.5).abs() < 1e-12, "{at:?}");
+
+        assert!(fission_photon_gap(&HashMap::new(), g, 230.0, &release).is_none());
+
+        // The rest lumped on nonelastic (MT 3, its cross section a tenth of
+        // fission's): it could be fission's, so nothing unexplained is left
+        // and nothing warns; with too little there, the rest still warns.
+        let lumped = |photons: f64| {
+            HashMap::from([
+                (18, fission(18, 0.1 * exact)),
+                (
+                    3,
+                    reaction(
+                        3,
+                        &grid,
+                        0,
+                        &[0.3, 0.2, 0.1, 0.1, 0.2, 0.2],
+                        vec![photon(spectrum(&x, &p), photons)],
+                    ),
+                ),
+            ])
+        };
+        let gap = fission_photon_gap(&lumped(9.0 * exact), g, 230.0, &release).unwrap();
+        assert!((gap.relative() + 0.9).abs() < 1e-12, "{gap:?}");
+        assert!(gap.unexplained().abs() < 1e-12, "{gap:?}");
+        assert!(fission_photon_warning("Pu240", None, &gap).is_none());
+        let gap = fission_photon_gap(&lumped(4.0 * exact), g, 230.0, &release).unwrap();
+        assert!((gap.unexplained() + 0.5).abs() < 1e-12, "{gap:?}");
+        let warning = fission_photon_warning("Pu240", None, &gap).unwrap();
+        assert!(
+            warning.contains("or 3.50 MeV counting every photon"),
+            "{warning}"
+        );
+    }
+
+    #[test]
+    fn capture_photon_gap_sets_the_products_against_the_energy_released() {
+        let grid = F64Buffer::from_slice(&[1e-5, 1.0, 1e3, 1e5, 1e6, 2e6]);
+        let g = grid.as_slice();
+        let (q, awr) = (6.0e6, 55.0);
+        let x = [0.0, 2.0e6, 6.0e6];
+        let p = [1.0, 1.0, 0.0];
+        // Photons per capture carrying exactly Q, at every incident energy.
+        let exact = q / closed_form_mean(&x, &p);
+        let xs = [10.0, 5.0, 1.0, 0.1, 0.01, 0.01];
+        let capture = |photons: Option<f64>| {
+            let products = photons.map_or(Vec::new(), |y| vec![photon(spectrum(&x, &p), y)]);
+            let mut r = reaction(102, &grid, 0, &xs, products);
+            Arc::get_mut(&mut r).unwrap().q_value = q;
+            r
+        };
+        // Inelastic scattering opening at 1 MeV, with no photons of its own.
+        let inelastic = || reaction(51, &grid, 4, &[0.5, 0.5], Vec::new());
+
+        // Carrying Q below inelastic: short only by the neutron's
+        // centre-of-mass energy, at most 100 keV * 55 / 56 here, and not
+        // warned about. The comparison stops where inelastic opens.
+        let matched = HashMap::from([(102, capture(Some(exact))), (51, inelastic())]);
+        let gap = capture_photon_gap(&matched, g, awr).unwrap();
+        assert_eq!(gap.energy, 1e5);
+        let available = q + 1e5 * awr / (awr + 1.0);
+        assert!((gap.available - available).abs() < 1e-6, "{gap:?}");
+        assert!(
+            (gap.relative() - (q / available - 1.0)).abs() < 1e-12,
+            "{gap:?}"
+        );
+        assert!(capture_photon_warning("Fe56", Some("endf-b8.1"), &gap).is_none());
+
+        // Without the inelastic channel the comparison runs to 2 MeV, where
+        // the capture releases a third more than Q, and that warns.
+        let open = HashMap::from([(102, capture(Some(exact)))]);
+        let gap = capture_photon_gap(&open, g, awr).unwrap();
+        assert_eq!(gap.energy, 2e6);
+        assert!(capture_photon_warning("Fe56", None, &gap).is_some());
+
+        // ENDF/B-VIII.1 Kr86: 39% of Q, so 38% of the 6.10 MeV released at
+        // 100 keV, the worst point below inelastic.
+        let short = HashMap::from([(102, capture(Some(0.39 * exact))), (51, inelastic())]);
+        let gap = capture_photon_gap(&short, g, awr).unwrap();
+        assert!((gap.from_products - 0.39 * q).abs() < 1e-3, "{gap:?}");
+        assert!(
+            (gap.emitted_minus_available() - (0.39 * q - gap.available)).abs() < 1e-3,
+            "{gap:?}"
+        );
+        let warning = capture_photon_warning("Kr86", Some("endf-b8.1"), &gap).unwrap();
+        assert!(
+            warning.contains("Kr86 (endf-b8.1)") && warning.contains("(-62%)"),
+            "{warning}"
+        );
+        let at = capture_photon_gap_at(&short, g, awr, 0.0253).unwrap();
+        assert_eq!(at.energy, 1e-5);
+        assert!((at.relative() - (0.39 * q / (q + 1e-5 * awr / (awr + 1.0)) - 1.0)).abs() < 1e-12);
+
+        // No photon data on capture at all: every capture deposits nothing.
+        let none = HashMap::from([(102, capture(None)), (51, inelastic())]);
+        let gap = capture_photon_gap(&none, g, awr).unwrap();
+        assert_eq!(gap.relative(), -1.0);
+        let warning = capture_photon_warning("Ce140", Some("endf-b8.1"), &gap).unwrap();
+        assert!(warning.contains("carries no photons"), "{warning}");
+
+        // Capture's photons given again on nonelastic, as 17 of
+        // ENDF/B-VIII.1's evaluations do: nothing is short, and an excess is
+        // not warned about.
+        let nonelastic =
+            |photons: f64| reaction(3, &grid, 0, &xs, vec![photon(spectrum(&x, &p), photons)]);
+        let twice = HashMap::from([
+            (102, capture(Some(exact))),
+            (3, nonelastic(exact)),
+            (51, inelastic()),
+        ]);
+        let gap = capture_photon_gap(&twice, g, awr).unwrap();
+        assert!(gap.unexplained() > -0.02, "{gap:?}");
+        assert!((gap.emitted_minus_available() - (q - (gap.available - q))).abs() < 1e-3);
+        assert!(capture_photon_warning("Hf178", Some("endf-b8.1"), &gap).is_none());
+
+        // Lumped on nonelastic and nowhere else: it could be capture's, so
+        // nothing warns; with too little there, the rest still warns.
+        let lumped = |photons: f64| {
+            HashMap::from([
+                (102, capture(None)),
+                (3, nonelastic(photons)),
+                (51, inelastic()),
+            ])
+        };
+        let gap = capture_photon_gap(&lumped(exact), g, awr).unwrap();
+        assert!(
+            capture_photon_warning("Kr84", None, &gap).is_none(),
+            "{gap:?}"
+        );
+        let gap = capture_photon_gap(&lumped(0.5 * exact), g, awr).unwrap();
+        let warning = capture_photon_warning("Kr84", None, &gap).unwrap();
+        assert!(
+            warning.contains("or 3.00 MeV counting every photon"),
+            "{warning}"
+        );
+
+        // Nothing to compare: no capture, or no positive capture Q value.
+        assert!(capture_photon_gap(&HashMap::from([(51, inelastic())]), g, awr).is_none());
+        let mut endothermic = capture(Some(exact));
+        Arc::get_mut(&mut endothermic).unwrap().q_value = 0.0;
+        assert!(capture_photon_gap(&HashMap::from([(102, endothermic)]), g, awr).is_none());
     }
 }

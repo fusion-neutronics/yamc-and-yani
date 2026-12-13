@@ -164,6 +164,7 @@ pub fn parse_sample_slice_params(
     pixels: Option<pyo3::Py<pyo3::PyAny>>,
     basis: &str,
     bbox: &BoundingBox,
+    default_pixels: usize,
     py: pyo3::Python<'_>,
 ) -> PyResult<IdMapParams> {
     let (h_idx, v_idx, _, _, _, _) =
@@ -213,7 +214,7 @@ pub fn parse_sample_slice_params(
         }
     };
 
-    // Handle pixels - default to 40000
+    // Handle pixels - default to `default_pixels` in total
     let pixels_tuple: (usize, usize) = if let Some(pixels_val) = pixels {
         if let Ok(total) = pixels_val.extract::<usize>(py) {
             let aspect_ratio = width.0 / width.1;
@@ -228,7 +229,7 @@ pub fn parse_sample_slice_params(
             ));
         }
     } else {
-        let total = 40000usize;
+        let total = default_pixels;
         let aspect_ratio = width.0 / width.1;
         let pixels_v = (total as f64 / aspect_ratio).sqrt();
         let pixels_h = (total as f64 / pixels_v) as usize;
@@ -259,6 +260,14 @@ pub fn cell_to_ids(
     (cell_id, material_id)
 }
 
+/// Default pixel budget of `sample_slice`: an id grid for analysis, about
+/// 200 x 200.
+pub const SLICE_PIXELS: usize = 40_000;
+
+/// Default pixel budget of `plot`: a picture to look at, about 630 x 630, so
+/// the PNG is a readable size without passing `resolution`.
+pub const PLOT_PIXELS: usize = 400_000;
+
 /// Compute a sample_slice: parse params, sample the grid, return rich `GeometrySliceData`.
 pub fn compute_sample_slice(
     origin: Option<pyo3::Py<pyo3::PyAny>>,
@@ -269,7 +278,7 @@ pub fn compute_sample_slice(
     py: pyo3::Python<'_>,
     point_fn: impl FnMut((f64, f64, f64)) -> (i32, i32),
 ) -> PyResult<PyGeometrySliceData> {
-    let params = parse_sample_slice_params(origin, width, pixels, basis, bbox, py)?;
+    let params = parse_sample_slice_params(origin, width, pixels, basis, bbox, SLICE_PIXELS, py)?;
     let (cell_ids, material_ids) = generate_sample_slice(&params, point_fn);
     let (h_edges, v_edges) = compute_edge_arrays(&params);
     let (_, _, _, h_label, v_label, _) = basis_axes(basis).unwrap();
@@ -383,8 +392,8 @@ where
 //
 // The 3D sibling of `generate_sample_slice`: rasterize a geometry-like object
 // onto a regular Cartesian voxel grid. Moving the per-voxel loop into Rust
-// removes one Python<->Rust crossing per voxel (nx*ny*nz of them). The h5py
-// write stays in Python.
+// removes one Python<->Rust crossing per voxel (nx*ny*nz of them). The file
+// layout stays in Python.
 // ---------------------------------------------------------------------------
 
 /// Parameters for a regular 3D voxel grid.

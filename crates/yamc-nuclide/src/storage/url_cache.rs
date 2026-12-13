@@ -168,7 +168,7 @@ fn send(url: &str, range: Option<&str>) -> Result<Reply, String> {
 
 /// The most GETs a native batch has in flight at once.
 #[cfg(all(feature = "download", not(target_os = "emscripten")))]
-const NATIVE_CONCURRENCY: usize = 8;
+pub(super) const NATIVE_CONCURRENCY: usize = 8;
 
 /// Send every one of `gets`, [`NATIVE_CONCURRENCY`] at a time, and answer them
 /// in the order asked. One failing does not fail the others.
@@ -1980,7 +1980,7 @@ fn download_sections(
     // A prefetch counts nuclides instead, which reads better than a line
     // each when there are hundreds.
     if !batch::quiet() {
-        println!(
+        crate::progress_line!(
             "Downloading {} section(s) to cache: {} -> {:?}",
             wanted.len(),
             base_url,

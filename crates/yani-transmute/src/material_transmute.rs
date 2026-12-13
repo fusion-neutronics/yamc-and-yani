@@ -244,9 +244,13 @@ pub struct TransmuteCase<'a> {
 /// including the reports. [`TransmutationResults::collapse_reuse`] says how
 /// many were shared. The per-material step solves then run in parallel.
 ///
-/// Errors if two materials share an id, since the result could not tell them
-/// apart, or if the timelines differ. A single material with no id answers to
-/// 0, as [`transmute_material`] always has.
+/// Materials on different timelines (step durations, or which steps
+/// irradiate) are solved one timeline at a time and joined in one result,
+/// each keeping its own times ([`TransmutationResults::times_of`]); with
+/// `processing`, which solves its materials together, the timelines must be
+/// one. Errors if two materials share an id, since the result could not tell
+/// them apart. A single material with no id answers to 0, as
+/// [`transmute_material`] always has.
 ///
 /// `damage` asks for each material's displacement damage, damage energy per
 /// atom and NRT dpa (see [`crate::damage`]), in
@@ -299,15 +303,55 @@ pub fn transmute_materials(
         }
     }
 
+    // Materials on different timelines that nothing links are independent
+    // solves: each timeline's materials are solved together, as one batch,
+    // and the results joined, each material keeping its own times. The
+    // common case, one timeline, goes straight on below unchanged; cross
+    // sections a timeline loads stay on its materials, so the next timeline
+    // finds them in the cache rather than decoding them again.
+    if processing.is_none()
+        && cases
+            .iter()
+            .skip(1)
+            .any(|case| !same_timeline(&cases[0].steps, &case.steps))
+    {
+        let mut groups: Vec<Vec<(usize, TransmuteCase<'_>)>> = Vec::new();
+        for (c, case) in cases.into_iter().enumerate() {
+            match groups
+                .iter_mut()
+                .find(|g| same_timeline(&g[0].1.steps, &case.steps))
+            {
+                Some(group) => group.push((c, case)),
+                None => groups.push(vec![(c, case)]),
+            }
+        }
+        let mut joined: Option<TransmutationResults> = None;
+        for members in groups {
+            let alone = (members.len() == 1).then(|| members[0].0);
+            let group = members.into_iter().map(|(_, case)| case).collect();
+            let results = transmute_materials(
+                group,
+                Arc::clone(&chain),
+                branch,
+                parts,
+                uncertainty,
+                damage,
+                None,
+            )
+            .map_err(|e| match alone {
+                Some(c) => named(c, ids[c], e),
+                None => e,
+            })?;
+            match &mut joined {
+                Some(all) => all.absorb(results),
+                None => joined = Some(results),
+            }
+        }
+        return Ok(joined.expect("at least two timelines"));
+    }
+
     for (c, case) in cases.iter().enumerate() {
         validate_case(&case.spectra, &case.steps).map_err(|e| named(c, ids[c], e))?;
-        // Before anything is loaded or solved: an element with no displacement
-        // threshold energy is refused, not discovered after the solve.
-        if let Some(request) = damage {
-            request
-                .check_composition(case.material)
-                .map_err(|e| named(c, ids[c], e.into()))?;
-        }
     }
     for (c, case) in cases.iter().enumerate().skip(1) {
         check_same_timeline(&cases[0].steps, &case.steps)
@@ -360,6 +404,7 @@ pub fn transmute_materials(
     let mut case_memos: Vec<Vec<CollapseMemo>> = Vec::with_capacity(cases.len());
     for (c, case) in cases.iter_mut().enumerate() {
         check_chain_drives(case.material, &case.steps, &chain).map_err(|e| named(c, ids[c], e))?;
+        warn_lithium_breeds_nothing(case.material, &case.steps, &chain);
         check_cross_sections_found(case.material, &case.steps, &chain)
             .map_err(|e| named(c, ids[c], e))?;
         let (screening, memos) = screen_case(
@@ -783,8 +828,15 @@ pub fn transmute_materials(
             results.displacement_damage.insert(ids[c], damage);
         }
     }
-    for warning in repair_warnings(results.uncertainty_info.values()) {
-        eprintln!("{warning}");
+    let verbose = yamc_nuclide::output::verbose();
+    if verbose.summary() {
+        for (id, info) in &results.uncertainty_info {
+            println!("DataUncertainty, material {id}: {}", info.summary_line());
+        }
+    }
+    let infos: Vec<&Info> = results.uncertainty_info.values().collect();
+    for line in repair_report(&infos, verbose) {
+        eprintln!("{line}");
     }
     results.collapse_reuse = Some(crate::results::CollapseReuse {
         performed: per_spectrum.len(),
@@ -922,14 +974,23 @@ fn validate_case(
     Ok(())
 }
 
-/// The result has one series of times, so every material must step through
-/// the same durations and irradiate on the same steps. The rates and spectra
-/// are each material's own.
+/// Whether two schedules step through the same durations and irradiate on the
+/// same steps, so their materials can be solved as one batch.
+fn same_timeline(a: &[TransmuteStep], b: &[TransmuteStep]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(x, y)| x.dt == y.dt && x.irradiation.is_some() == y.irradiation.is_some())
+}
+
+/// Materials `processing` solves together step by step must step through the
+/// same durations and irradiate on the same steps. The rates and spectra are
+/// each material's own.
 fn check_same_timeline(first: &[TransmuteStep], other: &[TransmuteStep]) -> Result<(), String> {
     if first.len() != other.len() {
         return Err(format!(
-            "its schedule has {} steps and the first material's has {}; every material \
-             must share one timeline",
+            "its schedule has {} steps and the first material's has {}; materials \
+             solved with processing must share one timeline",
             other.len(),
             first.len()
         ));
@@ -937,8 +998,8 @@ fn check_same_timeline(first: &[TransmuteStep], other: &[TransmuteStep]) -> Resu
     for (i, (a, b)) in first.iter().zip(other).enumerate() {
         if a.dt != b.dt {
             return Err(format!(
-                "step {i} lasts {} s and the first material's lasts {} s; every material \
-                 must share one timeline",
+                "step {i} lasts {} s and the first material's lasts {} s; materials \
+                 solved with processing must share one timeline",
                 b.dt, a.dt
             ));
         }
@@ -951,14 +1012,52 @@ fn check_same_timeline(first: &[TransmuteStep], other: &[TransmuteStep]) -> Resu
                 }
             };
             return Err(format!(
-                "step {i} is {} and the first material's is {}; every material must \
-                 irradiate on the same steps",
+                "step {i} is {} and the first material's is {}; materials solved with \
+                 processing must irradiate on the same steps",
                 what(b),
                 what(a)
             ));
         }
     }
     Ok(())
+}
+
+/// Warn, once per process, when an irradiated material holds Li6 and the
+/// reaction network gives Li6 no triton channel, so the lithium breeds no
+/// tritium whatever the cross sections say. TENDL-2025's network is the known
+/// case. Read off the network rather than its name, so a library with the same
+/// gap is caught too; Li6 rather than Li7, whose tritium even ENDF/B-VIII.1's
+/// network carries only as a light product.
+fn warn_lithium_breeds_nothing(
+    material: &Material,
+    steps: &[TransmuteStep],
+    chain: &HashMap<String, ChainNuclide>,
+) {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    if lithium_breeds_nothing(material, steps, chain) {
+        WARNED.call_once(|| {
+            eprintln!(
+                "warning: the transmutation_reactions network gives Li6 no triton channel, so \
+                 the lithium in this run breeds no tritium (tendl-2025's has none below \
+                 30 MeV). For a breeder, blanket or lithium-bearing shield, set \
+                 transmutation_reactions to another library, e.g. \"endf-b8.1\"."
+            )
+        });
+    }
+}
+
+fn lithium_breeds_nothing(
+    material: &Material,
+    steps: &[TransmuteStep],
+    chain: &HashMap<String, ChainNuclide>,
+) -> bool {
+    steps.iter().any(|st| st.irradiation.is_some())
+        && material.nuclides.get("Li6").is_some_and(|&n| n > 0.0)
+        && chain.get("Li6").is_none_or(|li6| {
+            !li6.reactions
+                .iter()
+                .any(|r| r.kind.starts_with("(n,") && r.kind.ends_with("t)"))
+        })
 }
 
 /// A chain that can drive none of this material's nuclides.
@@ -3328,6 +3427,7 @@ fn run_replicas(
         .or(replica_tallies.map(ReplicaTallied::replicas));
     let cap = target.unwrap_or(MAX_SAMPLES);
     let mut replica: u64 = 0;
+    let progress = yamc_nuclide::output::Progress::start("DataUncertainty replicas");
     // The even half of the transport's replica tallies, when it has one: each
     // replica is then solved from it too, and the spread of the difference
     // measures the Monte Carlo noise in the replicas' spread.
@@ -3754,10 +3854,22 @@ fn run_replicas(
         // A fixed sample count was asked for, so convergence is not this
         // driver's decision to make.
         if target.is_some() {
-            continue;
+            progress.line(ensemble.replicas(), target, "");
+        } else {
+            let left = ensemble.unconverged_left(chain, request.convergence);
+            let detail = left.map_or(String::new(), |n| {
+                format!(
+                    "{n} sigma(s) above the {}% target",
+                    100.0 * request.convergence
+                )
+            });
+            progress.line(ensemble.replicas(), None, &detail);
+            if left == Some(0) {
+                break;
+            }
         }
-
-        if ensemble.may_stop(chain, request.convergence) {
+        if (replica as usize) < cap && crate::uncertainty::interrupted(ensemble.replicas()) {
+            info.stopped_early = true;
             break;
         }
     }
@@ -3948,6 +4060,29 @@ fn damage_report(
             held.join(", ")
         ));
     }
+}
+
+/// What a run prints about the covariances it repaired: each repair in full
+/// with `verbose` `"data_gaps"`, else one line naming the nuclides with
+/// `"summary"`, else nothing. Every repair is in the info either way.
+fn repair_report(infos: &[&Info], verbose: yamc_nuclide::output::Verbose) -> Vec<String> {
+    if verbose.data_gaps() {
+        return repair_warnings(infos.iter().copied());
+    }
+    let names: std::collections::BTreeSet<&str> = infos
+        .iter()
+        .flat_map(|i| i.covariance_repaired_reactions.keys().map(String::as_str))
+        .collect();
+    if names.is_empty() || !verbose.summary() {
+        return Vec::new();
+    }
+    vec![format!(
+        "warning: the cross-section covariance of {} nuclide(s) ({}) is not positive \
+         semi-definite, so each was sampled at the nearest valid matrix. \
+         get_data_uncertainty_info() lists every repair, and verbose \"data_gaps\" prints them.",
+        names.len(),
+        names.into_iter().collect::<Vec<_>>().join(", ")
+    )]
 }
 
 /// One warning per nuclide whose covariance a run had to repair to sample it,
@@ -5635,6 +5770,51 @@ mod tests {
         }
     }
 
+    /// Lithium warns only when it is irradiated and the network gives Li6 no
+    /// triton channel: ENDF/B-VIII.1's `(n,t)` keeps quiet, TENDL-2025's
+    /// TALYS lithium (capture and (n,p) only) and a missing Li6 do not.
+    #[test]
+    fn lithium_without_a_triton_channel_is_caught() {
+        let lithium = Material::new(
+            HashMap::from([("Li6".to_string(), 1e-3), ("Li7".to_string(), 1e-2)]),
+            "atom",
+            "sum",
+            None,
+        )
+        .unwrap();
+        let irradiated = [TransmuteStep {
+            dt: 1.0,
+            irradiation: Some((0, 1e14)),
+        }];
+        let cooled = [TransmuteStep {
+            dt: 1.0,
+            irradiation: None,
+        }];
+        let chain =
+            |reactions| HashMap::from([("Li6".to_string(), nuclide_entry("Li6", reactions))]);
+        let endf = chain(vec![
+            edge("(n,t)", "He4", 1.0),
+            edge("(n,gamma)", "Li7", 1.0),
+        ]);
+        let tendl = chain(vec![
+            edge("(n,p)", "He6", 1.0),
+            edge("(n,gamma)", "Li7", 1.0),
+        ]);
+        assert!(!lithium_breeds_nothing(&lithium, &irradiated, &endf));
+        assert!(lithium_breeds_nothing(&lithium, &irradiated, &tendl));
+        assert!(lithium_breeds_nothing(
+            &lithium,
+            &irradiated,
+            &HashMap::new()
+        ));
+        assert!(!lithium_breeds_nothing(&lithium, &cooled, &tendl));
+        assert!(!lithium_breeds_nothing(
+            &dummy_material(),
+            &irradiated,
+            &tendl
+        ));
+    }
+
     fn edge(kind: &str, target: &str, branching: f64) -> ChainReaction {
         ChainReaction {
             kind: kind.to_string(),
@@ -5848,9 +6028,12 @@ mod tests {
     /// the Xe135_m1 graft to receive anything.
     #[test]
     fn la139_n_d3he_overlay_moves_mass_onto_its_listed_states() {
-        let info = endf::chain::reaction_info("(n,d3He)").unwrap();
-        assert_eq!(57 + info.delta_z, 54, "(n,d3He) on La must land on Xe");
-        let product = format!("Xe{}", 139 + info.delta_a);
+        let (dz, da) = endf::chain::reaction_info("(n,d3He)")
+            .unwrap()
+            .particles()
+            .delta();
+        assert_eq!(57 + dz, 54, "(n,d3He) on La must land on Xe");
+        let product = format!("Xe{}", 139 + da);
 
         let la139 = |product: &str| {
             Arc::new(HashMap::from([(
@@ -7150,7 +7333,7 @@ mod tests {
     }
 
     /// A half-life-only `ChainEdits` makes exactly the chain the pre-edit
-    /// replica path built with `with_half_lives` (still D1S's), so moving the
+    /// replica path built with `with_half_lives` (still N1S's), so moving the
     /// half-life draw onto the shared edit path changes no replica.
     #[test]
     fn half_life_only_edits_match_with_half_lives() {
@@ -7375,5 +7558,17 @@ mod tests {
             assert!(w.contains(part), "{part:?} missing from {w}");
         }
         assert!(repair_warnings([&Info::default()].into_iter()).is_empty());
+
+        // By default, one line naming the nuclide; nothing without "summary";
+        // every repair in full with "data_gaps".
+        let flags = |f: &[&str]| yamc_nuclide::output::Verbose::from_flags(f).unwrap();
+        let one = repair_report(&[&info], flags(&["summary"]));
+        assert_eq!(one.len(), 1);
+        assert!(
+            one[0].contains("1 nuclide(s) (Th232)") && !one[0].contains("MT 2"),
+            "{one:?}"
+        );
+        assert!(repair_report(&[&info], flags(&["progress"])).is_empty());
+        assert_eq!(repair_report(&[&info], flags(&["data_gaps"])), warnings);
     }
 }

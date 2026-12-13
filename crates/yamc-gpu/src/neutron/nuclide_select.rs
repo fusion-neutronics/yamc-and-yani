@@ -7,7 +7,7 @@
 //! micro XS). The GPU kernel cannot do this today because it only carries
 //! the per-material density-summed macro XS; this module is the first
 //! slice of restoring it (the prerequisite for sampling secondary photons
-//! per-nuclide, and for D1S's `parent_nuclide`).
+//! per-nuclide, and for N1S's `parent_nuclide`).
 //!
 //! This slice proves the **selection walk itself** in isolation: given a
 //! material's per-nuclide macroscopic totals at the collision energy

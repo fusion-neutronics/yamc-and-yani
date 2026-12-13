@@ -7,8 +7,8 @@ import yamc
 pnnl = yamc.materials.pnnl
 
 
-def test_collections_lists_pnnl():
-    assert yamc.materials.collections() == ["pnnl"]
+def test_collections_lists_every_collection():
+    assert yamc.materials.collections() == ["pnnl", "fusion"]
 
 
 def test_dotted_import_works():
@@ -96,6 +96,7 @@ def test_entry_carries_provenance():
     assert e["citation"] == "PNNL-15870, Rev. 2"
     assert e["url"].endswith("PNNL-15870Rev2.pdf")
     assert e["composition"]["Fe"] == pytest.approx(0.667971)
+    assert e["fraction"] == "atom" and e["source"] is None
 
 
 def test_entry_composition_is_atom_fractions_summing_to_one():
@@ -206,3 +207,27 @@ def test_collection_repr_names_the_source():
 def test_citation_and_url_are_exposed():
     assert pnnl.citation == "PNNL-15870, Rev. 2"
     assert pnnl.url.startswith("https://")
+
+
+fusion = yamc.materials.fusion
+
+
+def test_fusion_entries_are_by_mass_and_cite_their_source():
+    assert len(fusion) == 10
+    for name in fusion:
+        e = fusion.entry(name)
+        assert e["fraction"] == "mass" and e["source"], name
+        assert sum(e["composition"].values()) == pytest.approx(1.0, abs=1e-6), name
+        assert fusion[name].density == pytest.approx(e["density"]), name
+
+
+def test_fusion_steels_carry_their_activating_impurities():
+    steel = fusion["316L(N)-IG"]
+    assert fusion.entry("316L(N)-IG")["composition"]["Co"] == pytest.approx(0.0005)
+    assert {"Co59", "Nb93", "Ta181"} <= set(steel.get_nuclide_names())
+    assert "U238" in fusion["Beryllium S-65C"].get_nuclide_names()
+
+
+def test_fusion_unknown_name_suggests_the_entry():
+    with pytest.raises(KeyError, match="fusion collection.*Eurofer97"):
+        fusion["Eurofer"]

@@ -23,6 +23,8 @@ listed below under the names used in examples, such as
 ::: yani.Pulse
 ::: yani.Cooldown
 ::: yani.cooldown_steps
+::: yani.cooldown_to
+::: yani.pulse_train
 ::: yani.PulseSchedule
 ::: yani.NeutronSource
 
@@ -36,6 +38,7 @@ to the batch solver; see [Continuous processing](usage.md#continuous-processing)
 ## Results
 
 ::: yani.TransmutationResults
+::: yani.largest_contributors
 ::: yani.DoseCoefficients
 ::: yani.ClearanceResult
 ::: yani.PhotonCoefficients
@@ -63,6 +66,7 @@ covers, and what a sigma of zero does and does not mean, is in
 ::: yani.TransmutationChain
 ::: yani.cache_dir
 ::: yani.available_nuclear_data_libraries
+::: yani.download_library
 ::: yani.verify_library
 ::: yani.lookup_neutron_cross_section_data
 ::: yani.set_neutron_cross_section_data_entry
@@ -88,7 +92,7 @@ against either wheel, which the bindings repository pins with a parity test.
 
 The photonuclear converter preserves evaluated MF=3 cross sections and the
 original ENDF sections. It does not enable photon-induced transmutation or
-photon transport; see [TENDL photonuclear data](libraries.md#photonuclear-data-in-the-next-tendl-release).
+photon transport; see [TENDL photonuclear data](https://fusion-neutronics.github.io/yamc-and-yani/yamc/nuclear_data_libraries/#tendl-photonuclear-data) in the yamc docs.
 
 ::: yani.convert_photonuclear
 
@@ -118,7 +122,8 @@ and reaction names, and the nuclide cache are accessed through `yani.data`.
 
 ## Material collections
 
-The bundled PNNL collection is available as `yani.materials.pnnl`; see
+The bundled PNNL collection is available as `yani.materials.pnnl` and the
+fusion materials as `yani.materials.fusion`; see
 [Materials](usage.md#materials) for selecting a composition.
 
 ::: yani.materials

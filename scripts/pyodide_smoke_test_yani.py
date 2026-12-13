@@ -101,15 +101,15 @@ def main(fixtures):
     if not ranged or any(r is None for r in ranged):
         sys.exit(f"Fe56's reactions.arrow was not fetched as byte ranges: {ranged}")
 
-    # One material per step, at the end of it: the pulse, then the two
-    # cooldowns.
-    shutdown = steps[0]
+    # One material per state: the initial composition, then the end of the
+    # pulse and of each of the two cooldowns.
+    shutdown = steps[1]
     activity = shutdown.activity(by_nuclide=True)
     if not shutdown.activity() > 0.0 or not shutdown.decay_heat() > 0.0:
         sys.exit("no activity or decay heat at shutdown")
     if max(activity, key=activity.get) != "Mn56":
         sys.exit(f"Mn56 does not lead the activity at shutdown: {activity}")
-    if not steps[2].activity() < steps[1].activity() < shutdown.activity():
+    if not steps[3].activity() < steps[2].activity() < shutdown.activity():
         sys.exit("the activity does not fall as the iron cools")
 
 

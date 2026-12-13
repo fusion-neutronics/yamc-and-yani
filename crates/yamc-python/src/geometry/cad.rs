@@ -278,6 +278,7 @@ fn write_mesh_file(
         contact_tolerance,
         overlaps,
         separated,
+        tet_fields: Default::default(),
     };
 
     let failed =

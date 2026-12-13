@@ -578,7 +578,7 @@ enum Quantity {
     /// than scaling a nominal answer, not against it.
     ContactDose {
         quantity: DoseQuantity,
-        build_up: f64,
+        build_up: yani_decay::BuildUp,
     },
 }
 
@@ -1050,7 +1050,7 @@ impl TransmutationResults {
         step: usize,
         chain: &HashMap<String, ChainNuclide>,
         quantity: DoseQuantity,
-        build_up: f64,
+        build_up: yani_decay::BuildUp,
     ) -> Result<Option<Estimate>, String> {
         self.derived_total(
             material_id,
@@ -1072,7 +1072,7 @@ impl TransmutationResults {
         step: usize,
         chain: &HashMap<String, ChainNuclide>,
         quantity: DoseQuantity,
-        build_up: f64,
+        build_up: yani_decay::BuildUp,
     ) -> Result<Option<HashMap<String, Estimate>>, String> {
         Ok(self
             .derived(
@@ -1596,7 +1596,13 @@ mod tests {
 
         let activity = results.activity_uncertainty(7, 1, &chain).unwrap().unwrap();
         let dose = results
-            .contact_dose_uncertainty(7, 1, &chain, DoseQuantity::AbsorbedAir, 2.0)
+            .contact_dose_uncertainty(
+                7,
+                1,
+                &chain,
+                DoseQuantity::AbsorbedAir,
+                yani_decay::BuildUp::Constant(2.0),
+            )
             .unwrap()
             .unwrap();
 
@@ -1630,7 +1636,13 @@ mod tests {
         let chain = cobalt_chain();
 
         assert!(results
-            .contact_dose_uncertainty(7, 1, &chain, DoseQuantity::AbsorbedAir, 2.0)
+            .contact_dose_uncertainty(
+                7,
+                1,
+                &chain,
+                DoseQuantity::AbsorbedAir,
+                yani_decay::BuildUp::Constant(2.0)
+            )
             .expect("no volume needed")
             .is_some());
         assert!(results
@@ -1807,7 +1819,13 @@ mod tests {
             .unwrap()
             .unwrap();
         let dose = results
-            .contact_dose_uncertainty(7, 1, &chain, DoseQuantity::AbsorbedAir, 2.0)
+            .contact_dose_uncertainty(
+                7,
+                1,
+                &chain,
+                DoseQuantity::AbsorbedAir,
+                yani_decay::BuildUp::Constant(2.0),
+            )
             .unwrap()
             .unwrap();
         for estimate in [heat, dose] {

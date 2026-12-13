@@ -162,17 +162,14 @@ def test_the_contact_dose_takes_dose_rate_units(with_volume):
     gy_h = with_volume.contact_dose()
     assert with_volume.contact_dose(units="uGy/h") == pytest.approx(1e6 * gy_h, rel=1e-12)
     assert with_volume.contact_dose(units="Gy/s") == pytest.approx(gy_h / 3600, rel=1e-12)
-    sv_h = with_volume.contact_dose(dose_quantity="effective")
-    assert with_volume.contact_dose(dose_quantity="effective", units="mSv/h") == pytest.approx(
-        1e3 * sv_h, rel=1e-12
-    )
+    sv_h = with_volume.contact_dose(units="Sv/h")
+    assert sv_h != pytest.approx(gy_h, rel=1e-6)
+    assert with_volume.contact_dose(units="mSv/h") == pytest.approx(1e3 * sv_h, rel=1e-12)
     by_nuclide = with_volume.contact_dose(by_nuclide=True, units="mGy/h")
     assert sum(by_nuclide.values()) == pytest.approx(1e3 * gy_h, rel=1e-9)
 
 
-@pytest.mark.parametrize(
-    "dose_quantity, units", [("absorbed-air", "Sv/h"), ("effective", "Gy/h"), ("absorbed-air", "Gy/kg")]
-)
-def test_the_contact_dose_refuses_another_kind(with_volume, dose_quantity, units):
+@pytest.mark.parametrize("units", ["Gy/kg", "Sv", "Bq/g"])
+def test_the_contact_dose_refuses_another_kind(with_volume, units):
     with pytest.raises(ValueError, match="contact_dose"):
-        with_volume.contact_dose(dose_quantity=dose_quantity, units=units)
+        with_volume.contact_dose(units=units)

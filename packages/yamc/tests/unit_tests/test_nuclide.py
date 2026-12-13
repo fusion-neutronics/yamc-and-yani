@@ -512,10 +512,8 @@ def test_microscopic_cross_section_by_name_invalid_reaction():
     nuc.read_nuclear_data('tests/Be9.arrow')
     
     # Test with invalid reaction name
-    with pytest.raises(Exception) as exc_info:
+    with pytest.raises(ValueError, match="unknown reaction name"):
         nuc.microscopic_cross_section("invalid_reaction", temperature='294')
-    error_msg = str(exc_info.value)
-    assert "not found in reaction mapping" in error_msg or "Unknown reaction" in error_msg
 
 
 def test_microscopic_cross_section_by_name_fission():
@@ -989,8 +987,10 @@ def test_nuclide_properties_before_loading():
     assert nuc.available_temperatures == [], "Should have no temperatures before loading"
     assert nuc.loaded_temperatures == [], "Should have no loaded temperatures before loading"
     
-    # Reaction MTs returns None before loading data
-    assert nuc.reaction_mts is None, "Should have None reaction MTs before loading"
+    # reaction_mts loads on first use, and no library has this name (the
+    # message depends on which data settings are current)
+    with pytest.raises(ValueError):
+        nuc.reaction_mts
     
     # Test other properties that might be None before loading
     # These properties may be None before data is loaded

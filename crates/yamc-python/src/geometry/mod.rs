@@ -3,6 +3,7 @@
 use crate::material::PyMaterial;
 use pyo3::prelude::*;
 
+mod body;
 mod bounding_box;
 mod cell;
 mod csg;
@@ -10,6 +11,7 @@ mod mesh;
 mod region;
 mod surface;
 
+pub use body::*;
 pub use bounding_box::*;
 pub use cell::*;
 pub use csg::*;

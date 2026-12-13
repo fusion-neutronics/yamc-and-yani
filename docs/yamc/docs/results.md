@@ -1,5 +1,8 @@
 # Results and post-processing
 
+!!! example "See it in use"
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md).
+
 ### Tally results
 
 ``model.simulate_transport()`` returns a ``TransportResults`` indexed by tally:
@@ -47,6 +50,20 @@ Units take SI prefixes (``p n u m c k M G T``) on ``m``, ``s``, ``eV``,
 ``J``, ``W``, ``Sv`` and ``Gy``, and time as ``s``, ``min``, ``h``, ``d``, and
 ``a`` for a year (annum), so a dose rate is ``"uSv/h"`` or ``"mSv/a"``. A unit that does not match the score, or that needs a source strength
 the result does not have, raises a ``ValueError`` saying why.
+
+A per-volume unit (``"W/cm3"``) divides each bin by its volume: the mesh
+element, or the cell when it has a ``volume``. A per-mass unit (``"W/g"``,
+``"Gy/s"``, a gray being a J/kg) divides by its mass: the cell's volume times
+its material's density. A tally with ``response=`` a ``Material`` takes the
+mass from the response material instead, on a cell or a mesh, so a silicon
+detector in an air cell reads in Gy of silicon:
+
+<!-- doctest: skip -->
+```python
+silicon = yamc.Material(composition={"Si": 1.0}, density=2.33)
+detector = yamc.Tally(scores=["heating"], cells=rack, response=silicon)
+results.with_source_strength(1e18, per="pulse")[detector].to("mGy/pulse")
+```
 
 The converted result is what ``to_xarray()``, ``to_dataset()`` and
 ``to_vtkhdf()`` export, each with its units recorded.

@@ -1,10 +1,39 @@
 # Method
 
-This page describes what YANI computes and in what order. The
-[overview](index.md) gives the governing equation. Where a cheaper option was
-tried and measured, the result is recorded here as well.
+This page describes what YANI computes and in what order. Where a cheaper
+option was tried and measured, the result is recorded here as well.
 
-## Overview
+## What it solves
+
+The nuclide inventory of a material under irradiation is a system of coupled
+linear ODEs, the Bateman equations with reaction terms:
+
+$$
+\frac{\mathrm{d}N_i}{\mathrm{d}t} =
+\underbrace{\sum_{j}\left(\lambda_{j\rightarrow i} + \sigma_{j\rightarrow i}\,\phi\right)N_j}_{\text{production}}
+\;-\;
+\underbrace{\left(\lambda_i + \sigma_i\,\phi\right)N_i}_{\text{loss}}
+$$
+
+where $N_i$ is the atom density of nuclide $i$, $\lambda_{j\rightarrow i}$ the
+decay constant of each parent $j$ that decays into it, $\sigma_{j\rightarrow i}$
+the microscopic cross section of each reaction on $j$ that produces it, and
+$\phi$ the scalar flux. Every nuclide is produced by both routes, decay and
+neutron reaction, and lost by both.
+
+Assembled over every nuclide in the network this is a matrix $A$, and one
+timestep is a matrix exponential:
+
+$$
+\mathbf{N}(t) = e^{At}\,\mathbf{N}(0)
+$$
+
+The coefficients of $A$ come from a transmutation network (decay constants,
+branching, reaction products, fission yields) and from folding the spectrum
+against continuous-energy cross sections to get each $\sigma\phi$.
+[Nuclear data libraries](libraries.md) describes the libraries these come from.
+
+## Stages of a run
 
 A run has six stages:
 
@@ -284,6 +313,33 @@ first collapses again at the composition it starts from; the first step uses
 the starting composition's collapse. Without self-shielding the rates do not
 depend on the composition and each spectrum is collapsed once.
 
+### Continuous processing
+
+`Processing` adds removal, transfer and feed terms to the Bateman equations of
+the materials it names. Over a step, for nuclide $i$ of material $m$:
+
+$$
+\frac{\mathrm{d}N_i}{\mathrm{d}t} = (A\mathbf{N})_i
+\;-\; \lambda N_i
+\;+\; \lambda N_i^{\text{src}}\,\frac{V_{\text{src}}}{V_m}
+\;+\; s_i
+\;+\; k\,f_i\,N_{\text{ref}}
+$$
+
+that is removal (or transfer out) at a rate $\lambda$, transfer in from a source
+material, a constant feed $s_i$, and a feed of composition $f_i$ proportional to
+the inventory of a reference nuclide. Every term is linear in the inventory and
+held constant over the interval it is solved on, so a step is still a single
+matrix exponential and still exact. The constant feed is the one inhomogeneous
+term; it is made homogeneous by a unit pseudo-nuclide whose column holds $s$,
+so the exponential of the augmented matrix carries
+$\int_0^t e^{A\tau}\,s\,\mathrm{d}\tau$ exactly. Materials a transfer links are
+solved together as one block matrix, and every other material keeps its own
+independent solve. A rate given as a table is piecewise constant in time, and a
+step is split at its breakpoints, so the table is solved exactly rather than
+averaged. A run with processing does not yet take `data_uncertainty`. See
+[Continuous processing](usage.md#continuous-processing).
+
 ### Coupled to transport
 
 In yamc, `Model.simulate_transmutation` uses a transport calculation instead of
@@ -416,7 +472,7 @@ material's linear attenuation coefficient. The size of the material cancels, so
 the result needs no volume or distance. Summed over all lines of all nuclides:
 
 $$
-\dot D = \frac{B}{2} \sum_i 10^{24} N_i \sum_\ell S_{i\ell}\,
+\dot D = \frac{1}{2} \sum_i 10^{24} N_i \sum_\ell S_{i\ell}\,B(E_\ell)\,
 \frac{E_\ell\,(\mu_\text{en}/\rho)_\text{air}(E_\ell)}{\mu(E_\ell)}
 $$
 
@@ -430,10 +486,33 @@ interpolated log-log, and lines outside the energy range of both tables are
 not counted. Continua are integrated exactly under their interpolation law,
 using Gauss-Legendre moments of the response.
 
-The build-up factor $B$ (default 2) accounts for photons that scatter and still
-reach the surface. It is the largest source of error: compared with a photon
-transport calculation of the same half-space, it gives a result 16 to 17% high
-for Co60 in steel. The method follows UKAEA-CCFE-RE(21)02, Appendix C.7.1.
+The build-up factor $B(E)$ accounts for photons that scatter and still reach
+the surface. It depends on the line energy, the material and the response, and
+is tabulated per element for Z = 1 to 94 and 10 keV to 20 MeV
+(`crates/yani-decay/data/contact_buildup.csv`). `tools/contact_buildup.py` made
+the table by photon transport of this exact geometry: a laterally infinite
+slab 20 mean free paths deep, emitting uniformly and isotropically, with the
+photon current leaving its face folded with each response. Infinite-medium
+build-up factors (ANSI/ANS-6.4.3) do not fit a half-space: they count photons
+scattered back from material beyond the surface, and read up to 80% high for
+light materials (water at 100 keV).
+
+A material that is not one element takes, at each tabulated energy, the
+build-up of its equivalent atomic number: the Z, interpolated in $\ln B$
+between two elements, whose incoherent-scattering share of the attenuation,
+$(Z/A)/(\mu/\rho)$, matches the material's. Absorption edges make that share
+non-monotonic in Z, so where several Z match, the one nearest the material's
+attenuation-weighted mean Z is taken. Against transport of the compounds
+themselves (water, polyethylene, B4C, concrete, 316 steel, WC, W-Cu, Li-Pb) the
+rule is within 5% from 200 keV up, and within 15% below that next to the
+absorption edges of W and Pb; air kerma from 20 keV lines in steel reads 26%
+high. Between tabulated energies $B$ is interpolated log-log, and it
+holds its end values below 10 keV and above 20 MeV. For Co60 in steel $B$ is
+about 1.7.
+
+`build_up=` a number replaces $B(E)$ with that constant for every line. A
+constant 2 is the UKAEA-CCFE-RE(21)02 (Appendix C.7.1) choice, and reads Co60
+in steel 16 to 17% high.
 
 Dose rates away from the material need a photon transport calculation. The
 photon lines can be used as its source, and `dose_coefficients()` provides the
@@ -1067,11 +1146,10 @@ raises it when the term is negative.
   one.
 - **Dose constants and build-up.** Contact dose uses the same photon
   attenuation coefficients, the same response (air energy absorption, or the
-  ICRP-116 coefficients for effective dose) and the same constant build-up
-  factor in every replica. None of these tables gives a per-value uncertainty.
-  The build-up factor is a modelling choice with a larger error: the default of
-  2 is 16 to 17% high for Co60 in steel compared with a photon transport
-  calculation of the same half-space.
+  ICRP-116 coefficients for effective dose) and the same build-up factors in
+  every replica. None of these tables gives a per-value uncertainty. The
+  tabulated build-up has a statistical error of 1.5 to 3% per element, and the
+  equivalent-Z rule for mixtures up to 5% from 200 keV up and 15% below.
 - **Material composition and natural abundances.** Element and impurity
   fractions, density and natural isotopic abundances are the same in every
   replica. For activation driven by a trace impurity this is often the largest

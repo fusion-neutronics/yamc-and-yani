@@ -37,9 +37,13 @@ impl PyParticle {
                 urr_energy: -1.0, // Invalid energy to force initial sampling
                 last_surface_id: yamc_particle::particle::NO_SURFACE, // Set on surface crossings for lost particle diagnostics
                 on_surface_id: yamc_particle::particle::NO_SURFACE,
-                parent_nuclide: None, // Only set for D1S decay photons
+                parent_nuclide: None, // Only set for N1S decay photons
                 birth_mt: 0,
                 replica: None,
+                importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
+                configuration: 0,
+                decay_class: yamc_particle::NO_DECAY_CLASS,
+                streaming: false,
                 #[cfg(feature = "debug_history")]
                 history: Vec::new(),
             },

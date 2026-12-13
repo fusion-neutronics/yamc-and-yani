@@ -244,7 +244,7 @@ fn one_id_on_two_different_surfaces_is_still_refused_on_load() {
     let spec = GeometrySerde {
         cells: cells.collect(),
         materials: vec![],
-        fills: vec![],
+        bodies: vec![],
     };
     let json = serde_json::to_string(&spec).unwrap();
 

@@ -187,6 +187,28 @@ impl RegularRectangularMesh {
         self.width
     }
 
+    /// The voxel boundaries along each axis, `[x, y, z]`: `shape[i] + 1`
+    /// values from `lower_left[i]` to `upper_right[i]`, both end points exact.
+    pub fn edges(&self) -> [Vec<f64>; 3] {
+        std::array::from_fn(|axis| {
+            let (lo, hi, n) = (
+                self.lower_left[axis],
+                self.upper_right[axis],
+                self.shape[axis],
+            );
+            (0..=n)
+                .map(|i| lo + (hi - lo) * (i as f64) / (n as f64))
+                .collect()
+        })
+    }
+
+    /// The voxel centres along each axis, `[x, y, z]`: `shape[i]` values,
+    /// midway between neighbouring [`Self::edges`].
+    pub fn centers(&self) -> [Vec<f64>; 3] {
+        self.edges()
+            .map(|edges| edges.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect())
+    }
+
     /// Calculate which mesh bins are crossed by a particle track and the length
     /// in each. Returns a [`BinsCrossedIter`] that lazily walks the track
     /// without heap-allocating a `Vec<MeshCrossing>`. Hot-path scoring code

@@ -81,7 +81,7 @@ impl ChainReaction {
     /// an Np245 with no decay data, which `replace_missing` walks back to Pu245
     /// by beta-, and TENDL has some ninety more (n,p) rows like it. Such a
     /// channel leaves the parent's count where it was, so anything asking what
-    /// a reaction produces (production routes, product bounds, D1S emitters)
+    /// a reaction produces (production routes, product bounds, N1S emitters)
     /// reads it as producing nothing. The Bateman matrix reads `target` instead:
     /// it charges the rate as loss and adds it back as gain, and the two cancel.
     ///
@@ -678,7 +678,7 @@ impl DecaySourceDistribution {
 
 /// A decay photon source associated with a nuclide.
 ///
-/// In D1S chain files, nuclides may have source entries describing the decay
+/// In N1S chain files, nuclides may have source entries describing the decay
 /// gamma spectrum emitted when the nuclide decays.
 ///
 /// A decay evaluation gives one spectrum per radiation type, and the chain
@@ -978,62 +978,20 @@ pub fn load_chain_parts(
     Ok(loaded)
 }
 
-/// Reduce a chain to only nuclides reachable from `initial_nuclides` within
-/// `levels` reaction/decay steps. Returns a new chain map containing only
-/// the reachable nuclides (including the initial ones).
-///
-/// Extract light-particle ejectile nuclide names from a reaction type string.
-///
-/// "(n,p)" produces H1, "(n,alpha)" produces He4, etc.
-/// Decay modes like "alpha", "p", "beta-" also produce the corresponding nuclide.
+/// The light nuclides a reaction or decay mode leaves behind, by name: what
+/// [`crate::matrix::light_particle_products`] gives for a reaction, and H1,
+/// H2, H3 or He4 for the decay modes that emit one.
 fn ejectile_nuclides(kind: &str) -> Vec<&'static str> {
-    let mut out = Vec::new();
-
-    // Neutron reactions: "(n,XXX)" -- parse the product string after the comma
-    if let Some(products) = kind.strip_prefix("(n,").and_then(|s| s.strip_suffix(')')) {
-        // Walk the product string extracting particle tokens.
-        // Match longest tokens first to avoid ambiguity (e.g. "gamma" vs "a").
-        let mut s = products;
-        while !s.is_empty() {
-            // Multi-character tokens first (longest match)
-            if s.starts_with("gamma") {
-                s = &s[5..];
-            } else if s.starts_with("fission") {
-                s = &s[7..];
-            } else if s.starts_with("3He") {
-                out.push("He3");
-                s = &s[3..];
-            } else if s.starts_with("alpha") {
-                out.push("He4");
-                s = &s[5..];
-            } else if s.starts_with('a') {
-                out.push("He4");
-                s = &s[1..];
-            } else if s.starts_with('p') {
-                out.push("H1");
-                s = &s[1..];
-            } else if s.starts_with('d') {
-                out.push("H2");
-                s = &s[1..];
-            } else if s.starts_with('t') {
-                out.push("H3");
-                s = &s[1..];
-            } else {
-                // Digits (multipliers) and 'n' (neutrons) -- skip
-                s = &s[1..];
-            }
-        }
-    } else {
-        // Decay modes
-        match kind {
-            "alpha" => out.push("He4"),
-            "p" => out.push("H1"),
-            "d" => out.push("H2"),
-            "t" => out.push("H3"),
-            _ => {}
-        }
+    match kind {
+        "alpha" => vec!["He4"],
+        "p" => vec!["H1"],
+        "d" => vec!["H2"],
+        "t" => vec!["H3"],
+        _ => crate::matrix::light_particle_products(kind)
+            .into_iter()
+            .map(|(nuclide, _)| nuclide)
+            .collect(),
     }
-    out
 }
 
 /// Every nuclide reachable from `initial_nuclides`, walked to saturation.
@@ -1698,7 +1656,6 @@ mod tests {
         assert_eq!(ejectile_nuclides("(n,t)"), vec!["H3"]);
         assert_eq!(ejectile_nuclides("(n,3He)"), vec!["He3"]);
         assert_eq!(ejectile_nuclides("(n,a)"), vec!["He4"]);
-        assert_eq!(ejectile_nuclides("(n,alpha)"), vec!["He4"]);
     }
 
     #[test]

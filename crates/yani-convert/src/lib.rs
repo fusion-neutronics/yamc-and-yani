@@ -1132,7 +1132,7 @@ pub fn convert_transmutation_files(
     // converter passes the full set for the same reason.
     let owned: Vec<String> = match reactions {
         Some(names) => names.to_vec(),
-        None => endf::chain::REACTIONS
+        None => endf::chain::transmutation_reactions()
             .iter()
             .map(|r| r.name.to_string())
             .collect(),

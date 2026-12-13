@@ -1,6 +1,6 @@
-//! Host-side packing for D1S (Direct-1-Step) decay-photon production.
+//! Host-side packing for N1S (Novel-1-Step) decay-photon production.
 //!
-//! D1S replaces the prompt secondary-photon yields of a coupled run with
+//! N1S replaces the prompt secondary-photon yields of a coupled run with
 //! *decay* photons: at every neutron collision the kernel emits one photon
 //! whose energy is drawn from the decay photon spectrum (lines or a continuum)
 //! of an activation/transmutation product and whose weight is scaled by the
@@ -58,7 +58,7 @@
 //! [`DecayPhotonInputs::decay_off`] builds a minimal size-1 dummy table with the
 //! gate flag `0`. The kernel's decay-emission block is gated on
 //! `decay_enabled[0] == 1`, so a decay-off launch draws ZERO decay RNG and
-//! writes ZERO decay bank records -- byte-identical to a run without D1S.
+//! writes ZERO decay bank records -- byte-identical to a run without N1S.
 
 /// Columns in the packed per-material `u32` metadata buffer.
 /// `[pp_base, ch_base, ch_count]`.
@@ -130,7 +130,7 @@ impl MaterialDecayTable {
     }
 
     /// Build a synthetic non-emitting "void material" decay table for a
-    /// material-less (void) cell on the D1S decay-photon path.
+    /// material-less (void) cell on the N1S decay-photon path.
     ///
     /// It carries a single zero aggregate `photon_prod` row of length `n_grid`
     /// and zero channels, mirroring the prompt-coupled
@@ -147,7 +147,7 @@ impl MaterialDecayTable {
     }
 }
 
-/// Flat, material-major D1S decay-photon buffers + the packed per-material
+/// Flat, material-major N1S decay-photon buffers + the packed per-material
 /// metadata, ready to upload to the neutron transport kernel's decay-emission
 /// site. See the module docs for the concatenation scheme.
 #[derive(Debug, Clone)]

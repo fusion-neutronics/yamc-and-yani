@@ -26,6 +26,7 @@ pub const SUBSHELLS: &[&str] = &[
 
 /// Cached microscopic cross sections for a single element at a given energy.
 /// Used during transport to avoid repeated interpolation.
+#[derive(Debug, Clone, Copy)]
 pub struct ElementMicroXS {
     pub total: f64,
     pub coherent: f64,
@@ -248,6 +249,81 @@ impl Default for ElementMicroXS {
     }
 }
 
+/// Narrows the binary search of a sorted ln(E) grid to a few points: the
+/// grid's span is cut into [`LnGridIndex::BINS`] equal bins, and each bin
+/// records which grid points fall in it, so a value's place in the grid is
+/// searched for among its own bin's points only. A photon library grid holds
+/// thousands of points, and the full search took a dozen dependent loads per
+/// element per lookup.
+///
+/// The bin of a value is a non-decreasing function of it, the same one for
+/// the grid points and the values looked up, so every point in a lower bin is
+/// below the value and every point in a higher one above it: the answer is
+/// exactly the full search's.
+#[derive(Debug, Clone, Default)]
+pub struct LnGridIndex {
+    lo: f64,
+    inv_width: f64,
+    /// `starts[b]` is the number of grid points in the bins below `b`, with
+    /// `BINS + 1` entries (the last is the grid's length). Empty when the
+    /// grid has fewer than two distinct points: the full search is used.
+    starts: Vec<u32>,
+}
+
+impl LnGridIndex {
+    /// Bins across the grid's span: about one point per bin on a photon grid.
+    pub const BINS: usize = 4096;
+
+    /// The index of `grid`, which must be sorted ascending.
+    pub fn new(grid: &[f64]) -> Self {
+        let (Some(&lo), Some(&hi)) = (grid.first(), grid.last()) else {
+            return Self::default();
+        };
+        if lo.partial_cmp(&hi) != Some(std::cmp::Ordering::Less) || grid.len() >= u32::MAX as usize
+        {
+            return Self::default();
+        }
+        let mut index = Self {
+            lo,
+            inv_width: Self::BINS as f64 / (hi - lo),
+            starts: Vec::new(),
+        };
+        let mut counts = vec![0_u32; Self::BINS];
+        for &e in grid {
+            counts[index.bin(e)] += 1;
+        }
+        let mut starts = Vec::with_capacity(Self::BINS + 1);
+        let mut below = 0;
+        for count in counts {
+            starts.push(below);
+            below += count;
+        }
+        starts.push(below);
+        index.starts = starts;
+        index
+    }
+
+    /// The bin of `x`: non-decreasing in `x`; NaN and values below the grid
+    /// in bin 0, values above it in the last bin.
+    #[inline]
+    fn bin(&self, x: f64) -> usize {
+        (((x - self.lo) * self.inv_width) as usize).min(Self::BINS - 1)
+    }
+
+    /// `grid.partition_point(|&e| e <= x)`, the number of grid points at or
+    /// below `x`, for the grid this index was built from (the full search
+    /// when it was not, as far as the length tells).
+    #[inline]
+    pub fn partition_point(&self, grid: &[f64], x: f64) -> usize {
+        if self.starts.last().map(|&n| n as usize) != Some(grid.len()) {
+            return grid.partition_point(|&e| e <= x);
+        }
+        let b = self.bin(x);
+        let (start, end) = (self.starts[b] as usize, self.starts[b + 1] as usize);
+        start + grid[start..end].partition_point(|&e| e <= x)
+    }
+}
+
 // ============================================================================
 // ATOMIC TRANSITION DATA
 // ============================================================================
@@ -333,6 +409,9 @@ pub struct PhotonInteraction {
     // Energy grid stored as ln(E) in eV
     // ------------------------------------------------------------------
     pub energy: Vec<f64>,
+    /// The lookup into `energy` (see [`LnGridIndex`]); rebuild it with
+    /// [`LnGridIndex::new`] if `energy` changes.
+    pub energy_index: LnGridIndex,
 
     // ------------------------------------------------------------------
     // Cross sections stored as ln(sigma) in barns
@@ -350,6 +429,10 @@ pub struct PhotonInteraction {
     // ------------------------------------------------------------------
     /// Integrated coherent scattering form factor F(x, Z).
     pub coherent_int_form_factor: Tabulated1D,
+    /// Per point of `coherent_int_form_factor`, the integrals from 0 of
+    /// t dF and t^2 dF (t = x^2), built on first use by
+    /// [`Self::rayleigh_density`].
+    pub coherent_moments: std::sync::OnceLock<Vec<[f64; 2]>>,
     /// Incoherent scattering factor S(x, Z).
     pub incoherent_form_factor: Tabulated1D,
 
@@ -360,6 +443,12 @@ pub struct PhotonInteraction {
     pub electron_pdf: Vec<f64>,
     /// Binding energy per Compton profile shell in eV (from compton_profiles/binding_energy).
     pub binding_energy: Vec<f64>,
+    /// Momentum grid `pz` (atomic units) the Compton profiles below are
+    /// tabulated on. Each element holds its own and the sampler reads it in
+    /// place: the process-wide copy behind [`compton_profile_pz`] sits behind
+    /// a lock and an `Arc`, whose counts every thread would write at every
+    /// Compton scatter, and that contention halved the speed of 16 threads.
+    pub profile_pz: Vec<f64>,
     /// Compton profile PDF J(pz) for each shell. `profile_pdf[shell][pz_index]`.
     pub profile_pdf: Vec<Vec<f64>>,
     /// Compton profile CDF (computed by trapezoidal integration). `profile_cdf[shell][pz_index]`.
@@ -480,6 +569,15 @@ pub(crate) const PLANCK_C: f64 = 1.2398419839593942e4;
 /// Maximum stack depth for atomic relaxation cascade.
 const MAX_STACK_SIZE: usize = 7;
 
+/// The particles one atomic relaxation cascade emits, `(energy, direction,
+/// is_photon)`. Held inline up to 16, about the longest cascade of a heavy
+/// atom's K vacancy, so a collision that relaxes an atom does not allocate.
+pub type RelaxationProducts = smallvec::SmallVec<[(f64, [f64; 3], bool); 16]>;
+
+/// The Auger electrons of one relaxation cascade, `(energy, direction)`,
+/// inline like [`RelaxationProducts`].
+pub type AugerElectrons = smallvec::SmallVec<[(f64, [f64; 3]); 16]>;
+
 /// Reduced screening radii for pair production, indexed by atomic number Z.
 /// Index 0 is unused (Z=0 does not exist); indices 1-99 correspond to Z=1-99.
 /// From PENELOPE-2011 (Salvat, Fernandez-Varea, Sempau).
@@ -511,6 +609,61 @@ pub fn isotropic_direction<R: rand::Rng + ?Sized>(rng: &mut R) -> [f64; 3] {
 // ============================================================================
 // PHYSICS: Klein-Nishina sampling (free function)
 // ============================================================================
+
+/// The Klein-Nishina density of the scattering cosine `mu` of a photon
+/// with `alpha` = E / m_e c^2: what [`klein_nishina`] samples.
+pub fn klein_nishina_density(alpha: f64, mu: f64) -> f64 {
+    let shape = |mu: f64| {
+        let r = 1.0 / (1.0 + alpha * (1.0 - mu));
+        r * r * (r + 1.0 / r - 1.0 + mu * mu)
+    };
+    shape(mu) / klein_nishina_norm(alpha)
+}
+
+/// The integral of the Klein-Nishina shape `r^2 (r + 1/r - sin^2)` over
+/// the cosine, `r` the outgoing over incoming energy: the cross section
+/// over pi r_e^2. Closed form from alpha = 0.1, where its cancellation
+/// costs a few units in the fourteenth digit; below, 16-point
+/// Gauss-Legendre, exact to rounding there (the shape's poles sit at
+/// cosines of 11 and beyond).
+pub fn klein_nishina_norm(alpha: f64) -> f64 {
+    if alpha >= 0.1 {
+        let b = 1.0 + 2.0 * alpha;
+        let l = b.ln();
+        2.0 * ((1.0 + alpha) / (alpha * alpha) * (2.0 * (1.0 + alpha) / b - l / alpha)
+            + l / (2.0 * alpha)
+            - (1.0 + 3.0 * alpha) / (b * b))
+    } else {
+        const X: [f64; 8] = [
+            0.095_012_509_837_637_44,
+            0.281_603_550_779_258_9,
+            0.458_016_777_657_227_4,
+            0.617_876_244_402_643_7,
+            0.755_404_408_355_003,
+            0.865_631_202_387_831_7,
+            0.944_575_023_073_232_6,
+            0.989_400_934_991_649_9,
+        ];
+        const W: [f64; 8] = [
+            0.189_450_610_455_068_5,
+            0.182_603_415_044_923_6,
+            0.169_156_519_395_002_5,
+            0.149_595_988_816_576_7,
+            0.124_628_971_255_533_9,
+            0.095_158_511_682_492_78,
+            0.062_253_523_938_647_89,
+            0.027_152_459_411_754_09,
+        ];
+        let shape = |mu: f64| {
+            let r = 1.0 / (1.0 + alpha * (1.0 - mu));
+            r * r * (r + 1.0 / r - 1.0 + mu * mu)
+        };
+        X.iter()
+            .zip(W)
+            .map(|(&x, w)| w * (shape(x) + shape(-x)))
+            .sum()
+    }
+}
 
 /// Sample outgoing photon energy and scattering cosine from Klein-Nishina.
 ///
@@ -578,11 +731,19 @@ pub fn klein_nishina<R: rand::Rng + ?Sized>(alpha: f64, rng: &mut R) -> (f64, f6
 impl PhotonInteraction {
     /// Compute microscopic cross sections at the given energy via log-log interpolation.
     ///
-    /// Uses binary search on the ln(E) grid, then linear interpolation in log space.
-    /// Photoelectric XS is summed over subshells (not from a stored total).
+    /// Finds the energy's place on the ln(E) grid, then interpolates linearly
+    /// in log space. Photoelectric XS is summed over subshells (not from a
+    /// stored total).
     pub fn calculate_xs(&self, energy: f64) -> ElementMicroXS {
+        self.calculate_xs_ln(energy, energy.ln())
+    }
+
+    /// [`calculate_xs`](Self::calculate_xs) with `log_e = energy.ln()` given,
+    /// so the elements of a material share one logarithm.
+    #[inline]
+    pub fn calculate_xs_ln(&self, energy: f64, log_e: f64) -> ElementMicroXS {
+        use crate::fast_exp::exp;
         let n_grid = self.energy.len();
-        let log_e = energy.ln();
 
         // Binary search on ln(E) grid
         let i_grid = if log_e <= self.energy[0] {
@@ -591,7 +752,7 @@ impl PhotonInteraction {
             n_grid - 2
         } else {
             // upper_bound - 1: find rightmost index where energy[i] <= log_e
-            match self.energy.partition_point(|&e| e <= log_e) {
+            match self.energy_index.partition_point(&self.energy, log_e) {
                 0 => 0,
                 i => i - 1,
             }
@@ -613,14 +774,12 @@ impl PhotonInteraction {
         };
 
         // Coherent XS (log-log interpolation)
-        let coherent = (self.coherent_xs[i_grid]
-            + f * (self.coherent_xs[i_grid + 1] - self.coherent_xs[i_grid]))
-            .exp();
+        let coherent = exp(self.coherent_xs[i_grid]
+            + f * (self.coherent_xs[i_grid + 1] - self.coherent_xs[i_grid]));
 
         // Incoherent XS
-        let incoherent = (self.incoherent_xs[i_grid]
-            + f * (self.incoherent_xs[i_grid + 1] - self.incoherent_xs[i_grid]))
-            .exp();
+        let incoherent = exp(self.incoherent_xs[i_grid]
+            + f * (self.incoherent_xs[i_grid + 1] - self.incoherent_xs[i_grid]));
 
         // Photoelectric XS: sum over subshells. In the same pass accumulate the
         // fluorescence-radiative deficit `sum_s sigma_PE_s * R_s`, the mean energy
@@ -633,7 +792,7 @@ impl PhotonInteraction {
         let xs_upper = &self.cross_sections[i_grid + 1];
         for i in 0..xs_upper.len() {
             if xs_lower[i] != 0.0 {
-                let sigma_i = (xs_lower[i] + f * (xs_upper[i] - xs_lower[i])).exp();
+                let sigma_i = exp(xs_lower[i] + f * (xs_upper[i] - xs_lower[i]));
                 photoelectric += sigma_i;
                 photoelectric_radiative_deficit += sigma_i
                     * self
@@ -645,10 +804,9 @@ impl PhotonInteraction {
         }
 
         // Pair production XS
-        let pair_production = (self.pair_production_total_xs[i_grid]
+        let pair_production = exp(self.pair_production_total_xs[i_grid]
             + f * (self.pair_production_total_xs[i_grid + 1]
-                - self.pair_production_total_xs[i_grid]))
-            .exp();
+                - self.pair_production_total_xs[i_grid]));
 
         // Heating KERMA (eV·barn): average energy deposited locally in charged
         // particles per unit flux.  Since yamc does not transport electrons or
@@ -784,6 +942,63 @@ impl PhotonInteraction {
         }
     }
 
+    /// The density of the cosine [`Self::rayleigh_scatter`] draws at `alpha`,
+    /// exactly as it draws it: x^2 = t from the integrated form factor up to
+    /// t_max = (alpha m_e c^2 / hc)^2 (linear between the table's points,
+    /// so dF/dt is constant between them), mu = 1 - 2 t / t_max, kept with
+    /// probability (1 + mu^2) / 2. The acceptance probability normalises
+    /// it: with c = dF/dt, the integral of c (1 - 2t/t_max + 2t^2/t_max^2)
+    /// dt to t_max over F(t_max), from the cumulative moments of dF.
+    pub fn rayleigh_density(&self, alpha: f64, mu: f64) -> f64 {
+        let Tabulated1D::Tabulated1D { x, y, .. } = &self.coherent_int_form_factor;
+        let n = x.len();
+        let t_max = (MASS_ELECTRON_EV / PLANCK_C * alpha).powi(2);
+        if n < 2 || t_max.is_nan() || t_max <= 0.0 || !(-1.0..=1.0).contains(&mu) {
+            return 0.0;
+        }
+        let moments = self.coherent_moments.get_or_init(|| {
+            let mut out = Vec::with_capacity(n);
+            let (mut m1, mut m2) = (0.0, 0.0);
+            out.push([0.0, 0.0]);
+            for j in 0..n - 1 {
+                let (a, b) = (x[j], x[j + 1]);
+                let c = if b > a {
+                    (y[j + 1] - y[j]) / (b - a)
+                } else {
+                    0.0
+                };
+                m1 += c * (b * b - a * a) / 2.0;
+                m2 += c * (b * b * b - a * a * a) / 3.0;
+                out.push([m1, m2]);
+            }
+            out
+        });
+        // The bin holding `t`, with its slope, and the zeroth, first and
+        // second moments of dF from 0 to `t`.
+        let upto = |t: f64| {
+            let i = x.partition_point(|&v| v <= t).saturating_sub(1).min(n - 2);
+            let (a, b) = (x[i], x[i + 1]);
+            let c = if b > a {
+                (y[i + 1] - y[i]) / (b - a)
+            } else {
+                0.0
+            };
+            let s = t.clamp(a, b);
+            let m0 = y[i] + c * (s - a);
+            let m1 = moments[i][0] + c * (s * s - a * a) / 2.0;
+            let m2 = moments[i][1] + c * (s * s * s - a * a * a) / 3.0;
+            (c, m0, m1, m2)
+        };
+        let (_, m0, m1, m2) = upto(t_max);
+        let kept = m0 - 2.0 * m1 / t_max + 2.0 * m2 / (t_max * t_max);
+        if kept.is_nan() || kept <= 0.0 {
+            return 0.0;
+        }
+        let t = 0.5 * (1.0 - mu) * t_max;
+        let (c, ..) = upto(t);
+        c * 0.5 * t_max * 0.5 * (1.0 + mu * mu) / kept
+    }
+
     /// Compton (incoherent) scattering -- sample outgoing energy and angle.
     ///
     /// Uses Klein-Nishina with rejection on the incoherent scattering factor
@@ -806,9 +1021,41 @@ impl PhotonInteraction {
         doppler: bool,
         rng: &mut R,
     ) -> (f64, f64, i32) {
+        let (alpha_out, mu) = self.compton_angle(alpha, rng);
+        if doppler && !self.electron_pdf.is_empty() {
+            // Apply Compton Doppler broadening
+            let (e_out, i_shell) = self.compton_doppler(alpha, mu, rng);
+            return (e_out / MASS_ELECTRON_EV, mu, i_shell);
+        }
+        // No Doppler broadening
+        (alpha_out, mu, -1)
+    }
+
+    /// The scattering cosine of a Compton scatter and its outgoing energy
+    /// over the electron rest mass before Doppler broadening: Klein-Nishina
+    /// with rejection on the incoherent scattering factor S(x, Z), the
+    /// first step of [`Self::compton_scatter`] (which then draws the
+    /// Doppler shift for the cosine).
+    pub fn compton_angle<R: rand::Rng + ?Sized>(&self, alpha: f64, rng: &mut R) -> (f64, f64) {
+        let (alpha_out, mu, _) = self.compton_angle_counted(alpha, rng);
+        (alpha_out, mu)
+    }
+
+    /// [`Self::compton_angle`], with the number of Klein-Nishina trials its
+    /// rejection loop drew. The count is independent of the cosine kept and
+    /// averages to the inverse of the acceptance probability, so it turns
+    /// [`Self::compton_trial_density`] into the density of the cosine
+    /// without the acceptance probability being known.
+    pub fn compton_angle_counted<R: rand::Rng + ?Sized>(
+        &self,
+        alpha: f64,
+        rng: &mut R,
+    ) -> (f64, f64, u32) {
         let mut form_factor_xmax = 0.0_f64;
+        let mut trials = 0u32;
 
         loop {
+            trials = trials.saturating_add(1);
             // Sample Klein-Nishina for trial energy and angle
             let (alpha_out, mu) = klein_nishina(alpha, rng);
 
@@ -825,16 +1072,23 @@ impl PhotonInteraction {
 
             // Rejection on form factor
             if form_factor_xmax > 0.0 && rng.random::<f64>() < form_factor_x / form_factor_xmax {
-                if doppler && !self.electron_pdf.is_empty() {
-                    // Apply Compton Doppler broadening
-                    let (e_out, i_shell) = self.compton_doppler(alpha, mu, rng);
-                    let alpha_out_doppler = e_out / MASS_ELECTRON_EV;
-                    return (alpha_out_doppler, mu, i_shell);
-                }
-                // No Doppler broadening
-                return (alpha_out, mu, -1);
+                return (alpha_out, mu, trials);
             }
         }
+    }
+
+    /// The density in the cosine `mu` of a Klein-Nishina trial of
+    /// [`Self::compton_angle`]'s loop times the probability the trial is
+    /// kept: the cosine's density times the loop's acceptance probability.
+    pub fn compton_trial_density(&self, alpha: f64, mu: f64) -> f64 {
+        let x_max = MASS_ELECTRON_EV / PLANCK_C * alpha;
+        let form_factor_xmax = self.incoherent_form_factor.evaluate(x_max);
+        if form_factor_xmax <= 0.0 {
+            return 0.0;
+        }
+        let x = x_max * (0.5 * (1.0 - mu)).sqrt();
+        klein_nishina_density(alpha, mu) * self.incoherent_form_factor.evaluate(x)
+            / form_factor_xmax
     }
 
     /// Compton Doppler broadening: sample the outgoing photon energy from the
@@ -952,7 +1206,7 @@ impl PhotonInteraction {
         if pz <= 0.0 {
             return 0.0;
         }
-        let grid = compton_profile_pz();
+        let grid = &self.profile_pz;
         let profile = &self.profile_pdf[i_shell];
         let cdf = &self.profile_cdf[i_shell];
         let n = grid.len().min(profile.len()).min(cdf.len());
@@ -987,7 +1241,7 @@ impl PhotonInteraction {
     /// Eq. 3.126, in the rationalised form that stays well conditioned when the
     /// local slope is small) and the log-linear tail past it (Eq. 3.123).
     pub fn invert_compton_profile_cdf(&self, i_shell: usize, c: f64) -> f64 {
-        let grid = compton_profile_pz();
+        let grid = &self.profile_pz;
         let profile = &self.profile_pdf[i_shell];
         let cdf = &self.profile_cdf[i_shell];
         let n = grid.len().min(profile.len()).min(cdf.len());
@@ -1172,7 +1426,10 @@ impl PhotonInteraction {
             if xs_lower[i_shell] == 0.0 {
                 continue;
             }
-            prob += (xs_lower[i_shell] + f * (xs_upper[i_shell] - xs_lower[i_shell])).exp();
+            // The same exp as the total `cutoff` is a fraction of.
+            prob += crate::fast_exp::exp(
+                xs_lower[i_shell] + f * (xs_upper[i_shell] - xs_lower[i_shell]),
+            );
             if prob > cutoff {
                 return i_shell;
             }
@@ -1190,23 +1447,38 @@ impl PhotonInteraction {
     /// (non-radiative). Transition probabilities are stored as a cumulative
     /// distribution (CDF).
     ///
+    /// Only what can matter to transport is followed. A vacancy whose binding
+    /// energy is below `photon_cutoff` is dropped with all it would cascade
+    /// into, and a transition below it still opens its vacancies but emits
+    /// nothing: every particle it would have made carries less energy than the
+    /// cutoff, so no photon of it would be transported and no electron of it
+    /// could radiate a bremsstrahlung photon that would. Its energy stays at
+    /// the site, as it would have. A heavy atom's K vacancy cascades through
+    /// about a dozen transitions down to its outer shells, nearly all of them
+    /// below a keV.
+    ///
     /// # Arguments
     /// * `shell_idx` - Index into `self.shells` for the initial vacancy
     /// * `energy` - Incident photon energy in eV (used for threshold check)
+    /// * `photon_cutoff` - Photon transport cutoff in eV; `0.0` follows the
+    ///   whole cascade
+    /// * `secondaries` - Cleared, then filled with `(energy, direction,
+    ///   is_photon)` for each secondary particle. The caller owns it, so the
+    ///   products (inline, about 650 bytes) are written in place rather than
+    ///   copied out on return.
     /// * `rng` - Random number generator
-    ///
-    /// # Returns
-    /// Vec of `(energy, direction, is_photon)` for each secondary particle.
     pub fn atomic_relaxation<R: rand::Rng + ?Sized>(
         &self,
         shell_idx: usize,
         energy: f64,
+        photon_cutoff: f64,
+        secondaries: &mut RelaxationProducts,
         rng: &mut R,
-    ) -> Vec<(f64, [f64; 3], bool)> {
-        let mut secondaries = Vec::new();
+    ) {
+        secondaries.clear();
 
         if !self.has_atomic_relaxation || self.shells[shell_idx].binding_energy > energy {
-            return secondaries;
+            return;
         }
 
         let mut holes: [usize; MAX_STACK_SIZE] = [0; MAX_STACK_SIZE];
@@ -1220,6 +1492,9 @@ impl PhotonInteraction {
             n_holes -= 1;
             let i_hole = holes[n_holes];
             let shell = &self.shells[i_hole];
+            if shell.binding_energy < photon_cutoff {
+                continue;
+            }
 
             if shell.transitions.is_empty() {
                 // No transitions -- assume fluorescent photon from captured free
@@ -1238,28 +1513,29 @@ impl PhotonInteraction {
                 .unwrap_or(shell.transitions.len() - 1);
             let transition = &shell.transitions[i_trans];
 
-            let dir = isotropic_direction(rng);
-
             // Push primary vacancy (electron that filled the hole)
             if transition.primary_subshell >= 0 && n_holes < MAX_STACK_SIZE {
                 holes[n_holes] = transition.primary_subshell as usize;
                 n_holes += 1;
             }
+            // Non-radiative (Auger/Coster-Kronig): the emitted electron's vacancy
+            let auger = transition.secondary_subshell != -1;
+            if auger && transition.secondary_subshell >= 0 && n_holes < MAX_STACK_SIZE {
+                holes[n_holes] = transition.secondary_subshell as usize;
+                n_holes += 1;
+            }
+            if transition.energy < photon_cutoff {
+                continue;
+            }
 
-            if transition.secondary_subshell != -1 {
-                // Non-radiative (Auger/Coster-Kronig): emit electron
-                if transition.secondary_subshell >= 0 && n_holes < MAX_STACK_SIZE {
-                    holes[n_holes] = transition.secondary_subshell as usize;
-                    n_holes += 1;
-                }
+            let dir = isotropic_direction(rng);
+            if auger {
                 secondaries.push((transition.energy, dir, false));
             } else {
                 // Radiative: emit fluorescent photon
                 secondaries.push((transition.energy, dir, true));
             }
         }
-
-        secondaries
     }
 
     /// Pair production -- sample electron and positron energies and angles.
@@ -1975,6 +2251,44 @@ pub fn subshell_index(designator: &str) -> Option<usize> {
 mod tests {
     use super::*;
 
+    /// The Klein-Nishina density integrates to one over the cosine, on
+    /// either branch of its normalisation.
+    #[test]
+    fn klein_nishina_density_is_normalised() {
+        let shape = |alpha: f64, mu: f64| {
+            let r = 1.0 / (1.0 + alpha * (1.0 - mu));
+            r * r * (r + 1.0 / r - 1.0 + mu * mu)
+        };
+        for alpha in [1e-4_f64, 0.002, 0.03, 0.0999, 0.1, 0.17, 1.0, 5.0, 40.0] {
+            // Composite Simpson in u = ln(1 + alpha (1 - mu)), which spreads
+            // the forward peak.
+            let n = 200_000;
+            let top = (2.0 * alpha).ln_1p();
+            let mut sum = 0.0;
+            for k in 0..=n {
+                let u = top * k as f64 / n as f64;
+                let xm1 = u.exp_m1();
+                let mu = 1.0 - xm1 / alpha;
+                let w = if k == 0 || k == n {
+                    1.0
+                } else if k % 2 == 1 {
+                    4.0
+                } else {
+                    2.0
+                };
+                sum += w * shape(alpha, mu) * (1.0 + xm1) / alpha;
+            }
+            let integral = sum * top / n as f64 / 3.0;
+            let norm = klein_nishina_norm(alpha);
+            assert!(
+                (norm / integral - 1.0).abs() < 1e-12,
+                "alpha {alpha}: {norm} vs {integral}"
+            );
+            let d = klein_nishina_density(alpha, 0.3) * norm / shape(alpha, 0.3);
+            assert!((d - 1.0).abs() < 1e-14);
+        }
+    }
+
     /// Resolve a path under `crates/yamc/tests/` from this crate.
     /// The Fe.arrow / similar photon test fixtures live there
     /// (shared with the yamc transport tests). `CARGO_MANIFEST_DIR`
@@ -1990,6 +2304,45 @@ mod tests {
         assert_eq!(subshell_index("L3"), Some(4));
         assert_eq!(subshell_index("Q3"), Some(39));
         assert_eq!(subshell_index("INVALID"), None);
+    }
+
+    /// The index finds exactly the full binary search's partition point, on
+    /// a grid with a dense cluster, repeated points (absorption edges) and a
+    /// long sparse stretch, for values on, between, below and above its
+    /// points; and falls back to the full search for a grid it was not built
+    /// from.
+    #[test]
+    fn ln_grid_index_matches_the_full_search() {
+        let mut grid: Vec<f64> = (0..3000).map(|i| (i as f64 * 1e-4).ln_1p()).collect();
+        grid.extend([1.0, 1.0, 1.0, 2.5, 2.5]);
+        grid.extend((0..50).map(|i| 3.0 + i as f64 * 0.37));
+        grid.sort_by(f64::total_cmp);
+        let index = LnGridIndex::new(&grid);
+        let mut probes: Vec<f64> = grid.clone();
+        probes.extend(grid.windows(2).map(|w| 0.5 * (w[0] + w[1])));
+        probes.extend(grid.iter().map(|&e| f64::from_bits(e.to_bits() + 1)));
+        probes.extend(
+            grid.iter()
+                .map(|&e| f64::from_bits(e.to_bits().saturating_sub(1))),
+        );
+        probes.extend([-1.0, -1e300, 1e300, 25.0, f64::INFINITY, f64::NEG_INFINITY]);
+        for x in probes {
+            assert_eq!(
+                index.partition_point(&grid, x),
+                grid.partition_point(|&e| e <= x),
+                "x = {x}"
+            );
+        }
+        let other = &grid[..100];
+        assert_eq!(
+            index.partition_point(other, 0.5),
+            other.partition_point(|&e| e <= 0.5)
+        );
+        let empty = LnGridIndex::new(&[]);
+        assert_eq!(
+            empty.partition_point(&grid, 0.5),
+            grid.partition_point(|&e| e <= 0.5)
+        );
     }
 
     #[test]
@@ -2275,6 +2628,53 @@ mod tests {
         );
     }
 
+    /// The Compton sampler's trial density integrates to the inverse of its
+    /// mean trial count, and its running integral over that matches the
+    /// cosines drawn.
+    #[test]
+    fn compton_trial_density_matches_the_sampler() {
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+        let mut rng = StdRng::seed_from_u64(9);
+        let fe = get_or_load_element("Fe", &yamc_test_path("Fe.arrow")).unwrap();
+        let cuts = [-0.9, -0.5, 0.0, 0.5, 0.9, 0.99];
+        for energy in [5.0e3, 3.0e4, 1.0e5, 1.0e6] {
+            let alpha = energy / MASS_ELECTRON_EV;
+            // The density's running integral, midpoint rule on a fine grid.
+            let m = 400_000;
+            let h = 2.0 / m as f64;
+            let mut running = vec![0.0; m + 1];
+            for k in 0..m {
+                running[k + 1] =
+                    running[k] + fe.compton_trial_density(alpha, -1.0 + (k as f64 + 0.5) * h) * h;
+            }
+            let accept = running[m];
+            let samples = 400_000;
+            let mut trials = 0u64;
+            let mut below = [0usize; 6];
+            for _ in 0..samples {
+                let (_, mu, t) = fe.compton_angle_counted(alpha, &mut rng);
+                trials += u64::from(t);
+                for (b, &c) in below.iter_mut().zip(&cuts) {
+                    *b += usize::from(mu < c);
+                }
+            }
+            let mean_trials = trials as f64 / samples as f64;
+            assert!(
+                (accept * mean_trials - 1.0).abs() < 6e-3,
+                "at {energy} eV: integral {accept}, mean trials {mean_trials}"
+            );
+            for (&b, &c) in below.iter().zip(&cuts) {
+                let want = running[((c + 1.0) / h).round() as usize] / accept;
+                let got = b as f64 / samples as f64;
+                assert!(
+                    (got - want).abs() < 4e-3,
+                    "at {energy} eV: P(mu < {c}) {got} vs {want}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn test_rayleigh_scatter_fe() {
         use rand::rngs::StdRng;
@@ -2460,8 +2860,9 @@ mod tests {
         let mut total_electrons = 0;
         let mut max_photon_energy = 0.0_f64;
 
+        let mut secondaries = RelaxationProducts::new();
         for _ in 0..n {
-            let secondaries = fe.atomic_relaxation(k_shell_idx, energy, &mut rng);
+            fe.atomic_relaxation(k_shell_idx, energy, 0.0, &mut secondaries, &mut rng);
 
             for &(e, dir, is_photon) in &secondaries {
                 assert!(e > 0.0, "Secondary energy must be positive, got {e}");
@@ -2511,11 +2912,64 @@ mod tests {
         );
 
         // Test threshold: if incident energy < binding energy, no relaxation
-        let low_energy_secondaries = fe.atomic_relaxation(k_shell_idx, 1.0, &mut rng);
+        fe.atomic_relaxation(k_shell_idx, 1.0, 0.0, &mut secondaries, &mut rng);
         assert!(
-            low_energy_secondaries.is_empty(),
-            "No relaxation when energy < binding energy"
+            secondaries.is_empty(),
+            "No relaxation when energy < binding energy, and the buffer of the last cascade is cleared"
         );
+    }
+
+    /// Pruning the cascade at the photon cutoff keeps what the full cascade
+    /// emits at or above it, in distribution: the same mean number of
+    /// photons and of electrons per cascade, and the same mean energy in each.
+    #[test]
+    fn test_atomic_relaxation_cutoff_keeps_what_transport_sees() {
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+        let fe = get_or_load_element("Fe", &yamc_test_path("Fe.arrow")).unwrap();
+        let (k_shell, energy, cutoff, n) = (0, 100_000.0, 1000.0, 40_000);
+        // (photons, electrons, photon energy, electron energy) per cascade
+        let tally = |c: f64, seed: u64| {
+            let mut rng = StdRng::seed_from_u64(seed);
+            let mut t = [0.0_f64; 4];
+            let mut secondaries = RelaxationProducts::new();
+            for _ in 0..n {
+                fe.atomic_relaxation(k_shell, energy, c, &mut secondaries, &mut rng);
+                for &(e, _, is_photon) in &secondaries {
+                    assert!(
+                        e >= c,
+                        "a pruned cascade emitted {e} eV, below its {c} eV cutoff"
+                    );
+                    if e < cutoff {
+                        continue;
+                    }
+                    let i = if is_photon { 0 } else { 1 };
+                    t[i] += 1.0;
+                    t[i + 2] += e;
+                }
+            }
+            t.map(|x| x / n as f64)
+        };
+        let full = tally(0.0, 7);
+        let pruned = tally(cutoff, 8);
+        // Fe's K cascade emits a K x-ray or a KLL Auger electron above a keV
+        // and, below it, everything its L vacancies relax into.
+        assert!(
+            full[0] > 0.05 && full[1] > 0.5,
+            "Fe K cascades above a keV: {full:?}"
+        );
+        for (i, what) in ["photons", "electrons", "photon eV", "electron eV"]
+            .iter()
+            .enumerate()
+        {
+            let rel = (pruned[i] - full[i]).abs() / full[i];
+            assert!(
+                rel < 0.04,
+                "{what} per cascade above the cutoff: full {} pruned {}",
+                full[i],
+                pruned[i]
+            );
+        }
     }
 
     #[test]

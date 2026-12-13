@@ -1,9 +1,11 @@
-//! Whole nuclear-data libraries in a folder: building one from its evaluated
-//! sources, and checking one against its manifest.
+//! Whole nuclear-data libraries in a folder: downloading a published one,
+//! building one from its evaluated sources, and checking one against its
+//! manifest.
 //!
 //! Registered on both wheels: a library folder serves cross sections and the
-//! transmutation chain alike, and either wheel reads it. Building is native
-//! only: nothing in a browser runs NJOY.
+//! transmutation chain alike, and either wheel reads it. Downloading and
+//! building are native only: nothing in a browser runs NJOY, and a browser
+//! fetches only the files a run reads.
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -187,6 +189,158 @@ pub fn verify_library(py: Python<'_>, path: &str) -> PyResult<Py<PyDict>> {
     dict.set_item("changed", &found.changed)?;
     dict.set_item("unlisted", &found.unlisted)?;
     dict.set_item("ok", found.ok())?;
+    Ok(dict.unbind())
+}
+
+/// Download a whole published nuclear-data library, or some parts of it, for
+/// use without a connection.
+///
+/// Fetches every file of the release the library keyword resolves to now,
+/// each checked against the size and sha256 the release's ``manifest.json``
+/// gives it, as every download is. A file that does not match is refused,
+/// naming it.
+///
+/// By default the files go into the release's folder in :func:`cache_dir`,
+/// where a run looks first, so every later run that names the keyword finds
+/// them there and needs no connection:
+///
+/// .. code-block:: python
+///
+///     download_library("endf-b8.1")
+///     neutron_cross_section_data = "endf-b8.1"
+///
+/// With ``path`` they go into that folder instead, as a copy to keep. Only the
+/// latest release of each library is hosted, so a copy is how to hold one
+/// release fixed for as long as you like. It holds the release's
+/// ``manifest.json`` byte for byte, so it is a library folder that every data
+/// setting can name, and :func:`verify_library` checks it:
+///
+/// .. code-block:: python
+///
+///     download_library("endf-b8.1", path="/data/endf-b8.1")
+///     neutron_cross_section_data = "/data/endf-b8.1"
+///     transmutation_decay_data = "/data/endf-b8.1"
+///
+/// Each file of a copy is copied from the cache when the cache holds it (and
+/// the copy matches the manifest), and downloaded otherwise. A copy adds
+/// nothing to the cache.
+///
+/// Running it again fetches only what is not there yet, so an interrupted
+/// download resumes, and a copy of some parts is completed by naming more.
+/// Files are fetched several nuclides at a time, and each nuclide's files are
+/// moved into place together once all of them have matched the manifest. A
+/// ``<keyword> release <release>: k of N file(s)`` line reports progress.
+///
+/// Parameters
+/// ----------
+/// keyword : str
+///     The library: ``"endf-b8.1"``, ``"jeff-4.0"``, ``"jendl-5.0"``,
+///     ``"tendl-2025"``, ``"tendl-2017"``, ``"fendl-3.2d"``, ``"irdff-ii"``,
+///     ``"ukdd-2012"``, ``"ukdd-2020"`` or ``"ukfy-4.2"``.
+/// parts : list of str, optional
+///     Only these parts, of ``"neutron"``, ``"photon"``, ``"photonuclear"``,
+///     ``"thermal"``, ``"decay"``, ``"reactions"``, ``"fission_yields"`` and
+///     ``"branching"``, the names :func:`generate_library` uses. The default is
+///     every part the release publishes, and a part it does not publish is
+///     refused. The release's ``NOTICE.md`` (who made the library and what to
+///     cite) comes with any selection. A copy of some parts keeps the whole
+///     release's manifest, so :func:`verify_library` reports the other parts'
+///     files missing. Temperatures cannot be chosen: a nuclide's files hold
+///     all of its temperatures, and the manifest pins each file whole.
+/// path : str, optional
+///     A folder for a copy of your own, created if absent. It must be new,
+///     empty or an earlier copy of the same release, and not inside
+///     :func:`cache_dir`. Files it already holds are re-hashed: kept when they
+///     match the manifest and fetched again when they do not.
+///
+/// Returns
+/// -------
+/// dict
+///     ``keyword``, ``release`` and ``manifest_sha256`` identify the release.
+///     ``path`` is the folder holding it (the release's folder in the cache,
+///     or ``path``), ``parts`` the parts fetched, and ``file_count`` and
+///     ``total_bytes`` count their files, all of which the folder now holds.
+///     Of those, ``downloaded`` (with ``downloaded_bytes``) came from the
+///     origin, ``copied`` (with ``copied_bytes``) from the cache, and
+///     ``already_present`` were in the folder already.
+///
+/// Raises
+/// ------
+/// ValueError
+///     An unknown keyword or part, or an empty ``parts``.
+/// RuntimeError
+///     The data origin could not be reached (the release to download is the
+///     one it names; runs still read what the cache holds), the release does
+///     not publish a part named, ``path`` is a folder a copy cannot go into,
+///     or a file failed its check. Whatever was in place stays, and running
+///     again fetches only the rest.
+/// KeyboardInterrupt
+///     On Ctrl-C, once the files being fetched finish. Running again fetches
+///     only the rest.
+#[cfg(not(target_os = "emscripten"))]
+#[gen_stub_pyfunction]
+#[pyfunction]
+#[pyo3(signature = (keyword, *, parts = None, path = None))]
+pub fn download_library(
+    py: Python<'_>,
+    keyword: &str,
+    parts: Option<Vec<String>>,
+    path: Option<String>,
+) -> PyResult<Py<PyDict>> {
+    use pyo3::exceptions::PyValueError;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use yamc_nuclide::storage::{check_library_request, download_library as download};
+
+    let parts: Option<Vec<&str>> = parts
+        .as_ref()
+        .map(|names| names.iter().map(String::as_str).collect());
+    check_library_request(keyword, parts.as_deref()).map_err(PyValueError::new_err)?;
+    let path = path.map(std::path::PathBuf::from);
+    let stop = AtomicBool::new(false);
+
+    // The download runs on its own thread with the GIL released, and this
+    // thread checks for Ctrl-C while it runs: on one, nothing more is started
+    // and the download returns once the files being fetched finish.
+    let result = py.detach(|| {
+        std::thread::scope(|scope| {
+            let worker =
+                scope.spawn(|| download(keyword, parts.as_deref(), path.as_deref(), Some(&stop)));
+            let mut interrupted = None;
+            while !worker.is_finished() {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                if interrupted.is_none()
+                    && let Err(e) = Python::attach(|py| py.check_signals())
+                {
+                    stop.store(true, Ordering::Relaxed);
+                    println!("interrupted: finishing the files being fetched");
+                    interrupted = Some(e);
+                }
+            }
+            let done = worker
+                .join()
+                .unwrap_or_else(|_| Err("the library download panicked".to_string()));
+            (done, interrupted)
+        })
+    });
+    let report = match result {
+        (_, Some(interrupt)) => return Err(interrupt),
+        (Ok(report), None) => report,
+        (Err(e), None) => return Err(PyRuntimeError::new_err(e)),
+    };
+
+    let dict = PyDict::new(py);
+    dict.set_item("keyword", &report.keyword)?;
+    dict.set_item("release", &report.release)?;
+    dict.set_item("manifest_sha256", &report.manifest_sha256)?;
+    dict.set_item("path", report.path.to_string_lossy())?;
+    dict.set_item("parts", &report.parts)?;
+    dict.set_item("file_count", report.file_count)?;
+    dict.set_item("total_bytes", report.total_bytes)?;
+    dict.set_item("downloaded", report.downloaded)?;
+    dict.set_item("downloaded_bytes", report.downloaded_bytes)?;
+    dict.set_item("copied", report.copied)?;
+    dict.set_item("copied_bytes", report.copied_bytes)?;
+    dict.set_item("already_present", report.already_present)?;
     Ok(dict.unbind())
 }
 

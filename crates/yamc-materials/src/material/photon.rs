@@ -9,7 +9,8 @@ impl Material {
     ///
     /// For each nuclide in the material, determines the corresponding element
     /// and loads photon interaction data from the global element cache (or from
-    /// the provided path map). Populates `self.element_indices`.
+    /// the provided path map). Populates `self.element_indices`, one entry per
+    /// nuclide, and `self.cached_elements`, one entry per element.
     ///
     /// This should be called once during setup when `transport_secondary_photons=true`.
     ///
@@ -38,11 +39,9 @@ impl Material {
         for nuclide_name in &nuclide_names {
             let element_sym = element_symbol_from_nuclide(nuclide_name);
 
-            // Check if we already loaded this element
-            if let Some((idx, arc)) = seen_elements.get(&element_sym) {
+            // An element already loaded for another of its nuclides
+            if let Some((idx, _)) = seen_elements.get(&element_sym) {
                 self.element_indices.push((nuclide_name.clone(), *idx));
-                self.cached_elements
-                    .push((nuclide_name.clone(), Arc::clone(arc)));
                 continue;
             }
 
@@ -57,22 +56,35 @@ impl Material {
             let element_data = get_or_load_element(&element_sym, path)?;
             let idx = element_data.index;
 
-            seen_elements.insert(element_sym, (idx, Arc::clone(&element_data)));
+            seen_elements.insert(element_sym.clone(), (idx, Arc::clone(&element_data)));
             self.element_indices.push((nuclide_name.clone(), idx));
-            self.cached_elements
-                .push((nuclide_name.clone(), element_data));
+            self.cached_elements.push((element_sym, element_data));
         }
 
         // Build element atom density cache if atom densities are already available
         if let Some(ref atoms_per_bcm) = self.cached_atoms_per_barn_cm {
-            self.cached_element_atom_densities = self
-                .cached_elements
-                .iter()
-                .map(|(name, _)| atoms_per_bcm.get(name).copied().unwrap_or(0.0))
-                .collect();
+            self.cached_element_atom_densities = self.photon_element_atom_densities(atoms_per_bcm);
         }
 
         Ok(())
+    }
+
+    /// The atom density (atoms/barn-cm) of each element in
+    /// [`cached_elements`](Material::cached_elements), in its order: the sum
+    /// over the element's nuclides in `atoms_per_bcm`.
+    pub fn photon_element_atom_densities(&self, atoms_per_bcm: &HashMap<String, f64>) -> Vec<f64> {
+        use yamc_element::element::element_symbol_from_nuclide;
+        // Summed in nuclide name order, so the sums do not depend on the map's.
+        let mut nuclides: Vec<(&String, &f64)> = atoms_per_bcm.iter().collect();
+        nuclides.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        let mut densities = vec![0.0; self.cached_elements.len()];
+        for (nuclide, &density) in nuclides {
+            let symbol = element_symbol_from_nuclide(nuclide);
+            if let Some(k) = self.cached_elements.iter().position(|(s, _)| *s == symbol) {
+                densities[k] += density;
+            }
+        }
+        densities
     }
 
     /// Initialize thick-target bremsstrahlung data for this material.
@@ -174,9 +186,8 @@ impl Material {
 
     /// Compute macroscopic photon cross sections at the given energy.
     ///
-    /// Loops over nuclides, gets the element microscopic XS via log-log
-    /// interpolation, and sums `atom_density * micro_xs` for each component.
-    /// Computes macroscopic photon cross sections from per-element microscopic data.
+    /// Sums `atom_density * micro_xs` over the material's elements, each
+    /// element's microscopic cross sections by log-log interpolation.
     ///
     /// # Arguments
     /// * `energy` - Photon energy in eV.
@@ -186,6 +197,35 @@ impl Material {
     /// pair production macroscopic cross sections in 1/cm (barn-cm units).
     #[inline]
     pub fn calculate_photon_xs(&self, energy: f64) -> MacroPhotonXS {
+        self.sum_photon_xs(energy, |_| {})
+    }
+
+    /// [`calculate_photon_xs`](Self::calculate_photon_xs) through `cache`:
+    /// the cached values when `cache` holds this material at this energy,
+    /// otherwise a fresh evaluation that also leaves every element's
+    /// microscopic cross sections in `cache` for the collision to sample the
+    /// element and the reaction from.
+    #[inline]
+    pub fn cached_photon_xs(&self, energy: f64, cache: &mut PhotonXsCache) -> MacroPhotonXS {
+        if cache.holds(self, energy) {
+            return cache.macro_xs;
+        }
+        cache.micro.clear();
+        let macro_xs = self.sum_photon_xs(energy, |micro| cache.micro.push(micro));
+        cache.material = address(self);
+        cache.energy = energy;
+        cache.macro_xs = macro_xs;
+        macro_xs
+    }
+
+    /// The macroscopic photon cross sections at `energy`, handing each
+    /// element's microscopic ones to `each` in element order.
+    #[inline]
+    fn sum_photon_xs(
+        &self,
+        energy: f64,
+        mut each: impl FnMut(yamc_element::photon::ElementMicroXS),
+    ) -> MacroPhotonXS {
         debug_assert_eq!(
             self.cached_element_atom_densities.len(),
             self.cached_elements.len(),
@@ -193,9 +233,10 @@ impl Material {
         );
 
         let mut macro_xs = MacroPhotonXS::default();
+        let log_e = energy.ln();
 
         for (idx, (_name, element)) in self.cached_elements.iter().enumerate() {
-            let micro = element.calculate_xs(energy);
+            let micro = element.calculate_xs_ln(energy, log_e);
             let atom_density = self.cached_element_atom_densities[idx];
 
             macro_xs.total += atom_density * micro.total;
@@ -204,6 +245,7 @@ impl Material {
             macro_xs.photoelectric += atom_density * micro.photoelectric;
             macro_xs.pair_production += atom_density * micro.pair_production;
             macro_xs.heating += atom_density * micro.heating;
+            each(micro);
         }
 
         macro_xs
@@ -213,39 +255,92 @@ impl Material {
     ///
     /// Uses cumulative macroscopic XS as weights:
     /// `prob += atom_density * micro.total`, stops when `prob > cutoff`.
-    /// Samples an element proportional to its macroscopic cross section contribution.
     ///
     /// # Arguments
-    /// * `macro_xs_total` - Total macroscopic photon XS (from `calculate_photon_xs`).
-    /// * `energy` - Photon energy in eV.
+    /// * `macro_xs_total` - Total macroscopic photon XS (from `cached_photon_xs`).
+    /// * `cache` - The cache `cached_photon_xs` filled for this material at
+    ///   the photon's energy; the elements' totals are read from it.
     /// * `rng` - Random number generator.
     ///
     /// # Returns
-    /// `(element_index, Arc<PhotonInteraction>)` for the sampled element.
-    pub fn sample_element<R: rand::Rng + ?Sized>(
-        &self,
+    /// The sampled element and its microscopic cross sections.
+    pub fn sample_element<'m, 'c, R: rand::Rng + ?Sized>(
+        &'m self,
         macro_xs_total: f64,
-        energy: f64,
+        cache: &'c PhotonXsCache,
         rng: &mut R,
-    ) -> (usize, Arc<PhotonInteraction>) {
+    ) -> (
+        &'m PhotonInteraction,
+        &'c yamc_element::photon::ElementMicroXS,
+    ) {
+        debug_assert!(
+            cache.material == address(self) && cache.micro.len() == self.cached_elements.len(),
+            "sample_element needs the cache cached_photon_xs filled for this material"
+        );
         let cutoff = rng.random_range(0.0..macro_xs_total);
 
         let mut prob = 0.0;
-        for (idx, (_name, element)) in self.cached_elements.iter().enumerate() {
-            let micro = element.calculate_xs(energy);
-            let atom_density = self.cached_element_atom_densities[idx];
-
-            prob += atom_density * micro.total;
+        for (idx, micro) in cache.micro.iter().enumerate() {
+            prob += self.cached_element_atom_densities[idx] * micro.total;
             if prob > cutoff {
-                return (element.index, Arc::clone(element));
+                return (&self.cached_elements[idx].1, micro);
             }
         }
 
         // Fallback: return last element (shouldn't happen unless rounding)
-        let (_, element) = self
+        let element = &self
             .cached_elements
             .last()
-            .expect("cached_elements is empty -- call init_photon_data first");
-        (element.index, Arc::clone(element))
+            .expect("cached_elements is empty -- call init_photon_data first")
+            .1;
+        let micro = cache
+            .micro
+            .last()
+            .expect("the cache holds one entry per element");
+        (element, micro)
     }
+}
+
+/// One photon's cross sections at its current energy in its current
+/// material: the macroscopic ones its flight is sampled against and each
+/// element's microscopic ones, which its collision samples the element and
+/// the reaction from. Filled by [`Material::cached_photon_xs`] and valid while
+/// the photon keeps that energy in that material, so the collision, a
+/// Woodcock fictitious collision, or a return to the material at the same
+/// energy reads them instead of interpolating every element again. Holds no
+/// borrow: the material is remembered by address only, to tell whether the
+/// cached values are its own, so each rayon worker can keep one for its run.
+#[derive(Debug)]
+pub struct PhotonXsCache {
+    material: usize,
+    energy: f64,
+    macro_xs: MacroPhotonXS,
+    micro: Vec<yamc_element::photon::ElementMicroXS>,
+}
+
+impl Default for PhotonXsCache {
+    fn default() -> Self {
+        Self {
+            // No material lives at address 0.
+            material: 0,
+            // NaN equals no energy, so a new cache holds nothing.
+            energy: f64::NAN,
+            macro_xs: MacroPhotonXS::default(),
+            micro: Vec::new(),
+        }
+    }
+}
+
+impl PhotonXsCache {
+    /// Whether the cache holds `material`'s cross sections at `energy`.
+    #[inline]
+    fn holds(&self, material: &Material, energy: f64) -> bool {
+        self.energy == energy && self.material == address(material)
+    }
+}
+
+/// A material's address, its identity for [`PhotonXsCache`].
+#[inline]
+fn address(material: &Material) -> usize {
+    material as *const Material as usize
 }

@@ -302,7 +302,7 @@ impl Material {
     /// alternative, failing the whole transmutation because one trace daughter
     /// cannot be located, would be worse than a reported gap.
     pub fn ensure_covariance_loaded(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        self.widen_scope(|s| s.covariance, |s| s.with_covariance(true))
+        self.widen_scope(|n| n.load_scope.covariance, |s| s.with_covariance(true))
     }
 
     /// [`Self::ensure_covariance_loaded`] for MF=34, `angular_covariance.arrow`:
@@ -310,7 +310,7 @@ impl Material {
     /// Absent data is not an error, for the same reasons.
     pub fn ensure_angular_covariance_loaded(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.widen_scope(
-            |s| s.angular_covariance,
+            |n| n.load_scope.angular_covariance,
             |s| s.with_angular_covariance(true),
         )
     }
@@ -321,7 +321,17 @@ impl Material {
     /// not an error, for the same reasons.
     pub fn ensure_fission_covariance_loaded(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.widen_scope(
-            |s| s.fission_covariance,
+            |n| n.load_scope.fission_covariance,
+            |s| s.with_fission_covariance(true),
+        )
+    }
+
+    /// [`Self::ensure_fission_covariance_loaded`] for the fissionable
+    /// nuclides alone, those with a fission multiplicity: the only ones whose
+    /// MF=31 a transport moves anything with.
+    pub fn ensure_nubar_covariance_loaded(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        self.widen_scope(
+            |n| n.load_scope.fission_covariance || n.fission_nu.is_none(),
             |s| s.with_fission_covariance(true),
         )
     }
@@ -332,22 +342,22 @@ impl Material {
     /// same reasons.
     pub fn ensure_resonance_parameters_loaded(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.widen_scope(
-            |s| s.resonance_parameters,
+            |n| n.load_scope.resonance_parameters,
             |s| s.with_resonance_parameters(true),
         )
     }
 
-    /// Re-read every nuclide whose scope lacks what `has` asks for, at the
+    /// Re-read every nuclide `has` says lacks what is asked for, at the
     /// scope `widen` makes of its current one.
     fn widen_scope(
         &mut self,
-        has: impl Fn(&yamc_nuclide::LoadScope) -> bool,
+        has: impl Fn(&yamc_nuclide::Nuclide) -> bool,
         widen: impl Fn(yamc_nuclide::LoadScope) -> yamc_nuclide::LoadScope,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let narrow: Vec<String> = self
             .nuclide_data
             .iter()
-            .filter(|(_, n)| !has(&n.load_scope))
+            .filter(|(_, n)| !has(n))
             .map(|(name, _)| name.clone())
             .collect();
 
@@ -569,7 +579,8 @@ impl Material {
         let full = LoadScope::full();
         let mut wanted: Vec<(String, String, DataKind, LoadScope)> = Vec::new();
         for material in materials {
-            let scope = material.transport_scope();
+            // What `ensure_nuclides_loaded_for_transport` will load first.
+            let scope = material.transport_run_scope();
             if neutrons {
                 for (name, source) in material.nuclides_to_load() {
                     if let Some(source) = source {
@@ -602,13 +613,53 @@ impl Material {
 
     /// Ensure all nuclides are loaded, using the global configuration if needed
     pub fn ensure_nuclides_loaded(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        self.load_nuclides(false)
+    }
+
+    /// [`Self::ensure_nuclides_loaded`] for a transport run, which reads its
+    /// cross sections at one temperature only.
+    ///
+    /// A material with a temperature loads that temperature, as
+    /// [`Self::ensure_nuclides_loaded`] does. A material without one runs at
+    /// the default, 294 K, whenever its data can serve it, so only that
+    /// temperature is loaded (or the two either side it is blended from)
+    /// rather than every temperature the library carries: six for
+    /// ENDF/B-VIII.1, which for a run on three ordinary materials was about
+    /// 800 MB of the peak memory. A nuclide that cannot serve 294 K (a
+    /// library holding one other temperature, say) is loaded whole, so the
+    /// temperature resolution decides as before.
+    pub fn ensure_nuclides_loaded_for_transport(
+        &mut self,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.load_nuclides(true)
+    }
+
+    /// Load the nuclides [`Self::nuclides_to_load`] names. With
+    /// `for_transport`, an unset temperature loads 294 K first (see
+    /// [`Self::ensure_nuclides_loaded_for_transport`]).
+    fn load_nuclides(&mut self, for_transport: bool) -> Result<(), Box<dyn std::error::Error>> {
         let to_load = self.nuclides_to_load();
         let loaded = !to_load.is_empty();
+        let whole = self.transport_scope();
+        let first = if for_transport {
+            self.transport_run_scope()
+        } else {
+            whole.clone()
+        };
         for (nuclide_name, source) in to_load {
             let source_map: HashMap<String, String> = source
                 .map(|path| HashMap::from([(nuclide_name.clone(), path)]))
                 .unwrap_or_default();
-            match get_or_load_nuclide(&nuclide_name, &source_map, &self.transport_scope()) {
+            let nuclide = match get_or_load_nuclide(&nuclide_name, &source_map, &first) {
+                Ok(nuclide) => Ok(nuclide),
+                // The default temperature is outside this nuclide's data: load
+                // it whole and let the temperature resolution decide.
+                Err(_) if first.temperatures != whole.temperatures => {
+                    get_or_load_nuclide(&nuclide_name, &source_map, &whole)
+                }
+                Err(e) => Err(e),
+            };
+            match nuclide {
                 Ok(nuclide) => {
                     self.nuclide_data.insert(nuclide_name.clone(), nuclide);
                 }
@@ -696,6 +747,17 @@ impl Material {
         let temperatures = (!self.temperature.is_empty())
             .then(|| std::collections::HashSet::from([self.temperature.clone()]));
         LoadScope::full().with_temperatures(temperatures)
+    }
+
+    /// The scope a transport run loads first: [`Self::transport_scope`] for a
+    /// material with a temperature, else the default temperature alone.
+    fn transport_run_scope(&self) -> LoadScope {
+        if self.temperature.is_empty() {
+            let default = yamc_nuclide::temperature::DEFAULT_TEMPERATURE_K.to_string();
+            LoadScope::full().with_temperatures(Some(std::collections::HashSet::from([default])))
+        } else {
+            self.transport_scope()
+        }
     }
 }
 

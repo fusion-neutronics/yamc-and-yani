@@ -24,20 +24,34 @@ docs_dir: docs
 
 theme:
   name: material
-  logo: assets/logo.png
-  favicon: assets/logo.png
+  logo: assets/logo.svg
+  favicon: assets/favicon.svg
   features:
     - navigation.sections
     - navigation.top
     - content.code.copy
     # Styles the hover text on the column headings of the library tables.
     - content.tooltips
+  # Logo switching between the light and dark schemes, and the home-screen icon.
+  custom_dir: ../shared/overrides
   palette:
-    # White header so the blue/orange yamc logo shows clearly (it blended into
-    # the default indigo banner). Accent stays indigo for links/controls.
-    - scheme: default
+    # Follows the reader's system setting at first, with a toggle in the header.
+    # White header in light mode so the logo shows clearly; black in dark mode,
+    # where the header shows logo-dark.svg.
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
       primary: white
       accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
 
 plugins:
   - search
@@ -94,8 +108,11 @@ plugins:
             covers: none
 
 # Keeps the inline plots intact in the PDF; see the module docstring.
+# run_online.py turns <!-- run-online: name --> into a button that opens
+# yamc-online on that example, and builds the Run in your browser page.
 hooks:
   - docs/pdf/exporter_hooks.py
+  - docs/run_online.py
 
 extra_css:
   - css/api.css
@@ -140,6 +157,9 @@ nav:
   - Why YAMC: why_yamc.md
   - Installation: installation.md
   - Quick start: quick_start.md
+  - Try it online: https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/
+  # Usage: one feature per page, what it does and every option it takes, with
+  # short snippets. The galleries show each feature's variety in pictures.
   - Usage guide:
     - Overview: usage_guide.md
     - Nuclear data libraries: nuclear_data_libraries.md
@@ -151,20 +171,28 @@ nav:
     - Tallies: tallies.md
     - Models: models.md
     - Weight windows: weight_windows.md
+    - Weight-window benchmarks: weight_window_benchmarks.md
     - Simulate transport: simulate_transport.md
     - Simulate transmutation: simulate_transmutation.md
     - Simulate shutdown dose: simulate_shutdown_dose.md
     - Results: results.md
+    - Galleries:
+      - Nuclear data: gallery/nuclear_data.md
+      - Materials: gallery/materials.md
+      - Geometry: gallery/geometry.md
+      - Sources: gallery/sources.md
+      - Visualisation: gallery/visualise.md
+      - Particle tracks: gallery/particle_tracks.md
+      - Run in your browser: gallery/online.md
+  # Examples: one question per page, answered by a complete analysis from
+  # materials to a conclusion.
   - Examples:
-    - Nuclear data: examples/nuclear_data.md
-    - Materials: examples/materials.md
-    - Geometry: examples/geometry.md
-    - Sources: examples/sources.md
-    - Visualise: examples/visualise.md
-    - Particle tracks: examples/particle_tracks.md
-    - From an ENDF file to a transport simulation: examples/endf_to_transport.md
-    - Coupling to a heat solve: examples/thermal_coupling.md
-    - Variance reduction: examples/variance_reduction.md
+    - Overview: examples/index.md
+    - What TBR does my blanket give?: examples/tbr_sweep.md
+    - How much faster is variance reduction behind a shield?: examples/variance_reduction.md
+    - How hot does the breeder get?: examples/thermal_coupling.md
+    - Does my own ENDF evaluation agree with the library?: examples/endf_to_transport.md
+    - How much does a shield cut the dose beside a pulled port plug?: examples/maintenance_dose.md
   - Method: method.md
   - Python API: api.md
   # The WebAssembly API page was here; it moves to core's docs, which are not

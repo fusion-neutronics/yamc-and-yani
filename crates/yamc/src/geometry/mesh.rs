@@ -6,7 +6,7 @@
 //! mesh BVH instead of CSG evaluation.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock, RwLockReadGuard};
 
 use crate::geo::BoundingBox;
 use crate::geo::{BoundaryType, Surface, SurfaceKind};
@@ -45,9 +45,17 @@ impl serde::Serialize for MeshGeometry {
         st.serialize_field("global_aabb", &topo.global_aabb)?;
         st.serialize_field("volume_measures", &topo.volume_measures)?;
         st.serialize_field("volume_materials", &volume_materials)?;
+        let fields = self.tet_fields();
+        st.serialize_field("tet_density_factors", &fields.density_factors)?;
+        st.serialize_field("tet_temperatures", &fields.temperatures)?;
         st.serialize_field(
-            "density_factors",
-            &self.density_factors.as_ref().map(|d| &d.per_tet),
+            "tet_materials",
+            &fields.materials.as_ref().map(|m| {
+                m.per_tet
+                    .iter()
+                    .map(|i| i.map(|i| m.materials[i as usize].get_material_id()))
+                    .collect::<Vec<_>>()
+            }),
         )?;
         st.end()
     }
@@ -84,19 +92,80 @@ pub struct MeshGeometry {
     /// or `None`. Separate from a `graveyard_offset` box, which is part of
     /// the mesh itself.
     graveyard: Option<[f64; 6]>,
-    /// Per-tet density factors (see [`Self::set_density_factors`]), or `None`
-    /// when every tet takes its material's density. Shared on clone.
-    density_factors: Option<Arc<DensityFactors>>,
+    /// The per-tet fields: density factors, temperatures and materials.
+    /// Shared on clone, so a model built from this geometry reads the fields
+    /// the geometry holds when it runs.
+    pub fields: Arc<RwLock<TetFields>>,
+    /// The first material slot the per-tet fields added, or `None` when they
+    /// added none. The per-tet materials' slots come first, then the
+    /// temperature slots; nothing else is ever removed from the store.
+    field_slots_from: Option<usize>,
+    /// The [`TetFields::generation`] the per-tet materials' slots were
+    /// staged from, or `None` when none are staged.
+    staged_generation: Option<u64>,
+    /// The `(source slot, temperature label)` of each temperature slot, which
+    /// follow the per-tet materials' slots.
+    temperature_slots: Vec<(u32, String)>,
+    /// Each tet's material slots and density, resolved from the fields for
+    /// the next run, or `None` when no field is set.
+    resolved: Option<Arc<ResolvedFields>>,
 }
 
-/// Dimensionless density factor per tet: `Σ = f · Σ_material` inside it.
+/// The per-tet fields of a [`MeshGeometry`], each parallel to the tets of the
+/// mesh (`TetrahedronId` order) or `None` when not set.
+#[derive(Debug, Default)]
+pub struct TetFields {
+    /// Density relative to the tet's material: `Σ = f · Σ_material`.
+    pub density_factors: Option<Vec<f64>>,
+    /// Temperature in K, NaN for the material's own.
+    pub temperatures: Option<Vec<f64>>,
+    /// A material in place of the tet's volume's own.
+    pub materials: Option<TetMaterials>,
+    /// Bumped whenever `materials` is set, so their slots are staged afresh.
+    generation: u64,
+}
+
+/// The per-tet materials: an index into `materials` for each tet, `None` for
+/// its volume's own.
 #[derive(Debug)]
-struct DensityFactors {
-    /// One per tet, indexed by `TetrahedronId`.
-    per_tet: Vec<f64>,
-    /// Largest factor in each cell's tets, `None` for a cell with no tets
-    /// (whose material density applies unchanged). Indexed by cell index.
-    cell_max: Vec<Option<f64>>,
+pub struct TetMaterials {
+    pub per_tet: Vec<Option<u32>>,
+    pub materials: Vec<Arc<Material>>,
+}
+
+impl TetFields {
+    /// True when any field is set.
+    pub fn any(&self) -> bool {
+        self.density_factors.is_some() || self.temperatures.is_some() || self.materials.is_some()
+    }
+}
+
+/// Library temperatures in K, ascending, with their labels.
+type Ladder = Vec<(f64, String)>;
+
+/// Slot index of a tet in no material (void).
+const VOID_SLOT: u32 = u32::MAX;
+
+/// A tet's state for transport: its material is slot `hi` with probability
+/// `p_hi`, else slot `lo` (the two library temperatures bracketing the tet's),
+/// at `density` times the material's density.
+#[derive(Clone, Copy, Debug)]
+struct TetState {
+    lo: u32,
+    hi: u32,
+    p_hi: f64,
+    density: f64,
+}
+
+/// The fields resolved against the material slots for one run.
+#[derive(Debug)]
+struct ResolvedFields {
+    /// One per tet.
+    per_tet: Vec<TetState>,
+    /// True for a cell whose tets carry the fields. Indexed by cell index.
+    cell_fields: Vec<bool>,
+    /// Largest density any tet or cell gives each slot, 0 for an unused one.
+    slot_scale: Vec<f64>,
 }
 
 /// Offset (cm) of the vacuum box a model adds around a whole-model mesh
@@ -275,6 +344,21 @@ impl MeshGeometry {
         materials: &HashMap<String, Arc<Material>>,
         mut implicit_complement_material: Option<Arc<Material>>,
     ) -> Result<Self, String> {
+        // Reflection on a faceted surface is not tracked yet: refuse it
+        // rather than transmit through a surface tagged as a mirror.
+        if mesh
+            .topology
+            .physical_data
+            .surface_bcs
+            .values()
+            .any(|&bc| bc == yamt::BoundaryCondition::Reflective)
+        {
+            return Err(
+                "reflective boundaries on mesh geometry are not supported yet: \
+                 tag the surface boundary:vacuum, or use CSG surfaces"
+                    .to_string(),
+            );
+        }
         let num_volumes = mesh.topology.num_volumes;
         let names: Vec<Option<&str>> = (0..num_volumes).map(|v| mesh.material_name(v)).collect();
         check_material_keys(materials, &names)?;
@@ -332,7 +416,7 @@ impl MeshGeometry {
                 region: dummy_region.clone(),
                 material_idx,
                 volume: vol_measure,
-                fill_role: None,
+                body_role: None,
                 cached_surfaces: Vec::new(), // Not used -- mesh handles boundaries
                 has_free_form: false,
                 search_box: None,
@@ -379,7 +463,7 @@ impl MeshGeometry {
             region: dummy_region,
             material_idx: ic_material_idx,
             volume: None,
-            fill_role: None,
+            body_role: None,
             cached_surfaces: Vec::new(),
             has_free_form: false,
             search_box: None,
@@ -390,11 +474,41 @@ impl MeshGeometry {
         Ok(MeshGeometry {
             mesh: Arc::new(mesh),
             cells,
+            field_slots_from: None,
             materials: flat_materials,
             volume_ids,
             graveyard: None,
-            density_factors: None,
+            fields: Arc::default(),
+            staged_generation: None,
+            temperature_slots: Vec::new(),
+            resolved: None,
         })
+    }
+
+    /// The per-tet fields, for reading.
+    pub fn tet_fields(&self) -> RwLockReadGuard<'_, TetFields> {
+        self.fields.read().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Store one field after checking it has one value per tet.
+    fn set_field<T>(
+        &self,
+        what: &str,
+        values: Option<Vec<T>>,
+        set: impl FnOnce(&mut TetFields, Option<Vec<T>>),
+    ) -> Result<(), String> {
+        let n = self.mesh.topology.tetrahedra.len();
+        if let Some(v) = values.as_ref().filter(|v| v.len() != n) {
+            return Err(format!(
+                "expected one {what} per tet ({n}), got {}",
+                v.len()
+            ));
+        }
+        set(
+            &mut self.fields.write().unwrap_or_else(|p| p.into_inner()),
+            values,
+        );
+        Ok(())
     }
 
     /// Scale the density of each tet by a dimensionless factor, or clear the
@@ -409,21 +523,10 @@ impl MeshGeometry {
     /// # Errors
     /// When the length is not the number of tets, or a factor is negative or
     /// not finite.
-    pub fn set_density_factors(&mut self, factors: Option<Vec<f64>>) -> Result<(), String> {
-        let Some(per_tet) = factors else {
-            self.density_factors = None;
-            return Ok(());
-        };
-        let topo = &self.mesh.topology;
-        if per_tet.len() != topo.tetrahedra.len() {
-            return Err(format!(
-                "expected one density factor per tet ({}), got {}",
-                topo.tetrahedra.len(),
-                per_tet.len()
-            ));
-        }
-        if let Some((i, f)) = per_tet
+    pub fn set_tet_density_factors(&self, factors: Option<Vec<f64>>) -> Result<(), String> {
+        if let Some((i, f)) = factors
             .iter()
+            .flatten()
             .enumerate()
             .find(|(_, f)| !(f.is_finite() && **f >= 0.0))
         {
@@ -431,47 +534,340 @@ impl MeshGeometry {
                 "density factors must be finite and non-negative; tet {i} has {f}"
             ));
         }
-        let mut volume_max: Vec<Option<f64>> = vec![None; topo.num_volumes as usize];
-        for (f, vol) in per_tet.iter().zip(&topo.tet_volume_ids) {
-            if let Some(slot) = vol.and_then(|v| volume_max.get_mut(v as usize)) {
-                *slot = Some(slot.map_or(*f, |m: f64| m.max(*f)));
-            }
-        }
-        let cell_max = self
-            .volume_ids
+        self.set_field("density factor", factors, |f, v| f.density_factors = v)
+    }
+
+    /// Set the temperature of each tet in K, NaN for its material's own, or
+    /// clear them with `None`.
+    ///
+    /// A tet between two temperatures of its material's nuclear data takes
+    /// the material at one or the other at each collision, with the
+    /// probabilities that interpolate linearly between them, so each library
+    /// temperature in use costs one set of tables per material.
+    ///
+    /// # Errors
+    /// When the length is not the number of tets, or a temperature is not
+    /// positive. One outside the range of the nuclear data is an error when
+    /// the model runs.
+    pub fn set_tet_temperatures(&self, temperatures: Option<Vec<f64>>) -> Result<(), String> {
+        if let Some((i, t)) = temperatures
             .iter()
-            .map(|&v| volume_max.get(v as usize).copied().flatten())
-            .collect();
-        self.density_factors = Some(Arc::new(DensityFactors { per_tet, cell_max }));
+            .flatten()
+            .enumerate()
+            .find(|(_, t)| !(t.is_nan() || (t.is_finite() && **t > 0.0)))
+        {
+            return Err(format!(
+                "temperatures must be positive numbers of K (NaN for the material's own); \
+                 tet {i} has {t}"
+            ));
+        }
+        self.set_field("temperature", temperatures, |f, v| f.temperatures = v)
+    }
+
+    /// Give each tet a material in place of its volume's (`None` keeps the
+    /// volume's), or clear them with `None`.
+    ///
+    /// # Errors
+    /// When the length is not the number of tets, or a material has no id.
+    pub fn set_tet_materials(
+        &self,
+        materials: Option<Vec<Option<Arc<Material>>>>,
+    ) -> Result<(), String> {
+        let n = self.mesh.topology.tetrahedra.len();
+        let materials = match materials {
+            None => None,
+            Some(given) if given.len() != n => {
+                return Err(format!(
+                    "expected one material per tet ({n}), got {}",
+                    given.len()
+                ));
+            }
+            Some(given) => {
+                let mut list: Vec<Arc<Material>> = Vec::new();
+                let mut index: HashMap<*const Material, u32> = HashMap::new();
+                let mut per_tet = Vec::with_capacity(n);
+                for (i, m) in given.into_iter().enumerate() {
+                    per_tet.push(match m {
+                        None => None,
+                        Some(m) if m.get_material_id().is_none() => {
+                            return Err(format!("the material of tet {i} has no id"));
+                        }
+                        Some(m) => Some(*index.entry(Arc::as_ptr(&m)).or_insert_with(|| {
+                            list.push(m);
+                            list.len() as u32 - 1
+                        })),
+                    });
+                }
+                Some(TetMaterials {
+                    per_tet,
+                    materials: list,
+                })
+            }
+        };
+        let mut fields = self.fields.write().unwrap_or_else(|p| p.into_inner());
+        fields.materials = materials;
+        fields.generation += 1;
         Ok(())
     }
 
-    /// True when per-tet density factors are set.
-    pub fn has_density_factors(&self) -> bool {
-        self.density_factors.is_some()
+    /// True when any per-tet field is set.
+    pub fn has_tet_fields(&self) -> bool {
+        self.tet_fields().any()
     }
 
-    /// Largest density factor in a cell's tets, `None` when the cell has none
-    /// (no factors set, or a cell without tets).
-    pub fn cell_max_density_factor(&self, cell_index: usize) -> Option<f64> {
-        self.density_factors
-            .as_ref()
-            .and_then(|d| d.cell_max.get(cell_index).copied().flatten())
-    }
-
-    /// The density factor at `point` in cell `cell_index`: the factor of the
-    /// tet containing it, or 1 outside any factored tet.
-    #[inline]
-    pub fn density_factor(&self, cell_index: usize, point: [f64; 3]) -> f64 {
-        let Some(d) = &self.density_factors else {
-            return 1.0;
-        };
-        if d.cell_max.get(cell_index).copied().flatten().is_none() {
-            return 1.0;
+    /// Before the nuclear data is loaded for a run: give the per-tet
+    /// materials slots after the volumes' own. Slots staged for the same
+    /// per-tet materials are kept, with the cross sections built for them.
+    pub fn stage_tet_materials(&mut self) {
+        let fields = Arc::clone(&self.fields);
+        let f = fields.read().unwrap_or_else(|p| p.into_inner());
+        let generation = f.materials.as_ref().map(|_| f.generation);
+        if generation == self.staged_generation {
+            return;
         }
-        self.mesh
-            .find_element(self.volume_ids[cell_index], point)
-            .map_or(1.0, |tet| d.per_tet[tet as usize])
+        let base = self.field_base();
+        self.materials.truncate(base);
+        self.temperature_slots.clear();
+        self.field_slots_from = None;
+        if let Some(m) = &f.materials {
+            self.materials.extend(m.materials.iter().cloned());
+            self.field_slots_from = Some(base);
+        }
+        self.staged_generation = generation;
+    }
+
+    /// The slot the per-tet fields' own slots start at.
+    fn field_base(&self) -> usize {
+        self.field_slots_from.unwrap_or(self.materials.len())
+    }
+
+    /// Once the nuclear data is loaded for a run: give each library
+    /// temperature a tet needs a slot of its own, and resolve each tet's
+    /// slots and density. Temperature slots made for the same temperatures of
+    /// unchanged materials are kept, with their cross sections.
+    ///
+    /// # Errors
+    /// When a tet's temperature is outside the range its material's nuclear
+    /// data covers.
+    pub fn resolve_tet_fields(&mut self) -> Result<(), String> {
+        let fields = Arc::clone(&self.fields);
+        let f = fields.read().unwrap_or_else(|p| p.into_inner());
+        let base = self.field_base();
+        let field_slots = base + f.materials.as_ref().map_or(0, |m| m.materials.len());
+        if !f.any() {
+            if self.field_slots_from.is_some() {
+                self.materials.truncate(base);
+                self.temperature_slots.clear();
+                self.field_slots_from = None;
+            }
+            self.resolved = None;
+            return Ok(());
+        }
+        let mesh = Arc::clone(&self.mesh);
+        let topo = &mesh.topology;
+        let kelvin = |label: &str| yamc_nuclide::temperature::label_to_kelvin(label);
+        // Per source slot: its library temperatures in K, ascending, with
+        // their labels, and the temperature it is at.
+        let mut ladders: HashMap<u32, (Ladder, Option<f64>)> = HashMap::new();
+        let mut needed: Vec<(u32, String)> = Vec::new();
+        let mut needed_slot: HashMap<(u32, String), u32> = HashMap::new();
+        let mut per_tet = Vec::with_capacity(topo.tetrahedra.len());
+        let void = |density| TetState {
+            lo: VOID_SLOT,
+            hi: VOID_SLOT,
+            p_hi: 0.0,
+            density,
+        };
+        for (t, volume) in topo.tet_volume_ids.iter().enumerate() {
+            let density = f.density_factors.as_ref().map_or(1.0, |d| d[t]);
+            let Some(volume) = volume else {
+                per_tet.push(void(density));
+                continue;
+            };
+            let source = match f.materials.as_ref().and_then(|m| m.per_tet[t]) {
+                Some(i) => Some(base as u32 + i),
+                None => self.cells[*volume as usize].material_idx,
+            };
+            let Some(source) = source else {
+                per_tet.push(void(density));
+                continue;
+            };
+            let own = TetState {
+                lo: source,
+                hi: source,
+                p_hi: 0.0,
+                density,
+            };
+            let temperature = f.temperatures.as_ref().map_or(f64::NAN, |x| x[t]);
+            if temperature.is_nan() {
+                per_tet.push(own);
+                continue;
+            }
+            let (ladder, own_k) = ladders.entry(source).or_insert_with(|| {
+                let material = &self.materials[source as usize];
+                let mut ladder: Vec<(f64, String)> = material
+                    .nuclide_data
+                    .values()
+                    .flat_map(|n| &n.available_temperatures)
+                    .filter_map(|label| kelvin(label).map(|k| (k, label.clone())))
+                    .collect();
+                ladder.sort_by(|a, b| a.0.total_cmp(&b.0));
+                ladder.dedup_by(|a, b| a.0 == b.0);
+                let own_k = material
+                    .resolved_temperature(None)
+                    .ok()
+                    .and_then(|l| kelvin(&l));
+                (ladder, own_k)
+            });
+            // a material without nuclide data has no temperature to follow
+            if ladder.is_empty() {
+                per_tet.push(own);
+                continue;
+            }
+            let i = ladder.partition_point(|(k, _)| *k < temperature);
+            if i == ladder.len() || (i == 0 && ladder[0].0 > temperature) {
+                return Err(format!(
+                    "tet {t} is at {temperature} K, outside the {} to {} K the nuclear data of \
+                     its material ({}) covers",
+                    ladder[0].0,
+                    ladder[ladder.len() - 1].0,
+                    crate::model::material_label(&self.materials[source as usize], source as usize)
+                ));
+            }
+            let mut slot = |(k, label): &(f64, String)| -> u32 {
+                if *own_k == Some(*k) {
+                    return source;
+                }
+                *needed_slot
+                    .entry((source, label.clone()))
+                    .or_insert_with(|| {
+                        needed.push((source, label.clone()));
+                        (field_slots + needed.len() - 1) as u32
+                    })
+            };
+            per_tet.push(if ladder[i].0 == temperature {
+                let s = slot(&ladder[i]);
+                TetState {
+                    lo: s,
+                    hi: s,
+                    p_hi: 0.0,
+                    density,
+                }
+            } else {
+                let (lo_k, hi_k) = (ladder[i - 1].0, ladder[i].0);
+                TetState {
+                    lo: slot(&ladder[i - 1]),
+                    hi: slot(&ladder[i]),
+                    p_hi: (temperature - lo_k) / (hi_k - lo_k),
+                    density,
+                }
+            });
+        }
+        drop(f);
+
+        // Keep the temperature slots when they are for the same temperatures
+        // of materials whose cross sections are unchanged since.
+        let ready = |slot: usize| {
+            self.materials
+                .get(slot)
+                .is_some_and(|m| m.fast_xs.is_some())
+        };
+        let keep = needed == self.temperature_slots
+            && self.materials.len() == field_slots + needed.len()
+            && needed
+                .iter()
+                .enumerate()
+                .all(|(i, (source, _))| ready(*source as usize) && ready(field_slots + i));
+        if !keep {
+            self.materials.truncate(field_slots);
+            for (source, label) in &needed {
+                let mut material = (*self.materials[*source as usize]).clone();
+                let named = |e: String| {
+                    format!(
+                        "{} at {label} K: {e}",
+                        crate::model::material_label(
+                            &self.materials[*source as usize],
+                            *source as usize
+                        )
+                    )
+                };
+                material.check_temperature_servable(label).map_err(named)?;
+                material.set_temperature(label);
+                material
+                    .ensure_temperature_loaded(label)
+                    .map_err(|e| named(e.to_string()))?;
+                self.materials.push(Arc::new(material));
+            }
+            self.field_slots_from = (self.materials.len() > base).then_some(base);
+            self.temperature_slots = needed;
+        }
+
+        let mut cell_fields = vec![false; self.cells.len()];
+        for v in topo.tet_volume_ids.iter().flatten() {
+            if let Some(c) = cell_fields.get_mut(*v as usize) {
+                *c = true;
+            }
+        }
+        let mut slot_scale = vec![0.0_f64; self.materials.len()];
+        for (cell, has_fields) in self.cells.iter().zip(&cell_fields) {
+            if let Some(m) = cell.material_idx.filter(|_| !has_fields) {
+                slot_scale[m as usize] = slot_scale[m as usize].max(1.0);
+            }
+        }
+        for s in per_tet.iter().filter(|s| s.lo != VOID_SLOT) {
+            for slot in [s.lo, s.hi] {
+                slot_scale[slot as usize] = slot_scale[slot as usize].max(s.density);
+            }
+        }
+        self.resolved = Some(Arc::new(ResolvedFields {
+            per_tet,
+            cell_fields,
+            slot_scale,
+        }));
+        Ok(())
+    }
+
+    /// True when the cell's tets carry per-tet fields this run.
+    pub fn cell_has_tet_fields(&self, cell_index: usize) -> bool {
+        self.resolved
+            .as_ref()
+            .is_some_and(|r| r.cell_fields.get(cell_index).copied().unwrap_or(false))
+    }
+
+    /// Per material slot, the largest density factor a tet or cell gives it
+    /// this run (0 for a slot nothing uses), or `None` without fields.
+    pub fn tet_slot_scales(&self) -> Option<&[f64]> {
+        self.resolved.as_ref().map(|r| r.slot_scale.as_slice())
+    }
+
+    /// The material at `point` in cell `cell_index` and its density factor:
+    /// the cell's own material and 1, unless the tet holding the point
+    /// carries fields. `draw` gives a uniform number on [0, 1) and is called
+    /// only for a tet between two library temperatures, to pick one.
+    #[inline]
+    pub fn material_at(
+        &self,
+        cell_index: usize,
+        point: [f64; 3],
+        draw: impl FnOnce() -> f64,
+    ) -> (Option<&Arc<Material>>, f64) {
+        let own = || {
+            let slot = self.cells[cell_index].material_idx;
+            (slot.and_then(|m| self.materials.get(m as usize)), 1.0)
+        };
+        let Some(r) = self.resolved.as_ref().filter(|r| r.cell_fields[cell_index]) else {
+            return own();
+        };
+        let Some(tet) = self.mesh.find_element(self.volume_ids[cell_index], point) else {
+            return own();
+        };
+        let s = r.per_tet[tet as usize];
+        let slot = if s.lo != s.hi && draw() < s.p_hi {
+            s.hi
+        } else {
+            s.lo
+        };
+        (self.materials.get(slot as usize), s.density)
     }
 
     /// True when the mesh has a surface with a vacuum boundary condition
@@ -913,7 +1309,7 @@ mod tests {
         );
     }
 
-    /// Issue #503: a model, a mesh fill and a tally each take a clone of the
+    /// Issue #503: a model, a mesh body and a tally each take a clone of the
     /// geometry, so a clone must share the mesh rather than copy it, while
     /// the parts a model changes (cells, materials, the vacuum box) stay its
     /// own.

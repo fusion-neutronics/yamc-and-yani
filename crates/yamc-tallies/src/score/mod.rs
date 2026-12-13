@@ -185,6 +185,31 @@ impl Score {
 mod tests {
     use super::*;
 
+    /// The cross-section lookups accept the tally score names in
+    /// `yamc_nuclide::data::SCORE_REACTION_MT`, so each must be a score this
+    /// crate parses to that MT, and every named score that stands for a
+    /// neutron reaction ENDF names differently must be in the table.
+    #[test]
+    fn score_reaction_names_match_the_lookup_table() {
+        use std::str::FromStr;
+        use yamc_nuclide::data::{REACTION_MT, SCORE_REACTION_MT};
+        for &(name, mt) in SCORE_REACTION_MT {
+            let score = Score::from_str(name).unwrap();
+            assert_eq!(score.to_mt(), Some(mt), "{name}");
+        }
+        for (name, _) in super::convert::NAMED_SCORES {
+            let score = Score::from_str(name).unwrap();
+            let Some(mt) = score.to_mt() else { continue };
+            let photon = matches!(score, Score::PhotonXS(_));
+            if photon || REACTION_MT.contains_key(name) {
+                continue;
+            }
+            assert!(
+                SCORE_REACTION_MT.contains(&(name, mt)),
+                "{name} (MT {mt}) is a score but not in SCORE_REACTION_MT"
+            );
+        }
+    }
     // ---- ScoreKind / kind() ----
 
     #[test]

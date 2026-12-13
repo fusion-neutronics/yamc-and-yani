@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 pub mod expr;
 pub mod flat;
+mod volume;
 
 pub use expr::{HalfspaceType, RegionExpr};
 pub use flat::{walk_rpn, FlatRegion, RegionOp, RpnStep};

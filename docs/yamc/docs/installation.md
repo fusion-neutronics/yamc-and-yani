@@ -1,6 +1,12 @@
 # Installation
 
-YAMC can be installed and used on Linux, Windows and MacOS.
+YAMC can be installed and used on Linux, Windows and MacOS. PyPI has wheels for Linux on
+x86_64 and ARM (aarch64), Windows on x64 and macOS on Apple silicon. Anywhere else, build it
+from source (see [Install the development version](#install-the-development-version)).
+
+To try it first with nothing installed,
+[yamc online](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/)
+runs it in your browser.
 
 ## Standard Installation (Recommended)
 
@@ -24,7 +30,6 @@ YAMC provides optional extras for additional functionality:
 | Extra | Install command | What it adds |
 |-------|----------------|--------------|
 | cad | `pip install "yamc[cad]"` | CAD meshing pipeline, surface and tetrahedral (requires cadquery) |
-| viz | `pip install "yamc[viz]"` | VTKHDF visualization export (h5py, numpy) |
 | pandas | `pip install "yamc[pandas]"` | pandas DataFrame export of tally results |
 | polars | `pip install "yamc[polars]"` | polars DataFrame export of tally results |
 | xarray | `pip install "yamc[xarray]"` | xarray (labelled N-D array) export of tally results |

@@ -1,7 +1,8 @@
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::OnceLock;
 use yamc_nuclide::nuclide_registry::{NuclideId, NuclideRegistry};
 
-/// Filter that bins tally scores by the parent nuclide of D1S decay photons.
+/// Filter that bins tally scores by the parent nuclide of N1S decay photons.
 ///
 /// Each nuclide name in the filter is a separate bin. Particles whose
 /// `parent_nuclide` matches one of the filter's nuclide ids are scored
@@ -9,8 +10,9 @@ use yamc_nuclide::nuclide_registry::{NuclideId, NuclideRegistry};
 /// whose parent is not in the filter list are not scored.
 ///
 /// The user-facing `nuclides: Vec<String>` is the source of truth (Python API).
-/// During setup, `resolve(&mut registry)` populates `ids` so that scoring on the
-/// hot path uses integer comparisons rather than string compares.
+/// During each run's setup, `resolve(&mut registry)` sets `ids` from that
+/// run's registry so that scoring on the hot path uses integer comparisons
+/// rather than string compares.
 /// Serializes only the user-supplied `nuclides` names; resolved
 /// `NuclideId`s are rebuilt via `resolve(&mut registry)` after load.
 /// `PartialEq` is intentionally compared only on the user-supplied
@@ -20,9 +22,15 @@ use yamc_nuclide::nuclide_registry::{NuclideId, NuclideRegistry};
 pub struct ParentNuclideFilter {
     /// List of nuclide names (e.g., ["Co60", "Mn56", "Fe59"])
     pub nuclides: Vec<String>,
-    /// Resolved ids parallel to `nuclides`; populated once at simulation setup.
+    /// Resolved ids parallel to `nuclides` (0 until resolved), set afresh by
+    /// every run's `resolve`. Every run builds its own registry, whose ids
+    /// need not match an earlier run's, and a model's tallies outlive its
+    /// runs: ids kept from a first run would put each emitter's scores in
+    /// another emitter's bin in every later one. Atomics let `resolve`
+    /// rewrite them through the shared tally; relaxed loads cost the hot path
+    /// nothing, and transport threads start after setup has written them.
     #[serde(skip)]
-    ids: OnceLock<Vec<NuclideId>>,
+    ids: OnceLock<Box<[AtomicU16]>>,
 }
 
 impl ParentNuclideFilter {
@@ -39,22 +47,21 @@ impl ParentNuclideFilter {
         self.nuclides.len()
     }
 
-    /// Resolve each filter name into a `NuclideId`, interning any unseen names.
+    /// Resolve each filter name into a `NuclideId` of `registry`, interning
+    /// any unseen names, replacing whatever an earlier run resolved.
     ///
-    /// Call once during simulation setup, after D1S target names have been
-    /// interned. Names that are not produced by any D1S channel still get ids
-    /// here -- they simply won't match any particle, which is the correct
-    /// behavior (the user typed a nuclide that isn't actually a D1S parent).
+    /// Call during every run's setup, after N1S target names have been
+    /// interned in that run's registry. Names that are not produced by any
+    /// N1S channel still get ids here -- they simply won't match any particle,
+    /// which is the correct behavior (the user typed a nuclide that isn't
+    /// actually a N1S parent).
     pub fn resolve(&self, registry: &mut NuclideRegistry) {
-        if self.ids.get().is_some() {
-            return;
+        let slots = self
+            .ids
+            .get_or_init(|| self.nuclides.iter().map(|_| AtomicU16::new(0)).collect());
+        for (slot, name) in slots.iter().zip(&self.nuclides) {
+            slot.store(registry.intern(name).get(), Ordering::Relaxed);
         }
-        let ids: Vec<NuclideId> = self
-            .nuclides
-            .iter()
-            .map(|name| registry.intern(name))
-            .collect();
-        let _ = self.ids.set(ids);
     }
 
     /// Get the bin index for a given parent nuclide id.
@@ -62,15 +69,26 @@ impl ParentNuclideFilter {
     /// not been resolved yet (in which case no scoring happens -- correct
     /// fallback if something invokes the hot path before setup completes).
     pub fn get_bin(&self, id: NuclideId) -> Option<usize> {
-        let ids = self.ids.get()?;
-        ids.iter().position(|&i| i == id)
+        let id = id.get();
+        self.ids
+            .get()?
+            .iter()
+            .position(|slot| slot.load(Ordering::Relaxed) == id)
     }
 
-    /// The resolved parent-nuclide ids in filter (= bin) order, or an empty
-    /// slice if the filter has not been resolved yet. Used by the GPU dispatch
-    /// to build the per-tally parent-bin map the photon kernel scans.
-    pub fn resolved_ids(&self) -> &[NuclideId] {
-        self.ids.get().map(Vec::as_slice).unwrap_or(&[])
+    /// The resolved parent-nuclide ids in filter (= bin) order, or none if
+    /// the filter has not been resolved yet. Used by the GPU dispatch to build
+    /// the per-tally parent-bin map the photon kernel scans.
+    pub fn resolved_ids(&self) -> Vec<NuclideId> {
+        self.ids
+            .get()
+            .and_then(|slots| {
+                slots
+                    .iter()
+                    .map(|slot| NuclideId::new(slot.load(Ordering::Relaxed)))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -110,6 +128,24 @@ mod tests {
         assert_eq!(filter.get_bin(mn56), Some(0));
         assert_eq!(filter.get_bin(co60), Some(1));
         assert_eq!(filter.get_bin(fe59), Some(2));
+    }
+
+    #[test]
+    fn a_later_run_resolves_against_its_own_registry() {
+        // A model's tallies outlive its runs, and each run interns names in
+        // its own registry, in whatever order that run meets them. The
+        // filter must follow the registry of the run that scores.
+        let filter = ParentNuclideFilter::new(vec!["Mn54".to_string(), "Mn56".to_string()]);
+        let mut first = NuclideRegistry::new();
+        filter.resolve(&mut first);
+        let mut second = NuclideRegistry::new();
+        let mn56 = second.intern("Mn56");
+        let mn54 = second.intern("Mn54");
+        assert_ne!(first.lookup("Mn56"), Some(mn56));
+        filter.resolve(&mut second);
+        assert_eq!(filter.get_bin(mn54), Some(0));
+        assert_eq!(filter.get_bin(mn56), Some(1));
+        assert_eq!(filter.resolved_ids(), vec![mn54, mn56]);
     }
 
     #[test]

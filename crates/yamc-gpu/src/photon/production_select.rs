@@ -156,7 +156,7 @@ pub struct ProductTotal {
     pub last_pos: u32,
 }
 
-/// Weight factor of the product or D1S channel with channel key `key`
+/// Weight factor of the product or N1S channel with channel key `key`
 /// (`nuclide * 8 + class`) at this collision: its nuclide's band factor for
 /// its channel. Computes the nuclide's band afresh; the product walks below
 /// keep one nuclide's factors instead, since a material's products are

@@ -82,6 +82,13 @@ pub fn urr_from_option(value: Option<f64>) -> f64 {
 }
 
 /// A collision event for history tracking
+/// No forward-importance ledger entry (see [`Particle::importance_entry`]).
+pub const NO_IMPORTANCE_ENTRY: u32 = u32::MAX;
+
+/// Sentinel for [`Particle::decay_class`]: the particle is not a shutdown
+/// dose decay photon (or one of its copies).
+pub const NO_DECAY_CLASS: u32 = u32::MAX;
+
 #[derive(Debug, Clone)]
 pub struct CollisionEvent {
     pub energy_before: f64,
@@ -127,8 +134,8 @@ pub struct Particle {
     /// query treat that crossing as an exact root instead of solving
     /// for it in round-off.
     pub on_surface_id: u32,
-    /// Parent nuclide for D1S decay photons.
-    /// Set only on photons produced by the D1S method, used by ParentNuclideFilter.
+    /// Parent nuclide for N1S decay photons.
+    /// Set only on photons produced by the N1S method, used by ParentNuclideFilter.
     /// Stored as an interned `NuclideId` (2 bytes with niche-packed Option) so the
     /// hot path carries no heap pointer; resolve names via `NuclideRegistry`.
     pub parent_nuclide: Option<NuclideId>,
@@ -143,6 +150,30 @@ pub struct Particle {
     /// inherits the parent's ratios, which is what the likelihood ratio of its
     /// history up to its birth is.
     pub replica: Option<Box<[f64]>>,
+    /// The latest forward-importance ledger entry of this track (the window
+    /// bin it last entered, on a pass that estimates importances), which a
+    /// split copy or a secondary inherits; [`NO_IMPORTANCE_ENTRY`] otherwise.
+    /// On a run that keeps weight-window maps instead, the window bin
+    /// (numbered over all the run's windows) in which roulette last raised
+    /// the track's weight, inherited the same way: where its scores come from
+    /// (see `yamc_tallies::origins`).
+    pub importance_entry: u32,
+    /// The geometry configuration the particle is transported in: which
+    /// placement each body of the geometry takes (see
+    /// `yamc::geometry::body`). 0 unless a run sets several configurations.
+    /// Secondaries take their parent's (the bank stamps it).
+    pub configuration: u16,
+    /// In a shutdown dose run, the class a decay photon scores in: which
+    /// irradiation made its emitter, which configuration it is observed in
+    /// and which radionuclide emits it (see `yamc::shutdown_dose`).
+    /// [`NO_DECAY_CLASS`] otherwise. A copy of the particle keeps it; a new
+    /// particle a reaction makes does not.
+    pub decay_class: u32,
+    /// Set on a photon an aimed scatter sent toward a tally region it can
+    /// reach uncollided: window checks do not roulette it until its next
+    /// collision, so it arrives with the weight the aim gave it. Above its
+    /// window it still splits.
+    pub streaming: bool,
     /// Collision history for debugging (only populated when debug_history feature is enabled)
     #[cfg(feature = "debug_history")]
     pub history: Vec<CollisionEvent>,
@@ -165,9 +196,13 @@ impl Particle {
             urr_energy: -1.0,             // Invalid energy to force initial sampling
             last_surface_id: NO_SURFACE,  // Set on surface crossings for lost particle diagnostics
             on_surface_id: NO_SURFACE,    // Set by a crossing, cleared by the next move
-            parent_nuclide: None,         // Set only for D1S decay photons
+            parent_nuclide: None,         // Set only for N1S decay photons
             birth_mt: 0,                  // Set by the reaction that makes a secondary
             replica: None,
+            importance_entry: NO_IMPORTANCE_ENTRY,
+            configuration: 0,
+            decay_class: NO_DECAY_CLASS,
+            streaming: false,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),
         }

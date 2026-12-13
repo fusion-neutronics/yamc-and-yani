@@ -1,5 +1,10 @@
 # Sources
 
+!!! example "See it in use"
+    Pictures: [Sources gallery](gallery/sources.md).
+
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md).
+
 ### Source
 
 A source defines where, in what direction, and at what energy particles are born. All parameters are keyword-only.
@@ -76,6 +81,8 @@ in the void beside it. These need the geometry, so they apply in a ``Model``
 run; ``space.sample()`` on its own draws from the whole element.
 
 ### Energy distributions
+
+<!-- run-online: gamma_shield -->
 
 ```python
 # Monoenergetic
@@ -322,19 +329,10 @@ sources = make_plasma_source(mesh_resolution=(60, 60))
 # Share the points out between the sources by strength, the way the transport
 # picks them. Sampling every source equally would instead give each voxel the
 # same weight, hiding both the peaked emission and the true D-D fraction.
-n_points = 40_000
-strengths = np.array([source.strength for source in sources])
-counts = np.random.default_rng(1).multinomial(n_points, strengths / strengths.sum())
-
-radii, heights, energies = [], [], []
-for source, n in zip(sources, counts):
-    if n == 0:
-        continue
-    positions, sampled = source.sample_n(int(n))
-    for (x, y, z), energy in zip(positions, sampled):
-        radii.append(math.hypot(x, y))
-        heights.append(z)
-        energies.append(energy / 1e6)
+positions, sampled = yamc.sources.sample_n(sources, 40_000, seed=1)
+radii = [math.hypot(x, y) for x, y, _ in positions]
+heights = [z for _, _, z in positions]
+energies = [energy / 1e6 for energy in sampled]
 
 fig, ax = plt.subplots(figsize=(7, 7))
 scatter = ax.scatter(radii, heights, c=energies, s=2, alpha=0.4, cmap="plasma")
@@ -463,11 +461,7 @@ sources = yamc.sources.stellarator_source(
 )
 
 # Birth sites, shared out between the sources by strength as the transport does.
-strengths = np.array([source.strength for source in sources])
-counts = np.random.default_rng(1).multinomial(300_000, strengths / strengths.sum())
-points = np.concatenate(
-    [np.array(source.sample_n(int(n))[0]) for source, n in zip(sources, counts) if n]
-)
+points = np.array(yamc.sources.sample_n(sources, 300_000, seed=1)[0])
 phi = np.arctan2(points[:, 1], points[:, 0])
 major = np.hypot(points[:, 0], points[:, 1])
 
@@ -635,13 +629,38 @@ source_b = yamc.NeutronSource(
 model = yamc.Model(geometry=geometry, source=[source_a, source_b])
 ```
 
-### VTK-HDF source export
+Each history picks its source with probability proportional to its strength,
+so here two thirds of the particles start at ``z = -7`` with 14.06 MeV.
 
-Sampled source points can be exported for [ParaView](https://www.paraview.org/) visualization.
+### Sampling birth sites
+
+``sample_n(n)`` on a source draws ``n`` particles without running any
+transport, returning their positions (cm) and energies (eV). For a list of
+sources, ``yamc.sources.sample_n(sources, n, seed=None)`` draws ``n`` in all,
+each from a source picked by strength exactly as transport picks them. That is
+what a plot of a parametric plasma source (thousands of sources, one per voxel
+and reaction) needs: the points follow the emission, and the D-D fraction is
+right.
 
 <!-- doctest: skip -->
 ```python
+positions, energies = source_a.sample_n(1000)
+positions, energies = yamc.sources.sample_n([source_a, source_b], 3000, seed=1)
+```
+
+### VTK-HDF source export
+
+Sampled source points can be exported for [ParaView](https://www.paraview.org/) visualization.
+``samples`` is the number of points in all: for a list of sources each point
+comes from a source picked by strength, as transport picks them, and carries
+its source's index as ``source_id``.
+
+<!-- doctest: skip -->
+```python
+from yamc.vtkhdf import source_to_vtkhdf
+
 source.to_vtkhdf("source_points.vtkhdf", samples=1000)
+source_to_vtkhdf("plasma_points.vtkhdf", plasma_sources, samples=50_000)
 ```
 
 The viewer below is rendered live when these docs are built: it samples a tokamak-like cylindrical-ring plasma source, writes ``source_points.vtkhdf``, reads it back, and shows the sampled emission sites as a point cloud coloured by energy (drag to rotate, scroll to zoom).

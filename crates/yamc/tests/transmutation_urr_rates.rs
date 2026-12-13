@@ -153,9 +153,8 @@ fn capture_rate_inside_the_band_matches_the_capture_tally() {
     let w187 = after.get_atoms_per_barn_cm().unwrap()["W187"];
     let made = w187 * 1.0e24 * volume / (rate * dt);
     let (mean, sd) = tallies.evolution(&capture).unwrap();
-    // The step tallies come back at the step's rate; per source neutron the
-    // tally is N sigma track length.
-    let (tallied, sigma) = (mean[0][0] / rate, sd[0][0] / rate);
+    // Per source neutron, the tally is N sigma track length.
+    let (tallied, sigma) = (mean[0][0], sd[0][0]);
     eprintln!(
         "W187 per source neutron {made:.5}, (n,gamma) tally {tallied:.5} +- {sigma:.5} \
          (W186 {w186:.4e} /b-cm)"

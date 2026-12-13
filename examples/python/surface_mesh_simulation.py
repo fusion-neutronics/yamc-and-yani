@@ -72,12 +72,9 @@ os.makedirs(output_dir, exist_ok=True)
 arrow_path = os.path.join(output_dir, "model.arrow")
 mesh_geom.to_arrow(arrow_path)
 print(f"Arrow file written to {arrow_path}")
-try:
-    vtkhdf_path = os.path.join(output_dir, "model.vtkhdf")
-    mesh_geom.to_vtkhdf(vtkhdf_path)
-    print(f"VTKHDF file written to {vtkhdf_path}")
-except ImportError:
-    print("h5py not installed -- skipping VTKHDF export")
+vtkhdf_path = os.path.join(output_dir, "model.vtkhdf")
+mesh_geom.to_vtkhdf(vtkhdf_path)
+print(f"VTKHDF file written to {vtkhdf_path}")
 
 # Source: 14.1 MeV point source at origin (DT fusion neutron)
 source = yamc.NeutronSource(

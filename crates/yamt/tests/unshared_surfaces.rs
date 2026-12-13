@@ -63,6 +63,7 @@ fn geometry(
         contact_tolerance: None,
         overlaps: vec![],
         separated: vec![],
+        tet_fields: Default::default(),
     };
     MeshGeometry::from_topology(build_topology(data).unwrap())
 }

@@ -18,7 +18,7 @@
 //! `translate_for_gpu` rejects models that use features outside this
 //! slice with a clear `GpuTranslateError`. The slice includes:
 //!
-//! - **Geometry**: CSG only (no mesh geometry, no mesh-filled cells).
+//! - **Geometry**: CSG only (no mesh geometry, no bodies).
 //!   Cells carry a flat CSG region program the kernel evaluates during
 //!   cell finding, so unions, complements and rings are all in scope;
 //!   a cell whose bounding box cannot be derived is rejected.
@@ -41,7 +41,7 @@
 //!   derive bin params and rejects configurations the kernel can't
 //!   score; cell, mesh (rectangular and cylindrical), energy and
 //!   particle-type filters are supported.
-//! - **Coupled neutron->photon transport and D1S decay photons** run
+//! - **Coupled neutron->photon transport and N1S decay photons** run
 //!   via a two-pass dispatch (neutron kernel banks photons, photon
 //!   kernel transports them).
 //! - **No transmutation and no variance reduction on the GPU.**

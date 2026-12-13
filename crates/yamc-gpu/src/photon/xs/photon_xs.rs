@@ -88,11 +88,73 @@ pub struct GpuPhotonXs {
     pub elem_counts: Vec<u32>,
 }
 
+/// How far below an edge, in ln E, the lower point of an edge pair is
+/// evaluated.
+///
+/// Far enough that `calculate_xs_ln`'s search lands in the interval below the
+/// edge (an ulp of ln E is about 2e-15 over the photon range), and close enough
+/// that every continuous cross section there is its value at the edge to nine
+/// digits.
+pub const EDGE_BELOW_LN: f64 = 1e-9;
+
+/// The GPU photon energy grid, in ln E: the first element's grid, with every
+/// subshell edge of every element held as two points at the same energy.
+///
+/// The kernel interpolates linearly between grid points and finds its interval
+/// with a lower-bound search, so an energy just below an edge takes the
+/// interval that ends on the pair's lower point, and one just above takes the
+/// interval that starts on its upper point. No interval spans an edge, which a
+/// grid with one point per energy cannot avoid: it smears the jump across the
+/// interval on one side of the edge, or for an element other than the first,
+/// across whichever interval holds it. The lower point of each pair is
+/// evaluated [`EDGE_BELOW_LN`] below the edge ([`is_below_edge`]).
+///
+/// An edge on an element's first grid point is not a step on that grid and is
+/// left single.
+pub fn photon_energy_grid(materials: &[Vec<(String, Arc<PhotonInteraction>, f64)>]) -> Vec<f64> {
+    let Some((_, first_element, _)) = materials.iter().find_map(|nucs| nucs.first()) else {
+        return Vec::new();
+    };
+    let mut edges: Vec<f64> = materials
+        .iter()
+        .flatten()
+        .flat_map(|(_, el, _)| {
+            el.shells
+                .iter()
+                .filter(|shell| shell.threshold > 0)
+                .filter_map(|shell| el.energy.get(shell.threshold).copied())
+        })
+        .collect();
+    edges.sort_by(f64::total_cmp);
+    edges.dedup();
+
+    let mut points: Vec<f64> = first_element.energy.clone();
+    points.extend_from_slice(&edges);
+    points.sort_by(f64::total_cmp);
+    points.dedup();
+
+    let mut grid = Vec::with_capacity(points.len() + edges.len());
+    for p in points {
+        if edges.binary_search_by(|e| e.total_cmp(&p)).is_ok() {
+            grid.push(p);
+        }
+        grid.push(p);
+    }
+    grid
+}
+
+/// Whether point `i` of a [`photon_energy_grid`] is the lower point of an edge
+/// pair, so is evaluated just below the edge rather than on it.
+pub fn is_below_edge(log_energy_grid: &[f64], i: usize) -> bool {
+    i + 1 < log_energy_grid.len() && log_energy_grid[i] == log_energy_grid[i + 1]
+}
+
 /// Build photon-side flat-buffer inputs for a list of materials,
 /// each carrying `(element_name, element_arc, atom_density)` triples.
 ///
-/// All materials are resampled onto the first material's element's
-/// energy grid (same convention as the neutron path's master grid).
+/// All materials are evaluated on one [`photon_energy_grid`]: the first
+/// material's first element's grid, with every element's subshell edges held
+/// as pairs.
 pub fn extract_photon_material_xs(
     materials: &[Vec<(String, Arc<PhotonInteraction>, f64)>],
 ) -> GpuPhotonXs {
@@ -113,13 +175,14 @@ pub fn extract_photon_material_xs(
         };
     }
 
-    // Master energy grid: pull from the first material's first
-    // element. `PhotonInteraction::energy` is already in `ln(E)`.
-    let (_, first_element, _) = materials
-        .iter()
-        .find_map(|nucs| nucs.first().cloned())
-        .expect("at least one material with at least one element");
-    let log_energy_grid: Vec<f64> = first_element.energy.clone();
+    // Master energy grid: the first material's first element's grid
+    // (`PhotonInteraction::energy` is already `ln(E)`), with every element's
+    // subshell edges as pairs.
+    assert!(
+        materials.iter().any(|nucs| !nucs.is_empty()),
+        "at least one material with at least one element"
+    );
+    let log_energy_grid = photon_energy_grid(materials);
     let n_grid = log_energy_grid.len();
 
     let n_mat = materials.len();
@@ -148,12 +211,16 @@ pub fn extract_photon_material_xs(
         // multiply by atom density to get macro and sum across
         // elements. The first element's ln-energy grid is the
         // master -- re-evaluate each element's micro XS at every
-        // master-grid energy by exponentiating ln(E) and calling
-        // `calculate_xs`. Avoids any axis-mismatch concerns when
-        // a material has elements with slightly different native
-        // grids.
+        // master-grid energy with `calculate_xs_ln`, from the grid's own
+        // ln(E) so a point on an element's edge finds that edge, and from
+        // just below it for the lower point of an edge pair.
         let mat_off = m * n_grid;
-        for (i, &log_e) in log_energy_grid.iter().enumerate() {
+        for (i, &grid_log_e) in log_energy_grid.iter().enumerate() {
+            let log_e = if is_below_edge(&log_energy_grid, i) {
+                grid_log_e - EDGE_BELOW_LN
+            } else {
+                grid_log_e
+            };
             let energy = log_e.exp();
             let mut t = 0.0_f64;
             let mut coh = 0.0_f64;
@@ -162,7 +229,7 @@ pub fn extract_photon_material_xs(
             let mut pair = 0.0_f64;
             let mut heat = 0.0_f64;
             for (e, (_, el, density)) in mat_elements.iter().enumerate() {
-                let micro = el.calculate_xs(energy);
+                let micro = el.calculate_xs_ln(energy, log_e);
                 let elem_total = density * micro.total;
                 t += elem_total;
                 coh += density * micro.coherent;

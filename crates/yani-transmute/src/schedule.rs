@@ -85,6 +85,22 @@ impl Schedule {
 
     /// Elapsed time (seconds) at the end of each step, i.e. the running sum of
     /// step durations.
+    /// The whole timeline \[s\]: every step, pulses and cooldowns.
+    pub fn duration(&self) -> f64 {
+        self.steps.iter().map(|s| s.dt).sum()
+    }
+
+    /// Each pulse's rate times its duration, summed: n/cm^2 for a flux
+    /// magnitude rate, n for a source strength. A pulse of this over
+    /// [`Self::duration`] is the train's time average.
+    pub fn fluence(&self) -> f64 {
+        self.steps
+            .iter()
+            .filter(|s| s.is_pulse)
+            .map(|s| s.rate * s.dt)
+            .sum()
+    }
+
     pub fn cumulative_times(&self) -> Vec<f64> {
         let mut acc = 0.0;
         self.steps
@@ -97,9 +113,62 @@ impl Schedule {
     }
 }
 
+/// The durations of cooling steps that end at `times` \[s\] after shutdown:
+/// the first from shutdown to `times[0]`, each next one the gap to its time,
+/// so the steps' cumulative times are `times` exactly.
+pub fn cooldown_durations(times: &[f64]) -> Result<Vec<f64>, String> {
+    if times.is_empty() {
+        return Err("give at least one time after shutdown".to_string());
+    }
+    let mut previous = 0.0;
+    times
+        .iter()
+        .map(|&t| {
+            if !t.is_finite() || t <= previous {
+                return Err(format!(
+                    "times after shutdown must be finite and increase from 0, but {t} s \
+                     follows {previous} s"
+                ));
+            }
+            let dt = t - previous;
+            previous = t;
+            Ok(dt)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cooling_steps_end_at_the_times_given() {
+        let (min, h, d) = (60.0, 3600.0, 86400.0);
+        let dts = cooldown_durations(&[min, h, d]).unwrap();
+        assert_eq!(dts, [min, h - min, d - h]);
+        assert!(cooldown_durations(&[h, min])
+            .unwrap_err()
+            .contains("increase"));
+        assert!(cooldown_durations(&[0.0]).is_err());
+        assert!(cooldown_durations(&[]).is_err());
+    }
+
+    #[test]
+    fn a_trains_duration_and_fluence_count_what_they_should() {
+        let pulse = |rate, dt| ScheduleStep {
+            rate,
+            dt,
+            is_pulse: true,
+        };
+        let pause = |dt| ScheduleStep {
+            rate: 0.0,
+            dt,
+            is_pulse: false,
+        };
+        let s = Schedule::new(vec![pulse(2.0, 10.0), pause(5.0), pulse(4.0, 10.0)]).unwrap();
+        assert_eq!(s.duration(), 25.0);
+        assert_eq!(s.fluence(), 60.0);
+    }
 
     #[test]
     fn duration_units() {

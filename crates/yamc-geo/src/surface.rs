@@ -29,15 +29,29 @@ pub enum BoundaryType {
     #[default]
     Transmission,
     Vacuum,
+    /// Specular reflection: a particle reaching the surface turns back into
+    /// the cell it came from, mirrored in the surface's normal.
+    Reflective,
+    /// One of a pair of planes: a particle leaving through it re-enters
+    /// through its partner (see `yamc::geometry::periodic`).
+    Periodic,
+    /// One of the two planes bounding half a field period of a stellarator:
+    /// a particle leaving through it re-enters through the same plane,
+    /// turned 180° about its symmetry line (see `yamc::geometry::periodic`).
+    Stellarator,
 }
 
 impl BoundaryType {
     /// Parse a boundary type from a string (case-sensitive), returning None for invalid strings
-    /// Only accepts lowercase strings: "transmission" or "vacuum"
+    /// Only accepts lowercase strings: "transmission", "vacuum", "reflective"
+    /// "periodic" or "stellarator"
     pub fn from_str_option(s: &str) -> Option<Self> {
         match s {
             "transmission" => Some(BoundaryType::Transmission),
             "vacuum" => Some(BoundaryType::Vacuum),
+            "reflective" => Some(BoundaryType::Reflective),
+            "periodic" => Some(BoundaryType::Periodic),
+            "stellarator" => Some(BoundaryType::Stellarator),
             &_ => None,
         }
     }
@@ -273,7 +287,7 @@ impl Surface {
     /// ignore the cap. If a free-form search runs out of evaluations, a
     /// transmission surface returns the point it reached, before which
     /// there is no crossing (spatial relocation resolves it), and a vacuum
-    /// surface `None`.
+    /// reflective or periodic surface `None`.
     pub fn distance_to_surface_capped(
         &self,
         point: [f64; 3],
@@ -300,7 +314,11 @@ impl Surface {
             exhausted: false,
             evaluations: 0,
         };
-        let vacuum = self.boundary == BoundaryType::Vacuum;
+        // Only a transmission surface may report the point a search reached
+        // as its crossing: there spatial relocation puts the particle right,
+        // while a vacuum would kill it, and a mirror or periodic plane turn
+        // or move it at a wrong point.
+        let vacuum = self.boundary != BoundaryType::Transmission;
         match &self.kind {
             SurfaceKind::Plane { a, b, c, d } => {
                 solved(plane::distance(point, direction, *a, *b, *c, *d))
@@ -455,6 +473,30 @@ impl Surface {
             }
         }
         self
+    }
+
+    /// The unit normal at `point`, pointing to the positive side (`above`,
+    /// where `evaluate > 0`): the gradient of `evaluate` by central
+    /// differences, which serves every surface kind alike. For planes and
+    /// quadrics the differences have no truncation error, only round-off
+    /// (about 1e-10).
+    pub fn normal(&self, point: [f64; 3]) -> [f64; 3] {
+        let scale = 1.0 + point.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let h = 1e-6 * scale;
+        let at = |dx: f64, dy: f64, dz: f64| {
+            self.evaluate((point[0] + dx, point[1] + dy, point[2] + dz))
+        };
+        let g = [
+            at(h, 0.0, 0.0) - at(-h, 0.0, 0.0),
+            at(0.0, h, 0.0) - at(0.0, -h, 0.0),
+            at(0.0, 0.0, h) - at(0.0, 0.0, -h),
+        ];
+        let norm = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
+        if norm > 0.0 {
+            g.map(|x| x / norm)
+        } else {
+            [0.0; 3]
+        }
     }
 
     pub fn evaluate(&self, point: (f64, f64, f64)) -> f64 {
@@ -708,6 +750,22 @@ mod tests {
 
     // ── ZTorus tests ──
 
+    #[test]
+    fn sphere_normal_points_outwards() {
+        let sphere = Surface::new_sphere(0.0, 0.0, 0.0, 5.0, Some(1), None);
+        let n = sphere.normal([0.0, 5.0, 0.0]);
+        assert!((n[1] - 1.0).abs() < 1e-9 && n[0].abs() < 1e-9 && n[2].abs() < 1e-9);
+    }
+
+    #[test]
+    fn plane_normal_points_to_positive_side() {
+        let plane = Surface::new_plane(1.0, 0.0, 0.0, 2.0, Some(1), None);
+        let n = plane.normal([2.0, 3.0, -1.0]);
+        let above = plane.evaluate((3.0, 3.0, -1.0)) > 0.0;
+        assert_eq!(n[0] > 0.0, above);
+        assert!((n[0].abs() - 1.0).abs() < 1e-9);
+    }
+
     // ── BoundaryType tests ──
 
     #[test]
@@ -726,13 +784,25 @@ mod tests {
             BoundaryType::from_str_option("vacuum"),
             Some(BoundaryType::Vacuum)
         );
+        assert_eq!(
+            BoundaryType::from_str_option("reflective"),
+            Some(BoundaryType::Reflective)
+        );
+        assert_eq!(
+            BoundaryType::from_str_option("periodic"),
+            Some(BoundaryType::Periodic)
+        );
+        assert_eq!(
+            BoundaryType::from_str_option("stellarator"),
+            Some(BoundaryType::Stellarator)
+        );
     }
 
     #[test]
     fn boundary_from_str_option_invalid() {
         assert_eq!(BoundaryType::from_str_option("Vacuum"), None);
         assert_eq!(BoundaryType::from_str_option("TRANSMISSION"), None);
-        assert_eq!(BoundaryType::from_str_option("reflective"), None);
+        assert_eq!(BoundaryType::from_str_option("Reflective"), None);
         assert_eq!(BoundaryType::from_str_option(""), None);
     }
 

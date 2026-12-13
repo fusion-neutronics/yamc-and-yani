@@ -171,6 +171,24 @@ impl PyRegularRectangularMesh {
         self.internal.num_voxels()
     }
 
+    /// Voxel boundaries along each axis, ``(x_edges, y_edges, z_edges)`` in
+    /// cm: ``nx + 1``, ``ny + 1`` and ``nz + 1`` values from ``lower_left`` to
+    /// ``upper_right``, as ``matplotlib``'s ``pcolormesh`` takes them.
+    #[getter]
+    fn edges(&self) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+        let [x, y, z] = self.internal.edges();
+        (x, y, z)
+    }
+
+    /// Voxel centres along each axis, ``(x_centers, y_centers, z_centers)``
+    /// in cm: ``nx``, ``ny`` and ``nz`` values, midway between the
+    /// :attr:`edges`.
+    #[getter]
+    fn centers(&self) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+        let [x, y, z] = self.internal.centers();
+        (x, y, z)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "RegularRectangularMesh(lower_left={:?}, upper_right={:?}, shape={:?})",
@@ -437,6 +455,30 @@ impl PyRegularCylindricalMesh {
     #[getter]
     fn num_bins(&self) -> usize {
         self.internal.num_bins()
+    }
+
+    /// Cell boundaries along each axis, ``(r_edges, phi_edges, z_edges)``:
+    /// radii in cm, angles in radians and heights in cm relative to
+    /// ``origin``, with ``nr + 1``, ``nphi + 1`` and ``nz + 1`` values.
+    #[getter]
+    fn edges(&self) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+        (
+            self.internal.r_grid().to_vec(),
+            self.internal.phi_grid().to_vec(),
+            self.internal.z_grid().to_vec(),
+        )
+    }
+
+    /// Cell centres along each axis, ``(r_centers, phi_centers, z_centers)``,
+    /// midway between the :attr:`edges`.
+    #[getter]
+    fn centers(&self) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+        let mid = |g: &[f64]| g.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect();
+        (
+            mid(self.internal.r_grid()),
+            mid(self.internal.phi_grid()),
+            mid(self.internal.z_grid()),
+        )
     }
 
     /// Volume of cell ``bin`` in cm³ (non-uniform: outer rings are larger).

@@ -124,97 +124,15 @@ pub fn decay_particle_products(decay_type: &str) -> Vec<(&'static str, f64)> {
     out
 }
 
-/// Map reaction types to the light particles they emit.
-/// Returns (nuclide_name, count) pairs.
-/// Maps each neutron reaction type to the light particles it emits.
-pub fn light_particle_products(reaction_type: &str) -> &'static [(&'static str, f64)] {
-    match reaction_type {
-        // Single particle emissions
-        "(n,p)" => &[("H1", 1.0)],
-        "(n,d)" => &[("H2", 1.0)],
-        "(n,t)" => &[("H3", 1.0)],
-        "(n,3He)" => &[("He3", 1.0)],
-        "(n,a)" => &[("He4", 1.0)],
-
-        // Double particle emissions
-        "(n,2p)" => &[("H1", 2.0)],
-        "(n,2a)" => &[("He4", 2.0)],
-        "(n,np)" => &[("H1", 1.0)],
-        "(n,nd)" => &[("H2", 1.0)],
-        "(n,nt)" => &[("H3", 1.0)],
-        "(n,na)" => &[("He4", 1.0)],
-        "(n,pa)" => &[("H1", 1.0), ("He4", 1.0)],
-        "(n,da)" => &[("H2", 1.0), ("He4", 1.0)],
-        "(n,ta)" => &[("H3", 1.0), ("He4", 1.0)],
-        "(n,pd)" => &[("H1", 1.0), ("H2", 1.0)],
-        "(n,pt)" => &[("H1", 1.0), ("H3", 1.0)],
-        "(n,dt)" => &[("H2", 1.0), ("H3", 1.0)],
-        "(n,n3He)" => &[("He3", 1.0)],
-        "(n,p3He)" => &[("H1", 1.0), ("He3", 1.0)],
-        "(n,d3He)" => &[("H2", 1.0), ("He3", 1.0)],
-        "(n,3Hea)" => &[("He3", 1.0), ("He4", 1.0)],
-
-        // Triple particle emissions
-        "(n,3a)" => &[("He4", 3.0)],
-        "(n,n2a)" => &[("He4", 2.0)],
-        "(n,n3a)" => &[("He4", 3.0)],
-        "(n,2na)" => &[("He4", 1.0)],
-        "(n,3na)" => &[("He4", 1.0)],
-        "(n,2n2a)" => &[("He4", 2.0)],
-        "(n,t2a)" => &[("H3", 1.0), ("He4", 2.0)],
-        "(n,d2a)" => &[("H2", 1.0), ("He4", 2.0)],
-        "(n,nd2a)" => &[("H2", 1.0), ("He4", 2.0)],
-        "(n,nt2a)" => &[("H3", 1.0), ("He4", 2.0)],
-        "(n,npa)" => &[("H1", 1.0), ("He4", 1.0)],
-        "(n,nda)" => &[("H2", 1.0), ("He4", 1.0)],
-        "(n,nta)" => &[("H3", 1.0), ("He4", 1.0)],
-        "(n,2np)" => &[("H1", 1.0)],
-        "(n,3np)" => &[("H1", 1.0)],
-        "(n,n2p)" => &[("H1", 2.0)],
-        "(n,2nd)" => &[("H2", 1.0)],
-        "(n,2nt)" => &[("H3", 1.0)],
-        "(n,npd)" => &[("H1", 1.0), ("H2", 1.0)],
-        "(n,npt)" => &[("H1", 1.0), ("H3", 1.0)],
-        "(n,ndt)" => &[("H2", 1.0), ("H3", 1.0)],
-        "(n,np3He)" => &[("H1", 1.0), ("He3", 1.0)],
-        "(n,nd3He)" => &[("H2", 1.0), ("He3", 1.0)],
-        "(n,nt3He)" => &[("H3", 1.0), ("He3", 1.0)],
-        "(n,3p)" => &[("H1", 3.0)],
-        "(n,n3p)" => &[("H1", 3.0)],
-        "(n,2n2p)" => &[("H1", 2.0)],
-        "(n,2npa)" => &[("H1", 1.0), ("He4", 1.0)],
-
-        // Higher multiplicity emissions
-        "(n,4np)" => &[("H1", 1.0)],
-        "(n,5np)" => &[("H1", 1.0)],
-        "(n,6np)" => &[("H1", 1.0)],
-        "(n,7np)" => &[("H1", 1.0)],
-        "(n,3nd)" => &[("H2", 1.0)],
-        "(n,4nd)" => &[("H2", 1.0)],
-        "(n,5nd)" => &[("H2", 1.0)],
-        "(n,6nd)" => &[("H2", 1.0)],
-        "(n,3nt)" => &[("H3", 1.0)],
-        "(n,4nt)" => &[("H3", 1.0)],
-        "(n,5nt)" => &[("H3", 1.0)],
-        "(n,6nt)" => &[("H3", 1.0)],
-        "(n,4na)" => &[("He4", 1.0)],
-        "(n,5na)" => &[("He4", 1.0)],
-        "(n,6na)" => &[("He4", 1.0)],
-        "(n,7na)" => &[("He4", 1.0)],
-        "(n,2n3He)" => &[("He3", 1.0)],
-        "(n,3n3He)" => &[("He3", 1.0)],
-        "(n,4n3He)" => &[("He3", 1.0)],
-        "(n,3n2p)" => &[("H1", 2.0)],
-        "(n,3n2a)" => &[("He4", 2.0)],
-        "(n,3npa)" => &[("H1", 1.0), ("He4", 1.0)],
-        "(n,4n2p)" => &[("H1", 2.0)],
-        "(n,4n2a)" => &[("He4", 2.0)],
-        "(n,4npa)" => &[("H1", 1.0), ("He4", 1.0)],
-        "(n,5n2p)" => &[("H1", 2.0)],
-        "(n,3n2pa)" => &[("H1", 2.0), ("He4", 1.0)],
-
-        _ => &[],
-    }
+/// The light nuclides a reaction leaves in the inventory, as `(nuclide,
+/// count)` pairs: `"(n,2npa)"` gives one H1 and one He4. Read from the name
+/// ([`endf::chain::reaction_particles`]), so any reaction the chain can name
+/// is covered; a name that is not a list of emitted particles (fission, MT=5's
+/// `(n,X)`, a decay mode) gives none.
+pub fn light_particle_products(reaction_type: &str) -> Vec<(&'static str, f64)> {
+    endf::chain::reaction_particles(reaction_type)
+        .map(|r| r.light_nuclides())
+        .unwrap_or_default()
 }
 
 /// Accumulate the Bateman transmutation matrix entries into a generic sink.
@@ -433,7 +351,7 @@ where
                         sink(row, col, rx.branching * rate);
                     }
                     // Add light particle production (H1, He4, etc.)
-                    for &(particle, count) in light_particle_products(&rx.kind) {
+                    for (particle, count) in light_particle_products(&rx.kind) {
                         if let Some(&row) = index.get(particle) {
                             sink(row, col, rx.branching * rate * count);
                         }

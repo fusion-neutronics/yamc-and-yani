@@ -83,6 +83,11 @@ ignored = ["getrandom", "getrandom_v04"]
 # rather than through `HOME` alone.
 yamc-test-cache = { path = "../yamc-test-cache" }
 
+[[example]]
+# Fetches the nuclides it scans by library keyword.
+name = "fission_photon_scan"
+required-features = ["download-tls"]
+
 [lints.rust]
 # No `unsafe` in our own code: FFI and the like belong inside dependencies.
 unsafe_code = "forbid"

@@ -22,11 +22,15 @@ use crate::univariate::Uniform;
 /// The MT numbers that mean fission.
 pub const FISSION_MTS: [i32; 5] = [18, 19, 20, 21, 38];
 
-/// The reactions whose names the format states outright.
+/// The reactions whose names the format states outright, for an incident
+/// neutron. ENDF gives some MTs another meaning for an incident charged
+/// particle (MT=50 to 91 are then `(z,n)` to discrete levels), so another
+/// projectile needs a table of its own, as the photon has
+/// (`incident_photon::PHOTON_REACTION_NAME_BASE`).
 ///
 /// The level reactions are not here: their names follow from the MT number by
-/// the rules in [`LEVEL_FAMILIES`].
-const REACTION_NAME_BASE: [(i32, &str); 111] = [
+/// the rules in [`NEUTRON_LEVEL_FAMILIES`].
+pub(crate) const NEUTRON_REACTION_NAME_BASE: [(i32, &str); 111] = [
     (1, "(n,total)"),
     (2, "(n,elastic)"),
     (3, "(n,nonelastic)"),
@@ -140,12 +144,13 @@ const REACTION_NAME_BASE: [(i32, &str); 111] = [
     (901, "heating-local"),
 ];
 
-/// The runs of MT numbers that count the excited level of the residual, as
-/// `(first, last + 1, emitted particle, offset)`.
+/// The runs of MT numbers that count the excited level of the residual, for an
+/// incident neutron, as `(first, last + 1, emitted particle, offset)`. The
+/// `last + 1` MT closes the run as its continuum (`(n,pc)` for 600 to 648).
 ///
 /// MT=51 is the first inelastic level and is named `(n,n1)`, so the name is
 /// the particle followed by `MT - offset`.
-const LEVEL_FAMILIES: [(i32, i32, &str, i32); 7] = [
+pub(crate) const NEUTRON_LEVEL_FAMILIES: [(i32, i32, &str, i32); 7] = [
     (51, 91, "n", 50),
     (600, 649, "p", 600),
     (650, 699, "d", 650),
@@ -178,22 +183,23 @@ const REACTION_ALIASES: [(&str, i32); 5] = [
 /// reaction's share of a production cross section is its count times its
 /// cross section.
 pub fn light_particles(mt: i32) -> Option<[u32; 5]> {
-    let one = |i: usize| {
-        let mut c = [0; 5];
-        c[i] = 1;
-        Some(c)
+    // A level family emits what its parent reaction does, the continuum
+    // that closes the run included: 600 to 649 one proton each.
+    let emitted = match NEUTRON_LEVEL_FAMILIES
+        .iter()
+        .find(|&&(first, end, _, _)| (first..=end).contains(&mt))
+    {
+        Some(&(_, _, particle, _)) => {
+            crate::chain::reaction_particles(&format!("(n,{particle})"))?.emitted
+        }
+        None => {
+            let name = NEUTRON_REACTION_NAME_BASE
+                .iter()
+                .find(|&&(m, _)| m == mt)?
+                .1;
+            crate::chain::reaction_particles(name)?.emitted
+        }
     };
-    match mt {
-        600..=649 => return one(0),
-        650..=699 => return one(1),
-        700..=749 => return one(2),
-        750..=799 => return one(3),
-        800..=849 => return one(4),
-        51..=91 | 875..=891 => return Some([0; 5]),
-        _ => {}
-    }
-    let name = REACTION_NAME_BASE.iter().find(|&&(m, _)| m == mt)?.1;
-    let emitted = crate::chain::emitted_particles(name)?;
     let mut counts = [0; 5];
     for (nuclide, _, _) in emitted {
         match nuclide {
@@ -209,12 +215,12 @@ pub fn light_particles(mt: i32) -> Option<[u32; 5]> {
 }
 
 pub fn reaction_name(mt: i32) -> Option<String> {
-    for &(first, end, particle, offset) in &LEVEL_FAMILIES {
+    for &(first, end, particle, offset) in &NEUTRON_LEVEL_FAMILIES {
         if (first..end).contains(&mt) {
             return Some(format!("(n,{particle}{})", mt - offset));
         }
     }
-    REACTION_NAME_BASE
+    NEUTRON_REACTION_NAME_BASE
         .iter()
         .find(|&&(m, _)| m == mt)
         .map(|&(_, name)| name.to_string())
@@ -225,10 +231,10 @@ fn reaction_mt_table() -> &'static BTreeMap<String, i32> {
     static TABLE: OnceLock<BTreeMap<String, i32>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut map = BTreeMap::new();
-        for &(mt, name) in &REACTION_NAME_BASE {
+        for &(mt, name) in &NEUTRON_REACTION_NAME_BASE {
             map.insert(name.to_string(), mt);
         }
-        for &(first, end, particle, offset) in &LEVEL_FAMILIES {
+        for &(first, end, particle, offset) in &NEUTRON_LEVEL_FAMILIES {
             for mt in first..end {
                 map.insert(format!("(n,{particle}{})", mt - offset), mt);
             }

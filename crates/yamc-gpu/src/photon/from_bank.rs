@@ -42,8 +42,8 @@ pub struct PhotonSource {
     /// Per-photon statistical weight (one f64 each), from the bank's
     /// `weight` field -- the emitting neutron's weight.
     pub weights: Vec<f64>,
-    /// Per-photon D1S parent-nuclide id (one u32 each), from the bank's `gen`
-    /// slot. `0` (no D1S parent) for prompt secondary photons. Fed to the
+    /// Per-photon N1S parent-nuclide id (one u32 each), from the bank's `gen`
+    /// slot. `0` (no N1S parent) for prompt secondary photons. Fed to the
     /// photon kernel so `parent_nuclides` tally binning can attribute the
     /// photon (and every secondary it spawns) to its parent radionuclide.
     pub parent_nuclides: Vec<u32>,
@@ -115,7 +115,7 @@ pub fn drain_bank_to_photon_source(
         src.directions.push(bank_f64[f + 6]);
         src.weights.push(bank_f64[f + 7]);
         src.seeds.push(bank_u32[s * BANK_U32_STRIDE + 2]);
-        // gen slot (u32 idx 3) carries the D1S parent-nuclide id (0 = none).
+        // gen slot (u32 idx 3) carries the N1S parent-nuclide id (0 = none).
         src.parent_nuclides.push(bank_u32[s * BANK_U32_STRIDE + 3]);
         if let Some(bsi) = bank_source_idx {
             debug_assert!(s < bsi.len(), "bank_source_idx shorter than drained count");

@@ -4,10 +4,10 @@
 //! capture (analog / survival biasing), and score on both the CPU
 //! (`Model::simulate_transport`) and the GPU (`yamc::gpu::run_on_gpu`), then
 //! prints markdown tables of CPU value | GPU value | GPU/CPU ratio. The modes
-//! covered: neutron, primary photon, coupled secondary photons, D1S decay
+//! covered: neutron, primary photon, coupled secondary photons, N1S decay
 //! photons, a mixed neutron+photon primary source, the fissile
 //! fission-bank path, and a multi-nuclide material. Survival biasing (implicit
-//! capture), multi-nuclide materials, the fission chain, and D1S decay photons
+//! capture), multi-nuclide materials, the fission chain, and N1S decay photons
 //! now all run on the GPU and are compared like analog. Where
 //! the GPU dispatch still rejects a combination (mesh geometry, or a score on a
 //! path the kernel cannot estimate), the GPU cell records `rejected: <message>`
@@ -831,7 +831,7 @@ fn build_mixed_model(tallies: Vec<Arc<Tally>>) -> (Model, TransportSettings) {
 /// photon-filtered (primary photons + neutron-induced secondaries), and
 /// unfiltered (all-particle SUM = dual path) split on both backends. The GPU
 /// splits the run by source strength: the neutron share runs the coupled kernel,
-/// the photon share the photon kernel, folded per source particle. (D1S on top
+/// the photon share the photon kernel, folded per source particle. (N1S on top
 /// of a mixed source is the one rejected combination -- see the kernel's
 /// `MixedSourceWithSecondariesUnsupported`; it is not exercised here because the
 /// matrix runs analog/secondary mixed sources only.)
@@ -925,7 +925,7 @@ fn mixed_source_table() {
 
 /// Options that exercise the GPU's tracking-mode handling and the few remaining
 /// rejections. Most rows now RUN on the GPU: survival biasing (implicit
-/// capture), D1S decay photons (coupled decay-photon bank), and Woodcock /
+/// capture), N1S decay photons (coupled decay-photon bank), and Woodcock /
 /// Hybrid tracking (the kernel ignores `tracking_mode`, warns, and surface-
 /// tracks). Only mesh geometry is still rejected at dispatch. Each row runs the
 /// CPU to get a real number, then runs (or short-circuits) the GPU and prints
@@ -1042,12 +1042,12 @@ fn cpu_only_table() {
     // -- Hybrid tracking --
     tracking_row("Hybrid tracking", TrackingMode::Hybrid);
 
-    // -- D1S decay photons -- now SUPPORTED on the GPU (coupled decay-photon
-    // bank). D1S needs the transmutation chain; it is set process-globally and
+    // -- N1S decay photons -- now SUPPORTED on the GPU (coupled decay-photon
+    // bank). N1S needs the transmutation chain; it is set process-globally and
     // only read when `use_decay_photons=true`, so it does not perturb the other
-    // (non-D1S) rows. The photon flux is binned by `parent_nuclides=["Mn56"]`
+    // (non-N1S) rows. The photon flux is binned by `parent_nuclides=["Mn56"]`
     // (the Fe56(n,p) activation product) on both backends.
-    d1s_row();
+    n1s_row();
 
     println!(
         "\n_Note: the GPU neutron/photon kernels always surface-track and ignore \
@@ -1057,7 +1057,7 @@ fn cpu_only_table() {
     );
 }
 
-/// Path to the shipped transmutation chain used for the D1S decay-photon row.
+/// Path to the shipped transmutation chain used for the N1S decay-photon row.
 fn chain_path() -> String {
     format!(
         "{}/tests/transmutation-endf-b8.1-sfr.arrow",
@@ -1065,22 +1065,22 @@ fn chain_path() -> String {
     )
 }
 
-/// D1S decay-photon row: a 14 MeV neutron source with `use_decay_photons` on a
+/// N1S decay-photon row: a 14 MeV neutron source with `use_decay_photons` on a
 /// Fe56 sphere, photon flux binned by `parent_nuclides=["Mn56"]`. Both backends
 /// run the coupled decay-photon path (GPU: the neutron kernel banks decay
 /// photons tagged by parent radionuclide, the photon sub-pass transports them).
 /// Skips if the transmutation chain fixture is absent.
-fn d1s_row() {
+fn n1s_row() {
     use yamc_tallies::filter::parent_nuclide::ParentNuclideFilter;
 
     if !std::path::Path::new(&chain_path()).exists() {
         println!(
-            "| D1S decay photons (use_decay_photons) | (transmutation chain absent -- skipped) | n/a |"
+            "| N1S decay photons (use_decay_photons) | (transmutation chain absent -- skipped) | n/a |"
         );
         return;
     }
-    // D1S requires the transmutation chain via the global config. Set it once;
-    // only D1S rows read it, so non-D1S rows are unaffected.
+    // N1S requires the transmutation chain via the global config. Set it once;
+    // only N1S rows read it, so non-N1S rows are unaffected.
     {
         // Per-subsection transmutation config (the single-file setter was
         // removed in the transmutation split); point all three parts at the
@@ -1094,7 +1094,7 @@ fn d1s_row() {
     }
 
     // A photon flux tally binned by the Mn56 parent (the Fe56(n,p) product).
-    let d1s_photon_tally = |cell_id: u32| -> Arc<Tally> {
+    let n1s_photon_tally = |cell_id: u32| -> Arc<Tally> {
         let mut t = Tally::new();
         t.filters.push(Filter::Cell(CellFilter::from_id(cell_id)));
         t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
@@ -1111,7 +1111,7 @@ fn d1s_row() {
     };
 
     let (g, cid) = fe_sphere(1);
-    let t = d1s_photon_tally(cid);
+    let t = n1s_photon_tally(cid);
     let (mut cpu, settings) = build_model(g, neutron_source(), vec![Arc::clone(&t)], false, true);
     cpu.use_decay_photons = true;
     let cpu_flux = match cpu.simulate_transport(&settings) {
@@ -1120,14 +1120,14 @@ fn d1s_row() {
     };
 
     let (g2, cid2) = fe_sphere(1);
-    let t2 = d1s_photon_tally(cid2);
+    let t2 = n1s_photon_tally(cid2);
     let (mut gpu, settings) = build_model(g2, neutron_source(), vec![Arc::clone(&t2)], false, true);
     gpu.use_decay_photons = true;
     let msg = match run_on_gpu_retry(&mut gpu, &settings) {
         Ok(()) => format!("{:.4e} (Mn56 decay-photon flux)", tally_sum(&t2)),
         Err(e) => format!("UNEXPECTED rejection: {e}"),
     };
-    println!("| D1S decay photons (use_decay_photons, parent=Mn56) | {cpu_flux} | {msg} |");
+    println!("| N1S decay photons (use_decay_photons, parent=Mn56) | {cpu_flux} | {msg} |");
 }
 
 /// CPU Woodcock/Hybrid run vs the GPU (which ignores tracking_mode and runs

@@ -75,3 +75,20 @@ def test_touching_cuboids(tmp_path):
     assembly.add(a, name="a")
     assembly.add(b, name="b")
     _check(assembly, ["a", "b"], 0.8, tmp_path)
+
+
+def test_a_solid_that_cannot_be_tet_meshed_is_named(monkeypatch):
+    """The tet mesher's refusal reaches the caller naming the solid, rather
+    than a mesh whose tets leave its surface."""
+    import yamc._core
+
+    def refuse(*args):
+        raise RuntimeError("meshing failed: 6 of the 566 faces lie off its surface")
+
+    monkeypatch.setattr(yamc._core, "mesh_volume_rs", refuse)
+    assembly = cq.Assembly()
+    assembly.add(cq.Workplane("XY").box(4, 4, 4), name="a")
+    mesher = _CadMesher()
+    mesher.add_cadquery_object(assembly, material_tags=["a"])
+    with pytest.raises(RuntimeError, match=r"solid 1 \('a'\) could not be tet-meshed: meshing"):
+        mesher.mesh(tet_volumes=["a"], target_edge_length=1.0)

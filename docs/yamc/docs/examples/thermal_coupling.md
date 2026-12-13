@@ -1,4 +1,8 @@
-# Coupling to a heat solve
+# How hot does a liquid breeder get under nuclear heating?
+
+**Uses:** tet meshes from CAD ([Geometry](../geometry.md)), heating on a mesh
+([Tallies](../tallies.md)), per-tet densities ([Models](../models.md)) and
+unit conversion of the [results](../results.md).
 
 This example couples yamc's nuclear heating to a steady heat conduction solve in
 [FEniCSx](https://fenicsproject.org/), and feeds the temperature back into
@@ -8,8 +12,8 @@ with a 14.06 MeV point source at its centre:
 1. yamc tallies the heating in every tet of the mesh.
 2. FEniCSx solves for the temperature on the same tets, with the box's outer
    faces held at 600 K.
-3. The PbLi's density at each tet's temperature goes back into yamc with
-   ``Model.set_tet_density_factors``, and the loop repeats until the
+3. The PbLi's density at each tet's temperature goes back into yamc as the
+   geometry's ``tet_density_factors``, and the loop repeats until the
    temperature stops changing.
 
 Both codes run on one tet mesh, made from the CAD by
@@ -187,7 +191,7 @@ T_old = np.full(len(tets), T_WALL)
 for iteration in range(1, 7):
     start = time.perf_counter()
     factors = np.where(in_breeder, pbli_density(T_old) / pbli_density(T_WALL), 1.0)
-    model.set_tet_density_factors(factors)
+    geometry.tet_density_factors = factors  # the model reads them each run
     new = heating_density(seed=iteration)
     heating = new if heating is None else heating + (new - heating) / iteration
     T = tet_temperatures(heating)
@@ -214,3 +218,8 @@ the hottest PbLi is 2.2% less dense than at the wall, and the temperature has
 settled to within the transport noise by the third. The feedback lowers the
 peak temperature by about 3 K here: PbLi's density changes little over a few
 hundred kelvin, so density feedback is a small correction for this breeder.
+
+The temperatures can go back too, for the Doppler broadening of the cross
+sections: ``geometry.tet_temperatures = np.where(in_breeder, T_old, np.nan)``
+in the loop gives each breeder tet its own temperature, which needs the
+nuclear data at the library temperatures either side (600 K and 900 K here).

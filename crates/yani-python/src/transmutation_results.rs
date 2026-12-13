@@ -1,7 +1,7 @@
 //! `TransmutationResults`: the per-timestep inventories a transmutation
 //! produces, whether it was driven by transport or by a supplied spectrum.
 
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
@@ -27,7 +27,7 @@ use crate::material::PyMaterial;
 /// ``std_dev_range`` gives both. For any other quantity, or with the source
 /// off, the two are equal.
 #[gen_stub_pyclass]
-#[pyclass(name = "Estimate", frozen, skip_from_py_object)]
+#[pyclass(name = "Estimate", frozen)]
 #[derive(Clone)]
 pub struct PyEstimate {
     inner: Estimate,
@@ -185,7 +185,7 @@ impl From<Estimate> for PyEstimate {
 /// which is the difference between a line that is dim and a line that is
 /// sometimes not there.
 #[gen_stub_pyclass]
-#[pyclass(name = "LineEstimate", frozen, skip_from_py_object)]
+#[pyclass(name = "LineEstimate", frozen)]
 #[derive(Clone)]
 pub struct PyLineEstimate {
     inner: LineEstimate,
@@ -330,7 +330,9 @@ enum Derived {
     DecayHeat,
     ContactDose {
         quantity: yani_decay::DoseQuantity,
-        build_up: f64,
+        /// From the quantity's own unit to the one asked for.
+        factor: f64,
+        build_up: yani_decay::BuildUp,
     },
 }
 
@@ -360,16 +362,18 @@ impl PyTransmutationResults {
     /// - ``decay_library``: the decay data the run read, as configured;
     /// - ``volume``: the material's volume in cm^3, or ``None``;
     /// - ``fate_unknown``: per nuclide, ``atoms_per_barn_cm`` at each state
-    ///   (index 0 is the initial composition), ``production_rate`` over each
-    ///   step and ``activity_bound`` at each state, both per barn-cm per
-    ///   second, and ``produced_by`` (``"<parent> <reaction>"``,
+    ///   (index 0 is the initial composition), ``production_rate`` over the
+    ///   step that ends at each state (0 at the initial composition) and
+    ///   ``activity_bound`` at each state, both per barn-cm per second, and ``produced_by`` (``"<parent> <reaction>"``,
     ///   ``"<parent> decay"`` or ``"<parent> fission"``). The bound holds
     ///   whatever the half-life: activity is never more than the largest
     ///   production rate so far, taken here over each step's average;
-    /// - ``fission_without_yields``: per nuclide, its ``fission_rate`` in each
-    ///   step, per barn-cm per second;
-    /// - ``unknown_fission_share``: per step, the share of the whole fission
-    ///   rate whose products are unknown.
+    /// - ``fission_without_yields``: per nuclide, its ``fission_rate`` over
+    ///   the step that ends at each state, per barn-cm per second;
+    /// - ``unknown_fission_share``: for the step that ends at each state, the
+    ///   share of the whole fission rate whose products are unknown.
+    ///
+    /// Every list is indexed as ``times``; a per-step one is 0 at index 0.
     ///
     /// Every entry names a gap of the library the run read, which is what its
     /// evaluators would need to fill it. A material whose answer rests on
@@ -377,6 +381,13 @@ impl PyTransmutationResults {
     /// ``fission_without_yields``.
     #[getter]
     fn data_gaps<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        // The per-step lists are indexed as `times`, like every other: entry
+        // 0 is the initial composition, which no step led to.
+        let per_state = |v: &[f64]| {
+            std::iter::once(0.0)
+                .chain(v.iter().copied())
+                .collect::<Vec<_>>()
+        };
         let out = PyDict::new(py);
         for (id, gaps) in &self.inner.data_gaps {
             let d = PyDict::new(py);
@@ -386,7 +397,7 @@ impl PyTransmutationResults {
             for (name, f) in gaps.produced() {
                 let e = PyDict::new(py);
                 e.set_item("atoms_per_barn_cm", f.atoms_per_barn_cm.clone())?;
-                e.set_item("production_rate", f.production_rate.clone())?;
+                e.set_item("production_rate", per_state(&f.production_rate))?;
                 e.set_item("activity_bound", f.activity_bound.clone())?;
                 e.set_item("produced_by", f.produced_by.clone())?;
                 fate.set_item(name, e)?;
@@ -395,30 +406,96 @@ impl PyTransmutationResults {
             let fission = PyDict::new(py);
             for (name, f) in &gaps.fission_without_yields {
                 let e = PyDict::new(py);
-                e.set_item("fission_rate", f.fission_rate.clone())?;
+                e.set_item("fission_rate", per_state(&f.fission_rate))?;
                 fission.set_item(name, e)?;
             }
             d.set_item("fission_without_yields", fission)?;
-            d.set_item("unknown_fission_share", gaps.unknown_fission_share.clone())?;
+            d.set_item(
+                "unknown_fission_share",
+                per_state(&gaps.unknown_fission_share),
+            )?;
             out.set_item(id, d)?;
         }
         Ok(out)
     }
 
-    /// Cumulative times [s] including t=0.
+    /// Cumulative times [s], one per state: 0 for the initial composition,
+    /// then the end of each step.
+    ///
+    /// Every per-step list and every ``step`` argument shares this index:
+    /// ``step`` 0 is the initial composition and ``step`` ``i`` the state at
+    /// ``times[i]``, which step ``i`` ends in. Something that belongs to a
+    /// step rather than a state, such as its duration, its source rate or its
+    /// reaction rates, is reported at the state the step ends in.
+    ///
+    /// Raises when a batch solved its materials on different timelines;
+    /// ``get_material_times(material_id)`` gives each one's.
     #[getter]
-    fn times(&self) -> Vec<f64> {
-        self.inner.times.clone()
+    fn times(&self) -> PyResult<Vec<f64>> {
+        self.one_timeline("times")?;
+        Ok(self.inner.times.clone())
     }
 
-    /// Timesteps used [s].
-    #[getter]
-    fn timesteps(&self) -> Vec<f64> {
-        self.inner.timesteps.clone()
+    /// Cumulative times [s] of ``material_id``'s states, indexed as its
+    /// per-step lists: ``times`` when every material shares one timeline, and
+    /// that material's own when a batch solved materials on different ones.
+    /// Empty if the material is not in the results.
+    #[pyo3(name = "get_material_times")]
+    fn times_of(&self, material_id: u32) -> Vec<f64> {
+        if self.inner.materials.contains_key(&material_id) {
+            self.inner.times_of(material_id).to_vec()
+        } else {
+            Vec::new()
+        }
     }
 
-    /// The rate each step drove a material at, one per timestep, zero for a
-    /// cooldown.
+    /// Duration of each step [s], indexed as ``times``: entry ``i`` is the
+    /// step that ends at ``times[i]``, and entry 0, the initial composition
+    /// that no step led to, is 0.
+    ///
+    /// Raises when a batch solved its materials on different timelines, as
+    /// ``times`` does.
+    #[getter]
+    fn timesteps(&self) -> PyResult<Vec<f64>> {
+        self.one_timeline("timesteps")?;
+        Ok(std::iter::once(0.0)
+            .chain(self.inner.timesteps.iter().copied())
+            .collect())
+    }
+
+    /// Time since shutdown for each state, indexed as ``times``.
+    ///
+    /// Shutdown is the end of the material's last step with a non-zero source
+    /// rate, so a cooling curve's x axis is one call; a state before it has a
+    /// negative time. A schedule that never irradiates cools from the start.
+    ///
+    /// Args:
+    ///     material_id: Material ID number.
+    ///     units (str): Time unit, ``"s"`` by default, or ``"h"``, ``"d"``,
+    ///         ``"a"`` for years and the like.
+    ///
+    /// Returns:
+    ///     list[float]: Empty if the material is not in the results, as for
+    ///     ``step_materials``.
+    ///
+    /// Examples:
+    ///     >>> # A single pulse then cooling: step 1 is shutdown, cooling follows.
+    ///     >>> years = results.cooling_times(m.id, units="a")[2:]
+    ///     >>> doses = [mat.contact_dose(units="uSv/h") for mat in results.step_materials(m.id)[2:]]
+    #[pyo3(signature = (material_id, units="s"))]
+    fn cooling_times(&self, material_id: u32, units: &str) -> PyResult<Vec<f64>> {
+        let factor = yamc_units::convert("s", units).map_err(PyValueError::new_err)?;
+        Ok(self
+            .inner
+            .cooling_times(material_id)
+            .into_iter()
+            .map(|t| t * factor)
+            .collect())
+    }
+
+    /// The rate each step drove a material at, indexed as ``times``: entry
+    /// ``i`` is the step that ends at ``times[i]``, zero for a cooldown, and
+    /// entry 0, the initial composition, is zero.
     ///
     /// A spectrum solve (``Material.transmute``, ``transmute``) gives each
     /// material's own flux magnitude in n/cm^2/s, which differs between
@@ -431,7 +508,9 @@ impl PyTransmutationResults {
     /// Returns:
     ///     List of rates, or None if the material is not in the results.
     fn get_source_rates(&self, material_id: u32) -> Option<Vec<f64>> {
-        self.inner.get_source_rates(material_id).map(|r| r.to_vec())
+        self.inner
+            .get_source_rates(material_id)
+            .map(|r| std::iter::once(0.0).chain(r.iter().copied()).collect())
     }
 
     /// Where a nuclide's uncertainty at one step comes from.
@@ -541,15 +620,28 @@ impl PyTransmutationResults {
     ///
     /// Args:
     ///     material_id: Material ID number.
-    ///     step: Schedule step index, as in ``get_reaction_rates``.
+    ///     step: The step that ends at ``times[step]``, as
+    ///         ``get_reaction_rates`` takes it.
     fn get_reaction_rate_uncertainty(
         &self,
         material_id: u32,
         step: usize,
-    ) -> Option<Vec<(String, String, Option<String>, f64, f64)>> {
-        let covariance = self.inner.rate_covariance.get(&material_id)?;
-        let rate = *self.inner.get_source_rates(material_id)?.get(step)?;
-        Some(
+    ) -> PyResult<Option<Vec<(String, String, Option<String>, f64, f64)>>> {
+        let step = self
+            .inner
+            .schedule_step(step)
+            .map_err(PyIndexError::new_err)?;
+        let Some(covariance) = self.inner.rate_covariance.get(&material_id) else {
+            return Ok(None);
+        };
+        let Some(&rate) = self
+            .inner
+            .get_source_rates(material_id)
+            .and_then(|r| r.get(step))
+        else {
+            return Ok(None);
+        };
+        Ok(Some(
             (0..covariance.len())
                 .map(|i| {
                     let label = &covariance.labels[i];
@@ -562,7 +654,7 @@ impl PyTransmutationResults {
                     )
                 })
                 .collect(),
-        )
+        ))
     }
 
     /// How much of the multigroup collapse work was shared, or ``None`` for a
@@ -636,10 +728,15 @@ impl PyTransmutationResults {
         Ok(out)
     }
 
-    /// Number of transmutation steps.
+    /// Number of steps; ``times`` and every per-step list hold one more
+    /// entry, for the initial composition.
+    ///
+    /// Raises when a batch solved its materials on different timelines, as
+    /// ``times`` does.
     #[getter]
-    fn num_steps(&self) -> usize {
-        self.inner.num_steps()
+    fn num_steps(&self) -> PyResult<usize> {
+        self.one_timeline("num_steps")?;
+        Ok(self.inner.num_steps())
     }
 
     /// Get the evolution of a specific nuclide over all timesteps.
@@ -936,7 +1033,7 @@ impl PyTransmutationResults {
     /// photon line intensities and energies and continuum normalisations when
     /// the ``"decay_photon_lines"`` source is on. The photon attenuation
     /// (XCOM), air energy absorption (NIST SRD 126), ICRP-116 dose
-    /// coefficients and the build-up factor are held at their nominal values
+    /// coefficients and the build-up factors are held at their nominal values
     /// and contribute nothing to it.
     ///
     /// With the ``"decay_photon_lines"`` source on, the band is a range:
@@ -954,45 +1051,42 @@ impl PyTransmutationResults {
     ///     step: Timestep index (0 = initial composition). As in
     ///         ``get_activity_uncertainty``, step 0 has a spread whenever the
     ///         ``"half_life"`` or ``"decay_photon_lines"`` source is sampled.
-    ///     dose_quantity (str): ``'absorbed-air'`` (Gy/h, the default) or
-    ///         ``'effective'`` (Sv/h), as ``Material.contact_dose`` takes them.
-    ///     build_up (float): Build-up factor, a plain multiplier on the answer.
+    ///     units (str): As ``Material.contact_dose`` takes it: a rate in Sv
+    ///         (``"uSv/h"``) for the effective dose, or in Gy (``"Gy/h"``, the
+    ///         default) for the absorbed dose in air.
+    ///     build_up (float | None): As ``Material.contact_dose`` takes it:
+    ///         ``None`` (the default) for the tabulated build-up per line and
+    ///         material, or a constant factor.
     ///     by_nuclide (bool): Return a ``dict[str, Estimate]`` instead of one
     ///         ``Estimate`` for the total.
-    ///     units (str | None): As ``Material.contact_dose`` takes it: ``None``
-    ///         for Gy/h or Sv/h, or a rate of the same kind such as ``"uGy/h"``
-    ///         or ``"mSv/h"``.
     ///
     /// Returns:
     ///     Estimate | dict[str, Estimate] | None: None if the transmutation
     ///     was run without ``data_uncertainty``.
-    #[pyo3(signature = (material_id, step, *, dose_quantity="absorbed-air", build_up=2.0, by_nuclide=false, units=None))]
+    #[pyo3(signature = (material_id, step, *, units="Gy/h", build_up=None, by_nuclide=false))]
     fn get_contact_dose_uncertainty(
         &self,
         py: Python<'_>,
         material_id: u32,
         step: usize,
-        dose_quantity: &str,
-        build_up: f64,
+        units: &str,
+        build_up: Option<f64>,
         by_nuclide: bool,
-        units: Option<&str>,
     ) -> PyResult<Py<PyAny>> {
-        let quantity = match dose_quantity {
-            "absorbed-air" => yani_decay::DoseQuantity::AbsorbedAir,
-            "effective" => yani_decay::DoseQuantity::Effective,
-            other => {
-                return Err(PyValueError::new_err(format!(
-                    "dose_quantity must be 'absorbed-air' or 'effective', got '{other}'"
-                )));
-            }
-        };
+        let (quantity, factor) =
+            yani_decay::DoseQuantity::from_units(units).map_err(PyValueError::new_err)?;
+        let build_up = yani_decay::BuildUp::new(build_up).map_err(PyValueError::new_err)?;
         self.derived(
             py,
             material_id,
             step,
             by_nuclide,
-            Derived::ContactDose { quantity, build_up },
-            units,
+            Derived::ContactDose {
+                quantity,
+                factor,
+                build_up,
+            },
+            None,
         )
     }
 
@@ -1518,10 +1612,11 @@ impl PyTransmutationResults {
     ///   perturbed cross section on a transport run, and the per-branch decay
     ///   emission of a parent whose branching was drawn.
     /// - ``samples`` / ``converged`` / ``convergence`` / ``hit_cap`` /
-    ///   ``unconverged``: how many replicas ran; whether every tracked sigma
-    ///   reached the target, ``convergence``, for the standard error of a
-    ///   sigma relative to it; whether the 1024-replica cap stopped the run
-    ///   first; and, worst first, every sigma that missed, as dicts of
+    ///   ``stopped_early`` / ``unconverged``: how many replicas ran; whether
+    ///   every tracked sigma reached the target, ``convergence``, for the
+    ///   standard error of a sigma relative to it; whether the 1024-replica
+    ///   cap stopped the run first; whether Ctrl-C stopped it at a block
+    ///   boundary, with the replicas done then; and, worst first, every sigma that missed, as dicts of
     ///   ``output`` (``"density"``, ``"activity"``, ``"decay_heat"`` or
     ///   ``"decay_photon_rate"``), ``nuclide`` (``None`` for a total),
     ///   ``step`` and the ``relative_standard_error`` it reached. Listed with
@@ -1696,8 +1791,9 @@ impl PyTransmutationResults {
     ///     material_id: Material ID number.
     ///
     /// Returns:
-    ///     list[dict | None] | None: one entry per schedule step, indexed as
-    ///     ``timesteps``, ``None`` for a decay-only step. ``None`` for a
+    ///     list[dict | None] | None: indexed as ``times``, entry ``i`` for the
+    ///     step that ends there, and ``None`` for the initial composition and
+    ///     for a decay-only step. ``None`` for a
     ///     material not in the results, and for every material of a solve that
     ///     is not transport-coupled, whose rates do not change over a step.
     ///
@@ -1715,6 +1811,7 @@ impl PyTransmutationResults {
             return Ok(None);
         };
         let out = PyList::empty(py);
+        out.append(py.None())?;
         for estimate in steps {
             let Some(e) = estimate else {
                 out.append(py.None())?;
@@ -1763,22 +1860,21 @@ impl PyTransmutationResults {
         })
     }
 
-    /// Composition at the end of each schedule step, without the initial one.
-    ///
-    /// Indexed as ``timesteps``, so entry ``i`` is the state at the end of step
-    /// ``i`` and pairs with ``get_reaction_rates(material_id, i)``. This is the
-    /// list ``Material.transmute`` used to return on its own. Each keeps
-    /// ``material_id``, as ``get_material`` says.
+    /// Composition at every state, indexed as ``times``: entry 0 is the
+    /// initial composition and entry ``i`` the state step ``i`` ends in, so
+    /// ``zip(results.cooling_times(mid), results.step_materials(mid))`` pairs
+    /// each with its time. Each keeps ``material_id``, as ``get_material``
+    /// says.
     ///
     /// Args:
     ///     material_id: Material ID number.
     ///
     /// Returns:
-    ///     List[Material]: One material per step; empty if the material is
-    ///     unknown or was never stepped.
+    ///     List[Material]: One material per state; empty if the material is
+    ///     unknown.
     fn step_materials(&self, material_id: u32) -> Vec<PyMaterial> {
         self.inner
-            .step_materials(material_id)
+            .materials(material_id)
             .iter()
             .map(|m| PyMaterial {
                 internal: m.clone(),
@@ -1836,15 +1932,20 @@ impl PyTransmutationResults {
     ///
     /// Raises:
     ///     ValueError: If ``element`` has no dpa: it is not in the material
-    ///         on an irradiated step, or it is a transmutation product with no
-    ///         displacement threshold energy.
+    ///         on an irradiated step, or it has no displacement threshold
+    ///         energy. With ``element`` omitted, if an element the material
+    ///         starts with has none, naming it and its atom fraction: each
+    ///         other element's dpa is still given.
     #[pyo3(signature = (material_id, element = None))]
     fn get_dpa(&self, material_id: u32, element: Option<&str>) -> PyResult<Option<Vec<f64>>> {
         let Some(damage) = self.inner.get_displacement_damage(material_id) else {
             return Ok(None);
         };
         match element {
-            None => Ok(Some(damage.dpa.clone())),
+            None => damage
+                .total_dpa()
+                .map(|dpa| Some(dpa.to_vec()))
+                .map_err(PyValueError::new_err),
             Some(el) => damage
                 .element_dpa
                 .get(el)
@@ -2069,9 +2170,9 @@ impl PyTransmutationResults {
     ///
     /// Args:
     ///     material_id: Material ID number.
-    ///     step: Schedule step index, the same index as ``timesteps`` and
-    ///         ``get_source_rates``. This is one less than the ``step`` the
-    ///         composition getters take, where 0 is the initial composition.
+    ///     step: The step, indexed as ``times``: ``step`` ``i`` is the step
+    ///         that ends at ``times[i]``, from 1 to ``num_steps``. Step 0 is
+    ///         the initial composition, which no step led to, and is refused.
     ///
     /// Returns:
     ///     dict[str, dict[str, list[tuple[str | None, float]]]] | None: parent
@@ -2082,7 +2183,7 @@ impl PyTransmutationResults {
     ///     or the step is unknown.
     ///
     /// Examples:
-    ///     >>> rates = results.get_reaction_rates(material_id=1, step=0)
+    ///     >>> rates = results.get_reaction_rates(material_id=1, step=1)
     ///     >>> rates["Fe56"]["(n,gamma)"]
     ///     [('Fe57', 1.7e-09)]
     ///     >>> # share of Mn56 production arriving down each route
@@ -2098,8 +2199,14 @@ impl PyTransmutationResults {
         py: Python<'_>,
         material_id: u32,
         step: usize,
-    ) -> Option<Py<PyAny>> {
-        let edges = self.inner.get_reaction_rates(material_id, step)?;
+    ) -> PyResult<Option<Py<PyAny>>> {
+        let step = self
+            .inner
+            .schedule_step(step)
+            .map_err(PyIndexError::new_err)?;
+        let Some(edges) = self.inner.get_reaction_rates(material_id, step) else {
+            return Ok(None);
+        };
         let out = PyDict::new(py);
         for (parent, kinds) in edges {
             let per_kind = PyDict::new(py);
@@ -2112,7 +2219,7 @@ impl PyTransmutationResults {
             }
             out.set_item(parent.as_str(), per_kind).unwrap();
         }
-        Some(out.into_any().unbind())
+        Ok(Some(out.into_any().unbind()))
     }
 
     /// One channel's reaction rate over one step, resolved onto the groups of
@@ -2143,7 +2250,8 @@ impl PyTransmutationResults {
     ///     nuclide: The parent the reaction happens on, e.g. ``"W186"``.
     ///     kind: The reaction, spelled as the chain spells it, e.g.
     ///         ``"(n,gamma)"``.
-    ///     step: Schedule step index, as ``get_reaction_rates`` takes it.
+    ///     step: The step that ends at ``times[step]``, as
+    ///         ``get_reaction_rates`` takes it.
     ///
     /// Returns:
     ///     dict | None: ``boundaries``, the group boundaries [eV] ascending and
@@ -2158,7 +2266,7 @@ impl PyTransmutationResults {
     ///
     /// Examples:
     ///     >>> spectrum = results.get_reaction_rate_spectrum(
-    ///     ...     material_id=1, nuclide="W186", kind="(n,gamma)", step=0
+    ///     ...     material_id=1, nuclide="W186", kind="(n,gamma)", step=1
     ///     ... )
     ///     >>> sum(spectrum["rates"])  # the collapsed rate
     ///     1.9e-09
@@ -2176,6 +2284,10 @@ impl PyTransmutationResults {
         kind: &str,
         step: usize,
     ) -> PyResult<Option<Py<PyAny>>> {
+        let step = self
+            .inner
+            .schedule_step(step)
+            .map_err(PyIndexError::new_err)?;
         if self
             .inner
             .detached()
@@ -2227,8 +2339,8 @@ impl PyTransmutationResults {
     ///
     /// Args:
     ///     material_id: Material ID number.
-    ///     step: Schedule step index, the same index ``get_reaction_rates``
-    ///         takes, which is one less than the composition getters' step.
+    ///     step: The step that ends at ``times[step]``, as
+    ///         ``get_reaction_rates`` takes it.
     ///
     /// Returns:
     ///     list[dict] | None: one entry per splitting channel, most produced
@@ -2240,7 +2352,7 @@ impl PyTransmutationResults {
     ///     last rather than being dropped.
     ///
     /// Examples:
-    ///     >>> results.get_isomeric_branching(material_id=1, step=0)[0]
+    ///     >>> results.get_isomeric_branching(material_id=1, step=1)[0]
     ///     {'parent': 'W186', 'reaction': '(n,2n)', 'production': 9.35e-14,
     ///      'split': [('W185_m1', 0.535), ('W185', 0.465)]}
     fn get_isomeric_branching(
@@ -2250,6 +2362,10 @@ impl PyTransmutationResults {
         step: usize,
     ) -> PyResult<Option<Py<PyAny>>> {
         self.require_chain("get_isomeric_branching")?;
+        let step = self
+            .inner
+            .schedule_step(step)
+            .map_err(PyIndexError::new_err)?;
         let Some(channels) = self.inner.get_isomeric_branching(material_id, step) else {
             return Ok(None);
         };
@@ -2312,7 +2428,8 @@ impl PyTransmutationResults {
     ///
     /// Args:
     ///     material_id: Material ID number.
-    ///     step: Schedule step index, as ``get_reaction_rates`` takes it.
+    ///     step: The step that ends at ``times[step]``, as
+    ///         ``get_reaction_rates`` takes it.
     ///
     /// Returns:
     ///     dict | None: ``channels``, ``dropped``, ``unmodelled_mt5``,
@@ -2343,7 +2460,7 @@ impl PyTransmutationResults {
     ///     first. Empty for a decay-only step.
     ///
     /// Examples:
-    ///     >>> report = results.get_branching_report(material_id=1, step=0)
+    ///     >>> report = results.get_branching_report(material_id=1, step=1)
     ///     >>> report["channels"][0]["representation"]
     ///     'absolute'
     ///     >>> # A Nb93 foil, transmutation_branch_ratios = ["irdff-ii", "endf-b8.1"]
@@ -2357,6 +2474,10 @@ impl PyTransmutationResults {
         material_id: u32,
         step: usize,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let step = self
+            .inner
+            .schedule_step(step)
+            .map_err(PyIndexError::new_err)?;
         let Some(report) = self.inner.get_branching_report(material_id, step) else {
             return Ok(None);
         };
@@ -2438,7 +2559,8 @@ impl PyTransmutationResults {
     /// Args:
     ///     material_id: Material ID number.
     ///     product: The nuclide whose production is being explained.
-    ///     step: Schedule step index, as ``get_reaction_rates`` takes it.
+    ///     step: The step that ends at ``times[step]``, as
+    ///         ``get_reaction_rates`` takes it.
     ///     reaction_depth (int): Neutron reactions a route may use. 1 is what
     ///         the published pathway tables carry.
     ///     decay_depth (int): Decays a route may follow after them.
@@ -2455,7 +2577,7 @@ impl PyTransmutationResults {
     ///     material, the step, or the chain is unknown.
     ///
     /// Examples:
-    ///     >>> for r in results.get_production_routes(1, "W185", 0):
+    ///     >>> for r in results.get_production_routes(1, "W185", 1):
     ///     ...     print(f"{r['route']:<32} {r['share']:.1%}")
     ///     W186(n,2n)W185_m1(IT)W185        53.0%
     ///     W186(n,2n)W185                   46.8%
@@ -2470,6 +2592,10 @@ impl PyTransmutationResults {
         decay_depth: usize,
     ) -> PyResult<Option<Py<PyAny>>> {
         self.require_chain("get_production_routes")?;
+        let step = self
+            .inner
+            .schedule_step(step)
+            .map_err(PyIndexError::new_err)?;
         let Some(routes) = self.inner.get_production_routes(
             material_id,
             product,
@@ -2593,11 +2719,31 @@ impl PyTransmutationResults {
     }
 
     fn __repr__(&self) -> String {
+        let steps = if self.inner.own_timelines.is_empty() {
+            self.inner.num_steps().to_string()
+        } else {
+            "per material".to_string()
+        };
         format!(
-            "TransmutationResults(steps={}, materials={})",
-            self.inner.num_steps(),
+            "TransmutationResults(steps={steps}, materials={})",
             self.inner.materials.len()
         )
+    }
+}
+
+impl PyTransmutationResults {
+    /// Refuse a getter that answers for every material at once when the
+    /// materials do not share one timeline.
+    fn one_timeline(&self, getter: &str) -> PyResult<()> {
+        if self.inner.own_timelines.is_empty() {
+            return Ok(());
+        }
+        let mut ids: Vec<u32> = self.inner.materials.keys().copied().collect();
+        ids.sort_unstable();
+        Err(PyValueError::new_err(format!(
+            "{getter}: materials {ids:?} were solved on different timelines; \
+             get_material_times(material_id) gives each one's"
+        )))
     }
 }
 
@@ -2621,10 +2767,13 @@ impl PyTransmutationResults {
     }
 
     /// Wrap a finished solve, warning once (a ``UserWarning``) when its
-    /// answer rests on data the libraries do not give. Every transmutation
-    /// entry point of both packages returns through this, so they warn alike.
+    /// answer rests on data the libraries do not give: on every gap with
+    /// ``verbose`` ``"data_gaps"``, else on those large enough to matter.
+    /// Every transmutation entry point of both packages returns through this,
+    /// so they warn alike.
     pub fn from_run(py: Python<'_>, inner: TransmutationResults) -> PyResult<Self> {
-        if let Some(summary) = inner.data_gaps_summary() {
+        let all = yamc_nuclide::output::verbose().data_gaps();
+        if let Some(summary) = inner.data_gaps_summary(all) {
             let message = std::ffi::CString::new(summary)
                 .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
             PyErr::warn(
@@ -2654,9 +2803,7 @@ impl PyTransmutationResults {
         // A contact dose is converted by a constant factor; activity and decay
         // heat by the core, which knows the volume and the density.
         let dose_factor = match which {
-            Derived::ContactDose { quantity, .. } => {
-                quantity.unit_factor(units).map_err(PyValueError::new_err)?
-            }
+            Derived::ContactDose { factor, .. } => factor,
             _ => 1.0,
         };
         let unit = units.unwrap_or_default();
@@ -2670,15 +2817,15 @@ impl PyTransmutationResults {
                     self.inner
                         .decay_heat_uncertainty_by_nuclide_in(material_id, step, &chain, unit)
                 }
-                Derived::ContactDose { quantity, build_up } => {
-                    self.inner.contact_dose_uncertainty_by_nuclide(
-                        material_id,
-                        step,
-                        &chain,
-                        quantity,
-                        build_up,
-                    )
-                }
+                Derived::ContactDose {
+                    quantity, build_up, ..
+                } => self.inner.contact_dose_uncertainty_by_nuclide(
+                    material_id,
+                    step,
+                    &chain,
+                    quantity,
+                    build_up,
+                ),
             }
             .map_err(PyValueError::new_err)?;
             let Some(breakdown) = breakdown else {
@@ -2693,21 +2840,26 @@ impl PyTransmutationResults {
             }
             Ok(out.into_any().unbind())
         } else {
-            let total =
-                match which {
-                    Derived::Activity => {
-                        self.inner
-                            .activity_uncertainty_in(material_id, step, &chain, unit)
-                    }
-                    Derived::DecayHeat => {
-                        self.inner
-                            .decay_heat_uncertainty_in(material_id, step, &chain, unit)
-                    }
-                    Derived::ContactDose { quantity, build_up } => self
-                        .inner
-                        .contact_dose_uncertainty(material_id, step, &chain, quantity, build_up),
+            let total = match which {
+                Derived::Activity => {
+                    self.inner
+                        .activity_uncertainty_in(material_id, step, &chain, unit)
                 }
-                .map_err(PyValueError::new_err)?;
+                Derived::DecayHeat => {
+                    self.inner
+                        .decay_heat_uncertainty_in(material_id, step, &chain, unit)
+                }
+                Derived::ContactDose {
+                    quantity, build_up, ..
+                } => self.inner.contact_dose_uncertainty(
+                    material_id,
+                    step,
+                    &chain,
+                    quantity,
+                    build_up,
+                ),
+            }
+            .map_err(PyValueError::new_err)?;
             match total {
                 None => Ok(py.None()),
                 Some(estimate) => {

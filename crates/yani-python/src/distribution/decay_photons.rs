@@ -30,7 +30,7 @@ pub fn resolve_chain(chain_use: ChainUse) -> PyResult<LoadedChain> {
     let loaded = yani_transmute::load_chain_sources(&sources).map_err(|e| {
         pyo3::exceptions::PyIOError::new_err(format!("Failed to load transmutation chain: {e}"))
     })?;
-    if yamc_nuclide::load_logging_enabled() {
+    if yamc_nuclide::output::verbose().nuclear_data() {
         let sources: Vec<&str> = loaded
             .branch
             .sources()

@@ -76,6 +76,7 @@ fn fixture(name: &str, into: &Path) -> PathBuf {
         "Li6.ace" => include_bytes!("../../endf/fixtures/Li6.ace.xz"),
         "photoat-001_H_000.endf" => include_bytes!("../../endf/fixtures/photoat-001_H_000.endf.xz"),
         "atom-001_H_000.endf" => include_bytes!("../../endf/fixtures/atom-001_H_000.endf.xz"),
+        "n-003_Li_006.endf" => include_bytes!("fixtures/n-003_Li_006.endf.xz"),
         other => panic!("no such fixture: {other}"),
     };
     let mut out = Vec::new();
@@ -176,27 +177,17 @@ fn a_marked_directory_missing_a_required_table_is_not_complete() {
 
 /// The transport scope's wider set, when this machine can produce one.
 ///
-/// Needs NJOY and a real evaluation: the transport route refuses ACE, since an
-/// ACE table carries no MF=1/MT=458. Announces a loud
-/// skip rather than passing quietly, as the other NJOY-gated tests here do.
+/// Needs NJOY: the transport route refuses ACE, since an ACE table carries no
+/// MF=1/MT=458. Announces a loud skip rather than passing quietly without it,
+/// as the other NJOY-gated tests here do.
 #[test]
 fn a_finished_neutron_transport_conversion_is_complete() {
-    let evaluation =
-        yamc_test_cache::endf_evaluations().join("neutrons-version.VIII.1/n-003_Li_006.endf");
-    if !evaluation.is_file() {
-        eprintln!("SKIP: no ENDF/B-VIII.1 Li6 evaluation; this test checked nothing");
-        return;
-    }
-    if std::process::Command::new("njoy")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        eprintln!("SKIP: no njoy on PATH; this test checked nothing");
+    if !yamc_test_cache::njoy_on_path() {
         return;
     }
 
     let tmp = tempfile::tempdir().expect("tempdir");
+    let evaluation = fixture("n-003_Li_006.endf", tmp.path());
     let dir = yamc_convert::entry::convert_neutron_transport(
         &yamc_convert::entry::Source::Endf {
             path: &evaluation,

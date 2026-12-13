@@ -902,7 +902,7 @@ fn tracking_mode_round_trips_through_string() {
 // ===========================================================================
 //
 // Phase 4 added photons to the pure-Woodcock loop: photon sources,
-// coupled neutron->photon production, and D1S decay photons (all three
+// coupled neutron->photon production, and N1S decay photons (all three
 // share the banked-secondary transport path). These tests verify the
 // photon branch runs and is statistically equivalent to surface tracking.
 

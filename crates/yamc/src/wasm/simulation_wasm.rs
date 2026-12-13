@@ -463,8 +463,8 @@ impl WasmSimulation {
             source_dist_json.as_deref(),
             Some(&presampled),
             // The wasm path rejects mesh-geometry models and cannot load a
-            // filled model at all (fills do not round-trip from JSON), so there
-            // is never a fill to render here.
+            // model with bodies at all (bodies do not round-trip from JSON), so
+            // there is never a body to render here.
             false,
             Some(&surface_table),
         ))
@@ -796,6 +796,7 @@ impl WasmSimulation {
             max_runtime: None,
             data_uncertainty: None,
             convergence: Default::default(),
+            weight_window_maps: false,
         };
 
         // Captured before the &mut borrow of `geometry` below. Photon data

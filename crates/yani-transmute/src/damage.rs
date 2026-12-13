@@ -45,14 +45,17 @@
 //! composition without MT=444 is refused instead, because the material being
 //! irradiated cannot be assessed without it.
 //!
-//! Every element of the starting composition needs a displacement threshold
-//! energy, from the defaults in [`yamc_element::displacement`] or the request,
-//! and is refused otherwise. An element that only appears as a transmutation
-//! product (hydrogen and helium from `(n,p)` and `(n,a)`, rhenium from
-//! tungsten) and has neither contributes its damage energy to the damage
-//! energy totals, but no dpa, and is listed in
-//! [`DisplacementDamage::without_displacement_energy`] with the largest atom
-//! fraction it reached.
+//! An element with no displacement threshold energy, from the defaults in
+//! [`yamc_element::displacement`] or the request, is never given a guessed
+//! one. It contributes its damage energy to the damage energy totals, but no
+//! dpa, and is listed in [`DisplacementDamage::without_displacement_energy`]
+//! with the largest atom fraction it reached. Every other element's dpa is
+//! unaffected, so a steel's iron dpa, the figure its limits are quoted in,
+//! needs no threshold for its nitrogen or silicon. The material total dpa
+//! does: one of the starting composition without a threshold makes
+//! [`DisplacementDamage::total_dpa`] refuse, naming it and its atom fraction.
+//! A transmutation product without one (hydrogen and helium from `(n,p)` and
+//! `(n,a)`, rhenium from tungsten) is left out of the total, as before.
 //!
 //! # Uncertainty
 //!
@@ -145,31 +148,6 @@ impl DamageRequest {
             None => default_displacement_energy(symbol),
         }
     }
-
-    /// Refuse a starting composition holding an element with no displacement
-    /// threshold energy. Checked before the solve, so the refusal costs
-    /// nothing.
-    pub(crate) fn check_composition(&self, material: &Material) -> Result<(), String> {
-        let mut missing: Vec<String> = elements_of(&material.nuclides)
-            .into_iter()
-            .filter(|el| self.displacement_energy(el).is_none())
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
-        }
-        missing.sort();
-        let example = missing
-            .iter()
-            .map(|el| format!("\"{el}\": ..."))
-            .collect::<Vec<_>>()
-            .join(", ");
-        Err(format!(
-            "no displacement threshold energy is known for {}: neither ASTM E521 nor the \
-             OECD-NEA 2015 report (NEA/NSC/DOC(2015)9) gives one, and it is not guessed. \
-             Supply it in eV with displacement_energies={{{example}}}.",
-            missing.join(", ")
-        ))
-    }
 }
 
 /// Displacement damage for one material over the schedule.
@@ -200,9 +178,45 @@ pub struct DisplacementDamage {
     /// threshold energy, each with the largest atom fraction it reached there.
     /// Their damage energy is counted; their dpa is not.
     pub without_displacement_energy: BTreeMap<String, f64>,
+    /// Elements of the starting composition with no displacement threshold
+    /// energy, each with its atom fraction there: what keeps
+    /// [`Self::total_dpa`] from answering.
+    #[serde(default)]
+    pub total_dpa_without: BTreeMap<String, f64>,
     /// Every uncertainty replica's series, when the transmutation also asked
     /// for nuclear-data uncertainty.
     pub replicas: Option<DamageReplicas>,
+}
+
+impl DisplacementDamage {
+    /// The material total dpa, which needs a displacement threshold energy
+    /// for every element of the starting composition; the error names the
+    /// ones without and their atom fractions. Each element's own dpa
+    /// (`element_dpa`) needs only its own.
+    pub fn total_dpa(&self) -> Result<&[f64], String> {
+        if self.total_dpa_without.is_empty() {
+            return Ok(&self.dpa);
+        }
+        let named = self
+            .total_dpa_without
+            .iter()
+            .map(|(el, f)| format!("{el} ({:.3}% of the atoms)", 100.0 * f))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let example = self
+            .total_dpa_without
+            .keys()
+            .map(|el| format!("\"{el}\": ..."))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Err(format!(
+            "the material total dpa needs a displacement threshold energy for every element \
+             it starts with, and none is known for {named}: neither ASTM E521 nor the \
+             OECD-NEA 2015 report (NEA/NSC/DOC(2015)9) gives one, and it is not guessed. \
+             Each element's own dpa needs only its own threshold (element=\"Fe\", say); for \
+             the total, supply the missing ones in eV with displacement_energies={{{example}}}."
+        ))
+    }
 }
 
 /// The damage series of every uncertainty replica, indexed
@@ -631,9 +645,21 @@ pub(crate) fn accumulate(
             elements.extend(elements_of(states[i + 1]));
         }
     }
+    let start_total: f64 = states[0].values().map(|n| n.max(0.0)).sum();
     for el in &elements {
         out.element_damage_energy
             .insert(el.clone(), vec![0.0; n_states]);
+        if request.displacement_energy(el).is_none() && start_total > 0.0 {
+            let atoms: f64 = states[0]
+                .iter()
+                .filter(|(name, n)| **n > 0.0 && element_symbol_from_nuclide(name) == *el)
+                .map(|(_, n)| *n)
+                .sum();
+            if atoms > 0.0 {
+                out.total_dpa_without
+                    .insert(el.clone(), atoms / start_total);
+            }
+        }
         match request.displacement_energy(el) {
             Some(ed) => {
                 out.displacement_energies.insert(el.clone(), ed);
@@ -768,7 +794,10 @@ impl crate::results::TransmutationResults {
             return Ok(None);
         };
         let (nominal, samples) = match (series, element) {
-            (Series::Dpa, None) => (&damage.dpa, &replicas.dpa),
+            (Series::Dpa, None) => {
+                damage.total_dpa()?;
+                (&damage.dpa, &replicas.dpa)
+            }
             (Series::DamageEnergy, None) => (&damage.damage_energy, &replicas.damage_energy),
             (Series::Dpa, Some(el)) => (
                 damage.element_dpa.get(el).ok_or_else(|| {
@@ -1010,22 +1039,25 @@ mod tests {
     }
 
     #[test]
-    fn a_composition_element_without_e_d_is_refused() {
-        let mut m = Material::new(
-            HashMap::from([("Li6".to_string(), 1.0)]),
-            "atom",
-            "sum",
-            None,
-        )
-        .unwrap();
-        m.nuclides.insert("Li6".to_string(), 0.05);
-        let err = DamageRequest::default().check_composition(&m).unwrap_err();
+    fn a_starting_element_without_e_d_blocks_only_the_total() {
+        let m = map(&[("Fe56", 0.95), ("Li6", 0.05)]);
+        let states = [&m, &m];
+        let d = rates(&[("Fe56", Some(1e-9)), ("Li6", Some(1e-9))]);
+        let steps = [(300.0, Some((0, 1.0)))];
+        let out = accumulate(
+            &states,
+            &steps,
+            std::slice::from_ref(&d),
+            &DamageRequest::default(),
+        );
+        let err = out.total_dpa().unwrap_err();
         assert!(
-            err.contains("Li") && err.contains("displacement_energies"),
+            err.contains("Li") && err.contains("5") && err.contains("displacement_energies"),
             "{err}"
         );
+        assert!(out.element_dpa["Fe"][1] > 0.0);
         let ok = DamageRequest::new([("Li".to_string(), 25.0)]).unwrap();
-        assert!(ok.check_composition(&m).is_ok());
+        assert!(accumulate(&states, &steps, &[d], &ok).total_dpa().is_ok());
     }
 
     #[test]

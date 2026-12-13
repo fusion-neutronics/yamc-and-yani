@@ -37,9 +37,11 @@ use yamc_nuclide::config::ChainUse;
 ///         material, or one per material in the same order. Each material's
 ///         schedule carries its own spectra (the pulse sources) and flux
 ///         magnitudes (the pulse rates), which is how each cell of a mesh gets
-///         its own flux. They must share one timeline, the same durations and
-///         irradiation on the same steps, because the result has one series of
-///         times.
+///         its own flux. Materials on different timelines (durations, or
+///         which steps irradiate) are solved one timeline at a time into the
+///         one result, each with its own ``get_material_times(material_id)``; with
+///         ``processing``, which solves its materials together, they must
+///         share one.
 ///     data_uncertainty (DataUncertainty, optional): Nuclear-data uncertainty,
 ///         applied to every material as ``Material.transmute`` applies it to
 ///         one. The same seed perturbs a given evaluation the same way in every

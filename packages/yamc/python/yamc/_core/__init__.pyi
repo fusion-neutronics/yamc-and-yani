@@ -13,8 +13,10 @@ from . import _decay_photons as _decay_photons
 from . import materials as materials
 __all__ = [
     "AngleDistribution",
+    "Body",
     "BoundingBox",
     "Cell",
+    "CellOverlap",
     "ClearanceResult",
     "Cone",
     "ConicalFrustum",
@@ -47,6 +49,7 @@ __all__ = [
     "NeutronSource",
     "Nuclide",
     "OffsetSurface",
+    "OverlapReport",
     "Particle",
     "ParticleTrack",
     "PhotonCoefficients",
@@ -64,6 +67,7 @@ __all__ = [
     "RegularRectangularMesh",
     "SceneFaceOutput",
     "ScorePdf",
+    "ShutdownDoseWeightWindows",
     "Sphere",
     "StatisticalChecks",
     "Surface",
@@ -97,17 +101,22 @@ __all__ = [
     "convert_photonuclear",
     "convert_transmutation",
     "cooldown_steps",
+    "cooldown_to",
     "create_test_reaction_product",
+    "download_library",
     "enriched",
     "generate_library",
+    "generate_shutdown_dose_weight_windows",
     "get_neutron_cross_section_data",
     "get_photon_cross_section_data",
     "get_transmutation_branch_ratios",
     "get_transmutation_decay_data",
     "get_transmutation_fission_yields",
     "get_transmutation_reactions",
+    "get_verbose",
     "group_structure",
     "group_structure_names",
+    "largest_contributors",
     "lookup_neutron_cross_section_data",
     "lookup_photon_cross_section_data",
     "mesh_face",
@@ -115,6 +124,7 @@ __all__ = [
     "mesh_faces_scene_resolved",
     "mesh_to_arrow",
     "mesh_volume_rs",
+    "pulse_train",
     "radionuclide_production",
     "read_element_from_arrow",
     "read_nuclide_from_arrow",
@@ -129,6 +139,7 @@ __all__ = [
     "set_transmutation_decay_data",
     "set_transmutation_fission_yields",
     "set_transmutation_reactions",
+    "set_verbose",
     "simulate_shutdown_dose",
     "solid_contact_samples",
     "solid_open_edges",
@@ -160,6 +171,110 @@ class AngleDistribution:
         r"""
         Sample scattering cosine (mu) for a given incoming energy
         """
+
+@typing.final
+class Body:
+    r"""
+    A body: geometry in its own local frame, placed inside a host cell.
+    
+    A body is either a list of :class:`Cell` objects (a CSG universe,
+    defined in the body's own frame) or a :class:`MeshGeometry` (a CAD
+    body). Give it to a host cell with ``Cell(bodies=[...])``. The placed
+    body overlays its host: a point inside one of the body's cells belongs
+    to that cell, and anywhere else inside the host region belongs to the
+    host, whose own material fills the space around the body. No region
+    has to be cut to make room for it.
+    
+    ``translation`` and ``rotation`` place the body in the host's frame.
+    A named body can be moved, or taken out, between the configurations of
+    a model (for example between the steps of a shutdown dose schedule).
+    
+    The geometry checks that the body lies inside its host (unless
+    ``allow_clipping``), and that bodies sharing a host do not overlap.
+    A CSG body's cells must be bounded, and their surfaces must transmit
+    (the host's surfaces bound the problem) and belong to this body alone.
+    
+    Examples:
+        >>> import yamc
+        >>> steel = yamc.Material(composition={"Fe": 1.0}, density=7.874)
+        >>> ball = yamc.Sphere(radius=10.0)
+        >>> plug = yamc.Body(
+        ...     name="port plug",
+        ...     cells=[yamc.Cell(region=ball.below, material=steel)],
+        ...     translation=(0.0, 0.0, 50.0),
+        ... )
+        >>> hall_box = yamc.Sphere(radius=500.0, boundary="vacuum")
+        >>> hall = yamc.Cell(region=hall_box.below, name="hall", bodies=[plug])
+        >>> geometry = yamc.Geometry([hall])
+    """
+    @property
+    def name(self) -> typing.Optional[builtins.str]:
+        r"""
+        The body's name, or None.
+        """
+    @property
+    def cells(self) -> builtins.list[Cell]:
+        r"""
+        The body's cells, in its local frame, or an empty list for a mesh
+        body.
+        """
+    @property
+    def mesh(self) -> MeshGeometry | None:
+        r"""
+        The body's MeshGeometry, or None for a CSG body.
+        """
+    @property
+    def translation(self) -> tuple[builtins.float, builtins.float, builtins.float]:
+        r"""
+        Placement of the body in the host's frame, in cm.
+        
+        Returns:
+            (x, y, z) tuple
+        """
+    @property
+    def rotation(self) -> tuple[builtins.float, builtins.float, builtins.float]:
+        r"""
+        Rotation of the body in degrees about the x, y, z axes, applied in
+        that order before the translation.
+        
+        Returns:
+            (rx, ry, rz) tuple
+        """
+    @property
+    def allow_clipping(self) -> builtins.bool:
+        r"""
+        Whether the body may protrude past its host region (clipped by the
+        host's surfaces).
+        """
+    def __new__(cls, name: typing.Optional[builtins.str] = None, cells: typing.Optional[typing.Sequence[Cell]] = None, mesh: MeshGeometry | None = None, translation: typing.Optional[tuple[builtins.float, builtins.float, builtins.float]] = None, rotation: typing.Optional[tuple[builtins.float, builtins.float, builtins.float]] = None, allow_clipping: builtins.bool = False) -> Body:
+        r"""
+        Create a body from cells or a mesh.
+        
+        Args:
+            name: Optional name. A body is moved between configurations
+                by its name, so a body that moves needs one; names must be
+                unique within a geometry. A mesh body's cells are named
+                after it (``"name/volume"``), or after the host cell when
+                it has none.
+            cells: The body's cells, in its local frame (a CSG body). Each
+                must be bounded. Give these cells to the body only, not to
+                the :class:`Geometry` as well.
+            mesh: A :class:`MeshGeometry` (a CAD body). Its volumes keep
+                their own materials; it must not set an implicit complement
+                material, since the host cell's material fills the space
+                around the body.
+            translation: Optional (x, y, z) placement of the body in the
+                host's frame, in cm.
+            rotation: Optional (rx, ry, rz) rotation of the body in degrees
+                about the x, then y, then z axes, applied before the
+                translation.
+            allow_clipping: Permit the body to protrude past its host
+                region; the protruding part is clipped by the host's
+                surfaces. Without it, a protruding body is an error. A
+                clipped body's cells, and materials only they hold, have no
+                volume until ``Geometry.calculate_volume`` estimates it.
+        """
+    def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class BoundingBox:
@@ -221,15 +336,16 @@ class Cell:
     boolean operators ``&``, ``|``, ``~`` and the halfspace operators
     ``+``, ``-``) with an optional :class:`Material`. Cells with no
     material are void -- particles free-stream through them with no
-    interactions. Each cell may carry an optional integer id and string
-    name; ids are auto-assigned when the cell is added to a
-    :class:`Geometry` if the user did not set one.
+    interactions. Every cell has an integer id from construction: the
+    ``id=`` given, or else a fresh one, as materials and surfaces do, so a
+    :class:`Tally` can filter on a cell before its :class:`Geometry` is
+    built. A cell may also carry a string name.
     
-    A cell may also be *filled* by a :class:`MeshGeometry` (a
-    triangulated CAD body): inside the cell's region a particle is
-    either inside one of the mesh volumes (that volume's material) or in
-    the gap (the cell's own ``material``, which acts as the complement).
-    ``translation`` and ``rotation`` place the body in the CSG frame.
+    A cell may also host *bodies* (see :class:`Body`): geometry in its
+    own frame, CSG cells or a CAD mesh, placed inside the cell's region.
+    A point inside a body's cells belongs to them; anywhere else in the
+    region belongs to this cell, whose ``material`` fills the space around
+    the bodies.
     
     Examples:
         >>> import yamc
@@ -250,10 +366,11 @@ class Cell:
     @property
     def volume(self) -> typing.Optional[builtins.float]:
         r"""
-        Volume of the cell in cm^3.
+        Volume of the cell in cm^3: the one given, the exact one for a
+        region with a provable closed form, or the last calculated.
         
         Returns:
-            Float volume or None if not set
+            Float volume or None if not known
         """
     @volume.setter
     def volume(self, value: typing.Optional[builtins.float]) -> None: ...
@@ -280,35 +397,12 @@ class Cell:
             void cells
         """
     @property
-    def fill(self) -> MeshGeometry | None:
+    def bodies(self) -> builtins.list[Body]:
         r"""
-        Mesh body filling this cell.
+        Bodies placed in this cell.
         
         Returns:
-            MeshGeometry or None for an ordinary cell
-        """
-    @property
-    def translation(self) -> typing.Optional[tuple[builtins.float, builtins.float, builtins.float]]:
-        r"""
-        Placement of the fill body in the CSG frame, in cm.
-        
-        Returns:
-            (x, y, z) tuple or None
-        """
-    @property
-    def rotation(self) -> typing.Optional[tuple[builtins.float, builtins.float, builtins.float]]:
-        r"""
-        Rotation of the fill body in degrees about the CSG-frame x, y, z
-        axes, applied in that order before the translation.
-        
-        Returns:
-            (rx, ry, rz) tuple or None
-        """
-    @property
-    def allow_clipping(self) -> builtins.bool:
-        r"""
-        Whether the fill body may protrude past the region (clipped by
-        the CSG surface).
+            List of Body objects (empty for a cell without bodies)
         """
     def __repr__(self) -> builtins.str: ...
     def distance_to_surface(self, point: tuple[builtins.float, builtins.float, builtins.float], direction: tuple[builtins.float, builtins.float, builtins.float]) -> typing.Optional[builtins.float]:
@@ -319,29 +413,26 @@ class Cell:
         r"""
         Return the boundary type and distance to the closest surface, or None if no intersection
         """
-    def __new__(cls, region: Region, id: typing.Optional[builtins.int] = None, name: typing.Optional[builtins.str] = None, material: typing.Optional[Material] = None, volume: typing.Optional[builtins.float] = None, fill: MeshGeometry | None = None, translation: typing.Optional[tuple[builtins.float, builtins.float, builtins.float]] = None, rotation: typing.Optional[tuple[builtins.float, builtins.float, builtins.float]] = None, allow_clipping: builtins.bool = False) -> Cell:
+    def __new__(cls, region: Region, id: typing.Optional[builtins.int] = None, name: typing.Optional[builtins.str] = None, material: typing.Optional[Material] = None, volume: typing.Optional[builtins.float] = None, bodies: typing.Optional[typing.Sequence[Body]] = None) -> Cell:
         r"""
-        Create a cell from a region, with an optional material and an
-        optional mesh fill.
+        Create a cell from a region, with an optional material and optional
+        bodies.
         
         Args:
             region: CSG region bounding the cell.
-            id: Optional unique integer id (auto-assigned by Geometry).
+            id: Optional unique integer id. Without one the cell gets a
+                fresh id that no other cell in the process has used.
             name: Optional name label.
-            material: Material for the cell. When ``fill`` is given this
-                is the complement, filling the region minus the mesh body.
-            volume: Optional known volume in cm^3.
-            fill: Optional :class:`MeshGeometry` body embedded in the
-                cell. Its volumes keep their own materials; the cell's
-                CSG surfaces still bound everything.
-            translation: Optional (x, y, z) placement of the fill body in
-                the CSG frame, in cm.
-            rotation: Optional (rx, ry, rz) rotation of the fill body in
-                degrees about the CSG-frame x, then y, then z axes,
-                applied before the translation.
-            allow_clipping: Permit the fill body to protrude past the
-                region; the protruding part is clipped by the CSG surface.
-                Without it, a protruding fill is a construction error.
+            material: Material for the cell. With ``bodies`` it fills the
+                region around them.
+            volume: Optional known volume in cm^3. When not given, a cell
+                without bodies whose region has a provable closed form (a
+                sphere, torus, cylinder or cone closed by planes across its
+                axis, a polyhedron of planes, or shells, pipes and holes made
+                from these) takes its exact volume.
+            bodies: Optional list of :class:`Body` objects placed in the
+                cell: CSG cells or a CAD :class:`MeshGeometry`, each in its
+                own frame. The cell's surfaces still bound everything.
         """
     def bounding_box(self) -> BoundingBox:
         r"""
@@ -362,30 +453,38 @@ class Cell:
         Returns:
             True if the point is inside the cell, False otherwise
         """
-    def calculate_volume(self, samples: builtins.int = 100000, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> VolumeResult:
+    def calculate_volume(self, samples: typing.Optional[builtins.int] = None, max_runtime: float | tuple[float, str] | None = None, relative_error: typing.Optional[builtins.float] = None, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> VolumeResult:
         r"""
-        Estimate the volume of this cell by stochastic sampling.
+        The volume of this cell: exact where its region has a provable closed
+        form and it hosts no bodies, otherwise estimated by stochastic sampling.
         
-        Sets `cell.volume` to the estimated value and returns a VolumeResult.
-        For a cell with a mesh ``fill`` the estimate covers the complement
-        only (the region minus the placed body), which is the space the
-        cell's own material occupies.
+        Sets `cell.volume` to the result and returns a VolumeResult.
+        For a cell with bodies the estimate covers the space around them
+        only (the region minus the bodies at their own placement), which is
+        the space the cell's own material occupies.
         
         Args:
-            samples: Number of random points to sample (default 100,000)
+            samples: Samples to take.
+            max_runtime: Wall-time limit: seconds, or a ``(value, unit)``
+                tuple. A run stopped by time is not reproducible.
+            relative_error: Relative standard deviation to reach, such as
+                0.01. Alone, a volume no sample lands in stops after 100,000
+                samples with ``stop_reason="no_hits"``.
             bounding_box: Optional BoundingBox to sample within. Defaults to the cell's region bounding box.
             seed: Optional RNG seed for reproducibility (default 1)
         
+        The first condition met stops the run; with none given, it takes
+        100,000 samples.
+        
         Returns:
-            VolumeResult with volume, std_dev, and num_hits
+            VolumeResult with volume, std_dev, num_hits, samples and stop_reason
         """
     def sample_slice(self, origin: typing.Optional[typing.Any] = None, width: typing.Optional[typing.Any] = None, resolution: typing.Optional[typing.Any] = None, basis: builtins.str = 'xy') -> GeometrySliceData:
         r"""
         Generate 2D maps of cell ID and material ID for this cell.
         
-        A mesh ``fill`` is not resolved here (the whole region maps to
-        the cell's own ids); use ``Geometry.sample_slice`` to see the
-        fill bodies.
+        Bodies are not resolved here (the whole region maps to the cell's
+        own ids); use ``Geometry.sample_slice`` to see them.
         
         Args:
             origin: Origin of the plot (tuple/list of 3 floats). Defaults to bbox center or (0,0,0).
@@ -413,9 +512,26 @@ class Cell:
             Flat mask in (nz, ny, nx) C-order: 1 inside, 0 outside.
         """
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive plot of this cell. See the docs for keyword arguments."""
+
+@typing.final
+class CellOverlap:
+    r"""
+    One pair of overlapping cells found by :meth:`Geometry.check_overlaps`:
+    their ids, the estimated `volume` (cm³) they share, its `std_dev`, and the
+    number of sampled points (`num_hits`) found in both.
+    """
+    @property
+    def cell_ids(self) -> tuple[builtins.int, builtins.int]: ...
+    @property
+    def volume(self) -> builtins.float: ...
+    @property
+    def std_dev(self) -> builtins.float: ...
+    @property
+    def num_hits(self) -> builtins.int: ...
+    def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class ClearanceResult:
@@ -466,6 +582,15 @@ class ClearanceResult:
         r"""
         Whether the regulation excludes this material outright, which for the
         UK sets means every radionuclide present is shorter lived than 100 s.
+        """
+    @property
+    def gross(self) -> dict[str, float]:
+        r"""
+        Each gross limit's ratio, largest first, for a set that limits summed
+        activity rather than each nuclide (``UK_LLW``: alpha and beta-gamma;
+        ``UK_VLLW``: everything but H3 and C14, and those two together). Each
+        must be met on its own, so ``index`` is the largest, and ``by_nuclide``
+        and ``limits_used`` describe that one. Empty for a per-nuclide set.
         """
     @property
     def by_nuclide(self) -> dict[str, float]:
@@ -612,7 +737,7 @@ class ConicalFrustum:
         r2: Radius of the top end, in cm. Equal radii make a cylinder, and
             a zero radius a whole cone with its apex on that end.
         boundary: Boundary condition of all three surfaces - None
-            (default, transmission) or 'vacuum'.
+            (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'.
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -671,21 +796,16 @@ class Cooldown:
     A cooling step: no source, the materials just decay for `duration`.
     """
     @property
-    def model(self) -> typing.Optional[typing.Any]:
+    def layout(self) -> typing.Optional[builtins.dict[builtins.str, typing.Optional[builtins.list[builtins.list[builtins.float]]]]]:
         r"""
-        The Model the machine cools in, or ``None``.
-        """
-    @property
-    def moves(self) -> builtins.dict[builtins.str, builtins.list[builtins.list[builtins.float]]]:
-        r"""
-        The moved cells, ``{name: 4x4 matrix}``.
+        The layout given, ``{body name: 4x4 matrix or None}``, or ``None``.
         """
     @property
     def duration(self) -> builtins.float:
         r"""
         Cooldown duration in seconds.
         """
-    def __new__(cls, duration: typing.Any, model: typing.Optional[typing.Any] = None, moves: typing.Optional[typing.Any] = None) -> Cooldown:
+    def __new__(cls, duration: typing.Any, layout: typing.Optional[typing.Any] = None) -> Cooldown:
         r"""
         Create a cooling step.
         
@@ -693,18 +813,15 @@ class Cooldown:
             duration: A number of seconds, or a ``(value, unit)`` tuple such as
                 ``(7, "d")``. Units: s (and ms, us, ns), min, h, d, and a for a
                 year (annum, 365.25 days).
-            model: The yamc ``Model`` the machine is in while it cools, for
-                ``yamc.simulate_shutdown_dose``: the decay photons of every
-                earlier irradiation are transported through its geometry. It
-                needs no source. Cells absent from it have been removed and no
-                longer emit; a cell of the same name is the same component. A
-                later step without a ``model`` stays in this one.
-            moves: Cells of ``model`` that sit away from their reference
-                position (where they were built in the model they were
-                irradiated in, unless that step moved them too), as
-                ``{cell or cell name: (dx, dy, dz)}`` in cm or a 4x4 rigid
-                transformation matrix. The activation moves with the cell;
-                ``model`` must already hold the cell at its moved position.
+            layout: Where the bodies of the model (``yamc.Body``) sit while it
+                cools, for ``yamc.simulate_shutdown_dose``, as ``{body or body
+                name: move}``. A move is a translation ``(dx, dy, dz)`` in cm
+                or a 4x4 rigid transformation matrix, applied to the body where
+                it was built, or ``None`` for a body taken out. A body not
+                listed is where it was built. Its activation moves with it, and
+                a body taken out no longer emits (what it made still decays,
+                should it come back). ``None`` keeps the previous step's
+                layout; ``{}`` puts every body back where it was built.
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -774,7 +891,7 @@ class DataUncertainty:
       (between the lines' dRI, between a normalisation and its lines, between
       gamma and x-ray spectra), so each output is evaluated at both ends:
       ``Estimate.std_dev`` takes them independent and
-      ``Estimate.std_dev_correlated`` fully correlated. A D1S dose
+      ``Estimate.std_dev_correlated`` fully correlated. A N1S dose
       (``PulseSchedule.time_correct_tally``) draws the normalisations alone;
     - ``"fission_yield"``: each fissioning parent's independent yields (MT=454),
       from the DY the evaluation states on each, drawn on the tape's own
@@ -1005,9 +1122,10 @@ class DoseResult:
     r"""
     The result of time-correcting a tally: dose at the selected cooling step(s).
     
-    `mean` / `std_dev` are 1-D (one selected step, when ``steps`` was a single
-    int) or 2-D (one row per selected step). `by_nuclide` maps each parent
-    radionuclide to its mean contribution, in the same shape. `times` is the
+    `mean` / `std_dev` are float64 arrays, 1-D (one selected step, when
+    ``steps`` was a single int) or 2-D (one row per selected step). `by_nuclide`
+    maps each parent radionuclide to its mean contribution, an array in the
+    same shape. `times` is the
     elapsed time (seconds) at the end of each selected step.
     
     The values are per bin, in ``units``: the tally's unit per source
@@ -1078,19 +1196,41 @@ class DoseResult:
         sigmas (``decay_photon_spectra_folded``), the replica count, the
         ``convergence`` target, whether every time-correction factor's sigma
         reached it (``converged``), whether the replica cap stopped the run
-        (``hit_cap``), the ones that missed (``unconverged``), and what was
+        (``hit_cap``), whether Ctrl-C stopped it at a block boundary
+        (``stopped_early``), the ones that missed (``unconverged``), and what was
         held at nominal (``not_perturbed``).
         """
     @property
-    def by_nuclide(self) -> typing.Any:
+    def by_nuclide(self) -> dict:
         r"""
-        Per-radionuclide mean contribution: ``{nuclide: values}`` in the same
-        shape as `mean`.
+        Per-radionuclide mean contribution: ``{nuclide: values}``, each an
+        array in the shape of `mean`. The values are views into one array, so
+        the dict costs no copy.
         """
     @property
     def times(self) -> typing.Any:
         r"""
         Elapsed time (seconds) at the end of each selected step.
+        """
+    @property
+    def variance_of_variance(self) -> typing.Optional[typing.Any]:
+        r"""
+        Per step and bin, the relative variance of the variance of the
+        transport's estimate, ``M4 / M2^2 - 1/n``, the shape of ``mean``,
+        from ``yamc.simulate_shutdown_dose`` (N1S); ``None`` otherwise. Above
+        0.10 a bin's ``std_dev`` is itself unreliable: a few large scores
+        carry it. Unitless, so ``to()`` leaves it as it is.
+        """
+    @property
+    def weight_window_stats(self) -> typing.Optional[typing.Any]:
+        r"""
+        What the weight windows did in the ``yamc.simulate_shutdown_dose``
+        (N1S) run behind this result, as a dict of counts with the keys of
+        ``TransportResults.weight_window_stats`` (``histories``,
+        ``particles``, ``max_particles_per_history``, ``split_events``,
+        ``split_copies``, ``roulette_kills``, ...; no ``coverage``); ``None``
+        for a run without windows and for other results. ``particles /
+        histories`` is what a history costs.
         """
     @property
     def units(self) -> builtins.list[builtins.str]:
@@ -1099,6 +1239,23 @@ class DoseResult:
         particle times the pulses' source rate (``"cm/s"`` for a photon
         flux, ``"pSv·cm²·cm/s"`` with dose coefficients), until ``to()``
         converts them.
+        """
+    def diagnose(self) -> list:
+        r"""
+        What the ``yamc.simulate_shutdown_dose`` (N1S) run behind this result
+        found, as dicts with ``code``, ``severity``, ``particle``, ``tally``,
+        ``message``, ``suggest``, ``values`` and ``bins`` (as
+        ``TransportResults.diagnose()`` gives them). First what the weight
+        windows did, as a single-model run reports it (``split_budget``,
+        ``weight_floor_roulettes``, ``no_window_collisions``,
+        ``splits_capped``, ...); then, for this result's tally,
+        ``step_unscored`` and ``step_undersampled`` per step (``values``
+        holds its ``step`` and ``layout``; ``bins`` index that step's row of
+        ``mean``). The run printed the warnings. An empty list for other
+        results.
+        
+        Returns:
+            list[dict]: The findings.
         """
     def to(self, units: typing.Any) -> DoseResult:
         r"""
@@ -1144,6 +1301,36 @@ class Element:
         
         Returns:
             List[str]: Isotope names sorted by mass number (e.g. ["Fe54", "Fe56"]).
+        """
+    def microscopic_cross_section(self, reaction: builtins.int | builtins.str, temperature: typing.Optional[builtins.str] = None) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Microscopic cross section of the element at its natural isotopic
+        abundance, in barns.
+        
+        The isotopes' cross sections weighted by their natural atom fractions,
+        on the union of their energy grids. The data loads on first use from
+        ``yamc.neutron_cross_section_data``, as for
+        :meth:`Nuclide.microscopic_cross_section`.
+        
+        Args:
+            reaction (Union[int, str]): An MT number, an ENDF reaction name such
+                as ``"(n,2n)"``, or a tally score name such as
+                ``"H3-production"`` (MT 205, which ENDF calls ``"(n,Xt)"``).
+            temperature (Optional[str]): Temperature key (e.g. ``"294"``). If
+                not given, the only available temperature if there is just one,
+                else 294 K.
+        
+        Returns:
+            Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
+            the cross section in barns, on the energy grid in eV.
+        
+        Raises:
+            ValueError: If the element has no natural isotopes, the reaction name
+                is unknown, or no isotope has data for the reaction.
+        
+        Examples:
+            >>> li = yamc.Element("Li")
+            >>> xs, energy = li.microscopic_cross_section("H3-production")
         """
 
 @typing.final
@@ -1421,11 +1608,12 @@ class Geometry:
     A CSG geometry: a list of cells defining the simulation domain.
     
     A Geometry collects :class:`Cell` objects into a complete spatial
-    description for transport. Cell IDs are auto-assigned where the user did
-    not set them; every :class:`Material` already has one from construction.
-    The geometry validates that surface IDs are unique, and that no two
-    different Material objects share an ID, across the cells and their mesh
-    fills, on construction.
+    description for transport. Every :class:`Cell` and :class:`Material`
+    already has an ID from construction, which the geometry keeps. The
+    geometry validates that cell and surface IDs are unique, and that no two
+    different Material objects share an ID, across the cells and their bodies,
+    on construction. A :class:`Body` is given to its host
+    cell (``Cell(bodies=[...])``), not to the Geometry.
     
     For mesh-based geometry (an Arrow IPC mesh, e.g. from CAD), use
     :class:`MeshGeometry` instead.
@@ -1466,22 +1654,75 @@ class Geometry:
         Returns:
             BoundingBox object with lower_left and upper_right coordinates
         """
-    def calculate_volume(self, samples: builtins.int = 100000, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> builtins.dict[builtins.int, VolumeResult]:
+    def calculate_volume(self, samples_per_cell: typing.Optional[builtins.int] = None, max_runtime: float | tuple[float, str] | None = None, relative_error: typing.Optional[builtins.float] = None, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> builtins.dict[builtins.int, VolumeResult]:
         r"""
-        Estimate volumes of all cells by stochastic sampling.
+        Volumes of all cells: exact where a cell's region has a provable
+        closed form, otherwise estimated by stochastic sampling.
         
-        Populates each cell's `volume` attribute with the estimated value, and
-        the volume of each cell's material. A material held by several cells
-        (cells given the same Material, or the volumes of a mesh fill that
-        share one) gets the total of those cells.
+        Populates each cell's `volume` attribute, and the volume of each
+        cell's material. A material held by several cells (cells given the
+        same Material, or the volumes of a mesh body that share one) gets the
+        total of those cells. When every cell's volume is exact, nothing is
+        sampled.
+        
+        Each sampled cell is sampled either in the whole box, where one point
+        serves every cell, or in its own bounding box, where a small cell is
+        hit far more often; the split is chosen from the box volumes. Each
+        cell stops on the first condition met. With none given, each cell
+        takes 100,000 samples.
+        
+        Cells are assumed not to overlap: a point in two cells counts for the
+        one found first. :meth:`check_overlaps` looks for overlaps.
         
         Args:
-            samples: Number of random points to sample (default 100,000)
-            bounding_box: Optional BoundingBox to sample within. Defaults to the geometry's bounding box.
-            seed: Optional RNG seed for reproducibility (default 1)
+            samples_per_cell: Samples each cell takes.
+            max_runtime: Wall-time limit for the whole call: seconds, or a
+                ``(value, unit)`` tuple. A run stopped by time is not
+                reproducible.
+            relative_error: Relative standard deviation every cell is to
+                reach, such as 0.01. Alone, a cell that no sample lands in
+                stops after 100,000 samples with ``stop_reason="no_hits"``.
+            bounding_box: Optional BoundingBox to sample within. Defaults to
+                the geometry's bounding box.
+            seed: Optional RNG seed (default 1). The result does not depend
+                on the thread count, and a cell sampled in its own box keeps
+                its volume when other cells change.
         
         Returns:
             Dictionary mapping cell id -> VolumeResult
+        
+        Raises:
+            ValueError: If sampling is needed, the bounding box is infinite
+                and none is given.
+        """
+    def check_overlaps(self, samples: typing.Optional[builtins.int] = None, max_runtime: float | tuple[float, str] | None = None, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> OverlapReport:
+        r"""
+        Check the geometry for overlapping cells and for gaps.
+        
+        Each sampled point is tested against every cell that could hold it,
+        so every overlap at that point is seen. Points are drawn in the
+        geometry's box and in each cell's own box, so an overlap involving a
+        small cell is found about as easily as one between large cells. A gap
+        is a point inside the geometry's vacuum boundary that no cell holds.
+        
+        When every cell and the space inside the vacuum boundary have exact
+        volumes, their sums are compared first: if they agree, nothing is
+        sampled. Otherwise sampling finds where the difference is.
+        
+        The check is statistical: "no overlaps" means none larger than
+        ``missed_volume`` was seen.
+        
+        Args:
+            samples: Points to sample in each box. Defaults to 100,000 when
+                ``max_runtime`` is not given either.
+            max_runtime: Wall-time limit: seconds, or a ``(value, unit)``
+                tuple. A run stopped by time is not reproducible.
+            bounding_box: Optional BoundingBox to sample within. Defaults to
+                the geometry's bounding box.
+            seed: Optional RNG seed (default 1).
+        
+        Returns:
+            An :class:`OverlapReport`.
         
         Raises:
             ValueError: If the bounding box is infinite and none is given.
@@ -1520,7 +1761,7 @@ class Geometry:
             C-order (``-1`` where no cell is present).
         """
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive geometry slice plot. See the docs for keyword arguments."""
 
@@ -1591,7 +1832,7 @@ class Halfspace:
     def __and__(self, other: typing.Any) -> Region: ...
     def __or__(self, other: typing.Any) -> Region: ...
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
 
 @typing.final
 class InteractivePlot:
@@ -1924,7 +2165,7 @@ class Material:
         result returns, which keep their original's. Setting it replaces it,
         but a tally keeps the IDs it was built with. Two different Material
         objects with one ID are refused where they meet, in a ``yamc.Geometry``
-        (its cells and their mesh fills) or a ``yamc.MeshGeometry``, and a
+        (its cells and their bodies) or a ``yamc.MeshGeometry``, and a
         ``yamc.Tally`` refuses one ID listed twice.
         """
     @id.setter
@@ -2071,6 +2312,10 @@ class Material:
         transmutation stepper -- keep full precision. ``density`` then reports the
         sum of the values. This replaces the old ``Material(comp, density="sum")``.
         
+        An empty dict is a material holding nothing yet: a ``Processing``
+        destination such as a tank that only receives what is extracted, with
+        a volume and no made-up composition.
+        
         Args:
             atom_densities (dict[str, float]): nuclide name -> atoms/barn-cm.
             name (Optional[str]): Name for the material.
@@ -2148,6 +2393,28 @@ class Material:
         
         Returns:
             Dict[str, float]: nuclide -> atoms / b-cm
+        """
+    def amount(self, *, by_nuclide: builtins.bool = False, units: builtins.str = 'g') -> typing.Any:
+        r"""
+        How much of the material, or of each nuclide, there is.
+        
+        Args:
+            by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
+                of the total.
+            units (str): A mass (``"g"``, the default, or ``"kg"``), a count
+                (``"atoms"``) or an amount of substance (``"mol"``, ``"mmol"``).
+                Alone it is a total, which needs ``volume``. Per volume, such as
+                ``"g/cm3"`` or ``"atoms/cm3"``, needs nothing. Per mass, such as
+                ``"mol/kg"``, or ``"g/kg"`` for a mass fraction in thousandths,
+                needs only ``density``.
+        
+        Returns:
+            float | dict[str, float]: The amount in ``units``. Masses are
+            AME2020 atomic masses.
+        
+        Examples:
+            >>> results.get_material(tank.id, step).amount(units="g", by_nuclide=True)["H3"]
+            >>> steel.amount(units="kg")
         """
     def activity(self, *, by_nuclide: builtins.bool = False, units: builtins.str = 'Bq') -> typing.Any:
         r"""
@@ -2276,7 +2543,7 @@ class Material:
             >>> for continuum in activated.decay_photon_continua():
             ...     print(continuum.nuclide, continuum.emission_rate)
         """
-    def contact_dose(self, *, dose_quantity: builtins.str = 'absorbed-air', build_up: builtins.float = 2.0, by_nuclide: builtins.bool = False, units: typing.Optional[builtins.str] = None) -> typing.Any:
+    def contact_dose(self, *, units: builtins.str = 'Gy/h', build_up: typing.Optional[builtins.float] = None, by_nuclide: builtins.bool = False) -> typing.Any:
         r"""
         Contact dose rate from the material's own decay photons.
         
@@ -2289,7 +2556,7 @@ class Material:
         and a bigger lump of the same material reads the same.
         
         Per photon line of energy ``E`` and per-atom emission rate ``S`` the
-        estimate is ``(build_up / 2) * (response(E) / mu_material(E)) * S * E``
+        estimate is ``(B(E) / 2) * (response(E) / mu_material(E)) * S * E``
         for the absorbed dose in air, and the same without the trailing ``E``
         for the effective dose. ``mu_material`` is the material's own linear
         attenuation coefficient, built from the NIST XCOM mass attenuation
@@ -2297,10 +2564,19 @@ class Material:
         mass energy-absorption coefficient of air, or the ICRP-116 photon
         effective-dose coefficient for anterior-posterior irradiation.
         
-        Follows the FISPACT-II manual (UKAEA-CCFE-RE(21)02, Appendix C.7.1) for
-        the absorbed-air quantity. For photon lines it agrees with OpenMC's
-        ``Material.get_photon_contact_dose_rate``. A photon continuum is
-        integrated exactly under its evaluated interpolation law.
+        ``B(E)`` is the build-up factor for the photons that scatter in the
+        material and still reach the surface. By default it is taken per line
+        energy and per material from a table made by photon transport of this
+        half-space for every element from H to Pu, with a material that is not
+        one element taking the build-up of its equivalent atomic number. Lines
+        below 10 keV or above 20 MeV take the table's value at its end.
+        
+        With ``build_up`` a number it is that constant instead, the
+        FISPACT-II estimate (UKAEA-CCFE-RE(21)02, Appendix C.7.1); for photon
+        lines that agrees with OpenMC's ``Material.get_photon_contact_dose_rate``.
+        The constant 2 the FISPACT-II manual suggests is 16 to 18% high for
+        Co60 in steel. A photon continuum is integrated exactly under its
+        evaluated interpolation law either way.
         
         Bremsstrahlung from decay electrons is not modelled, and nuclides whose
         radiation the chain file does not describe contribute nothing. Photon
@@ -2309,19 +2585,16 @@ class Material:
         continuum is integrated over its part of that range.
         
         Args:
-            dose_quantity (str): ``'absorbed-air'`` for the absorbed dose in air
-                in Gy/h (the default, following FISPACT-II), or ``'effective'``
-                for the ICRP-116 effective dose in Sv/h.
-            build_up (float): Build-up factor standing in for the photons that
-                scatter in the slab and still arrive. Default 2.0, as the
-                FISPACT-II manual suggests.
+            units (str): The dose rate, and through it the dose quantity: a
+                rate in Sv (``"uSv/h"``, ``"mSv/h"``) is the ICRP-116 effective
+                dose, and a rate in Gy (``"Gy/h"``, the default, following
+                FISPACT-II, or ``"uGy/h"``) the absorbed dose in air.
+            build_up (float | None): ``None`` (the default) for the tabulated
+                build-up per line and material, or a constant factor for every
+                line, such as the 2.0 FISPACT-II suggests, to force a value or
+                reproduce earlier results.
             by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
                 of the total. Nuclides that contribute nothing are left out.
-            units (str | None): The unit of the dose rate. ``None`` (the
-                default) gives Gy/h for ``'absorbed-air'`` and Sv/h for
-                ``'effective'``; any rate of the same kind is accepted, such as
-                ``"uGy/h"`` or ``"mGy/h"`` for the absorbed dose and
-                ``"uSv/h"`` or ``"mSv/h"`` for the effective dose.
         
         Returns:
             float | dict[str, float]: Contact dose rate in ``units``.
@@ -2340,9 +2613,9 @@ class Material:
             380.088...
             >>> activated.contact_dose(by_nuclide=True)
             {'Co60': 380.088...}
-            >>> activated.contact_dose(dose_quantity='effective')
+            >>> activated.contact_dose(units='Sv/h')
             380.728...
-            >>> activated.contact_dose(dose_quantity='effective', units='mSv/h')
+            >>> activated.contact_dose(units='mSv/h')
             380728.0...
         """
     def clearance_index(self, limit_set: builtins.str, *, metal: builtins.bool = False, apply_default_limit: builtins.bool = True, exclude_daughters: builtins.bool = True) -> ClearanceResult:
@@ -2352,7 +2625,11 @@ class Material:
         Each radionuclide's activity is divided by its limit in the set and the
         ratios are summed; the material meets the limits when the sum is below
         the set's threshold, normally 1. The limit sets cover UK, German, US, EU
-        and IAEA clearance, exemption and disposal tables, and come from the
+        and IAEA clearance, exemption and disposal tables, and the UK LLW and
+        VLLW waste categories (``"UK_LLW"``, ``"UK_VLLW"``), which limit gross
+        activity rather than each nuclide, so their ``index`` is the largest
+        of their limits' ratios and ``ClearanceResult.gross`` gives each. They
+        come from the
         ``radiological-material-clearance-finder`` crate, whose documentation
         describes each one and where its numbers come from.
         
@@ -2422,6 +2699,72 @@ class Material:
             >>> [name for name, r in results.items() if r.clearable]
             ['Fetter', 'NRC_long', ...]
         """
+    def time_below(self, limit: builtins.float, units: builtins.str, *, time_units: builtins.str = 's') -> builtins.float:
+        r"""
+        How long this material must decay before a quantity stays below a
+        limit.
+        
+        The unit says which quantity: an activity for a unit such as ``"Bq"``,
+        ``"Bq/g"`` or ``"Ci"``, a decay heat for ``"W"``, ``"W/kg"`` or
+        ``"MeV/s"``, and a contact dose rate for ``"Sv/h"`` (effective dose) or
+        ``"Gy/h"`` (absorbed dose in air), with any SI prefix. The values are
+        those ``activity``, ``decay_heat`` and ``contact_dose`` give (contact
+        dose with the tabulated build-up).
+        
+        The inventory is decayed exactly, on the configured transmutation
+        chain, to whatever time it takes, so the answer does not depend on a
+        cooling schedule's steps and is never cut off at the last of them.
+        Call it on the material at shutdown, such as the irradiated step of
+        ``results.step_materials(...)``.
+        
+        The time returned is the one after which the limit holds for good. A
+        daughter growing in can lift a quantity back over a limit it had passed,
+        and passing it only to fail it later is not meeting it. Every
+        radionuclide decays away in the end, so a positive limit is always met.
+        
+        Args:
+            limit (float): The limit, in ``units``.
+            units (str): The unit of ``limit``, which also picks the quantity.
+                A total (``"Bq"``, ``"W"``) needs the material's ``volume``.
+            time_units (str): The unit of the time returned: ``"s"`` (the
+                default), ``"min"``, ``"h"``, ``"d"`` or ``"a"``.
+        
+        Returns:
+            float: The decay time, zero if the limit holds from the start.
+        
+        Examples:
+            >>> shutdown = results.step_materials(material_id=tile.id)[1]
+            >>> shutdown.time_below(10, "uSv/h", time_units="a")
+            1.1...e+05
+        """
+    def time_to_clear(self, limit_set: builtins.str, *, metal: builtins.bool = False, apply_default_limit: builtins.bool = True, exclude_daughters: builtins.bool = True, time_units: builtins.str = 's') -> builtins.float:
+        r"""
+        How long this material must decay before it meets a clearance limit
+        set for good.
+        
+        The assessment is ``clearance_index``'s, made on the inventory decayed
+        exactly on the configured transmutation chain, so the answer does not
+        depend on a cooling schedule's steps. As for ``time_below``, the time is
+        the one after which the material stays clear.
+        
+        Args:
+            limit_set (str): Name of the limit set, such as
+                ``"UK_EPR16_out_of_scope"``.
+            metal (bool): As for ``clearance_index()``.
+            apply_default_limit (bool): As for ``clearance_index()``.
+            exclude_daughters (bool): As for ``clearance_index()``.
+            time_units (str): The unit of the time returned, as for
+                ``time_below``.
+        
+        Returns:
+            float: The decay time, zero if the material is clear from the start.
+        
+        Raises:
+            KeyError: If no limit set has that name.
+        
+        Examples:
+            >>> shutdown.time_to_clear("UK_EPR16_out_of_scope", time_units="a")
+        """
     def mean_free_path_neutron(self, energy: builtins.float) -> builtins.float:
         r"""
         Compute neutron mean free path at a given energy.
@@ -2459,7 +2802,9 @@ class Material:
         for that reaction.
         
         Args:
-            reaction (Union[int, str]): Either an MT number or reaction name.
+            reaction (Union[int, str]): An MT number, an ENDF reaction name such
+                as ``"(n,gamma)"``, or a tally score name such as
+                ``"H3-production"`` (MT 205, which ENDF calls ``"(n,Xt)"``).
             temperature (Optional[str]): Temperature key (e.g., "294"). If not provided,
                 uses material.temperature, else the only available temperature if
                 there is just one, else 294 K.
@@ -2467,6 +2812,10 @@ class Material:
         Returns:
             Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
             the macroscopic cross section in 1/cm, on the energy grid in eV.
+        
+        Raises:
+            ValueError: If the reaction name is unknown, or no nuclide of the
+                material has data for the reaction.
         """
     def transmute(self, schedule: typing.Any, data_uncertainty: typing.Optional[DataUncertainty] = None, self_shielding_chord: typing.Optional[builtins.float] = None, self_shielding_shape: typing.Optional[typing.Any] = None, displacement_damage: builtins.bool = False, displacement_energies: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, product_threshold: builtins.float = 1e-12) -> TransmutationResults:
         r"""
@@ -2711,8 +3060,8 @@ class MeshGeometry:
       box position sets how much of that material surrounds the model, so
       *graveyard_offset* must be given explicitly.
     
-    Used as the fill of a CSG cell, the mesh gets no box: the CSG geometry
-    bounds it.  Without any of these, a particle with no surface ahead of it
+    Placed in a CSG cell as a :class:`Body`, the mesh gets no box: the CSG
+    geometry bounds it.  Without any of these, a particle with no surface ahead of it
     is a lost particle.
     
     A mesh made without imprinting (``from_cadquery(..., imprint=False)``)
@@ -2740,16 +3089,20 @@ class MeshGeometry:
         materials: Mapping of volume name (no ``mat:`` prefix) to :class:`Material`.
         implicit_complement_material: Optional material for the unmeshed
             space between volumes.  Default ``None`` means void (free-streaming).
-        graveyard_offset: Optional offset (cm) of a vacuum boundary box
+        graveyard_offset: Optional offset (*length_unit*) of a vacuum boundary box
             around the mesh.  ``None`` lets the :class:`Model` add one with a
             10 cm offset around a void implicit complement, as above.
-        contact_tolerance: Optional distance (cm) within which two solids'
+        contact_tolerance: Optional distance (*length_unit*) within which two solids'
             surfaces count as touching. Setting it tracks the mesh
             discontinuously. It must be at least the deepest overlap between
             touching solids, and gaps narrower than it are filled by the solid
             on the far side, except between solids the file records as apart
             in the CAD (``from_cadquery`` checks this when meshing without
             imprinting).
+        length_unit: ``"mm"``, ``"cm"`` (default) or ``"m"``: the unit of the
+            mesh's lengths and of the lengths above. yamc works in cm, so the
+            mesh is scaled to cm on the way in, and everything it reports
+            (vertices, volumes, bounding boxes) is in cm. CSG geometry is in cm.
     
     Raises:
         ValueError: If the file is not an Arrow IPC mesh, or if it contains a
@@ -2812,7 +3165,8 @@ class MeshGeometry:
     def tetrahedra(self) -> builtins.list[builtins.list[builtins.int]]:
         r"""
         All tet connectivity as a list of ``[v0, v1, v2, v3]`` vertex indices,
-        in the order ``Model.set_tet_density_factors`` takes its factors.
+        in the order the per-tet fields (``tet_density_factors``,
+        ``tet_temperatures``, ``tet_materials``) take their values.
         """
     @property
     def tet_volume_ids(self) -> builtins.list[typing.Optional[builtins.int]]:
@@ -2847,11 +3201,10 @@ class MeshGeometry:
         Inside a tet every macroscopic cross section is ``f * Σ_material``, so
         it needs no extra nuclear data, and heating and reaction-rate scores
         follow the scaled density. A :class:`Model` built from this geometry
-        starts from these factors, the way it starts from copies of its
-        materials; change them between runs with
-        ``Model.set_tet_density_factors``, as ``Model.set_material_density``
-        does for a material. Needs ``tracking_mode="hybrid"`` (or
-        ``"woodcock"``). Not saved by :meth:`to_arrow`.
+        reads the fields the geometry holds each time it runs, so changing
+        them between runs needs no new model and keeps the loaded nuclear
+        data. The per-tet fields need ``tracking_mode="hybrid"`` (or
+        ``"woodcock"``), and :meth:`to_arrow` saves them.
         
         Set it to one non-negative factor per tet (a list, a numpy array or
         any iterable of numbers), or to ``None`` to clear it.
@@ -2859,15 +3212,53 @@ class MeshGeometry:
     @tet_density_factors.setter
     def tet_density_factors(self, value: typing.Iterable[builtins.float] | None) -> None: ...
     @property
+    def tet_temperatures(self) -> typing.Optional[builtins.list[builtins.float]]:
+        r"""
+        The temperature of each tet in K, parallel to ``tetrahedra``, or
+        ``None`` (every tet at its material's temperature). ``nan`` leaves a
+        tet at its material's temperature.
+        
+        A tet between two temperatures of the nuclear data takes its material's
+        cross sections at one or the other at each collision, with the
+        probabilities that interpolate linearly between them, so each library
+        temperature in use costs one set of cross-section tables per material.
+        A temperature outside the range the data covers is an error when the
+        model runs. Read each run, as ``tet_density_factors`` is.
+        
+        Set it to one temperature per tet (a list, a numpy array or any
+        iterable of numbers), or to ``None`` to clear it.
+        """
+    @tet_temperatures.setter
+    def tet_temperatures(self, value: typing.Iterable[builtins.float] | None) -> None: ...
+    @property
+    def tet_materials(self) -> typing.Optional[builtins.list[typing.Optional[Material]]]:
+        r"""
+        The material of each tet in place of its volume's, parallel to
+        ``tetrahedra``, or ``None`` (every tet takes its volume's). A ``None``
+        entry keeps that tet's volume's material.
+        
+        For a material state that varies through a volume, e.g. a breeder's
+        composition from a CFD solve, binned into a few materials. Each
+        material keeps one set of cross-section tables however many tets it
+        fills, and ``tet_density_factors`` and ``tet_temperatures`` apply to
+        it as to a volume's own. The model reads a copy of each material made
+        when this is set, as it does of the geometry's own. Read each run, as
+        ``tet_density_factors`` is. :meth:`to_arrow` saves each material by
+        its name, so they need names, and :meth:`from_arrow` looks the names up
+        in its ``materials``.
+        """
+    @tet_materials.setter
+    def tet_materials(self, value: typing.Iterable[Material | None] | None) -> None: ...
+    @property
     def mesh_report(self) -> dict[str, typing.Any] | None:
         r"""
         What the mesher reported when it made this mesh, as a dict, or
         ``None`` for a mesh loaded from a file. ``"conform"`` holds what
         making the tets conformal repaired (``edges_split``, ``cones``,
         ``surface_triangles_refined``, ``conflicts``, ``skipped_solids``,
-        ``reverted``), ``"overlaps"`` the solid pairs whose overlap was
-        resolved, and ``"face_volumes"`` what keeping the faceted volumes
-        equal to the CAD's did.
+        ``reverted``, ``patches_adopted``), ``"overlaps"`` the solid pairs
+        whose overlap was resolved, and ``"face_volumes"`` what keeping the
+        faceted volumes equal to the CAD's did.
         """
     @property
     def num_triangles(self) -> builtins.int:
@@ -2892,7 +3283,7 @@ class MeshGeometry:
     @graveyard_offset.setter
     def graveyard_offset(self, value: typing.Optional[builtins.float]) -> None: ...
     @classmethod
-    def from_cadquery(cls, assembly: typing.Any, materials: dict, *, material_tags: list[str] | str | None = None, tet_volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: typing.Optional[builtins.float] = None, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, boundary_tags: dict[str, list[int] | str] | None = None, **mesh_options: typing.Any) -> MeshGeometry:
+    def from_cadquery(cls, assembly: typing.Any, materials: dict, *, material_tags: list[str] | str | None = None, tet_volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: typing.Optional[builtins.float] = None, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, boundary_tags: dict[str, list[int] | str] | None = None, length_unit: builtins.str = 'cm', **mesh_options: typing.Any) -> MeshGeometry:
         r"""
         Mesh a CadQuery assembly and return it as a geometry, ready for
         transport. No file is written; save it with :meth:`to_arrow` if wanted.
@@ -2909,9 +3300,12 @@ class MeshGeometry:
                 ``"assembly_materials"`` its ``cq.Material`` name, or a list
                 gives one tag per solid.
             tet_volumes (list[str] | None): Volumes to fill with tetrahedra,
-                by tag; the rest are surface meshes only.
-            target_edge_length (float | None): Target tet edge length (cm),
-                needed with *tet_volumes*.
+                by tag; the rest are surface meshes only. A volume whose tets
+                cannot be made conformal with its surface raises
+                ``RuntimeError`` naming it: leave it out to keep it
+                surface-only.
+            target_edge_length (float | None): Target tet edge length, in
+                *length_unit*; needed with *tet_volumes*.
             implicit_complement_material (Material | None): As for
                 :meth:`from_arrow`.
             graveyard_offset (float | None): As for :meth:`from_arrow`.
@@ -2920,12 +3314,17 @@ class MeshGeometry:
                 surface ids it applies to, or to ``"exterior"`` for the model's
                 outer shell (:meth:`exterior_surface_ids`). With a vacuum
                 boundary on the exterior no graveyard is needed.
+            length_unit (str): The unit the assembly is drawn in, and of
+                *target_edge_length*, *graveyard_offset*, *tolerance* and
+                *contact_tolerance*: ``"mm"``, ``"cm"`` (default) or ``"m"``.
+                The assembly is scaled to cm before it is meshed, so the
+                defaults keep their size in cm whatever the unit.
             tolerance (float | dict): Chordal deflection of the surface mesh
-                (cm), for every solid or a dict by material tag or 1-based
+                (*length_unit*), for every solid or a dict by material tag or 1-based
                 solid id; smaller makes more triangles on curved surfaces.
                 A surface two solids share takes the finer of their values,
                 and curved surfaces are moved off the CAD so each solid's mesh
-                encloses its CAD volume. Default 0.5.
+                encloses its CAD volume. Default 0.5 cm.
             angular_tolerance (float | dict): Angular deflection (radians), as
                 *tolerance*. Default 0.2.
             fidelity_check (bool): Refuse (``MeshFidelityError``) a mesh whose
@@ -2936,7 +3335,7 @@ class MeshGeometry:
                 on its own, faster on a large assembly, and the mesh is tracked
                 discontinuously. Default True.
             contact_tolerance (float | None): With ``imprint=False``, the
-                distance (cm) within which solids count as touching. Defaults
+                distance (*length_unit*) within which solids count as touching. Defaults
                 to twice the largest deflection.
             overlaps (str): Solids that overlap deeper than their facetings
                 explain: ``"error"`` (default) raises
@@ -2956,7 +3355,7 @@ class MeshGeometry:
             ... )
         """
     @classmethod
-    def from_tets(cls, vertices: typing.Sequence[typing.Sequence[builtins.float]], tets: typing.Sequence[typing.Sequence[builtins.int]], tet_materials: typing.Sequence[builtins.str], materials: dict, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None) -> MeshGeometry:
+    def from_tets(cls, vertices: typing.Sequence[typing.Sequence[builtins.float]], tets: typing.Sequence[typing.Sequence[builtins.int]], tet_materials: typing.Sequence[builtins.str], materials: dict, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, length_unit: builtins.str = 'cm') -> MeshGeometry:
         r"""
         A geometry from another code's tet mesh, such as FEniCSx's or
         gmsh's: every volume is tet-filled.
@@ -2969,7 +3368,8 @@ class MeshGeometry:
         Negatively wound tets are re-wound.
         
         Args:
-            vertices (Sequence[Sequence[float]]): ``[x, y, z]`` per vertex (cm).
+            vertices (Sequence[Sequence[float]]): ``[x, y, z]`` per vertex, in
+                *length_unit*.
             tets (Sequence[Sequence[int]]): Four vertex indices per tet. The
                 order is kept, so ``tetrahedra[i]`` is tet ``i`` given.
             tet_materials (Sequence[str]): The volume name of each tet.
@@ -2977,6 +3377,7 @@ class MeshGeometry:
                 A name left out is void.
             implicit_complement_material: As for :meth:`from_arrow`.
             graveyard_offset: As for :meth:`from_arrow`.
+            length_unit (str): As for :meth:`from_arrow`.
         
         Raises:
             ValueError: For a tet with no volume, a vertex index out of
@@ -2989,7 +3390,7 @@ class MeshGeometry:
             ... )
         """
     @classmethod
-    def from_arrow(cls, source: str | os.PathLike[str] | bytes, materials: dict, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, contact_tolerance: typing.Optional[builtins.float] = None) -> MeshGeometry:
+    def from_arrow(cls, source: str | os.PathLike[str] | bytes, materials: dict, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, contact_tolerance: typing.Optional[builtins.float] = None, length_unit: builtins.str = 'cm') -> MeshGeometry:
         r"""
         Load a mesh that ``to_arrow`` saved.
         
@@ -3000,6 +3401,11 @@ class MeshGeometry:
             implicit_complement_material: See the class docstring.
             graveyard_offset: See the class docstring.
             contact_tolerance: See the class docstring.
+            length_unit (str): The unit of the file's lengths, and of
+                *graveyard_offset* and *contact_tolerance*: ``"mm"``, ``"cm"``
+                (default) or ``"m"``. yamc works in cm, so the mesh is scaled to
+                cm, and ``to_arrow`` writes cm. A mesh whose extent is
+                implausible in cm (under 1 mm or over 50 m) is warned about.
         """
     def to_arrow(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None) -> typing.Optional[bytes]:
         r"""
@@ -3030,21 +3436,11 @@ class MeshGeometry:
                 volume, including where volumes touch, so tagging them vacuum
                 would kill particles inside the model.
         """
-    def calculate_volume(self, samples: builtins.int = 0, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> builtins.dict[builtins.int, VolumeResult]:
+    def calculate_volume(self) -> builtins.dict[builtins.int, VolumeResult]:
         r"""
-        Compute the volume of every mesh volume.
-        
-        Mesh geometries already know their volumes analytically (via the
-        divergence theorem applied to their bounding triangles when the
-        mesh is loaded), so this method is exact: ``std_dev`` is always 0
-        and no stochastic sampling is performed. The signature matches
-        :meth:`Geometry.calculate_volume` so the same call works on both
-        CSG and mesh geometries.
-        
-        Args:
-            samples: Ignored (kept for signature compatibility).
-            bounding_box: Ignored (kept for signature compatibility).
-            seed: Ignored (kept for signature compatibility).
+        The volume of every mesh volume, exact: the divergence theorem over
+        its bounding triangles, worked out when the mesh is loaded. Nothing
+        is sampled, so ``std_dev`` is 0.
         
         Returns:
             dict[int, VolumeResult]: Mapping volume_id -> VolumeResult.
@@ -3089,14 +3485,15 @@ class MeshGeometry:
     def add_tets(self, volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: builtins.float | dict[builtins.str, builtins.float] | None = None, *, mesh_threads: builtins.int | typing.Literal["all"] = "all") -> MeshGeometry:
         r"""A copy of this geometry with the named volumes filled with tetrahedra, conformal with the surface and with each other. The geometry itself is unchanged."""
     def to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write the mesh's triangles and tets, with each cell's volume_id and material_id, to a VTKHDF UnstructuredGrid file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write the mesh's triangles and tets, with each cell's volume_id and material_id, to a VTKHDF UnstructuredGrid file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive plot of this mesh geometry. See the docs for keyword arguments."""
 
 @typing.final
 class MeshSliceData:
     r"""
-    Rich return type for ``Tally.extract_mesh_slice()``.
+    Rich return type for ``Tally.extract_mesh_slice()`` and
+    ``TallyResult.extract_mesh_slice()``.
     
     Behaves like a 2D list of floats for backward compatibility
     (``np.array(tally.extract_mesh_slice(...))`` still works), while also
@@ -3154,7 +3551,7 @@ class Model:
         transport_secondary_photons: Transport secondary photons produced by
             neutron interactions, i.e. coupled neutron->photon (default: False).
             A PhotonSource transports photons regardless of this flag.
-        use_decay_photons: Enable D1S decay photon mode (default: False). It
+        use_decay_photons: Enable N1S decay photon mode (default: False). It
             reads ``yamc.transmutation_decay_data`` and
             ``yamc.transmutation_reactions``, which have no default: a run with
             either unset raises ``ValueError`` before any data is loaded.
@@ -3208,18 +3605,21 @@ class Model:
               model has no voids.
     
             All three support neutrons and photons (photon sources, coupled
-            neutron->photon production, and D1S decay photons) and give the
+            neutron->photon production, and N1S decay photons) and give the
             same answer within statistics. CPU only: the GPU kernels always
             surface-track, so ``compute='gpu'`` with ``"hybrid"`` or
             ``"woodcock"`` prints a one-line notice to stderr (at every
             ``verbose`` setting) and proceeds with surface tracking, whose
             flux is an unbiased estimate of the same quantity.
-        variance_reduction: List of variance-reduction technique objects
-            applied during transport; an empty list or ``None`` (default)
-            is fully analog. Currently accepts ``yamc.SurvivalBiasing``
-            (at most one entry) and ``yamc.WeightWindowBounds``; source
-            biasing joins this list in a future release. Techniques compose
-            and the list order carries no meaning.
+        variance_reduction: Variance-reduction technique objects applied
+            during transport, one or a list of them; an empty list or
+            ``None`` (default) is fully analog. Currently accepts
+            ``yamc.SurvivalBiasing`` (at most one entry) and
+            ``yamc.WeightWindowBounds`` (at most one per particle), so what
+            ``generate_weight_windows`` returns, one window or a list, can be
+            passed straight on. Source biasing joins these in a future
+            release. Techniques compose and the list order carries no
+            meaning.
     
     Examples:
         >>> import yamc
@@ -3264,7 +3664,7 @@ class Model:
     @property
     def use_decay_photons(self) -> builtins.bool:
         r"""
-        Whether D1S decay photon mode is enabled.
+        Whether N1S decay photon mode is enabled.
         """
     @property
     def gpu_fission_bank(self) -> builtins.bool:
@@ -3354,7 +3754,7 @@ class Model:
         mutating entries in place.
         """
     @variance_reduction.setter
-    def variance_reduction(self, value: typing.Sequence[typing.Any]) -> None: ...
+    def variance_reduction(self, value: SurvivalBiasing | WeightWindowBounds | typing.Sequence[SurvivalBiasing | WeightWindowBounds] | None) -> None: ...
     @property
     def tallies(self) -> builtins.list[Tally]:
         r"""
@@ -3378,7 +3778,7 @@ class Model:
         Returns:
             List of LostParticle objects
         """
-    def __new__(cls, geometry: Geometry | MeshGeometry, tallies: typing.Optional[typing.Sequence[Tally]] = None, source: NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource] | None = None, transport_secondary_photons: builtins.bool = False, use_decay_photons: builtins.bool = False, photon_cutoff_energy: builtins.float = 1000.0, electron_treatment: typing.Literal['ttb', 'local'] | None = None, free_gas_threshold: builtins.float = 400.0, max_lost_particles: builtins.int = 10, gpu_max_steps_per_particle: typing.Optional[builtins.int] = None, verbose: typing.Optional[typing.Sequence[builtins.str]] = None, tracking_mode: builtins.str = 'surface', variance_reduction: typing.Sequence[SurvivalBiasing | WeightWindowBounds] | None = None, gpu_fission_bank: builtins.bool = True) -> Model:
+    def __new__(cls, geometry: Geometry | MeshGeometry, tallies: typing.Optional[typing.Sequence[Tally]] = None, source: NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource] | None = None, transport_secondary_photons: builtins.bool = False, use_decay_photons: builtins.bool = False, photon_cutoff_energy: builtins.float = 1000.0, electron_treatment: typing.Literal['ttb', 'local'] | None = None, free_gas_threshold: builtins.float = 400.0, max_lost_particles: builtins.int = 10, gpu_max_steps_per_particle: typing.Optional[builtins.int] = None, verbose: typing.Optional[typing.Sequence[builtins.str]] = None, tracking_mode: builtins.str = 'surface', variance_reduction: SurvivalBiasing | WeightWindowBounds | typing.Sequence[SurvivalBiasing | WeightWindowBounds] | None = None, gpu_fission_bank: builtins.bool = True) -> Model:
         r"""
         Create a new Model.
         """
@@ -3461,8 +3861,9 @@ class Model:
               sorted fission multiplicity MTs, of 452, 455 and 456, the
               evaluation carries MF=31 covariance for) and
               ``spectrum_covariance`` (whether it carries MF=35, the covariance
-              of the fission spectrum). Both are reported so the data is
-              visible; neither is sampled yet. ``drawn_with`` is the sorted
+              of the fission spectrum). A transport uncertainty run draws the
+              MF=31 covariance and moves each fission's neutrons by it; MF=35
+              is reported only, and not sampled yet. ``drawn_with`` is the sorted
               names of the other nuclides of the model it is drawn jointly
               with, those a cross-material covariance block correlates it with
               (the neutron standards, such as ENDF/B-VIII.1 U235 fission with
@@ -3519,7 +3920,7 @@ class Model:
         
         For every nuclide in the model's materials, looks up its chain reactions
         and collects the photon-emitting nuclides they make, directly or through
-        decay. Pass the result to ``Tally(parent_nuclides=...)`` for a D1S
+        decay. Pass the result to ``Tally(parent_nuclides=...)`` for a N1S
         decay-photon tally.
         
         An emitter a reaction makes directly is named as itself (``"Co60"``); one
@@ -3538,33 +3939,41 @@ class Model:
         Raises:
             ValueError: If either source is unset, naming it.
         """
-    def generate_weight_windows(self, generator: WeightWindowGeneratorDeGVR, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, max_runtime: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', relative_error: typing.Optional[builtins.float] = 0.1) -> typing.Any:
+    def generate_weight_windows(self, generator: typing.Optional[WeightWindowGeneratorDeGVR] = None, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, max_runtime: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', relative_error: typing.Optional[builtins.float] = 0.1) -> typing.Any:
         r"""
         Generate weight windows with the DeGVR method (density-extrapolation).
         
-        Runs two reduced-density fixed-source passes internally and returns the
-        resulting ``WeightWindowBounds`` for a clean production run (add it to a
-        Model's ``variance_reduction`` list). The current model is not mutated.
+        Runs two reduced-density fixed-source passes internally, and with
+        windows from importances (the default) a full-density importance pass
+        after them, and returns the resulting ``WeightWindowBounds`` for a
+        clean production run (add it to a Model's ``variance_reduction``
+        list). The current model is not mutated.
         
         Each generation pass runs until the first of its stop conditions trips:
         the window mesh is converged (``relative_error``, on by default), a
-        particle budget (``total_particles``), or a wall-time budget
-        (``max_runtime``). So by default no budget has to be guessed: each pass
-        stops once it has enough histories for the windows and no later. A
-        time budget lets a weight-window generation cost be compared
-        apples-to-apples against an equally time-bounded analog run.
+        particle budget (``total_particles``), or its share of the
+        generation's wall-time budget (``max_runtime``). So by default no
+        budget has to be guessed: each pass stops once it has enough histories
+        for the windows and no later. A time budget bounds the whole
+        generation, so its cost can be compared apples-to-apples against an
+        equally time-bounded analog run.
         
         Args:
             generator: A ``WeightWindowGeneratorDeGVR`` configuring the mesh,
-                energy groups, particle, and DeGVR parameters.
+                energy groups, particle, and DeGVR parameters, or ``None``
+                (default) for ``WeightWindowGeneratorDeGVR()``, which chooses
+                all of them from the model.
             total_particles: Histories per generation pass, or ``None``
                 (default) for no particle cap. Must be positive when given.
             seed: Base RNG seed (default 1).
             threads: CPU worker threads (default: all cores).
-            max_runtime: Optional wall-time budget PER PASS. A float (seconds)
-                or a ``(value, unit)`` tuple with unit ``'s'``, ``'min'``,
-                ``'h'``, ``'d'``, or ``'a'`` for a year (annum),
-                e.g. ``(5, 'min')``.
+            max_runtime: Optional wall-time budget for the whole generation.
+                A float (seconds) or a ``(value, unit)`` tuple with unit
+                ``'s'``, ``'min'``, ``'h'``, ``'d'``, or ``'a'`` for a year
+                (annum), e.g. ``(5, 'min')``. The passes share it in the
+                proportions they take when nothing binds (the importance pass
+                as long as the two before it for each of its energy groups),
+                and time a pass leaves goes to the passes after it.
             relative_error: Per-pass convergence target (default 0.1): a pass
                 stops once 95% of the window-mesh voxels that have scored, in
                 every energy group and particle field, reach this relative
@@ -3584,18 +3993,31 @@ class Model:
             returns a single ``WeightWindowBounds``; a **list** ``particle``
             returns a ``list`` in that order (even a one-element list), e.g. a
             coupled ``["neutron", "photon"]`` generation returns ``[neutron_ww,
-            photon_ww]``. Add a single window to a Model as
-            ``variance_reduction=[ww]``; pass a returned list straight through as
-            ``variance_reduction=windows``.
+            photon_ww]``; particles chosen from the model return one window for
+            one particle and a list for two. Either way, pass what comes back
+            straight on: ``model.variance_reduction = windows``.
         """
-    def weight_window_warnings(self) -> builtins.list[builtins.str]:
+    def check_weight_windows(self) -> builtins.list[dict]:
         r"""
-        Problems with the model's weight windows that show before any transport,
-        as the messages a run prints as warnings: windows that sit more than ten
-        times below or above the source weight where most source particles are
-        born, energy bins that miss most source particles, and a weight floor
-        above some lower bounds. An empty list when there is nothing to say;
-        ``ValueError`` when a run would refuse the model.
+        Check the model's weight windows without transporting anything.
+        
+        Returns findings, the same dicts as ``TransportResults.diagnose()``
+        (see there for the keys). Against 1,000 source particles: windows more
+        than ten times below or above the source weight where most source
+        particles are born (``windows_below_source_weight``,
+        ``windows_above_source_weight``) and energy bins that miss most of them
+        (``energy_bins_above_source``, ``energy_bins_below_source``). From the
+        windows alone: a weight floor above some lower bounds
+        (``weight_floor_above_windows``), neighbouring voxels whose windows
+        differ by more than ``max_split`` (``steep_neighbours``), the same
+        between neighbouring energy groups (``steep_groups``), and bins without
+        a window (``missing_windows``). From the model: particles it transports
+        and its tallies score that no window is for, which run analog
+        (``particles_without_windows``). A run prints the ``"warning"`` ones.
+        An empty list when there is nothing to say.
+        
+        Raises:
+            ValueError: A run would refuse the model.
         """
     def estimate_density_reduction(self, generator: WeightWindowGeneratorDeGVR) -> tuple[builtins.float, builtins.float]:
         r"""
@@ -3645,7 +4067,7 @@ class Model:
         Examples:
             >>> model = yamc.Model.from_json("blanket_v3.json")
         """
-    def simulate_transport(self, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, capture_tracks: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', max_runtime: typing.Optional[typing.Any] = None, data_uncertainty: typing.Optional[DataUncertainty] = None, convergence: typing.Optional[builtins.str] = None) -> TransportResults:
+    def simulate_transport(self, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, capture_tracks: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', max_runtime: typing.Optional[typing.Any] = None, data_uncertainty: typing.Optional[DataUncertainty] = None, convergence: typing.Optional[builtins.str] = None, weight_window_maps: builtins.bool = False) -> TransportResults:
         r"""
         Run the Monte Carlo simulation.
         
@@ -3758,6 +4180,12 @@ class Model:
                 refused with the reason:
                 ``compute='gpu'``, overlay tallies,
                 mesh tallies and per-nuclide tally bins.
+            weight_window_maps: Keep per-voxel maps of what the weight windows
+                did, read back from ``results.weight_window_maps`` and written
+                beside the windows by ``windows.to_vtkhdf(path, results=...)``.
+                About 120 bytes per window bin (energy group times voxel)
+                and about 12% more transport time, so off by default. Ignored
+                without weight windows; CPU only.
                 ``model.data_uncertainty_coverage()`` lists what the evaluations
                 cover. Default ``None``.
         
@@ -3812,23 +4240,6 @@ class Model:
         Args:
             material: A material used in this model.
             density: The new density, in ``material.density_units``.
-        """
-    def set_tet_density_factors(self, factors: typing.Iterable[builtins.float] | None) -> None:
-        r"""
-        Scale the density of each tet of a mesh geometry, for the next run.
-        
-        For per-element density feedback, e.g. from a thermal solve on the same
-        tet mesh. The model starts from ``MeshGeometry.tet_density_factors``;
-        this changes the model's copy, as ``set_material_density`` does for a
-        material, and leaves the geometry as it is. Inside a tet every macroscopic cross section is
-        ``f * Σ_material``, so this needs no extra nuclear data. Heating and
-        reaction-rate scores follow the scaled density. Needs
-        ``tracking_mode="hybrid"`` (or ``"woodcock"``).
-        
-        Args:
-            factors: One non-negative factor per tet, in the order of
-                ``MeshGeometry.tetrahedra`` (a list, a numpy array or any
-                iterable of numbers), or ``None`` to clear them.
         """
     def sample_slice(self, origin: typing.Optional[typing.Any] = None, width: typing.Optional[typing.Any] = None, resolution: typing.Optional[typing.Any] = None, basis: builtins.str = 'xy') -> GeometrySliceData:
         r"""
@@ -4055,7 +4466,7 @@ class Model:
             'replica_weights'
         """
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
     def to_html(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None, embed_cross_sections: builtins.bool | typing.Iterable[builtins.str] = False, **kwargs: typing.Any) -> typing.Optional[bytes]:
         r"""Export a self-contained, browser-runnable interactive HTML page to path, or return its bytes when path is None."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
@@ -4080,11 +4491,11 @@ class ModelTransmutationResults(TransmutationResults):
         decay-only step (a ``Cooldown``, or a ``Pulse`` with rate 0), where no
         transport runs, and for a model with no tallies.
         
-        ``step`` indexes ``timesteps``, as ``get_source_rates`` and
-        ``get_reaction_rates`` do: step ``i`` is the transport at composition
-        ``i`` (``get_material(id, i)``), the step's first. Each step's tallies
-        are reset before its transport, so they reflect that composition
-        only. With ``method="coupled"`` a step runs a second transport, at the
+        ``step`` is indexed as ``times``, as ``get_reaction_rates`` takes it:
+        step ``i``, from 1 to ``num_steps``, is the step that ends at
+        ``times[i]``, and its transport ran at the composition it started
+        from, ``get_material(id, i - 1)``. Each step's tallies are reset before
+        its transport, so they reflect that composition only. With ``method="coupled"`` a step runs a second transport, at the
         composition the first one's rates predict for the end of the step,
         whose tallies are not kept: that composition is a stage of the solve,
         not a state of the material. Each of the two runs half the step's
@@ -4100,27 +4511,36 @@ class ModelTransmutationResults(TransmutationResults):
         results: they do not follow the burnup.
         
         Args:
-            step: The schedule step, ``0 <= step < len(timesteps)``.
+            step: The step, ``1 <= step <= num_steps``.
+        
+        Raises:
+            IndexError: For step 0, the initial composition, which no step led
+                to, and for a step past the last.
         
         Examples:
-            >>> for step, t in enumerate(results.timesteps):
+            >>> for step in range(1, results.num_steps + 1):
             ...     step_results = results.tally_results(step)
             ...     if step_results is not None:
-            ...         print(t, step_results[tbr].mean)
+            ...         print(results.times[step], step_results[tbr].mean)
         """
     def tally_evolution(self, tally: Tally) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.list[builtins.float]]]:
         r"""
         ``tally``'s per-bin means and standard deviations over the steps that
         ran transport, in step order: ``(means, standard_deviations)``, each a
-        list with one flat list of bins per transport step, each with its
-        step's source rate applied. TBR against irradiation time is one call.
-        See ``tally_results`` for what each step holds.
+        list with one flat list of bins per transport step.
+        
+        Per source particle, as ``simulate_transport`` returns results until
+        they are scaled, so a tritium production tally gives the TBR and TBR
+        against irradiation time is one call. Multiply each by its step's source
+        rate (``get_source_rates(material_id)``) for a rate per second;
+        ``tally_results(step)`` returns each step with its rate applied and its
+        units, and is what to use for heating in W or a dose rate.
         
         Args:
             tally: One of the model's tallies.
         
         Examples:
-            >>> means, std_devs = results.tally_evolution(tbr)
+            >>> tbr_per_step, std_devs = results.tally_evolution(tbr)
         """
 
 @typing.final
@@ -4224,7 +4644,7 @@ class NeutronSource:
         """
     def __repr__(self) -> builtins.str: ...
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
 
 @typing.final
 class Nuclide:
@@ -4354,12 +4774,20 @@ class Nuclide:
                 - energy (Optional[List[float]]): Present when reaction has its own grid
         """
     @property
-    def reaction_mts(self) -> typing.Optional[builtins.list[builtins.int]]:
+    def reaction_mts(self) -> builtins.list[builtins.int]:
         r"""
-        List of MT numbers available for the (first) loaded temperature.
+        The MT numbers the nuclide has reaction data for, sorted.
+        
+        When no data has been loaded yet it loads from
+        ``yamc.neutron_cross_section_data``, as
+        :meth:`microscopic_cross_section` does.
         
         Returns:
-            Optional[List[int]]: List of MT identifiers or None if no data.
+            List[int]: The MT numbers.
+        
+        Raises:
+            ValueError: If no data is loaded and none can be: the nuclide has no
+                name, or no cross-section library is configured for it.
         """
     @property
     def energy(self) -> typing.Optional[typing.Any]:
@@ -4463,8 +4891,9 @@ class Nuclide:
         Get microscopic cross section data for a specific reaction and temperature.
         
         Args:
-            reaction (Union[int, str]): Either an ENDF/MT number (int) or reaction name (str)
-                like "(n,gamma)", "(n,elastic)", "fission", etc.
+            reaction (Union[int, str]): An ENDF/MT number (int), an ENDF reaction
+                name such as "(n,gamma)" or "fission", or a tally score name such
+                as "H3-production" (MT 205, which ENDF calls "(n,Xt)").
             temperature (Optional[str]): Temperature to use. If None, uses the single
                 loaded temperature if only one is available.
         
@@ -4510,6 +4939,39 @@ class Nuclide:
             >>> if reaction:
             ...     print(f"Sampled MT {reaction['mt_number']}")
         """
+
+@typing.final
+class OverlapReport:
+    r"""
+    What :meth:`Geometry.check_overlaps` found.
+    
+    Attributes:
+        overlaps: Each overlapping pair of cells, as a :class:`CellOverlap`.
+        gap_volume: Estimated volume (cm³) inside the geometry's vacuum
+            boundary that no cell holds, or None when the geometry has no
+            vacuum boundary to test against.
+        gap_std_dev: Standard deviation of ``gap_volume``, or None.
+        missed_volume: An overlap or gap smaller than this (cm³) may have
+            gone unseen: ``3 / samples`` of the geometry's box, the 95% bound
+            for no hits. 0 when exact volumes settled the check.
+        samples: Points sampled, over every box.
+        stop_reason: ``"analytical"`` (the cells' exact volumes add up to the
+            volume inside the vacuum boundary, so nothing was sampled),
+            ``"samples"`` or ``"max_runtime"``.
+    """
+    @property
+    def overlaps(self) -> builtins.list[CellOverlap]: ...
+    @property
+    def gap_volume(self) -> typing.Optional[builtins.float]: ...
+    @property
+    def gap_std_dev(self) -> typing.Optional[builtins.float]: ...
+    @property
+    def missed_volume(self) -> builtins.float: ...
+    @property
+    def samples(self) -> builtins.int: ...
+    @property
+    def stop_reason(self) -> builtins.str: ...
+    def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class Particle:
@@ -4796,7 +5258,7 @@ class PhotonSource:
         """
     def __repr__(self) -> builtins.str: ...
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
 
 @typing.final
 class Processing:
@@ -4885,14 +5347,9 @@ class Pulse:
     for `duration`.
     """
     @property
-    def model(self) -> typing.Optional[typing.Any]:
+    def layout(self) -> typing.Optional[builtins.dict[builtins.str, typing.Optional[builtins.list[builtins.list[builtins.float]]]]]:
         r"""
-        The Model this pulse irradiates, or ``None``.
-        """
-    @property
-    def moves(self) -> builtins.dict[builtins.str, builtins.list[builtins.list[builtins.float]]]:
-        r"""
-        The moved cells, ``{name: 4x4 matrix}``.
+        The layout given, ``{body name: 4x4 matrix or None}``, or ``None``.
         """
     @property
     def source(self) -> typing.Optional[typing.Any]:
@@ -4919,7 +5376,7 @@ class Pulse:
         r"""
         Pulse duration in seconds.
         """
-    def __new__(cls, rate: builtins.float, duration: typing.Any, source: typing.Optional[typing.Any] = None, flux_std_dev: typing.Optional[typing.Sequence[builtins.float]] = None, flux_covariance: typing.Optional[typing.Sequence[typing.Sequence[builtins.float]]] = None, model: typing.Optional[typing.Any] = None, moves: typing.Optional[typing.Any] = None) -> Pulse:
+    def __new__(cls, rate: builtins.float, duration: typing.Any, source: typing.Optional[typing.Any] = None, flux_std_dev: typing.Optional[typing.Sequence[builtins.float]] = None, flux_covariance: typing.Optional[typing.Sequence[typing.Sequence[builtins.float]]] = None, layout: typing.Optional[typing.Any] = None) -> Pulse:
         r"""
         Create an irradiation pulse.
         
@@ -4959,15 +5416,10 @@ class Pulse:
                 the other. It must be symmetric and positive semi-definite, and
                 is checked. Each replica's flux perturbation is drawn through
                 its factor, so correlated bins move together.
-            model: The yamc ``Model`` this pulse irradiates, for
-                ``yamc.simulate_shutdown_dose``: its geometry, materials and
-                neutron source are the machine during this pulse. Give it
-                instead of ``source``. A later step without a ``model`` stays in
-                this one.
-            moves: Cells of ``model`` that sit away from their reference
-                position, as ``{cell or cell name: (dx, dy, dz)}`` in cm or a
-                4x4 rigid transformation matrix. Only with ``model``; see
-                ``Cooldown`` for how moves work.
+            layout: Where the bodies of the model sit during this pulse, for
+                ``yamc.simulate_shutdown_dose``; see ``Cooldown``. ``None``
+                keeps the previous step's layout (the bodies where they were
+                built, for the first step).
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -4985,6 +5437,19 @@ class PulseSchedule:
         The distinct neutron sources used by the pulses, in first-appearance
         order. For a mixed-spectrum schedule, pass ``time_correct_tally`` a dict
         mapping each of these to its transport run's tally result.
+        """
+    @property
+    def duration(self) -> builtins.float:
+        r"""
+        The whole timeline in seconds, pulses and cooldowns.
+        """
+    @property
+    def fluence(self) -> builtins.float:
+        r"""
+        Each pulse's ``rate`` times its duration, summed: n/cm² when the rates
+        are flux magnitudes (``Material.transmute``), n when they are source
+        strengths (``Model.simulate_transmutation``). ``fluence / duration``
+        is the rate of the pulse that averages the schedule.
         """
     def __new__(cls, steps: typing.Any) -> PulseSchedule:
         r"""
@@ -5183,17 +5648,28 @@ class Region:
         Returns:
             BoundingBox object containing the region
         """
-    def calculate_volume(self, samples: builtins.int = 100000, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> VolumeResult:
+    def calculate_volume(self, samples: typing.Optional[builtins.int] = None, max_runtime: float | tuple[float, str] | None = None, relative_error: typing.Optional[builtins.float] = None, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> VolumeResult:
         r"""
-        Estimate the volume of this region by stochastic sampling.
+        The volume of this region: exact where it has a provable closed form
+        (a sphere, torus, cylinder or cone closed by planes across its axis, a
+        polyhedron of planes, or shells, pipes and holes made from these),
+        otherwise estimated by stochastic sampling.
         
         Args:
-            samples: Number of random points to sample (default 100,000)
+            samples: Samples to take.
+            max_runtime: Wall-time limit: seconds, or a ``(value, unit)``
+                tuple. A run stopped by time is not reproducible.
+            relative_error: Relative standard deviation to reach, such as
+                0.01. Alone, a volume no sample lands in stops after 100,000
+                samples with ``stop_reason="no_hits"``.
             bounding_box: Optional BoundingBox to sample within. Defaults to the region's bounding box.
             seed: Optional RNG seed for reproducibility (default 1)
         
+        The first condition met stops the run; with none given, it takes
+        100,000 samples.
+        
         Returns:
-            VolumeResult with volume, std_dev, and num_hits
+            VolumeResult with volume, std_dev, num_hits, samples and stop_reason
         """
     def sample_slice(self, origin: typing.Optional[typing.Any] = None, width: typing.Optional[typing.Any] = None, resolution: typing.Optional[typing.Any] = None, basis: builtins.str = 'xy') -> builtins.list[builtins.list[builtins.int]]:
         r"""
@@ -5224,7 +5700,7 @@ class Region:
     def __and__(self, other: typing.Any) -> Region: ...
     def __or__(self, other: typing.Any) -> Region: ...
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive plot of this region. See the docs for keyword arguments."""
 
@@ -5291,6 +5767,19 @@ class RegularCylindricalMesh:
     def num_bins(self) -> builtins.int:
         r"""
         Total number of cells (``nr * nphi * nz``).
+        """
+    @property
+    def edges(self) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Cell boundaries along each axis, ``(r_edges, phi_edges, z_edges)``:
+        radii in cm, angles in radians and heights in cm relative to
+        ``origin``, with ``nr + 1``, ``nphi + 1`` and ``nz + 1`` values.
+        """
+    @property
+    def centers(self) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Cell centres along each axis, ``(r_centers, phi_centers, z_centers)``,
+        midway between the :attr:`edges`.
         """
     def __new__(cls, r_bounds: tuple[builtins.float, builtins.float], z_bounds: tuple[builtins.float, builtins.float], shape: typing.Sequence[builtins.int], phi_bounds: tuple[builtins.float, builtins.float] = (0.0, 6.283185307179586), origin: typing.Sequence[builtins.float] = [0.0, 0.0, 0.0]) -> RegularCylindricalMesh: ...
     def element_volume(self, bin: builtins.int) -> builtins.float:
@@ -5359,6 +5848,20 @@ class RegularRectangularMesh:
         
         This is also the length of a mesh tally's flat result array, and the
         number of weight-window bounds expected per energy group.
+        """
+    @property
+    def edges(self) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Voxel boundaries along each axis, ``(x_edges, y_edges, z_edges)`` in
+        cm: ``nx + 1``, ``ny + 1`` and ``nz + 1`` values from ``lower_left`` to
+        ``upper_right``, as ``matplotlib``'s ``pcolormesh`` takes them.
+        """
+    @property
+    def centers(self) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Voxel centres along each axis, ``(x_centers, y_centers, z_centers)``
+        in cm: ``nx``, ``ny`` and ``nz`` values, midway between the
+        :attr:`edges`.
         """
     def __new__(cls, lower_left: typing.Sequence[builtins.float], upper_right: typing.Sequence[builtins.float], shape: typing.Any) -> RegularRectangularMesh: ...
     @classmethod
@@ -5438,6 +5941,83 @@ class ScorePdf:
         r"""
         Slope of the large-score tail (variance exists when > 3); 0 if not
         estimable.
+        """
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
+class ShutdownDoseWeightWindows:
+    r"""
+    Weight windows for a shutdown dose run, from
+    ``yamc.generate_shutdown_dose_weight_windows``: a neutron window for each
+    irradiated layout of the schedule, a photon window for each observed one,
+    and the per-step weights a decay photon's weight is scaled by against
+    them. Give them to ``simulate_shutdown_dose(..., weight_windows=...)``.
+    """
+    @property
+    def step_weights(self) -> builtins.list[builtins.float]:
+        r"""
+        Per schedule step, the weight ``u_s`` of its dose in a decay photon's
+        class factor ``sum_s TCF(s) u_s`` (relative within a layout).
+        """
+    @property
+    def generation(self) -> typing.Optional[typing.Any]:
+        r"""
+        How the windows were made: ``mesh_shape``; ``flux`` (the DeGVR
+        pass's ``density_reduction`` and histories); ``pilot`` and
+        ``importance`` (their ``histories`` and ``transport_time``; the
+        ``particles`` they transported, sources, decay photons, copies and
+        split copies, with ``particles_per_history`` and
+        ``max_particles_per_history``; ``split_copies`` and
+        ``histories_at_split_budget``; and for the importance run the
+        ``photon_copies`` each decay photon was
+        followed as and, per window, the ``known_share`` of its bins that
+        rest on a resolved importance and the ``resolved_score_share`` of the
+        score it credited that passed through those bins); ``fields``, the
+        ``particle`` and ``layout`` of each window, in the order of those
+        lists; ``source_scale``; ``step_weights``; ``seconds``. ``None`` for
+        windows not generated.
+        
+        ``resolved_score_share`` is the one to watch: most bins of a large
+        mesh are rarely entered and never resolve however well the windows
+        serve the dose, but where the paths that score cross bins without an
+        importance, runs of those steps can be carried by a few heavy
+        histories.
+        """
+    def window(self, particle: builtins.str, step: builtins.int) -> typing.Optional[WeightWindowBounds]:
+        r"""
+        The window for ``particle`` (``"neutron"`` or ``"photon"``) in the
+        layout of schedule step ``step``, as a ``WeightWindowBounds`` (to
+        plot or inspect); ``None`` where there is none (no neutron window in
+        a layout that is never irradiated).
+        """
+    def diagnose(self) -> builtins.list[dict]:
+        r"""
+        Check how the windows were generated: a window (a particle in one
+        layout) resting on an importance along less than half of the paths
+        that scored in the importance pass (``importance_paths_unresolved``,
+        a warning the generation also prints). Returns findings, the dicts
+        ``TransportResults.diagnose()`` describes; none for windows not
+        generated.
+        """
+    def to_arrow(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None) -> typing.Optional[bytes]:
+        r"""
+        Save the windows to an Arrow IPC file, for ``from_arrow`` to load in
+        another session.
+        
+        Args:
+            path (str | os.PathLike | None): Where to write.
+        
+        Returns:
+            bytes | None: The file's bytes when ``path`` is None.
+        """
+    @classmethod
+    def from_arrow(cls, source: typing.Any) -> ShutdownDoseWeightWindows:
+        r"""
+        Load windows that ``to_arrow`` saved.
+        
+        Args:
+            source (str | os.PathLike | bytes): A file path, or the bytes
+                ``to_arrow()`` returned.
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -5568,7 +6148,8 @@ class Surface:
     @property
     def boundary(self) -> typing.Optional[builtins.str]:
         r"""
-        Boundary condition: None for transmission (default) or 'vacuum'.
+        Boundary condition: None for transmission (default), 'vacuum',
+        'reflective', 'periodic' or 'stellarator'.
         """
     @boundary.setter
     def boundary(self, value: typing.Optional[builtins.str]) -> None: ...
@@ -5827,7 +6408,7 @@ class Tally:
     @property
     def parent_nuclides(self) -> typing.Optional[builtins.list[builtins.str]]:
         r"""
-        Parent nuclide names for D1S binning, or None.
+        Parent nuclide names for N1S binning, or None.
         """
     @property
     def energy_bins(self) -> typing.Optional[builtins.list[builtins.float]]:
@@ -6040,7 +6621,7 @@ class Tally:
             particle (str, optional): "neutron" or "photon". With
                 ``dose_coefficients`` it defaults to their particle, and naming
                 the other one raises ``ValueError``.
-            parent_nuclides (list[str], optional): Nuclides for D1S parent binning
+            parent_nuclides (list[str], optional): Nuclides for N1S parent binning
             covariance (bool): Also accumulate the covariance of the bin means,
                 history by history, read back as :attr:`covariance`. Off by
                 default. A per-bin ``standard_deviation`` treats the bins as
@@ -6102,7 +6683,7 @@ class Tally:
     def __repr__(self) -> builtins.str: ...
     def __str__(self) -> builtins.str: ...
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
     def interactive_plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractiveTallyPlot:
         r"""Render an interactive mesh-tally plot. See the docs for keyword arguments."""
 
@@ -6411,7 +6992,10 @@ class TallyResult:
         its volume: the mesh element, or the cell when the cell has a
         ``volume``. A per-mass unit (``"W/g"``, ``"Gy/s"``: a gray is a J/kg)
         divides each bin by its mass, which a cell with a ``volume`` and a
-        material has; a mesh element can straddle materials, so has none. A
+        material has; a mesh element can straddle materials, so has none.
+        With ``response=`` a ``Material``, the mass is the bin's volume (cell
+        or mesh element) times the response material's density, so a small
+        detector of silicon in an air cell reads in Gy of silicon. A
         unit that needs a source strength the result does not have raises
         ``ValueError`` saying so.
         
@@ -6426,6 +7010,37 @@ class TallyResult:
         r"""
         A human-readable multi-line summary: mean +/- std, figure of merit,
         the higher-moment reliability metrics, and the pass/fail checks.
+        """
+    def extract_mesh_slice(self, basis: builtins.str = 'xy', slice_coord: typing.Optional[builtins.float] = None, score_index: builtins.int = 0, energy_index: typing.Optional[builtins.int] = None, value: builtins.str = 'mean') -> MeshSliceData:
+        r"""
+        Extract a 2D slice of a mesh tally result for plotting, as
+        :meth:`Tally.extract_mesh_slice` does for a tally's last run.
+        
+        The values are this result's, so two runs of one tally can be sliced
+        side by side, and a result scaled with :meth:`with_source_strength` or
+        converted with :meth:`to` slices in its own units.
+        
+        Args:
+            basis: Slice plane, ``"xy"``, ``"xz"`` or ``"yz"``.
+            slice_coord: Position along the fixed axis (default: the mesh
+                centre). The slice is the layer of voxels holding it.
+            score_index: Which score to extract, 0-indexed (default: 0).
+            energy_index: Which energy bin (default: the sum over all).
+            value: ``"mean"``, ``"standard_deviation"`` or
+                ``"relative_error"`` (default: ``"mean"``).
+        
+        Returns:
+            A :class:`MeshSliceData` with ``values`` (rows along the vertical
+            axis), ``h_edges``, ``v_edges``, ``extent``, ``h_label`` and
+            ``v_label``.
+        
+        Raises:
+            ValueError: If the tally has no rectangular mesh or an argument is
+                out of range.
+        
+        Examples:
+            >>> s = results[flux].extract_mesh_slice(basis="xz")
+            >>> plt.imshow(s.values, extent=s.extent, origin="lower")
         """
     def to_numpy(self, field: builtins.str = 'mean') -> typing.Any:
         r"""
@@ -6456,7 +7071,7 @@ class TallyResult:
     def to_dataset(self) -> typing.Any:
         r"""Return mean/std_dev/rel_err as one labelled xarray.Dataset, each with attrs['units']. Requires xarray."""
     def to_vtkhdf(self, filename: builtins.str, *, scores: typing.Optional[typing.Sequence[builtins.int | builtins.str]] = None, datasets: typing.Sequence[builtins.str] = ("mean", "standard_deviation", "relative_error"), sum_energy: builtins.bool = True, sum_nuclides: builtins.bool = True, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write this mesh tally result to a VTK-HDF file for ParaView, values in this result's units (convert with to() first, e.g. to('W/m3')), each dataset with attrs['units']. Requires h5py (pip install yamc[viz])."""
+        r"""Write this mesh tally result to a VTK-HDF file for ParaView, values in this result's units (convert with to() first, e.g. to('W/m3')), each dataset with attrs['units']."""
 
 @typing.final
 class TrackEvent:
@@ -6563,7 +7178,7 @@ class Tracks:
         ``particle_type_names``.
         """
     def to_vtkhdf(self, filename: builtins.str, *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write one polyline per particle track to a VTK-HDF PolyData file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write one polyline per particle track to a VTK-HDF PolyData file for ParaView."""
 
 @typing.final
 class TransmutationChain:
@@ -6654,7 +7269,7 @@ class TransmutationChain:
     @property
     def photon_sources(self) -> typing.Any:
         r"""
-        Decay photon sources of each nuclide that has them (D1S data).
+        Decay photon sources of each nuclide that has them (N1S data).
         
         A source is lines or a continuum, and the two are in different units,
         so each one says which it is. Each ENDF spectrum is its own source, so
@@ -6752,16 +7367,18 @@ class TransmutationResults:
         - ``decay_library``: the decay data the run read, as configured;
         - ``volume``: the material's volume in cm^3, or ``None``;
         - ``fate_unknown``: per nuclide, ``atoms_per_barn_cm`` at each state
-          (index 0 is the initial composition), ``production_rate`` over each
-          step and ``activity_bound`` at each state, both per barn-cm per
-          second, and ``produced_by`` (``"<parent> <reaction>"``,
+          (index 0 is the initial composition), ``production_rate`` over the
+          step that ends at each state (0 at the initial composition) and
+          ``activity_bound`` at each state, both per barn-cm per second, and ``produced_by`` (``"<parent> <reaction>"``,
           ``"<parent> decay"`` or ``"<parent> fission"``). The bound holds
           whatever the half-life: activity is never more than the largest
           production rate so far, taken here over each step's average;
-        - ``fission_without_yields``: per nuclide, its ``fission_rate`` in each
-          step, per barn-cm per second;
-        - ``unknown_fission_share``: per step, the share of the whole fission
-          rate whose products are unknown.
+        - ``fission_without_yields``: per nuclide, its ``fission_rate`` over
+          the step that ends at each state, per barn-cm per second;
+        - ``unknown_fission_share``: for the step that ends at each state, the
+          share of the whole fission rate whose products are unknown.
+        
+        Every list is indexed as ``times``; a per-step one is 0 at index 0.
         
         Every entry names a gap of the library the run read, which is what its
         evaluators would need to fill it. A material whose answer rests on
@@ -6771,12 +7388,27 @@ class TransmutationResults:
     @property
     def times(self) -> builtins.list[builtins.float]:
         r"""
-        Cumulative times [s] including t=0.
+        Cumulative times [s], one per state: 0 for the initial composition,
+        then the end of each step.
+        
+        Every per-step list and every ``step`` argument shares this index:
+        ``step`` 0 is the initial composition and ``step`` ``i`` the state at
+        ``times[i]``, which step ``i`` ends in. Something that belongs to a
+        step rather than a state, such as its duration, its source rate or its
+        reaction rates, is reported at the state the step ends in.
+        
+        Raises when a batch solved its materials on different timelines;
+        ``get_material_times(material_id)`` gives each one's.
         """
     @property
     def timesteps(self) -> builtins.list[builtins.float]:
         r"""
-        Timesteps used [s].
+        Duration of each step [s], indexed as ``times``: entry ``i`` is the
+        step that ends at ``times[i]``, and entry 0, the initial composition
+        that no step led to, is 0.
+        
+        Raises when a batch solved its materials on different timelines, as
+        ``times`` does.
         """
     @property
     def collapse_reuse(self) -> typing.Optional[dict]:
@@ -6823,17 +7455,51 @@ class TransmutationResults:
     @property
     def num_steps(self) -> builtins.int:
         r"""
-        Number of transmutation steps.
+        Number of steps; ``times`` and every per-step list hold one more
+        entry, for the initial composition.
+        
+        Raises when a batch solved its materials on different timelines, as
+        ``times`` does.
         """
     @property
     def material_ids(self) -> builtins.list[builtins.int]:
         r"""
         List of material IDs that were transmuted.
         """
+    def get_material_times(self, material_id: builtins.int) -> builtins.list[builtins.float]:
+        r"""
+        Cumulative times [s] of ``material_id``'s states, indexed as its
+        per-step lists: ``times`` when every material shares one timeline, and
+        that material's own when a batch solved materials on different ones.
+        Empty if the material is not in the results.
+        """
+    def cooling_times(self, material_id: builtins.int, units: builtins.str = 's') -> builtins.list[builtins.float]:
+        r"""
+        Time since shutdown for each state, indexed as ``times``.
+        
+        Shutdown is the end of the material's last step with a non-zero source
+        rate, so a cooling curve's x axis is one call; a state before it has a
+        negative time. A schedule that never irradiates cools from the start.
+        
+        Args:
+            material_id: Material ID number.
+            units (str): Time unit, ``"s"`` by default, or ``"h"``, ``"d"``,
+                ``"a"`` for years and the like.
+        
+        Returns:
+            list[float]: Empty if the material is not in the results, as for
+            ``step_materials``.
+        
+        Examples:
+            >>> # A single pulse then cooling: step 1 is shutdown, cooling follows.
+            >>> years = results.cooling_times(m.id, units="a")[2:]
+            >>> doses = [mat.contact_dose(units="uSv/h") for mat in results.step_materials(m.id)[2:]]
+        """
     def get_source_rates(self, material_id: builtins.int) -> typing.Optional[builtins.list[builtins.float]]:
         r"""
-        The rate each step drove a material at, one per timestep, zero for a
-        cooldown.
+        The rate each step drove a material at, indexed as ``times``: entry
+        ``i`` is the step that ends at ``times[i]``, zero for a cooldown, and
+        entry 0, the initial composition, is zero.
         
         A spectrum solve (``Material.transmute``, ``transmute``) gives each
         material's own flux magnitude in n/cm^2/s, which differs between
@@ -6913,7 +7579,8 @@ class TransmutationResults:
         
         Args:
             material_id: Material ID number.
-            step: Schedule step index, as in ``get_reaction_rates``.
+            step: The step that ends at ``times[step]``, as
+                ``get_reaction_rates`` takes it.
         """
     def get_nuclide_evolution(self, material_id: builtins.int, nuclide: builtins.str) -> typing.Optional[builtins.list[builtins.float]]:
         r"""
@@ -7130,7 +7797,7 @@ class TransmutationResults:
             ValueError: if a total is asked for and the material has no
                 ``volume`` in cm^3, or ``units`` is not a power.
         """
-    def get_contact_dose_uncertainty(self, material_id: builtins.int, step: builtins.int, *, dose_quantity: builtins.str = 'absorbed-air', build_up: builtins.float = 2.0, by_nuclide: builtins.bool = False, units: typing.Optional[builtins.str] = None) -> typing.Any:
+    def get_contact_dose_uncertainty(self, material_id: builtins.int, step: builtins.int, *, units: builtins.str = 'Gy/h', build_up: typing.Optional[builtins.float] = None, by_nuclide: builtins.bool = False) -> typing.Any:
         r"""
         Contact dose rate at one timestep, with the nuclear-data spread on it.
         
@@ -7150,7 +7817,7 @@ class TransmutationResults:
         photon line intensities and energies and continuum normalisations when
         the ``"decay_photon_lines"`` source is on. The photon attenuation
         (XCOM), air energy absorption (NIST SRD 126), ICRP-116 dose
-        coefficients and the build-up factor are held at their nominal values
+        coefficients and the build-up factors are held at their nominal values
         and contribute nothing to it.
         
         With the ``"decay_photon_lines"`` source on, the band is a range:
@@ -7168,14 +7835,14 @@ class TransmutationResults:
             step: Timestep index (0 = initial composition). As in
                 ``get_activity_uncertainty``, step 0 has a spread whenever the
                 ``"half_life"`` or ``"decay_photon_lines"`` source is sampled.
-            dose_quantity (str): ``'absorbed-air'`` (Gy/h, the default) or
-                ``'effective'`` (Sv/h), as ``Material.contact_dose`` takes them.
-            build_up (float): Build-up factor, a plain multiplier on the answer.
+            units (str): As ``Material.contact_dose`` takes it: a rate in Sv
+                (``"uSv/h"``) for the effective dose, or in Gy (``"Gy/h"``, the
+                default) for the absorbed dose in air.
+            build_up (float | None): As ``Material.contact_dose`` takes it:
+                ``None`` (the default) for the tabulated build-up per line and
+                material, or a constant factor.
             by_nuclide (bool): Return a ``dict[str, Estimate]`` instead of one
                 ``Estimate`` for the total.
-            units (str | None): As ``Material.contact_dose`` takes it: ``None``
-                for Gy/h or Sv/h, or a rate of the same kind such as ``"uGy/h"``
-                or ``"mSv/h"``.
         
         Returns:
             Estimate | dict[str, Estimate] | None: None if the transmutation
@@ -7669,10 +8336,11 @@ class TransmutationResults:
           perturbed cross section on a transport run, and the per-branch decay
           emission of a parent whose branching was drawn.
         - ``samples`` / ``converged`` / ``convergence`` / ``hit_cap`` /
-          ``unconverged``: how many replicas ran; whether every tracked sigma
-          reached the target, ``convergence``, for the standard error of a
-          sigma relative to it; whether the 1024-replica cap stopped the run
-          first; and, worst first, every sigma that missed, as dicts of
+          ``stopped_early`` / ``unconverged``: how many replicas ran; whether
+          every tracked sigma reached the target, ``convergence``, for the
+          standard error of a sigma relative to it; whether the 1024-replica
+          cap stopped the run first; whether Ctrl-C stopped it at a block
+          boundary, with the replicas done then; and, worst first, every sigma that missed, as dicts of
           ``output`` (``"density"``, ``"activity"``, ``"decay_heat"`` or
           ``"decay_photon_rate"``), ``nuclide`` (``None`` for a total),
           ``step`` and the ``relative_standard_error`` it reached. Listed with
@@ -7790,8 +8458,9 @@ class TransmutationResults:
             material_id: Material ID number.
         
         Returns:
-            list[dict | None] | None: one entry per schedule step, indexed as
-            ``timesteps``, ``None`` for a decay-only step. ``None`` for a
+            list[dict | None] | None: indexed as ``times``, entry ``i`` for the
+            step that ends there, and ``None`` for the initial composition and
+            for a decay-only step. ``None`` for a
             material not in the results, and for every material of a solve that
             is not transport-coupled, whose rates do not change over a step.
         
@@ -7829,19 +8498,18 @@ class TransmutationResults:
         """
     def step_materials(self, material_id: builtins.int) -> builtins.list[Material]:
         r"""
-        Composition at the end of each schedule step, without the initial one.
-        
-        Indexed as ``timesteps``, so entry ``i`` is the state at the end of step
-        ``i`` and pairs with ``get_reaction_rates(material_id, i)``. This is the
-        list ``Material.transmute`` used to return on its own. Each keeps
-        ``material_id``, as ``get_material`` says.
+        Composition at every state, indexed as ``times``: entry 0 is the
+        initial composition and entry ``i`` the state step ``i`` ends in, so
+        ``zip(results.cooling_times(mid), results.step_materials(mid))`` pairs
+        each with its time. Each keeps ``material_id``, as ``get_material``
+        says.
         
         Args:
             material_id: Material ID number.
         
         Returns:
-            List[Material]: One material per step; empty if the material is
-            unknown or was never stepped.
+            List[Material]: One material per state; empty if the material is
+            unknown.
         """
     def get_final_material(self, material_id: builtins.int) -> typing.Optional[Material]:
         r"""
@@ -7891,8 +8559,10 @@ class TransmutationResults:
         
         Raises:
             ValueError: If ``element`` has no dpa: it is not in the material
-                on an irradiated step, or it is a transmutation product with no
-                displacement threshold energy.
+                on an irradiated step, or it has no displacement threshold
+                energy. With ``element`` omitted, if an element the material
+                starts with has none, naming it and its atom fraction: each
+                other element's dpa is still given.
         """
     def get_damage_energy(self, material_id: builtins.int, element: typing.Optional[builtins.str] = None) -> typing.Optional[builtins.list[builtins.float]]:
         r"""
@@ -8025,9 +8695,9 @@ class TransmutationResults:
         
         Args:
             material_id: Material ID number.
-            step: Schedule step index, the same index as ``timesteps`` and
-                ``get_source_rates``. This is one less than the ``step`` the
-                composition getters take, where 0 is the initial composition.
+            step: The step, indexed as ``times``: ``step`` ``i`` is the step
+                that ends at ``times[i]``, from 1 to ``num_steps``. Step 0 is
+                the initial composition, which no step led to, and is refused.
         
         Returns:
             dict[str, dict[str, list[tuple[str | None, float]]]] | None: parent
@@ -8038,7 +8708,7 @@ class TransmutationResults:
             or the step is unknown.
         
         Examples:
-            >>> rates = results.get_reaction_rates(material_id=1, step=0)
+            >>> rates = results.get_reaction_rates(material_id=1, step=1)
             >>> rates["Fe56"]["(n,gamma)"]
             [('Fe57', 1.7e-09)]
             >>> # share of Mn56 production arriving down each route
@@ -8080,7 +8750,8 @@ class TransmutationResults:
             nuclide: The parent the reaction happens on, e.g. ``"W186"``.
             kind: The reaction, spelled as the chain spells it, e.g.
                 ``"(n,gamma)"``.
-            step: Schedule step index, as ``get_reaction_rates`` takes it.
+            step: The step that ends at ``times[step]``, as
+                ``get_reaction_rates`` takes it.
         
         Returns:
             dict | None: ``boundaries``, the group boundaries [eV] ascending and
@@ -8095,7 +8766,7 @@ class TransmutationResults:
         
         Examples:
             >>> spectrum = results.get_reaction_rate_spectrum(
-            ...     material_id=1, nuclide="W186", kind="(n,gamma)", step=0
+            ...     material_id=1, nuclide="W186", kind="(n,gamma)", step=1
             ... )
             >>> sum(spectrum["rates"])  # the collapsed rate
             1.9e-09
@@ -8140,8 +8811,8 @@ class TransmutationResults:
         
         Args:
             material_id: Material ID number.
-            step: Schedule step index, the same index ``get_reaction_rates``
-                takes, which is one less than the composition getters' step.
+            step: The step that ends at ``times[step]``, as
+                ``get_reaction_rates`` takes it.
         
         Returns:
             list[dict] | None: one entry per splitting channel, most produced
@@ -8153,7 +8824,7 @@ class TransmutationResults:
             last rather than being dropped.
         
         Examples:
-            >>> results.get_isomeric_branching(material_id=1, step=0)[0]
+            >>> results.get_isomeric_branching(material_id=1, step=1)[0]
             {'parent': 'W186', 'reaction': '(n,2n)', 'production': 9.35e-14,
              'split': [('W185_m1', 0.535), ('W185', 0.465)]}
         """
@@ -8202,7 +8873,8 @@ class TransmutationResults:
         
         Args:
             material_id: Material ID number.
-            step: Schedule step index, as ``get_reaction_rates`` takes it.
+            step: The step that ends at ``times[step]``, as
+                ``get_reaction_rates`` takes it.
         
         Returns:
             dict | None: ``channels``, ``dropped``, ``unmodelled_mt5``,
@@ -8233,7 +8905,7 @@ class TransmutationResults:
             first. Empty for a decay-only step.
         
         Examples:
-            >>> report = results.get_branching_report(material_id=1, step=0)
+            >>> report = results.get_branching_report(material_id=1, step=1)
             >>> report["channels"][0]["representation"]
             'absolute'
             >>> # A Nb93 foil, transmutation_branch_ratios = ["irdff-ii", "endf-b8.1"]
@@ -8267,7 +8939,8 @@ class TransmutationResults:
         Args:
             material_id: Material ID number.
             product: The nuclide whose production is being explained.
-            step: Schedule step index, as ``get_reaction_rates`` takes it.
+            step: The step that ends at ``times[step]``, as
+                ``get_reaction_rates`` takes it.
             reaction_depth (int): Neutron reactions a route may use. 1 is what
                 the published pathway tables carry.
             decay_depth (int): Decays a route may follow after them.
@@ -8284,7 +8957,7 @@ class TransmutationResults:
             material, the step, or the chain is unknown.
         
         Examples:
-            >>> for r in results.get_production_routes(1, "W185", 0):
+            >>> for r in results.get_production_routes(1, "W185", 1):
             ...     print(f"{r['route']:<32} {r['share']:.1%}")
             W186(n,2n)W185_m1(IT)W185        53.0%
             W186(n,2n)W185                   46.8%
@@ -8429,13 +9102,22 @@ class TransportResults:
         
         - ``histories``, ``particles`` (sources, secondaries and split copies)
           and ``max_particles_per_history``.
-        - ``checks``: collisions at which a window was checked. ``no_window``:
-          collisions outside the window mesh or energy bins, or in a voxel
-          without a window, where the windows do nothing.
+        - ``checks``: collisions, and voxel crossings, at which a window was
+          checked; ``crossing_checks`` counts the crossings among them (0
+          unless the windows check at crossings, see ``checks=`` on
+          ``WeightWindowBounds``). ``no_window``: collisions outside the window
+          mesh or energy bins, or in a voxel without a window, where the
+          windows do nothing.
         - ``split_events``, ``split_copies`` and
           ``max_split_copies_per_history``. ``splits_capped_at_max_split``:
           splits that needed more than ``max_split`` copies, which leave the
-          copies above their window.
+          copies above their window. ``split_copies_into_void``: split copies
+          that reached a void before their first collision, under surface
+          tracking. Copies of a split start at one point heading one way and
+          part only at their own collisions, so these cross the void together,
+          scoring alike there: the tracking of separate particles for the
+          variance of one. Estimated from the split particle's own next
+          flight.
         - ``split_budget``, ``histories_at_split_budget`` and
           ``splits_cut_short``: the per-history budget of split copies, the
           histories that reached it and the copies it refused. Tallies stay
@@ -8454,18 +9136,71 @@ class TransportResults:
           not fill its box.
         """
     @property
+    def weight_window_maps(self) -> typing.Optional[dict]:
+        r"""
+        Per-voxel maps of what the weight windows did, from a run with
+        ``weight_window_maps=True``, or ``None`` otherwise (and for combined,
+        reloaded or transmutation-step results).
+        
+        A dict keyed by particle (``"neutron"``, ``"photon"``), one entry per
+        window. Each entry has ``shape``, ``(n_groups, nz, ny, nx)`` of the
+        window, ``energy_bins`` (``None`` for one group), and flat lists in
+        that shape's order (``numpy.reshape(entry[key], entry["shape"])``):
+        
+        - ``checks``: collisions, and voxel crossings, at which the window was
+          checked; ``crossing_checks``: the crossings among them;
+        - ``in_window``, ``above_window`` and ``below_window``: checks that
+          found the weight inside, above (so it splits) and at or below (so it
+          plays roulette) the window;
+        - ``split_events`` and ``split_copies``: splits, and the copies they
+          made;
+        - ``roulette_kills`` and ``roulette_survivals``;
+        - ``weight_floor_events``: roulettes against ``weight_floor``;
+        - ``splits_cut_short``: copies the history's split budget refused;
+        - ``no_window``: collisions in a voxel with no window (collisions
+          outside the mesh or the energy bins have no voxel, so only
+          ``weight_window_stats["no_window"]`` counts them);
+        - ``mean_log_above``: over the checks above the window, the mean
+          ``ln(w / upper)``: how many e-folds too heavy particles arrive. Up to
+          about ``ln(max_split)`` is what a window falling with the flux gives;
+          much more means the window falls faster than particles can follow,
+          or a streaming path carries them across voxels without a check;
+        - ``mean_log_below``: over the checks at or below the window, the mean
+          ``ln(lower / w)``: how many e-folds too light particles arrive, as
+          when they scatter back from deeper, lighter voxels. Large values
+          mean many particles are made only to be rouletted;
+        - ``score_origins``: per tally that scored (by its name, ``"id N"`` or
+          ``"tally N"``), where its scores came from: ``second_moment_share``
+          and ``mean_share``, per bin, the shares of the tally's second moment
+          (the sum over histories of the squared score, which sets its error)
+          and of its mean that came from particles whose weight roulette last
+          raised in that bin. A bin with a far larger share of the second
+          moment than of the mean is where the tally's large, rare scores are
+          drawn (see ``scores_from_roulette_survivors`` in ``diagnose()``).
+        
+        ``windows.to_vtkhdf(path, results=results)`` writes them beside the
+        windows for ParaView.
+        """
+    @property
     def runs(self) -> list:
         r"""
         Provenance of the run(s) behind these results: a list of dicts
         with ``seed``, ``n_histories``, ``elapsed_secs``, ``fingerprint``,
         ``data_libraries``, ``data_releases``, ``material_slots``,
-        ``compute``, ``yamc_version``, ``mpi_size`` and ``mpi_rank``. One
-        entry per ``simulate_transport`` run; concatenated by
-        ``combine_results``.
+        ``cell_slots``, ``weight_windows``, ``compute``, ``yamc_version``,
+        ``mpi_size`` and ``mpi_rank``. One entry per ``simulate_transport``
+        run; concatenated by ``combine_results``.
         
         ``material_slots`` maps each geometry material's id to the first slot
         of the geometry's material store holding it, which is how
         ``combine_results`` tells which material a material filter's id names.
+        ``cell_slots`` does the same for cells: each geometry cell's id mapped
+        to its slot in the geometry's cell list.
+        
+        ``weight_windows`` maps each particle with weight windows
+        (``"neutron"``, ``"photon"``) to the ``fingerprint`` of the windows it
+        ran under (see ``WeightWindowBounds.fingerprint``); empty for a run
+        without windows.
         
         ``data_releases`` maps each library keyword the run downloaded data
         from, and the absolute path of each local release folder it read data
@@ -8492,6 +9227,44 @@ class TransportResults:
     def __getitem__(self, key: typing.Any) -> TallyResult:
         r"""
         `results[tally]` / `results["name"]` / `results[id]`.
+        """
+    def time_to_error(self, tally: typing.Any, relative_error: builtins.float, bins: typing.Optional[typing.Sequence[builtins.int]] = None) -> dict:
+        r"""
+        Projected transport time for bins of a tally to reach a relative
+        error: the single figure to compare runs, windows and settings by.
+        
+        The relative error falls as 1/sqrt(N), so a bin at error ``r`` after
+        ``N`` histories needs ``N (r / relative_error)^2``. The time is that
+        many histories at this run's transport seconds per history, which
+        leaves out loading data and setting up, so a short trial run and a long
+        run of the same model project the same time (a figure of merit with
+        the setup in it rises with run length). It is a projection: it trusts
+        the error estimate, so check ``variance_of_variance`` and the
+        statistical checks of the bins it rests on.
+        
+        Args:
+            tally: The tally, as for ``results[tally]``: a ``Tally``, its name
+                or its id.
+            relative_error: The target relative error, e.g. ``0.05``.
+            bins: Flat indices into the tally's ``mean`` (e.g. the voxels of a
+                region of a mesh tally) to judge; every bin when ``None``.
+        
+        Returns:
+            A dict: ``seconds``, the projected total transport seconds for
+            every selected bin to reach ``relative_error`` (``inf`` when one
+            has not scored, since nothing projects its error);
+            ``remaining_seconds``, how much more than this run spent;
+            ``histories``, the projected total histories (``None`` when one
+            has not scored); ``bin``, the selected bin needing the most, and
+            its ``relative_error``; ``unscored``, the selected bins that have
+            not scored; ``seconds_per_history``; and ``time_basis``,
+            ``"transport"``, or ``"elapsed"`` (the whole run's wall time) for
+            results that did not record their transport time.
+        
+        Raises:
+            KeyError: No such tally.
+            ValueError: ``relative_error`` not positive, a bin out of range, or
+                results with no recorded time.
         """
     def __contains__(self, key: typing.Any) -> builtins.bool:
         r"""
@@ -8537,6 +9310,50 @@ class TransportResults:
             >>> per_second = results.with_source_strength(5e15)
             >>> per_pulse = results.with_source_strength(1e19, per="pulse")
             >>> per_second[heating].to("W/cm3").mean
+        """
+    def diagnose(self) -> builtins.list[dict]:
+        r"""
+        What is wrong, or worth knowing, about how the weight windows worked in
+        this run, as findings a person can read and a program can act on.
+        
+        Each finding is a dict:
+        
+        - ``code``: a stable name for the check, e.g. ``"split_budget"``;
+        - ``severity``: ``"warning"`` (the windows work against the run: the run
+          printed it) or ``"info"`` (worth knowing; nothing need change);
+        - ``particle``: ``"neutron"``, ``"photon"`` or ``None`` when it is about
+          the windows together;
+        - ``tally``: the tally it is about (its name, ``"id N"`` or
+          ``"tally N"``), or ``None``; its ``bins`` then index the tally's
+          ``mean``;
+        - ``message`` and ``suggest``: what was found and what to change;
+        - ``values``: the numbers behind it, by name;
+        - ``bins``: the window bins it applies to, worst first, as flat indices
+          into ``lower_bounds`` and the ``weight_window_maps`` arrays (at most
+          1,000; empty when it applies to the windows as a whole).
+        
+        The findings of ``Model.check_weight_windows()``, made before the run,
+        come first. Then those from what the windows did: ``split_budget``,
+        ``weight_floor_roulettes``, ``windows_never_acted``,
+        ``no_window_collisions``, ``splits_capped`` and
+        ``mesh_short_of_geometry``, and, from a run with
+        ``weight_window_maps=True``, ``arrive_too_heavy``, ``arrive_too_light``
+        and ``unchecked_heavy_crossings``, which say where, and
+        ``scores_from_roulette_survivors`` for each tally much of whose second
+        moment came from particles that roulette raised in a few window bins
+        though they made little of its mean (a lottery drawn there), and
+        ``tally_disagrees_with_generation`` for each tally that differs from
+        the windows' generation's estimate of it by more than five standard
+        errors in some bins (the model changed since, or one of the two
+        missed contributions: a heavy tail no single run shows). Last,
+        ``tally_unscored`` for each tally a run with windows never scored
+        (windows that roulette particles away on the way to it), and
+        ``tally_undersampled`` for each tally whose scored bins show signs of
+        under-sampling (a variance of the variance above 0.10, or a large-score
+        tail slope below 3): a few large scores carry them, and their means can
+        sit well below the truth however small their errors look. A run
+        without windows gets only these, suggesting windows. An empty list for
+        combined, reloaded or transmutation-step results.
         """
     def combine(self, *others: typing.Any) -> TransportResults:
         r"""
@@ -8605,13 +9422,16 @@ class UnstructuredMesh:
     (``Tally(mesh=geometry)``). The cells are tetrahedra for now.
     
     Args:
-        vertices (Sequence[Sequence[float]]): ``[x, y, z]`` per vertex (cm).
+        vertices (Sequence[Sequence[float]]): ``[x, y, z]`` per vertex, in
+            *length_unit*.
         cells (Sequence[Sequence[int]]): Four vertex indices per cell (a
             tetrahedron); the tally's bins are in this order. Negatively
             wound cells are re-wound.
         cell_regions (Sequence[str] | None): A region name per cell, to tally
             one region with ``mesh=(mesh, "name")``; ``None``
             puts every cell in one region, ``"mesh"``.
+        length_unit (str): ``"mm"``, ``"cm"`` (default) or ``"m"``. The mesh is
+            scaled to cm, which ``vertices`` and the tally results are in.
     
     Raises:
         ValueError: For a cell with no volume, a vertex index out of range, or
@@ -8651,17 +9471,29 @@ class UnstructuredMesh:
         r"""
         Number of cells.
         """
-    def __new__(cls, vertices: typing.Sequence[typing.Sequence[builtins.float]], cells: typing.Sequence[typing.Sequence[builtins.int]], cell_regions: typing.Optional[typing.Sequence[builtins.str]] = None) -> UnstructuredMesh: ...
+    def __new__(cls, vertices: typing.Sequence[typing.Sequence[builtins.float]], cells: typing.Sequence[typing.Sequence[builtins.int]], cell_regions: typing.Optional[typing.Sequence[builtins.str]] = None, length_unit: builtins.str = 'cm') -> UnstructuredMesh: ...
     def __len__(self) -> builtins.int: ...
     def __repr__(self) -> builtins.str: ...
     def to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write the cells with each one's region_id to a VTKHDF UnstructuredGrid file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write the cells with each one's region_id to a VTKHDF UnstructuredGrid file for ParaView."""
 
 @typing.final
 class VolumeResult:
     r"""
-    Result of a stochastic volume calculation: the estimated `volume`, its
-    `std_dev`, and the number of `num_hits` sampled inside the cell.
+    Result of a volume calculation.
+    
+    Attributes:
+        volume: The volume (cm³).
+        std_dev: Its standard deviation. For ``stop_reason="no_hits"``, the
+            95% upper bound on the volume instead: ``3 / samples`` of the box
+            sampled.
+        num_hits: Samples that landed inside.
+        samples: Points drawn in the box this volume was sampled in.
+        stop_reason: ``"analytical"`` for an exact volume (``std_dev`` 0,
+            nothing sampled), ``"samples"`` (the sample count was taken),
+            ``"relative_error"`` (the target was reached), ``"max_runtime"``
+            (time ran out) or ``"no_hits"`` (no sample landed inside: the
+            volume is 0, below ``std_dev``).
     """
     @property
     def volume(self) -> builtins.float: ...
@@ -8669,6 +9501,10 @@ class VolumeResult:
     def std_dev(self) -> builtins.float: ...
     @property
     def num_hits(self) -> builtins.int: ...
+    @property
+    def samples(self) -> builtins.int: ...
+    @property
+    def stop_reason(self) -> builtins.str: ...
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -8694,7 +9530,8 @@ class VoxelData:
 @typing.final
 class WeightWindowBounds:
     r"""
-    A mesh-based weight-window map applied at collisions: a particle whose
+    A mesh-based weight-window map, applied at collisions and as particles
+    enter window voxels (see ``checks``): a particle whose
     weight exceeds the local upper bound is split into equal-weight copies
     (capped by ``max_split``), one at or below the lower bound plays Russian
     roulette (survivor weight ``survival_factor * lower``), and one below
@@ -8724,6 +9561,38 @@ class WeightWindowBounds:
         max_split: Maximum copies produced in one split event (default 10).
         weight_floor: Absolute weight below which a particle plays roulette
             with the floor as its survivor weight (default 1e-38).
+        checks: Where the windows are checked, any of ``"collision"``,
+            ``"entry"`` (as a particle enters a window voxel, against that
+            voxel's window) and ``"exit"`` (as it leaves one, against the
+            window it leaves). At collisions only, a particle crossing several
+            voxels in one flight (a duct, a void, thin material) keeps the
+            weight of its last collision however far the windows fall on the
+            way; checks at crossings correct that, at the cost of stopping the
+            flight at the face. Unbiased either way. ``None`` (default):
+            ``["collision", "entry"]`` under ``tracking_mode="surface"``, and
+            ``["collision"]`` under delta tracking, which has no flight from
+            face to face to stop at. Checks set to include ``"entry"`` or
+            ``"exit"`` need surface tracking.
+        crossing_factor: At a crossing, act only when the weight is more than
+            this factor outside the window (default 3; 1 acts whenever it is
+            outside). A larger factor leaves small corrections to the next
+            collision and stops flights only where the windows have moved
+            far.
+        interpolated: Blend the window at a point between the centres of the
+            eight voxels around it (the bounds' logarithms, weighted
+            trilinearly) instead of taking the window of the voxel the point
+            is in, so windows that fall steeply from voxel to voxel fall
+            smoothly rather than in steps at the faces (default False).
+        scatter_aim: Aim scatters at the cell and mesh tally regions the
+            scattered particle can reach uncollided (default True): with
+            photon windows a photon's coherent and incoherent scatters and
+            the photons born evenly over directions (prompt photons, a
+            positron's two annihilation photons), with neutron windows a
+            neutron's elastic scatters. The outcome is kept from several
+            physical draws by its importance and the weight corrected, so
+            every result's expectation is unchanged; it catches the particle
+            a wall scatters into a duct's narrow streaming cone, which windows
+            alone leave to arrive unsplit and far above them.
     """
     @property
     def generation(self) -> typing.Optional[dict]:
@@ -8740,7 +9609,87 @@ class WeightWindowBounds:
           ``weight_window_stats`` (as ``TransportResults.weight_window_stats``;
           ``None`` for the fiducial pass, which runs without windows).
           ``bin_relative_error`` is the relative error 95% of this particle's
-          scored window-mesh bins reached, which ``relative_error`` watches.
+          scored window-mesh bins reached, which ``relative_error`` watches;
+          with ``energy_bins="auto"``, of its flux summed over energy, which
+          the stop watches there rather than the fine groups. When the
+          probe's windows stood in for the chosen mesh's flux passes
+          (``mesh["probe_guided"]``), these are the probe's passes.
+        - ``local``: for windows generated with ``targets``, a dict with the
+          ``targets``' cell ids, the ``reverse`` pass from them, the ``ramp``
+          of passes (each with its ``density_factor``), ``corridor_voxels``
+          of the ``scored_voxels``, and for a coupled run's windows the
+          full-density ``importance`` pass that estimated both particles'
+          forward importances (``None`` otherwise). ``fiducial`` is then the analog pass from the
+          sources and ``asymptotic`` the full-density pass. ``None`` for global
+          windows.
+        - ``importance``: with ``importance=True``, the full-density pass that
+          estimated the windows' forward importances, with ``tallies``, the
+          names of the model's tallies it credited (empty when it credited the
+          flux in the window mesh: a model without tallies, or none of whose
+          tallies scored), ``unreached_tallies``, the model's tallies it never
+          scored and so did not credit, ``known_share``, the share of this
+          particle's window bins whose window came from an importance (the
+          rest kept their flux-based windows), ``unresolved_raised``, how
+          many of those flux-based windows were raised to the lowest window an
+          importance set in their energy group, ``peaks_lowered``, how many
+          of its windows sat more than ``max_split`` above the median of their
+          neighbours and were lowered to that, ``troughs_raised``, how
+          many sat more than ``max_split`` cubed below it and were raised to
+          that (the windows the source particles start in are never moved),
+          ``lobes``, for windows that depend on direction, a dict with
+          ``bins``, how many window bins have a direction lobe,
+          ``median_concentration`` and ``max_concentration`` (a lobe of
+          concentration k falls by e at about ``sqrt(2 / k)`` radians from its
+          peak), or ``None`` for windows without lobes (see
+          ``direction_lobes``), and ``tally_estimates``, the model's tallies
+          as the pass estimated them under its own windows: a dict by tally
+          name of ``mean`` and ``std_dev`` per bin and ``n_histories``
+          (tallies of more than 100,000 bins left out). A run with these
+          windows compares its tallies with them
+          (``tally_disagrees_with_generation``), and
+          ``tally_means_from_probe``, whether the bin means its scores were
+          weighted by came from the adapted mesh's probe rather than a first
+          quarter of the pass; ``None`` otherwise.
+        - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
+          passes scored this particle in (two per decade), or with
+          ``importance=True`` the groups its importance was estimated in (one
+          per decade or two), which these windows' ``energy_bins`` were merged
+          from; ``None`` otherwise.
+        - ``window_relative_error``: for each window bin, flat in the order of
+          ``lower_bounds``, the relative error of the extrapolated flux the
+          window was built from, NaN where there is no window. The
+          extrapolation ``F (H / F)^(N - 1)`` multiplies the passes' errors by
+          about N, so a bin both passes resolved to 10% carries a window
+          uncertain by about half at N = 5. ``None`` for windows saved before it
+          was recorded.
+        - ``source_scale``: the factor the windows were scaled by so the
+          source particles start at their survival weight
+          (``survival_factor * lower``) on average, the geometric mean over
+          4096 sampled source particles. Generation first scales each energy
+          group to its flux peak, which puts a point source in a void there
+          already (a factor of 1); a source spread over voxels of different
+          flux, such as a plasma, moves the windows. ``None`` for a particle no
+          source emits (the photons of a coupled run), whose windows stay
+          scaled to the flux peak, and for windows saved before it was
+          recorded.
+        - ``mesh``: when the generation chose the window mesh (no ``mesh``
+          given), how: ``probe_shape``, the voxels of the coarse mesh a short
+          probe generation ran on (``None`` without a probe: windows not from
+          importances, or with ``targets``), ``probe_seconds``, its wall-clock
+          time, ``gradient``, along x, y and z the importance gradient
+          (e-folds per cm) below which 95% of the response crossed the probe's
+          voxel faces (``None`` without a probe or when it resolved no
+          importance: the mesh is then mean-free-path cubes), ``widths``,
+          the chosen voxel widths (cm), and ``probe_guided``, whether the
+          probe's windows stood in for the chosen mesh's flux passes, with its
+          importance pass refining under them (a model with tallies whose
+          probe's flux passes reached their relative error; otherwise the
+          chosen mesh ran its own). ``None`` for a mesh the generator was
+          given.
+        - ``decay_photons``: whether the model's photons were its decay
+          photons (``use_decay_photons=True``). Their windows aim at the dose
+          of every emitter as the run scores it, before any time correction
+          (``diagnose()`` notes it).
         
         A pass that stopped on ``total_particles`` or ``max_runtime`` with
         ``bin_relative_error`` above the target left these windows on a flux
@@ -8765,6 +9714,15 @@ class WeightWindowBounds:
         Particle type these windows apply to (``"neutron"`` or ``"photon"``).
         """
     @property
+    def fingerprint(self) -> builtins.str:
+        r"""
+        A SHA-256 hex digest of everything that decides what these windows do:
+        the mesh, particle, energy bins, bounds, direction lobes and settings. A run records
+        the fingerprint of each particle's windows in ``results.runs`` (its
+        ``weight_windows``), so results can be traced to the windows behind
+        them; ``to_arrow`` and ``from_arrow`` keep it.
+        """
+    @property
     def survival_factor(self) -> builtins.float:
         r"""
         Roulette survivor factor.
@@ -8781,6 +9739,71 @@ class WeightWindowBounds:
         its survivor weight.
         """
     @property
+    def checks(self) -> typing.Optional[builtins.list[builtins.str]]:
+        r"""
+        Where the windows are checked: any of ``"collision"``, ``"entry"`` and
+        ``"exit"``, or ``None`` for the default (``["collision", "entry"]``
+        under surface tracking, ``["collision"]`` under delta tracking; see
+        the class docstring). Settable, for example on generated windows:
+        ``windows.checks = ["collision", "exit"]``.
+        """
+    @checks.setter
+    def checks(self, value: typing.Sequence[typing.Literal["collision", "entry", "exit"]] | None) -> None: ...
+    @property
+    def crossing_factor(self) -> builtins.float:
+        r"""
+        At a voxel crossing, the factor the weight must be outside the window
+        by before the check acts (1: whenever it is outside; default 3).
+        Settable.
+        """
+    @crossing_factor.setter
+    def crossing_factor(self, value: builtins.float) -> None: ...
+    @property
+    def interpolated(self) -> builtins.bool:
+        r"""
+        Whether the window at a point is blended between the centres of the
+        eight voxels around it rather than taken from the voxel the point is
+        in (see the constructor). Settable.
+        """
+    @interpolated.setter
+    def interpolated(self, value: builtins.bool) -> None: ...
+    @property
+    def scatter_aim(self) -> builtins.bool:
+        r"""
+        Whether scatters are aimed at the tally regions the scattered
+        particle can reach uncollided (see the constructor). Settable.
+        """
+    @scatter_aim.setter
+    def scatter_aim(self, value: builtins.bool) -> None: ...
+    @property
+    def direction_lobes(self) -> typing.Optional[builtins.list[typing.Optional[tuple[builtins.list[builtins.float], builtins.float, builtins.float]]]]:
+        r"""
+        Windows that depend on where a particle heads: per bin (``group *
+        num_voxels + voxel``), ``None`` or the lobe of its importance over
+        directions as ``(mean, concentration, scale)``. ``mean`` is the unit
+        direction the importance peaks in, ``concentration`` how narrow the lobe
+        is (a von Mises-Fisher concentration, at least 1), and ``scale`` the
+        importance averaged over the directions particles enter the bin with,
+        over its average over all directions. The importance toward ``u`` is
+        ``0.5 + 0.5 * g(u)`` of its average, ``g`` the lobe's density relative
+        to an even one. ``scale`` over it, at most 2 (off the directions
+        particles entered with, the model is an extrapolation), is the factor
+        on the window there. A particle heading into the lobe is worth more than
+        the average there and meets a lower bound lowered by it, so it is not
+        rouletted up to a weight far above what its path is worth; its upper
+        bound stays, as copies split from it would head the same way and, along
+        a duct, reach the tally together. One heading away meets both bounds
+        raised. A prompt
+        photon emitted evenly over directions in a bin with a lobe is sent into
+        it more often, its weight divided by the importance toward the direction
+        drawn, so tallies stay unbiased (a source's particles are not). Windows
+        generated from importances get a lobe in each bin enough scores credit.
+        ``None`` for one window in every direction. Settable, to a list of
+        ``len(lower_bounds)`` lobes or ``None`` (windows that ignore direction).
+        """
+    @direction_lobes.setter
+    def direction_lobes(self, value: typing.Optional[typing.Sequence[typing.Optional[tuple[typing.Sequence[builtins.float], builtins.float, builtins.float]]]]) -> None: ...
+    @property
     def mesh(self) -> RegularRectangularMesh:
         r"""
         The mesh the windows are defined on.
@@ -8791,12 +9814,28 @@ class WeightWindowBounds:
         Energy group edges in eV, or ``None`` for one group spanning all
         energies.
         """
-    def __new__(cls, mesh: RegularRectangularMesh, lower_bounds: typing.Sequence[builtins.float], upper_bounds: typing.Optional[typing.Sequence[builtins.float]] = None, ratio: builtins.float = 5.0, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, particle: builtins.str = 'neutron', survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38) -> WeightWindowBounds: ...
+    def __new__(cls, mesh: RegularRectangularMesh, lower_bounds: typing.Sequence[builtins.float], upper_bounds: typing.Optional[typing.Sequence[builtins.float]] = None, ratio: builtins.float = 5.0, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, particle: builtins.str = 'neutron', survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, checks: typing.Sequence[typing.Literal["collision", "entry", "exit"]] | None = None, crossing_factor: builtins.float = 3.0, interpolated: builtins.bool = False, scatter_aim: builtins.bool = True) -> WeightWindowBounds: ...
+    def diagnose(self) -> builtins.list[dict]:
+        r"""
+        Check these windows on their own, before any run: the checks of
+        ``Model.check_weight_windows()`` that need no source (a weight floor
+        above some windows, steps larger than ``max_split`` between neighbouring
+        voxels or energy groups, bins without a window) and, for windows
+        ``Model.generate_weight_windows`` returned, how the generation went: a
+        pass cut short before it converged (``generation_cut_short``) and
+        window bins whose extrapolated flux is uncertain by more than 100%
+        (``noisy_windows``), and photon windows a decay-photon model's
+        generation aimed at every emitter before time correction
+        (``decay_photons_not_time_corrected``). Returns findings, the dicts
+        ``TransportResults.diagnose()`` describes.
+        """
     def window(self, position: typing.Sequence[builtins.float], energy: builtins.float) -> typing.Optional[tuple[builtins.float, builtins.float]]:
         r"""
         The window a particle at ``position`` with ``energy`` gets, as
         ``(lower, upper)``, or ``None`` where it gets none: outside the mesh or
-        the energy bins, or in a voxel without a window.
+        the energy bins, or in a voxel without a window. With ``interpolated``
+        it is the window blended between the voxel centres around
+        ``position``.
         
         Args:
             position: ``(x, y, z)`` in cm.
@@ -8824,8 +9863,8 @@ class WeightWindowBounds:
                 ``to_arrow()`` returned.
         """
     def __repr__(self) -> builtins.str: ...
-    def to_vtkhdf(self, filename: builtins.str, *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write the lower and upper bounds to a VTK-HDF ImageData file for ParaView, one pair of arrays per energy group, NaN where a voxel has no window. Requires h5py (pip install yamc[viz])."""
+    def to_vtkhdf(self, filename: builtins.str, *, results: TransportResults | None = None, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
+        r"""Write the lower and upper bounds to a VTK-HDF ImageData file for ParaView, one pair of arrays per energy group, NaN where a voxel has no window. With results from a run with weight_window_maps=True, also write what the windows did there, voxel by voxel."""
 
 @typing.final
 class WeightWindowGeneratorDeGVR:
@@ -8836,12 +9875,46 @@ class WeightWindowGeneratorDeGVR:
     clean production run.
     
     Args:
-        mesh: RegularRectangularMesh the windows are generated on.
-        energy_bins: Energy group edges in eV, ascending. None = single group.
-        particle: ``"neutron"`` (default) or ``"photon"``, or a list such as
+        mesh: RegularRectangularMesh the windows are generated on. None
+            (default): chosen at generation, over the geometry's bounding
+            box. With windows from importances (``energy_bins="auto"``, no
+            ``targets``), a short probe generation on about 8,000 cubes first
+            measures, along each axis, how fast the importance changes where
+            the response flows, and each axis gets voxels across which the
+            importance falls about fivefold: thin through a shield, wide across it, narrow
+            across a duct and long along it. No axis's voxels are more than 8
+            times wider than another's, and the mesh has 1,000 to 50,000
+            voxels. The probe takes a fifth of ``max_runtime``. Otherwise
+            (and when the probe resolves no importance) the voxels are cubes
+            about one mean free path of the source particle wide, at the
+            source energy, in its most attenuating material (about 10 cm for
+            14 MeV neutrons in concrete), with the same voxel limits; photons
+            made in the run follow the neutrons that make them, so a coupled
+            generation's cubes are the neutrons'. The windows' ``mesh`` is the
+            one chosen, and ``generation["mesh"]`` says how.
+        energy_bins: ``"auto"`` (default), energy group edges in eV,
+            ascending, or None for a single group of flux-based windows,
+            quicker to generate. Groups' windows are aligned to the
+            single-group windows: each group
+            takes its own extrapolated flux's shape only where that flux
+            attenuates with density (not where collisions build it up, as for
+            slowed-down neutrons), scaled to agree with the single-group
+            windows there, and the single-group windows elsewhere.
+            ``"auto"`` chooses the groups during generation: both passes score
+            each particle's flux in fine groups (two per decade), and adjacent
+            groups whose aligned windows agree within ``ratio`` in every voxel
+            are merged. The windows returned carry the chosen groups as their
+            ``energy_bins`` (each particle its own), and ``generation`` lists
+            the fine groups they were chosen from.
+        particle: ``"neutron"`` or ``"photon"``, or a list such as
             ``["neutron", "photon"]`` to generate a window per particle from a
             single coupled generation. A single string returns one
             ``WeightWindowBounds``; a list returns a list, in the given order.
+            None (default): chosen at generation from the model, the particles
+            its sources emit, and photons too when it transports secondary
+            photons and a tally scores them (one with a photon filter or none),
+            neutrons first. One particle returns one ``WeightWindowBounds``;
+            both return a list.
         density_reduction: Factor N; the fiducial pass uses ``density / N`` and
             the asymptotic pass ``density / (N / 2)``. None (default) = auto:
             N is computed from a particle-free optical-depth ray-trace of the
@@ -8856,7 +9929,46 @@ class WeightWindowGeneratorDeGVR:
             energy for a photon source, else ~1 MeV for neutron-driven secondary
             / decay photons. Only affects the auto ``density_reduction``, never
             bias.
+        targets: Cells the windows should serve, for example a detector
+            behind a shield. None (default) makes global windows, which spread
+            the effort to reach every voxel evenly. With targets, generation
+            runs an analog pass from the sources and one from the targets, takes
+            the voxels where their fluxes' product is largest as the corridor
+            particles take to the targets, and raises the windows outside it, so
+            the effort goes along it; then it builds the windows through passes
+            at densities rising to the full one. For the particle the sources
+            emit, with given ``energy_bins``; or, with
+            ``particle=["neutron", "photon"]`` in a coupled run, for both: a
+            last full-density pass estimates each particle's forward importance
+            for the targets (the score a particle in each window bin goes on to
+            make, its photons' included), and both windows are the inverse of
+            it, on one scale, within 100-fold of the corridor's neutron
+            windows.
+        importance: Build windows from forward importances instead of the
+            extrapolated flux. None (default) is True with
+            ``energy_bins="auto"`` and False otherwise. After the two passes, one
+            more at full density, under the flux-based windows of the
+            importance's energy groups, credits what the model's tallies score
+            to the window bins the scoring track and its ancestors entered (a
+            photon's ancestors being the neutrons that made it), each score
+            weighted by the inverse of its bin's mean, so every bin of every
+            tally counts for the same relative error (a N1S tally's emitters
+            in one bin count as one, weighted by their summed mean, as parts
+            of one dose). A model without tallies
+            gets windows for the flux in every voxel of the mesh instead. Each
+            bin's window is the inverse of its importance. With
+            ``energy_bins="auto"`` the groups are chosen from the importances:
+            those of one group per decade or two, with the tallies' energy
+            edges, merged where they agree.
+            The extra pass runs at most as long as the two before it took,
+            for each energy group.
     """
+    @property
+    def importance(self) -> builtins.bool:
+        r"""
+        Whether the windows come from forward importances (see the
+        constructor).
+        """
     @property
     def density_reduction(self) -> typing.Optional[builtins.float]:
         r"""
@@ -8875,8 +9987,95 @@ class WeightWindowGeneratorDeGVR:
         ``list[str]`` in request order (a list request always reads back as a
         list, even of one).
         """
-    def __new__(cls, mesh: RegularRectangularMesh, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None) -> WeightWindowGeneratorDeGVR: ...
+    def __new__(cls, mesh: RegularRectangularMesh | None = None, energy_bins: typing.Sequence[builtins.float] | typing.Literal['auto'] | None = "auto", particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None, targets: typing.Sequence[Cell] | None = None, importance: typing.Optional[builtins.bool] = None) -> WeightWindowGeneratorDeGVR: ...
     def __repr__(self) -> builtins.str: ...
+
+@typing.final
+class _Hdf5File:
+    r"""
+    An HDF5 file being written to `filename`, replacing any file already there.
+    
+    Use it as a context manager: leaving the block closes the file, and
+    leaving it on an exception removes a partly written one instead. Nothing
+    is on disk for certain until then. A small file is written when it is
+    closed, and a large one in stages as its datasets are added.
+    
+    With `blocks`, the file is a VTK-HDF PartitionedDataSetCollection. It must
+    then hold one top-level group, `VTKHDF`, whose member groups are exactly
+    those blocks in that order. The writer adds what the collection layout
+    needs around them: link creation-order tracking on `VTKHDF` and on each
+    block, and an `Assembly` group with a soft link to each block. Only
+    `geometry` and `source`, one of each in either order, are supported,
+    because the file starts from a skeleton made for those two. The comment at
+    the top of `hdf5_writer.rs` explains why, and when that limit can go.
+    
+    `flush_bytes` is how many bytes of datasets may wait in memory before they
+    are written. It is for tests; leave it out otherwise.
+    
+    Private to yamc: the VTK-HDF exporters are its only users, and it covers
+    only what they need.
+    """
+    def __new__(cls, filename: builtins.str | os.PathLike | pathlib.Path, blocks: typing.Optional[typing.Sequence[builtins.str]] = None, flush_bytes: typing.Optional[builtins.int] = None) -> _Hdf5File: ...
+    def create_group(self, name: builtins.str) -> _Hdf5Group:
+        r"""
+        Add a group at the top of the file and return it.
+        """
+    def close(self) -> None:
+        r"""
+        Write whatever is not yet in the file and finish it.
+        
+        Closing a closed file does nothing. Nothing can be added afterwards.
+        """
+    def abort(self) -> None:
+        r"""
+        Give the file up: remove what has been written of it and write no more.
+        """
+    def __enter__(self) -> _Hdf5File: ...
+    def __exit__(self, exc_type: typing.Optional[typing.Any], _exc_value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool: ...
+
+@typing.final
+class _Hdf5Group:
+    r"""
+    A group of an HDF5 file being written (see `_Hdf5File`).
+    """
+    def create_group(self, name: builtins.str) -> _Hdf5Group:
+        r"""
+        Add a group inside this one and return it.
+        """
+    def create_dataset(self, name: builtins.str, data: typing.Any, dtype: typing.Optional[builtins.str] = None, attrs: typing.Optional[dict] = None) -> None:
+        r"""
+        Add a dataset holding `data`.
+        
+        `data` is anything `numpy.ascontiguousarray` accepts, converted to
+        `dtype` when one is given. Pass `dtype` whenever `data` is not already
+        an array of the intended type: it is what fixes the type on disk, and
+        VTK-HDF readers require particular ones. The supported types are
+        float64, float32 and the 8, 16, 32 and 64-bit signed and unsigned
+        integers.
+        
+        The array is read at some point between this call and the file being
+        closed, so it must not be modified until then. `attrs` maps attribute
+        names to values, with the types `set_attr` accepts. A dataset's
+        attributes can only be given here.
+        """
+    def set_attr(self, name: builtins.str, value: typing.Any) -> None:
+        r"""
+        Set an attribute on this group, replacing one of the same name.
+        
+        A `str` is stored as a variable-length UTF-8 string, an `int` as a
+        64-bit integer, a `float` as a 64-bit float, and a contiguous 1-D numpy
+        array of int64, int32 or float64 as an array of that type.
+        """
+    def set_fixed_ascii_attr(self, name: builtins.str, value: builtins.str) -> None:
+        r"""
+        Set a fixed-length ASCII string attribute, as wide as `value`.
+        
+        This is the form VTK-HDF requires for a group's `Type`.
+        """
+    def set_ascii_strings_attr(self, name: builtins.str, values: typing.Sequence[builtins.str]) -> None:
+        r"""
+        Set an attribute holding an array of variable-length ASCII strings.
+        """
 
 def Cone(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.float = 0.0, opening_angle: builtins.float = 45.0, sheet: typing.Optional[builtins.str] = None, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:
     r"""
@@ -8896,7 +10095,7 @@ def Cone(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z
         opening_angle: Half-opening angle in DEGREES (default: 45.0).
         sheet: None (default) for both nappes, '+' or '-' for one.
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
         name: Optional surface name
     
     Returns:
@@ -8917,7 +10116,7 @@ def Cylinder(axis: typing.Any, x0: typing.Optional[builtins.float] = None, y0: t
             undirected line: its sign and magnitude don't matter.
         radius: Cylinder radius (default: 1.0)
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
         name: Optional surface name
     
     Returns:
@@ -8940,7 +10139,7 @@ def FluxSurface(shape: sources.StellaratorShape | sources.TokamakShape, rho: bui
         rho: The shape's flux label in (0, 1]; 1 (the default) is the plasma
             boundary
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
         name: Optional surface name
     
     Returns:
@@ -8997,7 +10196,7 @@ def ImplicitSurface(formula: builtins.str, *, surface_id: typing.Optional[builti
     Args:
         formula: The formula, in x, y and z (cm)
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
         name: Optional surface name
     
     Returns:
@@ -9053,7 +10252,7 @@ def OffsetSurface(base: Surface, distance: builtins.float, surface_id: typing.Op
         base: A FluxSurface or OffsetSurface
         distance: Signed distance in cm, positive outwards
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
         name: Optional surface name
     
     Returns:
@@ -9073,7 +10272,7 @@ def Plane(axis: typing.Any, offset: builtins.float = 0.0, surface_id: typing.Opt
             With axis='x', offset=5 is the plane x = 5; with axis=(1, 1, 0),
             offset=3 (after normalization) is the plane x + y = 3·√2.
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
         name: Optional surface name
     
     Returns:
@@ -9089,7 +10288,7 @@ def Quadric(a: builtins.float = 0.0, b: builtins.float = 0.0, c: builtins.float 
     
     Args:
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
         name: Optional surface name
     
     Returns:
@@ -9106,7 +10305,7 @@ def Sphere(x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.floa
         z0: Z-coordinate of the sphere center (default: 0.0)
         radius: Radius of the sphere (default: 1.0)
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
     
     Returns:
         A Surface object representing the sphere
@@ -9130,7 +10329,7 @@ def Torus(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, 
             (a circular cross-section); set it different from `r_minor` for an
             elliptical cross-section.
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
         name: Optional surface name
     
     Returns:
@@ -9337,7 +10536,7 @@ def combine_results(*results: typing.Any) -> TransportResults:
         >>> combined = yamc.combine_results(r1, r2)
     """
 
-def conform_tet_meshes(vertices: typing.Sequence[typing.Sequence[builtins.float]], surface: typing.Sequence[typing.Sequence[builtins.int]], solids: typing.Sequence[tuple[typing.Sequence[builtins.int], typing.Sequence[typing.Sequence[builtins.int]]]]) -> tuple[builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int], builtins.list[tuple[builtins.list[builtins.int], builtins.list[builtins.list[builtins.int]]]], tuple[builtins.int, builtins.int, builtins.int, builtins.int, builtins.int, builtins.bool]]:
+def conform_tet_meshes(vertices: typing.Sequence[typing.Sequence[builtins.float]], surface: typing.Sequence[typing.Sequence[builtins.int]], solids: typing.Sequence[tuple[typing.Sequence[builtins.int], typing.Sequence[typing.Sequence[builtins.int]]]], labels: typing.Optional[typing.Sequence[builtins.int]] = None) -> tuple[builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int], builtins.list[tuple[builtins.list[builtins.int], builtins.list[builtins.list[builtins.int]]]], tuple[builtins.int, builtins.int, builtins.int, builtins.int, builtins.int, builtins.bool, builtins.int]]:
     r"""
     Make per-solid tet meshes conformal with each other and with their surface.
     
@@ -9347,7 +10546,10 @@ def conform_tet_meshes(vertices: typing.Sequence[typing.Sequence[builtins.float]
     surface triangles, the index in ``surface`` each came from, the solids with
     their refined surface lists and repaired tets, and
     ``(edges_split, cones, surface_triangles_refined, conflicts, skipped_solids,
-    reverted)``.
+    reverted, patches_adopted)``. ``labels``, one per surface triangle (its CAD
+    face), lets a flat patch of one face that a solid's tets triangulate their
+    own way take that triangulation whole; a ``surface`` index can then be
+    missing from the returned origins, its triangle gone into the patch.
     """
 
 def convert_branching(neutron_files: typing.Sequence[builtins.str], decay_files: typing.Sequence[builtins.str], output_path: builtins.str, library: builtins.str = '', decay_library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, tol_ev: builtins.float = 3000.0, linearize_tol: builtins.float = 0.001) -> dict:
@@ -9667,9 +10869,112 @@ def cooldown_steps(start: typing.Any, stop: typing.Any, n: builtins.int, spacing
     evenly spaced PLOTTED points means log-spaced times.
     """
 
+def cooldown_to(times: typing.Sequence[typing.Any]) -> builtins.list[Cooldown]:
+    r"""
+    Cooling steps that end at the given times after shutdown, so a decay
+    curve is reported at exactly those times: ``[(1, "min"), (1, "h"),
+    (1, "d")]`` gives steps of 1 min, 59 min and 23 h.
+    
+    Args:
+        times (list[float | tuple]): Times after shutdown, increasing, each in
+            seconds or as ``(value, unit)``.
+    
+    Returns:
+        list[Cooldown]: One step per time.
+    """
+
 def create_test_reaction_product() -> ReactionProduct:
     r"""
     Test function to create a simple reaction product for testing
+    """
+
+def download_library(keyword: builtins.str, *, parts: typing.Optional[typing.Sequence[builtins.str]] = None, path: typing.Optional[builtins.str] = None) -> dict:
+    r"""
+    Download a whole published nuclear-data library, or some parts of it, for
+    use without a connection.
+    
+    Fetches every file of the release the library keyword resolves to now,
+    each checked against the size and sha256 the release's ``manifest.json``
+    gives it, as every download is. A file that does not match is refused,
+    naming it.
+    
+    By default the files go into the release's folder in :func:`cache_dir`,
+    where a run looks first, so every later run that names the keyword finds
+    them there and needs no connection:
+    
+    .. code-block:: python
+    
+        download_library("endf-b8.1")
+        neutron_cross_section_data = "endf-b8.1"
+    
+    With ``path`` they go into that folder instead, as a copy to keep. Only the
+    latest release of each library is hosted, so a copy is how to hold one
+    release fixed for as long as you like. It holds the release's
+    ``manifest.json`` byte for byte, so it is a library folder that every data
+    setting can name, and :func:`verify_library` checks it:
+    
+    .. code-block:: python
+    
+        download_library("endf-b8.1", path="/data/endf-b8.1")
+        neutron_cross_section_data = "/data/endf-b8.1"
+        transmutation_decay_data = "/data/endf-b8.1"
+    
+    Each file of a copy is copied from the cache when the cache holds it (and
+    the copy matches the manifest), and downloaded otherwise. A copy adds
+    nothing to the cache.
+    
+    Running it again fetches only what is not there yet, so an interrupted
+    download resumes, and a copy of some parts is completed by naming more.
+    Files are fetched several nuclides at a time, and each nuclide's files are
+    moved into place together once all of them have matched the manifest. A
+    ``<keyword> release <release>: k of N file(s)`` line reports progress.
+    
+    Parameters
+    ----------
+    keyword : str
+        The library: ``"endf-b8.1"``, ``"jeff-4.0"``, ``"jendl-5.0"``,
+        ``"tendl-2025"``, ``"tendl-2017"``, ``"fendl-3.2d"``, ``"irdff-ii"``,
+        ``"ukdd-2012"``, ``"ukdd-2020"`` or ``"ukfy-4.2"``.
+    parts : list of str, optional
+        Only these parts, of ``"neutron"``, ``"photon"``, ``"photonuclear"``,
+        ``"thermal"``, ``"decay"``, ``"reactions"``, ``"fission_yields"`` and
+        ``"branching"``, the names :func:`generate_library` uses. The default is
+        every part the release publishes, and a part it does not publish is
+        refused. The release's ``NOTICE.md`` (who made the library and what to
+        cite) comes with any selection. A copy of some parts keeps the whole
+        release's manifest, so :func:`verify_library` reports the other parts'
+        files missing. Temperatures cannot be chosen: a nuclide's files hold
+        all of its temperatures, and the manifest pins each file whole.
+    path : str, optional
+        A folder for a copy of your own, created if absent. It must be new,
+        empty or an earlier copy of the same release, and not inside
+        :func:`cache_dir`. Files it already holds are re-hashed: kept when they
+        match the manifest and fetched again when they do not.
+    
+    Returns
+    -------
+    dict
+        ``keyword``, ``release`` and ``manifest_sha256`` identify the release.
+        ``path`` is the folder holding it (the release's folder in the cache,
+        or ``path``), ``parts`` the parts fetched, and ``file_count`` and
+        ``total_bytes`` count their files, all of which the folder now holds.
+        Of those, ``downloaded`` (with ``downloaded_bytes``) came from the
+        origin, ``copied`` (with ``copied_bytes``) from the cache, and
+        ``already_present`` were in the folder already.
+    
+    Raises
+    ------
+    ValueError
+        An unknown keyword or part, or an empty ``parts``.
+    RuntimeError
+        The data origin could not be reached (the release to download is the
+        one it names; runs still read what the cache holds), the release does
+        not publish a part named, ``path`` is a folder a copy cannot go into,
+        or a file failed its check. Whatever was in place stays, and running
+        again fetches only the rest.
+    KeyboardInterrupt
+        On Ctrl-C, once the files being fetched finish. Running again fetches
+        only the rest.
     """
 
 def enriched(fraction: builtins.float, *, target: builtins.str, percent: builtins.float, fraction_type: builtins.str = 'atom') -> Enriched:
@@ -9803,6 +11108,65 @@ def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing
         ``<path>/.build/failed/``.
     """
 
+def generate_shutdown_dose_weight_windows(model: Model, schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, max_runtime: float | tuple[float, str] | None = None) -> ShutdownDoseWeightWindows:
+    r"""
+    Generate weight windows for ``yamc.simulate_shutdown_dose`` (N1S) of
+    ``model`` over ``schedule``, aimed at the dose in ``tallies`` at every
+    step.
+    
+    A shutdown dose history moves neutrons in each irradiation's layout and
+    copies of their decay photons in each observed layout, and a copy counts
+    towards each step's dose with its radionuclide's time correction factor.
+    The windows follow that: there is a neutron window for each irradiated
+    layout and a photon window for each observed one, and a decay photon's
+    weight counts against its photon window times what its radionuclide adds
+    to the steps' doses (each over that dose), so a photon from a nuclide
+    that has decayed away by the steps observed is rouletted as it is born
+    and one from a nuclide that dominates is split.
+    
+    The generation runs, within the budget: neutron flux windows (DeGVR, in
+    the first irradiated layout, a fifth of the time); a pilot run of the
+    schedule for each step's dose in every tally bin (a quarter of what is
+    left); and an importance run of the schedule under the flux windows that
+    credits every score with what it adds to each step's dose over that dose.
+    The windows are the inverse importances; a neutron window bin without a
+    resolved importance keeps its flux window, and a photon one the pass
+    entered gets one from the weight that entered it.
+    The window mesh is that of ``Model.generate_weight_windows`` without a
+    ``mesh``: mean free path cubes over the model.
+    
+    Args:
+        model: The machine, as given to ``simulate_shutdown_dose``. It must
+            carry no weight windows.
+        schedule: The ``PulseSchedule`` the dose will be run over. The
+            windows serve only schedules whose steps sit in the same layouts
+            (every body placed, moved or taken out alike).
+        tallies: The dose tallies, as given to ``simulate_shutdown_dose``.
+        total_particles: Histories, instead of or as well as
+            ``max_runtime``: a quarter for the pilot, the rest for the
+            importance run (the flux windows take what DeGVR needs).
+        seed: Base random seed. The pilot and the importance run each
+            derive a seed of their own from it.
+        threads: Worker threads; ``None`` uses all cores.
+        max_runtime: Wall-time budget for the whole generation: seconds or a
+            ``(value, unit)`` tuple. A few minutes, more for a large model:
+            ``generation["importance"]["resolved_score_share"]`` says, per
+            window, how much of the dose's paths the windows rest on an
+            importance along, and the generation warns (``diagnose()``) where
+            that is under half.
+    
+    Returns:
+        ShutdownDoseWeightWindows: Give them to
+        ``simulate_shutdown_dose(..., weight_windows=...)``; save them with
+        ``to_arrow``.
+    
+    Examples:
+        >>> ww = yamc.generate_shutdown_dose_weight_windows(
+        ...     model, schedule, tallies=[dose_tally], max_runtime=(5, "min"))
+        >>> dose = yamc.simulate_shutdown_dose(model, schedule, tallies=[dose_tally],
+        ...     max_runtime=(1, "h"), weight_windows=ww)
+    """
+
 def get_neutron_cross_section_data() -> typing.Any:
     r"""
     Get the current cross-section data mapping.
@@ -9845,6 +11209,11 @@ def get_transmutation_reactions() -> typing.Optional[builtins.str | typing.Liter
     Get the reaction-topology source for the transmutation network, as it was
     assigned: the source, ``False`` when it is turned off, or ``None`` when it
     is unset.
+    """
+
+def get_verbose() -> builtins.list[builtins.str]:
+    r"""
+    Get what yani prints, as the list of flags set (see :func:`set_verbose`).
     """
 
 def group_structure(name: builtins.str) -> builtins.list[builtins.float]:
@@ -9891,6 +11260,41 @@ def group_structure_names() -> builtins.list[builtins.str]:
         True
         >>> {n: len(yamc.group_structure(n)) - 1 for n in names[:2]}
         {'XMAS-172': 172, 'VITAMIN-J-175': 175}
+    """
+
+def largest_contributors(materials: typing.Sequence[Material], units: builtins.str, count: builtins.int = 5) -> dict:
+    r"""
+    The dominant nuclides over a series of steps, and the rest summed.
+    
+    The dominant nuclides are the ``count`` with the largest share of the total,
+    at any of the steps, of the quantity ``units`` measures: activity for a unit
+    such as ``"Bq"``, ``"TBq"``, ``"Ci"`` or ``"Bq/kg"``, decay heat for ``"W"``,
+    ``"MeV/s"`` or ``"W/kg"``, and contact dose rate for ``"Gy/h"`` (absorbed
+    dose in air) or ``"Sv/h"`` (effective dose), with any SI prefix. Ranking by
+    share rather than by value keeps a long-lived nuclide that carries the late
+    tail of a cooling curve, however far below the starting total that tail is.
+    The values are those ``activity``, ``decay_heat`` and ``contact_dose`` give
+    in those units (contact dose with the tabulated build-up). Every other
+    nuclide is summed into ``"other"``, so at every step the values add up to
+    the total.
+    
+    Args:
+        materials: One ``Material`` per step, such as
+            ``results.step_materials(material_id=...)`` or a slice of it.
+        units: The unit to rank and report in, which also picks the quantity.
+            A total (``"Bq"``, ``"W"``) needs the material's ``volume``; per
+            volume or per mass does not.
+        count: How many nuclides to keep. Defaults to 5.
+    
+    Returns:
+        dict[str, list[float]]: Nuclide to its value in ``units`` at every
+        step, in descending order of largest share (ties by name), followed by
+        ``"other"``, the sum of every nuclide not kept, at every step.
+    
+    Examples:
+        >>> steps = results.step_materials(material_id=foil.id)
+        >>> series = yani.largest_contributors(steps, units="Bq")
+        >>> list(series)   # the five dominant nuclides, then "other"
     """
 
 def lookup_neutron_cross_section_data(nuclide: builtins.str) -> typing.Optional[builtins.str]:
@@ -9957,6 +11361,27 @@ def mesh_volume_rs(boundary_vertices: typing.Sequence[typing.Sequence[builtins.f
     to positive volume - so no winding swap or face remapping is needed. The
     work runs on ``threads`` threads, or on rayon's global pool when
     ``threads`` is ``None`` (the default).
+    """
+
+def pulse_train(pulse: Pulse, dwell: typing.Any, count: builtins.int) -> list[Pulse | Cooldown]:
+    r"""
+    ``count`` pulses with a dwell between each, ending on a burn: the steps of
+    a pulsed machine's operation, ``[pulse, dwell, pulse, ..., pulse]``.
+    
+    Args:
+        pulse (Pulse): One burn, repeated (the same object, so its source is
+            shared by every burn).
+        dwell (float | tuple): The time between burns, in seconds or as
+            ``(value, unit)``.
+        count (int): How many burns.
+    
+    Returns:
+        list[Pulse | Cooldown]: ``2 * count - 1`` steps. ``PulseSchedule(...)``
+        of them gives the train's ``duration`` and ``fluence``.
+    
+    Examples:
+        >>> train = yani.pulse_train(burn, (10, "min"), 332)
+        >>> schedule = yani.PulseSchedule(train + yani.cooldown_to([(1, "d"), (1, "a")]))
     """
 
 def radionuclide_production(neutron_files: typing.Sequence[builtins.str]) -> list:
@@ -10255,7 +11680,7 @@ def set_transmutation_reactions(value: typing.Optional[builtins.str | typing.Lit
     r"""
     Set the reaction-topology source.
     
-    Pass a library keyword or a path to choose one. An irradiation, a D1S
+    Pass a library keyword or a path to choose one. An irradiation, a N1S
     decay-photon run, ``Model.radionuclides`` and
     ``PulseSchedule.time_correct_tally`` read it, and there is no default
     library, so one with it unset is refused before any work, naming the
@@ -10267,99 +11692,123 @@ def set_transmutation_reactions(value: typing.Optional[builtins.str | typing.Lit
     rather than being solved as though the reaction produced nothing.
     """
 
-def simulate_shutdown_dose(schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, method: builtins.str = 'd1s', mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | None = None, max_runtime: float | tuple[float, str] | None = None) -> builtins.dict[builtins.str, DoseResult]:
+def set_verbose(value: typing.Sequence[builtins.str]) -> None:
     r"""
-    Simulate the shutdown dose rate of a machine that changes along its
-    irradiation and cooling schedule.
+    Set what yani prints: any of ``"progress"`` (downloads and
+    ``DataUncertainty`` replicas done), ``"eta"`` (elapsed time and time left
+    on those lines; implies ``"progress"``), ``"summary"`` (one line per
+    ``DataUncertainty`` run, covariance repairs counted in one line, notices
+    about the data a run reads), ``"nuclear_data"`` (one line per data file
+    loaded) and ``"data_gaps"`` (every data gap and covariance repair in
+    full). The default is ``["progress", "eta", "summary"]``; ``[]`` prints
+    nothing but the warnings. A data gap that holds 0.1% or more of a rate
+    warns whatever this is.
+    """
+
+def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, method: builtins.str = 'n1s', mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | None = None, max_runtime: float | tuple[float, str] | None = None, weight_windows: typing.Optional[ShutdownDoseWeightWindows] = None) -> builtins.dict[builtins.str, DoseResult]:
+    r"""
+    Simulate the shutdown dose rate of a machine over its irradiation and
+    cooling schedule, in one transport run.
     
-    Each step of ``schedule`` names the ``Model`` the machine is in
-    (``Pulse(model=...)``, ``Cooldown(model=...)``; a step without one stays in
-    the previous step's). A model can add cells, leave cells out (removed
-    components no longer emit, though what they emitted before still decays
-    with them should they come back) and hold cells somewhere else (say where
-    with the step's ``moves``). Cells are the same component across models when
-    they have the same name, so name every cell that activates.
+    The machine is ``model``. Its components that move or are taken out
+    between steps are ``yamc.Body`` objects placed in host cells, and each
+    step of ``schedule`` says where they sit (``Pulse(layout=...)``,
+    ``Cooldown(layout=...)``; a step without a layout keeps the previous
+    step's). A pulse irradiates with its ``source``, or the model's own when it
+    has none. Every step is observed at its end.
     
-    For every model a pulse irradiates in, the neutrons are transported once
-    and each decay photon (D1S) is recorded where it is born. For every
-    configuration the machine is observed in, each neutron history's photons,
-    from every irradiated model, are then moved with their cells and
-    transported through that model as one photon history, and that history's
-    dose at the end of every step it observes is formed from the
-    per-radionuclide time correction factors of each irradiation's own pulses.
-    No step of the schedule needs a transport run of its own.
+    Each history transports one source neutron per irradiation (a distinct
+    layout and source among the pulses) with decay photons (N1S). Every decay
+    photon is then carried, with its emitter, to where that emitter is in each
+    layout the schedule is observed in (moved with its body, or nowhere for a
+    body taken out) and transported there. The history's dose at the end of
+    every step is formed from the per-radionuclide time correction factors of
+    each irradiation's own pulses. Nothing is held between the irradiation and
+    the observation, so memory does not grow with the run.
     
     ``std_dev`` is the standard error of the whole calculation: the spread of
-    those per-history doses, so it covers the neutron transport and the photon
-    transport, and the correlation between radionuclides and between
-    irradiations that one neutron history carries. For a machine that never
-    changes it is the error of the single-model D1S run. Runs on the CPU, on
-    one process.
+    those per-history doses, so it covers the neutron and the photon transport
+    and the correlation between radionuclides, irradiations and layouts that
+    one history carries. For a machine that never changes the estimate is
+    that of the single-model N1S run (``use_decay_photons`` with
+    ``schedule.time_correct_tally``): the same expectation and the same
+    standard error. As there, only the decay photons themselves score, not the
+    photons they make. The copies of one decay photon in different layouts use
+    the same random numbers, so differences between layouts are estimated with
+    less noise than separate runs give. Runs on the CPU, on one process.
     
     With ``method="r2s"`` (cell-based rigorous two-step) the inventory of every
     material-filled cell is solved instead, through the whole schedule with the
     cell's own neutron spectrum, so activation products that are themselves
     activated and burnup are included. Each step then gets a photon transport
-    of its own, with every cell emitting its decay photons at that time
-    uniformly over its volume (split cells where the flux varies steeply). The
-    pulses must all irradiate in one model; cells are matched across models by
-    name and emit wherever the step's model has them. A cell's volume is
-    estimated by sampling unless ``Cell(volume=...)`` gives it.
+    of its own, every cell emitting its decay photons at that time uniformly
+    over its volume (split cells where the flux varies steeply), moved with its
+    body. The pulses must all irradiate one layout with one source. A cell's
+    volume is estimated by sampling unless ``Cell(volume=...)`` gives it.
     
     With ``method="r2s"`` and a ``mesh`` (cell-under-mesh R2S), every part of
     a material-filled cell under a voxel is solved instead, with reaction rates
     scored during the transport from the flights inside it at the energies they
-    flew at, as a cell's are, and emits uniformly
-    over that part, so the source follows the flux gradient through thick
-    cells without splitting them. The parts' volumes are estimated by sampling
-    each voxel. Pulses must irradiate with one set of moves, and a cell moved
-    after irradiation needs its ``moves``, as with D1S. Voxels no neutron
+    flew at, as a cell's are, and emits uniformly over that part, so the source
+    follows the flux gradient through thick cells without splitting them. The
+    parts' volumes are estimated by sampling each voxel. Voxels no neutron
     reaches are not activated.
     
     With R2S, ``std_dev`` is the photon transport's statistical error given
     the solved inventories; the neutron transport's is not included.
     
     Args:
-        schedule: A ``PulseSchedule`` whose steps name models.
+        model: The machine: geometry (with bodies to move), materials, and
+            the neutron source of pulses that give none. Its tallies are not
+            used; it is not modified.
+        schedule: A ``PulseSchedule`` of ``Pulse`` and ``Cooldown`` steps.
         tallies: Photon tallies to score the dose in, without
-            ``parent_nuclides`` (they are binned by every radionuclide the
-            irradiations make). Each needs a unique ``name``, and must be valid
-            in every model the schedule observes (a cell filter's cells must
-            exist in each).
-        total_particles: Neutron histories per irradiated model, or ``None``
-            for no cap. Every photon run then has one history per neutron
-            history (with R2S, each step's photon run has this many).
+            ``parent_nuclides`` (the dose is split by radionuclide anyway).
+            Each needs a unique ``name``.
+        total_particles: Histories (each one source neutron per irradiation),
+            or ``None`` for no cap. With R2S, the neutron histories and each
+            step's photon histories.
         max_runtime: Wall-time budget for the whole calculation: seconds, or a
-            ``(value, unit)`` tuple such as ``(10, "min")``. Each transport
-            stops on its share of the time left. With D1S the first neutron
-            run sets the histories the others run, and a photon run that
-            stops early scores the histories it reached. At least one of
+            ``(value, unit)`` tuple such as ``(10, "min")``. At least one of
             ``total_particles`` and ``max_runtime`` is needed.
         seed: Base random seed.
         threads: Worker threads; ``None`` uses all cores.
-        method: ``"d1s"`` (one-step, one photon run per pair of irradiation
-            and observation configurations) or ``"r2s"`` (cell inventories,
-            one photon run per step).
+        method: ``"n1s"`` (one-step) or ``"r2s"`` (cell inventories, one
+            photon run per step).
         mesh: With ``method="r2s"``, a mesh over the activated components for
             cell-under-mesh R2S, each element's part of every material-filled
             cell activated on the element's neutron spectrum: a
             ``RegularRectangularMesh``, a ``RegularCylindricalMesh``, or a tet
             ``MeshGeometry`` (every tet, each inside one cell, as the model's
             own tet mesh is). ``None`` activates whole cells.
+        weight_windows: With ``method="n1s"``, the
+            ``ShutdownDoseWeightWindows`` that
+            ``yamc.generate_shutdown_dose_weight_windows`` made for this
+            model, schedule and tallies; the model must then carry no weight
+            windows of its own. ``None`` runs with the model's weight windows,
+            if it carries any, else analog.
     
     Returns:
         ``{tally name: DoseResult}``, each with one row per schedule step:
         ``.mean`` / ``.std_dev`` / ``.by_nuclide`` / ``.times``, in
         ``.units`` (the tally's unit times the pulses' rate, per second);
-        ``.to("uSv/h")`` converts a mesh dose tally to a dose rate.
+        ``.to("uSv/h")`` converts a mesh dose tally to a dose rate. With
+        N1S, ``.variance_of_variance`` says per step and bin whether
+        ``std_dev`` can be trusted, and ``.diagnose()`` returns what the run
+        found: what the weight windows did, and the steps a few histories
+        carry (``step_undersampled``), with what to change. The run prints
+        the warnings.
     
     Examples:
+        >>> plug = yamc.Body(name="plug", cells=plug_cells)
+        >>> model = yamc.Model(geometry=yamc.Geometry([yamc.Cell(region=hall, bodies=[plug])]),
+        ...                    source=dt_source)
         >>> schedule = yamc.PulseSchedule([
-        ...     yamc.Pulse(model=dt_reactor, rate=1e18, duration=(1, "a")),
-        ...     yamc.Cooldown(model=opened, duration=(1, "d"),
-        ...                   moves={"blanket": (0, 0, 300)}),
+        ...     yamc.Pulse(rate=1e18, duration=(1, "a")),
+        ...     yamc.Cooldown(duration=(1, "d"), layout={"plug": (0, 0, 300)}),
+        ...     yamc.Cooldown(duration=(7, "d"), layout={"plug": None}),
         ... ])
-        >>> dose = yamc.simulate_shutdown_dose(schedule, tallies=[dose_tally],
+        >>> dose = yamc.simulate_shutdown_dose(model, schedule, tallies=[dose_tally],
         ...                                    total_particles=100_000)
         >>> dose["dose"].to("uSv/h").mean[-1]
     """
@@ -10534,9 +11983,11 @@ def transmute(materials: typing.Sequence[Material], schedules: PulseSchedule | t
             material, or one per material in the same order. Each material's
             schedule carries its own spectra (the pulse sources) and flux
             magnitudes (the pulse rates), which is how each cell of a mesh gets
-            its own flux. They must share one timeline, the same durations and
-            irradiation on the same steps, because the result has one series of
-            times.
+            its own flux. Materials on different timelines (durations, or
+            which steps irradiate) are solved one timeline at a time into the
+            one result, each with its own ``get_material_times(material_id)``; with
+            ``processing``, which solves its materials together, they must
+            share one.
         data_uncertainty (DataUncertainty, optional): Nuclear-data uncertainty,
             applied to every material as ``Material.transmute`` applies it to
             one. The same seed perturbs a given evaluation the same way in every

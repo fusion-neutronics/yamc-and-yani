@@ -61,11 +61,13 @@ pub struct NuclideCoverage {
     /// covariance (see `yani_transmute::covariance_provenance`).
     pub warnings: Vec<String>,
     /// The fission multiplicities the evaluation carries MF=31 covariance
-    /// for (452 total, 455 delayed, 456 prompt), ascending. Reported so the
-    /// data is visible; no run samples it yet, which `not_perturbed` says.
+    /// for (452 total, 455 delayed, 456 prompt), ascending. A run moves each
+    /// fission's neutrons by total ν̄'s draw, or by its prompt and delayed
+    /// components' where total ν̄ has no cells of its own.
     pub nubar_covariance: Vec<i32>,
     /// Whether the evaluation carries MF=35, the covariance of the fission
-    /// spectrum. Reported, not sampled, as for `nubar_covariance`.
+    /// spectrum. Reported so the data is visible; no run samples it yet,
+    /// which `not_perturbed` says.
     pub spectrum_covariance: bool,
     /// The other nuclides of the model this one is drawn jointly with,
     /// ascending: those a cross-material covariance block correlates it
@@ -116,7 +118,7 @@ const NOT_PERTURBED: [&str; 8] = [
     "angular and energy distributions of secondaries (MF=34, MF=35, MF=6)",
     "resonance-parameter covariance (MF=32) of a nuclide whose folder has no \
      resonance_parameters.arrow and no first-order MF=32 rows in covariance.arrow",
-    "fission multiplicity and spectrum (MF=31, MF=35)",
+    "fission neutron spectrum (MF=35)",
     "unresolved-resonance probability tables beyond the cross-section covariance",
     "photon production and photon interaction data",
     "the part of heating (MT 301, 901) and damage energy (MT 444) no reaction's deposit \
@@ -474,6 +476,9 @@ impl Model {
             material
                 .ensure_resonance_parameters_loaded()
                 .map_err(|e| format!("loading resonance parameters: {e}"))?;
+            material
+                .ensure_nubar_covariance_loaded()
+                .map_err(|e| format!("loading fission multiplicity covariance: {e}"))?;
             *material_arc = Arc::new(material);
         }
         Ok(())

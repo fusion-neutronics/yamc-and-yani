@@ -1,6 +1,6 @@
 //! Radioactive decay-chain enumeration and Bateman activity evolution.
 //!
-//! The decay-photon (D1S-derived) shutdown-dose method emits, at a neutron
+//! The decay-photon (N1S-derived) shutdown-dose method emits, at a neutron
 //! collision, the decay photons of the nuclide produced by the reaction. A
 //! produced nuclide `A` may be a pure beta emitter whose *daughter* `B` is the
 //! gamma emitter (e.g. Cs137 -> Ba137m, Mo99 -> Tc99m). To capture those, we

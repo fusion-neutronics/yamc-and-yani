@@ -1,7 +1,7 @@
 """simulate_shutdown_dose(method="r2s"): cell-based rigorous two-step.
 
-Iron (cell "rod") is irradiated by 14 MeV neutrons from the origin, and the
-dose is a photon flux in a box above it. Fe56(n,p)Mn56 dominates, which D1S
+Iron (the cell or body "rod") is irradiated by 14 MeV neutrons from the origin, and the
+dose is a photon flux in a box above it. Fe56(n,p)Mn56 dominates, which N1S
 also captures, so where the decay photons are born uniformly through the cell
 (a thin shell around the source) the two methods must agree.
 """
@@ -22,8 +22,9 @@ def _chain():
     yamc.transmutation_fission_yields = CHAIN
 
 
-def _iron(nuclide="Fe56"):
-    mat = yamc.Material(composition={nuclide: 1.0}, density=7.874, temperature=294)
+def _iron(nuclide="Fe56", fraction_type="atom"):
+    mat = yamc.Material(composition={nuclide: 1.0}, density=7.874, temperature=294,
+                        fraction_type=fraction_type)
     mat.read_nuclear_data({nuclide: f"tests/{nuclide}.arrow"},
                           photon_data={"Fe": "tests/Fe.arrow"})
     return mat
@@ -33,26 +34,23 @@ def _source():
     return yamc.NeutronSource(position=(0, 0, 0), energy=yamc.sources.Discrete([14.06e6], [1.0]))
 
 
-def _model(ball=True, source=True, ball_z=0.0):
-    """A void world with an iron ball of radius 2 at (0, 0, ball_z)."""
+def _model():
+    """A void hall holding the body "rod": an iron ball of radius 2 at the origin."""
     world = yamc.Sphere(radius=400.0, boundary="vacuum")
-    cells = [yamc.Cell(name="space", region=world.below)]
-    if ball:
-        s = yamc.Sphere(z0=ball_z, radius=2.0)
-        cells = [yamc.Cell(name="rod", region=s.below, material=_iron()),
-                 yamc.Cell(name="space", region=s.above & world.below)]
-    return yamc.Model(geometry=yamc.Geometry(cells), source=_source() if source else None,
-                      verbose=[])
+    ball = yamc.Cell(name="rod", region=yamc.Sphere(radius=2.0).below, material=_iron())
+    hall = yamc.Cell(name="space", region=world.below,
+                     bodies=[yamc.Body(name="rod", cells=[ball])])
+    return yamc.Model(geometry=yamc.Geometry([hall]), source=_source(), verbose=[])
 
 
 MESH = yamc.RegularRectangularMesh(lower_left=[-10, -10, 10], upper_right=[10, 10, 30],
                                    shape=[1, 1, 1])
 
 
-def _dose(steps, method="r2s"):
+def _dose(model, steps, method="r2s"):
     tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
     return yamc.simulate_shutdown_dose(
-        yamc.PulseSchedule(steps), tallies=[tally], total_particles=PARTICLES, seed=3,
+        model, yamc.PulseSchedule(steps), tallies=[tally], total_particles=PARTICLES, seed=3,
         method=method,
     )["dose"]
 
@@ -61,26 +59,27 @@ def _total(dose):
     return np.array(dose.mean).sum(axis=1)
 
 
-def _shell():
+def _shell(fraction_type="atom"):
     """A 1 cm iron shell at radius 10 around the source: uniformly irradiated."""
     world = yamc.Sphere(radius=400.0, boundary="vacuum")
     a, b = yamc.Sphere(radius=10.0), yamc.Sphere(radius=11.0)
     cells = [yamc.Cell(name="in", region=a.below),
-             yamc.Cell(name="rod", region=a.above & b.below, material=_iron()),
+             yamc.Cell(name="rod", region=a.above & b.below, material=_iron(fraction_type=fraction_type)),
              yamc.Cell(name="out", region=b.above & world.below)]
     return yamc.Model(geometry=yamc.Geometry(cells), source=_source(), verbose=[])
 
 
-def test_r2s_agrees_with_d1s_on_single_step_activation():
+def test_r2s_agrees_with_n1s_on_single_step_activation():
     steps = [
-        yamc.Pulse(model=_shell(), rate=1e12, duration=(1, "h")),
+        yamc.Pulse(rate=1e12, duration=(1, "h")),
         yamc.Cooldown(duration=(1, "h")),
         yamc.Cooldown(duration=(1, "d")),
     ]
-    r2s, d1s = _dose(steps), _dose(steps, method="d1s")
-    a, b = _total(r2s), _total(d1s)
-    sigma = np.hypot(np.array(r2s.std_dev).sum(axis=1), np.array(d1s.std_dev).sum(axis=1))
-    assert r2s.times == d1s.times == [3600.0, 7200.0, 7200.0 + 86400.0]
+    shell = _shell()
+    r2s, n1s = _dose(shell, steps), _dose(shell, steps, method="n1s")
+    a, b = _total(r2s), _total(n1s)
+    sigma = np.hypot(np.array(r2s.std_dev).sum(axis=1), np.array(n1s.std_dev).sum(axis=1))
+    assert r2s.times == n1s.times == [3600.0, 7200.0, 7200.0 + 86400.0]
     assert np.all(a > 0) and a[0] > a[1] > a[2]
     assert np.all(np.abs(a - b) < 5 * sigma), (a, b, sigma)
     assert max(r2s.by_nuclide, key=lambda n: np.sum(r2s.by_nuclide[n][1])) == "Mn56"
@@ -89,12 +88,43 @@ def test_r2s_agrees_with_d1s_on_single_step_activation():
     assert np.allclose(by_nuc, a)
 
 
-def test_removed_cell_emits_nothing_and_moved_cell_emits_where_it_is():
-    irradiated = _model()
-    away = _total(_dose([
-        yamc.Pulse(model=irradiated, rate=1e12, duration=(1, "h")),
-        yamc.Cooldown(model=_model(ball=False, source=False), duration=(1, "h")),
-        yamc.Cooldown(model=_model(source=False, ball_z=300.0), duration=(1, "s")),
+def test_photon_windows_made_for_a_unit_source_fit_the_decay_photons(capfd):
+    """Each step's decay photons start at unit weight and its results are multiplied by
+    the photons emitted per second, so photon windows made for a photon source of unit
+    weight fit them. Carried at the step's rate, they met windows near one and split up to
+    every history's budget."""
+    steps = [yamc.Pulse(rate=1e12, duration=(1, "h")), yamc.Cooldown(duration=(1, "h"))]
+    shell = _shell()
+    plain = _dose(shell, steps)
+    # A stand-in decay source: unit-weight photons spread evenly through the shell.
+    around = yamc.RegularRectangularMesh(lower_left=[-11, -11, -11], upper_right=[11, 11, 11],
+                                         shape=[1, 1, 1])
+    stand_in = yamc.Model(
+        geometry=shell.geometry, verbose=[],
+        source=yamc.PhotonSource(
+            position=yamc.sources.MeshDistribution(around, cells=shell.geometry.cells[1]),
+            energy=yamc.sources.Discrete([0.85e6], [1.0])),
+        tallies=[yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")],
+    )
+    over = yamc.RegularRectangularMesh(lower_left=[-12, -12, -12], upper_right=[12, 12, 32],
+                                       shape=[6, 6, 11])
+    windows = stand_in.generate_weight_windows(
+        yamc.WeightWindowGeneratorDeGVR(mesh=over, particle="photon", energy_bins=None),
+        total_particles=20_000, seed=1)
+    shell.variance_reduction = [windows]
+    capfd.readouterr()
+    windowed = _dose(shell, steps)
+    assert "split budget" not in capfd.readouterr().err
+    a, b = _total(plain), _total(windowed)
+    sigma = np.hypot(np.array(plain.std_dev).sum(axis=1), np.array(windowed.std_dev).sum(axis=1))
+    assert np.all(a > 0) and np.all(np.abs(a - b) < 5 * sigma), (a, b, sigma)
+
+
+def test_a_body_taken_out_emits_nothing_and_a_moved_one_emits_where_it_is():
+    away = _total(_dose(_model(), [
+        yamc.Pulse(rate=1e12, duration=(1, "h")),
+        yamc.Cooldown(duration=(1, "h"), layout={"rod": None}),
+        yamc.Cooldown(duration=(1, "s"), layout={"rod": (0, 0, 300)}),
     ]))
     assert away[0] > 0
     assert away[1] == 0.0
@@ -102,12 +132,32 @@ def test_removed_cell_emits_nothing_and_moved_cell_emits_where_it_is():
     assert 0 < away[2] < 0.01 * away[0]
 
 
-def test_bad_method_and_two_irradiation_models_are_refused():
-    steps = [yamc.Pulse(model=_model(), rate=1e12, duration=(1, "h"))]
-    with pytest.raises(ValueError, match='method must be "d1s" or "r2s"'):
-        _dose(steps, method="r3s")
-    with pytest.raises(ValueError, match="same model"):
-        _dose(steps + [yamc.Pulse(model=_model(), rate=1e12, duration=(1, "h"))])
+def test_bad_method_and_two_irradiations_are_refused():
+    steps = [yamc.Pulse(rate=1e12, duration=(1, "h"))]
+    with pytest.raises(ValueError, match='method must be "n1s" or "r2s"'):
+        _dose(_model(), steps, method="r3s")
+    # R2S transports the neutrons once: every pulse irradiates the same
+    # machine with the same source.
+    with pytest.raises(ValueError, match="same configuration with the same source"):
+        _dose(_model(), steps + [yamc.Pulse(rate=1e12, duration=(1, "h"),
+                                            layout={"rod": (0, 0, 10)})])
+    with pytest.raises(ValueError, match="same configuration with the same source"):
+        _dose(_model(), steps + [yamc.Pulse(source=_source(), rate=1e12, duration=(1, "h"))])
+
+
+@pytest.mark.parametrize("mesh", [None, "mesh"], ids=["cells", "mesh"])
+def test_a_mass_fraction_material_activates_as_its_atom_fraction_twin(mesh):
+    """Pure Fe56 by mass is the same material as by atom, so on one seed the
+    doses match; R2S used to refuse a mass-fraction material after transport."""
+    steps = [yamc.Pulse(rate=1e12, duration=(1, "h")), yamc.Cooldown(duration=(1, "h"))]
+    mesh = mesh and yamc.RegularRectangularMesh(lower_left=[-12, -12, -12],
+                                                upper_right=[12, 12, 12], shape=[1, 1, 1])
+    tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
+    dose = [yamc.simulate_shutdown_dose(
+        _shell(f), yamc.PulseSchedule(steps), tallies=[tally], total_particles=1000, seed=3,
+        method="r2s", mesh=mesh)["dose"] for f in ("mass", "atom")]
+    assert _total(dose[0]).sum() > 0
+    np.testing.assert_allclose(_total(dose[0]), _total(dose[1]), rtol=1e-9)
 
 
 # Cell-under-mesh R2S.
@@ -117,14 +167,14 @@ SHELL_MESH = yamc.RegularRectangularMesh(lower_left=[-12, -12, -12], upper_right
 SHELL_CYL = yamc.RegularCylindricalMesh(r_bounds=(0, 12), z_bounds=(-12, 12), shape=(3, 4, 3))
 
 
-def _mesh_and_cells(steps, mesh):
+def _mesh_and_cells(model, steps, mesh):
     """The dose by cell-under-mesh R2S on `mesh` and by whole-cell R2S."""
     tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
     by_mesh = yamc.simulate_shutdown_dose(
-        yamc.PulseSchedule(steps), tallies=[tally], total_particles=PARTICLES, seed=3,
+        model, yamc.PulseSchedule(steps), tallies=[tally], total_particles=PARTICLES, seed=3,
         method="r2s", mesh=mesh,
     )["dose"]
-    return by_mesh, _dose(steps)
+    return by_mesh, _dose(model, steps)
 
 
 def _assert_agree(by_mesh, cells):
@@ -138,10 +188,10 @@ def _assert_agree(by_mesh, cells):
 @pytest.mark.parametrize("mesh", [SHELL_MESH, SHELL_CYL], ids=["rectangular", "cylindrical"])
 def test_mesh_r2s_agrees_with_cells_on_a_uniformly_irradiated_shell(mesh):
     steps = [
-        yamc.Pulse(model=_shell(), rate=1e12, duration=(1, "h")),
+        yamc.Pulse(rate=1e12, duration=(1, "h")),
         yamc.Cooldown(duration=(1, "h")),
     ]
-    by_mesh, cells = _mesh_and_cells(steps, mesh)
+    by_mesh, cells = _mesh_and_cells(_shell(), steps, mesh)
     _assert_agree(by_mesh, cells)
     assert max(by_mesh.by_nuclide, key=lambda n: np.sum(by_mesh.by_nuclide[n][1])) == "Mn56"
 
@@ -163,8 +213,8 @@ def _two_irons():
 def test_one_element_holding_void_and_two_materials_activates_each_material(mesh):
     """One element over two materials and void: each material keeps its own
     inventory (Mn56 from the Fe56, Fe53 from the Fe54), as whole cells give."""
-    steps = [yamc.Pulse(model=_two_irons(), rate=1e12, duration=(1, "h"))]
-    by_mesh, cells = _mesh_and_cells(steps, mesh)
+    steps = [yamc.Pulse(rate=1e12, duration=(1, "h"))]
+    by_mesh, cells = _mesh_and_cells(_two_irons(), steps, mesh)
     _assert_agree(by_mesh, cells)
     for dose in (by_mesh, cells):
         assert {"Mn56", "Fe53"} <= {n for n, v in dose.by_nuclide.items() if np.sum(v) > 0}
@@ -188,11 +238,11 @@ def test_mesh_r2s_puts_the_source_where_the_bar_is_activated():
                                       shape=[1, 1, 1])
     tallies = [yamc.Tally(scores=["flux"], name=n, mesh=m, particle="photon")
                for n, m in (("near", near), ("far", far))]
-    steps = [yamc.Pulse(model=_bar(), rate=1e12, duration=(1, "h"))]
+    steps = [yamc.Pulse(rate=1e12, duration=(1, "h"))]
 
     def run(**kw):
         return yamc.simulate_shutdown_dose(
-            yamc.PulseSchedule(steps), tallies=tallies, total_particles=PARTICLES, seed=3,
+            _bar(), yamc.PulseSchedule(steps), tallies=tallies, total_particles=PARTICLES, seed=3,
             method="r2s", **kw)
 
     mesh = run(mesh=yamc.RegularRectangularMesh(lower_left=[0, -2, -2], upper_right=[40, 2, 2],
@@ -208,40 +258,34 @@ def test_mesh_r2s_puts_the_source_where_the_bar_is_activated():
     assert ratio(mesh) > 5 * ratio(cells)
 
 
-def test_mesh_r2s_moves_voxel_parts_with_their_cell():
+def test_mesh_r2s_moves_voxel_parts_with_their_body():
     mesh = yamc.RegularRectangularMesh(lower_left=[-3, -3, -3], upper_right=[3, 3, 3],
                                        shape=[2, 2, 2])
-
-    def run(moves):
-        return _total(yamc.simulate_shutdown_dose(
-            yamc.PulseSchedule([
-                yamc.Pulse(model=_model(), rate=1e12, duration=(1, "h")),
-                yamc.Cooldown(model=_model(source=False, ball_z=-30.0), duration=(1, "s"),
-                              moves=moves),
-                yamc.Cooldown(model=_model(ball=False, source=False), duration=(1, "s")),
-            ]),
-            tallies=[yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")],
-            total_particles=PARTICLES, seed=3, method="r2s", mesh=mesh,
-        )["dose"])
-
+    moved = _total(yamc.simulate_shutdown_dose(
+        _model(),
+        yamc.PulseSchedule([
+            yamc.Pulse(rate=1e12, duration=(1, "h")),
+            yamc.Cooldown(duration=(1, "s"), layout={"rod": (0, 0, -30)}),
+            yamc.Cooldown(duration=(1, "s"), layout={"rod": None}),
+        ]),
+        tallies=[yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")],
+        total_particles=PARTICLES, seed=3, method="r2s", mesh=mesh,
+    )["dose"])
     # 30 cm further from the box, it sees a fraction of what it did.
-    moved = run({"rod": (0, 0, -30)})
     assert moved[0] > 0 and 0 < moved[1] < 0.3 * moved[0] and moved[2] == 0.0
-    with pytest.raises(ValueError, match="give every moved cell's move"):
-        run({})
 
 
-def test_mesh_is_refused_for_d1s_and_away_from_the_activated_cells():
-    steps = [yamc.Pulse(model=_model(), rate=1e12, duration=(1, "h"))]
+def test_mesh_is_refused_for_n1s_and_away_from_the_activated_cells():
+    steps = [yamc.Pulse(rate=1e12, duration=(1, "h"))]
     tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
 
     def run(method, mesh):
         return yamc.simulate_shutdown_dose(
-            yamc.PulseSchedule(steps), tallies=[tally], total_particles=200, method=method,
+            _model(), yamc.PulseSchedule(steps), tallies=[tally], total_particles=200, method=method,
             mesh=mesh)
 
     with pytest.raises(ValueError, match="mesh is for method"):
-        run("d1s", SHELL_MESH)
+        run("n1s", SHELL_MESH)
     with pytest.raises(ValueError, match="no material-filled cell under the mesh"):
         run("r2s", yamc.RegularRectangularMesh(lower_left=[100, 100, 100],
                                                upper_right=[101, 101, 101], shape=[1, 1, 1]))
@@ -266,8 +310,8 @@ def test_tet_mesh_r2s_agrees_with_cells(tmp_path):
     """On the model's own tet mesh every tet is in one cell: each is a region."""
     geometry = _tet_ball(tmp_path)
     model = yamc.Model(geometry=geometry, source=_source(), verbose=[])
-    steps = [yamc.Pulse(model=model, rate=1e12, duration=(1, "h"))]
-    by_mesh, cells = _mesh_and_cells(steps, geometry)
+    steps = [yamc.Pulse(rate=1e12, duration=(1, "h"))]
+    by_mesh, cells = _mesh_and_cells(model, steps, geometry)
     _assert_agree(by_mesh, cells)
 
 
@@ -290,8 +334,8 @@ def test_tet_mesh_r2s_over_two_volumes_activates_each_material(tmp_path):
         path, {"rod": _iron("Fe56"), "skin": _iron("Fe54")}, graveyard_offset=40.0
     )
     model = yamc.Model(geometry=geometry, source=_source(), verbose=[])
-    steps = [yamc.Pulse(model=model, rate=1e12, duration=(1, "h"))]
-    by_mesh, cells = _mesh_and_cells(steps, geometry)
+    steps = [yamc.Pulse(rate=1e12, duration=(1, "h"))]
+    by_mesh, cells = _mesh_and_cells(model, steps, geometry)
     _assert_agree(by_mesh, cells)
     for dose in (by_mesh, cells):
         assert {"Mn56", "Fe53"} <= {n for n, v in dose.by_nuclide.items() if np.sum(v) > 0}
@@ -310,12 +354,12 @@ def test_a_tet_spanning_cells_or_a_wrong_mesh_is_refused(tmp_path):
     c2y.to_arrow(path)
     box = yamc.MeshGeometry.from_arrow(path, {}, graveyard_offset=1.0)
     # The box's tets straddle the CSG ball's surface.
-    steps = [yamc.Pulse(model=_model(), rate=1e12, duration=(1, "h"))]
+    steps = [yamc.Pulse(rate=1e12, duration=(1, "h"))]
     tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
 
     def run(mesh):
         return yamc.simulate_shutdown_dose(
-            yamc.PulseSchedule(steps), tallies=[tally], total_particles=200, method="r2s",
+            _model(), yamc.PulseSchedule(steps), tallies=[tally], total_particles=200, method="r2s",
             mesh=mesh)
 
     with pytest.raises(ValueError, match="needs every tet inside one cell"):

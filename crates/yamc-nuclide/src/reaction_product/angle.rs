@@ -200,6 +200,14 @@ impl InelasticAngleFlatCache {
 }
 
 impl AngleDistribution {
+    /// Whether every cosine is equally likely at every incoming energy: no
+    /// tables (which [`Self::sample`] reads as even), or each table even.
+    pub fn is_isotropic(&self) -> bool {
+        self.energy.is_empty()
+            || self.mu.is_empty()
+            || self.mu.iter().all(|t| t.is_uniform_cosine())
+    }
+
     /// Sample scattering cosine from angular distribution
     /// Follows the AngleDistribution::sample() approach with stochastic interpolation
     pub fn sample<R: Rng>(&self, incoming_energy: f64, rng: &mut R) -> f64 {

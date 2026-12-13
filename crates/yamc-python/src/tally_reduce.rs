@@ -1,6 +1,6 @@
 //! Compiled reductions for mesh-tally VTK-HDF export.
 //!
-//! The Python `mesh_tally_to_vtkhdf` writer keeps the h5py I/O and dataset
+//! The Python `mesh_tally_to_vtkhdf` writer keeps the file layout and dataset
 //! naming, but the numeric reduction (summing over parent-nuclide and energy
 //! bins, volume normalization, scaling, and relative error) runs here. A whole
 //! score block is reduced across all requested parent/energy combinations in a

@@ -84,17 +84,79 @@ fn test_sample_element_fe() {
     photon_paths.insert("Fe".to_string(), "tests/Fe.arrow".to_string());
     mat.init_photon_data(&photon_paths).unwrap();
 
-    let xs = mat.calculate_photon_xs(100_000.0);
+    let mut cache = yamc_materials::PhotonXsCache::default();
+    let xs = mat.cached_photon_xs(100_000.0, &mut cache);
 
     use rand::rngs::StdRng;
     use rand::SeedableRng;
     let mut rng = StdRng::seed_from_u64(42);
 
     for _ in 0..10 {
-        let (idx, element) = mat.sample_element(xs.total, 100_000.0, &mut rng);
+        let (element, micro) = mat.sample_element(xs.total, &cache, &mut rng);
         assert_eq!(element.name, "Fe");
         assert_eq!(element.atomic_number, 26);
-        assert_eq!(idx, element.index);
+        assert_eq!(micro.total, element.calculate_xs(100_000.0).total);
+    }
+}
+
+/// A pure-Fe material at `density` g/cm3 with its photon data loaded.
+fn make_fe_photon_material(density: f64) -> Material {
+    let mut mat = Material::new(
+        HashMap::from([("Fe56".into(), 1.0)]),
+        "atom",
+        "g/cm3",
+        Some(density),
+    )
+    .unwrap();
+    mat.set_temperature("294");
+    let nuclide_map = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
+    mat.read_nuclear_data(&nuclide_map, None).unwrap();
+    mat.calculate_macroscopic_xs(&vec![1], false);
+    let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
+    mat.init_photon_data(&photon_paths).unwrap();
+    mat
+}
+
+/// The cache gives the same bits as a fresh evaluation, keeps them for a
+/// repeat at the same energy, and never hands one material's values to
+/// another (two densities of one element: same micro XS, different macro).
+#[test]
+fn test_cached_photon_xs_is_the_fresh_evaluation() {
+    let dense = make_fe_photon_material(7.874);
+    let light = make_fe_photon_material(1.0);
+    let fe = yamc_element::photon::get_element_by_name("Fe").unwrap();
+    let mut cache = yamc_materials::PhotonXsCache::default();
+    use rand::SeedableRng;
+    let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+    for (mat, energy) in [
+        (&dense, 1.0e4),
+        (&dense, 1.0e5),
+        (&dense, 1.0e5),
+        (&light, 1.0e5),
+        (&dense, 1.0e5),
+        (&dense, 2.0e6),
+    ] {
+        let cached = mat.cached_photon_xs(energy, &mut cache);
+        let fresh = mat.calculate_photon_xs(energy);
+        for (a, b) in [
+            (cached.total, fresh.total),
+            (cached.coherent, fresh.coherent),
+            (cached.incoherent, fresh.incoherent),
+            (cached.photoelectric, fresh.photoelectric),
+            (cached.pair_production, fresh.pair_production),
+            (cached.heating, fresh.heating),
+        ] {
+            assert_eq!(a.to_bits(), b.to_bits(), "{energy} eV");
+        }
+        let (element, micro) = mat.sample_element(cached.total, &cache, &mut rng);
+        assert_eq!(element.name, "Fe");
+        let expected = fe.calculate_xs(energy);
+        assert_eq!(micro.total.to_bits(), expected.total.to_bits());
+        assert_eq!(micro.index_grid, expected.index_grid);
+        assert_eq!(
+            micro.interp_factor.to_bits(),
+            expected.interp_factor.to_bits()
+        );
     }
 }
 

@@ -106,7 +106,7 @@ def test_a_cell_can_be_filled_by_a_mesh_with_internal_faces():
     def filled(cut):
         sphere = yamc.Sphere(x0=15.0, y0=15.0, z0=15.0, radius=40.0, boundary="vacuum")
         mesh = yamc.MeshGeometry.from_arrow(_cube(cut), {"a": material})
-        return yamc.Geometry([yamc.Cell(region=sphere.below, name="chamber", fill=mesh)])
+        return yamc.Geometry([yamc.Cell(region=sphere.below, name="chamber", bodies=[yamc.Body(mesh=mesh)])])
 
     cut, control = (_flux(filled(cut), material) for cut in (True, False))
     assert control[0] == 0

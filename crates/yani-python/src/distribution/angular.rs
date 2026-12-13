@@ -180,6 +180,18 @@ pub fn register_distribution_classes(
     parent_module.add_class::<PyNormal>()?;
     parent_module.add_class::<PyCylindricalRing>()?;
     parent_module.add_function(wrap_pyfunction!(py_fusion_neutron_spectrum, parent_module)?)?;
+    // Sampling a list of sources by strength, as transport picks them.
+    #[cfg(feature = "transport")]
+    {
+        parent_module.add_function(wrap_pyfunction!(
+            crate::distribution::source::py_sample_n,
+            parent_module
+        )?)?;
+        parent_module.add_function(wrap_pyfunction!(
+            crate::distribution::source::py_sample_n_by_source,
+            parent_module
+        )?)?;
+    }
     // The parametric tokamak plasma source, its shape and the plasma profile
     // helpers it is built from.
     parent_module.add_class::<crate::distribution::PyTokamakShape>()?;

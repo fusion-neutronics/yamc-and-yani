@@ -215,6 +215,9 @@ fn read(source: &Source, output_dir: &Path) -> Result<Read, Box<dyn Error>> {
             // their LR flags name (Li7's tritium), which ACE cannot carry.
             data.add_breakup_reactions(&material);
 
+            // A LAW=2 photon, which ACER can write with zero probability.
+            crate::two_body_photon::restore(&mut data, &material)?;
+
             // The MT 301 fission correction. Not fatal if the tape is missing:
             // a caller who turned HEATR off gets a conversion with NJOY's own
             // heating rather than no conversion, and the message says so.

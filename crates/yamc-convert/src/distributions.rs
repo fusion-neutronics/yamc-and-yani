@@ -483,6 +483,85 @@ fn build_row(
     Ok(row)
 }
 
+/// How far a table's CDF may end from 1 before [`check_cdfs`] refuses it.
+const CDF_END_TOLERANCE: f64 = 1e-6;
+
+/// Refuse a distribution with a tabulated table whose CDF does not end at 1:
+/// any outgoing-energy table (uncorrelated, correlated or Kalbach-Mann) and
+/// any angular table (uncorrelated, or a correlated one's cosine at each
+/// outgoing energy), of any product.
+///
+/// The sampler draws a random number against the CDF. A table that ends short
+/// leaves draws no point covers, and transport falls through to the table's
+/// first point; one that ends long never reaches its last points. Either way
+/// the probabilities no longer describe what transport samples. H1's capture
+/// photon from ACER was one (see [`crate::two_body_photon`]): transport
+/// emitted the right photon by accident, while the mean energy
+/// `heating-local` takes from the probabilities was zero.
+///
+/// The CDFs checked are the ones written, taken from the ACE table where it
+/// gives one (see [`crate::univariate_flat`]). In the 2026-11-13 releases of
+/// `jendl-5.0`, `jeff-4.0`, `endf-b8.1` and `fendl-3.2d`, and the 2026-11-14
+/// release of `tendl-2025`, no table of any product ends more than this far
+/// from 1 except H1's capture photon in the first two, which the conversion
+/// now restores.
+pub(crate) fn check_cdfs(
+    mt: i32,
+    particle: &str,
+    dist: &AngleEnergy,
+) -> Result<(), Box<dyn Error>> {
+    let ends_at_one = |table: &Flat, what: &dyn Fn() -> String| -> Result<(), Box<dyn Error>> {
+        let end = table.c.last().copied().unwrap_or(0.0);
+        if (end - 1.0).abs() > CDF_END_TOLERANCE {
+            return Err(format!(
+                "MT {mt}'s {particle} {} has a CDF ending at {end}, not 1, so its \
+                 probabilities do not describe what transport samples",
+                what()
+            )
+            .into());
+        }
+        Ok(())
+    };
+    let spectra = |energy: &[f64], energy_out: &[Univariate]| -> Result<(), Box<dyn Error>> {
+        for (e, table) in energy.iter().zip(energy_out) {
+            ends_at_one(&flatten(table), &|| format!("spectrum at {e:e} eV"))?;
+        }
+        Ok(())
+    };
+    match dist {
+        AngleEnergy::Uncorrelated(u) => {
+            if let Some(angle) = &u.angle {
+                for (e, mu) in angle.energy.iter().zip(&angle.mu) {
+                    ends_at_one(&angle_at_energy(mu, mt)?, &|| {
+                        format!("angular distribution at {e:e} eV")
+                    })?;
+                }
+            }
+            if let Some(EnergyDistribution::ContinuousTabular {
+                energy, energy_out, ..
+            }) = &u.energy
+            {
+                spectra(energy, energy_out)?;
+            }
+        }
+        AngleEnergy::KalbachMann(k) => spectra(&k.energy, &k.energy_out)?,
+        AngleEnergy::Correlated(c) => {
+            spectra(&c.energy, &c.energy_out)?;
+            // Only the cosine tables the evaluation gives: an outgoing energy
+            // with none is written isotropic (see `write_correlated`).
+            for ((e, table), mus) in c.energy.iter().zip(&c.energy_out).zip(&c.mu) {
+                for (e_out, mu) in flatten(table).x.iter().zip(mus) {
+                    ends_at_one(&flatten(mu), &|| {
+                        format!("angular distribution at {e:e} eV, {e_out:e} eV out")
+                    })?;
+                }
+            }
+        }
+        AngleEnergy::NBodyPhaseSpace(_) => {}
+    }
+    Ok(())
+}
+
 /// Write `distributions.arrow`.
 pub fn write_distributions(data: &IncidentNeutron, dir: &Path) -> Result<(), Box<dyn Error>> {
     let mut rows = Vec::new();
@@ -491,6 +570,7 @@ pub fn write_distributions(data: &IncidentNeutron, dir: &Path) -> Result<(), Box
             // The applicability is per distribution and absent when there is
             // only one, which is what the reader takes an empty column to mean.
             let applicability = product.applicability.get(dist_idx);
+            check_cdfs(mt, &product.name, dist)?;
             rows.push(build_row(mt, product_idx, dist_idx, dist, applicability)?);
         }
     }
@@ -558,4 +638,122 @@ pub fn write_distributions(data: &IncidentNeutron, dir: &Path) -> Result<(), Box
 /// One column's worth of values, in row order.
 fn col<T>(rows: &[Row], f: impl Fn(&Row) -> T) -> Vec<T> {
     rows.iter().map(f).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use endf::angle_energy::UncorrelatedAngleEnergy;
+
+    /// An outgoing-energy table whose CDF, as the file gave it, ends at `end`.
+    fn spectrum(end: f64) -> Univariate {
+        Univariate::Tabular(Tabular::with_cdf(
+            vec![0.0, 1.0],
+            vec![1.0, 1.0],
+            Interpolation::Histogram,
+            vec![0.0, end],
+        ))
+    }
+
+    /// A cosine table whose CDF, as the file gave it, ends at `end`.
+    fn cosines(end: f64) -> Tabular {
+        Tabular::with_cdf(
+            vec![-1.0, 1.0],
+            vec![0.5, 0.5],
+            Interpolation::Histogram,
+            vec![0.0, end],
+        )
+    }
+
+    /// Two incident energies, the second's tables ending where given.
+    fn uncorrelated(angle_end: f64, energy_end: f64) -> AngleEnergy {
+        AngleEnergy::Uncorrelated(UncorrelatedAngleEnergy {
+            angle: Some(AngleDistribution {
+                energy: vec![1.0, 2.0e7],
+                mu: vec![
+                    AngleAtEnergy::Tabular(cosines(1.0)),
+                    AngleAtEnergy::Tabular(cosines(angle_end)),
+                ],
+            }),
+            energy: Some(EnergyDistribution::ContinuousTabular {
+                breakpoints: vec![2],
+                interpolation: vec![2],
+                energy: vec![1.0, 2.0e7],
+                energy_out: vec![spectrum(1.0), spectrum(energy_end)],
+            }),
+        })
+    }
+
+    fn kalbach_mann(end: f64) -> AngleEnergy {
+        AngleEnergy::KalbachMann(KalbachMann {
+            breakpoints: vec![2],
+            interpolation: vec![2],
+            energy: vec![1.0e6, 2.0e7],
+            energy_out: vec![spectrum(1.0), spectrum(end)],
+            precompound: vec![Tabulated1D::new(vec![0.0, 1.0], vec![0.0, 0.0]); 2],
+            slope: vec![Tabulated1D::new(vec![0.0, 1.0], vec![1.0, 1.0]); 2],
+        })
+    }
+
+    /// The second incident energy's spectrum, and the cosine table at its
+    /// second outgoing energy, ending where given.
+    fn correlated(energy_end: f64, cosine_end: f64) -> AngleEnergy {
+        let mu = |end| Univariate::Tabular(cosines(end));
+        AngleEnergy::Correlated(CorrelatedAngleEnergy {
+            breakpoints: vec![2],
+            interpolation: vec![2],
+            energy: vec![1.0e6, 2.0e7],
+            energy_out: vec![spectrum(1.0), spectrum(energy_end)],
+            mu: vec![vec![mu(1.0), mu(1.0)], vec![mu(1.0), mu(cosine_end)]],
+        })
+    }
+
+    fn refusal(dist: &AngleEnergy) -> String {
+        check_cdfs(16, "neutron", dist).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn tables_whose_cdfs_end_at_one_pass() {
+        for dist in [
+            uncorrelated(1.0, 1.0),
+            kalbach_mann(1.0),
+            correlated(1.0, 1.0),
+            kalbach_mann(1.0 - 0.5 * CDF_END_TOLERANCE),
+        ] {
+            check_cdfs(16, "neutron", &dist).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_spectrum_that_ends_short_or_long_is_refused() {
+        let err = refusal(&kalbach_mann(0.9));
+        assert!(
+            err.contains("MT 16's neutron spectrum at 2e7 eV has a CDF ending at 0.9, not 1"),
+            "{err}"
+        );
+        let err = refusal(&correlated(1.01, 1.0));
+        assert!(
+            err.contains("spectrum at 2e7 eV has a CDF ending at 1.01"),
+            "{err}"
+        );
+        let err = refusal(&uncorrelated(1.0, 0.0));
+        assert!(
+            err.contains("spectrum at 2e7 eV has a CDF ending at 0"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn an_angular_table_that_ends_short_is_refused() {
+        let err = refusal(&uncorrelated(0.5, 1.0));
+        assert!(
+            err.contains("MT 16's neutron angular distribution at 2e7 eV has a CDF ending at 0.5"),
+            "{err}"
+        );
+        let err = refusal(&correlated(1.0, 0.5));
+        assert!(
+            err.contains("angular distribution at 2e7 eV, 1e0 eV out has a CDF ending at 0.5"),
+            "{err}"
+        );
+    }
 }

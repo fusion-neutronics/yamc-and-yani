@@ -41,6 +41,9 @@ yamc-nuclide = { path = "../yamc-nuclide", default-features = false, features = 
     # The ranged-download test drives the real loader against a local origin.
     "download-tls",
 ] }
+# The photon reader, the judge for the photon route as yamc-nuclide is for the
+# neutron one.
+yamc-element = { path = "../yamc-element" }
 
 [lints.rust]
 # No `unsafe` in our own code: FFI and the like belong inside dependencies.

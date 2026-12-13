@@ -1,9 +1,16 @@
 # YANI
 
-**YANI** (Yet Another Nuclide Inventory) computes transmutation and activation.
-A material, an irradiation schedule and a neutron spectrum go in; inventories,
-activities, decay heat, decay photon spectra and displacement damage (dpa) come
-out.
+YANI (Yet Another Nuclide Inventory) is an open-source inventory code for
+transmutation, activation and depletion.
+
+A material, an irradiation schedule and a neutron spectrum go in; nuclide
+inventories, activity, decay heat, contact dose, decay photon spectra,
+clearance indices and displacement damage (dpa) come out at every step, all
+through a Python API.
+
+Its sister code [YAMC](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) (Yet Another
+Monte Carlo) is a neutron and photon transport code for fusion that uses the same nuclear data and
+runs YANI coupled to transport, for when the spectrum has to come from a geometry.
 
 ```bash
 pip install yani
@@ -11,7 +18,7 @@ pip install yani
 
 !!! tip "Try it without installing anything"
 
-    [**yani-online**](https://fusion-neutronics.github.io/yani-online/) runs
+    [**yani-online**](https://fusion-neutronics.github.io/yamc-and-yani/yani-online/) runs
     YANI in the browser: build a material, build an irradiation and cooling
     schedule, run a real transmutation, and read back inventory, activity,
     decay heat, contact dose rate and decay photon lines.
@@ -22,54 +29,38 @@ pip install yani
     nothing is uploaded. The page will write your setup out as a Python script
     when you want to carry it over here.
 
-## What it solves
+YANI's priorities are:
 
-The nuclide inventory of a material under irradiation is a system of coupled
-linear ODEs, the Bateman equations with reaction terms:
+- Accuracy: continuous-energy cross sections folded against your own spectrum,
+  an exact matrix exponential, and nuclear-data uncertainty on every result
+- Runs on Linux, macOS, and Windows, on x86 and ARM CPUs, and in the browser via WebAssembly
+- Straightforward installation with `pip`, no compilation step, and nuclear data that downloads itself
+- Speed: no transport solve needed, data parsed once and kept, and many materials solved in one call
+- A fully permissively licensed open-source dependency stack
 
-$$
-\frac{\mathrm{d}N_i}{\mathrm{d}t} =
-\underbrace{\sum_{j}\left(\lambda_{j\rightarrow i} + \sigma_{j\rightarrow i}\,\phi\right)N_j}_{\text{production}}
-\;-\;
-\underbrace{\left(\lambda_i + \sigma_i\,\phi\right)N_i}_{\text{loss}}
-$$
+What each of those means in practice is on [Why YANI](why_yani.md).
 
-where $N_i$ is the atom density of nuclide $i$, $\lambda_{j\rightarrow i}$ the
-decay constant of each parent $j$ that decays into it, $\sigma_{j\rightarrow i}$
-the microscopic cross section of each reaction on $j$ that produces it, and
-$\phi$ the scalar flux. Every nuclide is produced by both routes, decay and
-neutron reaction, and lost by both.
+## Explore
 
-Assembled over every nuclide in the network this is a matrix $A$, and one
-timestep is a matrix exponential:
+The sections below are in the same order as the menu.
 
-$$
-\mathbf{N}(t) = e^{At}\,\mathbf{N}(0)
-$$
+- [Why YANI](why_yani.md): what it does well, and where to read more about each
+- [Getting started](getting_started.md): install, and a first activation calculation end to end
+- [Try it online](https://fusion-neutronics.github.io/yamc-and-yani/yani-online/): run YANI in your
+  browser, nothing to install
+- [Nuclear data libraries](libraries.md): the libraries to choose between and what each contains
+- [Usage](usage.md): materials, spectra, schedules, nuclear data settings, self-shielding,
+  continuous processing, derived quantities and nuclear-data uncertainty, with short snippets
+- [Method](method.md): the Bateman equations and how they are solved, from the transmutation
+  network and the spectrum collapse through self-shielding, schedules and derived quantities to
+  uncertainty propagation, with references
+- [Validation](validation.md): 497 measured cases from two IAEA CoNDERC archives, each with a
+  figure, the script that produced it, and another inventory code's result beside it
+- [Examples](examples/endf_to_transmutation.md): does my own ENDF evaluation activate iron like the
+  library?
+- [API reference](api.md): the type-annotated reference, generated from the package's stubs
+- [Download as PDF](https://fusion-neutronics.github.io/yamc-and-yani/yani/yani-documentation.pdf):
+  all of the above as one document
 
-which YANI evaluates with CRAM (the Chebyshev Rational Approximation Method) at
-order 48, following [Pusa 2010][pusa2010] and [Pusa 2015][pusa2015], using a
-sparse LU factorization whose symbolic factorization is reused across the poles.
-Reaction rates are held at their beginning-of-step values, so a schedule of $n$
-steps is $n$ matrix exponentials per material.
-
-The coefficients of $A$ come from a transmutation network (decay constants,
-branching, reaction products, fission yields) and from folding the spectrum
-against continuous-energy cross sections to get each $\sigma\phi$.
-
-[Nuclear data libraries](libraries.md) describes the six available libraries
-and what each contains. [Method](method.md) describes how the network, the
-collapse, self-shielding, schedules, derived quantities (activity, decay heat,
-photon emission, contact dose, clearance, displacement damage) and uncertainty
-propagation work.
-
-## Whether the answers are right
-
-YANI is run against 497 measured cases from two IAEA CoNDERC archives, both of
-which publish another inventory code's results beside the measurement, so a
-disagreement can be attributed rather than merely noted. Every case has a
-figure, every number has the script that produced it, and what is *not* covered
-is listed too. See [Validation](validation.md).
-
-[pusa2010]: https://doi.org/10.13182/NSE09-14
-[pusa2015]: https://doi.org/10.13182/NSE15-26
+To ask questions or get support, try the
+[GitHub Discussions](https://github.com/fusion-neutronics/yamc-and-yani/discussions) page.

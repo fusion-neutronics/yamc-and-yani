@@ -22,7 +22,7 @@
 //! - `particle_type` is a `u16`: 0 = Neutron, 1 = Photon. Same as the
 //!   CPU `ParticleType` enum's natural discriminants.
 //! - `parent_nuclide` is a `u16` with `NO_PARENT_NUCLIDE = 0` meaning
-//!   "no D1S parent". Mirrors the `NonZeroU16` niche-packing of the CPU
+//!   "no N1S parent". Mirrors the `NonZeroU16` niche-packing of the CPU
 //!   `Option<NuclideId>` -- `NuclideId(NonZeroU16)` is 1..=65535, so 0 is
 //!   the only safe sentinel.
 //!

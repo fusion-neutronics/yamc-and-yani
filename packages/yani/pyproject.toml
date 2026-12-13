@@ -1,5 +1,5 @@
 [build-system]
-requires = ["maturin>=1.14,<2.0"]
+requires = ["maturin>=1.16,<2.0"]
 build-backend = "maturin"
 
 [project]
@@ -30,14 +30,15 @@ Repository = "https://github.com/fusion-neutronics/yamc-and-yani"
 Issues = "https://github.com/fusion-neutronics/yamc-and-yani/issues"
 
 [project.optional-dependencies]
-dev = ["pytest", "maturin>=1.14"]
+# For working on yani, not for using it. CI installs the wheel with "test".
+test = ["pytest"]
+dev = ["yani[test]", "maturin>=1.16"]
 
 [tool.maturin]
 python-source = "python"
 module-name = "yani._core"
 manifest-path = "../../crates/yani-python/Cargo.toml"
-# `extension-module` is off by default on yani-python so that the yamc wheel,
+# `entry-point` is off by default on yani-python so that the yamc wheel,
 # which links the same crate as an rlib, never gets a second `PyInit__core`.
 # This wheel is the one that wants it.
-features = ["yani-python/extension-module"]
-include = ["python/yani/py.typed", "python/yani/**/*.pyi"]
+features = ["yani-python/entry-point"]

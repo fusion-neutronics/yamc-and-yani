@@ -1,5 +1,10 @@
 # Materials
 
+!!! example "See it in use"
+    Pictures: [Materials gallery](gallery/materials.md).
+
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md).
+
 ### Creating a material
 
 A material is defined by a composition dictionary and a density. The simplest form uses nuclide names as keys with atom fractions as values.
@@ -133,6 +138,12 @@ mat = yamc.Material(
 )
 ```
 
+Without a ``temperature`` a material runs at 294 K when its nuclear data
+covers it (a library holding a single other temperature runs at that one). A
+transport run then loads only that temperature of each nuclide, so leaving it
+unset costs no memory; a query such as ``macroscopic_cross_section`` at another
+temperature still finds every temperature the library carries.
+
 Properties are readable after construction.
 
 ```python
@@ -249,6 +260,36 @@ An unrecognised name raises ``KeyError`` and suggests near matches.
 yamc.materials.pnnl["Steel, Stainless 999"]
 # KeyError: no material named 'Steel, Stainless 999' in the pnnl collection;
 #           did you mean: Steel, Boron Stainless, Steel, HT9 Stainless, ...
+```
+
+#### Fusion materials
+
+`yamc.materials.fusion` holds the common fusion materials at their specified
+compositions by mass. Activation is decided by the impurities (cobalt, niobium,
+tantalum, uranium), so these are included at their specified maxima wherever a
+specification gives them. `entry(name)["source"]` says which values are targets,
+which are maxima and which a heat's analysis, and where each comes from.
+
+| Name | Density (g/cm³) | Source |
+| --- | --- | --- |
+| `Eurofer97` | 7.75 | F4E-2008-GRT-010 specification: targets, impurities at their maxima |
+| `F82H` | 7.87 | IEA heat 9741 alloying elements (no impurities) |
+| `316L(N)-IG` | 7.93 | ITER grade: mid-range alloying, Co, Nb, Ta at their maxima |
+| `V-4Cr-4Ti` | 6.05 | NIFS-HEAT-2 Cr, Ti, C, N, O (no metallic impurities) |
+| `CuCrZr-IG` | 8.90 | ITER grade: mid-range Cr and Zr, O at its maximum |
+| `Tungsten` | 19.25 | Plansee pure tungsten, impurities at their guaranteed maxima |
+| `Beryllium S-65C` | 1.85 | S-65C maxima, uranium at ITER's 30 wppm |
+| `Pb-17Li` | 9.84 | eutectic, natural lithium, density at 300 °C |
+| `Li4SiO4` | 2.40 | stoichiometric, natural lithium, theoretical density |
+| `Li2TiO3` | 3.43 | stoichiometric, natural lithium, theoretical density |
+
+Breeders come with natural lithium and ceramics at full density: for an
+enriched or porous breeder, build the material from its composition with
+`yamc.enriched` and the density you want, or pass `density=` to `material()`.
+
+```python
+first_wall = yamc.materials.fusion.material("Eurofer97", temperature=600)
+yamc.materials.fusion.entry("Eurofer97")["source"]
 ```
 
 #### Overriding fields at lookup
@@ -428,9 +469,9 @@ schedule = yamc.PulseSchedule(
 results = material.transmute(schedule=schedule)
 
 # results is a TransmutationResults. step_materials() gives one Material per
-# schedule step, in order.
-for i, mat in enumerate(results.step_materials(material_id=material.id)):
-    print(f"Step {i+1}: {len(mat.nuclides)} nuclides")
+# state, the initial composition first, indexed as results.times.
+for t, mat in zip(results.times, results.step_materials(material_id=material.id)):
+    print(f"{t:.0f} s: {len(mat.nuclides)} nuclides")
 
 # The end state on its own, without walking the steps.
 final = results.get_final_material(material_id=material.id)
@@ -448,8 +489,9 @@ A transmuted material can be checked against the regulatory clearance,
 exemption and disposal limits directly, from yamc 0.14.0.
 ``clearance_index()`` divides each radionuclide's activity by its limit in a set
 and sums the ratios; the material meets the limits when the sum is below the
-set's threshold, normally 1. The sets cover the UK (EPR 2016, IRR 2017),
-Germany (StrlSchV), the US (NRC 10 CFR 61, Fetter), the EU Basic Safety
+set's threshold, normally 1. The sets cover the UK (EPR 2016, IRR 2017, and
+the LLW and VLLW waste categories, which limit gross activity and so report
+each limit's ratio in ``gross``), Germany (StrlSchV), the US (NRC 10 CFR 61, Fetter), the EU Basic Safety
 Standards and IAEA GSR Part 3, and come from the
 [radiological-material-clearance-finder](https://github.com/fusion-energy/radiological_material_clearance_finder)
 crate, whose documentation describes each one and where its numbers come from.
@@ -494,7 +536,7 @@ if final is not None:
     final.activity(units="TBq")                       # a total, needs volume
     final.decay_heat(units="W/cm3")
     final.decay_heat(units="W/cm3", component="gamma")   # the gamma part alone
-    final.contact_dose(units="uSv/h", dose_quantity="effective")
+    final.contact_dose(units="uSv/h")
     energies, rates = final.decay_photon_spectrum(units="1/(s cm3)")   # photons/s/cm3
     for continuum in final.decay_photon_continua(units="1/(s eV cm3)"):
         print(continuum.nuclide, continuum.emission_rate)       # photons/s/cm3
@@ -563,7 +605,7 @@ schedules = [
 many = yamc.transmute(cells, schedules)
 
 many.get_final_material(material_id=2)
-many.get_source_rates(material_id=2)   # that cell's flux magnitude per step
+many.get_source_rates(material_id=2)   # that cell's flux magnitude, indexed as times
 many.collapse_reuse                    # {"performed": ..., "requested": 3}
 ```
 
@@ -713,7 +755,9 @@ carries the sample kurtosis, so a skewed output needs more samples than a
 Gaussian one. Leave ``samples`` unset and the solver adds samples 64 at a time
 until every one of those sigmas meets the target, running at least 128 and at
 most 1024. A run the cap stops sets ``hit_cap`` in the report, and
-``unconverged`` lists every output, nuclide and step that missed. On
+``unconverged`` lists every output, nuclide and step that missed. Ctrl-C stops
+a run at the end of the 64 samples it is solving and returns results built from
+those done, with ``stopped_early`` set in the report. On
 ``Model.simulate_transmutation(method="independent")`` with the
 ``cross_sections`` source on, the count is fixed before the transport, which
 carries every sample: ``samples``, or 256 at the default target. Every sample is solved, and whatever missed the
@@ -1161,10 +1205,10 @@ of a sum. Each item says which way it goes, and where.
   normalisation is drawn. A shutdown dose draws the normalisations alone.
 - **Dose constants.** Contact dose is built from the material's photon mass
   attenuation coefficients, the air mass energy-absorption coefficients or the
-  ICRP-116 conversion coefficients (by ``dose_quantity``), and a constant
-  build-up factor (``build_up``, 2.0 by default). A shutdown dose tally is scored
-  with fluence-to-dose coefficients. None of these tables publishes a per-value
-  uncertainty and the build-up factor is a model constant, so none is perturbed.
+  ICRP-116 conversion coefficients (by the ``units``: Gy or Sv), and a build-up
+  factor (tabulated per line and material, or the constant ``build_up``). A
+  shutdown dose tally is scored with fluence-to-dose coefficients. None of these
+  tables publishes a per-value uncertainty, so none is perturbed.
 - **Natural isotopic abundances.** An element is expanded into its isotopes with
   the same abundances in every sample. The published isotopic-composition tables
   state an uncertainty or a range of natural variation on every isotope of a

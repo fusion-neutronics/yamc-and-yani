@@ -27,4 +27,6 @@ pub mod nuclide_loader;
 pub mod release;
 #[cfg(feature = "download")]
 mod release_cache;
+#[cfg(all(feature = "download", not(target_os = "emscripten")))]
+pub use release_cache::{check_library_request, download_library, LibraryDownload};
 pub mod url_cache;

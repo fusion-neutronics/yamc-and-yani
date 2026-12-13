@@ -29,7 +29,7 @@ pub fn load_nuclide<P: AsRef<Path>>(path: P, scope: &LoadScope) -> Result<Nuclid
     }
 
     let nuclide = crate::nuclide_arrow::read_nuclide_from_arrow(path, scope)?;
-    if crate::load_logging_enabled() {
+    if crate::output::verbose().nuclear_data() {
         println!(
             "Loaded nuclear data for {}: {}",
             nuclide.name.as_deref().unwrap_or("?"),

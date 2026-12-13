@@ -28,6 +28,21 @@ impl Tally {
         energy_index: Option<usize>,
         value_type: &str,
     ) -> Result<Vec<Vec<f64>>, String> {
+        let data = self.slice_values(value_type)?;
+        self.extract_mesh_slice_from(&data, basis, slice_coord, score_index, energy_index)
+    }
+
+    /// [`Self::extract_mesh_slice`] on `data`, a flat array in this tally's
+    /// bin order, such as the means of a finalized `TallyResult` of it (which
+    /// may be scaled to a source strength or converted to other units).
+    pub fn extract_mesh_slice_from(
+        &self,
+        data: &[f64],
+        basis: &str,
+        slice_coord: Option<f64>,
+        score_index: usize,
+        energy_index: Option<usize>,
+    ) -> Result<Vec<Vec<f64>>, String> {
         let mesh_filter = self.get_mesh_filter().ok_or("Tally has no MeshFilter")?;
         let mesh = mesh_filter
             .rectangular_mesh()
@@ -62,7 +77,7 @@ impl Tally {
         // flat row-major buffer into the `Vec<Vec<f64>>` grid this
         // function's callers expect.
         let slices =
-            self.extract_mesh_slices(basis, &[fixed_index], score_index, energy_index, value_type)?;
+            self.extract_mesh_slices_from(data, basis, &[fixed_index], score_index, energy_index)?;
         let (_, flat) = slices
             .into_iter()
             .next()
@@ -104,6 +119,33 @@ impl Tally {
         energy_index: Option<usize>,
         value_type: &str,
     ) -> Result<Vec<(usize, Vec<f64>)>, String> {
+        let data = self.slice_values(value_type)?;
+        self.extract_mesh_slices_from(&data, basis, slice_indices, score_index, energy_index)
+    }
+
+    /// The tally's own statistic a slice reads: `"mean"`,
+    /// `"standard_deviation"` or `"relative_error"`.
+    fn slice_values(&self, value_type: &str) -> Result<Vec<f64>, String> {
+        match value_type {
+            "mean" => Ok(self.get_mean()),
+            "standard_deviation" => Ok(self.get_std_dev()),
+            "relative_error" => Ok(self.get_rel_error()),
+            _ => Err(format!(
+                "Invalid value_type '{value_type}', must be 'mean', 'standard_deviation', or 'relative_error'"
+            )),
+        }
+    }
+
+    /// [`Self::extract_mesh_slices`] on `data`, a flat array in this tally's
+    /// bin order (see [`Self::extract_mesh_slice_from`]).
+    pub fn extract_mesh_slices_from(
+        &self,
+        data: &[f64],
+        basis: &str,
+        slice_indices: &[usize],
+        score_index: usize,
+        energy_index: Option<usize>,
+    ) -> Result<Vec<(usize, Vec<f64>)>, String> {
         let mesh_filter = self.get_mesh_filter().ok_or("Tally has no MeshFilter")?;
         let mesh = mesh_filter
             .rectangular_mesh()
@@ -123,18 +165,14 @@ impl Tally {
             ));
         }
 
-        let data = match value_type {
-            "mean" => self.get_mean(),
-            "standard_deviation" => self.get_std_dev(),
-            "relative_error" => self.get_rel_error(),
-            _ => {
-                return Err(format!(
-                    "Invalid value_type '{value_type}', must be 'mean', 'standard_deviation', or 'relative_error'"
-                ));
-            }
-        };
-
         let num_energy_bins = self.num_energy_bins();
+        let num_bins = self.num_bins();
+        if data.len() != num_bins {
+            return Err(format!(
+                "slice data has {} values but the tally has {num_bins} bins",
+                data.len()
+            ));
+        }
 
         let mut result = Vec::with_capacity(slice_indices.len());
 

@@ -156,6 +156,7 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
         compton_relax_map,
         profile_tail_slope,
         profile_negative_mass,
+        profile_pz,
     ) = read_compton(dir)?;
 
     // Expected fluorescence energy banked per Compton event: the event ionizes
@@ -190,18 +191,24 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
         ttb_photon_energy,
     ) = read_bremsstrahlung(dir, z)?;
 
-    println!(
-        "  Loaded photon data (Arrow): Z={}, {} energy points, {} subshells, {} Compton shells",
-        z,
-        n_energy,
-        n_shells,
-        profile_pdf.len()
-    );
+    // One line per element, with the "nuclear_data" verbosity, as the neutron
+    // files are logged.
+    if yamc_nuclide::output::verbose().nuclear_data() {
+        println!(
+            "  Loaded photon data (Arrow): Z={}, {} energy points, {} subshells, {} Compton shells",
+            z,
+            n_energy,
+            n_shells,
+            profile_pdf.len()
+        );
+    }
 
     Ok(PhotonInteraction {
         name,
         index: 0,
         atomic_number: z,
+        energy_index: crate::photon::LnGridIndex::new(&energy),
+        coherent_moments: Default::default(),
         energy,
         coherent_xs,
         incoherent_xs,
@@ -213,6 +220,7 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
         incoherent_form_factor,
         electron_pdf,
         binding_energy: binding_energy_cp,
+        profile_pz,
         profile_pdf,
         profile_cdf,
         profile_tail_slope,
@@ -366,12 +374,14 @@ fn read_compton(
         Vec<Vec<ComptonRelaxTarget>>,
         Vec<f64>,
         Vec<f64>,
+        Vec<f64>,
     ),
     Box<dyn Error>,
 > {
     let path = dir.join("compton.arrow");
     if !path.exists() {
         return Ok((
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -442,6 +452,7 @@ fn read_compton(
             compton_relax_map,
             Vec::new(),
             Vec::new(),
+            pz,
         ));
     };
 
@@ -487,6 +498,7 @@ fn read_compton(
         compton_relax_map,
         profile_tail_slope,
         profile_negative_mass,
+        pz,
     ))
 }
 

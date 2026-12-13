@@ -79,7 +79,7 @@ use yani_transmute::uncertainty::{
 ///   (between the lines' dRI, between a normalisation and its lines, between
 ///   gamma and x-ray spectra), so each output is evaluated at both ends:
 ///   ``Estimate.std_dev`` takes them independent and
-///   ``Estimate.std_dev_correlated`` fully correlated. A D1S dose
+///   ``Estimate.std_dev_correlated`` fully correlated. A N1S dose
 ///   (``PulseSchedule.time_correct_tally``) draws the normalisations alone;
 /// - ``"fission_yield"``: each fissioning parent's independent yields (MT=454),
 ///   from the DY the evaluation states on each, drawn on the tape's own
@@ -409,6 +409,7 @@ pub fn info_to_dict<'py>(py: Python<'py>, info: &Info) -> PyResult<Bound<'py, Py
     d.set_item("converged", info.converged)?;
     d.set_item("convergence", info.convergence)?;
     d.set_item("hit_cap", info.hit_cap)?;
+    d.set_item("stopped_early", info.stopped_early)?;
     // How the flux answered each replica's cross sections, and how many
     // replicas the transport carried when it tallied them itself.
     d.set_item("flux_response", info.flux_response.name())?;

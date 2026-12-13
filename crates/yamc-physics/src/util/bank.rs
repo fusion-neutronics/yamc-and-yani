@@ -6,9 +6,13 @@
 use yamc_particle::particle::Particle;
 use yamc_rng::secondary_seed;
 
-/// Default capacity for the particle bank, matching the existing safety limit
-/// (`MAX_PARTICLES_PER_HISTORY` in model.rs).
+/// Default capacity for the particle bank.
 pub const DEFAULT_CAPACITY: usize = 1000;
+
+/// Particles each lineage of a history may transport, beyond the particles
+/// that start lineages, before the history is taken not to drain (see
+/// [`ParticleBank::past_drain_ceiling`]).
+pub const MAX_PARTICLES_PER_LINEAGE: usize = 50_000;
 
 /// What the weight windows did over a run: summed over histories by
 /// [`ParticleBank::finish_history`] and over threads (and MPI ranks) by
@@ -22,8 +26,13 @@ pub struct WeightWindowCounts {
     pub particles: u64,
     /// The most particles one history transported.
     pub max_particles_per_history: u64,
-    /// Collisions at which a window was checked.
+    /// Collisions at which a window was checked, and voxel crossings at which
+    /// one was (see `crossing_checks`).
     pub checks: u64,
+    /// The checks made as particles crossed a window voxel face between
+    /// collisions, when the windows check there.
+    #[serde(default)]
+    pub crossing_checks: u64,
     /// Collisions outside the window's mesh or energy bins, or in a voxel
     /// without a window, where the windows do nothing.
     pub no_window: u64,
@@ -32,6 +41,17 @@ pub struct WeightWindowCounts {
     pub split_copies: u64,
     /// The most split copies one history made.
     pub max_split_copies_per_history: u64,
+    /// Split copies that reached a void before parting from the particle
+    /// they were split from, under surface tracking. A split makes copies at
+    /// one point heading one way; each parts from the others at its own first
+    /// collision, and those that reach a void first cross it together,
+    /// scoring alike there: one particle's worth of variance at the tracking
+    /// cost of all of them. Estimated from the split particle itself, whose
+    /// next flight is a sample of each copy's: when it reaches a void before
+    /// colliding, the split's copies are counted, which counts the expected
+    /// number of copies that do.
+    #[serde(default)]
+    pub split_copies_into_void: u64,
     /// Splits that needed more than `max_split` copies, which leave the
     /// copies above their window: a window that drops steeply between
     /// neighbouring voxels, or one set far below the source weight.
@@ -59,12 +79,14 @@ impl WeightWindowCounts {
             .max_particles_per_history
             .max(other.max_particles_per_history);
         self.checks += other.checks;
+        self.crossing_checks += other.crossing_checks;
         self.no_window += other.no_window;
         self.split_events += other.split_events;
         self.split_copies += other.split_copies;
         self.max_split_copies_per_history = self
             .max_split_copies_per_history
             .max(other.max_split_copies_per_history);
+        self.split_copies_into_void += other.split_copies_into_void;
         self.splits_capped_at_max_split += other.splits_capped_at_max_split;
         self.split_budget = self.split_budget.max(other.split_budget);
         self.histories_at_split_budget += other.histories_at_split_budget;
@@ -109,6 +131,11 @@ pub struct ParticleBank {
     /// next [`bank_secondary`](Self::bank_secondary) will use. Reset on every
     /// pop, so each walk numbers its own secondaries from 0.
     walk_secondaries: u32,
+    /// Geometry configuration of the walk currently being transported (see
+    /// `Particle::configuration`). Every secondary it banks is stamped with
+    /// it, so the physics that makes secondaries need not know about
+    /// configurations.
+    walk_configuration: u16,
     /// Cumulative count of weight-window split copies created during the
     /// current history. Used to bound splitting to a per-history budget so a
     /// deep, heavily-splitting history cannot explode the population; reset by
@@ -122,6 +149,10 @@ pub struct ParticleBank {
     /// that guard, or the drain ceiling behind it, fires. Reset by
     /// [`ParticleBank::clear`].
     fission_progeny: usize,
+    /// Lineages started during the current history beside its source and its
+    /// split copies: a shutdown dose run's later irradiation stages' source
+    /// neutrons and its decay-photon copies. Reset by [`ParticleBank::clear`].
+    extra_lineages: usize,
     /// Split copies the per-history budget refused during the current history.
     /// Reset by [`ParticleBank::clear`].
     ww_cut: usize,
@@ -150,8 +181,10 @@ impl ParticleBank {
             seeds: Vec::with_capacity(capacity),
             walk_seed: 0,
             walk_secondaries: 0,
+            walk_configuration: 0,
             ww_splits: 0,
             fission_progeny: 0,
+            extra_lineages: 0,
             ww_cut: 0,
             ww_counts: WeightWindowCounts::default(),
         }
@@ -181,6 +214,14 @@ impl ParticleBank {
         self.ww_counts.splits_cut_short += refused as u64;
     }
 
+    /// Record that `copies` split copies reached a void before parting from
+    /// the particle they were split from (see
+    /// [`WeightWindowCounts::split_copies_into_void`]).
+    #[inline]
+    pub fn record_split_copies_into_void(&mut self, copies: usize) {
+        self.ww_counts.split_copies_into_void += copies as u64;
+    }
+
     /// Record a weight-window check that played roulette.
     #[inline]
     pub fn record_ww_roulette(&mut self, survived: bool) {
@@ -200,6 +241,12 @@ impl ParticleBank {
         if !survived {
             self.ww_counts.weight_floor_kills += 1;
         }
+    }
+
+    /// Count the check about to be recorded as one made at a voxel crossing.
+    #[inline]
+    pub fn record_ww_crossing(&mut self) {
+        self.ww_counts.crossing_checks += 1;
     }
 
     /// Record a weight-window check that left the particle alone.
@@ -250,6 +297,30 @@ impl ParticleBank {
         self.fission_progeny
     }
 
+    /// Record `n` more lineages started this history beside its source and
+    /// its split copies (see `extra_lineages`).
+    #[inline]
+    pub fn record_extra_lineages(&mut self, n: usize) {
+        self.extra_lineages += n;
+    }
+
+    /// Lineages started so far this history beside its source and its split
+    /// copies.
+    pub fn extra_lineages(&self) -> usize {
+        self.extra_lineages
+    }
+
+    /// Whether a history that has popped `processed` particles has outgrown
+    /// its allowance: [`MAX_PARTICLES_PER_LINEAGE`] particles that do not
+    /// start a lineage for each lineage it holds (the source, each split copy
+    /// and each extra lineage), pooled, so one runaway lineage can use it
+    /// all. A lineage start made but not yet processed is subtracted too, so
+    /// a queued one only delays the ceiling.
+    pub fn past_drain_ceiling(&self, processed: usize) -> bool {
+        let starts = self.ww_splits + self.extra_lineages;
+        processed.saturating_sub(starts) > MAX_PARTICLES_PER_LINEAGE * (1 + starts)
+    }
+
     /// Add a primary particle to the bank, on the history's own collision
     /// stream. `seed` is the source particle's identity seed, i.e.
     /// `yamc_rng::history_seed(base_seed, global_index)`; it
@@ -260,6 +331,7 @@ impl ParticleBank {
     /// still keys them on the source seed rather than on nothing.
     #[inline]
     pub fn add_source_particle(&mut self, particle: Particle, seed: u32) {
+        self.walk_configuration = particle.configuration;
         self.stack.push(particle);
         self.seeds.push(seed);
         self.walk_seed = seed;
@@ -270,9 +342,11 @@ impl ParticleBank {
     ///
     /// The secondary's collision stream is derived HERE, from the banking
     /// walk's seed and the secondary's ordinal within that walk, so it does not
-    /// depend on when the secondary is later popped.
+    /// depend on when the secondary is later popped. The secondary takes
+    /// the banking walk's geometry configuration.
     #[inline]
-    pub fn bank_secondary(&mut self, particle: Particle) {
+    pub fn bank_secondary(&mut self, mut particle: Particle) {
+        particle.configuration = self.walk_configuration;
         let seed = secondary_seed(self.walk_seed, self.walk_secondaries);
         self.walk_secondaries += 1;
         self.stack.push(particle);
@@ -299,6 +373,7 @@ impl ParticleBank {
             .pop()
             .expect("bank seed stack must stay parallel to the particle stack");
         self.walk_secondaries = 0;
+        self.walk_configuration = particle.configuration;
         Some(particle)
     }
 
@@ -333,17 +408,36 @@ impl ParticleBank {
         &mut self.stack[start..]
     }
 
-    /// Clear all particles from the bank and reset the per-history split and
-    /// fission-progeny counts and the secondary-seed bookkeeping. The run's
+    /// Drop the particles banked since the bank held `start` of them that are
+    /// no longer alive (a weight window rouletted them at birth, say), with
+    /// their seeds, keeping the rest in order.
+    pub fn drop_dead_since(&mut self, start: usize) {
+        let start = start.min(self.stack.len());
+        let mut kept = start;
+        for i in start..self.stack.len() {
+            if self.stack[i].alive {
+                self.stack.swap(kept, i);
+                self.seeds.swap(kept, i);
+                kept += 1;
+            }
+        }
+        self.stack.truncate(kept);
+        self.seeds.truncate(kept);
+    }
+
+    /// Clear all particles from the bank and reset the per-history split,
+    /// fission-progeny and lineage counts and the secondary-seed bookkeeping. The run's
     /// weight-window counts are kept.
     pub fn clear(&mut self) {
         self.stack.clear();
         self.seeds.clear();
         self.walk_seed = 0;
         self.walk_secondaries = 0;
+        self.walk_configuration = 0;
         self.ww_splits = 0;
         self.ww_cut = 0;
         self.fission_progeny = 0;
+        self.extra_lineages = 0;
     }
 
     /// Reserve capacity for additional particles
@@ -356,5 +450,28 @@ impl ParticleBank {
 impl Default for ParticleBank {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extra_lineages_widen_the_drain_ceiling() {
+        let mut bank = ParticleBank::new();
+        let cap = MAX_PARTICLES_PER_LINEAGE;
+        // A lone source: the fixed ceiling, which a runaway chain trips.
+        assert!(!bank.past_drain_ceiling(cap));
+        assert!(bank.past_drain_ceiling(cap + 1));
+        // A shutdown dose history of 10 views x 10,000 decay photons, each
+        // making a few secondaries: an ordinary history, not a runaway one.
+        bank.record_extra_lineages(100_000);
+        assert!(!bank.past_drain_ceiling(100_000 * 4));
+        assert!(bank.past_drain_ceiling(100_000 + cap * 100_001 + 1));
+        // The count is per history.
+        bank.clear();
+        assert_eq!(bank.extra_lineages(), 0);
+        assert!(bank.past_drain_ceiling(cap + 1));
     }
 }

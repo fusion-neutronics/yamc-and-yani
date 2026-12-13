@@ -101,7 +101,7 @@ def test_fe56_decreases_under_irradiation(transmute_results):
     """Fe56 density should decrease after irradiation steps."""
     initial_mat, results = transmute_results
     initial_fe56 = _get_density(initial_mat, "Fe56")
-    after_irradiation_fe56 = _get_density(results[1], "Fe56")  # after 2 days
+    after_irradiation_fe56 = _get_density(results[2], "Fe56")  # after 2 days
     assert initial_fe56 > 0
     assert after_irradiation_fe56 < initial_fe56, (
         f"Fe56 should decrease: initial={initial_fe56}, after={after_irradiation_fe56}"
@@ -120,9 +120,9 @@ def test_daughter_nuclides_appear(transmute_results):
 def test_stable_isotopes_constant_during_cooling(transmute_results):
     """Stable isotopes should not change between consecutive cooling steps."""
     _, results = transmute_results
-    # results[2] = after 1st cooling day, results[3] = after 2nd cooling day
-    fe56_cool1 = _get_density(results[2], "Fe56")
-    fe56_cool2 = _get_density(results[3], "Fe56")
+    # results[3] = after 1st cooling day, results[4] = after 2nd cooling day
+    fe56_cool1 = _get_density(results[3], "Fe56")
+    fe56_cool2 = _get_density(results[4], "Fe56")
     assert fe56_cool1 == pytest.approx(fe56_cool2, rel=1e-6), (
         f"Fe56 should be constant during cooling: "
         f"cool1={fe56_cool1}, cool2={fe56_cool2}"
@@ -161,8 +161,9 @@ _GOLDEN = [
 def test_transmute_golden(transmute_results):
     """Per-step densities match the captured golden values to ~machine precision."""
     _, results = transmute_results
-    assert len(results) == len(_GOLDEN)
-    for i, (mat, expected) in enumerate(zip(results, _GOLDEN)):
+    stepped = results[1:]  # the golden values are the end of each step
+    assert len(stepped) == len(_GOLDEN)
+    for i, (mat, expected) in enumerate(zip(stepped, _GOLDEN)):
         for nuclide, want in expected.items():
             got = _get_density(mat, nuclide)
             assert got == pytest.approx(want, rel=1e-9), (
@@ -184,9 +185,9 @@ def test_transmute_multi_spectrum_runs():
             yamc.Cooldown(duration=DAY),
         ]),
     ).step_materials(iron.id)
-    assert len(results) == 3
+    assert len(results) == 4
     # Irradiation still burns Fe56 and breeds daughters.
-    assert _get_density(results[1], "Fe56") < _get_density(_make_iron(), "Fe56")
+    assert _get_density(results[2], "Fe56") < _get_density(_make_iron(), "Fe56")
     assert len(results[-1].nuclides) > 1
 
 
@@ -213,7 +214,7 @@ def test_transmute_does_not_require_the_transmutable_flag():
     with_flag = flagged.transmute(schedule=schedule).step_materials(flagged.id)
 
     # Not merely "both ran": the flag must not perturb the answer either.
-    assert len(without) == len(with_flag) == 2
+    assert len(without) == len(with_flag) == 3
     for step, (a, b) in enumerate(zip(without, with_flag)):
         assert dict(a.nuclides) == dict(b.nuclides), f"step {step} differs"
 
@@ -237,7 +238,7 @@ def test_transmute_returns_results_carrying_per_edge_rates():
     )
 
     mat_id = iron.id
-    rates = results.get_reaction_rates(mat_id, 0)
+    rates = results.get_reaction_rates(mat_id, 1)
     assert rates, "an irradiation step drove reactions"
     assert "Fe56" in rates, f"expected the seed nuclide as a parent, got {list(rates)}"
 
@@ -260,13 +261,17 @@ def test_a_decay_only_step_drives_no_reactions():
     )
 
     mat_id = iron.id
-    assert results.get_reaction_rates(mat_id, 1) == {}
-    # Step 2 does not exist: two schedule steps means indices 0 and 1.
-    assert results.get_reaction_rates(mat_id, 2) is None
+    assert results.get_reaction_rates(mat_id, 2) == {}
+    # Two steps are 1 and 2: step 0 is the initial composition and step 3
+    # does not exist.
+    for step in (0, 3):
+        with pytest.raises(IndexError, match="step"):
+            results.get_reaction_rates(mat_id, step)
 
 
-def test_step_materials_pairs_with_the_rate_index():
-    """The composition getters offset by the initial state; the rates do not."""
+def test_every_accessor_shares_the_index_of_times():
+    """step_materials, timesteps, the source rates and the cooling times all
+    hold one entry per state, and the per-step ones are 0 at the start."""
     iron = _make_iron()
     schedule = yamc.PulseSchedule([
         yamc.Pulse(rate=RATE, duration=DAY, source=_spectrum()),
@@ -276,9 +281,13 @@ def test_step_materials_pairs_with_the_rate_index():
 
     mat_id = iron.id
     steps = results.step_materials(mat_id)
-    assert len(steps) == len(results.timesteps) == 2
-    # get_material counts the initial composition as 0, so it runs one ahead.
-    assert dict(steps[0].nuclides) == dict(results.get_material(mat_id, 1).nuclides)
+    assert len(steps) == len(results.timesteps) == len(results.times) == 3
+    assert results.timesteps == [0.0, DAY, DAY]
+    assert results.get_source_rates(mat_id) == [0.0, RATE, 0.0]
+    assert results.cooling_times(mat_id) == [-DAY, 0.0, DAY]
+    assert results.cooling_times(mat_id, units="d") == [pytest.approx(-1.0), 0.0, pytest.approx(1.0)]
+    assert results.cooling_times(mat_id + 1) == []
+    assert dict(steps[1].nuclides) == dict(results.get_material(mat_id, 1).nuclides)
     assert dict(steps[-1].nuclides) == dict(
         results.get_final_material(mat_id).nuclides
     )
@@ -302,14 +311,14 @@ def test_the_rate_spectrum_sums_to_the_collapsed_rate():
     )
 
     mat_id = iron.id
-    spectrum = results.get_reaction_rate_spectrum(mat_id, "Fe56", "(n,gamma)", 0)
+    spectrum = results.get_reaction_rate_spectrum(mat_id, "Fe56", "(n,gamma)", 1)
     assert spectrum is not None, "the seed nuclide's capture channel was driven"
     assert spectrum["boundaries"] == ENERGY_GROUPS
     assert len(spectrum["rates"]) == len(ENERGY_GROUPS) - 1
 
     # The edge rate is the channel rate times the branching, and Fe56(n,gamma)
     # makes only Fe57, so the one edge carries the whole channel.
-    (_, edge_rate), = results.get_reaction_rates(mat_id, 0)["Fe56"]["(n,gamma)"]
+    (_, edge_rate), = results.get_reaction_rates(mat_id, 1)["Fe56"]["(n,gamma)"]
     assert sum(spectrum["rates"]) == pytest.approx(edge_rate, rel=1e-12)
 
 
@@ -328,7 +337,7 @@ def test_the_rate_spectrum_says_where_in_energy_the_rate_came_from():
     )
 
     rates = results.get_reaction_rate_spectrum(
-        iron.id, "Fe56", "(n,gamma)", 0
+        iron.id, "Fe56", "(n,gamma)", 1
     )["rates"]
     thermal, epithermal, fast = rates
     assert thermal > fast, (
@@ -353,13 +362,12 @@ def test_no_rate_spectrum_where_there_is_no_rate():
     def ask(*args):
         return results.get_reaction_rate_spectrum(*args)
 
-    # A cooldown drives no reactions, and step 2 does not exist.
-    assert ask(mat_id, "Fe56", "(n,gamma)", 1) is None
+    # A cooldown drives no reactions.
     assert ask(mat_id, "Fe56", "(n,gamma)", 2) is None
     # A nuclide the material never loaded, and a kind that names no MT.
-    assert ask(mat_id, "U235", "(n,gamma)", 0) is None
-    assert ask(mat_id, "Fe56", "(n,banana)", 0) is None
-    assert ask(9999, "Fe56", "(n,gamma)", 0) is None
+    assert ask(mat_id, "U235", "(n,gamma)", 1) is None
+    assert ask(mat_id, "Fe56", "(n,banana)", 1) is None
+    assert ask(9999, "Fe56", "(n,gamma)", 1) is None
 
 
 # --- product screening ---------------------------------------------------------

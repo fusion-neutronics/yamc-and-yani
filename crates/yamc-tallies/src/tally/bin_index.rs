@@ -20,7 +20,7 @@ impl Tally {
     ///
     /// Dimension order is outermost (slowest-varying) to innermost. Mesh stays the
     /// innermost dimension so that each nuclide's spatial data forms a contiguous
-    /// block, which is optimal for D1S time-correction-factor application
+    /// block, which is optimal for N1S time-correction-factor application
     /// (`block *= scalar`).
     ///
     /// When a filter is absent or single-bin, its `*_bin` argument must be 0 and

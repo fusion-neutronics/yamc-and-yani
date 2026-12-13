@@ -71,11 +71,11 @@ pub const PTYPE_PHOTON: u32 = 1;
 /// # `gen` is only a provenance tag on a banked NEUTRON
 ///
 /// Read it together with `ptype`, always. On a banked PHOTON the slot means
-/// something else entirely: the D1S decay-photon emission site stores the
+/// something else entirely: the N1S decay-photon emission site stores the
 /// parent-nuclide id there (`kernel.rs`, `bank_u32[u + 3] = parent_id`), so a
 /// decay photon from parent id 2 carries the same bit pattern as a spilled
 /// neutron. Counting spills without qualifying by `ptype` reported one phantom
-/// spill per such photon and made the coupled dispatch refuse every D1S run.
+/// spill per such photon and made the coupled dispatch refuse every N1S run.
 pub const BANK_GEN_NXN_SPILL: u32 = 2;
 
 /// Count the banked (n,xn) spill records in `bank_u32`, whose first `count`
@@ -83,7 +83,7 @@ pub const BANK_GEN_NXN_SPILL: u32 = 2;
 ///
 /// Lives beside the tags it interprets because the interpretation is not
 /// obvious: `gen` is a provenance tag ONLY on a banked neutron, and a banked
-/// D1S decay photon reuses the slot for its parent-nuclide id. A photon from
+/// N1S decay photon reuses the slot for its parent-nuclide id. A photon from
 /// parent id 2 is therefore bit-identical to a spilled neutron in that field,
 /// so both `ptype` and `gen` have to match.
 pub fn count_nxn_spills(bank_u32: &[u32], count: u64) -> u64 {
@@ -325,10 +325,10 @@ mod spill_count_tests {
         rows.iter().flatten().copied().collect()
     }
 
-    /// A banked D1S decay photon stores its PARENT-NUCLIDE ID in the `gen`
+    /// A banked N1S decay photon stores its PARENT-NUCLIDE ID in the `gen`
     /// slot, so parent id 2 collides with `BANK_GEN_NXN_SPILL`. Counting on
     /// `gen` alone reported one phantom spill per such photon, which made the
-    /// coupled dispatch refuse every D1S run outright.
+    /// coupled dispatch refuse every N1S run outright.
     #[test]
     fn decay_photon_with_parent_id_two_is_not_a_spill() {
         let b = bank(&[
@@ -352,10 +352,10 @@ mod spill_count_tests {
     fn counts_only_spilled_neutrons_in_a_mixed_bank() {
         let b = bank(&[
             row(PTYPE_PHOTON, 0),                   // ordinary secondary photon
-            row(PTYPE_PHOTON, BANK_GEN_NXN_SPILL),  // D1S photon, parent id 2
+            row(PTYPE_PHOTON, BANK_GEN_NXN_SPILL),  // N1S photon, parent id 2
             row(PTYPE_NEUTRON, 1),                  // fission progeny
             row(PTYPE_NEUTRON, BANK_GEN_NXN_SPILL), // the one real spill
-            row(PTYPE_PHOTON, 5),                   // D1S photon, parent id 5
+            row(PTYPE_PHOTON, 5),                   // N1S photon, parent id 5
         ]);
         assert_eq!(count_nxn_spills(&b, 5), 1);
     }

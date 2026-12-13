@@ -1,13 +1,14 @@
 //! `MeshSliceData` -- the rich 2D return type for `Tally.extract_mesh_slice()`
-//! -- plus `parse_scores_arg`, the score-list parser shared by the tally
-//! constructors.
+//! and `TallyResult.extract_mesh_slice()` -- plus `parse_scores_arg`, the
+//! score-list parser shared by the tally constructors.
 
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yamc_tallies::tally::Score;
 
-/// Rich return type for ``Tally.extract_mesh_slice()``.
+/// Rich return type for ``Tally.extract_mesh_slice()`` and
+/// ``TallyResult.extract_mesh_slice()``.
 ///
 /// Behaves like a 2D list of floats for backward compatibility
 /// (``np.array(tally.extract_mesh_slice(...))`` still works), while also
@@ -81,6 +82,42 @@ impl PyMeshSliceData {
             self.h_label, self.v_label
         )
     }
+}
+
+/// The values of one mesh slice, with the voxel edges and labels of `tally`'s
+/// rectangular mesh along the two axes of `basis`.
+pub(crate) fn mesh_slice_data(
+    tally: &yamc_tallies::tally::Tally,
+    values: Vec<Vec<f64>>,
+    basis: &str,
+) -> PyResult<PyMeshSliceData> {
+    use crate::id_map_helper::basis_axes;
+    let mesh_filter = tally.get_mesh_filter().ok_or_else(|| {
+        pyo3::exceptions::PyValueError::new_err(
+            "tally has no mesh (pass mesh= to the Tally constructor)",
+        )
+    })?;
+    let mesh = mesh_filter.rectangular_mesh().ok_or_else(|| {
+        pyo3::exceptions::PyValueError::new_err("mesh slice plotting requires a rectangular mesh")
+    })?;
+    let (h_idx, v_idx, _, h_label, v_label, _) =
+        basis_axes(basis).map_err(pyo3::exceptions::PyValueError::new_err)?;
+    let edges = mesh.edges();
+    let (h_edges, v_edges) = (edges[h_idx].clone(), edges[v_idx].clone());
+    let extent = (
+        h_edges[0],
+        h_edges[h_edges.len() - 1],
+        v_edges[0],
+        v_edges[v_edges.len() - 1],
+    );
+    Ok(PyMeshSliceData {
+        values,
+        h_edges,
+        v_edges,
+        extent,
+        h_label: h_label.to_string(),
+        v_label: v_label.to_string(),
+    })
 }
 
 /// Parse a Python score list (mix of ints and strings) into `Vec<Score>`.

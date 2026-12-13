@@ -199,7 +199,15 @@ impl PyInteractivePlot {
         outline_color: &str,
         outline_thickness: usize,
         source: Option<&SourceOverlay>,
+        cell_names: &HashMap<i32, String>,
+        material_names: &HashMap<i32, String>,
     ) -> PyResult<Self> {
+        let names = if color_by == "cell" {
+            cell_names
+        } else {
+            material_names
+        };
+        let legend = yamc_plot::viewer_html::legend_entries(presampled, color_by, colors, names);
         let mut grid_rgba = render_grid_rgba(
             presampled,
             color_by,
@@ -220,6 +228,7 @@ impl PyInteractivePlot {
             basis,
             axis_units,
             font_size,
+            &legend,
         )
         .map_err(pyo3::exceptions::PyValueError::new_err)?;
         Ok(PyInteractivePlot {

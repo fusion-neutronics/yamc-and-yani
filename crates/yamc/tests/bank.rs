@@ -29,6 +29,10 @@ mod tests {
             on_surface_id: yamc_particle::particle::NO_SURFACE,
             parent_nuclide: None,
             replica: None,
+            importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
+            configuration: 0,
+            decay_class: yamc_particle::NO_DECAY_CLASS,
+            streaming: false,
             birth_mt: 0,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),
@@ -69,6 +73,10 @@ mod tests {
             on_surface_id: yamc_particle::particle::NO_SURFACE,
             parent_nuclide: None,
             replica: None,
+            importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
+            configuration: 0,
+            decay_class: yamc_particle::NO_DECAY_CLASS,
+            streaming: false,
             birth_mt: 0,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),
@@ -91,6 +99,10 @@ mod tests {
             on_surface_id: yamc_particle::particle::NO_SURFACE,
             parent_nuclide: None,
             replica: None,
+            importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
+            configuration: 0,
+            decay_class: yamc_particle::NO_DECAY_CLASS,
+            streaming: false,
             birth_mt: 0,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),
@@ -172,6 +184,38 @@ mod tests {
         assert!(bank.is_empty());
     }
 
+    /// Dropping the dead among a collision's secondaries (photons a weight
+    /// window rouletted at birth) keeps the living in order, each with the
+    /// seed it was banked with, and leaves what was banked before alone.
+    #[test]
+    fn test_drop_dead_since_keeps_the_living_with_their_seeds() {
+        use yamc_rng::secondary_seed;
+
+        let p = |energy| Particle::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], energy);
+        let mut bank = ParticleBank::new();
+        bank.add_source_particle(p(1.0), SOURCE_SEED);
+        let _source = bank.pop_particle().unwrap();
+        bank.bank_secondary(p(10.0));
+        let from = bank.len();
+        for energy in [20.0, 30.0, 40.0, 50.0] {
+            bank.bank_secondary(p(energy));
+        }
+        for i in [from, from + 2] {
+            bank.banked_since_mut(i)[0].alive = false;
+        }
+        bank.drop_dead_since(from);
+        assert_eq!(bank.len(), 3);
+
+        // LIFO: the living come out last first, with the seeds of ordinals 4
+        // and 2 of the source walk, then the one banked before.
+        for (energy, ordinal) in [(50.0, 4), (30.0, 2), (10.0, 0)] {
+            let q = bank.pop_particle().unwrap();
+            assert_eq!(q.energy, energy);
+            assert_eq!(bank.walk_seed(), secondary_seed(SOURCE_SEED, ordinal));
+        }
+        assert!(bank.is_empty());
+    }
+
     #[test]
     fn test_particle_bank_with_capacity() {
         let bank = ParticleBank::with_capacity(100);
@@ -201,6 +245,10 @@ mod tests {
             on_surface_id: yamc_particle::particle::NO_SURFACE,
             parent_nuclide: None,
             replica: None,
+            importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
+            configuration: 0,
+            decay_class: yamc_particle::NO_DECAY_CLASS,
+            streaming: false,
             birth_mt: 0,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),

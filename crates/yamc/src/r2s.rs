@@ -1,6 +1,6 @@
 //! Rigorous two-step (R2S) shutdown dose rate, on cells or cell-under-mesh.
 //!
-//! D1S ([`crate::shutdown_dose`]) carries each decay photon from the neutron
+//! N1S ([`crate::shutdown_dose`]) carries each decay photon from the neutron
 //! reaction that made its emitter, so it only sees emitters made in one
 //! reaction from the irradiated composition: an activation product that is
 //! itself activated (Co59 -> Co60 -> Co61, or the W and Re chains) and burnup
@@ -26,17 +26,16 @@
 //!      resonance, and over-produced capture products by up to 90% (#28).
 //! 2. **Decay photons.** At the end of every step, each region emits the decay
 //!    photons of its inventory then (lines and continua, photons/s), uniformly
-//!    over its volume, in the step's model. A photon transport per step scores
-//!    the tallies, binned by the emitting radionuclide.
+//!    over its volume, in the step's configuration. A photon transport per
+//!    step scores the tallies, binned by the emitting radionuclide.
 //!
 //! The source is uniform within a region, so cells with a steep flux gradient
-//! should be split, or a mesh used. Cells are matched across models by name,
-//! as in D1S; a cell absent from a step's model emits nothing there. With
-//! cells, a moved cell emits wherever the step's model has it. With a mesh, a
-//! moved cell's voxel parts move with the stage's placement of it (`moves`),
-//! as D1S births do, and are checked to land in it. The pulses must all
-//! irradiate in one model (with a mesh, in one stage). Voxels no neutron
-//! reaches are not activated.
+//! should be split, or a mesh used. A region is sampled where it was
+//! activated and carried to where it is in the step's configuration by
+//! [`decay_site`], as N1S emitters are: a cell of a moved body moves with it,
+//! and a cell of a body taken out emits nothing. The pulses must all
+//! irradiate one configuration with one source. Voxels no neutron reaches are
+//! not activated.
 //!
 //! Standard deviations are the photon transport's; the neutron transport's
 //! noise, carried into the inventories, is not propagated.
@@ -58,13 +57,15 @@ use yamc_tallies::{CylindricalMesh, EnergyFilter, MeshFilter, RegularRectangular
 
 use crate::geo::BoundingBox;
 use crate::geometry::backend::GeometryKind;
+use crate::geometry::body::Motion;
 use crate::model::{Model, TransportSettings};
 use crate::shutdown_dose::{
-    binned, cell_names, check_inputs, need_neutron_source, step_times, Budget, DoseTally,
-    Placement, ShutdownDose, Stage, StagedRun, Step,
+    binned, check_inputs, configure, decay_site, step_times, Budget, DoseTally, Emitter, Layout,
+    ShutdownDose, StagedRun, Step,
 };
 use crate::track::NoOpTracker;
 use crate::util::fast_rng::FastRng;
+use yamc_source::source::ParticleSource;
 
 /// atoms per (atom/b-cm x cm^3).
 const BARN_PER_CM_SQ: f64 = 1.0e24;
@@ -90,14 +91,14 @@ const MAX_REJECTIONS: usize = 1_000_000;
 
 /// A radionuclide's decay photons: one spectrum per continuum and one for its
 /// lines, picked by their share of its emission rate per atom.
-pub(crate) struct Emitter {
+pub(crate) struct DecaySpectrum {
     name: String,
     per_atom: f64,
     spectra: Vec<DecayPhotonSpectrum>,
     cumulative: Vec<f64>,
 }
 
-impl Emitter {
+impl DecaySpectrum {
     fn new(name: &str, nuclide: &yani::ChainNuclide) -> Result<Option<Self>, String> {
         let (rates, spectra): (Vec<f64>, Vec<_>) = decay_photon_spectra(name, nuclide)?
             .into_iter()
@@ -125,13 +126,19 @@ impl Emitter {
     }
 }
 
-/// The box a cell is sampled in: its region's bounds within the geometry's.
+/// The box a cell is sampled in, in configuration 0 (where R2S activates):
+/// its bounds within the geometry's.
 fn cell_box(geometry: &GeometryKind, cell: usize) -> Result<BoundingBox, String> {
     let world = geometry.bounding_box();
     let b = match geometry {
-        GeometryKind::Csg(_) => geometry.cells()[cell]
-            .region
-            .bounding_box()
+        GeometryKind::Csg(g) => g
+            .cell_bounds_in(cell, 0)
+            .ok_or_else(|| {
+                format!(
+                    "cell {} is not in the irradiated configuration",
+                    describe(geometry, cell)
+                )
+            })?
             .intersection(&world),
         #[cfg(feature = "mesh")]
         GeometryKind::Mesh(_) => world,
@@ -162,8 +169,8 @@ fn as_box(b: &BoundingBox) -> Element {
     }
 }
 
-/// A uniform point of `cell` within `within`, or `None` after
-/// [`MAX_REJECTIONS`] misses.
+/// A uniform point of `cell` within `within`, in configuration 0, or `None`
+/// after [`MAX_REJECTIONS`] misses.
 fn point_in<R: rand::Rng>(
     geometry: &GeometryKind,
     cell: usize,
@@ -175,21 +182,24 @@ fn point_in<R: rand::Rng>(
         .find(|p| geometry.find_cell_index((p[0], p[1], p[2])) == Some(cell))
 }
 
-/// Where a region's photons are born: uniformly over the points of `cell` (in
-/// the source's frame geometry) within `within`, then placed by `placement`.
+/// Where a region's photons are born: uniformly over the points of `cell`
+/// within `within`, where the region was activated (configuration 0), then
+/// carried to the observed configuration by [`decay_site`].
 struct Site {
     cell: usize,
     within: Element,
-    placement: Placement,
 }
 
 /// Decay photons emitted uniformly over regions, each (region, emitter) in
-/// proportion to its rate. Every photon carries the total rate as its weight,
-/// so tallies come out per second.
+/// proportion to its rate. Every photon starts at unit weight, as a model's
+/// source particles do, so the weight windows of a photon source fit them,
+/// and the step's tallies are multiplied by the total rate
+/// ([`CellDecaySource::rate`]) to come out per second.
 pub(crate) struct CellDecaySource<'a> {
-    /// The geometry the sites' cells are cells of.
-    frame: &'a GeometryKind,
-    emitters: &'a [Emitter],
+    geometry: &'a GeometryKind,
+    /// The configuration observed.
+    to: usize,
+    emitters: &'a [DecaySpectrum],
     sites: Vec<Site>,
     /// (index into `sites`, emitter index, cumulative rate).
     entries: Vec<(u32, u16, f64)>,
@@ -199,6 +209,11 @@ pub(crate) struct CellDecaySource<'a> {
 impl<'a> CellDecaySource<'a> {
     fn total(&self) -> f64 {
         self.entries.last().map_or(0.0, |e| e.2)
+    }
+
+    /// The photons emitted per second, what a unit-weight photon stands for.
+    pub(crate) fn rate(&self) -> f64 {
+        self.total()
     }
 
     /// The emitters, in the order `sample`'s `ids` follow.
@@ -213,22 +228,29 @@ impl<'a> CellDecaySource<'a> {
         let (s, em, _) = self.entries[i.min(self.entries.len() - 1)];
         let energy = self.emitters[em as usize].sample(rng);
         let site = &self.sites[s as usize];
-        let point = point_in(self.frame, site.cell, &site.within, rng).unwrap_or_else(|| {
+        let point = point_in(self.geometry, site.cell, &site.within, rng).unwrap_or_else(|| {
             panic!(
                 "no point of cell {} found in {MAX_REJECTIONS} draws in its region",
-                describe(self.frame, site.cell)
+                describe(self.geometry, site.cell)
             )
         });
         let mu = 2.0 * rng.random::<f64>() - 1.0;
         let phi = std::f64::consts::TAU * rng.random::<f64>();
         let st = (1.0 - mu * mu).max(0.0).sqrt();
-        let mut p = Particle::new(
-            site.placement.apply(point),
-            [st * phi.cos(), st * phi.sin(), mu],
-            energy,
-        );
+        let emitter = Emitter {
+            cell: site.cell,
+            position: point,
+            direction: [st * phi.cos(), st * phi.sin(), mu],
+            configuration: 0,
+            stage: 0,
+            parent: em as usize,
+        };
+        let (position, direction) = decay_site(self.geometry, &emitter, self.to)
+            .expect("a region taken out of the observed configuration has no site");
+        let mut p = Particle::new(position, direction, energy);
+        p.configuration = self.to as u16;
         p.particle_type = ParticleType::Photon;
-        p.weight = self.total();
+        p.weight = 1.0;
         p.parent_nuclide = Some(ids[em as usize]);
         p
     }
@@ -273,20 +295,22 @@ fn activate_cells(
             None => {
                 let b = cell_box(&model.geometry, cell)?;
                 let g = &model.geometry;
-                let v = crate::stochastic_volume::calculate_stochastic_volumes(
-                    VOLUME_SAMPLES,
+                let v = crate::stochastic_volume::estimate_volume(
                     &b,
+                    crate::stochastic_volume::StopConditions {
+                        samples: Some(VOLUME_SAMPLES),
+                        ..Default::default()
+                    },
                     settings.seed.wrapping_add(cell as u64),
-                    1,
-                    |p| (g.find_cell_index(p) == Some(cell)).then_some(0),
+                    |p| g.find_cell_index(p) == Some(cell),
                 );
-                if v[0].num_hits == 0 {
+                if v.num_hits == 0 {
                     return Err(format!(
                         "cell {} is too thin to estimate its volume; give it a volume",
                         describe(g, cell)
                     ));
                 }
-                v[0].volume
+                v.volume
             }
         };
         let mut m = (**material).clone();
@@ -768,6 +792,7 @@ fn region_inventories(
     let mut state = template.clone();
     state.nuclides = template.get_atoms_per_barn_cm()?;
     state.density_units = yamc_materials::material::DensityUnits::Sum;
+    state.fraction_type = yamc_materials::material::FractionType::Atom;
     state.density = None;
     state.volume = Some(volume);
     let micro = tallies.get_reaction_rates(region, volume, 1.0);
@@ -869,47 +894,98 @@ impl yani_transmute::RegionSplit for MeshRegions {
 }
 
 /// Simulate the shutdown dose rate over `steps` by R2S, on the cells of the
-/// irradiation model or, with `mesh`, on the parts of its cells in each mesh
-/// element.
+/// irradiated configuration or, with `mesh`, on the parts of its cells in
+/// each mesh element.
 ///
 /// Inputs and result are those of
 /// [`crate::shutdown_dose::simulate_shutdown_dose`]; `total_particles` in
 /// `settings` applies to the neutron transport and to each step's photon
 /// transport, and `max_runtime` to the whole calculation, each transport
 /// stopping on its share of the time left. See the module docs for the method.
+///
+/// With `threads` set, the volume sampling, screening and inventory solves run
+/// in a pool of that many workers, as the transports do, not on every core.
 pub fn simulate_r2s(
-    models: &[Model],
-    stages: &[Stage],
+    model: &Model,
+    configurations: &[Layout],
+    sources: &[Vec<ParticleSource>],
     steps: &[Step],
     tallies: &[Arc<Tally>],
     settings: &TransportSettings,
     mesh: Option<&R2sMesh>,
 ) -> Result<ShutdownDose, String> {
-    let (campaigns, _) = check_inputs(models, stages, steps, tallies, settings)?;
+    let run = || {
+        r2s(
+            model,
+            configurations,
+            sources,
+            steps,
+            tallies,
+            settings,
+            mesh,
+        )
+    };
+    match settings.threads {
+        Some(n) => rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .build()
+            .map_err(|e| format!("Failed to build a pool of {n} threads for R2S: {e}"))?
+            .install(run),
+        None => run(),
+    }
+}
+
+fn r2s(
+    model: &Model,
+    configurations: &[Layout],
+    sources: &[Vec<ParticleSource>],
+    steps: &[Step],
+    tallies: &[Arc<Tally>],
+    settings: &TransportSettings,
+    mesh: Option<&R2sMesh>,
+) -> Result<ShutdownDose, String> {
+    check_inputs(configurations.len(), steps, tallies, settings)?;
+    let pulses: BTreeSet<(usize, Option<usize>)> = steps
+        .iter()
+        .filter(|s| s.rate > 0.0)
+        .map(|s| (s.configuration, s.source))
+        .collect();
+    if pulses.len() > 1 {
+        return Err(
+            "R2S needs every pulse to irradiate the same configuration with the same source; \
+             use method='n1s' for a schedule whose pulses differ"
+                .into(),
+        );
+    }
+    let &(irr, irr_source) = pulses.first().expect("check_inputs requires a pulse");
+    // The irradiated configuration goes first: the activation transport runs
+    // in configuration 0, and the regions are sampled there.
+    let mut order: Vec<usize> = (0..configurations.len()).collect();
+    order.swap(0, irr);
+    let layouts: Vec<Layout> = order.iter().map(|&i| configurations[i].clone()).collect();
+    let config_of = |c: usize| order.iter().position(|&i| i == c).expect("a permutation");
+    let mut model = configure(model, &layouts)?;
+    if let Some(i) = irr_source {
+        model.sources = sources
+            .get(i)
+            .ok_or_else(|| format!("a pulse names source set {i}, which does not exist"))?
+            .clone();
+    }
+    if model.sources.is_empty()
+        || model
+            .sources
+            .iter()
+            .any(|s| s.particle_type() != ParticleType::Neutron)
+    {
+        return Err(
+            "R2S irradiates with neutron sources: give the pulses one, or the model".into(),
+        );
+    }
     // One neutron transport, then up to one photon transport per step.
     let budget = Budget::new(settings);
     let activation_settings = budget.share(settings, 1 + steps.len());
-    let irradiated: BTreeSet<usize> = campaigns.iter().map(|&c| stages[c].model).collect();
-    let &irr = irradiated.first().expect("check_inputs requires a pulse");
-    if irradiated.len() > 1 {
-        return Err(
-            "R2S needs every pulse to irradiate in the same model; use method='d1s' for a \
-             schedule that irradiates several"
-                .into(),
-        );
-    }
-    let irr_stage = &stages[*campaigns.first().expect("check_inputs requires a pulse")];
-    if mesh.is_some() && campaigns.len() > 1 {
-        return Err(
-            "cell-under-mesh R2S needs every pulse to irradiate with the cells in the same \
-             place (one set of moves), so the elements say where the inventory is"
-                .into(),
-        );
-    }
 
     // 1. Activation, per region, over the steps that take time.
-    let mut model = models[irr].clone();
-    need_neutron_source(&model, irr)?;
     model.tallies = Vec::new();
     model.convergence_targets = Vec::new();
     model.use_decay_photons = false;
@@ -933,9 +1009,10 @@ pub fn simulate_r2s(
         .collect();
     let loaded = yani_transmute::load_configured_chain(ChainUse::transmutation(
         true,
-        models
+        model
+            .geometry
+            .materials()
             .iter()
-            .flat_map(|m| m.geometry.materials())
             .flat_map(|m| m.nuclides.keys().map(String::as_str)),
     ))
     .map_err(|e| format!("Failed to load the transmutation chain for R2S: {e}"))?;
@@ -958,7 +1035,7 @@ pub fn simulate_r2s(
     let mut emitters = Vec::new();
     for name in names {
         if let Some(n) = chain.get(name.as_str())
-            && let Some(e) = Emitter::new(name, n)?
+            && let Some(e) = DecaySpectrum::new(name, n)?
         {
             emitters.push(e);
         }
@@ -970,52 +1047,31 @@ pub fn simulate_r2s(
         .collect();
     let parents: Vec<String> = emitters.iter().map(|e| e.name.clone()).collect();
 
-    // 2. One photon transport per step, in its own model.
+    // 2. One photon transport per step, in its configuration.
     let fresh = |parents: &[String]| -> Result<Vec<Arc<Tally>>, String> {
         tallies.iter().map(|t| binned(t, parents)).collect()
     };
     let n_scores: Vec<usize> = tallies.iter().map(|t| t.scores.len()).collect();
     let ones: HashMap<String, Vec<f64>> =
         parents.iter().map(|p| (p.clone(), vec![1.0; 2])).collect();
-    let mut boxes: HashMap<(usize, usize), BoundingBox> = HashMap::new();
+    let mut boxes: HashMap<usize, BoundingBox> = HashMap::new();
     let mut out: Vec<DoseTally> = vec![DoseTally::default(); tallies.len()];
     for (i, step) in steps.iter().enumerate() {
-        let stage = &stages[step.stage];
-        let to = &models[stage.model];
-        let same = stage.model == irr;
-        let dst_names = if same {
-            HashMap::new()
-        } else {
-            cell_names(to)?
-        };
-        // Cells sample in the step's model; element parts in the irradiation
-        // model, where the elements say the inventory is, then move.
+        let to = config_of(step.configuration);
         let mut src = CellDecaySource {
-            frame: if mesh.is_some() {
-                &model.geometry
-            } else {
-                &to.geometry
-            },
+            geometry: &model.geometry,
+            to,
             emitters: &emitters,
             sites: Vec::new(),
             entries: Vec::new(),
             parents: parents.clone(),
         };
-        let mut rng = FastRng::new(settings.seed ^ i as u64);
         let mut total = 0.0;
         for a in &activated {
-            let name = || {
-                model.geometry.cells()[a.cell]
-                    .name
-                    .as_deref()
-                    .ok_or_else(|| {
-                        format!(
-                            "activated cell {} is unnamed; name every activated cell so later \
-                         stages can find it in their models",
-                            describe(&model.geometry, a.cell)
-                        )
-                    })
-            };
+            // A region of a body taken out emits nothing.
+            if model.geometry.motion(a.cell, 0, to) == Motion::Absent {
+                continue;
+            }
             let mut inv: Vec<(&String, &f64)> = a.atoms[at_end[i]].iter().collect();
             inv.sort_unstable_by(|a, b| a.0.cmp(b.0));
             let rates: Vec<(u16, f64)> = inv
@@ -1029,84 +1085,29 @@ pub fn simulate_r2s(
             if rates.is_empty() {
                 continue;
             }
-            let site = match &a.element {
+            let cb = match boxes.get(&a.cell) {
+                Some(b) => b.clone(),
                 None => {
-                    let dst = if same {
-                        a.cell
-                    } else {
-                        match dst_names.get(name()?) {
-                            Some(&d) => d,
-                            None => continue,
-                        }
-                    };
-                    let key = (stage.model, dst);
-                    let bounds = match boxes.get(&key) {
-                        Some(b) => b.clone(),
-                        None => {
-                            let b = cell_box(&to.geometry, dst)?;
-                            boxes.insert(key, b.clone());
-                            b
-                        }
-                    };
-                    Site {
-                        cell: dst,
-                        within: as_box(&bounds),
-                        placement: Placement::IDENTITY,
-                    }
-                }
-                Some(element) => {
-                    let key = (irr, a.cell);
-                    let cb = match boxes.get(&key) {
-                        Some(b) => b.clone(),
-                        None => {
-                            let b = cell_box(&model.geometry, a.cell)?;
-                            boxes.insert(key, b.clone());
-                            b
-                        }
-                    };
-                    // A box clips to the cell's bounds, to waste fewer draws;
-                    // a curved element or a tet is sampled whole.
-                    let within = match *element {
-                        Element::Box { lower, width } => as_box(
-                            &BoundingBox::new(lower, std::array::from_fn(|k| lower[k] + width[k]))
-                                .intersection(&cb),
-                        ),
-                        other => other,
-                    };
-                    let named = model.geometry.cells()[a.cell].name.as_deref();
-                    let at = |s: &Stage| {
-                        named
-                            .and_then(|n| s.placements.get(n))
-                            .copied()
-                            .unwrap_or_default()
-                    };
-                    let placement = at(stage).after(&at(irr_stage).inverse());
-                    if !same || placement != Placement::IDENTITY {
-                        let name = name()?;
-                        let Some(&dst) = dst_names.get(name).or(same.then_some(&a.cell)) else {
-                            continue;
-                        };
-                        // An element part lands in its cell where the stage's
-                        // model has the cell where its moves put it.
-                        let landed = point_in(&model.geometry, a.cell, &within, &mut rng)
-                            .map(|p| placement.apply(p))
-                            .and_then(|p| to.geometry.find_cell_index((p[0], p[1], p[2])));
-                        if landed != Some(dst) {
-                            return Err(format!(
-                                "cell '{name}' is not in step {i}'s model where the step's \
-                                 moves put it; with a mesh, give every moved cell's move"
-                            ));
-                        }
-                    }
-                    Site {
-                        cell: a.cell,
-                        within,
-                        placement,
-                    }
+                    let b = cell_box(&model.geometry, a.cell)?;
+                    boxes.insert(a.cell, b.clone());
+                    b
                 }
             };
+            // A box element clips to the cell's bounds, to waste fewer draws;
+            // a curved element or a tet is sampled whole.
+            let within = match a.element {
+                None => as_box(&cb),
+                Some(Element::Box { lower, width }) => as_box(
+                    &BoundingBox::new(lower, std::array::from_fn(|k| lower[k] + width[k]))
+                        .intersection(&cb),
+                ),
+                Some(other) => other,
+            };
             let s = src.sites.len() as u32;
-            src.sites.push(site);
+            src.sites.push(Site {
+                cell: a.cell,
+                within,
+            });
             for (em, r) in rates {
                 total += r;
                 src.entries.push((s, em, total));
@@ -1114,7 +1115,7 @@ pub fn simulate_r2s(
         }
         let fresh = fresh(&parents)?;
         let rows: Vec<(Vec<f64>, Vec<f64>)> = if total > 0.0 {
-            let mut m = to.clone();
+            let mut m = model.clone();
             m.sources = Vec::new();
             m.use_decay_photons = false;
             m.transport_secondary_photons = true;
@@ -1124,11 +1125,18 @@ pub fn simulate_r2s(
                 &budget.share(settings, steps.len() - i),
                 StagedRun::Cells(&src),
             )?;
+            // Per source photon, so per second times the photons emitted
+            // per second. Carried at the step's rate instead, ~1e10 on a
+            // steel slab, the photons met windows made for a source of unit
+            // weight split up to the history's budget, and photon windows
+            // left R2S at 1% to 2% of its analog figure of merit.
+            let rate = src.rate();
             fresh
                 .iter()
                 .map(|t| {
                     let r = t.finalize();
-                    (r.mean, r.standard_deviation)
+                    let per_second = |v: Vec<f64>| v.into_iter().map(|x| x * rate).collect();
+                    (per_second(r.mean), per_second(r.standard_deviation))
                 })
                 .collect()
         } else {
@@ -1179,6 +1187,9 @@ pub fn simulate_r2s(
         times: step_times(steps),
         tallies: out,
         radionuclides: parents,
+        histories: 0,
+        weight_window_counts: None,
+        findings: Vec::new(),
     })
 }
 

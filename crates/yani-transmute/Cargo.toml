@@ -28,6 +28,9 @@ yamc-rng = { path = "../yamc-rng" }
 # Unit strings: schedule durations share the tally and material parser.
 yamc-units = { path = "../yamc-units" }
 yamc-materials = { path = "../yamc-materials", default-features = false }
+# The regulatory clearance tables, for how long an inventory takes to clear.
+# Pure Rust, so the wasm build keeps it.
+radiological-material-clearance-finder = "0.2"
 # The displacement threshold energies and the NRT conversion, shared with the
 # transport side's damage-energy tally. Already reached through
 # `yamc-materials`, so the edge adds nothing to the build.

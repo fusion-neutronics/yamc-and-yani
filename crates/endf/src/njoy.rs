@@ -1906,6 +1906,12 @@ mod tests {
                 .any(|dir| dir.join("njoy").is_file() || dir.join("njoy.exe").is_file())
         });
         if !on_path {
+            // `yamc_test_cache::njoy_on_path`'s rule, spelled out: that crate
+            // depends on this one.
+            assert!(
+                std::env::var("YAMC_REQUIRE_NJOY").as_deref() != Ok("1"),
+                "YAMC_REQUIRE_NJOY=1, so the NJOY tests must run, but there is no njoy on PATH"
+            );
             eprintln!("SKIP: no njoy on PATH; this test checked nothing");
             return;
         }

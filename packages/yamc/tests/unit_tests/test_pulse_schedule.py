@@ -157,8 +157,16 @@ def test_by_nuclide_breakdown(dp_result):
     dose = sched.time_correct_tally(dp_result)
     # Fe56 activates to (among others) Mn56, a photon emitter.
     assert "Mn56" in dose.by_nuclide
-    # Each nuclide breakdown has one row per selected step.
-    assert np.array(dose.by_nuclide["Mn56"]).shape[0] == 5
+    # Each nuclide breakdown is an array in the shape of mean, and they sum to it.
+    assert all(v.shape == dose.mean.shape for v in dose.by_nuclide.values())
+    np.testing.assert_allclose(sum(dose.by_nuclide.values()), dose.mean, rtol=1e-9)
+
+
+def test_dose_values_are_float64_arrays(dp_result):
+    dose = _sched(_dt_source()).time_correct_tally(dp_result)
+    for values in (dose.mean, dose.std_dev, *dose.by_nuclide.values()):
+        assert isinstance(values, np.ndarray) and values.dtype == np.float64
+    assert dose.to("m/s").by_nuclide["Mn56"].shape == dose.mean.shape
 
 
 def test_single_int_step_drops_dimension(dp_result):
@@ -166,8 +174,8 @@ def test_single_int_step_drops_dimension(dp_result):
     dose_all = sched.time_correct_tally(dp_result)
     dose_last = sched.time_correct_tally(dp_result, steps=-1)
     # A bare int selects one step and drops the step dimension.
-    assert np.array(dose_last.mean).ndim == 1
-    assert np.allclose(dose_last.mean, np.array(dose_all.mean)[-1])
+    assert dose_last.mean.ndim == 1
+    assert np.allclose(dose_last.mean, dose_all.mean[-1])
     assert isinstance(dose_last.times, float)
 
 
@@ -249,7 +257,7 @@ def test_simulate_transmutation_rejects_multiple_distinct_sources():
 
 # --- nuclear-data uncertainty on the time correction --------------------------
 #
-# The numbers are pinned in Rust (yani-transmute/tests/d1s_uncertainty.rs).
+# The numbers are pinned in Rust (yani-transmute/tests/n1s_uncertainty.rs).
 # Here: the switch, the shapes, and the quadrature.
 
 def test_no_data_uncertainty_unless_asked(dp_result):
@@ -288,7 +296,7 @@ def test_the_time_correction_carries_the_half_life_uncertainty(dp_result):
     for miss in info["unconverged"]:
         assert miss["output"] == "time_correction_factor"
         assert miss["relative_standard_error"] > 0.05
-    # A TCF depends on decay branching too, and D1S does not draw it. With
+    # A TCF depends on decay branching too, and N1S does not draw it. With
     # the photon source off its data are held too.
     assert info["not_perturbed"] == [
         "decay branching ratio",
@@ -341,11 +349,12 @@ def test_dose_units_are_the_tally_per_second(dp_result):
     np.testing.assert_allclose(last.mean, converted.mean[-1], rtol=1e-12)
 
 
-def test_a_per_volume_unit_needs_the_bin_volumes(dp_result):
-    """The tally's cell has no volume, so a per-volume unit cannot be formed."""
+def test_a_per_volume_unit_uses_the_cells_exact_volume(dp_result):
+    """The tally's cell is a closed cylinder, so it has its exact volume and a
+    per-volume unit divides by it."""
     dose = _sched(_dt_source()).time_correct_tally(dp_result)
-    with pytest.raises(ValueError, match="volumes of these bins are not known"):
-        dose.to("1/(cm2 s)")
+    volume = np.pi * 5.0**2 * 10.0
+    np.testing.assert_allclose(dose.to("1/(cm2 s)").mean, np.asarray(dose.mean) / volume, rtol=1e-12)
     with pytest.raises(ValueError, match="cannot give cm/s"):
         dose.to("Sv/h")
 

@@ -25,6 +25,24 @@ fn li6() -> IncidentNeutron {
     IncidentNeutron::from_ace(&tables[0], endf::ace::MetastableScheme::Mcnp).expect("Li6 reads")
 }
 
+/// A whole ENDF/B-VIII.1 evaluation from `tests/fixtures` (see its README),
+/// written into a directory of its own that lasts as long as the guard.
+fn whole_evaluation(name: &str) -> (tempfile::TempDir, PathBuf) {
+    let compressed: &[u8] = match name {
+        "n-003_Li_006.endf" => include_bytes!("fixtures/n-003_Li_006.endf.xz"),
+        "n-092_U_240.endf" => include_bytes!("fixtures/n-092_U_240.endf.xz"),
+        "photoat-026_Fe_000.endf" => include_bytes!("fixtures/photoat-026_Fe_000.endf.xz"),
+        "atom-026_Fe_000.endf" => include_bytes!("fixtures/atom-026_Fe_000.endf.xz"),
+        other => panic!("no such fixture: {other}"),
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join(name);
+    let mut out = Vec::new();
+    lzma_rs::xz_decompress(&mut &compressed[..], &mut out).expect("fixture decompresses");
+    std::fs::write(&path, out).expect("fixture is written");
+    (dir, path)
+}
+
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("yamc-convert-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -529,26 +547,15 @@ fn an_ace_conversion_loads_through_yamcs_own_reader() {
 /// MT 301 and the photon products when the nuclide is loaded, so there is
 /// nothing for the converter to write.
 ///
-/// Needs NJOY and a real evaluation, so it announces a loud skip rather than
-/// passing when either is absent.
+/// Needs NJOY, so it announces a loud skip rather than passing without it.
 #[test]
 fn the_endf_route_writes_heating_but_not_heating_local() {
     use arrow_ipc::reader::FileReader;
 
-    let evaluation =
-        yamc_test_cache::endf_evaluations().join("neutrons-version.VIII.1/n-003_Li_006.endf");
-    if !evaluation.is_file() {
-        eprintln!("SKIP: no ENDF/B-VIII.1 Li6 evaluation; this test checked nothing");
+    if !yamc_test_cache::njoy_on_path() {
         return;
     }
-    if std::process::Command::new("njoy")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        eprintln!("SKIP: no njoy on PATH; this test checked nothing");
-        return;
-    }
+    let (_evaluation_dir, evaluation) = whole_evaluation("n-003_Li_006.endf");
 
     let dir = scratch("heating");
     let out = yamc_convert::entry::convert_neutron_xs(
@@ -689,24 +696,13 @@ fn a_fissile_correction_reads_its_energy_release_from_the_evaluation() {
 /// it does not know. A ravel written in the wrong order, an offset off by one,
 /// or a type string that is nearly right all fail here and nowhere else.
 ///
-/// Needs NJOY and a real evaluation, so it announces a loud skip rather than
-/// passing when either is absent.
+/// Needs NJOY, so it announces a loud skip rather than passing without it.
 #[test]
 fn a_transport_conversion_loads_under_a_full_scope() {
-    let evaluation =
-        yamc_test_cache::endf_evaluations().join("neutrons-version.VIII.1/n-003_Li_006.endf");
-    if !evaluation.is_file() {
-        eprintln!("SKIP: no ENDF/B-VIII.1 Li6 evaluation; this test checked nothing");
+    if !yamc_test_cache::njoy_on_path() {
         return;
     }
-    if std::process::Command::new("njoy")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        eprintln!("SKIP: no njoy on PATH; this test checked nothing");
-        return;
-    }
+    let (_evaluation_dir, evaluation) = whole_evaluation("n-003_Li_006.endf");
 
     let dir = scratch("transport");
     let out = yamc_convert::entry::convert_neutron_transport(
@@ -861,23 +857,13 @@ fn every_label_written_resolves_back_to_its_mt() {
 /// That is a several-percent undercount of fission neutrons with nothing on
 /// disk or in a log to say so, one nuclide at a time.
 ///
-/// Needs NJOY and a real evaluation, so it announces a loud skip.
+/// Needs NJOY, so it announces a loud skip without it.
 #[test]
 fn a_nuclide_with_fission_partials_still_gets_its_total_nu() {
-    let evaluation =
-        yamc_test_cache::endf_evaluations().join("neutrons-version.VIII.1/n-092_U_240.endf");
-    if !evaluation.is_file() {
-        eprintln!("SKIP: no ENDF/B-VIII.1 U240 evaluation; this test checked nothing");
+    if !yamc_test_cache::njoy_on_path() {
         return;
     }
-    if std::process::Command::new("njoy")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        eprintln!("SKIP: no njoy on PATH; this test checked nothing");
-        return;
-    }
+    let (_evaluation_dir, evaluation) = whole_evaluation("n-092_U_240.endf");
 
     let dir = scratch("totalnu");
     let out = yamc_convert::entry::convert_neutron_transport(
@@ -940,20 +926,15 @@ fn a_nuclide_with_fission_partials_still_gets_its_total_nu() {
 
 /// The photon route writes all four sections and they load through the reader.
 ///
-/// A photoatomic evaluation needs no NJOY, so unlike the neutron tests this
-/// one only needs the data to be on disk. It checks the two things a column
+/// A photoatomic evaluation needs no NJOY, so this one runs everywhere, on
+/// ENDF/B-VIII.1's Fe from `tests/fixtures`. It checks the two things a column
 /// comparison does not: that the auxiliary tabulations shipped in the wheel
 /// are found and parsed, and that `compton.arrow` is written, which depends on
 /// the subshell rows being in most-bound-first order.
 #[test]
 fn the_photon_route_writes_every_section() {
-    let root = yamc_test_cache::endf_evaluations();
-    let photoatomic = root.join("photoat-version.VIII.1/photoat-026_Fe_000.endf");
-    let relaxation = root.join("atomic_relax-version.VIII.1/atom-026_Fe_000.endf");
-    if !photoatomic.is_file() || !relaxation.is_file() {
-        eprintln!("SKIP: no ENDF/B-VIII.1 Fe photoatomic data; this test checked nothing");
-        return;
-    }
+    let (_photoatomic_dir, photoatomic) = whole_evaluation("photoat-026_Fe_000.endf");
+    let (_relaxation_dir, relaxation) = whole_evaluation("atom-026_Fe_000.endf");
 
     // The tabulations that ship in the wheel. No evaluation carries them.
     let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data");
@@ -995,6 +976,45 @@ fn the_photon_route_writes_every_section() {
     ] {
         assert!(out.join(f).is_file(), "{f} was not written");
     }
+
+    // And the reader takes them. Inspecting rather than loading leaves the
+    // process-wide Compton and bremsstrahlung grids alone.
+    let fe = yamc_element::photon_arrow::inspect_photon_interaction_from_arrow(out)
+        .expect("the reader loads the photon sections");
+    assert_eq!((fe.name.as_str(), fe.atomic_number), ("Fe", 26));
+    // Fe's ten subshells, K (7.1 keV) to N1, most bound first.
+    let binding: Vec<f64> = fe.shells.iter().map(|s| s.binding_energy).collect();
+    assert_eq!(fe.shells.len(), 10, "subshell binding energies {binding:?}");
+    assert_eq!(
+        fe.shells[0].index_subshell, 1,
+        "the first subshell is not K"
+    );
+    assert!(
+        (7.0e3..7.2e3).contains(&binding[0]),
+        "K binds at {} eV",
+        binding[0]
+    );
+    assert!(
+        binding.windows(2).all(|b| b[0] >= b[1]),
+        "subshells are not most bound first: {binding:?}"
+    );
+    assert!(
+        fe.has_atomic_relaxation && !fe.shells[0].transitions.is_empty(),
+        "the relaxation file's transitions did not reach the K shell"
+    );
+    // Biggs's seven Compton shells, 1s to 4s, whose shares of the 26 electrons
+    // add up to all of them.
+    assert_eq!(
+        fe.binding_energy.len(),
+        7,
+        "Compton shells {:?}",
+        fe.binding_energy
+    );
+    let electrons: f64 = fe.electron_pdf.iter().sum();
+    assert!(
+        (electrons - 1.0).abs() < 1e-12,
+        "Compton shell occupancy sums to {electrons}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

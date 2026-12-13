@@ -15,7 +15,9 @@ use yamc_element::photon_arrow::read_photon_interaction_from_arrow;
 use yamc_gpu::common::probes::pe_subshell::run_pe_subshell;
 use yamc_gpu::{GpuContext, GpuInitError};
 
-const AR_MAX_SHELLS: usize = 16;
+/// Row width of the test's log-XS table: wider than Fe's subshells, so the
+/// sampler also walks a row with padding past the valid ones.
+const ROW_WIDTH: usize = 16;
 
 #[test]
 fn gpu_pe_subshell_matches_cpu_distribution() {
@@ -30,7 +32,7 @@ fn gpu_pe_subshell_matches_cpu_distribution() {
     let fe = read_photon_interaction_from_arrow(Path::new("../yamc/tests/Fe.arrow"))
         .expect("load Fe.arrow photon data");
     let ns = fe.shells.len();
-    assert!(ns > 0 && ns <= AR_MAX_SHELLS, "Fe shells = {ns}");
+    assert!(ns > 0 && ns <= ROW_WIDTH, "Fe shells = {ns}");
 
     let n = 200_000usize;
     // A few energies above the Fe K-edge (~7.1 keV) where several subshells
@@ -40,12 +42,12 @@ fn gpu_pe_subshell_matches_cpu_distribution() {
         let i_g = micro.index_grid;
         let f = micro.interp_factor;
 
-        // Build the [2 x AR_MAX_SHELLS] log-XS table (rows = the two energy
+        // Build the [2 x ROW_WIDTH] log-XS table (rows = the two energy
         // grid points bracketing e_ev), padded with zeros (skipped like the
         // CPU's below-threshold shells).
-        let mut table = vec![0.0_f64; 2 * AR_MAX_SHELLS];
+        let mut table = vec![0.0_f64; 2 * ROW_WIDTH];
         table[..ns].copy_from_slice(&fe.cross_sections[i_g][..ns]);
-        table[AR_MAX_SHELLS..AR_MAX_SHELLS + ns].copy_from_slice(&fe.cross_sections[i_g + 1][..ns]);
+        table[ROW_WIDTH..ROW_WIDTH + ns].copy_from_slice(&fe.cross_sections[i_g + 1][..ns]);
 
         let seeds: Vec<u32> = (0..n)
             .map(|i| (i as u32).wrapping_mul(2_654_435_761).wrapping_add(11))

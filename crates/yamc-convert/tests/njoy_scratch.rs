@@ -179,14 +179,7 @@ fn a_conversion_that_fails_after_njoy_leaves_the_output_directory_empty() {
 #[test]
 fn real_njoy_works_inside_the_output_directory_too() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    // Run where its listing cannot land in this crate's directory.
-    if std::process::Command::new("njoy")
-        .arg("--version")
-        .current_dir(tmp.path())
-        .output()
-        .is_err()
-    {
-        eprintln!("SKIP: no njoy on PATH; this test checked nothing");
+    if !yamc_test_cache::njoy_on_path() {
         return;
     }
     let njoy = njoy(tmp.path(), "exec njoy < deck");

@@ -35,10 +35,10 @@ pub struct PyTally {
 /// Resolve a `Cell` or sequence of `Cell`s into the cell ids a `CellFilter`
 /// bins over.
 ///
-/// Cell ids are assigned when a cell is added to a `Geometry`, so a tally built
-/// before its geometry sees `cell_id == None`. That is a user ordering mistake,
-/// not a bug, so it must surface as a normal Python exception rather than a
-/// panic crossing the FFI boundary.
+/// Every cell built in Python has an id from construction, so a tally can be
+/// made before its geometry. A cell with none came from somewhere that set
+/// none, and is refused with a normal Python exception rather than a panic
+/// crossing the FFI boundary.
 pub fn cell_filter_ids(cells: &Bound<'_, PyAny>) -> PyResult<Vec<u32>> {
     let py_cells: Vec<pyo3::PyRef<'_, PyCell>> =
         if let Ok(list) = cells.extract::<Vec<pyo3::PyRef<'_, PyCell>>>() {
@@ -64,9 +64,7 @@ pub fn cell_filter_ids(cells: &Bound<'_, PyAny>) -> PyResult<Vec<u32>> {
                     None => String::new(),
                 };
                 pyo3::exceptions::PyValueError::new_err(format!(
-                    "cannot filter on a Cell with no id{label}: ids are assigned when the \
-                     cell is added to a Geometry, so build the Geometry before the Tally, \
-                     or give the cell an explicit id with Cell(id=...)"
+                    "cannot filter on a Cell with no id{label}: give it one with Cell(id=...)"
                 ))
             })
         })
@@ -229,7 +227,7 @@ impl PyTally {
     ///     particle (str, optional): "neutron" or "photon". With
     ///         ``dose_coefficients`` it defaults to their particle, and naming
     ///         the other one raises ``ValueError``.
-    ///     parent_nuclides (list[str], optional): Nuclides for D1S parent binning
+    ///     parent_nuclides (list[str], optional): Nuclides for N1S parent binning
     ///     covariance (bool): Also accumulate the covariance of the bin means,
     ///         history by history, read back as :attr:`covariance`. Off by
     ///         default. A per-bin ``standard_deviation`` treats the bins as
@@ -995,7 +993,7 @@ impl PyTally {
         })
     }
 
-    /// Parent nuclide names for D1S binning, or None.
+    /// Parent nuclide names for N1S binning, or None.
     #[getter]
     pub fn parent_nuclides(&self) -> Option<Vec<String>> {
         self.inner.filters.iter().find_map(|f| {
@@ -1326,52 +1324,11 @@ impl PyTally {
         energy_index: Option<usize>,
         value: &str,
     ) -> PyResult<PyMeshSliceData> {
-        use crate::id_map_helper::basis_axes;
-
         let values = self
             .inner
             .extract_mesh_slice(basis, slice_coord, score_index, energy_index, value)
             .map_err(pyo3::exceptions::PyValueError::new_err)?;
-
-        let mesh_filter = self.inner.get_mesh_filter().ok_or_else(|| {
-            pyo3::exceptions::PyValueError::new_err(
-                "tally has no mesh (pass mesh= to the Tally constructor)",
-            )
-        })?;
-        let mesh = mesh_filter.rectangular_mesh().ok_or_else(|| {
-            pyo3::exceptions::PyValueError::new_err(
-                "mesh slice plotting requires a rectangular mesh",
-            )
-        })?;
-        let ll = mesh.lower_left();
-        let ur = mesh.upper_right();
-        let dim = mesh.shape();
-
-        let (h_idx, v_idx, _, h_label, v_label, _) =
-            basis_axes(basis).map_err(pyo3::exceptions::PyValueError::new_err)?;
-
-        let h_edges: Vec<f64> = (0..=dim[h_idx])
-            .map(|i| ll[h_idx] + (ur[h_idx] - ll[h_idx]) * (i as f64) / (dim[h_idx] as f64))
-            .collect();
-        let v_edges: Vec<f64> = (0..=dim[v_idx])
-            .map(|i| ll[v_idx] + (ur[v_idx] - ll[v_idx]) * (i as f64) / (dim[v_idx] as f64))
-            .collect();
-
-        let extent = (
-            h_edges[0],
-            *h_edges.last().unwrap(),
-            v_edges[0],
-            *v_edges.last().unwrap(),
-        );
-
-        Ok(PyMeshSliceData {
-            values,
-            h_edges,
-            v_edges,
-            extent,
-            h_label: h_label.to_string(),
-            v_label: v_label.to_string(),
-        })
+        super::mesh_slice::mesh_slice_data(&self.inner, values, basis)
     }
 
     /// Create an interactive WASM-based mesh tally viewer.

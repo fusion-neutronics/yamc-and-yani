@@ -169,6 +169,114 @@ pub(super) fn scatter_elastic(
     true
 }
 
+/// For an elastic scatter at `e_in` that `scatter_elastic` gives two-body
+/// kinematics off a target at rest (a nuclide heavier than a neutron, above
+/// the free-gas threshold, not bound by a thermal table), the density in the
+/// lab cosine and the energy of a neutron leaving at that cosine; `None`
+/// otherwise. An aimed elastic scatter draws toward the tally regions with it
+/// (see `scatter_aim`).
+///
+/// The density is the sampler's centre-of-mass density (its mixture of the
+/// two rows of the angular table that bracket `e_in`) at the CM cosine `c`
+/// that leaves at lab cosine `m`, times `dc/dm`. For a target `A` times the
+/// neutron's mass, `c = (m^2 - 1 + m sqrt(A^2 - 1 + m^2)) / A` and
+/// `E' = e_in (A^2 + 2 A c + 1) / (A + 1)^2`.
+pub(super) fn elastic_at_rest_density<'a>(
+    nuclide: &'a Nuclide,
+    material: &Material,
+    constituent_reaction: &'a Reaction,
+    free_gas_threshold: f64,
+    e_in: f64,
+) -> Option<impl Fn(f64) -> (f64, f64) + 'a> {
+    let awr = nuclide.atomic_weight_ratio?;
+    if awr <= 1.0 {
+        return None;
+    }
+    let temperature_k = material.temperature_k();
+    if temperature_k > 0.0 && e_in < free_gas_threshold * 8.617333e-5 * temperature_k {
+        return None;
+    }
+    if nuclide
+        .name
+        .as_deref()
+        .and_then(|n| material.thermal_for(n))
+        .is_some_and(|b| e_in < b.table.energy_max)
+    {
+        return None;
+    }
+    let angle = constituent_reaction
+        .products
+        .iter()
+        .find(|p| p.is_particle_type(&yamc_nuclide::reaction_product::ParticleType::Neutron))
+        .and_then(|p| p.distribution.first())
+        .and_then(|d| match d {
+            AngleEnergyDistribution::UncorrelatedAngleEnergy { angle, .. } => Some(angle),
+            _ => None,
+        });
+    let flat = nuclide.elastic_flat_cache.get_or_build(angle);
+    // The sampler's mixture of the two bracketing rows (the upper with
+    // probability r, as it draws it).
+    let n_ae = flat.energy_grid.len();
+    let rows: [(usize, f64); 2] = if n_ae == 0 {
+        [(usize::MAX, 1.0), (usize::MAX, 0.0)]
+    } else {
+        let (i, r) = bracket(e_in, &flat.energy_grid);
+        if i + 1 < n_ae {
+            [(i, 1.0 - r), (i + 1, r)]
+        } else {
+            [(i, 1.0), (i, 0.0)]
+        }
+    };
+    let row_pdf = move |k: usize, c: f64| -> f64 {
+        if k == usize::MAX || flat.n_mu[k] < 2 {
+            return 0.5;
+        }
+        let n = flat.n_mu[k] as usize;
+        let off = flat.mu_offset[k] as usize;
+        let x = &flat.mu[off..off + n];
+        let p = &flat.pdf[off..off + n];
+        if c < x[0] || c > x[n - 1] {
+            return 0.0;
+        }
+        let j = (x.partition_point(|&v| v <= c).max(1) - 1).min(n - 2);
+        let dx = x[j + 1] - x[j];
+        if flat.interp[k] == yamc_physics::gpu::flat::elastic_mu_cm::ANGLE_INTERP_LINLIN && dx > 0.0
+        {
+            p[j] + (p[j + 1] - p[j]) * (c - x[j]) / dx
+        } else {
+            p[j]
+        }
+    };
+    let a = awr;
+    Some(move |m: f64| {
+        let m = m.clamp(-1.0, 1.0);
+        let c = ((m * m - 1.0 + m * (a * a - 1.0 + m * m).sqrt()) / a).clamp(-1.0, 1.0);
+        let s = a * a + 2.0 * a * c + 1.0;
+        let dc_dm = s.powf(1.5) / (a * a * (a + c));
+        let pdf_cm: f64 = rows
+            .iter()
+            .filter(|r| r.1 > 0.0)
+            .map(|&(k, w)| w * row_pdf(k, c))
+            .sum();
+        (pdf_cm * dc_dm, e_in * s / ((a + 1.0) * (a + 1.0)))
+    })
+}
+
+/// The row below `e` on `grid` and the fraction of the way to the next, as
+/// the elastic sampler brackets it.
+fn bracket(e: f64, grid: &[f64]) -> (usize, f64) {
+    let n = grid.len();
+    if e >= grid[n - 1] {
+        return (if n > 1 { n - 2 } else { 0 }, 1.0);
+    }
+    if e <= grid[0] {
+        return (0, 0.0);
+    }
+    let i = grid.partition_point(|&g| g <= e) - 1;
+    let de = grid[i + 1] - grid[i];
+    (i, if de > 0.0 { (e - grid[i]) / de } else { 0.0 })
+}
+
 /// Scatter off a bound nuclide by its thermal scattering table, returning
 /// `(E', mu_lab)`, or `None` when the free share of a partly bound nuclide was
 /// drawn (the caller then scatters it as a free atom).
@@ -783,5 +891,84 @@ pub(super) fn weight_cutoff_roulette(weight: f64, weight_survive: f64, xi: f64) 
         Some(weight_survive)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// The lab-cosine density an aimed elastic scatter draws toward the
+    /// targets with matches the cosines `scatter_elastic` samples, and gives
+    /// the energy it gives.
+    #[test]
+    fn elastic_at_rest_density_matches_the_sampler() {
+        for name in ["O16", "Fe56"] {
+            let path = format!("tests/{name}.arrow");
+            if !std::path::Path::new(&path).exists() {
+                eprintln!("Skipping: {path} not found");
+                continue;
+            }
+            let mut mat = Material::new(
+                HashMap::from([(name.into(), 1.0)]),
+                "atom",
+                "g/cm3",
+                Some(1.0),
+            )
+            .unwrap();
+            mat.set_temperature("294");
+            mat.read_nuclear_data(&HashMap::from([(name.to_string(), path)]), None)
+                .unwrap();
+            let nuclide = mat.nuclide_data[name].clone();
+            let elastic = nuclide.elastic_reaction(mat.temperature()).unwrap();
+            for e in [2.0e5, 1.0e6, 3.7e6, 1.41e7] {
+                let density = elastic_at_rest_density(&nuclide, &mat, elastic, 400.0, e)
+                    .expect("at-rest kinematics");
+                let fine = 200_000;
+                let h = 2.0 / fine as f64;
+                let integral: f64 = (0..fine)
+                    .map(|i| density(-1.0 + (i as f64 + 0.5) * h).0 * h)
+                    .sum();
+                assert!(
+                    (integral - 1.0).abs() < 2e-3,
+                    "{name} at {e:e} eV: density integrates to {integral}"
+                );
+                const BINS: usize = 20;
+                let mut expected = [0.0f64; BINS];
+                for i in 0..fine {
+                    let m = -1.0 + (i as f64 + 0.5) * h;
+                    expected[((m + 1.0) / 2.0 * BINS as f64) as usize] += density(m).0 * h;
+                }
+                let n = 400_000;
+                let mut counts = [0usize; BINS];
+                let mut pcg = 0x853c_49e6_748f_ea9bu64;
+                for _ in 0..n {
+                    let mut p =
+                        yamc_particle::particle::Particle::new([0.0; 3], [0.0, 0.0, 1.0], e);
+                    let xi3 = yamc_rng::next_xi(&mut pcg);
+                    scatter_elastic(&mut p, &nuclide, &mat, elastic, 400.0, 0, xi3, &mut pcg);
+                    let m = p.direction[2].clamp(-1.0, 1.0);
+                    let want = density(m).1;
+                    assert!(
+                        (p.energy - want).abs() <= 1e-9 * want,
+                        "{name} at {e:e} eV, mu {m}: energy {} against {want}",
+                        p.energy
+                    );
+                    counts[(((m + 1.0) / 2.0 * BINS as f64) as usize).min(BINS - 1)] += 1;
+                }
+                for b in 0..BINS {
+                    let p = expected[b];
+                    let sd = (n as f64 * p * (1.0 - p)).sqrt().max(1.0);
+                    let z = (counts[b] as f64 - n as f64 * p) / sd;
+                    assert!(
+                        z.abs() < 5.0,
+                        "{name} at {e:e} eV, bin {b}: {} sampled against {:.1} (z {z:.1})",
+                        counts[b],
+                        n as f64 * p
+                    );
+                }
+            }
+        }
     }
 }

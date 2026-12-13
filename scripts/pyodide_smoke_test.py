@@ -27,6 +27,11 @@ served here adds them to each `version.json` (what the converter's
 and the fetcher answers `Range` requests as the origin does: one range as the
 bytes alone, several as `multipart/byteranges`.
 
+The same model is then written with `to_vtkhdf`. The HDF5 writer is part of
+the wheel (pure Rust, no HDF5 C library), so this is the check that it also
+runs on Emscripten's filesystem, including the two-block file that is written
+by editing a skeleton in place.
+
 `publish`, `origin` and `check_release_requests` are shared with
 `pyodide_smoke_test_yani.py`, which serves the yani wheel the same release
 with the transmutation chain added.
@@ -36,13 +41,19 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
+import time
 
 ORIGIN = "https://yamc-data.xsplot.com/"
 KEYWORD = "endf-b8.1"
 RELEASE = "2026-01-01"
-# How every request for the pointer starts: a cache-busting query follows, so
-# the CDN's edge cannot answer it with an old copy (`pointer_url` in
-# yamc-nuclide's release.rs).
+# How every request for the pointer starts: the number of the one-hour
+# window the request is made in follows, so the CDN's edge cannot answer it
+# with a copy older than that (`pointer_url` in yamc-nuclide's release.rs).
+# The length of a window in seconds, `POINTER_WINDOW_SECONDS` there.
+POINTER_WINDOW_SECONDS = 3600
+# The window this script started in: no request of its run names an earlier one.
+FIRST_WINDOW = int(time.time()) // POINTER_WINDOW_SECONDS
 POINTER = f"{ORIGIN}{KEYWORD}/latest.json?release-check="
 # The nuclides the model below is made of, the only ones the release carries.
 NUCLIDES = ("Li6",)
@@ -199,8 +210,8 @@ def origin(objects):
 
 
 def check_release_requests(requests):
-    """Exit unless the run asked for the pointer first, with a cache-busting
-    query, and for everything else plainly.
+    """Exit unless the run asked for the pointer first, with the query of a
+    window the run was in, and for everything else plainly.
 
     Args:
         requests: The `(url, range)` pairs the fetcher was asked for, in order.
@@ -208,15 +219,43 @@ def check_release_requests(requests):
     if not requests:
         sys.exit("the data fetcher was never called")
     first = requests[0][0]
-    bust = first.removeprefix(POINTER)
-    if bust == first or len(bust) != 16 or any(c not in "0123456789abcdef" for c in bust):
+    window = first.removeprefix(POINTER)
+    # The clock can cross into the next window while the run is going.
+    last_window = int(time.time()) // POINTER_WINDOW_SECONDS
+    if (
+        window == first
+        or not (window.isascii() and window.isdigit())
+        or not FIRST_WINDOW <= int(window) <= last_window
+    ):
         sys.exit(
-            f"the first request was {first}, not the release pointer with a "
-            "cache-busting query"
+            f"the first request was {first}, not the release pointer with the "
+            f"query of a window from {FIRST_WINDOW} to {last_window}"
         )
     queried = [url for url, _ in requests[1:] if "?" in url]
     if queried:
         sys.exit(f"only the pointer carries a query string, but so did {queried}")
+
+
+def check_vtkhdf(model):
+    """Write the geometry and the two-block model file; exit if either is not
+    an HDF5 file holding what it should."""
+    with tempfile.TemporaryDirectory() as folder:
+        geometry_path = os.path.join(folder, "geometry.vtkhdf")
+        model.geometry.to_vtkhdf(geometry_path, resolution=1000)
+        model_path = os.path.join(folder, "model.vtkhdf")
+        model.to_vtkhdf(model_path, resolution=1000, samples=100)
+        for path, names in (
+            (geometry_path, (b"VTKHDF", b"CellData", b"material_id")),
+            (model_path, (b"VTKHDF", b"Assembly", b"geometry", b"source", b"Points")),
+        ):
+            with open(path, "rb") as f:
+                content = f.read()
+            if not content.startswith(b"\x89HDF\r\n\x1a\n"):
+                sys.exit(f"{os.path.basename(path)} is not an HDF5 file")
+            missing = [name.decode() for name in names if name not in content]
+            if missing:
+                sys.exit(f"{os.path.basename(path)} has no {missing}")
+            print(f"{os.path.basename(path)}: {len(content)} bytes")
 
 
 def main(fixtures):
@@ -270,6 +309,8 @@ def main(fixtures):
         if not asked or any(r is None for r in asked):
             sys.exit(f"{section} was not fetched as byte ranges: {asked}")
         print(f"{section}: {len(asked)} ranged request(s), {asked[0]}")
+
+    check_vtkhdf(model)
 
 
 if __name__ == "__main__":

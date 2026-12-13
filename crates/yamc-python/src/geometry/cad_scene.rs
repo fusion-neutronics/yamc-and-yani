@@ -242,19 +242,24 @@ type ConformSolid = (Vec<usize>, Vec<[usize; 4]>);
 /// surface triangles, the index in ``surface`` each came from, the solids with
 /// their refined surface lists and repaired tets, and
 /// ``(edges_split, cones, surface_triangles_refined, conflicts, skipped_solids,
-/// reverted)``.
+/// reverted, patches_adopted)``. ``labels``, one per surface triangle (its CAD
+/// face), lets a flat patch of one face that a solid's tets triangulate their
+/// own way take that triangulation whole; a ``surface`` index can then be
+/// missing from the returned origins, its triangle gone into the patch.
 #[gen_stub_pyfunction]
 #[pyfunction]
+#[pyo3(signature = (vertices, surface, solids, labels=None))]
 pub fn conform_tet_meshes(
     py: Python<'_>,
     vertices: Vec<[f64; 3]>,
     surface: Vec<[usize; 3]>,
     solids: Vec<ConformSolid>,
+    labels: Option<Vec<usize>>,
 ) -> (
     Vec<[usize; 3]>,
     Vec<usize>,
     Vec<ConformSolid>,
-    (usize, usize, usize, usize, usize, bool),
+    (usize, usize, usize, usize, usize, bool, usize),
 ) {
     py.detach(|| {
         let mut surface = surface;
@@ -263,7 +268,13 @@ pub fn conform_tet_meshes(
             .into_iter()
             .map(|(surface, tets)| SolidTets { tets, surface })
             .collect();
-        let st = make_conformal(&vertices, &mut surface, &mut parent, &mut solids);
+        let st = make_conformal(
+            &vertices,
+            &mut surface,
+            &mut parent,
+            &mut solids,
+            labels.as_deref(),
+        );
         (
             surface,
             parent,
@@ -275,6 +286,7 @@ pub fn conform_tet_meshes(
                 st.conflicts,
                 st.skipped_solids,
                 st.reverted,
+                st.patches_adopted,
             ),
         )
     })

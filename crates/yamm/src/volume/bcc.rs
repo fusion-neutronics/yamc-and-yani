@@ -10,12 +10,14 @@ use super::aabb_bvh::TriangleBvh;
 /// where h = target_edge_length * sqrt(3)/2 (BCC cell size that produces
 /// edges of approximately target_edge_length in the Delaunay tet mesh).
 ///
-/// Points are filtered to keep only those strictly inside the boundary.
+/// Points are filtered to keep only those strictly inside the boundary and
+/// at least `clearance` times `target_edge_length` from it.
 /// Uses a BVH for O(log n) inside/outside tests and nearest-point queries.
 pub fn generate_bcc_interior_points(
     boundary_vertices: &[[f64; 3]],
     boundary_triangles: &[[usize; 3]],
     target_edge_length: f64,
+    clearance: f64,
 ) -> Vec<[f64; 3]> {
     let h = target_edge_length * 2.0 / 3.0_f64.sqrt();
     let (min_bb, max_bb) = bounding_box(boundary_vertices);
@@ -41,7 +43,7 @@ pub fn generate_bcc_interior_points(
     }
 
     let margin = target_edge_length * 0.5;
-    let margin_sq = margin * margin * 0.25;
+    let margin_sq = (clearance * target_edge_length).powi(2);
 
     // Build a coarse occupancy grid to skip BCC candidates in empty regions.
     // For thin geometries (e.g., toroidal coils), this can reject 90%+ of
@@ -160,7 +162,7 @@ pub fn generate_bcc_interior_points(
     // Filter candidates: must be inside boundary and far enough from surface.
     // Use BVH nearest_point_on_surface (O(log n)) instead of O(n) vertex scan.
     // Parallelize with rayon for large candidate sets.
-    eprintln!(
+    crate::progress!(
         "    [bcc] {} candidates, {} boundary tris, filtering...",
         candidates.len(),
         boundary_triangles.len()
@@ -179,7 +181,7 @@ pub fn generate_bcc_interior_points(
     retain_candidates(&mut candidates, is_interior);
     let mut points = candidates;
 
-    eprintln!(
+    crate::progress!(
         "    [bcc] filtered to {} interior points in {:.1}s",
         points.len(),
         t_filter.elapsed().as_secs_f64()
@@ -353,7 +355,7 @@ mod tests {
             let [u, v, w] = *point;
             *point = [10.0 * u, 10.0 * u + 0.4 * v, w];
         }
-        let run = || generate_bcc_interior_points(&vertices, &triangles, 0.1);
+        let run = || generate_bcc_interior_points(&vertices, &triangles, 0.1, 0.25);
         let one = rayon::ThreadPoolBuilder::new()
             .num_threads(1)
             .build()
@@ -409,7 +411,7 @@ mod tests {
     #[test]
     fn bcc_generates_interior_points() {
         let (verts, tris) = unit_cube();
-        let points = generate_bcc_interior_points(&verts, &tris, 0.3);
+        let points = generate_bcc_interior_points(&verts, &tris, 0.3, 0.25);
         assert!(
             !points.is_empty(),
             "Should generate interior points for a unit cube"
@@ -426,7 +428,7 @@ mod tests {
     fn bcc_no_points_for_tiny_target() {
         let (verts, tris) = unit_cube();
         // With a very large target edge length relative to the box, should get few/no interior points
-        let points = generate_bcc_interior_points(&verts, &tris, 5.0);
+        let points = generate_bcc_interior_points(&verts, &tris, 5.0, 0.25);
         // May or may not generate points depending on margin, but shouldn't panic
         let _ = points;
     }

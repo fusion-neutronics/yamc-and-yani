@@ -190,13 +190,12 @@ fn extractors_pack_w_relaxation_and_form_factors_for_poly_w() {
     );
 
     // Atomic relaxation / photoelectric subshells: the extractor packs one slab per
-    // element, so W's OWN slab must carry W's subshells. W has ~22 subshells
-    // (capped at the MAX_AR_SHELLS=16 GPU limit); H has 1, C has 4. Comparing
+    // element, so W's OWN slab must carry W's subshells: all of W's 22, since
+    // the pack's stride is the most subshells of any element; H has 1, C has 4. Comparing
     // W's slab in the poly+W pack against a W-only pack (slab 0 = W) and an
     // H-only pack (slab 0 = H) is the direct signature that W's photoelectric
     // subshell + relaxation cascade (and hence W's K-fluorescence emission,
     // when the data carries relaxation transitions) is packed for selection.
-    use yamc_gpu::photon::xs::atomic_relaxation_xs::MAX_AR_SHELLS;
     let n_grid = log_grid.len();
     let w_idx_el = mat[w_idx].1.clone();
     let w_only = vec![vec![("W".to_string(), w_idx_el, mat[w_idx].2)]];
@@ -208,6 +207,11 @@ fn extractors_pack_w_relaxation_and_form_factors_for_poly_w() {
         ar.n_shells[w_slab], ar_w.n_shells[0],
         "W's slab relaxation shell count should equal W-only's ({} vs W={}, H={})",
         ar.n_shells[w_slab], ar_w.n_shells[0], ar_h.n_shells[0]
+    );
+    assert_eq!(
+        ar.n_shells[w_slab] as usize,
+        mat[w_idx].1.shells.len(),
+        "W's slab must keep every one of W's subshells"
     );
     assert!(
         ar.n_shells[w_slab] > ar_h.n_shells[0],
@@ -229,16 +233,17 @@ fn extractors_pack_w_relaxation_and_form_factors_for_poly_w() {
         .map(|(i, _)| i)
         .unwrap();
     // K-shell is subshell index 0: PE-XS layout is
-    // (m * n_grid + i_grid) * MAX_AR_SHELLS + s. W is slab `w_slab` in the
+    // (m * n_grid + i_grid) * shell_stride + s. W is slab `w_slab` in the
     // poly+W pack and slab 0 in the W-only pack; s = 0.
-    let k0_w = (w_slab * n_grid + i10) * MAX_AR_SHELLS;
+    let k0_w = (w_slab * n_grid + i10) * ar.shell_stride;
     // W-only / H-only packs have W / H at slab 0, so their K-shell slot is
-    // simply `i10 * MAX_AR_SHELLS`.
-    let k0_slab0 = i10 * MAX_AR_SHELLS;
+    // simply `i10 * shell_stride` of their own pack.
+    let k0_w_only = i10 * ar_w.shell_stride;
+    let k0_h_only = i10 * ar_h.shell_stride;
     assert_eq!(
-        ar.pe_subshell_xs_log[k0_w], ar_w.pe_subshell_xs_log[k0_slab0],
+        ar.pe_subshell_xs_log[k0_w], ar_w.pe_subshell_xs_log[k0_w_only],
         "W-slab K-shell PE XS should equal W-only's, not H-only's ({})",
-        ar_h.pe_subshell_xs_log[k0_slab0]
+        ar_h.pe_subshell_xs_log[k0_h_only]
     );
 
     // Incoherent form factor + pair production must also be populated on W's

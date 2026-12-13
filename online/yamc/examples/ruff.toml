@@ -1,0 +1,3 @@
+# These scripts run inside yamc-online, whose worker installs `show()` in
+# builtins (see online/yamc/src/worker.js), so it is defined when they run.
+builtins = ["show"]

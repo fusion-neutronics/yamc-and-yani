@@ -1,0 +1,200 @@
+"""generate_shutdown_dose_weight_windows and simulate_shutdown_dose(weight_windows=...).
+
+An iron ball (the body "rod") in a void hall is irradiated by 14 MeV neutrons
+at the origin and scored in a box just above it; one step moves it 200 cm up.
+"""
+import numpy as np
+import pytest
+import yamc
+
+CHAIN = "tests/transmutation-endf-b8.1-sfr.arrow"
+
+
+@pytest.fixture(autouse=True)
+def _chain():
+    yamc.transmutation_decay_data = CHAIN
+    yamc.transmutation_reactions = CHAIN
+    yamc.transmutation_fission_yields = CHAIN
+
+
+def _model():
+    iron = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
+    iron.read_nuclear_data({"Fe56": "tests/Fe56.arrow"}, photon_data={"Fe": "tests/Fe.arrow"})
+    ball = yamc.Cell(name="rod", region=yamc.Sphere(radius=5.0).below, material=iron)
+    world = yamc.Sphere(radius=400.0, boundary="vacuum")
+    hall = yamc.Cell(name="space", region=world.below,
+                     bodies=[yamc.Body(name="rod", cells=[ball])])
+    source = yamc.NeutronSource(position=(0, 0, 0), energy=yamc.sources.Discrete([14.06e6], [1.0]))
+    return yamc.Model(geometry=yamc.Geometry([hall]), source=source, verbose=[])
+
+
+def _schedule(moved=(0, 0, 200)):
+    return yamc.PulseSchedule([
+        yamc.Pulse(rate=1e12, duration=(1, "h")),
+        yamc.Cooldown(duration=(1, "h")),
+        yamc.Cooldown(duration=(1, "d")),
+        yamc.Cooldown(duration=(1, "h"), layout={"rod": moved}),
+    ])
+
+
+def _tally():
+    mesh = yamc.RegularRectangularMesh(lower_left=[-10, -10, 6], upper_right=[10, 10, 26],
+                                       shape=[1, 1, 1])
+    return yamc.Tally(scores=["flux"], name="dose", mesh=mesh, particle="photon")
+
+
+@pytest.fixture(scope="module")
+def windows():
+    yamc.transmutation_decay_data = CHAIN
+    yamc.transmutation_reactions = CHAIN
+    yamc.transmutation_fission_yields = CHAIN
+    return yamc.generate_shutdown_dose_weight_windows(
+        _model(), _schedule(), tallies=[_tally()], total_particles=4000, seed=5, threads=2)
+
+
+def test_a_window_per_particle_and_layout(windows):
+    # Irradiated in the first layout only: a neutron window there, none in
+    # the moved one; a photon window in each layout observed.
+    assert windows.window("neutron", 0) is not None
+    assert windows.window("neutron", 3) is None
+    here, there = windows.window("photon", 0), windows.window("photon", 3)
+    assert here is not None and there is not None
+    assert here.particle == "photon"
+    assert len(windows.step_weights) == 4
+    assert all(u > 0 for u in windows.step_weights)
+    g = windows.generation
+    assert g["pilot"]["histories"] > 0 and g["importance"]["histories"] > 0
+    assert g["importance"]["photon_copies"] > 1
+    with pytest.raises(ValueError, match="step 4"):
+        windows.window("photon", 4)
+    with pytest.raises(ValueError, match="particle"):
+        windows.window("proton", 0)
+
+
+def test_generation_reports_how_much_of_the_dose_paths_it_resolved(windows):
+    g = windows.generation
+    fields = g["fields"]
+    # A neutron window in the irradiated layout, a photon window per layout
+    # observed, each with its shares in the same order.
+    assert {(f["particle"], f["layout"]) for f in fields} == {
+        ("neutron", 0), ("photon", 0), ("photon", 1)}
+    shares = g["importance"]["resolved_score_share"]
+    assert len(shares) == len(fields) == len(g["importance"]["known_share"])
+    assert all(0.0 <= s <= 1.0 for s in shares)
+    # diagnose() warns of exactly the windows under half.
+    findings = windows.diagnose()
+    assert all(f["code"] == "importance_paths_unresolved" for f in findings)
+    assert all(f["severity"] == "warning" for f in findings)
+    flagged = {(f["particle"], f["values"]["layout"]) for f in findings}
+    expected = {(f["particle"], float(f["layout"])) for f, s in zip(fields, shares) if s < 0.5}
+    assert flagged == expected
+
+
+def test_generation_reports_what_its_passes_transported(windows):
+    # Each pass says what a history cost it: the decay photons and their
+    # copies, transported without windows, are most of it.
+    g = windows.generation
+    for name in ("pilot", "importance"):
+        p = g[name]
+        assert p["particles"] >= p["histories"] > 0
+        assert p["particles_per_history"] == pytest.approx(p["particles"] / p["histories"])
+        assert p["max_particles_per_history"] >= p["particles_per_history"]
+        assert p["split_copies"] >= 0 and p["histories_at_split_budget"] >= 0
+    # Every decay photon goes as several copies in the importance pass.
+    assert g["importance"]["particles_per_history"] > g["pilot"]["particles_per_history"]
+
+
+def test_windows_save_and_load(windows, tmp_path):
+    path = tmp_path / "sdr.arrow"
+    windows.to_arrow(path)
+    back = yamc.ShutdownDoseWeightWindows.from_arrow(path)
+    assert back.step_weights == windows.step_weights
+    assert back.generation == windows.generation
+    np.testing.assert_array_equal(back.window("photon", 3).lower_bounds,
+                                  windows.window("photon", 3).lower_bounds)
+    assert yamc.ShutdownDoseWeightWindows.from_arrow(windows.to_arrow()).step_weights == \
+        windows.step_weights
+
+
+@pytest.fixture(scope="module")
+def runs(windows):
+    """The dose analog and under the windows, 50,000 histories each."""
+    model, schedule, tally = _model(), _schedule(), _tally()
+    analog = yamc.simulate_shutdown_dose(model, schedule, tallies=[tally],
+                                         total_particles=50_000, seed=11, threads=2)["dose"]
+    windowed = yamc.simulate_shutdown_dose(model, schedule, tallies=[tally],
+                                           total_particles=50_000, seed=12, threads=2,
+                                           weight_windows=windows)["dose"]
+    return analog, windowed
+
+
+def test_the_windowed_dose_matches_the_analog(runs):
+    analog, windowed = runs
+    a, w = np.array(analog.mean)[:, 0], np.array(windowed.mean)[:, 0]
+    sigma = np.hypot(np.array(analog.std_dev)[:, 0], np.array(windowed.std_dev)[:, 0])
+    assert np.all(w > 0)
+    assert np.all(np.abs(w - a) < 5 * sigma), (a, w, sigma)
+
+
+def test_a_run_says_which_steps_a_few_histories_carry(runs):
+    for dose in runs:
+        vov = np.array(dose.variance_of_variance)
+        assert vov.shape == np.array(dose.mean).shape
+        assert np.all(vov >= 0)
+        findings = dose.diagnose()
+        steps = {int(f["values"]["step"]) for f in findings if f["code"] == "step_undersampled"}
+        # Exactly the steps with a scored bin above 0.10.
+        mean = np.array(dose.mean)
+        assert steps == {s for s in range(len(mean)) if np.any((mean[s] != 0) & (vov[s] > 0.1))}
+        for f in findings:
+            assert f["severity"] in ("warning", "info")
+            assert f["message"] and f["suggest"]
+            if f["code"].startswith("step_"):
+                assert f["tally"] == "dose"
+    # What the windows did, as a single-model run reports it.
+    analog, windowed = runs
+    assert analog.weight_window_stats is None
+    stats = windowed.weight_window_stats
+    assert stats["histories"] == 50_000
+    assert stats["particles"] >= stats["histories"]
+    assert stats["split_events"] + stats["roulette_kills"] + stats["roulette_survivals"] > 0
+    # Converting units keeps them.
+    assert analog.to("1/(cm2 s)").diagnose() == analog.diagnose()
+    np.testing.assert_array_equal(analog.to("1/(cm2 s)").variance_of_variance, analog.variance_of_variance)
+
+
+def test_windows_serve_only_their_schedule(windows):
+    other = yamc.PulseSchedule([
+        yamc.Pulse(rate=1e12, duration=(1, "h")),
+        yamc.Cooldown(duration=(1, "h"), layout={"rod": (0, 0, 200)}),
+    ])
+    with pytest.raises(ValueError, match="made for a schedule"):
+        yamc.simulate_shutdown_dose(_model(), other, tallies=[_tally()], total_particles=10,
+                                    weight_windows=windows)
+
+
+@pytest.mark.parametrize("moved, why", [((0, 0, -150), "is moved by"), (None, "is taken out")])
+def test_windows_serve_only_their_layouts(windows, moved, why):
+    # The same steps in layouts numbered alike, but the rod put elsewhere.
+    with pytest.raises(ValueError, match=f"other layouts: at step 3, body 'rod' {why}"):
+        yamc.simulate_shutdown_dose(_model(), _schedule(moved=moved), tallies=[_tally()],
+                                    total_particles=10, weight_windows=windows)
+
+
+def test_windows_are_for_n1s_without_model_windows(windows):
+    with pytest.raises(ValueError, match="n1s"):
+        yamc.simulate_shutdown_dose(_model(), _schedule(), tallies=[_tally()], total_particles=10,
+                                    method="r2s", weight_windows=windows)
+    model = _model()
+    model.variance_reduction = [windows.window("neutron", 0)]
+    with pytest.raises(ValueError, match="model carries weight windows"):
+        yamc.simulate_shutdown_dose(model, _schedule(), tallies=[_tally()], total_particles=10,
+                                    weight_windows=windows)
+    with pytest.raises(ValueError, match="model carries weight windows"):
+        yamc.generate_shutdown_dose_weight_windows(model, _schedule(), tallies=[_tally()],
+                                                   total_particles=100)
+
+
+def test_generation_needs_a_budget():
+    with pytest.raises(ValueError, match="total_particles, max_runtime or both"):
+        yamc.generate_shutdown_dose_weight_windows(_model(), _schedule(), tallies=[_tally()])

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["maturin>=1.14,<2.0"]
+requires = ["maturin>=1.16,<2.0"]
 build-backend = "maturin"
 
 [project]
@@ -16,7 +16,7 @@ license = "MIT OR Apache-2.0"
 # Ship the project's own licenses plus the generated third-party license
 # bundle (regenerated and license-gated in CI by .github/workflows/licenses.yml).
 license-files = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-LICENSES.html"]
-dependencies = []
+dependencies = ["numpy"]
 keywords = ["nuclear", "monte-carlo", "neutronics", "transport", "fusion", "shielding"]
 classifiers = [
     "Programming Language :: Rust",
@@ -31,12 +31,18 @@ classifiers = [
 # against the cadquery-ocp 8 wheel only. yamc.cad already avoids the TopoDS.*_s
 # casts that cadquery-ocp 8 and conda-forge OCP 7.9.3.1 removed.
 cad = ["cadquery>=2.8.0"]
-viz = ["h5py", "numpy"]
 pandas = ["pandas>=2.2"]
 polars = ["polars>=0.20"]
 xarray = ["xarray", "pandas>=2.2"]
-all = ["cadquery>=2.8.0", "numpy", "h5py"]
-dev = ["pytest", "maturin>=1.14", "cadquery>=2.8.0", "numpy", "matplotlib", "tqdm", "pyarrow"]
+all = ["cadquery>=2.8.0"]
+# The two below are for working on yamc, not for using it.
+# test: what the test suite imports, and nothing heavy. CI installs each wheel
+# with it, so this list is the one place a test dependency is added. h5py only
+# reads back the files the VTK-HDF tests write. The CAD tests also need "cad".
+test = ["pytest", "pyarrow", "h5py", "xarray", "pandas>=2.2"]
+# dev: everything for a development checkout: the tests, the build, the CAD
+# tests, the type check of the stubs, and what the examples plot with.
+dev = ["yamc[test]", "maturin>=1.16", "cadquery>=2.8.0", "mypy", "matplotlib", "tqdm"]
 
 [project.urls]
 Homepage = "https://fusion-neutronics.github.io/yamc-and-yani/yamc/"
@@ -48,9 +54,3 @@ Issues = "https://github.com/fusion-neutronics/yamc-and-yani/issues"
 python-source = "python"
 module-name = "yamc._core"
 manifest-path = "../../crates/yamc-python/Cargo.toml"
-# `extension-module` is not a default cargo feature (so the `stub_gen` binary
-# can link libpython); maturin must enable it for every wheel/develop build.
-features = ["yamc-python/extension-module"]
-# Ship the PEP 561 marker + generated type stubs in the wheel (belt-and-braces;
-# python-source already copies the tree, but be explicit for older maturin).
-include = ["python/yamc/py.typed", "python/yamc/**/*.pyi"]

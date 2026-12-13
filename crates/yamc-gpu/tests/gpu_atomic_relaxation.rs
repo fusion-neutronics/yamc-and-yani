@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use yamc_element::photon_arrow::read_photon_interaction_from_arrow;
 use yamc_gpu::common::probes::atomic_relaxation::run_relax_transition;
-use yamc_gpu::{extract_atomic_relaxation_for_gpu, MAX_AR_TRANS};
+use yamc_gpu::extract_atomic_relaxation_for_gpu;
 use yamc_gpu::{GpuContext, GpuInitError};
 
 #[test]
@@ -35,8 +35,20 @@ fn gpu_relax_transition_matches_cdf() {
     let materials = vec![vec![("Fe".to_string(), fe.clone(), 1.0_f64)]];
     let ar = extract_atomic_relaxation_for_gpu(&materials, &fe.energy);
 
+    // Every subshell keeps all of its transitions: none is cut at a fixed
+    // stride, and each CDF ends at 1.
+    let stride = ar.trans_stride;
+    assert_eq!(ar.n_shells[0] as usize, fe.shells.len());
+    for (s, shell) in fe.shells.iter().enumerate() {
+        let nt = ar.n_trans[s] as usize;
+        assert_eq!(nt, shell.transitions.len(), "Fe shell {s} transitions");
+        if nt > 0 {
+            let last = ar.trans_cum_prob[s * stride + nt - 1];
+            assert!((last - 1.0).abs() < 1e-6, "Fe shell {s} CDF ends at {last}");
+        }
+    }
+
     // Pick the shell (material 0) with the most transitions.
-    let stride = MAX_AR_TRANS;
     let mut best_shell = 0usize;
     let mut best_nt = 0u32;
     for (s, &nt) in ar.n_trans.iter().enumerate() {

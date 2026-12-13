@@ -185,14 +185,30 @@ letting it fly on in the wrong volume:
 
 A sound mesh takes neither path, so these checks cost it nothing.
 
-### Mesh inside CSG
+### Bodies inside a host cell
 
-A mesh can fill a CSG cell, with a translation and rotation. Its volumes
-become cells inside the host, and the host's material fills the space between
-them. The next boundary is the nearer of the CSG exit and the mesh crossing.
-The mesh crossing wins only if it is at least $10^{-8}$ cm nearer, so a mesh
-face lying on the host surface does not trap the particle. A mesh that sticks
-out of its host is refused unless clipping is explicitly allowed.
+A body, CSG cells or a mesh in a frame of its own, is placed in a host cell
+by a rigid motion (a rotation, then a translation). Its cells become cells of
+the geometry, and the host's material fills the space around them. A point
+is first located among the ordinary cells; if it falls in a host, each body
+there maps it into its own frame and claims it if one of its cells holds it.
+
+From the host, the next boundary is the nearer of the host's exit and the
+entry into each body whose bounding box the flight reaches: for a CSG body,
+the nearest crossing of any of its surfaces from where the flight enters the
+box (the particle is then located again), for a mesh body the next facet hit.
+From a body's cell it is the nearer of the host's exit and the cell's own
+exit in the body's frame. A body crossing wins only if it is at least
+$10^{-8}$ cm nearer, so a body face lying on the host surface does not trap
+the particle, and a body that sticks out of its host is clipped by the host's
+surfaces. Construction refuses a body that sticks out, unless clipping is
+explicitly allowed, and two bodies of one host that overlap.
+
+A geometry can hold several configurations, each giving every body a
+placement or leaving it out. Every particle carries the index of its
+configuration, and the queries above use that configuration's placements:
+the cells, the bodies' structure and the materials are shared, so a
+configuration costs a few transforms.
 
 ### Boundaries and lost particles
 
@@ -203,7 +219,10 @@ white or periodic boundaries.
 A particle whose cell cannot be found is recorded as lost (position,
 direction, energy, last cell and surface) and killed. The run stops once more
 than `max_lost_particles` (default 10) are lost, because a lost particle
-almost always means a geometry error rather than a rare event.
+almost always means a geometry error rather than a rare event. Before
+transport, 1,000 source particles are sampled on a stream of their own, and a
+source that puts more than `max_lost_particles` of them outside the geometry
+is refused there, since every one of those particles would be lost at birth.
 
 ## Tracking
 
@@ -237,7 +256,7 @@ $(\Sigma_\text{maj} - \Sigma_t)\,\bar{\ell}$, exceeds 1, where $\bar{\ell} = 4V/
 is the mean chord of its bounding box. Thin, dense cells in a mostly light
 model are then tracked by surfaces, and everything else by Woodcock.
 
-Woodcock and hybrid tracking are CPU only and do not support mesh fills.
+Woodcock and hybrid tracking are CPU only and do not support bodies.
 
 ## Neutron collisions
 
@@ -262,8 +281,30 @@ E' = E\,\frac{A^2 + 2A\mu + 1}{(A+1)^2}, \qquad
 \mu_\text{lab} = \frac{1 + A\mu}{\sqrt{A^2 + 2A\mu + 1}}.
 $$
 
-Thermal scattering laws ($S(\alpha,\beta)$) and resonance-corrected elastic
-kernels (DBRC, RVS) are not used.
+Resonance-corrected elastic kernels (DBRC, RVS) are not used.
+
+### Thermal scattering
+
+A nuclide bound by one of its material's thermal scattering tables
+($S(\alpha,\beta)$, set with `s_alpha_beta`) scatters by the table below the
+table's upper energy. There the nuclide's elastic cross section is replaced
+before any collision is sampled, so the flight length, the choice of reaction
+and the kinematics all see the bound data:
+
+$$
+\sigma_\text{el} \leftarrow f\,(\sigma_\text{el,b} + \sigma_\text{inel,b}) + (1-f)\,\sigma_\text{el,free},
+$$
+
+where $f$ is the bound fraction (1 unless the material gives a smaller one). At
+a scatter the bound or free share is chosen in proportion to its cross section;
+a free scatter follows the free gas treatment above. A bound scatter chooses
+elastic or inelastic in proportion to their cross sections, coherent elastic
+from the Bragg edges, incoherent elastic from the Debye-Waller factor, and
+incoherent inelastic from the tabulated outgoing energy and angle
+distributions. Between two table temperatures the bound cross sections are
+blended linearly in $T$ with the same weight as the neutron data, and each
+scatter samples its distributions from one of the two temperatures with that
+weight as its probability. The CPU and GPU share the sampler.
 
 ### Unresolved resonances
 
@@ -387,7 +428,13 @@ default 1). Photons stay analog.
 ### Weight windows
 
 A weight window gives lower and upper weight bounds per mesh voxel and energy
-group, for each particle type. Windows are applied after each collision:
+group, for each particle type. Windows are applied after each collision and,
+under surface tracking, as a particle enters a window voxel with a weight
+more than `crossing_factor` (default 3) times outside that voxel's window
+(`checks` sets where; see [Where windows are
+checked](weight_windows.md#where-windows-are-checked)). At a face the flight
+stops, the window acts and the rest of the flight is sampled afresh, which
+keeps the result unbiased because flights are memoryless. In either place:
 
 - above the upper bound, the particle is split into
   $n = \min(\lceil w / w_u \rceil, n_\text{max})$ copies of weight $w/n$, with
@@ -400,6 +447,144 @@ caps the cost of a badly placed window without changing the expected result;
 the run reports how many histories reached that budget. A particle whose
 weight falls below `weight_floor` plays a roulette with the floor as its
 survival weight, so the floor, like the windows, keeps the expected weight.
+
+#### Aimed scatters
+
+With photon windows (``scatter_aim``, on by default) and photon tallies over
+cells or a mesh, a coherent or incoherent scatter in a window bin with such a
+region in sight (below) draws $n$ outcomes $x_1, \dots, x_n$ (cosine, azimuth, and
+energy before Doppler broadening) from the physical sampler, $n = 8$ for a
+coherent scatter and $n = 2$ for an incoherent one, keeps $x_j$ with
+probability
+
+$$q_j = \frac{I_j + \delta \bar I}{n\,(1 + \delta)\,\bar I}, \qquad \delta = 0.3,$$
+
+($\bar I$ the candidates' mean importance) and multiplies the weight by
+$1/(n q_j)$, at most $(1 + \delta)/\delta$. The Doppler shift is then drawn
+for the cosine kept, as the physical sampler does. As $\sum_j q_j\, f(x_j)/(n
+q_j)$ is the mean of $f$ over the candidates, each drawn physically, every
+score keeps its expectation whatever the importance. The scatter's
+secondaries carry the factor, and so does its heating score.
+
+An incoherent scatter outside the target regions' boxes also draws one
+outcome $x_0$ heading into the box of one of the $T$ regions, chosen
+evenly: half the time at a uniform point of the box, otherwise evenly over
+the solid angle $\Omega_t$ the box fills. Its direction $\Omega$ has density
+
+$$g(\Omega) = \frac{1}{T} \sum_t \left( \frac{\ell_t^{3} - e_t^{3}}{6 V_t}
++ \frac{1}{2 \Omega_t} \right)$$
+
+over the boxes its ray crosses, entering box $t$ (volume $V_t$) at distance
+$e_t$ and leaving at $\ell_t$. A ray grazing a box's edge crosses almost
+none of it, so the first term alone falls to nothing there while $p$ does
+not; the second keeps $g \ge 1/(2 T \Omega_t)$, so $a_0 \le 2 T p\,
+\Omega_t$. A direction even over $\Omega_t$ is drawn on one of the
+triangles the faces facing the scatter split into, chosen in proportion to
+its solid angle ([Van Oosterom and Strackee 1983](#references)), evenly
+over that triangle ([Arvo 1995](#references)). Each candidate then stands for a share $a_j$
+of the expectation: $a_0 = p(\Omega_0)/g(\Omega_0)$, $p$ the physical
+density, and $a_j = 1/n$ for a physical draw whose ray misses every box, $0$
+for one that crosses a box. The draw toward the boxes covers exactly the
+directions into them and the physical draws the rest, so $\sum_j a_j
+f(x_j)$ has the expectation of $f$; the draw toward the boxes finds a narrow
+streaming direction every time, so two physical draws are enough beside it.
+The scatter keeps $x_j$ with probability
+
+$$q_j = \frac{a_j (I_j + \delta \bar I_a)}{(1 + \delta) \sum_k a_k I_k},
+\qquad \bar I_a = \frac{\sum_k a_k I_k}{\sum_k a_k},$$
+
+and multiplies the weight by $a_j / q_j$; with every $a_j = 1/n$ this is the
+pick above. The incoherent sampler draws the cosine $\mu$ from Klein-Nishina,
+density $h(\mu)$, and keeps it with probability $S(x)/S(x_{\max})$, $S$ the
+incoherent scattering function at momentum transfer $x$, so
+
+$$p(\Omega) = \frac{h(\mu)\, S(x) / S(x_{\max})}{2 \pi P}$$
+
+with $P$ the chance a Klein-Nishina draw is kept, not known in closed form.
+The number of Klein-Nishina draws a physical outcome took is independent of
+the cosine it kept and averages to $1/P$, so the mean count over the $n$
+physical draws stands in for $1/P$ and the expectation is unchanged. A
+prompt photon emitted evenly by a neutron collision, a N1S decay photon, and
+a shutdown dose run's copy of one (by the windows of the layout it is copied
+into), is aimed the same way, with $p = 1/4\pi$. So are the two photons of a positron's annihilation,
+together: they leave back to back along an even axis $\Omega$, a candidate
+axis's importance is $I(\Omega) + I(-\Omega)$, and the factor multiplies
+both weights. Their score is the same with the two swapped, so the axis
+drawn toward the boxes counts as drawn at density $\tfrac12 [g(\Omega) +
+g(-\Omega)]$, which covers every axis along which either photon heads into a
+box, and an even axis along which either does stands for nothing.
+A coherent scatter also draws one outcome toward the boxes, beside its
+eight physical ones. Its density is sharply forward at high energy, so a
+draw toward a box seldom lands in the peak, and with $a_0 = p/g$ one that
+does would stand for a large share of the expectation. Its candidates are
+weighed by the balance heuristic instead: each, physical or drawn toward
+the boxes, stands for
+
+$$a_j = \frac{p(\Omega_j)}{n\, p(\Omega_j) + g(\Omega_j)},$$
+
+which is $1/n$ for a physical draw whose ray misses every box and at most
+$1/n$ for any candidate, however sharp the peak, and $\sum_j a_j f(x_j)$
+still has the expectation of $f$. This needs $p$ exactly. The coherent
+sampler draws $t = x^2$ evenly in the integrated form factor $F(t)$ up to
+$t_{\max}$, sets $\mu = 1 - 2t/t_{\max}$ and keeps it with probability
+$(1 + \mu^2)/2$, so
+
+$$p(\Omega) = \frac{F'(t)\, t_{\max}\, (1 + \mu^2)}{8 \pi K}, \qquad
+K = \int_0^{t_{\max}} F'(t) \left(1 - \frac{2t}{t_{\max}} +
+\frac{2t^2}{t_{\max}^2}\right) dt,$$
+
+where $F$ is interpolated linearly between its tabulated points, so $F'$ is
+constant between them and $K$ follows from cumulative sums over the table.
+
+With neutron windows and tallies over cells or a mesh that score neutrons, a
+neutron's elastic scatter is aimed the same way. Its $n = 8$ physical draws
+are whole elastic scatters, cosine and energy together, so off a moving
+target (the free-gas range, a thermal scattering table) their joint
+distribution is kept; the azimuth is redrawn, as the scatter is even in it
+about the incident direction. Off a nuclide of mass ratio $A > 1$ at rest
+(above the free-gas range, not bound by a thermal table) the scatter also
+draws one outcome toward the boxes, its candidates weighed by the balance
+heuristic as a coherent scatter's are (at high energy elastic scattering
+is sharply forward too). The lab density is exact: the sampler draws
+the centre-of-mass cosine $c$ from its tabulated density $f(c)$ (the mixture
+of the two rows bracketing the incident energy), and $\mu = (1 + Ac)/\sqrt{s}$
+with $s = A^2 + 2Ac + 1$, so
+
+$$p(\Omega) = \frac{f(c)}{2 \pi} \frac{dc}{d\mu}, \qquad
+c = \frac{\mu^2 - 1 + \mu \sqrt{A^2 - 1 + \mu^2}}{A}, \qquad
+\frac{dc}{d\mu} = \frac{s^{3/2}}{A^2 (A + c)},$$
+
+and the outcome leaves with energy $E\, s/(A + 1)^2$. Off hydrogen, whose
+target moves at every energy, the eight physical draws stand for $1/n$ each.
+Inelastic scatters are not aimed.
+
+An outcome's importance is the larger of the inverse lower bound of its
+window toward its direction and its streaming importance: the expected
+uncollided track length $L$ along its ray in a target region, over the
+region's mean chord $\bar c$ and the lower bound $w_t$ at the region,
+$L / (\bar c\, w_t)$. A particle kept for its streaming importance is not
+rouletted until its next collision, though above its window it splits as
+any particle does (never in a void), so one that crosses material on its
+way is not carried to the region whole. A bin with lower bound $w$ aims
+only when, from its voxel, an uncollided ray at the middle energy of the
+bin's group carries some region's streaming importance to at least $10/w$:
+ten times the bin's own.
+
+A region is not aimed at when the source's own particles, arriving
+uncollided, carry at least half the source's importance there. Over
+source particles born at $r_i$ with energy $E_i$ (64 of them, taken as
+emitted evenly) and even points $x_k$ of the region's box $V_t$,
+
+$$D_t = \sum_i \frac{V_t}{\bar c\, w_t(E_i)} \left\langle
+\frac{e^{-\tau(r_i, x_k; E_i)}}{4 \pi |x_k - r_i|^2}
+\right\rangle_k, \qquad S = \sum_i \frac{1}{w(r_i, E_i)},$$
+
+$\tau$ the optical depth from $r_i$ to $x_k$ (a point outside the region's
+cell counting zero), $w$ the lower bound where a particle is born and $w_t$
+the lower bound at the region: $D_t$ is what the windows make of the source's
+direct arrivals and $S$ of its whole importance. With $T$ regions, region $t$
+is left to the windows when $T D_t \ge S / 2$. See
+[Aimed scatters](weight_windows.md#aimed-scatters).
 
 ### Generating windows (DeGVR)
 
@@ -485,6 +670,21 @@ delayed-photon scaling of a fission reaction (1 otherwise). A neutron-only run
 scored with `heating-local` therefore deposits, where each photon is born,
 exactly the photon energy a coupled run transports. Where an evaluation gives
 a reaction no photon data, neither has those photons.
+
+The delayed-photon scaling $f_r = (P + D) / P$ takes the prompt and delayed
+photon energies per fission, $P(E)$ and $D(E)$, from the evaluation's fission
+energy release (MF=1/MT=458), so fission emits $P + D$ only where the fission
+photon products carry $P$. Some evaluations' products carry less, or none
+over part of the energy range (ENDF/B-VIII.1's Th232 none below 6 MeV, its
+Np237 none above 549 keV). Others lump fission's photons into their
+nonelastic photon production over part of the range (ENDF/B-VIII.1's Pu240
+above 1.09 MeV): they are emitted, but the delayed-photon scaling, which
+acts on fission channels, does not reach them. The data is used as published; the loader warns
+once per nuclide when the products fall short of $P$ by more than 10% at
+some energy up to 20 MeV, counting photon production lumped on nonelastic as
+fission's where there is any, and [Fission photons short of the fission energy
+release](nuclear_data_libraries.md#fission-photons-short-of-the-fission-energy-release)
+lists them by library.
 
 Photon heating depends on the estimator:
 
@@ -655,39 +855,48 @@ estimate of its statistical uncertainty.
 
 ## Shutdown dose rate
 
-Shutdown dose uses the direct one-step method (D1S). During transport,
-activation reactions that lead (through any decay chain) to a photon emitter
-are treated as prompt photon sources. One decay photon is emitted per
-collision, isotropically, with weight $w\,\sigma_\text{D1S}/\sigma_t$, and
-tagged with its decay path: the emitter alone when the reaction makes it, the
-chain from the reaction product to the emitter (``Cs137>Ba137m``) when it is
-made through decay. The path's branching ratios are in the photon yield. After
-the run, each path's bin is multiplied by its time correction factor, the
-Bateman activity along that path over the irradiation and cooling schedule,
-which carries the time dependence alone. One transport run therefore gives
-the dose at any number of cooling times.
+Shutdown dose uses the novel one-step method (N1S, [Eade et al.
+2022](#references)), published by UKAEA as an extension of the direct one-step
+method (D1S, [Valenza et al. 2001](#references)). As in D1S, activation
+reactions are treated during transport as prompt photon sources; unlike D1S,
+these include every reaction that leads to a photon emitter through any decay
+chain, so the decay gammas of decay products are counted. One decay photon is
+emitted per collision, isotropically, with weight
+$w\,\sigma_\text{N1S}/\sigma_t$, and tagged with its decay path: the emitter
+alone when the reaction makes it, the chain from the reaction product to the
+emitter (``Cs137>Ba137m``) when it is made through decay. The path's branching
+ratios are in the photon yield. After the run, each path's bin is multiplied
+by its time correction factor, the Bateman activity along that path over the
+irradiation and cooling schedule, which carries the time dependence alone. One
+transport run therefore gives the dose at any number of cooling times.
 
-When the machine changes between steps (`simulate_shutdown_dose`), the run is
-split in two. A neutron run per irradiating model records each decay photon at
-birth (history, position, direction, energy, weight, decay path and cell) instead of
-tracking it. A photon run per observing configuration $o$ then makes photon
-history $i$ out of every photon that neutron history $i$ recorded, in every
-irradiating configuration $c$, each moved by its cell's rigid motion
-$T_o T_c^{-1}$ (direction by the rotation alone; dropped if the cell is absent)
-and transported once at its own weight. The history's dose at the end of each
-step $s$ that $o$ observes is formed at the end of the history,
+When the machine changes between steps (`simulate_shutdown_dose`), it is one
+geometry whose bodies have a placement in each configuration the schedule
+uses. A history is one source neutron per irradiation stage $c$ (a distinct
+pair of configuration and source among the pulses), each transported in its
+configuration with decay photons on. A decay photon is not tracked where it is
+born. For every configuration $o$ some step is observed in, its emitter is
+carried by its body's rigid motion $T_o T_c^{-1}$ (the direction by the
+rotation alone; an emitter in a fixed cell stays put, and one whose body is
+absent in $o$ is dropped), and a copy of the photon is transported from there
+in configuration $o$, tagged with its class $(c, o, p)$, $p$ the decay path.
+The history's dose at the end of each step $s$, observed in configuration
+$o(s)$, is formed at the end of the history,
 
 $$
-D_i(s) = \sum_c \sum_p \mathrm{TCF}_{c,p}(s)\, x_{i,c,p},
+D_i(s) = \sum_c \sum_p \mathrm{TCF}_{c,p}(s)\, x_{i,c,o(s),p},
 $$
 
-where $x_{i,c,p}$ is the history's tally of the photons of decay path $p$ recorded
-in configuration $c$, and $\mathrm{TCF}_{c,p}$ uses only that configuration's
-pulses. The histories are independent, so the mean and standard error of
-$D_i(s)$ over them are those of the whole calculation, the neutron stage and
-every correlation within a history included. The photon runs use random-number
-streams independent of the neutron runs', since transporting history $i$'s
-photons on the stream that made them would correlate the two.
+where $x_{i,c,o,p}$ is the history's tally of class $(c, o, p)$, and
+$\mathrm{TCF}_{c,p}$ uses only stage $c$'s pulses. The histories are
+independent, so the mean and standard error of $D_i(s)$ over them are those of
+the whole calculation, the neutron transport and every correlation within a
+history included. For a machine that never changes this is the coupled N1S
+estimator above. Every stage after the first starts from a seed of its own
+derived from the history's, so the stages' neutrons are independent. The
+copies of one decay photon draw the same random numbers in every
+configuration, which correlates the configurations' estimates and reduces the
+variance of their differences (common random numbers).
 
 The rigorous two-step method (R2S, [Chen and Fischer 2002](#references)) is
 offered beside the one-step method. A neutron transport scores every activated
@@ -732,8 +941,9 @@ stays nominal. Secondary distributions, $\bar\nu$ and fission spectra are not
 perturbed, and photon data carries no covariance: a photon inherits its
 neutron's ratios times the change to the cross section of the reaction that
 made it. The ratios are carried through every tracking mode, survival biasing,
-weight windows and MPI. GPU runs, and overlay, mesh and per-nuclide tallies,
-are refused.
+weight windows and MPI. GPU runs, overlay, mesh, per-nuclide and surface
+tallies, and per-tet fields (density factors, temperatures, materials) are
+refused.
 
 A transmutation with the "independent" method takes its uncertainty from its
 one transport: the replica weights above give each replica's rates, the
@@ -756,6 +966,9 @@ sections only beside the statistical source.
 - J. Amanatides and A. Woo, "A fast voxel traversal algorithm for ray
   tracing", Eurographics 1987 Technical Papers (1987),
   [doi:10.2312/egtp.19871000](https://doi.org/10.2312/egtp.19871000).
+- J. Arvo, "Stratified sampling of spherical triangles", Proceedings of
+  SIGGRAPH 95 (1995) 437-438,
+  [doi:10.1145/218380.218500](https://doi.org/10.1145/218380.218500).
 - L. Ballabio, J. Källne and G. Gorini, "Relativistic calculation of fusion
   product spectra for thermonuclear plasmas", Nucl. Fusion 38 (1998)
   1723-1735.
@@ -774,6 +987,10 @@ sections only beside the statistical source.
 - D. W. Dudt and E. Kolemen, "DESC: A stellarator equilibrium solver", Phys.
   Plasmas 27 (2020) 102513,
   [doi:10.1063/5.0020743](https://doi.org/10.1063/5.0020743).
+- T. Eade, S. C. Bradnam and P. Kanth, "A new novel-1-step shutdown dose rate
+  method combining benefits from the rigorous-2-step and direct-1-step
+  methods", Fusion Eng. Des. 181 (2022) 113213,
+  [doi:10.1016/j.fusengdes.2022.113213](https://doi.org/10.1016/j.fusengdes.2022.113213).
 - C. Fausser et al., "Tokamak D-T neutron source models for different plasma
   physics confinement modes", Fusion Eng. Des. 87 (2012) 787,
   [doi:10.1016/j.fusengdes.2012.02.025](https://doi.org/10.1016/j.fusengdes.2012.02.025).
@@ -806,3 +1023,10 @@ sections only beside the statistical source.
   orbital electrons of neutral atoms with Z = 1-100", At. Data Nucl. Data
   Tables 35 (1986) 345-418,
   [doi:10.1016/0092-640X(86)90014-8](https://doi.org/10.1016/0092-640X(86)90014-8).
+- D. Valenza, H. Iida, R. Plenteda and R. T. Santoro, "Proposal of shutdown
+  dose estimation method by Monte Carlo code", Fusion Eng. Des. 55 (2001)
+  411-418,
+  [doi:10.1016/S0920-3796(01)00188-0](https://doi.org/10.1016/S0920-3796(01)00188-0).
+- A. Van Oosterom and J. Strackee, "The solid angle of a plane triangle",
+  IEEE Trans. Biomed. Eng. BME-30 (1983) 125-126,
+  [doi:10.1109/TBME.1983.325207](https://doi.org/10.1109/TBME.1983.325207).

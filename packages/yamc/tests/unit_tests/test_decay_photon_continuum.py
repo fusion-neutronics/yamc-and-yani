@@ -82,9 +82,10 @@ def test_the_contact_dose_integrates_the_continuum(cf252):
 
     Measured when the continuum was first integrated: 0.0614 Gy/h, where
     reading its per-eV values as lines gave 2.46e-5 Gy/h, the x-ray and gamma
-    lines' share. The Rust tests pin the fold itself against a closed form.
+    lines' share, with the constant build-up of 2 of the time. The Rust tests
+    pin the fold itself against a closed form.
     """
-    dose = cf252.contact_dose(by_nuclide=True)
+    dose = cf252.contact_dose(by_nuclide=True, build_up=2.0)
     assert dose["Cf252"] == pytest.approx(0.0614226, rel=1e-5)
 
 

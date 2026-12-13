@@ -525,9 +525,10 @@ fn products_are_named_as_evaluated_and_never_stood_in() {
                 continue;
             };
             let (tz, ta, _) = endf::zam(t).unwrap();
+            let (dz, da) = info.particles().delta();
             assert_eq!(
                 (tz as i64, ta as i64),
-                (z as i64 + info.delta_z, a as i64 + info.delta_a),
+                (z as i64 + dz, a as i64 + da),
                 "{} {} gives {t}",
                 n.name,
                 r.kind

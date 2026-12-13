@@ -26,7 +26,8 @@
 //!   mismatch (scores, filters, bins, estimator, ...) means the merge
 //!   would pool different physical quantities. A material filter's bins
 //!   are matched by the geometry material each id names (its slot, from
-//!   [`RunProvenance::material_slots`]), not by the id: ids are labels,
+//!   [`RunProvenance::material_slots`]), not by the id, and a cell filter's
+//!   by the cell (from [`RunProvenance::cell_slots`]): ids are labels,
 //!   which two builds of one model can give out differently.
 //!
 //! Tallies present in only some of the inputs are carried through with
@@ -370,36 +371,51 @@ fn entry_from_result(r: &Arc<TallyResult>, run_offset: usize) -> Result<Entry, S
     })
 }
 
-/// A material filter bin as two runs are matched on it.
+/// A material or cell filter bin as two runs are matched on it.
 #[derive(Debug, PartialEq, Eq)]
-enum MaterialBin {
-    /// The first slot of the run's geometry holding the material with the
-    /// bin's id. The fingerprint pins what each slot holds.
+enum SlotBin {
+    /// The first slot of the run's geometry holding the material, or the
+    /// cell, with the bin's id. The fingerprint pins what each slot holds.
     Slot(u32),
-    /// An id no material of the run's geometry has: a bin that never scores.
+    /// An id nothing of that kind in the run's geometry has: a bin that
+    /// never scores.
     Absent(u32),
 }
 
-/// Take the ids out of every material filter of `config`, returning each
-/// filter's bins as the materials they name in `run`, the run the ids were
-/// given in.
-fn material_bins(config: &mut TallySerde, run: Option<&RunProvenance>) -> Vec<Vec<MaterialBin>> {
-    config
-        .filters
-        .iter_mut()
-        .filter_map(|filter| match filter {
-            Filter::Material(f) => Some(
-                std::mem::take(&mut f.material_ids)
-                    .into_iter()
-                    .map(|id| match run.and_then(|r| r.material_slots.get(&id)) {
-                        Some(&slot) => MaterialBin::Slot(slot),
-                        None => MaterialBin::Absent(id),
-                    })
-                    .collect(),
-            ),
-            _ => None,
-        })
-        .collect()
+/// Each filter's bins, as the geometry objects they name.
+#[derive(Debug, PartialEq, Eq, Default)]
+struct NamedBins {
+    materials: Vec<Vec<SlotBin>>,
+    cells: Vec<Vec<SlotBin>>,
+}
+
+/// Take the ids out of every material and cell filter of `config`,
+/// returning each filter's bins as the materials and cells they name in
+/// `run`, the run the ids were given in.
+fn named_bins(config: &mut TallySerde, run: Option<&RunProvenance>) -> NamedBins {
+    let as_slots = |ids: Vec<u32>, slots: Option<&std::collections::BTreeMap<u32, u32>>| {
+        ids.into_iter()
+            .map(|id| match slots.and_then(|s| s.get(&id)) {
+                Some(&slot) => SlotBin::Slot(slot),
+                None => SlotBin::Absent(id),
+            })
+            .collect()
+    };
+    let mut bins = NamedBins::default();
+    for filter in &mut config.filters {
+        match filter {
+            Filter::Material(f) => bins.materials.push(as_slots(
+                std::mem::take(&mut f.material_ids),
+                run.map(|r| &r.material_slots),
+            )),
+            Filter::Cell(f) => bins.cells.push(as_slots(
+                std::mem::take(&mut f.cell_ids),
+                run.map(|r| &r.cell_slots),
+            )),
+            _ => {}
+        }
+    }
+    bins
 }
 
 /// Merge `incoming` into the accumulator entry for the same key. `runs` is
@@ -414,12 +430,12 @@ fn merge_into(
     // Configuration equality (`Tally::eq`'s TallySerde projection: scores
     // incl. order, filters and their bin edges, estimator, multiply_density,
     // nuclides, ...) plus the result shape must agree, otherwise the merge
-    // would pool different physical quantities. Material filters are
-    // compared by the materials they name, not by id.
+    // would pool different physical quantities. Material and cell filters
+    // are compared by the materials and cells they name, not by id.
     let first_run = |run_indices: &[usize]| run_indices.first().and_then(|&i| runs.get(i));
     let (mut acc_config, mut incoming_config) = (acc.tally.to_serde(), incoming.tally.to_serde());
-    let acc_bins = material_bins(&mut acc_config, first_run(&acc.run_indices));
-    let incoming_bins = material_bins(&mut incoming_config, first_run(&incoming.run_indices));
+    let acc_bins = named_bins(&mut acc_config, first_run(&acc.run_indices));
+    let incoming_bins = named_bins(&mut incoming_config, first_run(&incoming.run_indices));
     if acc_config != incoming_config {
         return Err(format!(
             "cannot combine: tallies named {} have different configurations (scores, \
@@ -427,11 +443,19 @@ fn merge_into(
             key_display(key)
         ));
     }
-    if acc_bins != incoming_bins {
+    if acc_bins.materials != incoming_bins.materials {
         return Err(format!(
             "cannot combine: tallies named {} filter on different materials. A material \
              filter's bins are matched by the geometry material each id names, not by the \
              id, and here they name different ones",
+            key_display(key)
+        ));
+    }
+    if acc_bins.cells != incoming_bins.cells {
+        return Err(format!(
+            "cannot combine: tallies named {} filter on different cells. A cell filter's \
+             bins are matched by the geometry cell each id names, not by the id, and here \
+             they name different ones",
             key_display(key)
         ));
     }
@@ -539,10 +563,13 @@ mod tests {
             seed,
             n_histories: 0,
             elapsed_secs: 1.0,
+            transport_secs: None,
             fingerprint: fingerprint.into(),
             data_libraries: BTreeMap::new(),
             data_releases: BTreeMap::new(),
             material_slots: BTreeMap::new(),
+            cell_slots: BTreeMap::new(),
+            weight_windows: BTreeMap::new(),
             compute: "cpu".into(),
             yamc_version: "test".into(),
             mpi_size: 1,
@@ -977,6 +1004,59 @@ mod tests {
         assert!(combine_results(&[&c, &d]).is_ok());
         let err = combine_results(&[&a, &c]).unwrap_err();
         assert!(err.contains("filter on different materials"), "got: {err}");
+    }
+
+    fn cell_tally(ids: &[u32]) -> Arc<Tally> {
+        let mut t = Tally::new();
+        t.scores = vec![Score::Flux(FluxScore)];
+        t.name = Some("by_cell".into());
+        t.filters.push(Filter::Cell(crate::CellFilter {
+            cell_ids: ids.to_vec(),
+        }));
+        t.reset_accumulation();
+        Arc::new(t)
+    }
+
+    /// A run whose geometry holds the cell with id `slots[i].0` in slot
+    /// `slots[i].1`.
+    fn run_with_cell_slots(seed: u64, slots: &[(u32, u32)]) -> RunProvenance {
+        RunProvenance {
+            cell_slots: slots.iter().copied().collect(),
+            ..run(seed, "fp")
+        }
+    }
+
+    #[test]
+    fn cell_filters_match_by_the_cell_not_the_id() {
+        // Two builds of one model: the cells in slots 0 and 1 have ids 3, 4
+        // in the first and 11, 12 in the second.
+        let a = sim(
+            vec![result_from_samples(cell_tally(&[4, 3]), &[1.0, 2.0], 1.0)],
+            vec![run_with_cell_slots(1, &[(3, 0), (4, 1)])],
+        );
+        let b = sim(
+            vec![result_from_samples(cell_tally(&[12, 11]), &[3.0], 1.0)],
+            vec![run_with_cell_slots(2, &[(11, 0), (12, 1)])],
+        );
+        let (c, _) = combine_results(&[&a, &b]).unwrap();
+        let r = c.get_by_name("by_cell").unwrap();
+        assert_eq!(r.n_histories, 3);
+        assert_eq!(r.tally, cell_tally(&[4, 3]));
+    }
+
+    #[test]
+    fn cell_filters_naming_different_cells_are_refused() {
+        let a = sim(
+            vec![result_from_samples(cell_tally(&[3]), &[1.0, 2.0], 1.0)],
+            vec![run_with_cell_slots(1, &[(3, 0), (4, 1)])],
+        );
+        // Same id, but it names the cell in slot 1 in this run.
+        let b = sim(
+            vec![result_from_samples(cell_tally(&[3]), &[3.0], 1.0)],
+            vec![run_with_cell_slots(2, &[(4, 0), (3, 1)])],
+        );
+        let err = combine_results(&[&a, &b]).unwrap_err();
+        assert!(err.contains("filter on different cells"), "got: {err}");
     }
 
     #[test]

@@ -1,5 +1,8 @@
 # Tallies
 
+!!! example "See it in use"
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md).
+
 ### Scores
 
 Tallies accumulate results during particle transport. Scores can be specified by name or ENDF MT number.
@@ -32,7 +35,7 @@ By default a tally is macroscopic: cross sections are multiplied by the cell's a
 The type of ``response`` selects the regime:
 
 - ``response="Si28"`` or ``response=["Li6", "Li7"]``: microscopic cross sections (barns) at unit density, with one result bin per nuclide. Weighting by atom density is left to post-processing.
-- ``response=<Material>``: the material's macroscopic response, weighting each nuclide's microscopic XS by its real atom density and collapsing to a single combined bin (e.g. a SiO2 dose map). No post-processing is needed.
+- ``response=<Material>``: the material's macroscopic response, weighting each nuclide's microscopic XS by its real atom density and collapsing to a single combined bin (e.g. a SiO2 dose map). No post-processing is needed: per-mass units such as ``"Gy/s"`` divide by the response material's mass in each cell or mesh element (see [unit conversion](results.md)).
 
 <!-- doctest: skip -->
 ```python
@@ -102,6 +105,9 @@ print(tally.estimator)  # "track-length" or "collision"
 Each tally reports a per-bin standard deviation alongside its mean. Variance is estimated with per-history Welford accumulation: each source-particle history is one variance sample, each rayon worker updates its private scratch online with Welford's algorithm, and a pairwise reduction then combines the workers. There are no user settings for this (no batch size and no choice of method).
 
 ### Spatial binning
+
+<!-- run-online: water_shield -->
+<!-- run-online: mesh_tally -->
 
 Each tally scores in one spatial domain family: cells, materials, mesh, or unstructured mesh. ``cells`` and ``materials`` are mutually exclusive: a single tally cannot bin over both.
 
@@ -201,9 +207,9 @@ tally = yamc.Tally(scores=["flux"], cells=cell, energy_group_structure="VITAMIN-
 | ``CCFE-24-PHOTON`` | 24 | 1 keV to 20 MeV | photon structure |
 | ``VITAMIN-J-42`` | 42 | 1 keV to 50 MeV | photon structure |
 
-Two of them, ``SCALE-252`` and ``SHEM-361``, have a lowest boundary of exactly 0 eV. That is OpenMC's value and is kept, but it sits below the 1e-5 eV floor of the transport data, so treat their bottom bin as open-ended rather than as a real energy range.
+Two of them, ``SCALE-252`` and ``SHEM-361``, have a lowest boundary of exactly 0 eV. That is the published value and is kept, but it sits below the 1e-5 eV floor of the transport data, so treat their bottom bin as open-ended rather than as a real energy range.
 
-Passing a name that is not in the table raises an error listing the valid names, so a typo cannot silently select a different structure. Every name except ``CCFE-24-PHOTON`` carries the same boundaries as OpenMC's ``openmc.mgxs.GROUP_STRUCTURES`` entry of that name, so a spectrum tabulated for one code can be handed to the other without re-binning.
+Passing a name that is not in the table raises an error listing the valid names, so a typo cannot silently select a different structure. Every name except ``CCFE-24-PHOTON`` carries the standard published boundaries of that name, so a spectrum tabulated on a structure of the same name elsewhere needs no re-binning.
 
 The structures can also be read as data, so a multigroup result can be plotted or folded against the energies it was scored on:
 

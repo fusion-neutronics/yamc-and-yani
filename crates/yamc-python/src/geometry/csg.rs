@@ -8,8 +8,20 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PySequence};
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
-/// Result of a stochastic volume calculation: the estimated `volume`, its
-/// `std_dev`, and the number of `num_hits` sampled inside the cell.
+/// Result of a volume calculation.
+///
+/// Attributes:
+///     volume: The volume (cm³).
+///     std_dev: Its standard deviation. For ``stop_reason="no_hits"``, the
+///         95% upper bound on the volume instead: ``3 / samples`` of the box
+///         sampled.
+///     num_hits: Samples that landed inside.
+///     samples: Points drawn in the box this volume was sampled in.
+///     stop_reason: ``"analytical"`` for an exact volume (``std_dev`` 0,
+///         nothing sampled), ``"samples"`` (the sample count was taken),
+///         ``"relative_error"`` (the target was reached), ``"max_runtime"``
+///         (time ran out) or ``"no_hits"`` (no sample landed inside: the
+///         volume is 0, below ``std_dev``).
 #[gen_stub_pyclass]
 #[pyclass(module = "yamc._core", name = "VolumeResult", from_py_object)]
 #[derive(Clone)]
@@ -20,6 +32,10 @@ pub struct PyVolumeResult {
     pub std_dev: f64,
     #[pyo3(get)]
     pub num_hits: u64,
+    #[pyo3(get)]
+    pub samples: u64,
+    #[pyo3(get)]
+    pub stop_reason: &'static str,
 }
 
 #[gen_stub_pymethods]
@@ -27,62 +43,175 @@ pub struct PyVolumeResult {
 impl PyVolumeResult {
     fn __repr__(&self) -> String {
         format!(
-            "VolumeResult(volume={}, std_dev={}, num_hits={})",
-            self.volume, self.std_dev, self.num_hits
+            "VolumeResult(volume={}, std_dev={}, num_hits={}, samples={}, stop_reason='{}')",
+            self.volume, self.std_dev, self.num_hits, self.samples, self.stop_reason
         )
     }
 }
 
-/// Compute a single-bin stochastic volume estimate.
+impl PyVolumeResult {
+    /// An exact volume.
+    pub fn analytical(volume: f64) -> Self {
+        Self {
+            volume,
+            std_dev: 0.0,
+            num_hits: 0,
+            samples: 0,
+            stop_reason: "analytical",
+        }
+    }
+
+    /// A sampled volume.
+    pub fn sampled(r: &yamc::stochastic_volume::VolumeResult) -> Self {
+        Self {
+            volume: r.volume,
+            std_dev: r.std_dev,
+            num_hits: r.num_hits,
+            samples: r.samples,
+            stop_reason: r.stop_reason.as_str(),
+        }
+    }
+}
+
+/// The stop conditions of a volume call, checked.
+pub fn stop_conditions(
+    samples: Option<u64>,
+    max_runtime: Option<&Bound<'_, PyAny>>,
+    relative_error: Option<f64>,
+) -> PyResult<yamc::stochastic_volume::StopConditions> {
+    if samples == Some(0) {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "samples must be positive",
+        ));
+    }
+    if let Some(r) = relative_error
+        && !(r > 0.0 && r.is_finite())
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "relative_error must be a positive number, got {r}"
+        )));
+    }
+    Ok(yamc::stochastic_volume::StopConditions {
+        samples,
+        max_runtime: max_runtime
+            .map(crate::distribution::parse_duration)
+            .transpose()?,
+        relative_error,
+    })
+}
+
+/// One pair of overlapping cells found by :meth:`Geometry.check_overlaps`:
+/// their ids, the estimated `volume` (cm³) they share, its `std_dev`, and the
+/// number of sampled points (`num_hits`) found in both.
+#[gen_stub_pyclass]
+#[pyclass(module = "yamc._core", name = "CellOverlap", from_py_object)]
+#[derive(Clone)]
+pub struct PyCellOverlap {
+    #[pyo3(get)]
+    pub cell_ids: (u32, u32),
+    #[pyo3(get)]
+    pub volume: f64,
+    #[pyo3(get)]
+    pub std_dev: f64,
+    #[pyo3(get)]
+    pub num_hits: u64,
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PyCellOverlap {
+    fn __repr__(&self) -> String {
+        format!(
+            "CellOverlap(cell_ids={:?}, volume={}, std_dev={}, num_hits={})",
+            self.cell_ids, self.volume, self.std_dev, self.num_hits
+        )
+    }
+}
+
+/// What :meth:`Geometry.check_overlaps` found.
 ///
-/// Resolves the bounding box (user-provided or `default_bbox`), runs
-/// [`calculate_stochastic_volumes`](yamc::stochastic_volume::calculate_stochastic_volumes)
-/// with the given classifier, and returns a [`PyVolumeResult`].
+/// Attributes:
+///     overlaps: Each overlapping pair of cells, as a :class:`CellOverlap`.
+///     gap_volume: Estimated volume (cm³) inside the geometry's vacuum
+///         boundary that no cell holds, or None when the geometry has no
+///         vacuum boundary to test against.
+///     gap_std_dev: Standard deviation of ``gap_volume``, or None.
+///     missed_volume: An overlap or gap smaller than this (cm³) may have
+///         gone unseen: ``3 / samples`` of the geometry's box, the 95% bound
+///         for no hits. 0 when exact volumes settled the check.
+///     samples: Points sampled, over every box.
+///     stop_reason: ``"analytical"`` (the cells' exact volumes add up to the
+///         volume inside the vacuum boundary, so nothing was sampled),
+///         ``"samples"`` or ``"max_runtime"``.
+#[gen_stub_pyclass]
+#[pyclass(module = "yamc._core", name = "OverlapReport", from_py_object)]
+#[derive(Clone)]
+pub struct PyOverlapReport {
+    #[pyo3(get)]
+    pub overlaps: Vec<PyCellOverlap>,
+    #[pyo3(get)]
+    pub gap_volume: Option<f64>,
+    #[pyo3(get)]
+    pub gap_std_dev: Option<f64>,
+    #[pyo3(get)]
+    pub missed_volume: f64,
+    #[pyo3(get)]
+    pub samples: u64,
+    #[pyo3(get)]
+    pub stop_reason: &'static str,
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PyOverlapReport {
+    fn __repr__(&self) -> String {
+        format!(
+            "OverlapReport(overlaps={}, gap_volume={:?}, missed_volume={}, samples={}, stop_reason='{}')",
+            self.overlaps.len(),
+            self.gap_volume,
+            self.missed_volume,
+            self.samples,
+            self.stop_reason
+        )
+    }
+}
+
+/// A single volume: `exact` where known, else sampled in `bounding_box`
+/// (or `default_bbox`) until `stop`.
 pub fn compute_single_volume(
-    samples: u64,
+    exact: Option<f64>,
+    stop: yamc::stochastic_volume::StopConditions,
     bounding_box: Option<&PyBoundingBox>,
     seed: Option<u64>,
     default_bbox: yamc::geo::BoundingBox,
     label: &str,
     contains: impl Fn((f64, f64, f64)) -> bool + Sync,
 ) -> pyo3::PyResult<PyVolumeResult> {
+    if let Some(volume) = exact {
+        return Ok(PyVolumeResult::analytical(volume));
+    }
     let bbox = match bounding_box {
-        Some(py_bbox) => yamc::geo::BoundingBox::new(py_bbox.lower_left(), py_bbox.upper_right()),
-        None => {
-            if !default_bbox.is_finite() {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "{} bounding box is infinite. Provide an explicit bounding_box.",
-                    label
-                )));
-            }
-            default_bbox
-        }
+        Some(b) => yamc::geo::BoundingBox::new(b.lower_left(), b.upper_right()),
+        None => default_bbox,
     };
-    let seed = seed.unwrap_or(1);
-    let results =
-        yamc::stochastic_volume::calculate_stochastic_volumes(samples, &bbox, seed, 1, |point| {
-            if contains(point) {
-                Some(0)
-            } else {
-                None
-            }
-        });
-    let r = &results[0];
-    Ok(PyVolumeResult {
-        volume: r.volume,
-        std_dev: r.std_dev,
-        num_hits: r.num_hits,
-    })
+    if !bbox.is_finite() {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "{label} bounding box is infinite. Provide an explicit bounding_box."
+        )));
+    }
+    let r = yamc::stochastic_volume::estimate_volume(&bbox, stop, seed.unwrap_or(1), contains);
+    Ok(PyVolumeResult::sampled(&r))
 }
 
 /// A CSG geometry: a list of cells defining the simulation domain.
 ///
 /// A Geometry collects :class:`Cell` objects into a complete spatial
-/// description for transport. Cell IDs are auto-assigned where the user did
-/// not set them; every :class:`Material` already has one from construction.
-/// The geometry validates that surface IDs are unique, and that no two
-/// different Material objects share an ID, across the cells and their mesh
-/// fills, on construction.
+/// description for transport. Every :class:`Cell` and :class:`Material`
+/// already has an ID from construction, which the geometry keeps. The
+/// geometry validates that cell and surface IDs are unique, and that no two
+/// different Material objects share an ID, across the cells and their bodies,
+/// on construction. A :class:`Body` is given to its host
+/// cell (``Cell(bodies=[...])``), not to the Geometry.
 ///
 /// For mesh-based geometry (an Arrow IPC mesh, e.g. from CAD), use
 /// :class:`MeshGeometry` instead.
@@ -123,25 +252,56 @@ impl PyGeometry {
             py_cell_refs.push(pycell_ref);
         }
 
-        // Step 1: Auto-assign cell IDs to cells that don't have them
-        let mut used_cell_ids: HashSet<u32> = HashSet::new();
-        let mut cells_needing_ids: Vec<usize> = Vec::new();
+        // The cells of every body, after the top-level cells: each cell is
+        // in one place only, so a cell given both to the geometry and to a
+        // body (or to two bodies) is refused.
+        let mut placed: HashSet<usize> = py_cell_refs.iter().map(|c| c.as_ptr() as usize).collect();
+        let mut seen_bodies: HashSet<usize> = HashSet::new();
+        let mut body_cell_refs: Vec<Bound<'_, PyCell>> = Vec::new();
+        for py_cell_ref in &py_cell_refs {
+            let cell = py_cell_ref.try_borrow()?;
+            for body in &cell.py_bodies {
+                if !seen_bodies.insert(body.as_ptr() as usize) {
+                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                        "{} is placed in more than one cell: a body has one host",
+                        body.bind(py).try_borrow()?.label()
+                    )));
+                }
+                let body = body.bind(py).try_borrow()?;
+                for member in &body.py_cells {
+                    if !placed.insert(member.as_ptr() as usize) {
+                        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                            "a cell of {} is also given to the Geometry or to another \
+                             body: give each cell to one place only (a body's cells belong \
+                             to the body alone)",
+                            body.label()
+                        )));
+                    }
+                    body_cell_refs.push(member.bind(py).clone());
+                }
+            }
+        }
 
-        for (index, py_cell_ref) in py_cell_refs.iter().enumerate() {
+        // Step 1: cell ids must be unique. Every Python-built Cell has one
+        // from construction; any cell that still has none gets a fresh one
+        // from the same allocator.
+        let mut used_cell_ids: HashSet<u32> = HashSet::new();
+        let mut cells_needing_ids: Vec<&Bound<'_, PyCell>> = Vec::new();
+
+        for py_cell_ref in py_cell_refs.iter().chain(&body_cell_refs) {
             let cell = py_cell_ref.try_borrow()?;
             // Cell views returned by geometry.cells / find_cell on a
-            // mesh-filled geometry do not carry the fill; rebuilding a
-            // geometry from them would silently drop the mesh bodies.
-            #[cfg(feature = "mesh")]
-            if cell.inner.in_mesh_fill() {
+            // geometry with bodies do not carry the bodies; rebuilding a
+            // geometry from them would silently drop them.
+            if cell.inner.in_body() {
                 return Err(pyo3::exceptions::PyValueError::new_err(
-                    "cells taken from a mesh-filled geometry cannot seed a new \
-                     Geometry: the mesh fill is not carried by the cell views. \
-                     Construct a fresh Cell(region=..., fill=...) instead",
+                    "cells taken from a geometry with bodies cannot seed a new \
+                     Geometry: the bodies are not carried by the cell views. \
+                     Construct a fresh Cell(region=..., bodies=[...]) instead",
                 ));
             }
             match cell.inner.cell_id {
-                None => cells_needing_ids.push(index),
+                None => cells_needing_ids.push(py_cell_ref),
                 Some(id) => {
                     if used_cell_ids.contains(&id) {
                         return Err(pyo3::exceptions::PyValueError::new_err(format!(
@@ -154,34 +314,31 @@ impl PyGeometry {
             }
         }
 
-        // Generate IDs for cells that need them
-        let mut next_cell_id = 1u32;
-        for &index in &cells_needing_ids {
-            while used_cell_ids.contains(&next_cell_id) {
-                next_cell_id += 1;
-            }
-            py_cell_refs[index]
+        for py_cell_ref in cells_needing_ids {
+            py_cell_ref
                 .try_borrow_mut()?
                 .inner
-                .set_cell_id(next_cell_id);
-            used_cell_ids.insert(next_cell_id);
-            next_cell_id += 1;
+                .assign_cell_id(None)
+                .map_err(pyo3::exceptions::PyValueError::new_err)?;
         }
 
         // Step 2: two different Material objects with one id are refused
-        // wherever they meet, in the cells or in their mesh fills: a tally
-        // tells materials apart by id. The same object in several places is
-        // one material, so materials are told apart by Python object identity.
+        // wherever they meet, in the cells or in their bodies: a
+        // tally tells materials apart by id. The same object in several
+        // places is one material, so materials are told apart by Python
+        // object identity.
         let mut material_ids = super::DistinctMaterialIds::default();
-        for py_cell_ref in py_cell_refs.iter() {
+        for py_cell_ref in py_cell_refs.iter().chain(&body_cell_refs) {
             let cell = py_cell_ref.try_borrow()?;
             if let Some(material) = &cell.py_material {
                 material_ids.check(material.bind(py))?;
             }
             #[cfg(feature = "mesh")]
-            if let Some(py_fill) = &cell.py_fill {
-                for material in py_fill.bind(py).try_borrow()?.py_materials.iter() {
-                    material_ids.check(material.bind(py))?;
+            for body in &cell.py_bodies {
+                if let Some(mesh) = &body.bind(py).try_borrow()?.py_mesh {
+                    for material in mesh.bind(py).try_borrow()?.py_materials.iter() {
+                        material_ids.check(material.bind(py))?;
+                    }
                 }
             }
         }
@@ -192,32 +349,7 @@ impl PyGeometry {
         let mut material_slot: std::collections::HashMap<usize, u32> =
             std::collections::HashMap::new();
         let mut materials: Vec<std::sync::Arc<yamc_materials::material::Material>> = Vec::new();
-
-        let mut rust_cells = Vec::with_capacity(len);
-        #[cfg(feature = "mesh")]
-        let mut fill_specs: Vec<yamc::geometry::fill::CellFillSpec> = Vec::new();
-        for (host_cell_index, py_cell_ref) in py_cell_refs.iter().enumerate() {
-            let cell = py_cell_ref.try_borrow()?;
-            #[cfg(not(feature = "mesh"))]
-            let _ = host_cell_index;
-            #[cfg(feature = "mesh")]
-            if let Some(py_fill) = &cell.py_fill {
-                let fill = py_fill.bind(py).try_borrow()?;
-                if fill.get_graveyard_offset().is_some() {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "a MeshGeometry with graveyard_offset cannot fill a cell: \
-                         the graveyard box is a standalone-transport boundary, and \
-                         the cell's CSG region already bounds the fill",
-                    ));
-                }
-                fill_specs.push(yamc::geometry::fill::CellFillSpec {
-                    host_cell_index,
-                    mesh_geometry: fill.inner.clone(),
-                    translation: cell.fill_translation.unwrap_or([0.0; 3]),
-                    rotation_degrees: cell.fill_rotation.unwrap_or([0.0; 3]),
-                    allow_clipping: cell.fill_allow_clipping,
-                });
-            }
+        let mut rust_cell = |cell: &PyCell| -> PyResult<yamc::geometry::cell::Cell> {
             let material_idx = match cell.py_material.as_ref() {
                 Some(py_mat_ref) => {
                     let ptr = py_mat_ref.as_ptr() as usize;
@@ -246,23 +378,68 @@ impl PyGeometry {
                 material_idx,
             );
             rust_cell.volume = cell.inner.volume;
-            rust_cells.push(rust_cell);
+            Ok(rust_cell)
+        };
+
+        let mut rust_cells = Vec::with_capacity(len);
+        let mut body_specs: Vec<yamc::geometry::body::BodySpec> = Vec::new();
+        for (host_cell_index, py_cell_ref) in py_cell_refs.iter().enumerate() {
+            let cell = py_cell_ref.try_borrow()?;
+            for body in &cell.py_bodies {
+                let body = body.bind(py).try_borrow()?;
+                #[cfg(feature = "mesh")]
+                let mesh = match &body.py_mesh {
+                    Some(mesh) => {
+                        let mesh = mesh.bind(py).try_borrow()?;
+                        if mesh.get_graveyard_offset().is_some() {
+                            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                                "the MeshGeometry of {} has a graveyard_offset: the \
+                                 graveyard box is a standalone-transport boundary, and the \
+                                 host cell's region already bounds the body",
+                                body.label()
+                            )));
+                        }
+                        Some(yamc::geometry::body::BodyGeometry::Mesh(mesh.inner.clone()))
+                    }
+                    None => None,
+                };
+                #[cfg(not(feature = "mesh"))]
+                let mesh: Option<yamc::geometry::body::BodyGeometry> = None;
+                let geometry = match mesh {
+                    Some(mesh) => mesh,
+                    None => yamc::geometry::body::BodyGeometry::Cells(
+                        body.py_cells
+                            .iter()
+                            .map(|c| {
+                                let c = c.bind(py).try_borrow()?;
+                                rust_cell(&c)
+                            })
+                            .collect::<PyResult<Vec<_>>>()?,
+                    ),
+                };
+                body_specs.push(yamc::geometry::body::BodySpec {
+                    name: body.name.clone(),
+                    host_cell_index,
+                    geometry,
+                    translation: body.translation,
+                    rotation_degrees: body.rotation,
+                    allow_clipping: body.allow_clipping,
+                });
+            }
+            rust_cells.push(rust_cell(&cell)?);
         }
 
         // Create geometry (validation only: every material has an id).
-        // Cells with a mesh fill route through new_with_fills, which
-        // expands the embedded mesh volumes into cells and validates the
-        // fill (watertightness, protrusion unless allow_clipping).
-        #[cfg(feature = "mesh")]
-        let geometry = if fill_specs.is_empty() {
+        // Cells with bodies route through new_with_bodies,
+        // which expands the bodies' cells and validates them (bounded own
+        // surfaces, watertightness, containment unless allow_clipping, no
+        // overlap).
+        let geometry = if body_specs.is_empty() {
             geometry::Geometry::new(rust_cells, materials)
         } else {
-            geometry::Geometry::new_with_fills(rust_cells, materials, fill_specs)
+            geometry::Geometry::new_with_bodies(rust_cells, materials, body_specs)
         }
         .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        #[cfg(not(feature = "mesh"))]
-        let geometry = geometry::Geometry::new(rust_cells, materials)
-            .map_err(pyo3::exceptions::PyValueError::new_err)?;
 
         Ok(PyGeometry { inner: geometry })
     }
@@ -352,79 +529,119 @@ impl PyGeometry {
         Ok(out)
     }
 
-    /// Estimate volumes of all cells by stochastic sampling.
+    /// Volumes of all cells: exact where a cell's region has a provable
+    /// closed form, otherwise estimated by stochastic sampling.
     ///
-    /// Populates each cell's `volume` attribute with the estimated value, and
-    /// the volume of each cell's material. A material held by several cells
-    /// (cells given the same Material, or the volumes of a mesh fill that
-    /// share one) gets the total of those cells.
+    /// Populates each cell's `volume` attribute, and the volume of each
+    /// cell's material. A material held by several cells (cells given the
+    /// same Material, or the volumes of a mesh body that share one) gets the
+    /// total of those cells. When every cell's volume is exact, nothing is
+    /// sampled.
+    ///
+    /// Each sampled cell is sampled either in the whole box, where one point
+    /// serves every cell, or in its own bounding box, where a small cell is
+    /// hit far more often; the split is chosen from the box volumes. Each
+    /// cell stops on the first condition met. With none given, each cell
+    /// takes 100,000 samples.
+    ///
+    /// Cells are assumed not to overlap: a point in two cells counts for the
+    /// one found first. :meth:`check_overlaps` looks for overlaps.
     ///
     /// Args:
-    ///     samples: Number of random points to sample (default 100,000)
-    ///     bounding_box: Optional BoundingBox to sample within. Defaults to the geometry's bounding box.
-    ///     seed: Optional RNG seed for reproducibility (default 1)
+    ///     samples_per_cell: Samples each cell takes.
+    ///     max_runtime: Wall-time limit for the whole call: seconds, or a
+    ///         ``(value, unit)`` tuple. A run stopped by time is not
+    ///         reproducible.
+    ///     relative_error: Relative standard deviation every cell is to
+    ///         reach, such as 0.01. Alone, a cell that no sample lands in
+    ///         stops after 100,000 samples with ``stop_reason="no_hits"``.
+    ///     bounding_box: Optional BoundingBox to sample within. Defaults to
+    ///         the geometry's bounding box.
+    ///     seed: Optional RNG seed (default 1). The result does not depend
+    ///         on the thread count, and a cell sampled in its own box keeps
+    ///         its volume when other cells change.
     ///
     /// Returns:
     ///     Dictionary mapping cell id -> VolumeResult
     ///
     /// Raises:
-    ///     ValueError: If the bounding box is infinite and none is given.
-    #[pyo3(signature = (samples=100_000, bounding_box=None, seed=None))]
+    ///     ValueError: If sampling is needed, the bounding box is infinite
+    ///         and none is given.
+    #[pyo3(signature = (samples_per_cell=None, max_runtime=None, relative_error=None, bounding_box=None, seed=None))]
     pub fn calculate_volume(
         &mut self,
-        samples: u64,
+        py: Python<'_>,
+        samples_per_cell: Option<u64>,
+        #[gen_stub(override_type(type_repr = "float | tuple[float, str] | None"))]
+        max_runtime: Option<&Bound<'_, PyAny>>,
+        relative_error: Option<f64>,
         bounding_box: Option<&PyBoundingBox>,
         seed: Option<u64>,
     ) -> pyo3::PyResult<HashMap<u32, PyVolumeResult>> {
-        let bbox = match bounding_box {
-            Some(py_bbox) => {
-                yamc::geo::BoundingBox::new(py_bbox.lower_left(), py_bbox.upper_right())
+        let stop = stop_conditions(samples_per_cell, max_runtime, relative_error)?;
+        let exact: Vec<Option<f64>> = self.inner.cells.iter().map(|c| c.exact_volume()).collect();
+        // The cells to sample, by index.
+        let sampled: Vec<usize> = (0..exact.len()).filter(|&i| exact[i].is_none()).collect();
+        let mut results: Vec<PyVolumeResult> = exact
+            .iter()
+            .map(|v| PyVolumeResult::analytical(v.unwrap_or(0.0)))
+            .collect();
+        if !sampled.is_empty() {
+            let bbox = match bounding_box {
+                Some(b) => yamc::geo::BoundingBox::new(b.lower_left(), b.upper_right()),
+                None => self.inner.bounding_box(),
+            };
+            if !bbox.is_finite() {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "Geometry bounding box is infinite. Provide an explicit bounding_box.",
+                ));
             }
-            None => {
-                let b = self.inner.bounding_box();
-                if !b.is_finite() {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "Geometry bounding box is infinite. Provide an explicit bounding_box.",
-                    ));
-                }
-                b
+            let geometry = &self.inner;
+            let mut unit_of = vec![None; exact.len()];
+            let units: Vec<yamc::stochastic_volume::Unit> = sampled
+                .iter()
+                .enumerate()
+                .map(|(u, &i)| {
+                    unit_of[i] = Some(u);
+                    yamc::stochastic_volume::Unit {
+                        key: geometry.cells[i].cell_id.unwrap_or(i as u32),
+                        own_box: geometry
+                            .cell_bounds_in(i, 0)
+                            .map(|b| b.intersection(&bbox))
+                            .filter(|b| b.is_finite()),
+                    }
+                })
+                .collect();
+            let estimates = py.detach(|| {
+                yamc::stochastic_volume::estimate_volumes(
+                    &bbox,
+                    &units,
+                    stop,
+                    seed.unwrap_or(1),
+                    |p| geometry.find_cell_index(p).and_then(|i| unit_of[i]),
+                    |u, p| geometry.find_cell_index(p) == Some(sampled[u]),
+                )
+            });
+            for (&i, r) in sampled.iter().zip(&estimates) {
+                results[i] = PyVolumeResult::sampled(r);
             }
-        };
-
-        let seed = seed.unwrap_or(1);
-        let n_bins = self.inner.cells.len();
-        let geometry = &self.inner;
-
-        let results = yamc::stochastic_volume::calculate_stochastic_volumes(
-            samples,
-            &bbox,
-            seed,
-            n_bins,
-            |point| geometry.find_cell_index(point),
-        );
+        }
 
         // Total volume of the cells holding each material slot.
         let mut slot_volumes: HashMap<usize, f64> = HashMap::new();
         let mut output = HashMap::new();
-        for (i, result) in results.iter().enumerate() {
+        for (i, result) in results.into_iter().enumerate() {
             self.inner.cells[i].volume = Some(result.volume);
             if let Some(slot) = self.inner.cells[i].material_idx {
                 *slot_volumes.entry(slot as usize).or_insert(0.0) += result.volume;
             }
             if let Some(cell_id) = self.inner.cells[i].cell_id {
-                output.insert(
-                    cell_id,
-                    PyVolumeResult {
-                        volume: result.volume,
-                        std_dev: result.std_dev,
-                        num_hits: result.num_hits,
-                    },
-                );
+                output.insert(cell_id, result);
             }
         }
         // Propagate volume to the materials so that transmutation can read
         // material.volume without the user having to set it manually. A
-        // material slot held by several cells (the volumes of a mesh fill
+        // material slot held by several cells (the volumes of a mesh body
         // that share it, or cells given the same Material) gets their total,
         // not the volume of whichever cell came last. A transmutable material
         // in several slots is normalized by the total over its slots.
@@ -435,6 +652,92 @@ impl PyGeometry {
         }
 
         Ok(output)
+    }
+
+    /// Check the geometry for overlapping cells and for gaps.
+    ///
+    /// Each sampled point is tested against every cell that could hold it,
+    /// so every overlap at that point is seen. Points are drawn in the
+    /// geometry's box and in each cell's own box, so an overlap involving a
+    /// small cell is found about as easily as one between large cells. A gap
+    /// is a point inside the geometry's vacuum boundary that no cell holds.
+    ///
+    /// When every cell and the space inside the vacuum boundary have exact
+    /// volumes, their sums are compared first: if they agree, nothing is
+    /// sampled. Otherwise sampling finds where the difference is.
+    ///
+    /// The check is statistical: "no overlaps" means none larger than
+    /// ``missed_volume`` was seen.
+    ///
+    /// Args:
+    ///     samples: Points to sample in each box. Defaults to 100,000 when
+    ///         ``max_runtime`` is not given either.
+    ///     max_runtime: Wall-time limit: seconds, or a ``(value, unit)``
+    ///         tuple. A run stopped by time is not reproducible.
+    ///     bounding_box: Optional BoundingBox to sample within. Defaults to
+    ///         the geometry's bounding box.
+    ///     seed: Optional RNG seed (default 1).
+    ///
+    /// Returns:
+    ///     An :class:`OverlapReport`.
+    ///
+    /// Raises:
+    ///     ValueError: If the bounding box is infinite and none is given.
+    #[pyo3(signature = (samples=None, max_runtime=None, bounding_box=None, seed=None))]
+    pub fn check_overlaps(
+        &self,
+        py: Python<'_>,
+        samples: Option<u64>,
+        #[gen_stub(override_type(type_repr = "float | tuple[float, str] | None"))]
+        max_runtime: Option<&Bound<'_, PyAny>>,
+        bounding_box: Option<&PyBoundingBox>,
+        seed: Option<u64>,
+    ) -> pyo3::PyResult<PyOverlapReport> {
+        let max_runtime = max_runtime
+            .map(crate::distribution::parse_duration)
+            .transpose()?;
+        if samples == Some(0) {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "samples must be positive",
+            ));
+        }
+        let bbox = match bounding_box {
+            Some(b) => yamc::geo::BoundingBox::new(b.lower_left(), b.upper_right()),
+            None => self.inner.bounding_box(),
+        };
+        if !bbox.is_finite() {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "Geometry bounding box is infinite. Provide an explicit bounding_box.",
+            ));
+        }
+        let geometry = &self.inner;
+        let r = py.detach(|| {
+            yamc::overlap_check::check_overlaps(
+                geometry,
+                &bbox,
+                samples,
+                max_runtime,
+                seed.unwrap_or(1),
+            )
+        });
+        let id = |i: usize| geometry.cells[i].cell_id.unwrap_or(i as u32);
+        Ok(PyOverlapReport {
+            overlaps: r
+                .overlaps
+                .iter()
+                .map(|((a, b), e)| PyCellOverlap {
+                    cell_ids: (id(*a), id(*b)),
+                    volume: e.volume,
+                    std_dev: e.std_dev,
+                    num_hits: e.hits,
+                })
+                .collect(),
+            gap_volume: r.gap.map(|e| e.volume),
+            gap_std_dev: r.gap.map(|e| e.std_dev),
+            missed_volume: r.missed_volume,
+            samples: r.samples,
+            stop_reason: r.stop_reason.as_str(),
+        })
     }
 
     /// Generate 2D maps of cell IDs and material IDs for a slice through the geometry.
@@ -530,7 +833,7 @@ impl PyGeometry {
     /// Args:
     ///     origin: Origin of the plot (tuple/list of 3 floats). Defaults to bbox center or (0,0,0).
     ///     width: Width of the plot (tuple/list of 2 floats). Defaults to bbox width or (10,10).
-    ///     resolution: Raster resolution as a total pixel budget (int) or an explicit (h, v) tuple. Defaults to 40000.
+    ///     resolution: Raster resolution as a total pixel budget (int) or an explicit (h, v) tuple. Defaults to 400000, a picture about 630 pixels square.
     ///     basis: The plane to slice - "xy", "xz", or "yz". Defaults to "xy".
     ///     color_by: What to color by - "cell" or "material". Defaults to "cell".
     ///     outline: Add outline around regions - "material", "cell", or None. Defaults to "cell".
@@ -574,7 +877,15 @@ impl PyGeometry {
         let contour = parse_contour_kwargs(contour_kwargs.as_ref())?;
         let source = SourceParams::default();
         let bbox = self.inner.bounding_box();
-        let params = parse_sample_slice_params(origin, width, resolution, basis, &bbox, py)?;
+        let params = parse_sample_slice_params(
+            origin,
+            width,
+            resolution,
+            basis,
+            &bbox,
+            crate::id_map_helper::PLOT_PIXELS,
+            py,
+        )?;
 
         // Convert geometry to serializable form
         let csg = geometry_to_csg(&self.inner);
@@ -630,14 +941,14 @@ impl PyGeometry {
         // We still generate `presampled` above because PyInteractivePlot::new
         // uses it for PNG rendering.
         //
-        // A mesh-filled cell is the exception: the browser sampler
-        // cannot resolve a fill body from `geometry_json` (fills serialize as an
+        // A geometry with bodies is the exception: the browser sampler
+        // cannot resolve a body from `geometry_json` (bodies serialize as an
         // identity fingerprint), so it would draw the bare CSG frame. Ship the
-        // fill-aware raster and let `viewer.js` refuse to re-sample. So is a
+        // body-aware raster and let `viewer.js` refuse to re-sample. So is a
         // surface kind the browser cannot evaluate (e.g. a flux surface):
         // `viewer.js` then keeps this raster rather than re-sample.
-        let has_mesh_fills = self.inner.has_mesh_fills();
-        let presampled_for_html = if has_mesh_fills || !yamc_plot::browser_can_sample(&csg) {
+        let has_bodies = self.inner.has_bodies();
+        let presampled_for_html = if has_bodies || !yamc_plot::browser_can_sample(&csg) {
             Some(&presampled)
         } else {
             None
@@ -654,7 +965,7 @@ impl PyGeometry {
             color_map.as_ref(),
             None,
             presampled_for_html,
-            has_mesh_fills,
+            has_bodies,
             Some(&surface_table),
         );
 
@@ -672,6 +983,8 @@ impl PyGeometry {
             &contour.colors,
             contour.linewidths,
             None,
+            &cell_names,
+            &material_names,
         )
     }
 }

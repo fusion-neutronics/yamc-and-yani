@@ -67,7 +67,8 @@ def test_iron_reports_what_it_covers_and_how():
         for pairs in by_mt.values():
             assert pairs == sorted(pairs) and all(len(p) == 2 for p in pairs)
     # MF=31 and MF=35 are reported per nuclide; iron is not fissionable, so it
-    # has neither, and both are listed among the inputs not perturbed.
+    # has neither. A run samples MF=31 where a nuclide carries it, so only
+    # MF=35 is listed among the inputs not perturbed.
     # Heating and damage energy are split into what each reaction deposits,
     # and for iron the split reproduces the stored rows.
     assert set(fe56["unexplained_deposit"]) == {301, 444, 901}
@@ -76,7 +77,8 @@ def test_iron_reports_what_it_covers_and_how():
         assert all(0.0 <= share < 0.05 for _, _, share in bands)
     assert fe56["nubar_covariance"] == []
     assert fe56["spectrum_covariance"] is False
-    assert any("MF=31" in item for item in coverage["not_perturbed"])
+    assert any("MF=35" in item for item in coverage["not_perturbed"])
+    assert not any("MF=31" in item for item in coverage["not_perturbed"])
     # Resonance parameters are reported per nuclide whose folder carries
     # them, each with how a run takes them and why not where they are not
     # sampled.

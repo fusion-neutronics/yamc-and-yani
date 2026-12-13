@@ -101,10 +101,16 @@ def test_an_override_is_used_and_reported_as_the_users():
     assert user.get_dpa(1)[1] == pytest.approx(default.get_dpa(1)[1] * 40.0 / 50.0, rel=1e-6)
 
 
-def test_an_element_without_a_displacement_energy_is_refused():
-    lithium = _iron(composition={"Li7": 1.0})
-    with pytest.raises(ValueError, match="displacement_energies"):
-        lithium.transmute(_schedule(), displacement_damage=True)
+def test_an_element_without_a_displacement_energy_blocks_only_the_total():
+    composition = {"Fe56": 0.9, "Li7": 0.1}
+    results = _iron(composition=composition).transmute(_schedule(), displacement_damage=True)
+    assert results.get_dpa(1, element="Fe")[1] > 0.0
+    with pytest.raises(ValueError, match="Li.*displacement_energies"):
+        results.get_dpa(1)
+    given = _iron(composition=composition).transmute(
+        _schedule(), displacement_damage=True, displacement_energies={"Li": 25.0}
+    )
+    assert given.get_dpa(1)[1] > 0.0
 
 
 @pytest.mark.parametrize(

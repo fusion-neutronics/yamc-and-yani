@@ -11,7 +11,7 @@ pub mod material;
 
 pub use majorant::{GlobalMajorant, GlobalPhotonMajorant, LocalMajorant, Majorant};
 pub use material::{
-    DensityUnits, FractionType, MacroPhotonXS, Material, MaterialFastXS, UrrMacroXs,
+    DensityUnits, FractionType, MacroPhotonXS, Material, MaterialFastXS, PhotonXsCache, UrrMacroXs,
 };
 
 pub(crate) use yamc_nuclide::interpolate_linear;

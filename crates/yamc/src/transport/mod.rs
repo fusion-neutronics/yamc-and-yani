@@ -19,7 +19,7 @@ use std::sync::Arc;
 use yamc_element::photon::{
     isotropic_direction, ElementMicroXS, PhotonInteraction, MASS_ELECTRON_EV,
 };
-use yamc_materials::material::{CollisionData, MacroPhotonXS, Material, UrrMacroXs};
+use yamc_materials::material::{CollisionData, MacroPhotonXS, Material, PhotonXsCache, UrrMacroXs};
 use yamc_nuclide::nuclide::{Nuclide, ReactionType};
 use yamc_nuclide::reaction::Reaction;
 use yamc_nuclide::reaction_product::AngleEnergyDistribution;
@@ -61,6 +61,7 @@ mod fission;
 mod photon;
 pub(crate) mod replica;
 mod scatter;
+pub(crate) mod scatter_aim;
 mod scoring;
 mod woodcock;
 
@@ -109,7 +110,7 @@ pub(crate) struct TransportCtx<'a> {
     pub(crate) photon_cutoff_energy: f64,
     /// Whether secondary-photon production / photon transport is enabled.
     pub(crate) transport_secondary_photons: bool,
-    /// Whether D1S decay-photon sampling is used in place of prompt
+    /// Whether N1S decay-photon sampling is used in place of prompt
     /// photon-production data.
     pub(crate) use_decay_photons: bool,
     /// Energy (eV) below which free-gas thermal scattering is applied.
@@ -138,7 +139,7 @@ pub(crate) struct TransportCtx<'a> {
     pub(crate) woodcock_tl_mesh_eligible: &'a [bool],
     /// Optional transmutation reaction-rate tallies.
     pub(crate) transmutation_tallies: Option<&'a TransmutationTallies>,
-    /// Per-nuclide D1S decay-photon data, indexed by nuclide slot.
+    /// Per-nuclide N1S decay-photon data, indexed by nuclide slot.
     pub(crate) decay_photon_nuclide_data:
         &'a [Vec<yamc_physics::photon::decay_photon_production::DecayPhotonNuclideData>],
     /// Running count of lost (geometry-gap) particles.
@@ -152,6 +153,14 @@ pub(crate) struct TransportCtx<'a> {
     /// collisions. Empty when no weight windows are configured. CPU-only
     /// (the GPU dispatch refuses weight windows).
     pub(crate) weight_windows: &'a [&'a crate::variance_reduction::WeightWindowBounds],
+    /// Per-voxel counters of what each of `weight_windows` did, in the same
+    /// order, when the run keeps weight-window maps.
+    pub(crate) ww_maps: Option<&'a [crate::ww_maps::WeightWindowMapAccumulator]>,
+    /// What a particle's weight counts for against `weight_windows`: the
+    /// class factor of a shutdown dose's decay-photon copy (see
+    /// [`crate::shutdown_dose_windows`]), 1 for everything else. The windows
+    /// act as if the weight were this many times what it is.
+    pub(crate) window_factor: f64,
     /// Whether `YAMC_DEBUG` first-particle tracing is enabled.
     pub(crate) debug: bool,
     /// Run-scoped cache of flattened per-(nuclide, MT) inelastic kinematics
@@ -165,6 +174,14 @@ pub(crate) struct TransportCtx<'a> {
     pub(crate) replica: Option<&'a replica::ReplicaContext>,
     /// The surfaces surface-current tallies score on, when any tally does.
     pub(crate) surface_scoring: Option<&'a SurfaceScoring>,
+    /// The bins forward importances are estimated over, on a pass that
+    /// estimates them (see [`yamc_tallies::importance`]).
+    pub(crate) importance: Option<&'a crate::forward_importance::ImportanceBins>,
+    /// Scatter aiming for the photon windows that ask for it (see
+    /// [`scatter_aim`]).
+    pub(crate) photon_aim: Option<&'a scatter_aim::ScatterAimSetup>,
+    /// The same for the neutron windows: their elastic scatters.
+    pub(crate) neutron_aim: Option<&'a scatter_aim::ScatterAimSetup>,
 }
 
 /// Sample the distance the particle will travel before its next
@@ -174,7 +191,9 @@ pub(crate) struct TransportCtx<'a> {
 /// photons).
 ///
 /// Photon path: pulls the photon macroscopic XS from the cell material
-/// and samples `-ln(ξ) / Σ_t`. Neutron path: defers to
+/// through `photon_xs` (reused when it already holds this material at this
+/// energy, and left holding every element's microscopic XS for the
+/// collision) and samples `-ln(ξ) / Σ_t`. Neutron path: defers to
 /// [`Material::sample_collision_data`], which fuses the energy-grid
 /// lookup, distance sample, interacting-nuclide pick, and URR random
 /// into a single function for cache-locality reasons.
@@ -189,13 +208,14 @@ pub(crate) struct TransportCtx<'a> {
 pub(crate) fn sample_distance_to_collision<'a>(
     particle: &yamc_particle::particle::Particle,
     cell_material: Option<&'a Arc<Material>>,
+    photon_xs: &mut PhotonXsCache,
     rng: &mut FastRng,
 ) -> CollisionSampling<'a> {
     if particle.particle_type == ParticleType::Photon {
         match cell_material {
             Some(material_arc) => {
                 let material = material_arc.as_ref();
-                let xs = material.calculate_photon_xs(particle.energy);
+                let xs = material.cached_photon_xs(particle.energy, photon_xs);
                 let dist_collision = if xs.total > 0.0 {
                     -rng.random().ln() / xs.total
                 } else {
@@ -273,14 +293,16 @@ pub(crate) fn find_or_lose_cell(
         particle.position[2],
     );
     let found = if particle.previous_cell_index != yamc_particle::particle::NO_CELL {
-        // For CSG the neighbor lists locate the cell only; a fill host is
-        // refined to the embedded mesh volume containing the point
-        // (geometry.find_cell_index resolves fills itself).
-        geometry
-            .locate_cell(neighbor_lists, pos, particle.previous_cell_index as usize)
-            .map(|idx| geometry.resolve_fill_at(idx, pos))
+        // A host cell resolves to the member of a body holding the point,
+        // in the particle's configuration.
+        geometry.locate_cell(
+            neighbor_lists,
+            pos,
+            particle.previous_cell_index as usize,
+            particle.configuration as usize,
+        )
     } else {
-        geometry.find_cell_index_along(pos, particle.direction)
+        geometry.find_cell_index_along_in(pos, particle.direction, particle.configuration as usize)
     };
     match found {
         Some(idx) => {
@@ -416,6 +438,7 @@ fn verify_crossing(
         particle.position,
         particle.direction,
         dist_surface,
+        particle.configuration as usize,
     ) {
         handle_lost_particle(
             particle,
@@ -446,65 +469,147 @@ pub(crate) fn on_surface(particle: &yamc_particle::particle::Particle) -> Option
 }
 
 /// Handle a surface-crossing event: the particle has reached a cell
-/// boundary before its sampled collision distance. If the crossed
-/// surface has a Vacuum boundary the particle leaves the geometry --
-/// record a leak termination and kill the particle. Otherwise it's a
-/// transmission boundary -- record the crossing event, advance the
-/// particle past the surface (with a small `SURFACE_TOLERANCE` nudge
-/// to avoid landing exactly on the surface), and update the
-/// `previous_cell_index` and `current_cell_index` hints so the next
-/// iteration's [`find_or_lose_cell`] starts from the right place.
+/// boundary before its sampled collision distance.
+/// - A vacuum surface: the particle leaves the geometry (a leak).
+/// - A reflective surface: the particle turns back into `cell`, mirrored in
+///   the surface's normal where it meets it, and sits [`SURFACE_TOLERANCE`]
+///   along its new direction, on the surface for its next boundary query.
+/// - A periodic plane: the particle re-enters through the plane paired with
+///   it, moved by the pair's [`Wrap`](crate::geometry::periodic::Wrap), and
+///   sits `SURFACE_TOLERANCE` inside it.
+/// - A transmission surface: the particle moves `SURFACE_TOLERANCE` past the
+///   surface, and the `previous_cell_index` / `current_cell_index` hints are
+///   set so the next [`find_or_lose_cell`] starts from the right place.
 ///
-/// Called from the inner transport loop. Hot path: fires every time a
-/// particle crosses a surface (typically more often than collision in
-/// low-density geometries). `#[inline(always)]` because plain
-/// `#[inline]` is unreliable because the call site is hot even when
-/// the body isn't.
-///
-/// Many parameters: this is the cost of being self-contained for the
-/// eventual GPU port. The WGSL kernel will see the same conceptual
-/// surface (particle ref, cell hint, boundary hit, end position, etc.).
+/// Hot path: fires at every boundary a particle reaches.
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_surface_crossing<T: Tracker>(
     particle: &mut yamc_particle::particle::Particle,
+    geometry: &GeometryKind,
     cell_index: usize,
-    cell_id: Option<u32>,
+    cell: &crate::geometry::cell::Cell,
     boundary_hit: &BoundaryHit,
     end_position: [f64; 3],
     tracker: &mut T,
-) {
-    if boundary_hit.boundary == BoundaryType::Vacuum {
-        // Track leak event
-        tracker.record_termination(
-            end_position,
-            particle.direction,
-            particle.energy,
-            particle.weight,
-            cell_id,
-            TrackEventType::Leak,
-        );
-        particle.alive = false;
-    } else {
-        // Track surface crossing
-        tracker.record_surface_crossing(
-            end_position,
-            particle.direction,
-            particle.energy,
-            particle.weight,
-            cell_id,
-        );
-        particle.previous_cell_index = cell_index as u32;
-        particle.last_surface_id =
-            yamc_particle::particle::surface_id_to_u32(boundary_hit.surface_id);
-        particle.move_by(boundary_hit.distance + SURFACE_TOLERANCE);
-        particle.on_surface_id = particle.last_surface_id;
-        // Use topology-based next cell if available (mesh geometry),
-        // otherwise invalidate cache to trigger find_cell_index (CSG).
-        particle.current_cell_index =
-            yamc_particle::particle::cell_index_to_u32(boundary_hit.next_cell_index);
+) -> Turn {
+    match boundary_hit.boundary {
+        BoundaryType::Vacuum => {
+            tracker.record_termination(
+                end_position,
+                particle.direction,
+                particle.energy,
+                particle.weight,
+                cell.cell_id,
+                TrackEventType::Leak,
+            );
+            particle.alive = false;
+            Turn::None
+        }
+        BoundaryType::Reflective => {
+            tracker.record_surface_crossing(
+                end_position,
+                particle.direction,
+                particle.energy,
+                particle.weight,
+                cell.cell_id,
+            );
+            particle.move_by(boundary_hit.distance);
+            // Geometry construction gives every reflective surface an id
+            // and keeps it off bodies, so it is one of this cell's own.
+            let surface = cell
+                .cached_surfaces
+                .iter()
+                .map(|(s, _)| s)
+                .find(|s| s.surface_id == boundary_hit.surface_id)
+                .expect("a reflective surface is one of its cell's surfaces");
+            particle.direction = reflect(particle.direction, surface.normal(particle.position));
+            let surface_id = yamc_particle::particle::surface_id_to_u32(boundary_hit.surface_id);
+            particle.previous_cell_index = cell_index as u32;
+            particle.last_surface_id = surface_id;
+            particle.move_by(SURFACE_TOLERANCE);
+            particle.on_surface_id = surface_id;
+            // The particle stays in its cell, unless the cell holds bodies
+            // (or is one's), where the point is located afresh.
+            particle.current_cell_index = if cell.body_role.is_some() {
+                yamc_particle::particle::NO_CELL
+            } else {
+                cell_index as u32
+            };
+            Turn::Reflected
+        }
+        BoundaryType::Periodic | BoundaryType::Stellarator => {
+            tracker.record_surface_crossing(
+                end_position,
+                particle.direction,
+                particle.energy,
+                particle.weight,
+                cell.cell_id,
+            );
+            particle.move_by(boundary_hit.distance);
+            let from = boundary_hit
+                .surface_id
+                .expect("geometry construction gives every periodic plane an id");
+            let wrap = geometry
+                .wrap(from)
+                .expect("geometry construction pairs every periodic plane");
+            particle.position = wrap.apply(particle.position);
+            particle.direction = wrap.turn(particle.direction);
+            let to = yamc_particle::particle::surface_id_to_u32(Some(wrap.to));
+            particle.last_surface_id = to;
+            particle.move_by(SURFACE_TOLERANCE);
+            particle.on_surface_id = to;
+            // Far from where it left: located afresh.
+            particle.previous_cell_index = yamc_particle::particle::NO_CELL;
+            particle.current_cell_index = yamc_particle::particle::NO_CELL;
+            Turn::Wrapped(wrap.to)
+        }
+        BoundaryType::Transmission => {
+            tracker.record_surface_crossing(
+                end_position,
+                particle.direction,
+                particle.energy,
+                particle.weight,
+                cell.cell_id,
+            );
+            particle.previous_cell_index = cell_index as u32;
+            particle.last_surface_id =
+                yamc_particle::particle::surface_id_to_u32(boundary_hit.surface_id);
+            particle.move_by(boundary_hit.distance + SURFACE_TOLERANCE);
+            particle.on_surface_id = particle.last_surface_id;
+            // Use topology-based next cell if available (mesh geometry),
+            // otherwise invalidate cache to trigger find_cell_index (CSG).
+            particle.current_cell_index =
+                yamc_particle::particle::cell_index_to_u32(boundary_hit.next_cell_index);
+            Turn::None
+        }
     }
 }
+
+/// How a boundary sent a particle back into the problem, if it did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Turn {
+    /// It crossed into the next cell, or left the problem.
+    None,
+    /// A mirror turned it back into its cell.
+    Reflected,
+    /// It re-entered through this periodic plane.
+    Wrapped(usize),
+}
+
+/// `direction` mirrored in a surface with unit `normal`, renormalised so
+/// that round-off does not build up over many reflections.
+#[inline]
+pub(crate) fn reflect(direction: [f64; 3], normal: [f64; 3]) -> [f64; 3] {
+    let dn = direction[0] * normal[0] + direction[1] * normal[1] + direction[2] * normal[2];
+    let r = [0, 1, 2].map(|i| direction[i] - 2.0 * dn * normal[i]);
+    let norm = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+    r.map(|x| x / norm)
+}
+
+/// Turns (reflections and periodic moves) in a row without a collision after
+/// which a particle is taken as lost: one in a void closed by mirrors or
+/// periodic planes would otherwise fly forever.
+pub(crate) const MAX_TURNS: u32 = 10_000;
 
 /// Run a single particle through the transport loop until it dies (or
 /// is killed by the cell-finding fallback, vacuum boundary, or photon
@@ -533,11 +638,24 @@ pub(crate) fn transport_particle<T: Tracker>(
     particle_bank: &mut ParticleBank,
     particle_idx: usize,
     welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
+    // A photon's cross sections at its current energy in its current
+    // material, which its collision and any return to the material at the
+    // same energy read rather than recompute. One per worker thread, so it
+    // is allocated once, and a photon starting at the energy and in the
+    // material of the last one finds them ready.
+    photon_xs: &mut PhotonXsCache,
 ) {
     let geometry = ctx.geometry;
     // Each nuclide's URR-perturbed total from the current flight, which the
     // nuclide selection at its collision reads rather than recomputes.
     let mut urr_totals: Vec<f64> = Vec::new();
+    // Turns since the last collision (see `MAX_TURNS`).
+    let mut turns = 0u32;
+    // The history's split copies as of this walk's last collision: copies
+    // split off since then are still where their parent is, heading its way,
+    // and if it reaches a void before colliding, so do they (see
+    // `WeightWindowCounts::split_copies_into_void`).
+    let mut parted = particle_bank.ww_splits();
     while particle.alive {
         let cell_index = match find_or_lose_cell(
             particle,
@@ -551,6 +669,7 @@ pub(crate) fn transport_particle<T: Tracker>(
             None => continue,
         };
         let cell = &geometry.cells()[cell_index];
+        importance_here(ctx, particle, welford_worker);
 
         // Extract material_id for flux tallying
         let material_id = geometry
@@ -614,7 +733,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                 photon_macro_xs: None,
                 dist_collision: distance,
             },
-            None => sample_distance_to_collision(particle, cell_material, rng),
+            None => sample_distance_to_collision(particle, cell_material, photon_xs, rng),
         };
 
         // Neutron-specific: debug collision logging and URR handling
@@ -678,15 +797,79 @@ pub(crate) fn transport_particle<T: Tracker>(
             );
         }
 
+        // A particle that has just crossed a cell surface into material is
+        // checked for the split the crossing put off. The first window-voxel
+        // face before the collision where the windows check at crossings and
+        // would act, when they do; in a void only to roulette (see
+        // `WindowChecks`).
+        let in_void = cell_material.is_none();
+        if in_void && particle_bank.ww_splits() > parted {
+            particle_bank.record_split_copies_into_void(particle_bank.ww_splits() - parted);
+            parted = particle_bank.ww_splits();
+        }
+        if !in_void {
+            check_after_surface_crossing(ctx, particle, cell, rng, particle_bank, tracker);
+            // Rouletted away there, it ends here: flown on, it would collide
+            // with weight zero and bank secondaries of weight zero.
+            if !particle.alive {
+                continue;
+            }
+        }
+        let crossing = next_crossing_check(ctx, particle, dist_collision, !in_void);
+        let dist_crossing = crossing.map_or(f64::INFINITY, |(_, c)| c.distance);
+        // While importances are estimated, a flight stops at each face
+        // between importance bins, so that every track-length score lies in
+        // one bin and goes to that bin's entry (the next step enters the bin
+        // it stopped on the face of; see `importance_here`). A flight through
+        // a void, where no window check stops it, would otherwise credit all
+        // it scores to the bin it started in.
+        let importance_stop = ctx.importance.and_then(|bins| {
+            bins.next_face(particle, dist_collision.min(dist_crossing))
+                .filter(|&d| d < dist_crossing)
+        });
+
         if let Some(mut boundary_hit) = geometry.closest_boundary_within(
             cell_index,
             particle.position,
             particle.direction,
             on_surface(particle),
             dist_collision,
+            particle.configuration as usize,
         ) {
             let dist_surface = boundary_hit.distance;
-            if dist_surface < dist_collision {
+            // A window face on a cell surface (or within the surface
+            // tolerance of one) is checked as part of the surface crossing:
+            // stopping a hair short of the surface would leave the particle on
+            // it without the crossing's bookkeeping.
+            let crossing_on_surface = dist_crossing <= dist_surface + SURFACE_TOLERANCE
+                && dist_crossing >= dist_surface - SURFACE_TOLERANCE;
+            if let Some(stop) = importance_stop
+                .filter(|&d| d < dist_surface - SURFACE_TOLERANCE && d < dist_collision)
+            {
+                count_unchecked_crossings(ctx, particle, stop);
+                let segment = ctx.replica.and_then(|r| {
+                    replica::ReplicaSegment::new(r, particle, cell.material_idx, stop)
+                });
+                score_track_length_segment(
+                    particle,
+                    cell,
+                    cell_material,
+                    material_id,
+                    stop,
+                    urr_macro_xs.as_ref(),
+                    ctx.tallies,
+                    ctx.transmutation_tallies,
+                    welford_worker,
+                    segment.as_ref(),
+                );
+                if let Some(segment) = &segment {
+                    segment.apply(particle);
+                }
+                particle.move_by(stop);
+            } else if dist_surface < dist_collision
+                && (dist_surface <= dist_crossing || crossing_on_surface)
+            {
+                count_unchecked_crossings(ctx, particle, dist_surface);
                 if verify_crossing(ctx, particle, cell_index, dist_surface) {
                     continue;
                 }
@@ -695,6 +878,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                     &mut boundary_hit,
                     particle.position,
                     particle.direction,
+                    particle.configuration as usize,
                 );
                 let segment = ctx.replica.and_then(|r| {
                     replica::ReplicaSegment::new(r, particle, cell.material_idx, dist_surface)
@@ -714,6 +898,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                 if let Some(segment) = &segment {
                     segment.apply(particle);
                 }
+                importance_flight(ctx, particle, welford_worker, dist_surface);
                 if let Some(surface_scoring) = ctx.surface_scoring {
                     surface_scoring.score_crossing(
                         particle,
@@ -723,15 +908,104 @@ pub(crate) fn transport_particle<T: Tracker>(
                         welford_worker,
                     );
                 }
-                handle_surface_crossing(
+                let turn = handle_surface_crossing(
                     particle,
+                    geometry,
                     cell_index,
-                    cell.cell_id,
+                    cell,
                     &boundary_hit,
                     end_position,
                     tracker,
                 );
+                if turn != Turn::None {
+                    // The particle coming back in crosses a surface too: the
+                    // mirror again (so its net current is zero), or the
+                    // periodic plane it re-enters through.
+                    if let Some(surface_scoring) = ctx.surface_scoring {
+                        let (surface_id, point) = match turn {
+                            Turn::Wrapped(to) => (Some(to), particle.position),
+                            _ => (boundary_hit.surface_id, end_position),
+                        };
+                        surface_scoring.score_crossing(
+                            particle,
+                            surface_id,
+                            point,
+                            ctx.tallies,
+                            welford_worker,
+                        );
+                    }
+                    turns += 1;
+                    if turns > MAX_TURNS {
+                        handle_lost_particle(
+                            particle,
+                            ctx.geometry.cells(),
+                            ctx.lost_particle_count,
+                            ctx.lost_particles_collected,
+                            ctx.max_lost,
+                        );
+                    }
+                // A turned particle does not enter the bin beyond a window
+                // face on the surface, so it is not checked as entering it.
+                } else if let Some((index, check)) = crossing.filter(|_| crossing_on_surface)
+                    && particle.alive
+                {
+                    // Only roulette here: the cell entered may be a void,
+                    // and a split is made as the next flight starts in
+                    // material (see `check_after_surface_crossing`).
+                    apply_crossing_check(
+                        ctx,
+                        index,
+                        check,
+                        false,
+                        particle,
+                        cell,
+                        rng,
+                        particle_bank,
+                        tracker,
+                    );
+                }
+            } else if let Some((index, check)) =
+                crossing.filter(|_| dist_crossing < dist_collision && !crossing_on_surface)
+            {
+                // (A face on a surface the collision comes before is left for
+                // a later flight: stopping on the surface would lose it.)
+                // A window check at a voxel face, before the collision: fly to
+                // the face, check, and sample the rest of the flight afresh
+                // from there on the next step (flights are memoryless).
+                count_unchecked_crossings(ctx, particle, dist_crossing);
+                let segment = ctx.replica.and_then(|r| {
+                    replica::ReplicaSegment::new(r, particle, cell.material_idx, dist_crossing)
+                });
+                score_track_length_segment(
+                    particle,
+                    cell,
+                    cell_material,
+                    material_id,
+                    dist_crossing,
+                    urr_macro_xs.as_ref(),
+                    ctx.tallies,
+                    ctx.transmutation_tallies,
+                    welford_worker,
+                    segment.as_ref(),
+                );
+                if let Some(segment) = &segment {
+                    segment.apply(particle);
+                }
+                importance_flight(ctx, particle, welford_worker, dist_crossing);
+                particle.move_by(dist_crossing);
+                apply_crossing_check(
+                    ctx,
+                    index,
+                    check,
+                    !in_void,
+                    particle,
+                    cell,
+                    rng,
+                    particle_bank,
+                    tracker,
+                );
             } else {
+                count_unchecked_crossings(ctx, particle, dist_collision);
                 let segment = ctx.replica.and_then(|r| {
                     replica::ReplicaSegment::new(r, particle, cell.material_idx, dist_collision)
                 });
@@ -750,8 +1024,14 @@ pub(crate) fn transport_particle<T: Tracker>(
                 if let Some(segment) = &segment {
                     segment.apply(particle);
                 }
+                importance_flight(ctx, particle, welford_worker, dist_collision);
                 particle.move_by(dist_collision);
+                turns = 0;
                 let material = cell_material.unwrap().as_ref();
+                // Copies split off before this collision part from it here.
+                parted = particle_bank.ww_splits();
+                // A photon an aimed scatter sent streaming has arrived.
+                particle.streaming = false;
 
                 // Score collision-estimator tallies at the collision site,
                 // before any reaction sampling changes the particle state.
@@ -778,20 +1058,36 @@ pub(crate) fn transport_particle<T: Tracker>(
                         let incoming_energy = particle.energy;
                         let incoming_weight = particle.weight;
                         let banked = particle_bank.len();
+                        let aim = ctx.photon_aim.and_then(|a| {
+                            a.for_collision(ctx.weight_windows, ctx.geometry, particle)
+                        });
                         let photon::PhotonCollision {
                             mt: tally_mt,
                             banked: bank_second_photon_energy,
                             bremsstrahlung,
                             atomic_number: hit,
+                            weight_factor,
+                            streams,
                         } = handle_photon_collision(
                             particle,
                             material,
                             macro_xs,
+                            photon_xs,
                             particle_bank,
                             ctx.photon_cutoff_energy,
+                            aim.as_ref(),
                             rng,
                         );
+                        // Set after the collision's secondaries are banked,
+                        // so they do not inherit it.
+                        particle.streaming = streams;
+                        if tally_mt == photon::PAIR_PRODUCTION_MT {
+                            aim_annihilation(ctx, particle_bank, banked, rng);
+                        }
+                        // The outcome's scores take an aimed scatter's factor.
+                        let incoming_weight = incoming_weight * weight_factor;
                         replica::inherit_replicas(particle, particle_bank, banked);
+                        importance_inherit(ctx, particle.importance_entry, particle_bank, banked);
 
                         // Score photon heating using the analog collision
                         // estimator. heat = (E_in - E_out - banked photon
@@ -850,6 +1146,8 @@ pub(crate) fn transport_particle<T: Tracker>(
                         if particle.alive && !ctx.weight_windows.is_empty() {
                             apply_weight_window(
                                 ctx.weight_windows,
+                                ctx.ww_maps,
+                                ctx.window_factor,
                                 particle,
                                 cell,
                                 rng,
@@ -883,6 +1181,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                         }
                         None => collision_data,
                     };
+                    let banked = particle_bank.len();
                     handle_neutron_collision(
                         ctx,
                         particle,
@@ -895,6 +1194,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                         particle_bank,
                         particle_idx,
                     );
+                    importance_inherit(ctx, particle.importance_entry, particle_bank, banked);
                 }
             }
         } else {
@@ -962,6 +1262,7 @@ pub(crate) fn do_photon_collision<T: Tracker>(
     material: &Material,
     material_id: Option<u32>,
     photon_macro_xs: &yamc_materials::MacroPhotonXS,
+    photon_xs: &PhotonXsCache,
     particle_bank: &mut ParticleBank,
     photon_cutoff_energy: f64,
     rng: &mut FastRng,
@@ -969,6 +1270,8 @@ pub(crate) fn do_photon_collision<T: Tracker>(
     tallies: &[&Tally],
     welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
     weight_windows: &[&crate::variance_reduction::WeightWindowBounds],
+    ww_maps: Option<&[crate::ww_maps::WeightWindowMapAccumulator]>,
+    window_factor: f64,
     replica: Option<&replica::ReplicaContext>,
     density_factor: f64,
 ) {
@@ -995,12 +1298,15 @@ pub(crate) fn do_photon_collision<T: Tracker>(
         banked: bank_second_photon_energy,
         bremsstrahlung,
         atomic_number: hit,
+        ..
     } = handle_photon_collision(
         particle,
         material,
         photon_macro_xs,
+        photon_xs,
         particle_bank,
         photon_cutoff_energy,
+        None,
         rng,
     );
     replica::inherit_replicas(particle, particle_bank, banked);
@@ -1042,7 +1348,16 @@ pub(crate) fn do_photon_collision<T: Tracker>(
     // surface path and the neutron site. Only surviving (scattered) photons are
     // windowed; CPU-only.
     if particle.alive && !weight_windows.is_empty() {
-        apply_weight_window(weight_windows, particle, cell, rng, particle_bank, tracker);
+        apply_weight_window(
+            weight_windows,
+            ww_maps,
+            window_factor,
+            particle,
+            cell,
+            rng,
+            particle_bank,
+            tracker,
+        );
     }
 }
 
@@ -1069,7 +1384,7 @@ pub(crate) fn do_photon_collision<T: Tracker>(
 /// - **Neutrons** use `majorant` (the neutron `GlobalMajorant`), sample
 ///   URR if applicable, and run [`handle_neutron_collision`] (which
 ///   banks secondary photons when `transport_secondary_photons` / `use_decay_photons`
-///   are set -- coupled and D1S photons then transport through this same
+///   are set -- coupled and N1S photons then transport through this same
 ///   loop).
 /// - **Photons** use `photon_majorant` (a `GlobalPhotonMajorant`), are
 ///   killed below `photon_cutoff_energy`, reject against
@@ -1111,6 +1426,11 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
     particle_bank: &mut ParticleBank,
     particle_idx: usize,
     welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
+    // A photon's cross sections at its current energy in its current
+    // material: fictitious collisions at one energy, the hybrid step's local
+    // cross section and the real collision all read one evaluation. One per
+    // worker thread (see `transport_particle`).
+    photon_xs: &mut PhotonXsCache,
 ) {
     let geometry = ctx.geometry;
     // Any tally taking the true track-length path along flight segments?
@@ -1145,6 +1465,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
         }
 
         let cell = &geometry.cells()[cell_index];
+        importance_here(ctx, particle, welford_worker);
         let cell_material = geometry.material_for(cell);
         let material_id = cell_material.and_then(|m| m.get_material_id());
 
@@ -1189,12 +1510,14 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
         // stay on Woodcock. Σ_local uses the cheap smooth total XS (not
         // the per-step-expensive URR worst-case `total_xs_majorant`); the
         // decision is a heuristic and only needs a rough cross section.
-        // A cell with per-tet density factors has no single local Σ_t to
-        // surface-step against, so it always takes the Woodcock step.
-        let surface_step = if hybrid && geometry.cell_max_density_factor(cell_index).is_none() {
+        // A cell with per-tet fields has no single local Σ_t to surface-step
+        // against, so it always takes the Woodcock step.
+        let surface_step = if hybrid && !geometry.cell_has_tet_fields(cell_index) {
             let sigma_local = if is_photon {
                 cell_material.map_or(0.0, |m| {
-                    m.as_ref().calculate_photon_xs(particle.energy).total
+                    m.as_ref()
+                        .cached_photon_xs(particle.energy, photon_xs)
+                        .total
                 })
             } else {
                 cell_material.map_or(0.0, |m| m.as_ref().lookup_xs_by_mt(1, particle.energy))
@@ -1215,7 +1538,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                 collision_data,
                 photon_macro_xs,
                 dist_collision,
-            } = sample_distance_to_collision(particle, cell_material, rng);
+            } = sample_distance_to_collision(particle, cell_material, photon_xs, rng);
 
             // Mirror surface tracking's URR cache bookkeeping (neutrons):
             // the sampled band is stored on the particle for a consistent
@@ -1239,13 +1562,48 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                 }
             };
 
-            match geometry.closest_boundary_within(
+            let boundary = geometry.closest_boundary_within(
                 cell_index,
                 particle.position,
                 particle.direction,
                 on_surface(particle),
                 dist_collision,
-            ) {
+                particle.configuration as usize,
+            );
+            // While importances are estimated, the flight stops at the next
+            // face between importance bins short of the boundary and the
+            // collision, as surface tracking's does (see `transport_particle`).
+            if let Some(stop) = ctx
+                .importance
+                .and_then(|bins| bins.next_face(particle, dist_collision))
+                .filter(|&d| {
+                    boundary
+                        .as_ref()
+                        .is_none_or(|h| d < h.distance - SURFACE_TOLERANCE)
+                })
+            {
+                let segment = ctx.replica.and_then(|r| {
+                    replica::ReplicaSegment::new(r, particle, cell.material_idx, stop)
+                });
+                score_track_length_segment(
+                    particle,
+                    cell,
+                    cell_material,
+                    material_id,
+                    stop,
+                    urr_macro_xs.as_ref(),
+                    ctx.tallies,
+                    ctx.transmutation_tallies,
+                    welford_worker,
+                    segment.as_ref(),
+                );
+                if let Some(segment) = &segment {
+                    segment.apply(particle);
+                }
+                particle.move_by(stop);
+                continue;
+            }
+            match boundary {
                 Some(mut boundary_hit) if boundary_hit.distance < dist_collision => {
                     // Cross the boundary -- no collision this step.
                     if verify_crossing(ctx, particle, cell_index, boundary_hit.distance) {
@@ -1256,6 +1614,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                         &mut boundary_hit,
                         particle.position,
                         particle.direction,
+                        particle.configuration as usize,
                     );
                     // A surface step flies against the local Σ_t, so its
                     // replica factors are surface tracking's.
@@ -1282,10 +1641,14 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                     if let Some(segment) = &segment {
                         segment.apply(particle);
                     }
+                    importance_flight(ctx, particle, welford_worker, boundary_hit.distance);
+                    // Hybrid tracking refuses reflective and periodic surfaces
+                    // up front.
                     handle_surface_crossing(
                         particle,
+                        geometry,
                         cell_index,
-                        cell.cell_id,
+                        cell,
                         &boundary_hit,
                         end_position,
                         tracker,
@@ -1313,6 +1676,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                     if let Some(segment) = &segment {
                         segment.apply(particle);
                     }
+                    importance_flight(ctx, particle, welford_worker, dist_collision);
                     particle.move_by(dist_collision);
                     let material = cell_material
                         .expect("a finite collision distance implies a material cell")
@@ -1320,12 +1684,14 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                     if is_photon {
                         let macro_xs =
                             photon_macro_xs.expect("photon collision distance implies photon XS");
+                        let banked = particle_bank.len();
                         do_photon_collision(
                             particle,
                             cell,
                             material,
                             material_id,
                             &macro_xs,
+                            photon_xs,
                             particle_bank,
                             ctx.photon_cutoff_energy,
                             rng,
@@ -1333,9 +1699,12 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                             ctx.tallies,
                             welford_worker,
                             ctx.weight_windows,
+                            ctx.ww_maps,
+                            ctx.window_factor,
                             ctx.replica,
                             1.0,
                         );
+                        importance_inherit(ctx, particle.importance_entry, particle_bank, banked);
                     } else {
                         score_collision_event(
                             particle,
@@ -1349,6 +1718,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                             ctx.replica,
                             1.0,
                         );
+                        let banked = particle_bank.len();
                         handle_neutron_collision(
                             ctx,
                             particle,
@@ -1361,6 +1731,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                             particle_bank,
                             particle_idx,
                         );
+                        importance_inherit(ctx, particle.importance_entry, particle_bank, banked);
                     }
                 }
                 None => {
@@ -1412,6 +1783,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
             particle.direction,
             d_flight,
         ) {
+            importance_flight(ctx, particle, welford_worker, exit_dist);
             particle.move_by(exit_dist);
             if any_tl_mesh && exit_dist > 0.0 {
                 score_woodcock_mesh_track_length(
@@ -1440,7 +1812,12 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
 
         // Move the particle the full sampled distance -- no boundary
         // check beyond the vacuum-exit truncation above. This is the
-        // structural difference from hybrid tracking.
+        // structural difference from hybrid tracking. While importances are
+        // estimated, the bins the flight crosses are entered first, so that
+        // what the particle scores at the delta-collision is credited to the
+        // bin it lands in (a true track-length mesh tally's segment, to that
+        // bin too).
+        importance_flight(ctx, particle, welford_worker, d_flight);
         particle.move_by(d_flight);
 
         // Locate the post-flight cell starting from the pre-flight one
@@ -1459,7 +1836,12 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
             particle.position[1],
             particle.position[2],
         );
-        let post_idx = match geometry.locate_cell(neighbor_lists, pos, pre_flight_cell_idx) {
+        let post_idx = match geometry.locate_cell(
+            neighbor_lists,
+            pos,
+            pre_flight_cell_idx,
+            particle.configuration as usize,
+        ) {
             Some(idx) => idx,
             None => {
                 // True track-length mesh tallies still see the
@@ -1525,19 +1907,19 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
         particle.previous_cell_index = pre_flight_cell_idx as u32;
         particle.current_cell_index = post_idx as u32;
         cell_index = post_idx;
-        // Per-tet density factor at the delta-collision point (1 unless set):
-        // the local cross sections are `f · Σ_material`.
-        let density_factor = geometry.density_factor(cell_index, particle.position);
+        // The material at the delta-collision point and its density factor:
+        // the cell's own and 1, unless the tet there carries per-tet fields
+        // (the local cross sections are then `f · Σ` of the tet's material,
+        // at one of the two library temperatures bracketing the tet's).
         let new_cell = &geometry.cells()[cell_index];
-        let new_material_id = geometry
-            .material_for(new_cell)
-            .and_then(|m| m.get_material_id());
-        let new_cell_material = geometry.material_for(new_cell);
+        let (new_cell_material, density_factor) =
+            geometry.material_at(cell_index, particle.position, || rng.random());
+        let new_material_id = new_cell_material.and_then(|m| m.get_material_id());
 
         if is_photon {
             // Photon total XS at the landing point (None in vacuum).
             let photon_macro_xs =
-                new_cell_material.map(|m| m.as_ref().calculate_photon_xs(particle.energy));
+                new_cell_material.map(|m| m.as_ref().cached_photon_xs(particle.energy, photon_xs));
 
             // Delta-tracking flux estimator (TrackLength tallies) at the
             // delta-collision point -- scored for vacuum and material
@@ -1581,12 +1963,14 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
             }
 
             // Real photon collision (shared with the surface-step path).
+            let banked = particle_bank.len();
             do_photon_collision(
                 particle,
                 new_cell,
                 new_material,
                 new_material_id,
                 &photon_macro_xs,
+                photon_xs,
                 particle_bank,
                 ctx.photon_cutoff_energy,
                 rng,
@@ -1594,9 +1978,12 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                 ctx.tallies,
                 welford_worker,
                 ctx.weight_windows,
+                ctx.ww_maps,
+                ctx.window_factor,
                 ctx.replica,
                 density_factor,
             );
+            importance_inherit(ctx, particle.importance_entry, particle_bank, banked);
             continue;
         }
 
@@ -1715,9 +2102,10 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
             density_factor,
         );
 
-        // Pass the real photon flags so secondary (coupled) and D1S
+        // Pass the real photon flags so secondary (coupled) and N1S
         // decay photons are banked; they transport through this same
         // Woodcock loop when popped from the particle bank.
+        let banked = particle_bank.len();
         handle_neutron_collision(
             ctx,
             particle,
@@ -1730,6 +2118,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
             particle_bank,
             particle_idx,
         );
+        importance_inherit(ctx, particle.importance_entry, particle_bank, banked);
     }
 }
 
@@ -1783,6 +2172,309 @@ fn constituent_is_discrete_level(reaction: &Reaction) -> bool {
 /// drains -- it only limits how many extra copies deep penetration spawns.
 pub(crate) const WW_SPLIT_BUDGET_PER_HISTORY: usize = 10_000;
 
+/// Aim a photon emitted evenly over directions where it is born (a prompt
+/// photon of an even emission, a N1S decay photon, a shutdown dose run's
+/// decay-photon copy): at the tally regions in sight (see [`emit_aimed`]),
+/// else into its window bin's direction lobe more often. Unchanged where
+/// neither applies.
+pub(crate) fn aim_even_emission(
+    ctx: &TransportCtx,
+    photon: &mut yamc_particle::particle::Particle,
+    rng: &mut FastRng,
+) {
+    if ctx.photon_aim.is_some() && emit_aimed(ctx, photon, rng) {
+        return;
+    }
+    if biases_emission(ctx, yamc_particle::particle::ParticleType::Photon) {
+        emit_toward_lobe(ctx, photon, rng)
+    }
+}
+
+/// Whether `particle`s emitted evenly over directions (prompt photons of a
+/// product emitted isotropically) are sent into their window bin's
+/// direction lobe more often: when that particle's windows have lobes. A
+/// source's particles are not: sent into the lobe of their birth bin, they
+/// lost 4x on the photon offset duct of the benchmark suite and gained
+/// nowhere.
+#[inline]
+fn biases_emission(ctx: &TransportCtx, particle: yamc_particle::particle::ParticleType) -> bool {
+    ctx.weight_windows
+        .iter()
+        .any(|w| w.particle == particle && w.direction_lobes.is_some())
+}
+
+/// Aim a photon emitted evenly over directions at the tally regions in
+/// sight, as a scatter is aimed (see [`scatter_aim`]): one of several even
+/// directions, and one heading at a region, kept by importance, the weight
+/// multiplied to match. Returns false, drawing nothing, where its bin does
+/// not aim.
+fn emit_aimed(
+    ctx: &TransportCtx,
+    photon: &mut yamc_particle::particle::Particle,
+    rng: &mut FastRng,
+) -> bool {
+    let Some(aim) = ctx
+        .photon_aim
+        .and_then(|a| a.for_collision(ctx.weight_windows, ctx.geometry, photon))
+    else {
+        return false;
+    };
+    let energy = photon.energy;
+    // Even emission: the cosine's density is 1/2, drawn in one trial.
+    let trial_density = |_mu: f64| (0.5, energy);
+    let aimed = aim.resample(
+        photon,
+        0.0,
+        rng,
+        |rng| (rng.random_range(-1.0..1.0), energy, 1),
+        Some(&scatter_aim::Toward {
+            trial_density: &trial_density,
+            balanced: false,
+        }),
+    );
+    let [ux, uy, uz] = photon.direction;
+    photon.direction =
+        yamc_physics::neutron::interaction::rotate_direction_fast(ux, uy, uz, aimed.mu, aimed.phi);
+    photon.weight *= aimed.factor;
+    photon.streaming = aimed.streams;
+    true
+}
+
+/// Aim the two annihilation photons a pair production banked last (since the
+/// bank held `banked` particles) at the tally regions in sight, as an even
+/// emission is aimed (see [`scatter_aim::ScatterAim::resample_pair`]): the
+/// axis they share kept by the two photons' importance, both weights
+/// multiplied to match. Unchanged where their bin does not aim.
+fn aim_annihilation(
+    ctx: &TransportCtx,
+    particle_bank: &mut ParticleBank,
+    banked: usize,
+    rng: &mut FastRng,
+) {
+    let secondaries = particle_bank.banked_since_mut(banked);
+    let n = secondaries.len();
+    if n < 2 {
+        return;
+    }
+    let (first, second) = secondaries[n - 2..].split_at_mut(1);
+    let (photon, other) = (&mut first[0], &mut second[0]);
+    debug_assert!(
+        photon.energy == other.energy && (0..3).all(|a| photon.direction[a] == -other.direction[a]),
+        "the last two photons a pair production banks are its annihilation pair"
+    );
+    let Some(aim) = ctx
+        .photon_aim
+        .and_then(|a| a.for_collision(ctx.weight_windows, ctx.geometry, photon))
+    else {
+        return;
+    };
+    let aimed = aim.resample_pair(photon, rng);
+    let [ux, uy, uz] = photon.direction;
+    let dir =
+        yamc_physics::neutron::interaction::rotate_direction_fast(ux, uy, uz, aimed.mu, aimed.phi);
+    photon.direction = dir;
+    other.direction = [-dir[0], -dir[1], -dir[2]];
+    photon.weight *= aimed.factor;
+    other.weight *= aimed.factor;
+    photon.streaming = aimed.streams;
+    other.streaming = aimed.streams_back;
+}
+
+/// Scatter the neutron `particle` elastically off `nuclide`, as
+/// `scatter_elastic` does from `xi3`, aimed at the tally regions in sight
+/// where its window set asks for it and its bin aims (see [`scatter_aim`]):
+/// several outcomes of `scatter_elastic`, the first from `xi3`, and off a
+/// nuclide at rest one heading at a region drawn by the exact lab density
+/// (see [`scatter::elastic_at_rest_density`]), one kept by importance, the
+/// weight multiplied to match. Returns `scatter_elastic`'s result.
+#[allow(clippy::too_many_arguments)]
+fn scatter_elastic_aimed(
+    ctx: &TransportCtx,
+    particle: &mut yamc_particle::particle::Particle,
+    nuclide: &Nuclide,
+    material: &Material,
+    elastic: &Reaction,
+    particle_idx: usize,
+    xi3: f64,
+    pcg: &mut u64,
+    rng: &mut FastRng,
+) -> bool {
+    let free_gas_threshold = ctx.free_gas_threshold;
+    let Some(aim) = ctx
+        .neutron_aim
+        .and_then(|a| a.for_collision(ctx.weight_windows, ctx.geometry, particle))
+    else {
+        return scatter_elastic(
+            particle,
+            nuclide,
+            material,
+            elastic,
+            free_gas_threshold,
+            particle_idx,
+            xi3,
+            pcg,
+        );
+    };
+    // The candidates are drawn on a copy, without the replica state.
+    let replica = particle.replica.take();
+    let mut probe = particle.clone();
+    particle.replica = replica;
+    let (e0, u0) = (particle.energy, particle.direction);
+    let mut first = Some(xi3);
+    let density =
+        scatter::elastic_at_rest_density(nuclide, material, elastic, free_gas_threshold, e0);
+    // Exact, so weighed by the balance heuristic: at high energy the
+    // density is sharply forward, as a coherent photon scatter's is.
+    let toward = density.as_ref().map(|d| scatter_aim::Toward {
+        trial_density: d,
+        balanced: true,
+    });
+    let aimed = aim.resample(
+        particle,
+        0.0,
+        rng,
+        |_rng| {
+            probe.energy = e0;
+            probe.direction = u0;
+            let xi3 = first.take().unwrap_or_else(|| yamc_rng::next_xi(pcg));
+            scatter_elastic(
+                &mut probe,
+                nuclide,
+                material,
+                elastic,
+                free_gas_threshold,
+                particle_idx,
+                xi3,
+                pcg,
+            );
+            // The scatter is even in azimuth about `u0`, even off a moving
+            // target, so its cosine and energy are the outcome.
+            let d = probe.direction;
+            let mu = (d[0] * u0[0] + d[1] * u0[1] + d[2] * u0[2]).clamp(-1.0, 1.0);
+            (mu, probe.energy, 1)
+        },
+        toward.as_ref(),
+    );
+    particle.direction = rotate_direction_fast(u0[0], u0[1], u0[2], aimed.mu, aimed.phi);
+    particle.energy = aimed.energy;
+    particle.weight *= aimed.factor;
+    // An elastic scatter banks nothing, so the flag is set at once.
+    particle.streaming = aimed.streams;
+    true
+}
+
+/// Send a particle emitted evenly over directions into its window bin's
+/// direction lobe more often: a direction drawn in proportion to the lobe's
+/// importance, the weight divided by it. Unchanged where the bin has no
+/// lobe.
+#[inline]
+fn emit_toward_lobe(
+    ctx: &TransportCtx,
+    particle: &mut yamc_particle::particle::Particle,
+    rng: &mut FastRng,
+) {
+    let Some(ww) = ctx
+        .weight_windows
+        .iter()
+        .find(|w| w.particle == particle.particle_type)
+    else {
+        return;
+    };
+    let Some(lobe) = ww
+        .locate(particle.position, particle.energy)
+        .and_then(|bin| ww.lobe(bin))
+    else {
+        return;
+    };
+    let direction = lobe.sample(rng);
+    particle.weight /= lobe.importance(direction);
+    particle.direction = direction;
+}
+
+/// Forward importance: enter `particle` into the importance bin it is in
+/// now, at the start of each step (its birth, after a collision changed its
+/// energy, after a window check stopped its flight at a face), and make its
+/// latest entry the one its scores are credited to. On a run tracing score
+/// origins instead, make the track's origin the one its scores are credited
+/// to. No-op otherwise.
+#[inline]
+pub(crate) fn importance_here(
+    ctx: &TransportCtx,
+    particle: &mut yamc_particle::particle::Particle,
+    welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
+) {
+    if let Some(origins) = welford_worker.origins.as_deref_mut() {
+        // A run tracing score origins estimates no importances: the entry
+        // holds the track's origin.
+        origins.current = particle.importance_entry;
+        return;
+    }
+    let (Some(bins), Some(state)) = (ctx.importance, welford_worker.importance.as_deref_mut())
+    else {
+        return;
+    };
+    state.current = particle.importance_entry;
+    if let Some(bin) = bins.locate_ahead(particle) {
+        particle.importance_entry = state.enter_toward(
+            particle.importance_entry,
+            bin,
+            particle.direction,
+            particle.weight * ctx.window_factor,
+        );
+    }
+}
+
+/// Forward importance: enter `particle` into each importance bin its flight
+/// of `distance` from where it is crosses into. Called after the flight's
+/// track-length scores, which go to the bin the flight started in.
+#[inline]
+pub(crate) fn importance_flight(
+    ctx: &TransportCtx,
+    particle: &mut yamc_particle::particle::Particle,
+    welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
+    distance: f64,
+) {
+    let (Some(bins), Some(state)) = (ctx.importance, welford_worker.importance.as_deref_mut())
+    else {
+        return;
+    };
+    let mut entry = particle.importance_entry;
+    // The weight as the windows count it: a decay-photon copy's ledger holds
+    // what its weight is worth to the dose.
+    let weight = particle.weight * ctx.window_factor;
+    let direction = particle.direction;
+    bins.walk(particle, distance, |bin| {
+        entry = state.enter_toward(entry, bin, direction, weight);
+    });
+    particle.importance_entry = entry;
+}
+
+/// Forward importance: the secondaries banked since `start` that a
+/// reaction built afresh (photons) take the ledger entry `parent` had, as
+/// split copies and cloned secondaries do by cloning. On a run tracing
+/// score origins, they take its origin the same way.
+#[inline]
+pub(crate) fn importance_inherit(
+    ctx: &TransportCtx,
+    parent: u32,
+    bank: &mut yamc_physics::util::bank::ParticleBank,
+    start: usize,
+) {
+    if ctx.importance.is_none()
+        && !ctx
+            .ww_maps
+            .and_then(|m| m.first())
+            .is_some_and(|a| a.traces_origins())
+    {
+        return;
+    }
+    for secondary in bank.banked_since_mut(start) {
+        if secondary.importance_entry == yamc_particle::NO_IMPORTANCE_ENTRY {
+            secondary.importance_entry = parent;
+        }
+    }
+}
+
 /// Apply a mesh weight window to a post-collision particle: split it when
 /// its weight exceeds the local `upper` bound, roulette it when at or below
 /// `lower` or below `weight_floor`. Weight is conserved (a split
@@ -1792,23 +2484,293 @@ pub(crate) const WW_SPLIT_BUDGET_PER_HISTORY: usize = 10_000;
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_weight_window<T: Tracker>(
     weight_windows: &[&crate::variance_reduction::WeightWindowBounds],
+    ww_maps: Option<&[crate::ww_maps::WeightWindowMapAccumulator]>,
+    factor: f64,
     particle: &mut yamc_particle::particle::Particle,
     cell: &crate::geometry::cell::Cell,
     rng: &mut FastRng,
     particle_bank: &mut ParticleBank,
     tracker: &mut T,
 ) {
-    let Some(&ww) = weight_windows
+    let Some(index) = weight_windows
         .iter()
-        .find(|w| w.particle == particle.particle_type)
+        .position(|w| w.particle == particle.particle_type)
     else {
         return;
     };
-    let Some((lower, upper)) = ww.window(particle.position, particle.energy) else {
-        particle_bank.record_ww_no_window();
+    let ww = weight_windows[index];
+    if !ww.checks_collisions() {
+        return;
+    }
+    // The window's map, when the run keeps one, and the bin this particle is
+    // in. A particle outside the mesh or the energy binning has no bin.
+    let map = ww_maps.and_then(|maps| maps.get(index));
+    let bin = ww.locate(particle.position, particle.energy);
+    apply_window_at(
+        ww,
+        map,
+        bin,
+        factor,
+        particle,
+        cell,
+        rng,
+        particle_bank,
+        tracker,
+    );
+}
+
+/// The first voxel face along this flight, within `max_distance`, where the
+/// particle's window checks at crossings would act; with the index of its
+/// window in `ctx.weight_windows`. `None` when its windows check only at
+/// collisions, or nothing along the flight needs a check.
+#[inline]
+pub(crate) fn next_crossing_check(
+    ctx: &TransportCtx,
+    particle: &yamc_particle::particle::Particle,
+    max_distance: f64,
+    split: bool,
+) -> Option<(usize, crate::variance_reduction::CrossingCheck)> {
+    if ctx.weight_windows.is_empty() {
+        return None;
+    }
+    let index = ctx
+        .weight_windows
+        .iter()
+        .position(|w| w.particle == particle.particle_type)?;
+    let ww = ctx.weight_windows[index];
+    if !ww
+        .checks_for(crate::options::TrackingMode::Surface)
+        .at_crossings()
+    {
+        return None;
+    }
+    ww.next_crossing_check(
+        particle.position,
+        particle.direction,
+        particle.energy,
+        particle.weight * ctx.window_factor,
+        max_distance,
+        split,
+    )
+    .map(|check| (index, check))
+}
+
+/// Check the window of a particle starting a flight in material on the cell
+/// surface it has just crossed, where its windows check at crossings: the
+/// split its flight through a void, or a check at a voxel face on that
+/// surface, put off (see `WindowChecks`), as a crossing check would make it.
+#[allow(clippy::too_many_arguments)]
+fn check_after_surface_crossing<T: Tracker>(
+    ctx: &TransportCtx,
+    particle: &mut yamc_particle::particle::Particle,
+    cell: &crate::geometry::cell::Cell,
+    rng: &mut FastRng,
+    particle_bank: &mut ParticleBank,
+    tracker: &mut T,
+) {
+    if ctx.weight_windows.is_empty() || on_surface(particle).is_none() {
+        return;
+    }
+    let Some(index) = ctx
+        .weight_windows
+        .iter()
+        .position(|w| w.particle == particle.particle_type)
+    else {
         return;
     };
+    let ww = ctx.weight_windows[index];
+    if !ww
+        .checks_for(crate::options::TrackingMode::Surface)
+        .at_crossings()
+    {
+        return;
+    }
+    let Some(bin) = ww.locate(particle.position, particle.energy).filter(|&b| {
+        ww.crossing_acts(
+            b,
+            particle.position,
+            particle.direction,
+            particle.weight * ctx.window_factor,
+            true,
+        )
+    }) else {
+        return;
+    };
+    particle_bank.record_ww_crossing();
+    let map = ctx.ww_maps.and_then(|maps| maps.get(index));
+    if let Some(map) = map {
+        map.add(crate::ww_maps::MapField::CrossingChecks, bin, 1);
+    }
+    apply_window_at(
+        ww,
+        map,
+        Some(bin),
+        ctx.window_factor,
+        particle,
+        cell,
+        rng,
+        particle_bank,
+        tracker,
+    );
+}
+
+/// With weight-window maps on, count the window faces this flight crosses,
+/// within `distance`, into a voxel whose window the particle is more than
+/// `max_split` times above, where no check is made: the windows check only
+/// at collisions there, or their crossing factor lets the weight through.
+#[inline]
+pub(crate) fn count_unchecked_crossings(
+    ctx: &TransportCtx,
+    particle: &yamc_particle::particle::Particle,
+    distance: f64,
+) {
+    let Some(maps) = ctx.ww_maps else {
+        return;
+    };
+    let Some(index) = ctx
+        .weight_windows
+        .iter()
+        .position(|w| w.particle == particle.particle_type)
+    else {
+        return;
+    };
+    let ww = ctx.weight_windows[index];
+    let limit = ww.max_split as f64;
+    if ww.checks_for(crate::options::TrackingMode::Surface).entry && ww.crossing_factor <= limit {
+        // Entry checks act on every such crossing.
+        return;
+    }
+    let Some(map) = maps.get(index) else {
+        return;
+    };
+    let w = particle.weight * ctx.window_factor;
+    ww.walk_faces(
+        particle.position,
+        particle.direction,
+        particle.energy,
+        distance,
+        |face| {
+            let at =
+                [0, 1, 2].map(|i| particle.position[i] + particle.direction[i] * face.distance);
+            if let Some(bin) = face.entered
+                && ww
+                    .bounds_toward(bin, at, particle.direction)
+                    .is_some_and(|(_, upper)| w > upper * limit)
+            {
+                map.add(crate::ww_maps::MapField::UncheckedHeavyCrossings, bin, 1);
+            }
+            true
+        },
+    );
+}
+
+/// Apply the window checks a voxel crossing asks for, the particle now at
+/// the face: the window of the voxel left, then that of the voxel entered,
+/// each only where it acts on the weight the particle has by then, and
+/// splitting only with `split` (not in a void, see `WindowChecks`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_crossing_check<T: Tracker>(
+    ctx: &TransportCtx,
+    index: usize,
+    check: crate::variance_reduction::CrossingCheck,
+    split: bool,
+    particle: &mut yamc_particle::particle::Particle,
+    cell: &crate::geometry::cell::Cell,
+    rng: &mut FastRng,
+    particle_bank: &mut ParticleBank,
+    tracker: &mut T,
+) {
+    let ww = ctx.weight_windows[index];
+    let map = ctx.ww_maps.and_then(|maps| maps.get(index));
+    let checks = ww.checks_for(crate::options::TrackingMode::Surface);
+    for (enabled, bin) in [(checks.exit, check.left), (checks.entry, check.entered)] {
+        let Some(bin) = bin.filter(|_| enabled) else {
+            continue;
+        };
+        if !particle.alive
+            || !ww.crossing_acts(
+                bin,
+                particle.position,
+                particle.direction,
+                particle.weight * ctx.window_factor,
+                split,
+            )
+        {
+            continue;
+        }
+        particle_bank.record_ww_crossing();
+        if let Some(map) = map {
+            map.add(crate::ww_maps::MapField::CrossingChecks, bin, 1);
+        }
+        apply_window_at(
+            ww,
+            map,
+            Some(bin),
+            ctx.window_factor,
+            particle,
+            cell,
+            rng,
+            particle_bank,
+            tracker,
+        );
+    }
+}
+
+/// Apply `ww` to `particle` as if it were in window bin `bin` (`None`
+/// outside the mesh or the energy bins): split it above the window, roulette
+/// it at or below it or below the weight floor, and count what happened.
+/// The window acts as if the weight were `factor` times what it is (see
+/// `TransportCtx::window_factor`); the weight floor on the weight itself.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_window_at<T: Tracker>(
+    ww: &crate::variance_reduction::WeightWindowBounds,
+    map: Option<&crate::ww_maps::WeightWindowMapAccumulator>,
+    bin: Option<usize>,
+    factor: f64,
+    particle: &mut yamc_particle::particle::Particle,
+    cell: &crate::geometry::cell::Cell,
+    rng: &mut FastRng,
+    particle_bank: &mut ParticleBank,
+    tracker: &mut T,
+) {
+    use crate::ww_maps::{log_distance_outside, MapField, Side};
+    let Some((lower, upper)) =
+        bin.and_then(|b| ww.bounds_toward(b, particle.position, particle.direction))
+    else {
+        particle_bank.record_ww_no_window();
+        if let (Some(map), Some(bin)) = (map, bin) {
+            map.add(MapField::NoWindow, bin, 1);
+        }
+        return;
+    };
+    // A weight counting `factor` times itself meets the window divided by it.
+    let (lower, upper) = (lower / factor, upper / factor);
+    // `bounds_at` returned a window, so the bin is known.
+    let bin = bin.unwrap_or_default();
     let w = particle.weight;
+    // A photon an aimed scatter sent streaming toward a tally region is not
+    // rouletted until its next collision: the windows cannot see where it
+    // heads. Above its window it splits as any other, so one crossing
+    // material on its way is not carried to the region whole.
+    if particle.streaming && w <= upper {
+        return;
+    }
+    if let Some(map) = map {
+        map.add(MapField::Checks, bin, 1);
+        // The weight floor plays before the window, so only a weight above
+        // it reaches the window's split or roulette.
+        if let Some((side, efolds)) = (w >= ww.weight_floor)
+            .then(|| log_distance_outside(w, lower, upper))
+            .flatten()
+        {
+            let field = match side {
+                Side::Above => MapField::AboveWindow,
+                Side::Below => MapField::BelowWindow,
+            };
+            map.add(field, bin, 1);
+            map.add_log_distance(bin, side, efolds);
+        }
+    }
     // Absolute weight floor: a roulette with the floor as the survival weight,
     // so the weight is kept in expectation. Killing outright here used to bias
     // low every tally such particles would have reached, whenever a floor
@@ -1817,8 +2779,16 @@ pub(crate) fn apply_weight_window<T: Tracker>(
         let xi: f64 = rng.random();
         let survived = weight_cutoff_roulette(w, ww.weight_floor, xi);
         particle_bank.record_ww_floor_roulette(survived.is_some());
+        if let Some(map) = map {
+            map.add(MapField::WeightFloorEvents, bin, 1);
+        }
         match survived {
-            Some(surviving_weight) => particle.weight = surviving_weight,
+            Some(surviving_weight) => {
+                particle.weight = surviving_weight;
+                if let Some(origin) = map.and_then(|m| m.origin(bin)) {
+                    particle.importance_entry = origin;
+                }
+            }
             None => {
                 tracker.record_termination(
                     particle.position,
@@ -1862,6 +2832,13 @@ pub(crate) fn apply_weight_window<T: Tracker>(
             (n_target - n) as usize,
             needed > ww.max_split as f64,
         );
+        if let Some(map) = map {
+            if n >= 2 {
+                map.add(MapField::SplitEvents, bin, 1);
+                map.add(MapField::SplitCopies, bin, n - 1);
+            }
+            map.add(MapField::SplitsCutShort, bin, n_target - n);
+        }
     } else if w <= lower {
         // Roulette toward survival_factor * lower, clamped so a very
         // low-weight particle is boosted by at most max_split in one event.
@@ -1871,6 +2848,12 @@ pub(crate) fn apply_weight_window<T: Tracker>(
             Some(surviving_weight) => {
                 particle.weight = surviving_weight;
                 particle_bank.record_ww_roulette(true);
+                if let Some(map) = map {
+                    map.add(MapField::RouletteSurvivals, bin, 1);
+                    if let Some(origin) = map.origin(bin) {
+                        particle.importance_entry = origin;
+                    }
+                }
             }
             None => {
                 tracker.record_termination(
@@ -1884,11 +2867,17 @@ pub(crate) fn apply_weight_window<T: Tracker>(
                 particle.alive = false;
                 particle.weight = 0.0;
                 particle_bank.record_ww_roulette(false);
+                if let Some(map) = map {
+                    map.add(MapField::RouletteKills, bin, 1);
+                }
             }
         }
     } else {
         // lower < w <= upper: the particle is in its window.
         particle_bank.record_ww_in_window();
+        if let Some(map) = map {
+            map.add(MapField::InWindow, bin, 1);
+        }
     }
 }
 
@@ -2064,6 +3053,7 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
             // IMPORTANT: This must happen BEFORE the reaction match to use
             // the neutron's pre-scatter weight. Correct ordering:
             // sample_secondary_photons() → absorption() → scatter()
+            let photons_from = particle_bank.len();
             if transport_secondary_photons {
                 // With replica weights a photon starts from its neutron's
                 // ratios before this collision, times its own reaction's
@@ -2092,8 +3082,21 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                     && let Some(fast_grid) = nuclide.fast_xs.get(temp_idx)
                 {
                     let (i_grid, f) = fast_grid.lookup_grid_index(incoming_energy);
+                    // Photons emitted evenly (decay photons, and prompt ones
+                    // of a product emitted isotropically) are aimed at the
+                    // tally regions in sight, else sent into their window
+                    // bin's direction lobe more often.
+                    let mut aim = |photon: &mut yamc_particle::particle::Particle,
+                                   rng: &mut FastRng| {
+                        aim_even_emission(ctx, photon, rng)
+                    };
+                    let redirect: Option<
+                        yamc_physics::photon::photon_production::PhotonRedirect<'_, FastRng>,
+                    > = (ctx.photon_aim.is_some()
+                        || biases_emission(ctx, yamc_particle::particle::ParticleType::Photon))
+                    .then_some(&mut aim);
                     if use_decay_photons {
-                        // D1S mode: use precomputed decay photon data
+                        // N1S mode: use precomputed decay photon data
                         // (photon yields were replaced with decay data at setup time).
                         // `nuclide_id` comes from `Material.sample_collision_data`;
                         // indexing `decay_photon_nuclide_data` by it avoids a String-keyed HashMap lookup.
@@ -2114,6 +3117,7 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                                     particle_bank,
                                     rng,
                                     inherit,
+                                    redirect,
                                 );
                             }
                         }
@@ -2136,9 +3140,40 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                                 particle_bank,
                                 rng,
                                 inherit,
+                                redirect,
                             );
                         }
                     }
+                }
+            }
+
+            // Photons are born with their neutron's weight, which the photon
+            // windows may put far outside their band where they are born: play
+            // the photon window on each at birth, as at a collision, rather
+            // than let it fly, too heavy or too light, until its first check.
+            // Split copies are banked after them, inside the window. A photon
+            // rouletted here never starts a track, so the neutron's track,
+            // the one being recorded, must not get its termination.
+            let born = particle_bank.len();
+            if born > photons_from && !ctx.weight_windows.is_empty() {
+                let mut rouletted = false;
+                for i in photons_from..born {
+                    let mut photon = particle_bank.banked_since_mut(i)[0].clone();
+                    apply_weight_window(
+                        ctx.weight_windows,
+                        ctx.ww_maps,
+                        1.0,
+                        &mut photon,
+                        cell,
+                        rng,
+                        particle_bank,
+                        &mut crate::track::NoOpTracker,
+                    );
+                    rouletted |= !photon.alive;
+                    particle_bank.banked_since_mut(i)[0] = photon;
+                }
+                if rouletted {
+                    particle_bank.drop_dead_since(photons_from);
                 }
             }
 
@@ -2180,6 +3215,13 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                                 18,
                                 incoming_energy,
                             );
+                            replica::apply_nubar(
+                                r,
+                                state,
+                                cell.material_idx,
+                                nuclide_name,
+                                incoming_energy,
+                            );
                         }
                         particle_bank.bank_secondary(fission_n);
                     }
@@ -2211,15 +3253,16 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                             // `scatter_elastic` always returns true (the free-gas
                             // sampler handles the degenerate CM-speed case
                             // internally), so there is no early-return to check.
-                            scatter_elastic(
+                            scatter_elastic_aimed(
+                                ctx,
                                 particle,
                                 nuclide,
                                 material,
                                 elastic,
-                                free_gas_threshold,
                                 particle_idx,
                                 split.xi3,
                                 pcg,
+                                rng,
                             );
                             tally_mt = 2;
                         } else {
@@ -2354,15 +3397,16 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                         let proceed = match constituent_reaction.mt_number {
                             2 => {
                                 let xi3 = next_xi(pcg);
-                                scatter_elastic(
+                                scatter_elastic_aimed(
+                                    ctx,
                                     particle,
                                     nuclide,
                                     material,
                                     constituent_reaction,
-                                    free_gas_threshold,
                                     particle_idx,
                                     xi3,
                                     pcg,
+                                    rng,
                                 )
                             }
                             50..=91 | 875..=890 => scatter_inelastic(
@@ -2411,6 +3455,15 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                         nuclide_name,
                         18,
                     );
+                    if let (Some(r), Some(state)) = (ctx.replica, particle.replica.as_mut()) {
+                        replica::apply_nubar(
+                            r,
+                            state,
+                            cell.material_idx,
+                            nuclide_name,
+                            particle.energy,
+                        );
+                    }
                     let (fission_mt, fission_neutrons) = sample_fission_event(
                         nuclide,
                         material.temperature(),
@@ -2536,6 +3589,8 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
             if particle.alive && !ctx.weight_windows.is_empty() {
                 apply_weight_window(
                     ctx.weight_windows,
+                    ctx.ww_maps,
+                    ctx.window_factor,
                     particle,
                     cell,
                     rng,
@@ -2562,6 +3617,21 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
 mod tests {
     use super::*;
     use yamc_particle::particle::Particle;
+
+    #[test]
+    fn reflect_mirrors_the_normal_component_and_keeps_a_unit_direction() {
+        let s = 1.0 / 3.0_f64.sqrt();
+        let r = reflect([s, s, s], [-1.0, 0.0, 0.0]);
+        assert_eq!(r, [-s, s, s]);
+        // A sphere's normal at (3, 4, 0): the radial component flips.
+        let n = crate::geo::Surface::new_sphere(0.0, 0.0, 0.0, 5.0, Some(1), None)
+            .normal([3.0, 4.0, 0.0]);
+        let r = reflect([0.6, 0.8, 0.0], n);
+        assert!((r[0] + 0.6).abs() < 1e-9 && (r[1] + 0.8).abs() < 1e-9 && r[2].abs() < 1e-9);
+        let d = [0.3, -0.5, (1.0_f64 - 0.34).sqrt()];
+        let r = reflect(d, [0.0, 0.6, 0.8]);
+        assert!((r.iter().map(|x| x * x).sum::<f64>() - 1.0).abs() < 1e-15);
+    }
     use yamc_tallies::welford::WelfordWorkerState;
     use yamc_tallies::{Estimator, FluxScore, Score};
 
@@ -2581,8 +3651,15 @@ mod tests {
             (0.0, [0.0, -1.0, 0.0], false),   // zero-energy e-   -> dropped
         ];
 
-        let (banked, auger) =
-            bank_fluorescence_collect_auger(secondaries, &particle, cutoff, &mut bank, false);
+        let mut auger = yamc_element::photon::AugerElectrons::new();
+        let banked = bank_fluorescence_collect_auger(
+            &secondaries,
+            &particle,
+            cutoff,
+            &mut bank,
+            false,
+            &mut auger,
+        );
 
         // Only the above-cutoff photon contributes banked energy + a particle.
         assert_eq!(banked, 5000.0);
@@ -2597,6 +3674,62 @@ mod tests {
         assert_eq!(auger.len(), 1);
         assert_eq!(auger[0].0, 3000.0);
         assert_eq!(auger[0].1, [0.0, 0.0, 1.0]);
+    }
+
+    /// A streaming photon is not rouletted below its window but splits
+    /// above it, as a photon that is not streaming does.
+    #[test]
+    fn a_streaming_photon_splits_above_its_window_but_is_not_rouletted() {
+        let ww = crate::variance_reduction::WeightWindowBounds {
+            mesh: yamc_tallies::RegularRectangularMesh::new([0.0; 3], [1.0; 3], [1, 1, 1]),
+            particle: ParticleType::Photon,
+            energy_bins: None,
+            lower_bounds: vec![0.1],
+            upper_bounds: vec![0.5],
+            survival_factor: 3.0,
+            max_split: 10,
+            weight_floor: 1e-38,
+            checks: None,
+            crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
+            interpolated: false,
+            scatter_aim: true,
+            direction_lobes: None,
+        };
+        let cell = make_cell(1);
+        let mut rng = crate::util::fast_rng::FastRng::new(7);
+        let check = |weight: f64, streaming: bool, rng: &mut crate::util::fast_rng::FastRng| {
+            let mut photon = Particle::new([0.5; 3], [0.0, 0.0, 1.0], 1.0e6);
+            photon.particle_type = ParticleType::Photon;
+            photon.weight = weight;
+            photon.streaming = streaming;
+            let mut bank = ParticleBank::new();
+            apply_window_at(
+                &ww,
+                None,
+                Some(0),
+                1.0,
+                &mut photon,
+                &cell,
+                rng,
+                &mut bank,
+                &mut crate::track::NoOpTracker,
+            );
+            (photon, bank.len())
+        };
+        // Below the window: rouletted unless streaming.
+        let mut killed = 0;
+        for _ in 0..200 {
+            let (photon, copies) = check(1e-3, true, &mut rng);
+            assert!(photon.alive && photon.weight == 1e-3 && copies == 0);
+            killed += usize::from(!check(1e-3, false, &mut rng).0.alive);
+        }
+        assert!(killed > 150, "{killed} of 200 rouletted");
+        // Above the window: split either way, the weight kept.
+        for streaming in [true, false] {
+            let (photon, copies) = check(2.0, streaming, &mut rng);
+            assert_eq!(copies, 3, "streaming {streaming}");
+            assert!((photon.weight * 4.0 - 2.0).abs() < 1e-12);
+        }
     }
 
     #[test]
@@ -2615,12 +3748,16 @@ mod tests {
         // Photons exactly at the cutoff are banked (>= comparison).
         let particle = Particle::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 1.0e6);
         let mut bank = ParticleBank::new();
-        let (banked, auger) = bank_fluorescence_collect_auger(
-            vec![(1000.0, [1.0, 0.0, 0.0], true)],
+        // A stale entry: the call must clear the buffer it is handed.
+        let mut auger = yamc_element::photon::AugerElectrons::new();
+        auger.push((2000.0, [0.0, 0.0, 1.0]));
+        let banked = bank_fluorescence_collect_auger(
+            &[(1000.0, [1.0, 0.0, 0.0], true)],
             &particle,
             1000.0,
             &mut bank,
             false,
+            &mut auger,
         );
         assert_eq!(banked, 1000.0);
         assert_eq!(bank.len(), 1);
@@ -2731,7 +3868,7 @@ mod tests {
         let mut p = Particle::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 1.0e6);
         p.particle_type = ParticleType::Photon;
         let mut rng = FastRng::new(1);
-        let out = sample_distance_to_collision(&p, None, &mut rng);
+        let out = sample_distance_to_collision(&p, None, &mut PhotonXsCache::default(), &mut rng);
         assert_eq!(out.dist_collision, f64::INFINITY);
         assert!(out.photon_macro_xs.is_none());
         assert!(out.collision_data.is_none());
@@ -2741,7 +3878,7 @@ mod tests {
     fn sample_distance_void_neutron_is_infinite() {
         let p = Particle::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 2.0e6);
         let mut rng = FastRng::new(1);
-        let out = sample_distance_to_collision(&p, None, &mut rng);
+        let out = sample_distance_to_collision(&p, None, &mut PhotonXsCache::default(), &mut rng);
         assert_eq!(out.dist_collision, f64::INFINITY);
         assert!(out.collision_data.is_none());
         assert!(out.photon_macro_xs.is_none());
@@ -2758,7 +3895,8 @@ mod tests {
         let mut p = Particle::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 1.0e6);
         p.particle_type = ParticleType::Photon;
         let mut rng = FastRng::new(42);
-        let out = sample_distance_to_collision(&p, Some(&mat), &mut rng);
+        let out =
+            sample_distance_to_collision(&p, Some(&mat), &mut PhotonXsCache::default(), &mut rng);
         assert_eq!(out.dist_collision, f64::INFINITY);
         let xs = out.photon_macro_xs.expect("photon path returns Some(xs)");
         assert_eq!(xs.total, 0.0);
@@ -3269,6 +4407,11 @@ mod tests {
             survival_factor: 3.0,
             max_split: 10,
             weight_floor: 0.01,
+            checks: None,
+            crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
+            interpolated: false,
+            scatter_aim: true,
+            direction_lobes: None,
         };
         let windows = [&ww];
         let cell = make_cell(1);
@@ -3278,7 +4421,16 @@ mod tests {
         let mut hit = |weight: f64, position: [f64; 3], bank: &mut ParticleBank| {
             let mut p = Particle::new(position, [1.0, 0.0, 0.0], 1.0e6);
             p.weight = weight;
-            apply_weight_window(&windows, &mut p, &cell, &mut rng, bank, &mut tracker);
+            apply_weight_window(
+                &windows,
+                None,
+                1.0,
+                &mut p,
+                &cell,
+                &mut rng,
+                bank,
+                &mut tracker,
+            );
             p
         };
         let inside = [5.0, 5.0, 5.0];

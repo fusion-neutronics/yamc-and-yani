@@ -9,10 +9,11 @@ import yamc
 def _run(material_volume, cell_volume=None, second_cell=False):
     iron = yamc.Material(composition={"Fe56": 1.0}, density=7.874, volume=material_volume)
     iron.read_nuclear_data({"Fe56": "tests/Fe56.arrow"})
-    inner = yamc.Sphere(radius=5.0)
+    # Cut by a plane, so the cell has no exact volume of its own.
+    inner = yamc.Sphere(radius=5.0).below & yamc.Plane(axis="x", offset=4.0).below
     outer = yamc.Sphere(radius=10.0, boundary="vacuum")
-    cell = yamc.Cell(region=inner.below, material=iron, volume=cell_volume)
-    other = yamc.Cell(region=inner.above & outer.below, material=iron if second_cell else None)
+    cell = yamc.Cell(region=inner, material=iron, volume=cell_volume)
+    other = yamc.Cell(region=~inner & outer.below, material=iron if second_cell else None)
     geometry = yamc.Geometry([cell, other])
     tally = yamc.Tally(scores=["flux"], cells=cell)
     model = yamc.Model(geometry=geometry, source=yamc.NeutronSource(), tallies=[tally], verbose=[])

@@ -84,7 +84,7 @@ def test_it_is_kept_while_it_is_really_there(graphite):
     """The floor is relative to the solve, not a blanket ban on short-lived
     nuclides. During irradiation B12 sits in equilibrium with its production and
     must survive the cut."""
-    irradiated = dict(graphite[0].nuclides)
+    irradiated = dict(graphite[1].nuclides)
     assert SHORT_LIVED in irradiated
     assert irradiated[SHORT_LIVED] > 0.0
 
@@ -99,7 +99,7 @@ def test_equilibrium_short_lived_nuclides_survive_the_cut(graphite, chain):
     at 20 ms during the irradiation, both produced continuously, and both belong
     in the answer.
     """
-    irradiated = dict(graphite[0].nuclides)
+    irradiated = dict(graphite[1].nuclides)
     short_lived = [
         (name, chain.half_lives[name])
         for name in irradiated

@@ -88,6 +88,26 @@ impl WelfordBin {
     }
 }
 
+/// One history's score `x` into a bin's Welford state.
+#[inline]
+fn welford_update(w: &mut WelfordBin, x: f64) {
+    // Higher-order Welford for M3/M4 first: both read the old M2 (and M4
+    // the old M3), as in `AggMoments::update`.
+    let n = (w.n_touched + 1) as f64;
+    let delta_n = (x - w.mean) / n;
+    let delta_n2 = delta_n * delta_n;
+    let term1 = (x - w.mean) * delta_n * (n - 1.0);
+    w.m4 +=
+        term1 * delta_n2 * (n * n - 3.0 * n + 3.0) + 6.0 * delta_n2 * w.m2 - 4.0 * delta_n * w.m3;
+    w.m3 += term1 * delta_n * (n - 2.0) - 3.0 * delta_n * w.m2;
+    w.n_touched += 1;
+    let n = w.n_touched as f64;
+    let delta = x - w.mean;
+    w.mean += delta / n;
+    let delta2 = x - w.mean;
+    w.m2 += delta * delta2;
+}
+
 /// `[M3, M4]` of the union of two sets, from each one's count, mean and
 /// central moments: the higher-order half of [`AggMoments::combine`], for
 /// callers that merge the count, mean and `M2` their own way.
@@ -783,102 +803,177 @@ fn fold_replicas(row: &mut [f64], scores: &[f64]) {
     row[2 * r + 1] += mean * mean;
 }
 
-/// A linear map applied to each history's scores before their statistics are
-/// taken, so the statistics are those of the mapped quantity, exactly.
+/// Classes a history's scores are tagged with, folded onto rows before their
+/// statistics are taken, so the statistics are those of the folded quantity,
+/// exactly.
 ///
-/// The raw bins are `outer x classes x inner` (one axis of the tally, the
-/// classes, between two blocks). The output is `rows x outer x inner`: output
-/// `(row, o, i)` of a history is `sum_k coeffs[k][row] * raw(o, k, i)` of that
-/// history. A mean of a mapped quantity is the mapped mean, but its variance is
-/// not the mapped variance, because the raw bins of one history are correlated;
-/// mapping each history first makes it so.
+/// A tally with a class fold keeps `rows x width` bins, `width` being its own
+/// number of bins. Each score is made by a particle of some class `k` (see
+/// [`WelfordWorkerState::class`]); a score without a class is dropped. At the
+/// end of a history, row `r`, bin `u` of the history's folded score is
+/// `sum_k coeffs[k][r] * x_k(u)`, `x_k(u)` the history's raw score of class `k`
+/// in bin `u`. A mean of a folded quantity is the folded mean, but its
+/// variance is not the folded variance, because the classes one history
+/// scores are correlated; folding each history first makes it so.
 ///
-/// Used by the staged shutdown dose, where the classes are (irradiation,
-/// parent radionuclide) pairs, the rows are schedule steps and the coefficients
-/// are time correction factors.
-#[derive(Debug, Clone, PartialEq)]
-pub struct BinFold {
-    outer: usize,
-    classes: usize,
-    inner: usize,
+/// The raw sums of each class (`sum over histories of x_k(u)`) are kept too,
+/// shared by every worker, since any other linear map of the means (a share
+/// per class, say) can be taken from them afterwards. Only the classes that
+/// score get them.
+///
+/// Used by the shutdown dose, whose classes are (irradiation, observed
+/// configuration, parent radionuclide), whose rows are schedule steps and
+/// whose coefficients are time correction factors.
+#[derive(Debug)]
+pub struct ClassFold {
+    width: usize,
     rows: usize,
     /// Per class, its nonzero `(row, coefficient)` pairs.
-    coeffs: Vec<Vec<(u32, f64)>>,
+    coeffs: std::sync::Arc<Vec<Vec<(u32, f64)>>>,
+    /// Class -> its raw per-bin sums over every worker's histories so far.
+    sums: std::sync::Mutex<rustc_hash::FxHashMap<u32, Vec<f64>>>,
+    /// The folded bins' Welford state (`rows x width`), shared by every
+    /// worker in stripes of [`FOLD_STRIPE`] bins under a lock each, rather
+    /// than one dense copy per worker (#165): a history touches few bins, so
+    /// the workers seldom wait on each other. Each bin takes the same
+    /// sequence of updates a worker's own copy would, so a one-thread run
+    /// is unchanged to the bit.
+    bins: Vec<std::sync::Mutex<Vec<WelfordBin>>>,
 }
 
-impl BinFold {
-    /// A fold of `raw_bins` raw bins whose class axis has `coeffs.len()` bins
-    /// with `inner` bins inside it, onto `rows` rows: `coeffs[k][row]`.
+/// Folded bins per lock of [`ClassFold`]'s shared Welford state.
+const FOLD_STRIPE: usize = 1024;
+
+/// Raw class sums a worker holds before handing them to the shared ones: a
+/// bound on that memory, and on how often a worker takes the lock.
+const CLASS_SUMS_PENDING: usize = 1 << 16;
+
+impl ClassFold {
+    /// A fold of a tally of `width` bins onto `rows` rows, `coeffs[k]` being
+    /// class `k`'s nonzero `(row, coefficient)` pairs.
     pub fn new(
-        raw_bins: usize,
-        inner: usize,
+        width: usize,
         rows: usize,
-        coeffs: &[Vec<f64>],
+        coeffs: std::sync::Arc<Vec<Vec<(u32, f64)>>>,
     ) -> Result<Self, String> {
-        let classes = coeffs.len();
-        if classes == 0 || inner == 0 || !raw_bins.is_multiple_of(classes * inner) {
+        if width == 0 || rows == 0 {
             return Err(format!(
-                "a fold of {raw_bins} bins cannot have {classes} classes of {inner} bins"
+                "a class fold needs bins and rows, got {width} bins and {rows} rows"
             ));
         }
-        if let Some(c) = coeffs.iter().find(|c| c.len() != rows) {
+        if rows
+            .checked_mul(width)
+            .is_none_or(|n| n > u32::MAX as usize)
+        {
             return Err(format!(
-                "a fold onto {rows} rows got {} coefficients",
-                c.len()
+                "{rows} rows of {width} bins is more than a tally can hold \
+                 ({} bins at most)",
+                u32::MAX
             ));
         }
-        if coeffs.iter().flatten().any(|c| !c.is_finite()) {
-            return Err("fold coefficients must be finite".to_string());
+        if coeffs.len() >= u32::MAX as usize {
+            return Err(format!("{} classes are too many", coeffs.len()));
         }
-        Ok(Self {
-            outer: raw_bins / (classes * inner),
-            classes,
-            inner,
-            rows,
-            coeffs: coeffs
+        for (k, c) in coeffs.iter().enumerate() {
+            if let Some(&(r, v)) = c
                 .iter()
-                .map(|c| {
-                    c.iter()
-                        .enumerate()
-                        .filter(|(_, v)| **v != 0.0)
-                        .map(|(r, &v)| (r as u32, v))
-                        .collect()
+                .find(|(r, v)| *r as usize >= rows || !v.is_finite())
+            {
+                return Err(format!(
+                    "class {k} has coefficient {v} on row {r}; coefficients must be \
+                     finite and on one of the {rows} rows"
+                ));
+            }
+        }
+        let out = rows * width;
+        Ok(Self {
+            width,
+            rows,
+            coeffs,
+            sums: Default::default(),
+            bins: (0..out.div_ceil(FOLD_STRIPE))
+                .map(|i| {
+                    let n = FOLD_STRIPE.min(out - i * FOLD_STRIPE);
+                    std::sync::Mutex::new(vec![WelfordBin::ZERO; n])
                 })
                 .collect(),
         })
     }
 
-    /// Bins before the fold.
-    pub fn raw_bins(&self) -> usize {
-        self.outer * self.classes * self.inner
+    /// Apply one history's folded scores, `(bin, score)` sorted by bin, to
+    /// the shared Welford state, taking each stripe's lock once.
+    fn update(&self, scores: &[(u32, f64)]) {
+        for run in scores.chunk_by(|a, b| a.0 as usize / FOLD_STRIPE == b.0 as usize / FOLD_STRIPE)
+        {
+            let stripe = run[0].0 as usize / FOLD_STRIPE;
+            let mut bins = self.bins[stripe].lock().unwrap_or_else(|p| p.into_inner());
+            for &(b, x) in run {
+                welford_update(&mut bins[b as usize % FOLD_STRIPE], x);
+            }
+        }
     }
 
-    /// Bins after it: `rows` blocks of the raw layout without the class axis.
+    /// The folded bins' Welford state over every worker's histories, taken
+    /// out (the fold is left at zero for its next run). Call once every
+    /// worker has finished.
+    pub fn take_bins(&self) -> Vec<WelfordBin> {
+        let mut out = Vec::with_capacity(self.out_bins());
+        for stripe in &self.bins {
+            let mut bins = stripe.lock().unwrap_or_else(|p| p.into_inner());
+            out.extend_from_slice(&bins);
+            bins.fill(WelfordBin::ZERO);
+        }
+        out
+    }
+
+    /// Bins after the fold: `rows` blocks of the tally's bins.
     pub fn out_bins(&self) -> usize {
-        self.rows * self.outer * self.inner
+        self.rows * self.width
     }
 
-    /// `f(out_bin, value)` for every output a raw bin's `x` contributes to.
+    /// Whether class `k` contributes to any row.
     #[inline]
-    fn apply(&self, raw: usize, x: f64, mut f: impl FnMut(u32, f64)) {
-        let i = raw % self.inner;
-        let k = (raw / self.inner) % self.classes;
-        let o = raw / (self.inner * self.classes);
-        let block = self.outer * self.inner;
-        let base = o * self.inner + i;
-        for &(row, c) in &self.coeffs[k] {
-            f((row as usize * block + base) as u32, c * x);
+    pub fn scores(&self, k: u32) -> bool {
+        self.coeffs.get(k as usize).is_some_and(|c| !c.is_empty())
+    }
+
+    /// The raw per-bin sums of every class that scored, by class, taken out.
+    /// Call once every worker has handed its sums over (a worker does when
+    /// it is combined or finalized).
+    pub fn take_sums(&self) -> Vec<(u32, Vec<f64>)> {
+        let mut sums: Vec<(u32, Vec<f64>)> =
+            std::mem::take(&mut *self.sums.lock().unwrap_or_else(|p| p.into_inner()))
+                .into_iter()
+                .collect();
+        sums.sort_unstable_by_key(|s| s.0);
+        sums
+    }
+
+    /// Add a worker's pending raw sums, keyed `class * width + bin`.
+    fn absorb(&self, pending: &mut rustc_hash::FxHashMap<u64, f64>) {
+        if pending.is_empty() {
+            return;
+        }
+        let w = self.width as u64;
+        let mut sums = self.sums.lock().unwrap_or_else(|p| p.into_inner());
+        for (key, x) in pending.drain() {
+            let k = (key / w) as u32;
+            sums.entry(k).or_insert_with(|| vec![0.0; self.width])[(key % w) as usize] += x;
         }
     }
 }
 
-/// A tally's fold, the raw per-bin sums it still keeps (means are linear, so
-/// any other map of them can be taken afterwards), and a spare scratch.
+/// A tally's class fold and the worker's own state of it.
 #[derive(Debug)]
 pub struct FoldState {
-    pub fold: std::sync::Arc<BinFold>,
-    pub raw_sums: Vec<f64>,
-    spare: rustc_hash::FxHashMap<u32, f64>,
+    pub fold: std::sync::Arc<ClassFold>,
+    /// The current history's raw scores, keyed `class * width + bin`.
+    scratch: rustc_hash::FxHashMap<u64, f64>,
+    /// Raw sums of this worker's histories not yet handed to the fold.
+    pending: rustc_hash::FxHashMap<u64, f64>,
+    /// The current history's folded scores, sorted by bin for
+    /// [`ClassFold::update`].
+    folded: Vec<(u32, f64)>,
 }
 
 /// Per-tally state for one rayon worker: Welford accumulator + per-
@@ -922,8 +1017,8 @@ pub struct WelfordTallyWorker {
     /// Nuclear-data replica sums, and the current history's per-replica
     /// scratch, when the run carries correlated replica weights.
     pub replicas: Option<(ReplicaSums, rustc_hash::FxHashMap<u32, Vec<f64>>)>,
-    /// A map applied to each history's scratch before the Welford walk; then
-    /// `welford` holds the mapped bins. See [`BinFold`].
+    /// A class fold applied to each history's scores before the Welford
+    /// walk; then `welford` holds the folded bins. See [`ClassFold`].
     pub fold: Option<FoldState>,
     /// Per-bin ascending buffer of the [`PDF_TAIL_K`] largest scores, for
     /// a per-bin tail slope. Empty until a bin is first scored.
@@ -971,7 +1066,22 @@ pub struct WelfordWorkerState {
     /// once per `finish_history`. After combine, this is the sum
     /// across all workers folded in.
     pub n_histories: u64,
+    /// Forward importance estimation, on the passes that ask for it: the
+    /// scores of some tallies are credited to the window bins the scoring
+    /// track and its ancestors entered (see [`crate::importance`]).
+    pub importance: Option<Box<crate::importance::ImportanceState>>,
+    /// Where scores come from, on a run that traces it: each score credited
+    /// to the window bin in which the scoring track's weight was last raised
+    /// by roulette (see [`crate::origins`]).
+    pub origins: Option<Box<crate::origins::OriginState>>,
+    /// The class of the particle being transported, which a class-folded
+    /// tally scores under (see [`ClassFold`]); [`NO_CLASS`] when it has none,
+    /// and then such a tally drops its scores. Other tallies ignore it.
+    pub class: u32,
 }
+
+/// [`WelfordWorkerState::class`] of a particle without a class.
+pub const NO_CLASS: u32 = u32::MAX;
 
 impl WelfordWorkerState {
     /// Allocate a fresh per-worker state, sized by per-tally bin counts.
@@ -983,7 +1093,24 @@ impl WelfordWorkerState {
                 .map(WelfordTallyWorker::new)
                 .collect(),
             n_histories: 0,
+            importance: None,
+            origins: None,
+            class: NO_CLASS,
         }
+    }
+
+    /// Trace where each tally's scores come from (see [`crate::origins`]).
+    pub fn with_origins(mut self) -> Self {
+        self.origins = Some(Box::new(crate::origins::OriginState::new(
+            self.tallies.len(),
+        )));
+        self
+    }
+
+    /// Estimate forward importances (see [`crate::importance`]).
+    pub fn with_importance(mut self, state: crate::importance::ImportanceState) -> Self {
+        self.importance = Some(Box::new(state));
+        self
     }
 
     /// Accumulate per-history products for the tallies flagged in `flags`,
@@ -1019,49 +1146,58 @@ impl WelfordWorkerState {
         self
     }
 
-    /// Fold each history's scores of the tallies given a fold before taking
-    /// their statistics (see [`BinFold`]); `welford` then holds the folded
-    /// bins. Not combinable with covariance or replica sums.
-    pub fn with_folds(mut self, folds: &[Option<std::sync::Arc<BinFold>>]) -> Result<Self, String> {
+    /// Fold each history's scores of the tallies given a fold, by class,
+    /// before taking their statistics (see [`ClassFold`]); `welford` then
+    /// holds the folded bins. Not combinable with covariance or replica sums.
+    pub fn with_class_folds(
+        mut self,
+        folds: &[Option<std::sync::Arc<ClassFold>>],
+    ) -> Result<Self, String> {
         for (t, fold) in self.tallies.iter_mut().zip(folds) {
             let Some(fold) = fold else { continue };
-            if t.welford.len() != fold.raw_bins() {
+            if t.welford.len() != fold.width {
                 return Err(format!(
-                    "a fold of {} bins was given to a tally of {}",
-                    fold.raw_bins(),
+                    "a class fold of {} bins was given to a tally of {}",
+                    fold.width,
                     t.welford.len()
                 ));
             }
             if t.comoment.is_some() || t.replicas.is_some() {
                 return Err("a folded tally keeps no covariance or replica sums".into());
             }
-            t.welford = vec![WelfordBin::ZERO; fold.out_bins()];
+            // The folded bins live in the fold, shared by every worker.
+            t.welford = Vec::new();
             t.fold = Some(FoldState {
-                raw_sums: vec![0.0; fold.raw_bins()],
                 fold: fold.clone(),
-                spare: Default::default(),
+                scratch: Default::default(),
+                pending: Default::default(),
+                folded: Vec::new(),
             });
         }
         Ok(self)
     }
 
-    /// Keep each bin's largest scores, for the tail slope a run stopping on
-    /// convergence checks at the strict level. Call after
-    /// [`Self::with_folds`], which resizes the bins.
-    pub fn with_bin_tails(mut self) -> Self {
+    /// Hand every class fold this worker's raw class sums.
+    pub fn hand_over_class_sums(&mut self) {
         for t in self.tallies.iter_mut() {
-            t.top = Some(vec![Vec::new(); t.welford.len()]);
+            if let Some(f) = t.fold.as_mut() {
+                f.fold.absorb(&mut f.pending);
+            }
         }
-        self
     }
 
-    /// The raw per-bin sums over histories of each folded tally (`None` for
-    /// the others), taken out of this state.
-    pub fn take_raw_sums(&mut self) -> Vec<Option<Vec<f64>>> {
-        self.tallies
-            .iter_mut()
-            .map(|t| t.fold.as_mut().map(|f| std::mem::take(&mut f.raw_sums)))
-            .collect()
+    /// Keep each bin's largest scores, for the tail slope a run stopping on
+    /// convergence checks at the strict level. Call after
+    /// [`Self::with_class_folds`], which resizes the bins.
+    pub fn with_bin_tails(mut self) -> Self {
+        for t in self.tallies.iter_mut() {
+            let n = t
+                .fold
+                .as_ref()
+                .map_or(t.welford.len(), |f| f.fold.out_bins());
+            t.top = Some(vec![Vec::new(); n]);
+        }
+        self
     }
 
     /// Whether `tally_idx` keeps replica sums.
@@ -1105,8 +1241,26 @@ impl WelfordWorkerState {
     /// implementation did before.
     #[inline]
     pub fn add_contribution(&mut self, tally_idx: usize, bin_idx: usize, value: f64) {
+        let class = self.class;
         let t = &mut self.tallies[tally_idx];
-        *t.scratch_map.entry(bin_idx as u32).or_insert(0.0) += value;
+        match t.fold.as_mut() {
+            None => {
+                *t.scratch_map.entry(bin_idx as u32).or_insert(0.0) += value;
+                if let Some(origins) = self.origins.as_deref_mut() {
+                    origins.score(tally_idx, value);
+                }
+            }
+            // A class-folded tally scores a particle under its class, and
+            // nothing of a particle without one.
+            Some(_) if class == NO_CLASS => return,
+            Some(f) => {
+                let key = class as u64 * f.fold.width as u64 + bin_idx as u64;
+                *f.scratch.entry(key).or_insert(0.0) += value;
+            }
+        }
+        if let Some(importance) = self.importance.as_deref_mut() {
+            importance.score(tally_idx, bin_idx, class, value);
+        }
     }
 
     /// Called when a source history finishes (after all secondaries
@@ -1118,18 +1272,29 @@ impl WelfordWorkerState {
     /// the result.
     pub fn finish_history(&mut self) {
         self.n_histories += 1;
+        if let Some(importance) = self.importance.as_deref_mut() {
+            importance.finish_history();
+        }
+        if let Some(origins) = self.origins.as_deref_mut() {
+            origins.finish_history();
+        }
         for t in self.tallies.iter_mut() {
-            // Map the history's raw scores onto the folded bins, keeping their
-            // raw sums, and walk the folded ones below instead.
+            // Fold the history's raw class scores onto the rows, keeping
+            // their raw sums, and walk the folded bins below instead.
             if let Some(f) = t.fold.as_mut() {
-                for (&raw, &x) in t.scratch_map.iter() {
-                    f.raw_sums[raw as usize] += x;
-                    f.fold.apply(raw as usize, x, |out, v| {
-                        *f.spare.entry(out).or_insert(0.0) += v;
-                    });
+                let w = f.fold.width as u64;
+                for (&key, &x) in f.scratch.iter() {
+                    let (k, u) = ((key / w) as usize, (key % w) as usize);
+                    for &(row, c) in &f.fold.coeffs[k] {
+                        let out = (row as usize * f.fold.width + u) as u32;
+                        *t.scratch_map.entry(out).or_insert(0.0) += c * x;
+                    }
+                    *f.pending.entry(key).or_insert(0.0) += x;
                 }
-                std::mem::swap(&mut t.scratch_map, &mut f.spare);
-                f.spare.clear();
+                f.scratch.clear();
+                if f.pending.len() >= CLASS_SUMS_PENDING {
+                    f.fold.absorb(&mut f.pending);
+                }
             }
             // Sum the per-history total score while doing the per-bin Welford
             // walk we already do -- so the tally-level moments / PDF cost one
@@ -1165,17 +1330,9 @@ impl WelfordWorkerState {
             let mut total = 0.0;
             for (&bin_u32, &x) in t.scratch_map.iter() {
                 let b = bin_u32 as usize;
-                let w = &mut t.welford[b];
-                // Higher-order Welford for M3/M4 first: both read the old M2
-                // (and M4 the old M3), as in `AggMoments::update`.
-                {
-                    let n = (w.n_touched + 1) as f64;
-                    let delta_n = (x - w.mean) / n;
-                    let delta_n2 = delta_n * delta_n;
-                    let term1 = (x - w.mean) * delta_n * (n - 1.0);
-                    w.m4 += term1 * delta_n2 * (n * n - 3.0 * n + 3.0) + 6.0 * delta_n2 * w.m2
-                        - 4.0 * delta_n * w.m3;
-                    w.m3 += term1 * delta_n * (n - 2.0) - 3.0 * delta_n * w.m2;
+                match t.fold.as_mut() {
+                    Some(f) => f.folded.push((bin_u32, x)),
+                    None => welford_update(&mut t.welford[b], x),
                 }
                 if let Some(top) = t.top.as_mut() {
                     let a = x.abs();
@@ -1183,13 +1340,12 @@ impl WelfordWorkerState {
                         push_top(&mut top[b], a);
                     }
                 }
-                w.n_touched += 1;
-                let n = w.n_touched as f64;
-                let delta = x - w.mean;
-                w.mean += delta / n;
-                let delta2 = x - w.mean;
-                w.m2 += delta * delta2;
                 total += x;
+            }
+            if let Some(f) = t.fold.as_mut() {
+                f.folded.sort_unstable_by_key(|e| e.0);
+                f.fold.update(&f.folded);
+                f.folded.clear();
             }
             t.scratch_map.clear();
             t.agg.update(total);
@@ -1208,7 +1364,7 @@ impl WelfordWorkerState {
             other.tallies.len(),
             "worker state shapes must match"
         );
-        for (a, b) in self.tallies.iter_mut().zip(other.tallies) {
+        for (a, mut b) in self.tallies.iter_mut().zip(other.tallies) {
             debug_assert_eq!(
                 a.welford.len(),
                 b.welford.len(),
@@ -1228,13 +1384,18 @@ impl WelfordWorkerState {
             if let (Some((ra, _)), Some((rb, _))) = (a.replicas.as_mut(), b.replicas.as_ref()) {
                 ra.add(rb).expect("workers of one run share their draws");
             }
-            if let (Some(fa), Some(fb)) = (a.fold.as_mut(), b.fold.as_ref()) {
-                for (x, y) in fa.raw_sums.iter_mut().zip(&fb.raw_sums) {
-                    *x += y;
-                }
+            // Class sums live in the shared fold: hand both workers' over.
+            for f in [a.fold.as_mut(), b.fold.as_mut()].into_iter().flatten() {
+                f.fold.absorb(&mut f.pending);
             }
         }
         self.n_histories += other.n_histories;
+        if let (Some(a), Some(b)) = (self.importance.as_deref_mut(), other.importance.as_deref()) {
+            a.tally.merge(&b.tally);
+        }
+        if let (Some(a), Some(b)) = (self.origins.as_deref_mut(), other.origins.as_deref()) {
+            a.tally.merge(&b.tally);
+        }
         self
     }
 
@@ -1242,13 +1403,17 @@ impl WelfordWorkerState {
     /// For each bin with `n_touched < n_histories`, Chen-combine in
     /// `(n_histories - n_touched, 0, 0)` to bring the bin's effective
     /// sample count up to `n_histories`. Returns the global stats.
-    pub fn finalize(self) -> WelfordGlobalStats {
+    pub fn finalize(mut self) -> WelfordGlobalStats {
+        self.hand_over_class_sums();
         let n_hist = self.n_histories;
         let n_hist_f = n_hist as f64;
         let per_tally: Vec<WelfordTallyStats> = self
             .tallies
             .into_iter()
-            .map(|t| {
+            .map(|mut t| {
+                if let Some(f) = &t.fold {
+                    t.welford = f.fold.take_bins();
+                }
                 let mut mean: Vec<f64> = t.welford.iter().map(|w| w.mean).collect();
                 let mut m2: Vec<f64> = t.welford.iter().map(|w| w.m2).collect();
                 let mut m3: Vec<f64> = t.welford.iter().map(|w| w.m3).collect();
@@ -1468,6 +1633,28 @@ impl WelfordTallyStats {
         Some(out)
     }
 
+    /// Relative variance of the variance of each bin, `M4 / M2² - 1/n`, as
+    /// [`crate::result::TallyResult::variance_of_variance`] gives it. Empty
+    /// when no per-bin moments were kept (GPU runs).
+    pub fn variance_of_variance(&self) -> Vec<f64> {
+        if self.m2.len() != self.mean.len() || self.m4.len() != self.mean.len() {
+            return Vec::new();
+        }
+        self.m2
+            .iter()
+            .zip(&self.m4)
+            .map(|(&m2, &m4)| {
+                AggMoments {
+                    n: self.n_histories,
+                    m2,
+                    m4,
+                    ..AggMoments::ZERO
+                }
+                .variance_of_variance()
+            })
+            .collect()
+    }
+
     /// Standard error of the mean per bin: `sqrt(m2 / ((n-1) * n))`.
     /// Returns zeros if `n_histories <= 1`.
     pub fn std_err(&self) -> Vec<f64> {
@@ -1523,33 +1710,48 @@ mod tests {
         assert!(bin_relative_error_quantile(&[WelfordBin::ZERO; 3], 10, 0.95).is_infinite());
     }
 
-    /// A fold's statistics are those of the folded per-history quantity,
-    /// including the correlation between the raw bins of one history, which
-    /// folding the raw means and variances afterwards would lose.
+    /// A class fold's statistics are those of the folded per-history
+    /// quantity, including the correlation between the classes one history
+    /// scores, which folding the raw means and variances afterwards would
+    /// lose; its raw class sums add up over workers; and a score without a
+    /// class is dropped.
     #[test]
-    fn fold_takes_statistics_of_the_mapped_history() {
-        // Raw: outer 1 x classes 2 x inner 2 = 4 bins. Rows: 2.
+    fn class_fold_takes_statistics_of_the_mapped_history() {
+        // A tally of 2 bins, 2 classes, 2 rows:
         // row 0 = 1*class0 + 3*class1, row 1 = 2*class0 (class1 absent).
-        let coeffs = vec![vec![1.0, 2.0], vec![3.0, 0.0]];
-        let fold = std::sync::Arc::new(BinFold::new(4, 2, 2, &coeffs).unwrap());
+        let coeffs = std::sync::Arc::new(vec![vec![(0, 1.0), (1, 2.0)], vec![(0, 3.0)]]);
+        let fold = std::sync::Arc::new(ClassFold::new(2, 2, coeffs).unwrap());
         assert_eq!(fold.out_bins(), 4);
-        let mut w = WelfordWorkerState::new(&[4])
-            .with_folds(&[Some(fold)])
-            .unwrap();
-        // Three histories, each touching both classes of inner bin 0, with
-        // perfectly anti-correlated scores, and one of inner bin 1.
+        assert!(fold.scores(0) && fold.scores(1) && !fold.scores(2));
+        let worker = || {
+            WelfordWorkerState::new(&[2])
+                .with_class_folds(&[Some(fold.clone())])
+                .unwrap()
+        };
+        // Three histories, each scoring both classes in bin 0, with
+        // anti-correlated scores, and class 0 in bin 1.
         let hist = [(1.0, 2.0, 5.0), (2.0, 1.0, 0.0), (3.0, 0.0, 1.0)];
-        for &(a, b, c) in &hist {
-            w.add_contribution(0, 0, a); // class 0, inner 0
-            w.add_contribution(0, 2, b); // class 1, inner 0
-            w.add_contribution(0, 1, c); // class 0, inner 1
-            w.finish_history();
-        }
-        let raw = w.take_raw_sums();
-        assert_eq!(raw[0].as_deref(), Some(&[6.0, 6.0, 3.0, 0.0][..]));
-        let stats = w.finalize();
-        let t = &stats.per_tally[0];
-        // Per-history folded values, by hand.
+        let run = |w: &mut WelfordWorkerState, hs: &[(f64, f64, f64)]| {
+            for &(a, b, c) in hs {
+                w.class = 0;
+                w.add_contribution(0, 0, a);
+                w.add_contribution(0, 1, c);
+                w.class = 1;
+                w.add_contribution(0, 0, b);
+                w.class = NO_CLASS;
+                w.add_contribution(0, 1, 100.0);
+                w.finish_history();
+            }
+        };
+        let (mut a, mut b) = (worker(), worker());
+        run(&mut a, &hist[..1]);
+        run(&mut b, &hist[1..]);
+        let t = &a.combine(b).finalize().per_tally[0];
+        assert_eq!(
+            fold.take_sums(),
+            vec![(0, vec![6.0, 6.0]), (1, vec![3.0, 0.0])]
+        );
+        // Per-history folded values, by hand: [row 0 bins 0, 1; row 1 bins 0, 1].
         let folded: Vec<[f64; 4]> = hist
             .iter()
             .map(|&(a, b, c)| [a + 3.0 * b, c, 2.0 * a, 2.0 * c])
@@ -1563,14 +1765,63 @@ mod tests {
         }
     }
 
+    /// A fold's bins are shared rather than held per worker (#165), and on
+    /// one worker they take the same updates the worker's own would: an
+    /// identity fold reproduces the unfolded tally to the bit, over more
+    /// bins than one stripe of the shared state.
     #[test]
-    fn fold_shape_errors() {
-        assert!(BinFold::new(5, 2, 1, &[vec![1.0], vec![1.0]]).is_err());
-        assert!(BinFold::new(4, 2, 2, &[vec![1.0], vec![1.0, 2.0]]).is_err());
-        assert!(BinFold::new(4, 2, 1, &[vec![f64::NAN], vec![1.0]]).is_err());
-        let fold = std::sync::Arc::new(BinFold::new(4, 2, 1, &[vec![1.0], vec![1.0]]).unwrap());
+    fn a_fold_is_shared_and_one_worker_matches_its_own_bins_to_the_bit() {
+        let n = 3 * FOLD_STRIPE + 7;
+        let fold = std::sync::Arc::new(
+            ClassFold::new(n, 1, std::sync::Arc::new(vec![vec![(0, 1.0)]])).unwrap(),
+        );
+        let mut folded = WelfordWorkerState::new(&[n])
+            .with_class_folds(&[Some(fold.clone())])
+            .unwrap();
+        assert!(folded.tallies[0].welford.is_empty(), "no per-worker bins");
+        let mut plain = WelfordWorkerState::new(&[n]);
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut draw = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        folded.class = 0;
+        for _ in 0..200 {
+            for _ in 0..50 {
+                let (b, x) = ((draw() % n as u64) as usize, (draw() >> 11) as f64 * 1e-9);
+                folded.add_contribution(0, b, x);
+                plain.add_contribution(0, b, x);
+            }
+            folded.finish_history();
+            plain.finish_history();
+        }
+        let (f, p) = (folded.finalize(), plain.finalize());
+        let (f, p) = (&f.per_tally[0], &p.per_tally[0]);
+        for (a, b) in [
+            (&f.mean, &p.mean),
+            (&f.m2, &p.m2),
+            (&f.m3, &p.m3),
+            (&f.m4, &p.m4),
+        ] {
+            assert!(a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()));
+        }
+        assert_eq!(f.agg.mean.to_bits(), p.agg.mean.to_bits());
+        // Taken out: the fold is left at zero for its next run.
+        assert!(fold.take_bins().iter().all(|w| w.n_touched == 0));
+    }
+
+    #[test]
+    fn class_fold_shape_errors() {
+        let coeffs = |c: Vec<Vec<(u32, f64)>>| std::sync::Arc::new(c);
+        assert!(ClassFold::new(0, 1, coeffs(vec![])).is_err());
+        assert!(ClassFold::new(2, 2, coeffs(vec![vec![(2, 1.0)]])).is_err());
+        assert!(ClassFold::new(2, 2, coeffs(vec![vec![(0, f64::NAN)]])).is_err());
+        assert!(ClassFold::new(1 << 20, 1 << 13, coeffs(vec![])).is_err());
+        let fold = std::sync::Arc::new(ClassFold::new(4, 2, coeffs(vec![vec![(0, 1.0)]])).unwrap());
         assert!(WelfordWorkerState::new(&[3])
-            .with_folds(&[Some(fold)])
+            .with_class_folds(&[Some(fold)])
             .is_err());
     }
 

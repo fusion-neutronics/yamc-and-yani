@@ -105,6 +105,10 @@ pub fn channel_class(mt: i32) -> u32 {
     }
 }
 
+/// Gives a photon emitted evenly over directions another direction, and its
+/// weight divided by the density of that direction over the even one.
+pub type PhotonRedirect<'a, R> = &'a mut dyn FnMut(&mut Particle, &mut R);
+
 /// Sample secondary photons from a neutron collision and bank them.
 ///
 /// # Arguments
@@ -121,6 +125,12 @@ pub fn channel_class(mt: i32) -> u32 {
 ///   than the smooth cross sections; `micro_xs_total` is then not read
 /// * `bank` - Particle bank to push photon secondaries into
 /// * `rng` - Random number generator
+/// * `on_photon` - Called on each photon before it is banked, with the
+///   reaction it came from
+/// * `redirect` - Called after `on_photon` on each photon whose product is
+///   emitted evenly over directions: it may give the photon another
+///   direction, from a density it chose, and its weight divided by that
+///   density over the even one
 #[allow(clippy::too_many_arguments)]
 pub fn sample_secondary_photons<R: rand::Rng>(
     particle: &Particle,
@@ -136,6 +146,7 @@ pub fn sample_secondary_photons<R: rand::Rng>(
     bank: &mut ParticleBank,
     rng: &mut R,
     mut on_photon: impl FnMut(&mut Particle, i32),
+    mut redirect: Option<PhotonRedirect<'_, R>>,
 ) {
     let factor = |mt: i32| channels.map_or(1.0, |c| c.factor(mt));
     let (photon_prod_xs, micro_xs_total) = match channels {
@@ -253,6 +264,13 @@ pub fn sample_secondary_photons<R: rand::Rng>(
         photon.birth_mt = reaction.mt_number;
         // The caller's say on the photon, given the reaction it came from.
         on_photon(&mut photon, reaction.mt_number);
+        // A photon emitted evenly over directions may be sent another way,
+        // its weight adjusted to match.
+        if let Some(redirect) = redirect.as_deref_mut()
+            && product.emits_isotropically()
+        {
+            redirect(&mut photon, rng);
+        }
 
         bank.bank_secondary(photon);
     }
@@ -461,6 +479,7 @@ mod tests {
                 &mut bank,
                 &mut rng,
                 |_, _| {},
+                None,
             );
             photons += bank.len();
         }
@@ -563,6 +582,7 @@ mod tests {
                 &mut bank,
                 &mut rng,
                 |_, _| {},
+                None,
             );
             total_photons += bank.len();
         }
@@ -618,6 +638,7 @@ mod tests {
                 &mut bank,
                 &mut rng,
                 |_, _| {},
+                None,
             );
             if !bank.is_empty() {
                 break;

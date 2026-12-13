@@ -1,5 +1,8 @@
 # Nuclear data libraries
 
+!!! example "See it in use"
+    Used in: [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md).
+
 Six libraries are available by keyword. Point a setting at one and the sections it
 needs are downloaded on first use from the library's current published release,
 verified against that release's manifest, and cached on disk under
@@ -17,7 +20,7 @@ yamc.photon_cross_section_data = "endf-b8.1"
 | [``endf-b8.1``][cite-endf-b8.1] | ENDF/B-VIII.1. | [Nobre et al. 2026](#cite-endf-b8-1) |
 | [``jeff-4.0``][cite-jeff-4.0] | JEFF-4.0. | [JEFF-4.0 data sets](#cite-jeff-4-0) |
 | [``jendl-5.0``][cite-jendl-5.0] | JENDL-5. | [Iwamoto et al. 2023](#cite-jendl-5-0) |
-| [``tendl-2025``][cite-tendl-2025] | TENDL-2025. The widest isotope coverage of the six, but it has no hydrogen or helium, and its lithium has a tritium production problem: see [Hydrogen and helium in TENDL-2025](#hydrogen-and-helium-in-tendl-2025) and [Lithium in TENDL-2025](#lithium-in-tendl-2025). | [Koning and Rochman 2012; Koning et al. 2019](#cite-tendl) |
+| [``tendl-2025``][cite-tendl-2025] | TENDL-2025. The widest isotope coverage of the six, but it has no hydrogen or helium: see [Hydrogen and helium in TENDL-2025](#hydrogen-and-helium-in-tendl-2025). | [Koning and Rochman 2012; Koning et al. 2019](#cite-tendl) |
 | [``tendl-2017``][cite-tendl-2017] | TENDL-2017, for comparing a result against the older release. | [Koning and Rochman 2012; Koning et al. 2019](#cite-tendl) |
 | [``fendl-3.2d``][cite-fendl-3.2d] | FENDL-3.2d. Cross sections, plus ``reactions`` and ``branching`` subsections. | [Schnabel et al. 2024](#cite-fendl-3-2d) |
 
@@ -91,8 +94,8 @@ Hover a column heading for what it holds; the list under the table says the same
 | [``jeff-4.0``][cite-jeff-4.0] | neutron | yes | yes | yes | yes |
 | [``jendl-5.0``][cite-jendl-5.0] | neutron + photoatomic | yes | yes | yes | yes |
 | [``fendl-3.2d``][cite-fendl-3.2d] | neutron + photoatomic | -- | yes | -- | yes |
-| [``tendl-2025``][cite-tendl-2025] | neutron + photonuclear (next release, data only) | -- | yes | -- | yes |
-| [``tendl-2017``][cite-tendl-2017] | neutron + photonuclear (next release, data only) | -- | yes | -- | yes |
+| [``tendl-2025``][cite-tendl-2025] | neutron + photonuclear (data only) | -- | yes | -- | yes |
+| [``tendl-2017``][cite-tendl-2017] | neutron + photonuclear (data only) | -- | yes | -- | yes |
 
 - **cross sections**: neutron data per nuclide, set by
   ``neutron_cross_section_data``, and photoatomic data per element, set by
@@ -174,7 +177,7 @@ runs read it from the cache.
 
 ``yamc.photon_cross_section_data`` selects photoatomic photon data, and
 ``yamc.neutron_cross_section_data`` selects neutron data. Both start unset and
-neither falls back on the other, so a coupled or D1S run sets both, a
+neither falls back on the other, so a coupled or N1S run sets both, a
 ``PhotonSource`` run needs only the photon setting, and a neutron-only run only
 the neutron one. Photon-only and coupled transport load the required elements
 automatically; an extra ``material.read_nuclear_data(...)`` call is not needed
@@ -202,22 +205,21 @@ Only three libraries provide photoatomic data for photon transport:
 
 There is no implicit switch to another photon library. A photon run with
 ``photon_cross_section_data = "tendl-2025"`` or ``"tendl-2017"`` fails for
-missing photoatomic data, even after the new photonuclear files are published.
+missing photoatomic data: TENDL's photonuclear files are not photoatomic data.
 A run that takes its neutron data from TENDL takes its photon data from one of
 the three libraries above, named in ``photon_cross_section_data``. A single
 material can also be given an explicit per-element ``photon_data`` map on
 [read_nuclear_data](materials.md#loading-nuclear-data), which takes precedence
 over the global selection.
 
-### Photonuclear data in the next TENDL release
+### TENDL photonuclear data
 
-The next [TENDL-2025][cite-tendl-2025] and [TENDL-2017][cite-tendl-2017] regeneration adds the gamma evaluations from
-``TENDL-g.tgz``. These are per-nuclide photonuclear reactions, not the
-per-element photoatomic interactions above. Release ``2026-10-12.1`` does not
-contain this new output; it becomes available only after the regenerated
-release is validated and published.
+[TENDL-2025][cite-tendl-2025] and [TENDL-2017][cite-tendl-2017] publish the gamma evaluations from
+``TENDL-g.tgz``: 2,850 targets in TENDL-2025's release ``2026-11-14`` and 2,809
+in TENDL-2017's ``2026-11-15``. These are per-nuclide photonuclear reactions,
+not the per-element photoatomic interactions above.
 
-The new folders are ``photonuclear/{Nuclide}.arrow/``. Each contains:
+The folders are ``photonuclear/{Nuclide}.arrow/``. Each contains:
 
 - ``photonuclear.arrow``: the MF=3 cross sections on their original energy grids,
   with Q values and ENDF interpolation, in eV and barns.
@@ -232,20 +234,35 @@ sampling: neither ``PhotonSource`` nor coupled photon transport consumes these
 tables yet. A new ``photonuclear/`` folder does not supply a photoatomic
 ``photon/`` folder.
 
+A local evaluation converts with ``convert_photonuclear``, and
+``read_photonuclear_from_arrow`` reads it back, checking the Arrow cross sections
+against the preserved MF=3 source; neither needs NJOY:
+
+<!-- doctest: skip -->
+```python
+folder = yamc.convert_photonuclear(
+    input_path="g-Fe056.tendl", output_dir="out/photonuclear", library="tendl-2025"
+)
+summary = yamc.read_photonuclear_from_arrow(folder)
+print(summary["name"], summary["mts"])
+```
+
 ## How big each library is
 
-Counted from each library's published release ``2026-10-12.1``. These counts do
-not describe the forthcoming regeneration. ``--`` means that release does not
-publish the category, rather than publishing an empty one.
+The neutron, photoatomic and photonuclear counts are from each library's
+current release (``2026-11-13``, and ``2026-11-14`` for TENDL-2025 and
+``2026-11-15`` for TENDL-2017); the other columns were counted from release
+``2026-10-12.1``. ``--`` means the release does not publish the category, rather
+than publishing an empty one.
 
-| library | neutron | photoatomic elements | reaction edges | branching channels | decay nuclides | covariance |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [``endf-b8.1``][cite-endf-b8.1] | 557 | 100 | 12,444 | 917 | 3,820 | 48% |
-| [``jeff-4.0``][cite-jeff-4.0] | 593 | -- | 81,045 | 8,362 | 3,851 | 99% |
-| [``jendl-5.0``][cite-jendl-5.0] | 795 | 100 | 145,117 | 5,397 | 4,070 | 13% |
-| [``fendl-3.2d``][cite-fendl-3.2d] | 192 | 61 | 27,814 | 652 | -- | 35% |
-| [``tendl-2025``][cite-tendl-2025] | 2,848 | -- | 415,154 | 40,934 | -- | 100% |
-| [``tendl-2017``][cite-tendl-2017] | 2,801 | -- | 417,434 | 41,185 | -- | 100% |
+| library | neutron | photoatomic elements | photonuclear targets | reaction edges | branching channels | decay nuclides | covariance |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [``endf-b8.1``][cite-endf-b8.1] | 557 | 100 | -- | 12,444 | 917 | 3,820 | 48% |
+| [``jeff-4.0``][cite-jeff-4.0] | 593 | -- | -- | 81,045 | 8,362 | 3,851 | 99% |
+| [``jendl-5.0``][cite-jendl-5.0] | 795 | 100 | -- | 145,117 | 5,397 | 4,070 | 13% |
+| [``fendl-3.2d``][cite-fendl-3.2d] | 192 | 61 | -- | 27,814 | 652 | -- | 35% |
+| [``tendl-2025``][cite-tendl-2025] | 2,848 | -- | 2,850 | 415,154 | 40,934 | -- | 100% |
+| [``tendl-2017``][cite-tendl-2017] | 2,801 | -- | 2,809 | 417,434 | 41,185 | -- | 100% |
 
 ``neutron`` and ``photoatomic elements`` are evaluations, one per nuclide and one per element.
 ``reaction edges`` is how many ``(parent, reaction, product)`` triples the network
@@ -283,11 +300,13 @@ subsection's ``branching_covariance.arrow`` and drawn by the
 ``isomer_branching`` source. ENDF/B-VIII.1, FENDL-3.2d and TENDL state no
 correlation in MF=40 between a product's states, or with the reaction's MF=33,
 so the split's uncertainty is only partly stated. The angular-distribution
-covariance (MF=34, ``angular_covariance.arrow``), the fission multiplicity
-covariance (MF=31, ``nubar_covariance.arrow``) and the fission spectrum
+covariance (MF=34, ``angular_covariance.arrow``) and the fission spectrum
 covariance (MF=35, ``spectrum_covariance.arrow``) are converted and published
 too, and ``Model.data_uncertainty_coverage()`` reports which nuclides carry
-them, but nothing samples them yet.
+them, but nothing samples them yet. The fission multiplicity covariance (MF=31,
+``nubar_covariance.arrow``) is drawn by transport replica weights: each
+replica's fission neutrons carry its ``ν̄'/ν̄``, from total ν̄'s blocks, or from
+the prompt and delayed blocks where total ν̄ has none of its own.
 
 Beyond covariance, the decay data carries each nuclide's half-life with the
 standard deviation its evaluation states, and its decay energy with a standard
@@ -396,55 +415,138 @@ capturing material, and neutron-only heating. The same nuclides in
 [`jendl-5.0`][cite-jendl-5.0], [`fendl-3.2d`][cite-fendl-3.2d] and
 [`tendl-2017`][cite-tendl-2017] carry their capture photons once.
 
-The data is published as evaluated and not patched, and yamc does not warn.
-For a photon or heating result in hafnium, ytterbium, or a material rich in
+The data is published as evaluated and not patched, and yamc does not warn:
+the check in the next section looks for capture photons that fall short, not
+for an excess. For a photon or heating result in hafnium, ytterbium, or a material rich in
 In113, Se78 or Kr84, take those nuclides from another library.
 
-### Lithium in TENDL-2025
+### Capture photons short of the capture energy release
 
-[TENDL-2025][cite-tendl-2025]'s Li6 and Li7 produce no tritium below 30 MeV. For a breeder
-blanket, a lithium-bearing shield, or anything else where lithium's reactions
-matter, use another library.
+A radiative capture (MT 102) releases its Q value plus the neutron's
+centre-of-mass energy, ``E A / (A + 1)``, and all of it leaves as photons,
+less a recoil of a few keV. A coupled run emits the photons that capture's
+photon products carry, and the ``heating-local`` score deposits them (see
+[Heating](method.md#heating)). Where the products carry less than the capture
+releases, both are short by the difference.
 
-TENDL-2019 and TENDL-2023 carried the ENDF/B-VIII.0 lithium evaluations
-unchanged: Li6 from LANL (G.M. Hale, 2017), with its (n,t) reaction as MT=105,
-and Li7 from LANL (P.G. Young, 1988). TENDL-2025 replaces both with TALYS
-output, written by TEFAL. Its Li6 has MT=1 to 5, 51 to 55, 91 and 102 in MF=3
-and no other cross section, and its Li7 has MT=1 to 5, 16, 51 to 54, 91 and
-102. Neither has an (n,t) channel, so the only tritons left are those of MT=5,
-which starts at 30 MeV in both. Li6's resolved resonance range is a
-six-resonance MLBW fit with neutron and gamma widths only, so its thermal total
-is 0.485 b, where ENDF/B-VIII.1 has 938.9 b, 938.1 b of it (n,t).
+`yamc-nuclide`'s `capture_photon_scan` example sets the two side by side,
+nuclide by nuclide, at 294 K:
 
-A 100 cm sphere of natural lithium (0.534 g/cm3, 294 K) with a 14.06 MeV point
-source at its centre, 100,000 histories, yamc 0.16.0 on release
-``2026-10-12.1``, per source neutron:
+```bash
+cargo run -p yamc-nuclide --features download-tls --release \
+    --example capture_photon_scan -- endf-b8.1 Kr86 Ca42 Fe56
+```
 
-| library | tritium (TBR) | from Li6 | from Li7 | absorption |
-| --- | ---: | ---: | ---: | ---: |
-| [``endf-b8.1``][cite-endf-b8.1] | 1.2169 +/- 0.0021 | 0.4624 | 0.7546 | 0.4788 |
-| [``jeff-4.0``][cite-jeff-4.0] | 1.2164 +/- 0.0021 | 0.4617 | 0.7547 | 0.4781 |
-| [``tendl-2017``][cite-tendl-2017] | 1.2164 +/- 0.0021 | 0.4617 | 0.7547 | 0.4781 |
-| [``fendl-3.2d``][cite-fendl-3.2d] | 1.2157 +/- 0.0021 | 0.4610 | 0.7548 | 0.4774 |
-| [``jendl-5.0``][cite-jendl-5.0] | 1.2120 +/- 0.0020 | 0.4750 | 0.7370 | 0.4925 |
-| [``tendl-2025``][cite-tendl-2025] | 0 | 0 | 0 | 0.0000054 |
+The comparison runs from the lowest energy up to the first inelastic
+threshold (MT 4, or the first of MT 51 to 91), since above it photons lumped
+on nonelastic could be inelastic scattering's. Below it, photon production
+lumped on total, nonelastic or disappearance (MT 1, 3 or 101) is counted as
+capture's where the products alone fall short, which bounds the shortfall from
+below.
 
-The tritium tally is not the only thing that changes. With no (n,t) and next to
-no capture (Li6's is 1.5e-10 b at thermal, against 0.0385 b in ENDF/B-VIII.1),
-lithium absorbs almost nothing on TENDL-2025: the sphere's flux comes out 3.7%
-higher and its neutron heating 43.5% lower than on ENDF/B-VIII.1, which counts
-the 4.78 MeV each Li6(n,t) releases. TENDL-2025 misses tritium production
-cross sections in Li6 and Li7. This is a known issue with the cross section
-library.
+Over every nuclide with capture and a positive capture Q value, these fall more
+than 10% short somewhere below inelastic (the size at thermal for those short
+there, else the largest):
 
-Transmutation is affected the same way, through either setting. A litre of
-natural lithium irradiated for 30 days at 1e14 n/cm2/s, in a spectrum with 30%
-of its flux between 13.5 and 14.5 MeV and the rest slowed down, makes 392 appm
-of tritium with ``endf-b8.1`` as both ``neutron_cross_section_data`` and
-``transmutation_reactions``, and none with ``tendl-2025`` as either.
+| Library | Compared | More than 10% short |
+|---|---|---|
+| ``endf-b8.1`` | 540 | no capture photons: Ce140, Ce142, N15, O17, O18, Sr88; short at thermal: Kr86 (-61%), Pb204 (-56%), Ca42 (-51%), Ca44 (-48%), Ca48 (-39%), Ca40 (-34%), Ca43 (-34%), Si32 (-31%), Ca46 (-30%), Re187 (-23%), Re185 (-19%), Si31 (-15%), Ni63 (-12%), Cr52 (-12%), Fe54 (-11%); short over part of the range: Al27 (-99%), Ta180 (-91%), Xe123 (-91%), Mo97 (-50%), N14 (-19%), S35 (-15%), Cl37 (-13%), Cl36 (-12%), Cr54 (-11%) |
+| ``fendl-3.2d`` | 190 | no capture photons: Ar36, Ar38, Ar40, Ba130, Ba132, Ba134, Ba135, Ba136, Ba137, Ba138, Cd108, Cd110, Cd112, Cd113, Cd114, Cd116, Ce140, Ce142, Ga69, Ga71, N15, Rh103, Sb121, Sb123; short at thermal: Ge73 (-62%), Pb204 (-56%), Ge72 (-51%), Pb206 (-50%), Bi209 (-48%), Sc45 (-48%), O17 (-48%), Ge70 (-47%), Ge76 (-45%), Ge74 (-45%), Pt190 (-43%), S32 (-37%), Pb207 (-37%), S33 (-35%), Lu176 (-33%), Ca46 (-24%), Pb208 (-20%), Cr52 (-12%), Fe54 (-11%); short over part of the range: Mo96 (-63%), Mo94 (-62%), O16 (-59%), Br81 (-57%), Mo100 (-43%), Re185 (-39%), Mo98 (-39%), Lu175 (-38%), Re187 (-36%), Ni61 (-31%), Mo97 (-26%), Hf180 (-25%), Hf176 (-19%), Pt198 (-18%), Hf178 (-16%), Cl37 (-13%), Pt196 (-12%), Hf179 (-12%), Cr54 (-11%) |
+| ``jeff-4.0`` | 589 | no capture photons: C13, He3, O18; short at thermal: U233 (-14%), Pd108 (-12%), Cr52 (-12%), Fe54 (-11%); short over part of the range: O16 (-59%), Fe58 (-52%), Hf180 (-50%), Hf174 (-24%), N14 (-19%), Hf178 (-18%), Si28 (-17%), Cl37 (-13%), Cr54 (-11%) |
+| ``jendl-5.0`` | 731 | no capture photons: Ar40, Ra223, Ra224, Ra225, Ra226, Sc45; short at thermal: Si30 (-34%), Ca46 (-24%), Zr89 (-12%); short over part of the range: H2 (-100%), Ce142 (-80%), Se80 (-74%), Kr84 (-71%), Xe135 (-69%), Se82 (-67%), Kr82 (-63%), Mo96 (-63%), Mo94 (-62%), Xe130 (-62%), Se76 (-59%), Br81 (-57%), Xe136 (-53%), Hf181 (-48%), Xe132 (-47%), Kr78 (-47%), Xe128 (-45%), Mo100 (-43%), Ga71 (-41%), Rb85 (-40%), Cd116 (-40%), Mo98 (-39%), Hf182 (-38%), Er170 (-37%), Sb123 (-37%), Se74 (-37%), Cd112 (-36%), Yb174 (-34%), Xe126 (-28%), Sb125 (-28%), Se78 (-27%), Cd114 (-27%), Kr83 (-26%), Y91 (-26%), Cd108 (-26%), Mo97 (-26%), Kr80 (-25%), Hf180 (-25%), Cd110 (-23%), Cd106 (-22%), Ru102 (-22%), Kr86 (-21%), Ga69 (-20%), Ru98 (-20%), Ru96 (-20%), Hf176 (-19%), Yb176 (-19%), Ce141 (-18%), Y89 (-18%), Ru106 (-18%), Ru100 (-16%), Hf178 (-16%), Rb86 (-16%), Yb172 (-16%), Y90 (-15%), Ru104 (-15%), Er167 (-14%), Yb173 (-14%), Yb171 (-13%), Hf179 (-12%), I135 (-11%), Rb87 (-10%), Se77 (-10%), Sb121 (-10%) |
+| ``tendl-2017`` | 2799 | no capture photons: C13, Cf247, Cf249, Es253, Es254, Es254_m1, He3, N15, O17, U235_m1; short over part of the range: O16 (-59%), N14 (-19%), B11 (-16%) |
+| ``tendl-2025`` | 2847 | no capture photons: Es253, Es254, Es254_m1, O22, Rh105_m1, U235, U235_m1; short at thermal: Pr142_m1 (-13%), Pd108 (-12%); short over part of the range: Li7 (-11%) |
 
-The ``tendl-2025`` keyword serves the library as published; yamc does not patch
-or replace these two evaluations.
+JEFF-4.0's and JENDL-5.0's H1 warn too, and are left out above: there the
+fault is in yamc's conversion, not the evaluation. Their capture photon tables
+carry zero probability from 0.0253 eV up, so ``heating-local`` misses the
+2.22 MeV photon of a hydrogen capture, while transport still emits it. Until
+those libraries are republished, take H1 from ``endf-b8.1`` or ``fendl-3.2d``
+for ``heating-local`` in a hydrogenous material.
+
+The rest are in the evaluations as published. ENDF/B-VIII.1's Kr86 gives 2.14 MeV
+of photons per capture at thermal, where a capture releases 5.52 MeV, and the
+calcium isotopes, Pb204 and the rhenium isotopes are short at every energy below
+inelastic. Its Al27 carries the full 7.7 MeV up to 10 keV and then almost
+none, climbing back by 100 keV, across the capture resonance at 35 keV; its
+Ta180 and Xe123 are short below thermal only.
+
+Some products carry more than the capture releases: the 17 nuclides of the
+previous section, which carry it twice, and ENDF/B-VIII.1's U241, 8% over. Only
+a shortfall is warned about.
+
+The data is used as published. When a run loads a nuclide for transport whose
+products fall more than 10% short below inelastic, it warns once, naming the
+nuclide, library, energy and both energies per capture. Smaller gaps are not
+warned about: ENDF/B-VIII.1's Fe56, Fe57, Fe58, Mn55 and Cr53 fall 4% to 7%
+short somewhere below inelastic, so a steel's capture photons in a coupled run
+are a few percent low. Where capture photons matter (prompt-gamma dose,
+photon heating, or ``heating-local``) in one of the nuclides above, take it from
+a library that carries them.
+
+### Fission photons short of the fission energy release
+
+A fission's photons come from its photon products, which hold the prompt
+photons only. A coupled run and the ``heating-local`` score add the delayed
+ones by scaling the products by ``(P + D) / P``, the prompt and delayed photon
+energies per fission from the evaluation's own fission energy release
+(MF=1/MT=458; see [Heating](method.md#heating)). That gives the release's
+``P + D`` only where the products carry ``P``. Where they carry less, or
+none over part of the energy range, coupled runs and ``heating-local`` are
+short by the difference, scaled the same way: up to 15 MeV per fission.
+
+`yamc-nuclide`'s `fission_photon_scan` example compares the two, nuclide by
+nuclide, at incident energies up to 20 MeV:
+
+```bash
+cargo run -p yamc-nuclide --features download-tls --release \
+    --example fission_photon_scan -- endf-b8.1 Th232 Np237 U235
+```
+
+Over every fissionable nuclide with a fission energy release, these fall more
+than 10% short of it somewhere, counting photon production lumped on
+nonelastic (MT 3) as fission's where there is any:
+
+| Library | Compared | More than 10% short |
+|---|---|---|
+| ``endf-b8.1`` | 79 | none at any energy: Am242, Am242m1, Am244, Am244m1, Pu238; short over part of the range: Am241 (-22%), Np237 (-100%), Pa231 (-100%), Pa233 (-100%), Th232 (-100%), U236 (-16%) |
+| ``fendl-3.2d`` | 4 | none at any energy: U234; short over part of the range: Th232 (-100%) |
+| ``jeff-4.0`` | 46 | none at any energy: Ac225, Ac226, Ac227, Bk248, Es252, Np238, Np239, Pu237, Pu243, Pu244, Pu246, Th227, Th228, Th229, Th230, Th233, Th234, U239, U240, U241; short over part of the range: Am241 (-22%), Np237 (-100%), Th232 (-100%), U233 (-29%) |
+| ``jendl-5.0`` | 31 | short over part of the range: U238 (-11%) |
+| ``tendl-2017`` | 235 | all but Pu239, U233 and U235 (232), most with no fission photon data at all; Th232 and U238 (-16%) over part of the range |
+| ``tendl-2025`` | 240 | all 240: no evaluation gives fission photon data |
+
+The shortfalls are in the evaluations as published: ENDF/B-VIII.1's
+MF=12/MT=18 gives Np237 7.17 photons per fission up to 549.23 keV and none
+above, and its nonelastic photon production above that energy is a tenth of
+what fission alone would need; Th232's MF=6/MT=18 photon yield is zero up to
+a few MeV.
+
+Other evaluations move fission's photons into the nonelastic photon
+production above some energy: ENDF/B-VIII.1's Pu240 above 1.09 MeV (its
+MF=12/MT=18 yield stops there and MF=13/MT=3 starts, at 16.7 barns), Pu241
+above 0.1 MeV and Am243 above 0.3 MeV, and FENDL-3.2d's U235 above
+1.09 MeV. Those photons are emitted, but the delayed-photon scaling, which
+acts on fission channels, does not reach them, so about half the photon
+energy per fission is missing there. Lumping is not warned about, since the
+lumped photons cannot be told from the nonelastic ones.
+
+Some products carry more than the release states. JEFF-4.0's releases for
+U235, U238 and Pu239 give a prompt photon energy that does not rise with the
+incident energy, while their products do (U238 48% above it at 14 MeV), and
+ENDF/B-VIII.1's U240 and Pu240 carry 11% and 13% more at low energies. The
+release is the cruder of the two there, so these are not warned about.
+
+TENDL-2017 and TENDL-2025 give most actinides no fission photon data at all
+(no MF=6, 12, 13 or 15 on MT 18; TENDL-2025's U235, U238 and Pu239 included),
+and a generic 6.18 MeV of prompt photons per fission in their releases.
+
+The data is used as published. When a run loads a nuclide whose products fall
+more than 10% short, it warns once, naming the nuclide, library, energy and
+size. For U235, U238 and Pu239, the products agree with the release within 1%
+in ENDF/B-VIII.1, and within 11% in JENDL-5.0 (U238 at 20 MeV). Where photons
+from fission matter, take the other nuclides from a library that carries
+them.
 
 ### Hydrogen and helium in TENDL-2025
 

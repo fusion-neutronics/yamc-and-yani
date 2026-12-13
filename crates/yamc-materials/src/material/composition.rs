@@ -263,6 +263,50 @@ impl Material {
         Ok(base * conversion.factor)
     }
 
+    /// How much of each nuclide there is, in `units`: a mass (`"g"`, `"kg"`),
+    /// a count (`"atoms"`) or an amount of substance (`"mol"`, `"mmol"`),
+    /// as a total, which needs `volume`, or per volume (`"g/cm3"`,
+    /// `"atoms/cm3"`) or per mass (`"mol/kg"`, `"g/kg"` for a mass fraction)
+    /// as [`Self::unit_scale`] reads them. Masses are AME2020 atomic masses.
+    pub fn amount_by_nuclide(&self, units: &str) -> Result<HashMap<String, f64>, String> {
+        const AVOGADRO: f64 = 6.02214076e23;
+        let (whole, per) = match units.split_once('/') {
+            Some((whole, per)) => (whole.trim(), Some(per.trim())),
+            None => (units.trim(), None),
+        };
+        let bad = || {
+            format!(
+                "amount in {units:?}: expected a mass (\"g\", \"kg\"), \"atoms\" or \"mol\", \
+                 alone for a total or over a volume or mass (\"g/cm3\", \"atoms/cm3\", \"mol/kg\")"
+            )
+        };
+        // What one unit of `whole` is in grams (a mass) or atoms (a count).
+        let (native, per_unit) = match whole {
+            "atom" | "atoms" => ("atoms", 1.0),
+            "mol" => ("atoms", AVOGADRO),
+            "mmol" => ("atoms", 1e-3 * AVOGADRO),
+            "umol" | "µmol" => ("atoms", 1e-6 * AVOGADRO),
+            "kmol" => ("atoms", 1e3 * AVOGADRO),
+            _ => match yamc_units::parse(whole) {
+                Ok(q) if q.dims == yamc_units::parse("g")?.dims => ("g", q.factor),
+                _ => return Err(bad()),
+            },
+        };
+        let target = per.map_or_else(|| native.to_string(), |p| format!("{native}/{p}"));
+        let scale = self.unit_scale(native, &target, "amount")? / per_unit;
+        self.get_atoms_per_barn_cm()?
+            .into_iter()
+            .map(|(nuclide, n)| {
+                let per_atom = if native == "g" {
+                    yamc_nuclide::composition::atomic_mass(&nuclide)? / AVOGADRO
+                } else {
+                    1.0
+                };
+                Ok((nuclide, n * 1e24 * per_atom * scale))
+            })
+            .collect()
+    }
+
     /// Total atom density (atoms/barn-cm), regardless of stored units.
     ///
     /// For `"atom/barn-cm"` this is the stored density value; for `"sum"` it is
@@ -504,6 +548,25 @@ mod tests {
             volume,
             ..Material::new(nuclides, "atom", "g/cm3", Some(7.874)).unwrap()
         }
+    }
+
+    #[test]
+    fn an_amount_reads_as_mass_count_or_moles_in_total_or_per_volume() {
+        let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * b.abs();
+        let mat = iron(Some(1000.0));
+        let n = mat.get_atoms_per_barn_cm().unwrap()["Fe56"] * 1e24; // atoms/cm3
+        let m = yamc_nuclide::composition::atomic_mass("Fe56").unwrap();
+        let get = |u: &str| mat.amount_by_nuclide(u).unwrap()["Fe56"];
+        assert!(close(get("g/cm3"), 7.874), "{}", get("g/cm3"));
+        assert!(close(get("kg"), 7.874));
+        assert!(close(get("atoms/cm3"), n));
+        assert!(close(get("mol"), n * 1000.0 / 6.02214076e23));
+        assert!(close(get("mmol/g"), 1e3 / m));
+        assert!(close(get("g/kg"), 1000.0));
+        let total = iron(None).amount_by_nuclide("g").unwrap_err();
+        assert!(total.contains("requires material.volume"), "{total}");
+        let bad = mat.amount_by_nuclide("Bq").unwrap_err();
+        assert!(bad.contains("\"mol\""), "{bad}");
     }
 
     #[test]

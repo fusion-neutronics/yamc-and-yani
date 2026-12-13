@@ -32,4 +32,5 @@ pub mod resonance_parameters;
 pub mod sections;
 pub mod spectrum_covariance;
 pub mod thermal;
+pub mod two_body_photon;
 pub mod univariate_flat;

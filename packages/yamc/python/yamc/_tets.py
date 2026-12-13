@@ -75,6 +75,13 @@ def add_tets(
     Returns:
         MeshGeometry: The new geometry, with the same materials, implicit
         complement, graveyard and contact tolerance.
+
+    Raises:
+        ValueError: A name in *volumes* that is not a volume, or one that
+            already has tets.
+        RuntimeError: A volume whose tets cannot be made conformal with its
+            surface, naming it and what the mesher could not recover; leave
+            it out of *volumes* to keep it surface-only.
     """
     from yamc._core import conform_tet_meshes, mesh_volume_rs
 
@@ -138,7 +145,14 @@ def add_tets(
         boundary_verts, boundary_tris = _solid_boundary(
             vertices, [triangles[t] for t in tris_of[v]]
         )
-        interior, new = mesh_volume_rs(boundary_verts, boundary_tris, targets[v], threads)
+        try:
+            interior, new = mesh_volume_rs(boundary_verts, boundary_tris, targets[v], threads)
+        except RuntimeError as e:
+            raise RuntimeError(
+                f"volume {names[v]!r} could not be tet-meshed: {e}. To keep the rest, "
+                f"leave {names[v]!r} out of the volumes to tet-mesh, so it is meshed "
+                "surface-only"
+            ) from e
         index = []
         for p in list(boundary_verts) + [list(p) for p in interior]:
             key = (float(p[0]), float(p[1]), float(p[2]))
@@ -153,28 +167,43 @@ def add_tets(
     # Repair: the surface in tet numbering, then back.
     order = sorted({t for v in tris_of for t in tris_of[v]})
     position = {t: k for k, t in enumerate(order)}
-    # (a surface vertex no tet uses, as after a legacy-clip fallback, stays)
+    # (a surface vertex no tet uses keeps its own index)
     surface = [[tet_vertex.get(tuple(vertices[i]), i) for i in triangles[t]] for t in order]
     solids = sorted(solid_tets)
     refined, parent, repaired, stats = conform_tet_meshes(
         vertices,
         surface,
         [([position[t] for t in tris_of[v]], solid_tets[v]) for v in solids],
+        # each triangle's surface, so a flat patch of one surface that a
+        # volume's tets triangulate their own way can take their triangles
+        [surface_ids[file_parent[t]] for t in order],
     )
 
     new_triangles = list(triangles)
     triangle_parent = list(file_parent)
+    # A child corner that is a corner of its parent keeps the parent's own
+    # vertex; a child of a flat patch can take a corner of another triangle
+    # of the patch, which keeps that triangle's.
+    surface_vertex = {}
+    for par, src in enumerate(order):
+        for t, i in zip(surface[par], triangles[src]):
+            surface_vertex.setdefault(t, i)
     seen = set()
     for tri, par in zip(refined, parent):
         src = order[par]
         corner = dict(zip(surface[par], triangles[src]))
-        child = [corner.get(i, i) for i in tri]
+        child = [corner.get(i, surface_vertex.get(i, i)) for i in tri]
         if par not in seen:
             seen.add(par)
             new_triangles[src] = child
         else:
             new_triangles.append(child)
             triangle_parent.append(file_parent[src])
+    # A triangle of a flat patch that none of the tets' triangles fell in is
+    # gone, the patch taken whole by theirs.
+    for src in sorted((order[par] for par in range(len(order)) if par not in seen), reverse=True):
+        del new_triangles[src]
+        del triangle_parent[src]
     all_tets, tet_volumes = [], []
     for v, (_own, t) in zip(solids, repaired):
         all_tets += [list(x) for x in t]
@@ -191,6 +220,7 @@ def add_tets(
                 "conflicts",
                 "skipped_solids",
                 "reverted",
+                "patches_adopted",
             ),
             stats,
         )
@@ -200,9 +230,9 @@ def add_tets(
 
 def unstructured_mesh_to_vtkhdf(self, path, *, length_units="cm") -> None:
     """Write the cells, with each one's ``region_id`` (0-based index into
-    ``regions``), to a VTKHDF UnstructuredGrid file for ParaView. Requires
-    ``h5py`` (``pip install yamc[viz]``). ``length_units`` is the unit of the
-    written coordinates, ``"cm"`` (default), ``"m"``, ``"mm"`` or ``"km"``."""
+    ``regions``), to a VTKHDF UnstructuredGrid file for ParaView.
+    ``length_units`` is the unit of the written coordinates, ``"cm"``
+    (default), ``"m"``, ``"mm"`` or ``"km"``."""
     import os
 
     import numpy as np

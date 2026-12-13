@@ -252,7 +252,7 @@ pub fn validate_tet_orientation(
 /// Refuse a volume whose boundary lists the same facet twice.
 ///
 /// Two distinct triangles bounding one volume with vertices at the same three
-/// positions (compared by bits, as a CSG mesh fill welds them) are either a
+/// positions (compared by bits, as a mesh body of a CSG cell welds them) are either a
 /// copy, facing the same way relative to the volume, or a contradiction,
 /// facing opposite ways. A copy is counted twice in `volume_measures` and in
 /// the ray parity point location uses, so particles born inside it are lost;

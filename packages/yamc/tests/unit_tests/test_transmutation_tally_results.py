@@ -91,24 +91,38 @@ def test_tbr_falls_as_li6_burns(coupled):
     assert isinstance(results, yamc.TransmutationResults)
     li6 = results.get_nuclide_evolution(MAT_ID, "Li6")
     assert li6[3] < 0.7 * li6[0], "the schedule must burn a good share of the Li6"
-    tbrs = [results.tally_results(step)[tbr].mean[0] for step in range(3)]
-    assert tbrs[0] > tbrs[1] > tbrs[2] > 0.0
     means, std_devs = results.tally_evolution(tbr)
-    assert [m[0] for m in means] == tbrs
+    tbrs = [m[0] for m in means]
+    assert tbrs[0] > tbrs[1] > tbrs[2] > 0.0
     assert len(std_devs) == 3 and all(s[0] > 0.0 for s in std_devs)
+
+
+def test_tally_evolution_is_per_source_particle(coupled):
+    """A TBR tally reads as the TBR, not as tritons per second: the steps'
+    source rates are what tally_results applies."""
+    results, (tbr, _, _) = coupled
+    means, std_devs = results.tally_evolution(tbr)
+    assert 0.0 < means[0][0] < 2.0, "a TBR, not a rate"
+    for i in range(3):
+        scaled = results.tally_results(i + 1)[tbr]
+        assert scaled.mean[0] == pytest.approx(means[i][0] * RATE, rel=1e-12)
+        assert scaled.standard_deviation[0] == pytest.approx(std_devs[i][0] * RATE, rel=1e-12)
+        unscaled = results.tally_results(i + 1).with_source_strength(None)[tbr]
+        assert unscaled.mean[0] == pytest.approx(means[i][0], rel=1e-12)
 
 
 def test_decay_only_step_is_none(coupled):
     results, _ = coupled
-    assert len(results.timesteps) == 4
-    assert results.tally_results(3) is None
-    with pytest.raises(IndexError):
-        results.tally_results(4)
+    assert results.num_steps == 4
+    assert results.tally_results(4) is None
+    for step in (0, 5):
+        with pytest.raises(IndexError):
+            results.tally_results(step)
 
 
 def test_shapes_of_cell_energy_and_mesh_tallies(coupled):
     results, (tbr, spectrum, mesh) = coupled
-    for step in range(3):
+    for step in range(1, 4):
         step_results = results.tally_results(step)
         assert len(step_results) == 3, "only the model's own tallies come back"
         assert len(step_results[tbr].mean) == 1
@@ -127,7 +141,7 @@ def test_step_zero_matches_simulate_transport(coupled):
     model, _, (plain_tbr, _, _) = _model()
     plain = model.simulate_transport(total_particles=PARTICLES, seed=SEED)
     expected = plain.with_source_strength(RATE)[plain_tbr]
-    got = results.tally_results(0)[tbr]
+    got = results.tally_results(1)[tbr]
     sigma = math.hypot(expected.standard_deviation[0], got.standard_deviation[0])
     assert abs(got.mean[0] - expected.mean[0]) <= 4.0 * sigma
 
@@ -144,7 +158,7 @@ def test_matches_rebuilding_the_model_at_each_step(coupled):
         )
         rebuilt = model.simulate_transport(total_particles=PARTICLES, seed=SEED + step)
         expected = rebuilt.with_source_strength(RATE)[rebuilt_tbr]
-        got = results.tally_results(step)[tbr]
+        got = results.tally_results(step + 1)[tbr]
         sigma = math.hypot(expected.standard_deviation[0], got.standard_deviation[0])
         assert abs(got.mean[0] - expected.mean[0]) <= 4.0 * sigma
 
@@ -152,7 +166,7 @@ def test_matches_rebuilding_the_model_at_each_step(coupled):
 def test_steps_carry_their_source_rate(coupled):
     """Each step's tallies come back at that step's rate, ready for units."""
     results, (tbr, _, _) = coupled
-    step = results.tally_results(0)
+    step = results.tally_results(1)
     assert step.source_strength == (RATE, "second")
     assert step[tbr].units == ["particles/s"]
     assert step[tbr].to("1/s").mean == step[tbr].mean
@@ -160,12 +174,13 @@ def test_steps_carry_their_source_rate(coupled):
 
 def test_independent_returns_the_single_run():
     results, (tbr, _, _) = _run("independent")
-    first = results.tally_results(0)[tbr].mean
-    assert results.tally_results(1)[tbr].mean == first
+    first = results.tally_results(1)[tbr].mean
     assert results.tally_results(2)[tbr].mean == first
-    assert results.tally_results(3) is None
+    assert results.tally_results(3)[tbr].mean == first
+    assert results.tally_results(4) is None
     means, _ = results.tally_evolution(tbr)
-    assert means == [first] * 3
+    assert len(means) == 3
+    assert all(m == pytest.approx([f / RATE for f in first], rel=1e-12) for m in means)
 
 
 def test_unknown_tally_raises(coupled):

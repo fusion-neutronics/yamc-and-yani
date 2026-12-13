@@ -111,6 +111,11 @@ fn windows(r: f64, lower: f64) -> VarianceReduction {
         survival_factor: 3.0,
         max_split: 10,
         weight_floor: 1e-38,
+        checks: None,
+        crossing_factor: yamc::variance_reduction::DEFAULT_CROSSING_FACTOR,
+        interpolated: false,
+        scatter_aim: true,
+        direction_lobes: None,
     }))
 }
 

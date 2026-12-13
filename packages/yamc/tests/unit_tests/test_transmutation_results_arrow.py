@@ -62,7 +62,7 @@ def _answers(results, mid):
     for k in range(steps + 1):
         out[f"nuclides {k}"] = results.get_material_nuclides(mid, k)
         out[f"material {k}"] = results.get_material(mid, k).get_atoms_per_barn_cm()
-    for k in range(steps):
+    for k in range(1, steps + 1):
         out[f"rates {k}"] = results.get_reaction_rates(mid, k)
         out[f"branching {k}"] = results.get_isomeric_branching(mid, k)
         out[f"routes {k}"] = results.get_production_routes(mid, "Fe55", k)
@@ -87,7 +87,7 @@ def _load(source):
 def test_a_saved_result_answers_as_before(tmp_path):
     mid, results = _solve()
     before = _answers(results, mid)
-    assert before["routes 0"], "the test needs a route to compare"
+    assert before["routes 1"], "the test needs a route to compare"
     assert any(v for k, v in before.items() if k.startswith("spectrum")), (
         "and a spectrum"
     )
@@ -143,18 +143,18 @@ def test_a_chain_that_cannot_be_given_back_makes_its_getters_raise(monkeypatch):
     loaded, caught = _load(data)
     assert len(caught) == 1 and "chain" in caught[0], caught
     for getter, args in [
-        (loaded.get_production_routes, (mid, "Fe55", 0)),
-        (loaded.get_isomeric_branching, (mid, 0)),
+        (loaded.get_production_routes, (mid, "Fe55", 1)),
+        (loaded.get_isomeric_branching, (mid, 1)),
     ]:
         with pytest.raises(RuntimeError, match=getter.__name__):
             getter(*args)
     # The cross sections were read again from their files, and the rest is
     # what the file holds.
     assert (
-        loaded.get_reaction_rate_spectrum(mid, "Fe56", "(n,gamma)", 0)
-        == before["spectrum Fe56 (n,gamma) 0"]
+        loaded.get_reaction_rate_spectrum(mid, "Fe56", "(n,gamma)", 1)
+        == before["spectrum Fe56 (n,gamma) 1"]
     )
-    assert loaded.get_reaction_rates(mid, 1) == before["rates 1"]
+    assert loaded.get_reaction_rates(mid, 2) == before["rates 2"]
     assert loaded.to_arrow() == data
 
 
@@ -172,9 +172,9 @@ def test_missing_data_is_warned_about_and_only_those_getters_refuse(tmp_path):
     loaded, caught = _load(data)
     assert len(caught) == 1 and "get_reaction_rate_spectrum" in caught[0], caught
     with pytest.raises(RuntimeError, match="get_reaction_rate_spectrum"):
-        loaded.get_reaction_rate_spectrum(mid, "Fe56", "(n,gamma)", 0)
+        loaded.get_reaction_rate_spectrum(mid, "Fe56", "(n,gamma)", 1)
     # The chain was still there, so its two getters answer, as does the rest.
-    assert loaded.get_production_routes(mid, "Fe55", 0) == before["routes 0"]
+    assert loaded.get_production_routes(mid, "Fe55", 1) == before["routes 1"]
     assert loaded.get_material_nuclides(mid, 3) == before["nuclides 3"]
     # Saving the loaded result keeps the pin, so a later load with the data
     # back would reattach it.

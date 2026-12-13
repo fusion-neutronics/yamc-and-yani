@@ -19,6 +19,7 @@ use pyo3::wrap_pyfunction;
 use pyo3_stub_gen::derive::gen_stub_pyfunction;
 
 pub mod geometry;
+pub mod hdf5_writer;
 pub mod id_map_helper;
 pub mod lost_particle;
 pub mod simulation;
@@ -132,6 +133,8 @@ fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     m.add_class::<geometry::PyGeometry>()?;
     m.add_class::<geometry::PyVolumeResult>()?;
+    m.add_class::<geometry::PyCellOverlap>()?;
+    m.add_class::<geometry::PyOverlapReport>()?;
     m.add_class::<geometry::PyBoundingBox>()?;
     m.add_class::<id_map_helper::PyGeometrySliceData>()?;
     m.add_class::<id_map_helper::PyVoxelData>()?;
@@ -143,6 +146,13 @@ fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     // above, as they do for the yani wheel, so both behave the same.
     m.add_function(wrap_pyfunction!(simulation::combine_results, m)?)?;
     m.add_function(wrap_pyfunction!(simulation::simulate_shutdown_dose, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        simulation::generate_shutdown_dose_weight_windows,
+        m
+    )?)?;
+    m.add_class::<simulation::PyShutdownDoseWeightWindows>()?;
+    m.add_class::<hdf5_writer::PyHdf5File>()?;
+    m.add_class::<hdf5_writer::PyHdf5Group>()?;
     m.add_function(wrap_pyfunction!(tally_reduce::reduce_mesh_tally_block, m)?)?;
     m.add_class::<variance_reduction::PySurvivalBiasing>()?;
     m.add_class::<variance_reduction::PyWeightWindowBounds>()?;
@@ -162,6 +172,7 @@ fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<geometry::PySurface>()?;
     m.add_class::<geometry::PyConicalFrustum>()?;
     m.add_class::<geometry::PyCell>()?;
+    m.add_class::<geometry::PyBody>()?;
     m.add_class::<geometry::PyRegion>()?;
     m.add_class::<geometry::PyHalfspace>()?;
     m.add_class::<geometry::PyRegularRectangularMesh>()?;

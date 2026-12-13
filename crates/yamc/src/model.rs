@@ -5,6 +5,7 @@ use crate::mpi_context::MpiContext;
 use crate::track::{HistorySelection, NoOpTracker, RealTracker, TrackStorage, Tracker};
 use crate::util::fast_rng::FastRng;
 use crate::variance_reduction::{SurvivalBiasing, VarianceReduction};
+use crossbeam_utils::CachePadded;
 use rand::RngExt;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -16,6 +17,9 @@ use yamc_nuclide::config::ChainUse;
 use yamc_physics::gpu::flat::inelastic_flat::InelasticFlatCache;
 use yamc_physics::util::bank::{ParticleBank, WeightWindowCounts};
 use yamc_source::distribution::mesh::{SourceDomain, DOMAIN_CHECK_TRIES, MAX_DOMAIN_TRIES};
+
+/// Source particles [`Model::check_source_in_geometry`] samples before a run.
+const SOURCE_SITE_CHECKS: usize = 1000;
 use yamc_source::source::{ParticleSource, SourceSelector, SourceSpatialDistribution};
 use yamc_tallies::tally::Tally;
 use yani_transmute::TransmutationTallies;
@@ -39,9 +43,14 @@ use crate::transport::{
 #[cfg(feature = "debug_runtime")]
 use crate::transport::debug::{get_debug_counters, get_elastic_scatter_count};
 
+/// One rayon thread's Welford accumulators, on its own cache line so the
+/// lock and counts each thread writes at every history share no line with
+/// another thread's.
+type WelfordSlot = CachePadded<parking_lot::Mutex<yamc_tallies::welford::WelfordWorkerState>>;
+
 /// Per-batch and per-event diagnostic counters for photon transport debugging.
 /// Implementation lives in `yamc-physics` so the photon-secondary samplers
-/// (bremsstrahlung, D1S) can write into the same counters that this engine
+/// (bremsstrahlung, N1S) can write into the same counters that this engine
 /// reads at batch boundaries. Compiled away when `debug_diagnostics` is off.
 #[cfg(feature = "debug_diagnostics")]
 pub use yamc_physics::photon_diag;
@@ -356,6 +365,10 @@ pub struct TransportSettings {
     /// convergence targets) ends. Ignored when any of those is set.
     /// Default: [`yamc_tallies::ConvergenceLevel::Standard`].
     pub convergence: yamc_tallies::ConvergenceLevel,
+    /// Keep per-voxel maps of what the weight windows did (see
+    /// [`crate::ww_maps`]), read back from [`Model::last_weight_window_maps`].
+    /// Ignored without weight windows. Default: false.
+    pub weight_window_maps: bool,
 }
 
 /// Nuclear-data uncertainty for one transport run.
@@ -381,6 +394,7 @@ impl Default for TransportSettings {
             max_runtime: None,
             data_uncertainty: None,
             convergence: Default::default(),
+            weight_window_maps: false,
         }
     }
 }
@@ -441,7 +455,7 @@ pub struct Model {
     /// because the under-counted flux it would return is not a valid
     /// answer. Raise the cap or run on the CPU.
     pub gpu_max_steps_per_particle: u32,
-    /// Whether to use decay photons (D1S method). Default: false
+    /// Whether to use decay photons (N1S method). Default: false
     pub use_decay_photons: bool,
     /// Particle-transport tracking algorithm. Default:
     /// [`TrackingMode::Surface`] (standard distance-to-nearest-boundary).
@@ -486,6 +500,40 @@ pub struct Model {
     /// How much of the geometry each weight window of the last run covered.
     #[serde(skip)]
     pub last_weight_window_coverage: Vec<crate::variance_reduction::WindowCoverage>,
+    /// Scatter aiming's setup from the last run, reused by the next while it
+    /// still fits (see [`crate::variance_reduction::ScatterAimCache`]).
+    #[serde(skip)]
+    pub scatter_aim_cache: crate::variance_reduction::ScatterAimCache,
+    /// Per-voxel maps of what each weight window did in the last run, in the
+    /// order of [`Model::weight_windows`]; empty unless the run asked for them
+    /// with [`TransportSettings::weight_window_maps`].
+    #[serde(skip)]
+    pub last_weight_window_maps: Vec<crate::ww_maps::WeightWindowMap>,
+    /// Estimate forward importances in the next run (see
+    /// [`crate::forward_importance`]): window generation sets it on the
+    /// copies of the model its passes run.
+    #[serde(skip)]
+    pub importance_estimation: Option<crate::forward_importance::ImportanceRequest>,
+    /// The importances the last run estimated, when it estimated them.
+    #[serde(skip)]
+    pub last_importance: Option<yamc_tallies::importance::ImportanceTally>,
+    /// Where the last run's scores came from, per tally and window bin, when
+    /// it kept weight-window maps (see [`yamc_tallies::origins`]); the
+    /// origins number the bins of the run's windows one after another.
+    #[serde(skip)]
+    pub last_score_origins: Option<yamc_tallies::origins::OriginTally>,
+    /// What the checks of the weight windows found in the last run, before
+    /// transport and after it (see [`crate::ww_diagnose`]); empty without
+    /// windows.
+    #[serde(skip)]
+    pub last_weight_window_findings: Vec<crate::ww_diagnose::Finding>,
+    /// The model's tallies as the generation of its weight windows estimated
+    /// them (the generation's `tally_estimates`): a run with windows compares
+    /// its own tallies with them (`tally_disagrees_with_generation`, see
+    /// [`crate::ww_diagnose::check_generation_agreement`]). Empty for windows
+    /// not generated from importances.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub generation_tally_estimates: Vec<crate::ww_diagnose::TallyEstimate>,
     #[serde(skip)]
     pub lost_particles: Vec<crate::util::lost_particle::LostParticle>,
     /// Precision-based stopping criteria. When non-empty, the transport loop
@@ -506,7 +554,7 @@ pub struct Model {
 }
 
 /// How an error names a material: by name, else by id, else by its slot.
-fn material_label(material: &yamc_materials::material::Material, slot: usize) -> String {
+pub(crate) fn material_label(material: &yamc_materials::material::Material, slot: usize) -> String {
     match (&material.name, material.get_material_id()) {
         (Some(name), _) => format!("material '{name}'"),
         (None, Some(id)) => format!("material {id}"),
@@ -742,6 +790,13 @@ impl Model {
             last_stop_reason: None,
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
+            scatter_aim_cache: Default::default(),
+            last_weight_window_maps: Vec::new(),
+            importance_estimation: None,
+            last_importance: None,
+            last_score_origins: None,
+            last_weight_window_findings: Vec::new(),
+            generation_tally_estimates: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         }
@@ -776,6 +831,13 @@ impl Model {
             last_stop_reason: None,
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
+            scatter_aim_cache: Default::default(),
+            last_weight_window_maps: Vec::new(),
+            importance_estimation: None,
+            last_importance: None,
+            last_score_origins: None,
+            last_weight_window_findings: Vec::new(),
+            generation_tally_estimates: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         }
@@ -783,7 +845,7 @@ impl Model {
 
     /// The box a whole-model mesh geometry transports particles in, as
     /// `[xmin, ymin, zmin, xmax, ymax, zmax]`, or `None` for a CSG geometry
-    /// (mesh fills included, whose CSG cells bound them).
+    /// (bodies included, whose host cells bound them).
     ///
     /// A mesh with a vacuum boundary (a `graveyard_offset` box or a
     /// `boundary:vacuum` group) keeps it and reports its bounding box. One
@@ -915,30 +977,27 @@ impl Model {
             .collect()
     }
 
-    /// Problems with the weight windows that show before any transport, one
-    /// message each, from 1,000 source particles sampled on a stream of their
-    /// own (the transport's streams are untouched): windows that sit far below
-    /// or above the source weight where most source particles are born, energy
-    /// bins that miss most source particles, and a weight floor above some
-    /// lower bounds. Empty when there are no windows or nothing to say; `Err`
-    /// with the message a run would refuse the model with.
-    pub fn weight_window_warnings(&self) -> Result<Vec<String>, String> {
+    /// Checks of the weight windows that need no transport, as findings (see
+    /// [`crate::ww_diagnose`]): against 1,000 source particles sampled on a
+    /// stream of their own (the transport's streams are untouched), windows far
+    /// below or above the source weight where most source particles are born and
+    /// energy bins that miss most source particles; and from the windows alone,
+    /// a weight floor above some lower bounds, neighbouring voxels or energy
+    /// groups whose windows differ by more than `max_split`, and bins without a
+    /// window. Empty when there are no windows or nothing to say; `Err` with the
+    /// message a run would refuse the model with.
+    pub fn check_weight_windows(&self) -> Result<Vec<crate::ww_diagnose::Finding>, String> {
         if self.weight_windows().is_empty() {
             return Ok(Vec::new());
         }
         // Sampling a source that a run would refuse spins, then panics.
         self.validate_variance_reduction()?;
         self.validate_source_domains()?;
-        Ok(self.checked_window_warnings())
+        Ok(self.checked_window_findings())
     }
 
-    /// [`Self::weight_window_warnings`] for a model a run has already validated.
-    fn checked_window_warnings(&self) -> Vec<String> {
-        // The default max_split: one split makes at most max_split copies and
-        // one roulette raises a weight at most max_split-fold, so a source
-        // particle further than this from its window is still outside it after
-        // its first collision.
-        const FAR: f64 = 10.0;
+    /// [`Self::check_weight_windows`] for a model a run has already validated.
+    fn checked_window_findings(&self) -> Vec<crate::ww_diagnose::Finding> {
         let windows = self.weight_windows();
         if windows.is_empty() {
             return Vec::new();
@@ -949,88 +1008,76 @@ impl Model {
             let mut rng = FastRng::new(0x5EED_3636);
             (0..1000).map(|_| self.sample_source(&mut rng)).collect()
         };
-        let median = |mut v: Vec<f64>| {
-            v.sort_by(f64::total_cmp);
-            v[v.len() / 2]
-        };
-        let mut out = Vec::new();
-        for ww in windows {
-            let kind = format!("{:?}", ww.particle).to_lowercase();
-            let lowest = ww
-                .lower_bounds
-                .iter()
-                .copied()
-                .filter(|&l| l > 0.0)
-                .reduce(f64::min);
-            if let Some(lowest) = lowest.filter(|&l| ww.weight_floor > l) {
-                out.push(format!(
-                    "weight_floor {:.3e} is above the lowest lower bound of the {kind} windows \
-                     ({lowest:.3e}), so below it the floor overrides them. Set weight_floor below \
-                     every lower bound.",
-                    ww.weight_floor
-                ));
-            }
-            let born: Vec<_> = births
-                .iter()
-                .filter(|p| p.particle_type == ww.particle)
-                .collect();
-            if born.is_empty() {
-                continue;
-            }
-            if let Some(bins) = ww.energy_bins.as_ref() {
-                let share = |n: usize| 100.0 * n as f64 / born.len() as f64;
-                if let Some(&bottom) = bins.first() {
-                    let below = born.iter().filter(|p| p.energy < bottom).count();
-                    if 2 * below > born.len() {
-                        out.push(format!(
-                            "the {kind} windows' energy bins start at {bottom:.4e} eV, above the \
-                             energy of {:.0}% of the source particles, which have no window, and \
-                             slowing down never gives them one.",
-                            share(below)
-                        ));
-                    }
+        let mut out = crate::ww_diagnose::check_windows(&windows, &births);
+        out.extend(crate::ww_diagnose::particles_without_windows(
+            &windows,
+            &self.default_window_particles(),
+        ));
+        out
+    }
+
+    /// `windows` for a generation pass to run under: scaled to the source
+    /// births like the windows generation returns, then snapped to a grid of
+    /// [`PASS_WINDOW_STEPS_PER_EFOLD`] steps per e-fold.
+    ///
+    /// Scaled: windows scaled to a flux peak that is far from where the
+    /// source is born (a plasma: a factor of 3e5 at a quarter of a tokamak's
+    /// density, 1e24 at full density) split every source particle to the
+    /// history's split budget, and a pass under them crawls.
+    ///
+    /// Snapped: the windows come from a pass's flux, whose last bits depend on
+    /// the order the threads (or MPI ranks) summed it in. Unsnapped, a last
+    /// bit could decide a history: scaled to the source, the source voxel's
+    /// lower bound sits within rounding of `weight / survival_factor`, 1/3 for
+    /// a source of unit weight, which is where the copies of a source
+    /// particle split three ways land, and `weight <= lower` then rouletted
+    /// them or not run by run. A pass run twice with the same seed, or under
+    /// MPI and serially, gave windows a few percent apart. On the grid,
+    /// windows a few last bits apart are the same windows, and none sits
+    /// within rounding of such a weight.
+    fn scaled_for_a_pass(
+        mut windows: crate::variance_reduction::WeightWindowBounds,
+        births: &[yamc_particle::particle::Particle],
+    ) -> crate::variance_reduction::WeightWindowBounds {
+        windows.normalise_at_births(births);
+        Self::snapped_for_a_pass(windows)
+    }
+
+    /// `windows` with every bound snapped to the nearest of a grid of
+    /// [`PASS_WINDOW_STEPS_PER_EFOLD`] steps per e-fold (see
+    /// [`Self::scaled_for_a_pass`]). Sentinels stay as they are.
+    fn snapped_for_a_pass(
+        mut windows: crate::variance_reduction::WeightWindowBounds,
+    ) -> crate::variance_reduction::WeightWindowBounds {
+        for bound in windows
+            .lower_bounds
+            .iter_mut()
+            .chain(windows.upper_bounds.iter_mut())
+        {
+            if *bound > 0.0 && bound.is_finite() {
+                let snapped = ((bound.ln() * PASS_WINDOW_STEPS_PER_EFOLD).round()
+                    / PASS_WINDOW_STEPS_PER_EFOLD)
+                    .exp();
+                if snapped > 0.0 && snapped.is_finite() {
+                    *bound = snapped;
                 }
-                if let Some(&top) = bins.last() {
-                    let above = born.iter().filter(|p| p.energy > top).count();
-                    if 2 * above > born.len() {
-                        out.push(format!(
-                            "the {kind} windows' energy bins end at {top:.4e} eV, below the energy \
-                             of {:.0}% of the source particles, which have no window until they \
-                             fall below it.",
-                            share(above)
-                        ));
-                    }
-                }
-            }
-            let (above_upper, below_lower): (Vec<f64>, Vec<f64>) = born
-                .iter()
-                .filter_map(|p| {
-                    ww.window(p.position, p.energy)
-                        .map(|(lower, upper)| (p.weight / upper, lower / p.weight))
-                })
-                .unzip();
-            if above_upper.is_empty() {
-                continue;
-            }
-            let (high, low) = (median(above_upper), median(below_lower));
-            if high > FAR {
-                out.push(format!(
-                    "the {kind} windows where most source particles are born sit {high:.0} times \
-                     below the source weight, so each is split that many times at its first \
-                     collisions. Windows are usually scaled so the source weight falls in the \
-                     window at the source."
-                ));
-            }
-            if low > FAR {
-                out.push(format!(
-                    "the {kind} windows where most source particles are born sit {low:.0} times \
-                     above the source weight, so most are lost to roulette at their first \
-                     collision. Windows are usually scaled so the source weight falls in the \
-                     window at the source."
-                ));
             }
         }
-        out
+        windows
+    }
+
+    /// Source particles that generated windows are scaled to (see
+    /// [`crate::variance_reduction::WeightWindowBounds::normalise_at_births`]),
+    /// sampled on a stream of their own so the generation passes' histories
+    /// do not change. None without a source.
+    fn normalisation_births(&self) -> Vec<yamc_particle::particle::Particle> {
+        if self.sources.is_empty() {
+            return Vec::new();
+        }
+        let mut rng = FastRng::new(0x5EED_4E04);
+        (0..NORMALISATION_BIRTHS)
+            .map(|_| self.sample_source(&mut rng))
+            .collect()
     }
 
     /// Sample a particle from the source(s), selecting by strength weight.
@@ -1058,11 +1105,22 @@ impl Model {
         selector: &SourceSelector,
         rng: &mut R,
     ) -> yamc_particle::particle::Particle {
-        if self.sources.len() == 1 {
-            return self.sample_one(&self.sources[0], rng);
+        self.sample_from(&self.sources, selector, rng)
+    }
+
+    /// [`Model::sample_source_with`] over `sources` rather than the model's
+    /// own (a shutdown dose pulse's, say), `selector` built from them.
+    pub(crate) fn sample_from<R: rand::Rng + ?Sized>(
+        &self,
+        sources: &[ParticleSource],
+        selector: &SourceSelector,
+        rng: &mut R,
+    ) -> yamc_particle::particle::Particle {
+        if sources.len() == 1 {
+            return self.sample_one(&sources[0], rng);
         }
         let threshold = rng.random::<f64>() * selector.total();
-        self.sample_one(&self.sources[selector.index_for(threshold)], rng)
+        self.sample_one(&sources[selector.index_for(threshold)], rng)
     }
 
     /// One particle from `source`, a mesh source limited to some cells or
@@ -1152,6 +1210,85 @@ impl Model {
         Ok(())
     }
 
+    /// Refuse a model whose source puts particles outside every cell, before
+    /// any transport.
+    ///
+    /// A particle born outside the geometry is lost, so a source that misses
+    /// the geometry used to run until `max_lost_particles` was exceeded and
+    /// then stop with a message about vacuum boundaries. This samples
+    /// [`SOURCE_SITE_CHECKS`] source particles by strength, as transport
+    /// does, on a stream of their own (the transport's streams are
+    /// untouched), and refuses the model when more of them land in no cell
+    /// than `max_lost_particles` allows, naming the source, a site and the
+    /// geometry's extent. A run of that many particles would have stopped
+    /// on the same particles.
+    pub(crate) fn check_source_in_geometry(&self) -> Result<(), String> {
+        if self.sources.is_empty() {
+            return Ok(());
+        }
+        let selector = SourceSelector::new(&self.sources);
+        // A mesh geometry counts every point outside its volumes as the
+        // implicit complement, including points beyond its vacuum boundary,
+        // so for a mesh a site outside the box it transports in (its vacuum
+        // box, once `close_mesh_geometry` has added one) is outside too.
+        // `None` for a CSG geometry, whose cells end at its vacuum surfaces.
+        let mesh_box = self.mesh_transport_extent().ok().flatten();
+        let beyond_box =
+            |p: [f64; 3]| mesh_box.is_some_and(|e| (0..3).any(|i| p[i] < e[i] || p[i] > e[i + 3]));
+        let mut rng = FastRng::new(0x5EED_50CE);
+        let mut outside = 0usize;
+        let mut first: Option<(usize, [f64; 3])> = None;
+        for _ in 0..SOURCE_SITE_CHECKS {
+            let n = if self.sources.len() == 1 {
+                0
+            } else {
+                selector.index_for(rng.random() * selector.total())
+            };
+            let particle = self.sample_one(&self.sources[n], &mut rng);
+            let [x, y, z] = particle.position;
+            if beyond_box(particle.position)
+                || self
+                    .geometry
+                    .find_cell_index_along((x, y, z), particle.direction)
+                    .is_none()
+            {
+                outside += 1;
+                first.get_or_insert((n, particle.position));
+            }
+        }
+        let Some((n, [x, y, z])) = first else {
+            return Ok(());
+        };
+        if outside <= self.max_lost_particles {
+            return Ok(());
+        }
+        let bounds = mesh_box.or_else(|| {
+            let bb = self.geometry.bounding_box();
+            let [x0, y0, z0] = bb.lower_left;
+            let [x1, y1, z1] = bb.upper_right;
+            Some([x0, y0, z0, x1, y1, z1]).filter(|e| e.iter().all(|v| v.is_finite()))
+        });
+        let extent = bounds.map_or(String::new(), |e| {
+            format!(
+                ", and the geometry spans x [{:.4}, {:.4}] y [{:.4}, {:.4}] z [{:.4}, {:.4}] cm",
+                e[0], e[3], e[1], e[4], e[2], e[5]
+            )
+        });
+        let which = if self.sources.len() == 1 {
+            String::new()
+        } else {
+            format!(" (from source {n})")
+        };
+        Err(format!(
+            "the source is outside the geometry: {outside} of {SOURCE_SITE_CHECKS} source \
+             particles sampled before transport are born in no cell, the first at \
+             ({x:.4}, {y:.4}, {z:.4}) cm{which}{extent}. A particle born outside the \
+             geometry is lost, and more than max_lost_particles={} lost particles stop the \
+             run. Move the source inside the geometry, or extend the geometry around it.",
+            self.max_lost_particles
+        ))
+    }
+
     /// Build the list of MT numbers needed for transport cross section calculation.
     /// Always includes MT 1 (total), MT 301 (heating), and MT 901 (heating-local),
     /// plus any MTs required by tallies.
@@ -1230,26 +1367,6 @@ impl Model {
         Ok(())
     }
 
-    /// Scale the density of each tet of a mesh geometry by a dimensionless
-    /// factor, or clear the factors with `None`, for the next run.
-    ///
-    /// `factors` has one value per tet in the mesh's tet order. Inside a tet
-    /// every macroscopic cross section is `f · Σ_material`, so per-element
-    /// density feedback (e.g. from a thermal solve on the same tet mesh) costs
-    /// no extra cross-section tables. Needs delta tracking
-    /// (`TrackingMode::Woodcock` or `TrackingMode::Hybrid`).
-    #[cfg_attr(not(feature = "mesh"), allow(unused_variables))]
-    pub fn set_tet_density_factors(&mut self, factors: Option<Vec<f64>>) -> Result<(), String> {
-        match &mut self.geometry {
-            #[cfg(feature = "mesh")]
-            GeometryKind::Mesh(g) => g.set_density_factors(factors),
-            GeometryKind::Csg(_) => Err(
-                "per-tet density factors need a mesh geometry; this model's geometry is CSG"
-                    .to_string(),
-            ),
-        }
-    }
-
     /// A clone of this model with every material's density scaled by `factor`.
     /// Cheap: macroscopic cross sections are linear in density, so the density
     /// caches are invalidated and rebuilt at run start (reusing the preserved
@@ -1258,6 +1375,9 @@ impl Model {
     /// reduced-density passes.
     fn scaled_density_copy(&self, factor: f64) -> Result<Model, String> {
         let mut scaled = self.clone();
+        // A generation's passes run other tallies, or other windows: they
+        // are not compared with a previous generation's estimates.
+        scaled.generation_tally_estimates = Vec::new();
         for mat_arc in scaled.geometry.materials_mut() {
             let mut mat = (**mat_arc).clone();
             match mat.density {
@@ -1281,7 +1401,7 @@ impl Model {
     /// tallies are returned in `generator.particles` order, so the fiducial and
     /// asymptotic passes line up tally `i` with particle `i`.
     ///
-    /// A D1S decay-photon problem needs no special filtering here: the single
+    /// A N1S decay-photon problem needs no special filtering here: the single
     /// photon window built from this field is applied to *every* photon in
     /// production (decay and prompt secondary alike), so building it from the
     /// combined photon flux is self-consistent, and decay and prompt gammas share
@@ -1289,8 +1409,823 @@ impl Model {
     /// deep-penetration shape (all DeGVR extrapolates) matches. Isolating the
     /// decay field with a `parent_nuclide` filter would only reshape the tally
     /// (one bin block per parent) without improving the window.
+    ///
+    /// `fields[i]` is the generator whose mesh and energy groups particle `i`'s
+    /// tally uses: with an automatic grouping each particle has its own.
+    /// A flux field flat over (group, voxel) summed over its groups, per
+    /// voxel.
+    fn sum_groups(flux: &[f64], nv: usize) -> Vec<f64> {
+        let mut out = vec![0.0; nv];
+        for (b, &x) in flux.iter().enumerate() {
+            if x.is_finite() {
+                out[b % nv] += x;
+            }
+        }
+        out
+    }
+
+    /// Windows from forward importances (`generator.importance`).
+    ///
+    /// One pass at full density, under `grouped`, each particle's flux-based
+    /// windows in the groups the importance is estimated in, credits scores
+    /// to the window bins the scoring track and its ancestors entered:
+    ///
+    /// - With tallies, the model's own: every score, weighted by the inverse
+    ///   of its bin's mean from a first, shorter pass under the same windows.
+    ///   Every bin of every tally then counts for the same relative error,
+    ///   the objective FW-CADIS sets for a set of tallies, with their cells or
+    ///   mesh, energy bins and responses.
+    /// - Without, each particle's flux in the window mesh, weighted by the
+    ///   inverse of the voxel's flux as `single` (its windows of one group)
+    ///   estimates it: every voxel to the same relative error.
+    ///
+    /// A bin's importance is the credited score over the weight that entered
+    /// it, and its window the inverse; a coupled run's photons count toward
+    /// the neutrons that made them. The groups are the generator's
+    /// `energy_bins`, or with an automatic grouping a coarse set with the
+    /// tallies' energy edges, merged from the lowest energy up while the
+    /// windows of the merged groups agree within `ratio` wherever their
+    /// importance is known. Bins entered fewer than
+    /// [`IMPORTANCE_MIN_ENTRIES`] times keep their `grouped` window, but no
+    /// lower than the lowest window an importance set in their group. All
+    /// particles' windows share one scale, matched to `grouped` where the
+    /// importance is known and then to the source. The passes run at most
+    /// `cap` seconds in all. Returns the windows, their source scale, the
+    /// pass and the names of the tallies credited (empty for the flux).
+    ///
+    /// The pass runs under windows in the importance's groups, not of one
+    /// group, so that each group reaches as deep as its own flux: in iron,
+    /// windows of one group follow the total flux, never send neutrons above
+    /// 1 MeV deep, and leave their importance there unknown.
+    #[allow(clippy::too_many_arguments)]
+    fn importance_windows(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        settings: &TransportSettings,
+        targets: &[yamc_tallies::ConvergenceTarget],
+        single: &[crate::variance_reduction::WeightWindowBounds],
+        grouped: &[crate::variance_reduction::WeightWindowBounds],
+        births: &[yamc_particle::particle::Particle],
+        cap: f64,
+        plan: &ImportancePlan<'_>,
+    ) -> Result<ImportanceWindows, String> {
+        use crate::forward_importance::{ImportanceBins, ImportanceRequest};
+        use crate::variance_reduction::{
+            VarianceReduction, WeightWindowBounds, WeightWindowGeneratorDeGVR,
+        };
+        let nv = generator.mesh.num_voxels();
+        let particles = &generator.particles;
+        // The groups each particle's importance is estimated in.
+        let groups: Vec<Option<Vec<f64>>> = particles
+            .iter()
+            .map(|&p| {
+                if generator.auto_energy_groups {
+                    Some(WeightWindowGeneratorDeGVR::with_kept_edges(
+                        WeightWindowGeneratorDeGVR::importance_energy_bins(p),
+                        &self.tally_energy_edges(p),
+                    ))
+                } else {
+                    generator.energy_bins.clone()
+                }
+            })
+            .collect();
+        let n_groups =
+            |g: &Option<Vec<f64>>| g.as_ref().map_or(1, |b| b.len().saturating_sub(1).max(1));
+        let templates: Vec<WeightWindowBounds> = single
+            .iter()
+            .zip(&groups)
+            .map(|(w, g)| {
+                let nb = n_groups(g) * nv;
+                WeightWindowBounds {
+                    energy_bins: g.clone(),
+                    lower_bounds: vec![0.0; nb],
+                    upper_bounds: vec![1.0; nb],
+                    ..w.clone()
+                }
+            })
+            .collect();
+        let bins = ImportanceBins::new(templates)?;
+        let one = generator.with_energy_bins(None);
+        let ones: Vec<_> = particles.iter().map(|_| one.clone()).collect();
+        let mut pass = self.scaled_density_copy(1.0)?;
+        pass.tallies = Self::degvr_flux_tallies(generator, &ones)?;
+        pass.convergence_targets = targets.to_vec();
+        for (w, g) in grouped.iter().zip(&groups) {
+            if w.lower_bounds.len() != n_groups(g) * nv {
+                return Err(format!(
+                    "importance windows: the {:?} flux windows have {} bins, the importance {}",
+                    w.particle,
+                    w.lower_bounds.len(),
+                    n_groups(g) * nv
+                ));
+            }
+        }
+        // Scaled to the source together, as the windows returned are, and
+        // snapped to the grid every pass's windows are on (see
+        // `Self::scaled_for_a_pass`).
+        let factor = grouped[0].clone().normalise_at_births(births);
+        pass.variance_reduction = grouped
+            .iter()
+            .map(|w| {
+                let mut w = w.clone();
+                if let Some(f) = factor {
+                    for (lower, upper) in w.lower_bounds.iter_mut().zip(w.upper_bounds.iter_mut()) {
+                        if *lower >= 0.0 {
+                            *lower *= f;
+                            *upper *= f;
+                        }
+                    }
+                }
+                VarianceReduction::WeightWindowBounds(Box::new(Self::snapped_for_a_pass(w)))
+            })
+            .collect();
+        let mut credit: Vec<Option<(usize, Vec<f64>)>> = single
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let weights = w
+                    .lower_bounds
+                    .iter()
+                    .map(|&l| if l > 0.0 { 1.0 / l } else { 0.0 })
+                    .collect();
+                Some((i.min(yamc_tallies::importance::SLOTS - 1), weights))
+            })
+            .collect();
+        let cap = cap.max(1.0);
+        let budget = |share: f64| {
+            let mut s = settings.clone();
+            let t = share * cap;
+            s.max_runtime = Some(s.max_runtime.map_or(t, |m| m.min(t)));
+            s
+        };
+        let mut credited = Vec::new();
+        // Whether the plan's tally means weighed the scores.
+        let mut means_from_plan = false;
+        // The model's tallies as every sub-pass that ran them estimated them.
+        let mut estimates: Vec<crate::ww_diagnose::TallyEstimate> = Vec::new();
+        // The indices of the credited tallies, as `credited` names them.
+        let mut credited_tallies: Vec<usize> = Vec::new();
+        let mut unreached = Vec::new();
+        let mut pass_settings = budget(1.0);
+        // One tally of one bin (its emitters aside, whose bins share their
+        // summed mean): every score would be weighed by the same constant,
+        // which the windows' scaling removes, so no budget goes on measuring
+        // it.
+        let one_bin = self.tallies.len() == 1
+            && self.tallies[0].num_bins() == self.tallies[0].num_parent_nuclide_bins().max(1);
+        if one_bin && self.fresh_tallies().is_some() {
+            let t = &self.tallies[0];
+            credit = vec![Some((0, vec![1.0; t.num_bins()]))];
+            credited.push(t.name.clone().unwrap_or_else(|| "tally 0".to_string()));
+            credited_tallies.push(0);
+            pass.tallies = self.fresh_tallies().ok_or("tallies could not be copied")?;
+            pass.convergence_targets = Vec::new();
+        } else if let Some(fresh) = self.fresh_tallies() {
+            // Means an earlier pass measured, when they cover every tally.
+            let planned: Option<Vec<Vec<f64>>> = plan.tally_means.and_then(|ests| {
+                self.tallies
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| {
+                        let label = Self::tally_label(i, t);
+                        ests.iter()
+                            .find(|e| e.tally == label && e.mean.len() == t.num_bins())
+                            .map(|e| e.mean.clone())
+                    })
+                    .collect()
+            });
+            means_from_plan = planned.is_some();
+            let means: Vec<Vec<f64>> = match planned {
+                Some(means) => {
+                    Self::pool_estimates(
+                        &mut estimates,
+                        plan.tally_means.unwrap_or_default().to_vec(),
+                    );
+                    means
+                }
+                None => {
+                    // Up to a quarter of the budget measures each tally bin's
+                    // mean under the same windows; the rest credits the scores
+                    // by its inverse. The means only weigh the scores, so the
+                    // measuring stops once they are good to a fifth.
+                    let mut first = self.scaled_density_copy(1.0)?;
+                    first.tallies = fresh;
+                    first.convergence_targets = vec![yamc_tallies::ConvergenceTarget::new(
+                        yamc_tallies::ConvergenceMetric::BinRelativeError,
+                        IMPORTANCE_TALLY_MEAN_RELATIVE_ERROR,
+                    )];
+                    first.variance_reduction = pass.variance_reduction.clone();
+                    first.simulate_transport(&budget(IMPORTANCE_TALLY_MEAN_SHARE))?;
+                    Self::pool_estimates(&mut estimates, Self::tally_estimates(&first.tallies));
+                    first.tallies.iter().map(|t| t.get_mean()).collect()
+                }
+            };
+            credit = self
+                .tallies
+                .iter()
+                .zip(means)
+                .map(|(t, mean)| {
+                    let mean = summed_over_emitters(t, mean);
+                    // A bin the pass that measured the means left unscored
+                    // counts as the tally's least-scored one.
+                    let floor = mean
+                        .iter()
+                        .copied()
+                        .filter(|m| *m > 0.0 && m.is_finite())
+                        .fold(f64::INFINITY, f64::min);
+                    let weights = mean
+                        .iter()
+                        .map(|&m| {
+                            if m > 0.0 && m.is_finite() {
+                                1.0 / m
+                            } else if floor.is_finite() {
+                                1.0 / floor
+                            } else {
+                                0.0
+                            }
+                        })
+                        .collect();
+                    Some((0, weights))
+                })
+                .collect();
+            if credit
+                .iter()
+                .any(|c| c.as_ref().is_some_and(|(_, w)| w.iter().any(|&x| x > 0.0)))
+            {
+                // A tally the first pass never scored has no weights, so
+                // nothing it would score is credited: the windows do not aim
+                // at it.
+                for ((i, t), c) in self.tallies.iter().enumerate().zip(&credit) {
+                    let name = t.name.clone().unwrap_or_else(|| format!("tally {i}"));
+                    if c.as_ref().is_some_and(|(_, w)| w.iter().any(|&x| x > 0.0)) {
+                        credited.push(name);
+                        credited_tallies.push(i);
+                    } else {
+                        unreached.push(name);
+                    }
+                }
+                pass.tallies = self.fresh_tallies().ok_or("tallies could not be copied")?;
+                pass.convergence_targets = Vec::new();
+                pass_settings = budget(1.0 - IMPORTANCE_TALLY_MEAN_SHARE);
+            } else {
+                // No tally scored at all: fall back on the flux.
+                unreached = self
+                    .tallies
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| t.name.clone().unwrap_or_else(|| format!("tally {i}")))
+                    .collect();
+                credit = single
+                    .iter()
+                    .enumerate()
+                    .map(|(i, w)| {
+                        let weights = w
+                            .lower_bounds
+                            .iter()
+                            .map(|&l| if l > 0.0 { 1.0 / l } else { 0.0 })
+                            .collect();
+                        Some((i.min(yamc_tallies::importance::SLOTS - 1), weights))
+                    })
+                    .collect();
+            }
+        }
+        let request = ImportanceRequest {
+            bins: bins.clone(),
+            credit,
+            by_direction: true,
+        };
+        // The credited tallies' convergence, which a refining stage stops on:
+        // one target over every tally when all are credited, else one per
+        // credited tally, by its name or id (one with neither is not
+        // watched).
+        let stop_targets: Vec<yamc_tallies::ConvergenceTarget> = match plan.target {
+            Some(r) if !credited.is_empty() => {
+                let target = || {
+                    yamc_tallies::ConvergenceTarget::new(
+                        yamc_tallies::ConvergenceMetric::BinRelativeError,
+                        r,
+                    )
+                };
+                if credited_tallies.len() == self.tallies.len() {
+                    vec![target()]
+                } else {
+                    credited_tallies
+                        .iter()
+                        .filter_map(|&i| {
+                            let t = &self.tallies[i];
+                            match (&t.name, t.tally_id) {
+                                (Some(name), _) => Some(target().for_name(name.clone())),
+                                (None, Some(id)) => Some(target().for_id(id)),
+                                (None, None) => None,
+                            }
+                        })
+                        .collect()
+                }
+            }
+            _ => pass.convergence_targets.clone(),
+        };
+        let (report, tally) = if plan.guide.is_none() && plan.explore.is_none() {
+            pass.importance_estimation = Some(request);
+            pass.simulate_transport(&pass_settings)?;
+            if !credited.is_empty() {
+                Self::pool_estimates(&mut estimates, Self::tally_estimates(&pass.tallies));
+            }
+            let report = DeGVRPass::of(&pass)?;
+            let tally = pass
+                .last_importance
+                .take()
+                .ok_or("the importance pass kept no importances")?;
+            (report, tally)
+        } else {
+            // Explore under the flux windows, then refine under windows from
+            // the importance found so far (or refine under the guide's from
+            // the start), pooling what every stage credits.
+            let total = pass_settings.max_runtime.unwrap_or(cap);
+            let started = std::time::Instant::now();
+            let snap = |ws: Vec<WeightWindowBounds>| -> Vec<VarianceReduction> {
+                ws.into_iter()
+                    .map(|w| {
+                        VarianceReduction::WeightWindowBounds(Box::new(Self::snapped_for_a_pass(w)))
+                    })
+                    .collect()
+            };
+            let mut pooled: Option<yamc_tallies::importance::ImportanceTally> = None;
+            let (mut histories, mut seconds) = (0u64, 0.0f64);
+            let mut stage_windows = plan.guide.map(|g| snap(g.to_vec()));
+            if let (None, Some(share)) = (plan.guide, plan.explore) {
+                let mut s = pass_settings.clone();
+                s.max_runtime = Some(total * share);
+                // A particle budget is the whole pass's: the stages share it.
+                s.total_particles = s
+                    .total_particles
+                    .map(|n| ((n as f64 * share).ceil() as usize).max(1));
+                pass.importance_estimation = Some(request.clone());
+                pass.simulate_transport(&s)?;
+                if !credited.is_empty() {
+                    Self::pool_estimates(&mut estimates, Self::tally_estimates(&pass.tallies));
+                }
+                let a_report = DeGVRPass::of(&pass)?;
+                let a = pass
+                    .last_importance
+                    .take()
+                    .ok_or("the importance pass kept no importances")?;
+                histories += a_report.n_histories;
+                seconds += a_report.transport_secs;
+                if let Some(p) =
+                    self.windows_from_importance(generator, single, grouped, births, &bins, &a)?
+                {
+                    stage_windows = Some(snap(p.windows));
+                }
+                pooled = Some(a);
+            }
+            // With a floor, the first refining stage runs that long whatever
+            // the tallies' error, then the windows are rebuilt and a second
+            // stage stops on the targets.
+            let floor = plan.floor_secs.filter(|_| !stop_targets.is_empty());
+            let refinements = if floor.is_some() { 2 } else { 1 };
+            let mut last = None;
+            for r in 0..refinements {
+                let left = (total - started.elapsed().as_secs_f64()).max(1.0);
+                let mut s = pass_settings.clone();
+                let floored = r == 0 && floor.is_some();
+                s.max_runtime = Some(match floor {
+                    Some(f) if floored => f.min(left),
+                    _ => left / (refinements - r) as f64,
+                });
+                s.total_particles = s.total_particles.map(|n| {
+                    ((n as u64).saturating_sub(histories) as usize / (refinements - r)).max(1)
+                });
+                let mut stage = self.scaled_density_copy(1.0)?;
+                stage.tallies = if credited.is_empty() {
+                    Self::degvr_flux_tallies(generator, &ones)?
+                } else {
+                    self.fresh_tallies().ok_or("tallies could not be copied")?
+                };
+                stage.convergence_targets = if floored {
+                    Vec::new()
+                } else {
+                    stop_targets.clone()
+                };
+                stage.variance_reduction = stage_windows
+                    .clone()
+                    .unwrap_or_else(|| pass.variance_reduction.clone());
+                stage.importance_estimation = Some(request.clone());
+                stage.simulate_transport(&s)?;
+                if !credited.is_empty() {
+                    Self::pool_estimates(&mut estimates, Self::tally_estimates(&stage.tallies));
+                }
+                let b_report = DeGVRPass::of(&stage)?;
+                let b = stage
+                    .last_importance
+                    .take()
+                    .ok_or("the importance pass kept no importances")?;
+                histories += b_report.n_histories;
+                seconds += b_report.transport_secs;
+                match pooled.as_mut() {
+                    Some(t) => t.merge(&b),
+                    None => pooled = Some(b),
+                }
+                if r + 1 < refinements {
+                    let t = pooled.as_ref().expect("pooled after a stage");
+                    if let Some(p) =
+                        self.windows_from_importance(generator, single, grouped, births, &bins, t)?
+                    {
+                        stage_windows = Some(snap(p.windows));
+                    }
+                }
+                last = Some(b_report);
+            }
+            let mut report = last.expect("at least one refining stage");
+            report.n_histories = histories;
+            report.transport_secs = seconds;
+            (report, pooled.expect("pooled after the stages"))
+        };
+        match self.windows_from_importance(generator, single, grouped, births, &bins, &tally)? {
+            // Nothing resolved (a short generation, or targets no particle
+            // reached): keep the flux-based windows, as one group's
+            // generation would have given, and say so (`known_share` 0;
+            // `windows.diagnose()` notes it).
+            None => Ok(ImportanceWindows {
+                windows: grouped.to_vec(),
+                scale: None,
+                pass: report,
+                credited,
+                unreached,
+                known_share: vec![0.0; particles.len()],
+                peaks_lowered: vec![0; particles.len()],
+                troughs_raised: vec![0; particles.len()],
+                unresolved_raised: vec![0; particles.len()],
+                credit: Vec::new(),
+                estimates,
+                means_from_plan,
+            }),
+            Some(p) => Ok(ImportanceWindows {
+                windows: p.windows,
+                scale: p.scale,
+                pass: report,
+                credited,
+                unreached,
+                known_share: p.known_share,
+                peaks_lowered: p.peaks_lowered,
+                troughs_raised: p.troughs_raised,
+                unresolved_raised: p.unresolved_raised,
+                credit: p.credit,
+                estimates,
+                means_from_plan,
+            }),
+        }
+    }
+
+    /// The windows an importance tally gives (see [`Self::importance_windows`]),
+    /// or `None` when it resolved no importance.
+    #[allow(clippy::too_many_arguments)]
+    fn windows_from_importance(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        single: &[crate::variance_reduction::WeightWindowBounds],
+        grouped: &[crate::variance_reduction::WeightWindowBounds],
+        births: &[yamc_particle::particle::Particle],
+        bins: &crate::forward_importance::ImportanceBins,
+        tally: &yamc_tallies::importance::ImportanceTally,
+    ) -> Result<Option<FromImportance>, String> {
+        use crate::variance_reduction::{WeightWindowBounds, WeightWindowGeneratorDeGVR};
+        let nv = generator.mesh.num_voxels();
+        let particles = &generator.particles;
+        // A bin's importance from (score, weight, entries) summed over the
+        // fine bins `fine` lists.
+        let combined = |fine: &[usize]| -> (f64, u64) {
+            let (mut s, mut w, mut e) = (0.0, 0.0, 0u64);
+            for &b in fine {
+                s += tally.score.iter().map(|slot| slot[b]).sum::<f64>();
+                w += tally.weight[b];
+                e += tally.entries[b];
+            }
+            (if w > 0.0 && s > 0.0 { s / w } else { 0.0 }, e)
+        };
+        let known = |(imp, entries): (f64, u64)| imp > 0.0 && entries >= IMPORTANCE_MIN_ENTRIES;
+        // Merging groups compares fine bins' windows, so only those whose
+        // importance rests on enough scores take part: a fine bin credited a
+        // few times is noisier than the ratio groups are merged within.
+        let settled =
+            |b: usize| known(combined(&[b])) && tally.scored[b] >= IMPORTANCE_MERGE_MIN_SCORED;
+        // One scale for every particle, from the first's bins where the
+        // importance is known: matched there to its flux-based windows.
+        let (first, offset0) = bins
+            .field(particles[0])
+            .ok_or("the importance bins lost the first particle")?;
+        let ng0 = first.n_groups();
+        let (mut sum, mut count) = (0.0, 0usize);
+        for (b, &l) in grouped[0].lower_bounds.iter().enumerate().take(ng0 * nv) {
+            let est = combined(&[offset0 + b]);
+            if known(est) && l > 0.0 {
+                sum += (l * est.0).ln();
+                count += 1;
+            }
+        }
+        if count == 0 {
+            // Nothing resolved (a short generation, or targets no particle
+            // reached): keep the flux-based windows, as one group's
+            // generation would have given, and say so (`known_share` 0;
+            // `windows.diagnose()` notes it).
+            return Ok(None);
+        }
+        let k = (sum / count as f64).exp();
+        // `fine` are bins of particle `i`'s importance field, which starts at
+        // `offset`. An unknown importance keeps the flux-based window, the
+        // geometric mean of the fine bins' (or the largest, where some have
+        // none).
+        let window = |fine: &[usize], i: usize, offset: usize| -> f64 {
+            let est = combined(fine);
+            if known(est) {
+                return k / est.0;
+            }
+            let refs: Vec<f64> = fine
+                .iter()
+                .map(|&b| grouped[i].lower_bounds[b - offset])
+                .collect();
+            if refs.iter().all(|&r| r > 0.0) {
+                (refs.iter().map(|r| r.ln()).sum::<f64>() / refs.len() as f64).exp()
+            } else {
+                refs.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+            }
+        };
+
+        let mut out = Vec::with_capacity(particles.len());
+        let mut known_share = Vec::with_capacity(particles.len());
+        let mut unresolved_raised = Vec::with_capacity(particles.len());
+        let mut credit_per_particle = Vec::with_capacity(particles.len());
+        for (i, &particle) in particles.iter().enumerate() {
+            let (field, offset) = bins
+                .field(particle)
+                .ok_or("the importance bins lost a particle")?;
+            let ng = field.n_groups();
+            // Each output group's fine groups.
+            let merged: Vec<(usize, usize)> = if generator.auto_energy_groups {
+                let kept = self.tally_energy_edges(particle);
+                let lower_edge = |g: usize| {
+                    field
+                        .energy_bins
+                        .as_ref()
+                        .and_then(|b| b.get(g).copied())
+                        .unwrap_or(0.0)
+                };
+                let mut edges = vec![0usize];
+                let mut lo = vec![f64::INFINITY; nv];
+                let mut hi = vec![0.0_f64; nv];
+                for g in 0..ng {
+                    // A tally's energy edge always starts a group.
+                    let forced = g > 0 && WeightWindowGeneratorDeGVR::is_kept(lower_edge(g), &kept);
+                    let fits = !forced
+                        && (0..nv).all(|v| {
+                            let b = offset + g * nv + v;
+                            if !settled(b) || hi[v] == 0.0 {
+                                return true;
+                            }
+                            let w = k / combined(&[b]).0;
+                            hi[v].max(w) <= generator.ratio * lo[v].min(w)
+                        });
+                    if !fits {
+                        edges.push(g);
+                        lo.fill(f64::INFINITY);
+                        hi.fill(0.0);
+                    }
+                    for v in 0..nv {
+                        let b = offset + g * nv + v;
+                        if settled(b) {
+                            let w = k / combined(&[b]).0;
+                            lo[v] = lo[v].min(w);
+                            hi[v] = hi[v].max(w);
+                        }
+                    }
+                }
+                edges.push(ng);
+                edges.windows(2).map(|e| (e[0], e[1])).collect()
+            } else {
+                (0..ng).map(|g| (g, g + 1)).collect()
+            };
+            let energy_bins = field.energy_bins.as_ref().map(|edges| {
+                let mut out: Vec<f64> = merged.iter().map(|&(a, _)| edges[a]).collect();
+                out.push(edges[ng]);
+                out
+            });
+            let mut lower = vec![-1.0; merged.len() * nv];
+            let mut resolved = vec![false; merged.len() * nv];
+            // With importances by direction, each resolved bin's lobe, where
+            // its sums by direction rest on enough scores.
+            let by_direction = tally.by_direction.as_deref();
+            let mut lobes: Option<Vec<Option<crate::variance_reduction::DirectionLobe>>> =
+                by_direction.map(|_| vec![None; merged.len() * nv]);
+            let mut credit_through = vec![0.0; merged.len() * nv];
+            let mut scored_through = vec![0u64; merged.len() * nv];
+            // The weight that entered each bin, where enough entries brought it.
+            let mut entered = vec![None; merged.len() * nv];
+            for (m, &(a, z)) in merged.iter().enumerate() {
+                for v in 0..nv {
+                    let fine: Vec<usize> = (a..z).map(|g| offset + g * nv + v).collect();
+                    credit_through[m * nv + v] = fine
+                        .iter()
+                        .map(|&b| tally.score.iter().map(|slot| slot[b]).sum::<f64>())
+                        .sum();
+                    scored_through[m * nv + v] = fine.iter().map(|&b| tally.scored[b]).sum();
+                    let weight: f64 = fine.iter().map(|&b| tally.weight[b]).sum();
+                    let entries: u64 = fine.iter().map(|&b| tally.entries[b]).sum();
+                    entered[m * nv + v] =
+                        (entries >= IMPORTANCE_MIN_ENTRIES && weight > 0.0).then_some(weight);
+                    let l = window(&fine, i, offset);
+                    if l > 0.0 && known(combined(&fine)) {
+                        resolved[m * nv + v] = true;
+                    }
+                    lower[m * nv + v] = l;
+                    if let (Some(l), Some(dt)) = (lobes.as_mut(), by_direction)
+                        && resolved[m * nv + v]
+                    {
+                        let mut sums = [0.0; 8];
+                        let (mut e, mut n) = (0u64, 0u64);
+                        for &b in &fine {
+                            for (a, x) in sums.iter_mut().zip(&dt.sums[b]) {
+                                *a += x;
+                            }
+                            e += dt.entries[b];
+                            n += dt.scored[b];
+                        }
+                        if e >= IMPORTANCE_MIN_ENTRIES && n >= IMPORTANCE_LOBE_MIN_SCORED {
+                            l[m * nv + v] = crate::variance_reduction::DirectionLobe::fit(
+                                [sums[0], sums[1], sums[2]],
+                                sums[3],
+                                [sums[4], sums[5], sums[6]],
+                                sums[7],
+                            );
+                        }
+                    }
+                }
+            }
+            // The flux-based windows of the bins the pass left without an
+            // importance are not on the importance windows' scale (see
+            // `windows_from_entered_weight`).
+            windows_from_entered_weight(&mut lower, &resolved, &entered);
+            let windowed = lower.iter().filter(|&&l| l > 0.0).count();
+            let from_importance = resolved.iter().filter(|&&r| r).count();
+            unresolved_raised.push(raise_unresolved_windows(&mut lower, &resolved, nv));
+            credit_per_particle.push(BinCredit {
+                score: credit_through,
+                scored: scored_through,
+            });
+            known_share.push(if windowed > 0 {
+                from_importance as f64 / windowed as f64
+            } else {
+                0.0
+            });
+            let upper = lower
+                .iter()
+                .map(|&l| if l >= 0.0 { generator.ratio * l } else { -1.0 })
+                .collect();
+            out.push(WeightWindowBounds {
+                energy_bins: if merged.len() > 1 { energy_bins } else { None },
+                lower_bounds: lower,
+                upper_bounds: upper,
+                particle,
+                // Windows none of whose bins got a lobe ignore direction.
+                direction_lobes: lobes.filter(|l| l.iter().any(Option::is_some)),
+                ..single[i].clone()
+            });
+        }
+        // Windows far above all their neighbours, from bins credited a few
+        // small scores by chance, lowered to one maximal split above them,
+        // and windows orders of magnitude below them, where a light particle
+        // crossed an unresolved bin, raised.
+        let (peaks_lowered, troughs_raised): (Vec<usize>, Vec<usize>) = out
+            .iter_mut()
+            .map(|w| {
+                let ratio = w.max_split as f64;
+                w.clamp_isolated_windows(ratio, births)
+            })
+            .unzip();
+        // Every particle scaled to the source together.
+        let scale = out[0].normalise_at_births(births);
+        if let Some(f) = scale {
+            for w in out.iter_mut().skip(1) {
+                for (lower, upper) in w.lower_bounds.iter_mut().zip(w.upper_bounds.iter_mut()) {
+                    if *lower >= 0.0 {
+                        *lower *= f;
+                        *upper *= f;
+                    }
+                }
+            }
+        }
+        for w in &out {
+            w.validate()?;
+        }
+        Ok(Some(FromImportance {
+            windows: out,
+            scale,
+            known_share,
+            peaks_lowered,
+            troughs_raised,
+            unresolved_raised,
+            credit: credit_per_particle,
+        }))
+    }
+
+    /// Fresh copies of this model's tallies, unscored, for a generation pass
+    /// to score; `None` without tallies or when one cannot be copied.
+    /// A tally's name in findings and reports: its name, `"id N"`, or
+    /// `"tally N"` by position.
+    fn tally_label(i: usize, t: &yamc_tallies::Tally) -> String {
+        match (&t.name, t.tally_id) {
+            (Some(name), _) => name.clone(),
+            (None, Some(id)) => format!("id {id}"),
+            (None, None) => format!("tally {i}"),
+        }
+    }
+
+    /// The tallies of a run that has finished, as estimates, leaving out
+    /// those with more than [`crate::ww_diagnose::MAX_ESTIMATE_BINS`] bins.
+    fn tally_estimates(
+        tallies: &[Arc<yamc_tallies::Tally>],
+    ) -> Vec<crate::ww_diagnose::TallyEstimate> {
+        tallies
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.num_bins() <= crate::ww_diagnose::MAX_ESTIMATE_BINS)
+            .map(|(i, t)| crate::ww_diagnose::TallyEstimate {
+                tally: Self::tally_label(i, t),
+                mean: t.get_mean(),
+                std_dev: t.get_std_dev(),
+                n_histories: t.get_n_histories(),
+            })
+            .collect()
+    }
+
+    /// `more` pooled into `into`, tally by tally.
+    fn pool_estimates(
+        into: &mut Vec<crate::ww_diagnose::TallyEstimate>,
+        more: Vec<crate::ww_diagnose::TallyEstimate>,
+    ) {
+        for m in more {
+            match into.iter_mut().find(|e| e.tally == m.tally) {
+                Some(e) => {
+                    if let Some(p) = crate::ww_diagnose::TallyEstimate::pooled(e, &m) {
+                        *e = p;
+                    }
+                }
+                None => into.push(m),
+            }
+        }
+    }
+
+    fn fresh_tallies(&self) -> Option<Vec<Arc<yamc_tallies::Tally>>> {
+        if self.tallies.is_empty() {
+            return None;
+        }
+        self.tallies
+            .iter()
+            .map(|t| {
+                let spec = serde_json::to_value(&**t).ok()?;
+                let mut copy: yamc_tallies::Tally = serde_json::from_value(spec).ok()?;
+                copy.validate().ok()?;
+                copy.reset_accumulation();
+                Some(Arc::new(copy))
+            })
+            .collect()
+    }
+
+    /// The energy edges of this model's tallies that score `particle` (those
+    /// with an energy filter and either no particle filter or one for
+    /// `particle`), sorted: automatic window groups keep them.
+    pub(crate) fn tally_energy_edges(&self, particle: yamc_particle::ParticleType) -> Vec<f64> {
+        use yamc_tallies::filter::Filter;
+        let mut edges = Vec::new();
+        for t in &self.tallies {
+            let scores_it = t.filters.iter().all(|f| match f {
+                Filter::ParticleType(p) => p.particle_type == particle,
+                _ => true,
+            });
+            if !scores_it {
+                continue;
+            }
+            for f in &t.filters {
+                if let Filter::Energy(e) = f {
+                    edges.extend(e.bins.iter().copied().filter(|x| x.is_finite() && *x > 0.0));
+                }
+            }
+        }
+        edges.sort_by(f64::total_cmp);
+        edges.dedup_by(|a, b| (*a - *b).abs() <= 1e-9 * a.abs().max(b.abs()));
+        edges
+    }
+
     fn degvr_flux_tallies(
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        fields: &[crate::variance_reduction::WeightWindowGeneratorDeGVR],
+    ) -> Result<Vec<Arc<yamc_tallies::Tally>>, String> {
+        Self::degvr_flux_tallies_named(generator, fields, "")
+    }
+
+    /// [`Self::degvr_flux_tallies`] with `suffix` on each tally's name.
+    fn degvr_flux_tallies_named(
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        fields: &[crate::variance_reduction::WeightWindowGeneratorDeGVR],
+        suffix: &str,
     ) -> Result<Vec<Arc<yamc_tallies::Tally>>, String> {
         use yamc_particle::ParticleType;
         use yamc_tallies::filter::Filter;
@@ -1298,11 +2233,12 @@ impl Model {
         generator
             .particles
             .iter()
-            .map(|&particle| {
+            .zip(fields)
+            .map(|(&particle, generator)| {
                 let mut tally = Tally::new();
                 tally.name = Some(match particle {
-                    ParticleType::Neutron => "degvr_flux_neutron".to_string(),
-                    ParticleType::Photon => "degvr_flux_photon".to_string(),
+                    ParticleType::Neutron => format!("degvr_flux_neutron{suffix}"),
+                    ParticleType::Photon => format!("degvr_flux_photon{suffix}"),
                 });
                 tally.scores = vec![Score::Flux(FluxScore)];
                 let mut filters = vec![Filter::Mesh(MeshFilter::new(generator.mesh.clone()))];
@@ -1545,6 +2481,315 @@ impl Model {
         })
     }
 
+    /// The particles generation makes windows for when a generator names
+    /// none: those the sources emit, and photons too when the model
+    /// transports secondary photons and a tally scores them (a tally with a
+    /// photon filter, or with no particle filter at all), neutrons first.
+    pub fn default_window_particles(&self) -> Vec<yamc_particle::ParticleType> {
+        use yamc_particle::ParticleType;
+        use yamc_tallies::filter::Filter;
+        let mut out: Vec<ParticleType> = Vec::new();
+        for s in &self.sources {
+            let p = s.particle_type();
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        if out.is_empty() {
+            out.push(ParticleType::Neutron);
+        }
+        if self.transport_secondary_photons && !out.contains(&ParticleType::Photon) {
+            let scores_photons = self.tallies.iter().any(|t| {
+                t.filters.iter().all(|f| match f {
+                    Filter::ParticleType(p) => p.particle_type == ParticleType::Photon,
+                    _ => true,
+                })
+            });
+            if scores_photons {
+                out.push(ParticleType::Photon);
+            }
+        }
+        out.sort_by_key(|p| match p {
+            ParticleType::Neutron => 0,
+            ParticleType::Photon => 1,
+        });
+        out
+    }
+
+    /// The window mesh generation uses when a generator gives none: the
+    /// geometry's bounding box in voxels about one mean free path wide, at
+    /// the source energy, in its most attenuating material.
+    ///
+    /// A window can only fall as fast as particles can be split to follow
+    /// it, about a factor of `max_split` per check, and the flux in a shield
+    /// falls about e-fold per mean free path: voxels much wider leave the
+    /// windows too coarse to follow it, much narrower spend the generation's
+    /// histories on bins it cannot resolve. For 14 MeV neutrons in concrete
+    /// that is about 10 cm. The voxel count is kept between
+    /// [`DEFAULT_WINDOW_MESH_MIN_VOXELS`] and
+    /// [`DEFAULT_WINDOW_MESH_MAX_VOXELS`] by coarsening or refining every
+    /// axis alike; each axis then has a whole number of voxels, so they are
+    /// cubes only to within that rounding. The mean free path is the source
+    /// particle's, from the largest macroscopic total cross section of any
+    /// material in the geometry at the representative source energy (for a
+    /// photon source, the generator's photon energy when it sets one). It is
+    /// the source particle's even when photons made in the run are generated
+    /// too: they are made where the neutrons go, so their flux falls with the
+    /// neutrons', and voxels a photon mean free path wide (2 cm in steel,
+    /// against 5 cm for 14 MeV neutrons) left a coupled generation's passes
+    /// splitting at every face and its windows unconverged.
+    pub fn default_window_mesh(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+    ) -> Result<yamc_tallies::RegularRectangularMesh, String> {
+        use yamc_particle::ParticleType;
+        let bb = self.geometry.bounding_box();
+        let extent: Vec<f64> = (0..3)
+            .map(|a| bb.upper_right[a] - bb.lower_left[a])
+            .collect();
+        if !extent.iter().all(|e| e.is_finite() && *e > 0.0) {
+            return Err(
+                "the geometry has no finite bounding box, so no window mesh can be chosen \
+                 for it: give WeightWindowGeneratorDeGVR a mesh"
+                    .to_string(),
+            );
+        }
+        let (_, src_e, src_ptype) = self.representative_source()?;
+        let wants_photon = generator.particles.contains(&ParticleType::Photon);
+        let mut probe = self.clone();
+        probe.transport_secondary_photons = wants_photon;
+        probe.variance_reduction = Vec::new();
+        probe.prepare_transport_data(&[1], false, false)?;
+        let photon = src_ptype == ParticleType::Photon;
+        let energy = if photon {
+            generator.photon_energy.unwrap_or(src_e)
+        } else {
+            src_e
+        };
+        let mut sigma_max = 0.0_f64;
+        for cell in probe.geometry.cells() {
+            if let Some(m) = probe.geometry.material_for(cell) {
+                let sigma = if photon {
+                    m.calculate_photon_xs(energy).total
+                } else {
+                    m.lookup_xs_by_mt(1, energy)
+                };
+                if sigma.is_finite() {
+                    sigma_max = sigma_max.max(sigma);
+                }
+            }
+        }
+        let volume: f64 = extent.iter().product();
+        let voxels_at = |h: f64| volume / (h * h * h);
+        let mut h = if sigma_max > 0.0 {
+            1.0 / sigma_max
+        } else {
+            (volume / DEFAULT_WINDOW_MESH_MIN_VOXELS as f64).cbrt()
+        };
+        if voxels_at(h) > DEFAULT_WINDOW_MESH_MAX_VOXELS as f64 {
+            h = (volume / DEFAULT_WINDOW_MESH_MAX_VOXELS as f64).cbrt();
+        }
+        if voxels_at(h) < DEFAULT_WINDOW_MESH_MIN_VOXELS as f64 {
+            h = (volume / DEFAULT_WINDOW_MESH_MIN_VOXELS as f64).cbrt();
+        }
+        let shape = [0, 1, 2].map(|a| ((extent[a] / h).round() as usize).max(1));
+        yamc_tallies::RegularRectangularMesh::try_new(bb.lower_left, bb.upper_right, shape)
+    }
+
+    /// Windows generated on a mesh chosen for them: the importance
+    /// gradients a short generation measures on a coarse probe mesh set
+    /// each axis's voxel width. `generator.mesh` is ignored.
+    ///
+    /// The probe runs [`Self::generate_weight_windows`] on about
+    /// [`WINDOW_MESH_PROBE_VOXELS`] near cubes over the geometry's bounding
+    /// box, with [`WINDOW_MESH_PROBE_SHARE`] of `settings.max_runtime`. Its
+    /// importance pass credits each window bin with the score that passed
+    /// through it, the flux times the importance there: where the response
+    /// flows. Along each axis, across every pair of neighbouring bins in an
+    /// energy group, the windows' change in e-folds per cm is weighed by that
+    /// score (the geometric mean of the two bins'), and the gradient below
+    /// which [`WINDOW_MESH_GRADIENT_QUANTILE`] of the weight lies sets the
+    /// axis's voxel width: [`WINDOW_MESH_EFOLDS_PER_VOXEL`] e-folds of
+    /// importance per voxel, a fivefold fall. A slab shield gets voxels thin
+    /// through it and wide across it, a duct narrow ones across it and long
+    /// ones along it, and a void the particles stream through wide ones. No
+    /// axis's voxels are more than [`WINDOW_MESH_MAX_ASPECT`] times wider than
+    /// another's, and the widths are then scaled alike to between
+    /// [`DEFAULT_WINDOW_MESH_MIN_VOXELS`] and [`DEFAULT_WINDOW_MESH_MAX_VOXELS`]
+    /// voxels. The windows are generated on that mesh in the time left.
+    ///
+    /// A generator without the importance pass, or with `targets`, gets
+    /// [`Self::default_window_mesh`] without a probe, as does one whose probe
+    /// resolved no importance (after it). The report's `mesh` says which.
+    pub fn generate_weight_windows_on_adapted_mesh(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        settings: &TransportSettings,
+        relative_error: Option<f64>,
+    ) -> Result<
+        (
+            Vec<crate::variance_reduction::WeightWindowBounds>,
+            DeGVRReport,
+        ),
+        String,
+    > {
+        // Sampling a source that a run would refuse spins, then panics.
+        self.validate_source_domains()?;
+        let mut chosen = generator.clone();
+        if !generator.importance || !generator.targets.is_empty() {
+            chosen.mesh = self.default_window_mesh(generator)?;
+            let (windows, mut report) =
+                self.generate_weight_windows(&chosen, settings, relative_error)?;
+            report.mesh = Some(WindowMeshAdaptation {
+                probe_shape: None,
+                probe_seconds: 0.0,
+                gradient: None,
+                widths: chosen.mesh.width(),
+                probe_guided: false,
+            });
+            return Ok((windows, report));
+        }
+        let start = std::time::Instant::now();
+        let bb = self.geometry.bounding_box();
+        let extent: [f64; 3] = std::array::from_fn(|a| bb.upper_right[a] - bb.lower_left[a]);
+        if !extent.iter().all(|e| e.is_finite() && *e > 0.0) {
+            return Err(
+                "the geometry has no finite bounding box, so no window mesh can be chosen \
+                 for it: give WeightWindowGeneratorDeGVR a mesh"
+                    .to_string(),
+            );
+        }
+        let probe_shape = near_cubes(extent, WINDOW_MESH_PROBE_VOXELS);
+        let mut probe = generator.clone();
+        probe.mesh = yamc_tallies::RegularRectangularMesh::try_new(
+            bb.lower_left,
+            bb.upper_right,
+            probe_shape,
+        )?;
+        let mut probe_settings = settings.clone();
+        probe_settings.max_runtime = settings.max_runtime.map(|t| t * WINDOW_MESH_PROBE_SHARE);
+        // With tallies to credit, the probe only has to find the shape of the
+        // importance: its flux passes stop at a looser error, and its
+        // importance pass explores briefly and then refines until the
+        // credited tallies reach a modest error.
+        let guided = !self.tallies.is_empty();
+        let (probe_relative_error, probe_plan) = if guided {
+            (
+                relative_error.map(|r| r.max(WINDOW_MESH_PROBE_RELATIVE_ERROR)),
+                ImportancePlan {
+                    explore: Some(WINDOW_MESH_PROBE_EXPLORE_SHARE),
+                    target: Some(WINDOW_MESH_PROBE_IMPORTANCE_TARGET),
+                    ..ImportancePlan::default()
+                },
+            )
+        } else {
+            (relative_error, ImportancePlan::default())
+        };
+        let (probe_windows, probe_report, credit) = self.generate_weight_windows_crediting(
+            &probe,
+            &probe_settings,
+            probe_relative_error,
+            &probe_plan,
+        )?;
+        let probe_seconds = start.elapsed().as_secs_f64();
+        let gradient = (!credit.is_empty()).then(|| {
+            importance_gradients(
+                &probe.mesh,
+                &probe_windows,
+                &credit,
+                WINDOW_MESH_GRADIENT_QUANTILE,
+            )
+        });
+        // A probe that resolved no gradient on any axis says nothing about
+        // the voxels' shape: mean-free-path cubes then.
+        chosen.mesh = match gradient.filter(|g| g.iter().any(|&x| x > 0.0)) {
+            Some(g) => yamc_tallies::RegularRectangularMesh::try_new(
+                bb.lower_left,
+                bb.upper_right,
+                adapted_window_shape(extent, g),
+            )?,
+            None => self.default_window_mesh(generator)?,
+        };
+        // What the probe left, though never under half the rest's share, so
+        // a probe that overran its share leaves the generation time to run.
+        let mut rest = settings.clone();
+        rest.max_runtime = settings
+            .max_runtime
+            .map(|t| (t - probe_seconds).max(0.5 * (1.0 - WINDOW_MESH_PROBE_SHARE) * t));
+        // With tallies, the probe's windows stand in for the flux passes on
+        // the chosen mesh, and its importance pass refines under them: first
+        // for a floor of a multiple of the probe's time, then until the
+        // credited tallies reach their target, within a larger multiple of
+        // the probe's time. Only when the
+        // probe's own flux passes reached their relative error, though:
+        // windows from passes a budget cut short leave the importance pass
+        // too little to start from (4,000-history generations of a rod
+        // resolved an importance in 2% to 30% of the window bins under them,
+        // against 80% under the chosen mesh's own flux passes).
+        let converged = |p: &DeGVRPass| p.stop_reason == StopReason::ConvergenceTargets;
+        let probe_guided =
+            guided && converged(&probe_report.fiducial) && converged(&probe_report.asymptotic);
+        let plan = if probe_guided {
+            ImportancePlan {
+                guide: Some(probe_windows.as_slice()),
+                guide_only: true,
+                // The probe's importance pass ran the model's tallies under
+                // windows of its own: their means are what a first sub-pass
+                // here would measure again, so the pass credits from the start.
+                tally_means: Some(probe_report.tally_estimates.as_slice()),
+                target: Some(WINDOW_MESH_IMPORTANCE_TARGET),
+                floor_secs: Some(WINDOW_MESH_IMPORTANCE_FLOOR * probe_seconds),
+                cap_secs: Some(WINDOW_MESH_IMPORTANCE_CAP * probe_seconds),
+                ..ImportancePlan::default()
+            }
+        } else {
+            ImportancePlan::default()
+        };
+        let (windows, mut report, _) =
+            self.generate_weight_windows_crediting(&chosen, &rest, relative_error, &plan)?;
+        if probe_guided {
+            // The flux passes these windows rest on are the probe's.
+            report.fiducial = probe_report.fiducial;
+            report.asymptotic = probe_report.asymptotic;
+        }
+        report.mesh = Some(WindowMeshAdaptation {
+            probe_shape: Some(probe_shape),
+            probe_seconds,
+            gradient,
+            widths: chosen.mesh.width(),
+            probe_guided,
+        });
+        Ok((windows, report))
+    }
+
+    /// The importance pass's share of a generation's time, in units of the
+    /// fiducial and asymptotic passes' time together: one for each group the
+    /// importance is estimated in, as every group's bins need about the
+    /// statistics one group's do.
+    fn importance_groups(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+    ) -> usize {
+        use crate::variance_reduction::WeightWindowGeneratorDeGVR;
+        generator
+            .particles
+            .iter()
+            .map(|&p| {
+                if generator.auto_energy_groups {
+                    WeightWindowGeneratorDeGVR::with_kept_edges(
+                        WeightWindowGeneratorDeGVR::importance_energy_bins(p),
+                        &self.tally_energy_edges(p),
+                    )
+                    .len()
+                        - 1
+                } else {
+                    generator.n_groups()
+                }
+            })
+            .max()
+            .unwrap_or(1)
+    }
+
     /// Generate weight windows with the DeGVR method (density-extrapolation).
     ///
     /// Runs two reduced-density fixed-source passes internally: a low-density
@@ -1564,9 +2809,10 @@ impl Model {
     /// applies *all* the fiducial windows at once and re-tallies every field.
     /// A single N (the max over species when auto) keeps the fiducial thin enough
     /// to seed each field. The photon field captures secondary photons (and, in a
-    /// D1S run, decay photons) transported alongside the neutrons.
+    /// N1S run, decay photons) transported alongside the neutrons.
     ///
-    /// Each pass stops at the first of `settings`' budgets or, with
+    /// Each pass stops at the first of `settings.total_particles` (histories
+    /// per pass), its share of `settings.max_runtime` or, with
     /// `relative_error`, once 95% of the scored window-mesh bins of every
     /// requested field reach that relative error (a
     /// [`yamc_tallies::ConvergenceMetric::BinRelativeError`] target). One
@@ -1574,6 +2820,10 @@ impl Model {
     /// pass gets there sooner under the fiducial windows. The model's own
     /// convergence targets watch its own tallies, which the passes replace, so
     /// they do not apply here.
+    ///
+    /// `settings.max_runtime` bounds the whole generation, not each pass (see
+    /// [`GenerationClock`]): the passes share it in the proportions they take
+    /// when nothing binds, and what one pass leaves goes to those after it.
     pub fn generate_weight_windows(
         &self,
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
@@ -1586,9 +2836,39 @@ impl Model {
         ),
         String,
     > {
+        self.generate_weight_windows_crediting(
+            generator,
+            settings,
+            relative_error,
+            &ImportancePlan::default(),
+        )
+        .map(|(windows, report, _)| (windows, report))
+    }
+
+    /// [`Self::generate_weight_windows`], with, per particle, what the
+    /// importance pass credited to each window bin (see [`BinCredit`]); empty
+    /// without an importance pass or when it resolved no importance.
+    #[allow(clippy::type_complexity)]
+    fn generate_weight_windows_crediting(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        settings: &TransportSettings,
+        relative_error: Option<f64>,
+        plan: &ImportancePlan<'_>,
+    ) -> Result<
+        (
+            Vec<crate::variance_reduction::WeightWindowBounds>,
+            DeGVRReport,
+            Vec<BinCredit>,
+        ),
+        String,
+    > {
         use crate::variance_reduction::{VarianceReduction, WeightWindowBounds};
         use yamc_tallies::{ConvergenceMetric, ConvergenceTarget};
+        let clock = GenerationClock::start(settings.max_runtime);
         generator.validate()?;
+        // Sampling a source that a run would refuse spins, then panics.
+        self.validate_source_domains()?;
         if let Some(r) = relative_error.filter(|r| !(*r > 0.0 && r.is_finite())) {
             return Err(format!(
                 "relative_error must be positive and finite, got {r}"
@@ -1599,8 +2879,8 @@ impl Model {
             && relative_error.is_none()
         {
             return Err(
-                "generate_weight_windows needs a per-pass stop condition: set \
-                        relative_error, total_particles and/or max_runtime"
+                "generate_weight_windows needs a stop condition: set relative_error, \
+                 total_particles and/or max_runtime"
                     .to_string(),
             );
         }
@@ -1620,61 +2900,940 @@ impl Model {
                 (n, Some(tau))
             }
         };
-        let expected = generator.n_groups() * generator.mesh.num_voxels();
+        if !generator.targets.is_empty() {
+            return self
+                .generate_local_weight_windows(
+                    generator,
+                    settings,
+                    &clock,
+                    &targets,
+                    n,
+                    optical_depth,
+                )
+                .map(|(windows, report)| (windows, report, Vec::new()));
+        }
+        let nv = generator.mesh.num_voxels();
         let particles = &generator.particles;
+        let births = self.normalisation_births();
+        // The importance pass takes as long as the two passes before it for
+        // each of its groups, so of a time budget the fiducial and asymptotic
+        // passes get a share each and the importance pass the groups' shares.
+        let importance_groups = if generator.importance {
+            self.importance_groups(generator)
+        } else {
+            0
+        };
+        let importance_shares = 2.0 * importance_groups as f64;
+        // The groups each particle's fiducial flux is scored in: the given
+        // ones, or with an automatic grouping that particle's fine groups.
+        // Windows from importances choose their groups in the importance
+        // pass, so their passes need only one.
+        let flux_groups_chosen = generator.auto_energy_groups && !generator.importance;
+        let fine: Vec<_> = particles
+            .iter()
+            .map(|&particle| {
+                if generator.importance && generator.auto_energy_groups {
+                    // The importance's own coarse groups, so its pass runs
+                    // under windows that follow each group's flux.
+                    generator.with_energy_bins(Some(
+                        crate::variance_reduction::WeightWindowGeneratorDeGVR::with_kept_edges(
+                            crate::variance_reduction::WeightWindowGeneratorDeGVR::importance_energy_bins(
+                                particle,
+                            ),
+                            &self.tally_energy_edges(particle),
+                        ),
+                    ))
+                } else if flux_groups_chosen {
+                    generator.with_energy_bins(Some(
+                        crate::variance_reduction::WeightWindowGeneratorDeGVR::with_kept_edges(
+                            crate::variance_reduction::WeightWindowGeneratorDeGVR::fine_energy_bins(
+                                particle,
+                            ),
+                            &self.tally_energy_edges(particle),
+                        ),
+                    ))
+                } else {
+                    generator.clone()
+                }
+            })
+            .collect();
+
+        // A guide that stands in for the flux passes (an adapted mesh's
+        // probe, with the model's tallies): no flux passes on this mesh. The
+        // guide's windows, read at each voxel's centre, stand in for the
+        // flux-based ones: the windows the importance pass falls back on
+        // where it resolves nothing, and the scale it matches its own to.
+        if let Some(g) = plan
+            .guide
+            .filter(|_| plan.guide_only && generator.importance && !self.tallies.is_empty())
+        {
+            use crate::variance_reduction::WeightWindowBounds;
+            let [xs, ys, zs] = generator.mesh.centers();
+            let [nx, ny, _] = generator.mesh.shape();
+            let mut grouped = Vec::with_capacity(particles.len());
+            let mut single = Vec::with_capacity(particles.len());
+            for (i, &particle) in particles.iter().enumerate() {
+                let gw = g
+                    .iter()
+                    .find(|w| w.particle == particle)
+                    .ok_or("the guide has no windows for a generated particle")?;
+                let edges = fine[i].energy_bins.clone();
+                let ng = fine[i].n_groups();
+                let mid = |k: usize| -> f64 {
+                    match &edges {
+                        Some(ed) => {
+                            let (lo, hi) = (ed[k], ed[k + 1]);
+                            if lo > 0.0 {
+                                (lo * hi).sqrt()
+                            } else {
+                                0.5 * hi
+                            }
+                        }
+                        None => 1.0e6,
+                    }
+                };
+                let mut lower = Vec::with_capacity(ng * nv);
+                for k in 0..ng {
+                    let e = mid(k);
+                    for v in 0..nv {
+                        let (ix, iy, iz) = (v % nx, (v / nx) % ny, v / (nx * ny));
+                        lower.push(
+                            gw.locate([xs[ix], ys[iy], zs[iz]], e)
+                                .map(|b| gw.lower_bounds[b])
+                                .unwrap_or(-1.0),
+                        );
+                    }
+                }
+                let upper = lower
+                    .iter()
+                    .map(|&l| if l >= 0.0 { generator.ratio * l } else { -1.0 })
+                    .collect();
+                grouped.push(WeightWindowBounds {
+                    lower_bounds: lower,
+                    upper_bounds: upper,
+                    ..fine[i].build_bounds(&vec![1.0; ng * nv], particle)
+                });
+                single.push(
+                    generator
+                        .with_energy_bins(None)
+                        .build_bounds(&vec![1.0; nv], particle),
+                );
+            }
+            // The pass stops on its tallies' targets, within the time left
+            // and the plan's cap.
+            let cap = match (clock.left(), plan.cap_secs) {
+                (Some(left), Some(c)) => left.min(c),
+                (Some(left), None) => left,
+                (None, Some(c)) => c,
+                (None, None) => GUIDE_ONLY_CAP_SECS,
+            };
+            let ImportanceWindows {
+                windows: imp_windows,
+                scale,
+                pass,
+                credited,
+                unreached,
+                known_share,
+                peaks_lowered,
+                troughs_raised,
+                unresolved_raised,
+                credit,
+                estimates,
+                means_from_plan,
+            } = self.importance_windows(
+                generator, settings, &targets, &single, &grouped, &births, cap, plan,
+            )?;
+            let fell_back = known_share.iter().all(|&x| x == 0.0);
+            let none = DeGVRPass {
+                n_histories: 0,
+                stop_reason: StopReason::TotalParticles,
+                transport_secs: 0.0,
+                bin_relative_error: Vec::new(),
+                weight_window_counts: None,
+            };
+            let windows = if fell_back { grouped } else { imp_windows };
+            let report = DeGVRReport {
+                decay_photons: self.use_decay_photons,
+                density_reduction: n,
+                optical_depth,
+                fiducial: none.clone(),
+                asymptotic: none,
+                importance: Some(pass),
+                importance_tallies: credited,
+                tally_estimates: estimates,
+                importance_unreached: unreached,
+                importance_known_share: known_share,
+                importance_peaks_lowered: peaks_lowered,
+                importance_troughs_raised: troughs_raised,
+                importance_unresolved_raised: unresolved_raised,
+                importance_tally_means_from_probe: means_from_plan,
+                fine_energy_bins: fine.into_iter().map(|f| f.energy_bins).collect(),
+                window_relative_error: windows
+                    .iter()
+                    .map(|w| vec![f64::NAN; w.lower_bounds.len()])
+                    .collect(),
+                source_scale: vec![scale; windows.len()],
+                local: None,
+                mesh: None,
+            };
+            return Ok((windows, report, if fell_back { Vec::new() } else { credit }));
+        }
 
         // Fiducial pass: all densities / N, analog; one flux mesh per particle.
         let mut fiducial = self.scaled_density_copy(1.0 / n)?;
-        fiducial.tallies = Self::degvr_flux_tallies(generator)?;
-        fiducial.convergence_targets.clone_from(&targets);
+        // With an automatic grouping the passes also score each particle's
+        // flux summed over energy, and a relative_error stop watches that
+        // alone: the fine groups' bins, two per decade, never all reach it,
+        // and a pass waiting for them ran to its time limit. The groups are
+        // then chosen from as many histories as one group needs.
+        let (pass_tallies, pass_targets) = if generator.auto_energy_groups {
+            let summed: Vec<_> = particles
+                .iter()
+                .map(|_| generator.with_energy_bins(None))
+                .collect();
+            let mut tallies = Self::degvr_flux_tallies(generator, &fine)?;
+            tallies.extend(Self::degvr_flux_tallies_named(
+                generator, &summed, "_summed",
+            )?);
+            let watched: Vec<ConvergenceTarget> = targets
+                .iter()
+                .flat_map(|target| {
+                    tallies[particles.len()..]
+                        .iter()
+                        .map(|t| target.clone().for_name(t.name.clone().unwrap_or_default()))
+                })
+                .collect();
+            (tallies, watched)
+        } else {
+            (Self::degvr_flux_tallies(generator, &fine)?, targets.clone())
+        };
+        fiducial.tallies = pass_tallies.clone();
+        fiducial.convergence_targets.clone_from(&pass_targets);
         fiducial.variance_reduction = Vec::new();
-        fiducial.simulate_transport(settings)?;
-        let fiducial_pass = DeGVRPass::of(&fiducial)?;
+        fiducial.simulate_transport(&clock.pass(settings, 1.0, 2.0 + importance_shares))?;
+        let fiducial_pass = DeGVRPass::of(&fiducial)?.watching(particles.len());
         let mut fiducial_fields: Vec<Vec<f64>> = Vec::with_capacity(particles.len());
         let mut fiducial_windows: Vec<WeightWindowBounds> = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
             let f = fiducial.tallies[i].get_mean();
+            let expected = fine[i].n_groups() * nv;
             if f.len() != expected {
                 return Err(format!(
                     "DeGVR fiducial {particle:?} flux tally returned {} bins, expected {expected}",
                     f.len()
                 ));
             }
-            fiducial_windows.push(generator.build_bounds(&f, particle));
+            // The asymptotic pass runs under one window per voxel, from the
+            // groups' flux summed: it has only to reach the mesh, and the
+            // windows of many fine groups each scaled to its own peak split
+            // and roulette particles at every change of group.
+            let single = fine[i].with_energy_bins(None);
+            fiducial_windows.push(Self::scaled_for_a_pass(
+                single.build_bounds(&Self::sum_groups(&f, nv), particle),
+                &births,
+            ));
             fiducial_fields.push(f);
         }
 
         // Asymptotic pass: all densities / (N/2), applying every fiducial window.
         let mut asymptotic = self.scaled_density_copy(2.0 / n)?;
-        asymptotic.tallies = Self::degvr_flux_tallies(generator)?;
-        asymptotic.convergence_targets = targets;
+        asymptotic.tallies = pass_tallies;
+        asymptotic.convergence_targets = pass_targets;
         asymptotic.variance_reduction = fiducial_windows
             .into_iter()
             .map(|w| VarianceReduction::WeightWindowBounds(Box::new(w)))
             .collect();
-        asymptotic.simulate_transport(settings)?;
-        let asymptotic_pass = DeGVRPass::of(&asymptotic)?;
+        asymptotic.simulate_transport(&clock.pass(settings, 1.0, 1.0 + importance_shares))?;
+        let asymptotic_pass = DeGVRPass::of(&asymptotic)?.watching(particles.len());
 
         // Extrapolate each field to the original density and build each window.
+        // With an automatic grouping the groups are chosen here, on the
+        // extrapolated field: it is the one the windows are built from, at the
+        // full density, where flux shapes differ most between energies (at the
+        // fiducial density they are flatter, and would merge groups that
+        // differ in the real problem). A bin takes part only where both passes
+        // scored it well.
         let mut windows = Vec::with_capacity(particles.len());
+        let mut window_relative_error = Vec::with_capacity(particles.len());
+        let mut source_scale = Vec::with_capacity(particles.len());
+        // Each particle's windows of one group, from its extrapolated flux
+        // summed over energy: the importance pass runs under them, and they
+        // are the reference for its windows.
+        let mut single_windows = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
             let h = asymptotic.tallies[i].get_mean();
+            let expected = fine[i].n_groups() * nv;
             if h.len() != expected {
                 return Err(format!(
                     "DeGVR asymptotic {particle:?} flux tally returned {} bins, expected {expected}",
                     h.len()
                 ));
             }
-            let g = generator.extrapolate(&fiducial_fields[i], &h, n);
-            windows.push(generator.build_bounds(&g, particle));
+            let rf = fiducial.tallies[i].get_rel_error();
+            let rh = asymptotic.tallies[i].get_rel_error();
+            let ng = fine[i].n_groups();
+            // The windows, their relative errors, and the field summed over
+            // energy that the windows of one group come from.
+            let (built, g_error, summed) = if ng == 1 {
+                // Each voxel's ratio smoothed with its neighbours' before the
+                // extrapolation raises it N - 1-fold.
+                let (g, e) = fine[i].extrapolate_smoothed(&fiducial_fields[i], &h, &rf, &rh, n);
+                (fine[i].build_bounds(&g, particle), e, g)
+            } else {
+                // Energy-dependent windows, aligned to the single-group ones
+                // (see `WeightWindowGeneratorDeGVR::aligned_field`).
+                let bins = fine[i].energy_bins.clone().unwrap_or_default();
+                let whole = [bins[0], bins[bins.len() - 1]];
+                let f_sum = fine[i].collapse_groups(&bins, &fiducial_fields[i], &whole);
+                let h_sum = fine[i].collapse_groups(&bins, &h, &whole);
+                let rf_sum =
+                    fine[i].collapse_relative_errors(&bins, &fiducial_fields[i], &rf, &whole);
+                let rh_sum = fine[i].collapse_relative_errors(&bins, &h, &rh, &whole);
+                // The single-group field, smoothed as one group's is.
+                let (single, single_error) =
+                    fine[i].extrapolate_smoothed(&f_sum, &h_sum, &rf_sum, &rh_sum, n);
+                let peak = single
+                    .iter()
+                    .copied()
+                    .filter(|x| x.is_finite())
+                    .fold(0.0_f64, f64::max);
+                let fine_field = fine[i].aligned_field(
+                    &fiducial_fields[i],
+                    &h,
+                    &rf,
+                    &rh,
+                    n,
+                    &single,
+                    &single_error,
+                );
+                let (field, aligned) = if flux_groups_chosen {
+                    let merged = fine[i].merge_energy_groups(
+                        &bins,
+                        &fine_field,
+                        &self.tally_energy_edges(particle),
+                    );
+                    let field = fine[i].with_energy_bins(Some(merged.clone()));
+                    let f_m = fine[i].collapse_groups(&bins, &fiducial_fields[i], &merged);
+                    let h_m = fine[i].collapse_groups(&bins, &h, &merged);
+                    let rf_m =
+                        fine[i].collapse_relative_errors(&bins, &fiducial_fields[i], &rf, &merged);
+                    let rh_m = fine[i].collapse_relative_errors(&bins, &h, &rh, &merged);
+                    let aligned =
+                        field.aligned_field(&f_m, &h_m, &rf_m, &rh_m, n, &single, &single_error);
+                    (field, aligned)
+                } else {
+                    (fine[i].clone(), fine_field)
+                };
+                (
+                    field.build_bounds_at_peak(&aligned.flux, peak, particle),
+                    aligned.relative_error,
+                    single,
+                )
+            };
+            if generator.importance {
+                let one = generator.with_energy_bins(None);
+                single_windows.push(one.build_bounds(&summed, particle));
+            }
+            let (mut built, mut g_error) = (built, g_error);
+            source_scale.push(built.normalise_at_births(&births));
+            // A bin without a window has no error to speak of.
+            for (e, &l) in g_error.iter_mut().zip(&built.lower_bounds) {
+                if l < 0.0 {
+                    *e = f64::NAN;
+                }
+            }
+            windows.push(built);
+            window_relative_error.push(g_error);
+        }
+        let mut importance_pass = None;
+        let mut importance_tallies = Vec::new();
+        let mut tally_estimates = Vec::new();
+        let mut importance_unreached = Vec::new();
+        let mut importance_known_share = Vec::new();
+        let mut importance_peaks_lowered = Vec::new();
+        let mut importance_troughs_raised = Vec::new();
+        let mut importance_unresolved_raised = Vec::new();
+        let mut importance_tally_means_from_probe = false;
+        let mut importance_credit = Vec::new();
+        if generator.importance {
+            // As long as the two passes took, for each group the importance
+            // is estimated in, within what is left of a time budget.
+            let mut cap = (fiducial_pass.transport_secs + asymptotic_pass.transport_secs)
+                * importance_groups as f64;
+            if let Some(left) = clock.left() {
+                cap = cap.min(left);
+            }
+            let ImportanceWindows {
+                windows: imp_windows,
+                scale,
+                pass,
+                credited,
+                unreached,
+                known_share,
+                peaks_lowered,
+                troughs_raised,
+                unresolved_raised,
+                credit,
+                estimates,
+                means_from_plan,
+            } = self.importance_windows(
+                generator,
+                settings,
+                &targets,
+                &single_windows,
+                &windows,
+                &births,
+                cap,
+                plan,
+            )?;
+            // With no importance resolved the flux-based windows stand, with
+            // their errors and source scale.
+            let fell_back = known_share.iter().all(|&s| s == 0.0);
+            importance_tallies = credited;
+            tally_estimates = estimates;
+            importance_unreached = unreached;
+            importance_known_share = known_share;
+            importance_peaks_lowered = peaks_lowered;
+            importance_troughs_raised = troughs_raised;
+            importance_unresolved_raised = unresolved_raised;
+            importance_tally_means_from_probe = means_from_plan;
+            if !fell_back {
+                window_relative_error = imp_windows
+                    .iter()
+                    .map(|w| vec![f64::NAN; w.lower_bounds.len()])
+                    .collect();
+                source_scale = vec![scale; imp_windows.len()];
+                windows = imp_windows;
+                importance_credit = credit;
+            }
+            importance_pass = Some(pass);
         }
         let report = DeGVRReport {
+            decay_photons: self.use_decay_photons,
             density_reduction: n,
             optical_depth,
             fiducial: fiducial_pass,
             asymptotic: asymptotic_pass,
+            importance: importance_pass,
+            importance_tallies,
+            tally_estimates,
+            importance_unreached,
+            importance_known_share,
+            importance_peaks_lowered,
+            importance_troughs_raised,
+            importance_unresolved_raised,
+            importance_tally_means_from_probe,
+            fine_energy_bins: if flux_groups_chosen {
+                fine.into_iter().map(|f| f.energy_bins).collect()
+            } else if generator.auto_energy_groups {
+                particles
+                    .iter()
+                    .map(|&p| {
+                        Some(
+                            crate::variance_reduction::WeightWindowGeneratorDeGVR::with_kept_edges(
+                                crate::variance_reduction::WeightWindowGeneratorDeGVR::importance_energy_bins(
+                                    p,
+                                ),
+                                &self.tally_energy_edges(p),
+                            ),
+                        )
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            window_relative_error,
+            source_scale,
+            local: None,
+            mesh: None,
         };
-        Ok((windows, report))
+        Ok((windows, report, importance_credit))
+    }
+
+    /// Local windows for `generator.targets`: the corridor-masked density ramp
+    /// of #26.
+    ///
+    /// 1. Two analog passes at density / N: one from the model's sources and
+    ///    one from the targets (particles born uniformly in the target cells,
+    ///    isotropic, with the sources' energies). The product of their fluxes,
+    ///    voxel by voxel, is a contributon map: large where particles from the
+    ///    source pass on their way to the targets. The voxels holding the top
+    ///    half of it are the corridor, and outside it the windows are raised by
+    ///    the square of the shortfall, so particles there are rouletted rather
+    ///    than followed. The ideal local window is the global one divided by
+    ///    the contributon flux, which is nearly constant along the corridor,
+    ///    so the map needs only the corridor's shape, not its magnitude.
+    /// 2. Passes at densities rising 1.6-fold per step to the full density,
+    ///    each under masked windows predicted from the passes before it by a
+    ///    one-step log-log extrapolation, so no window rests on a long
+    ///    extrapolation.
+    /// 3. The windows are the full-density flux, masked.
+    #[allow(clippy::too_many_arguments)]
+    fn generate_local_weight_windows(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        settings: &TransportSettings,
+        clock: &GenerationClock,
+        targets: &[yamc_tallies::ConvergenceTarget],
+        n: f64,
+        optical_depth: Option<f64>,
+    ) -> Result<
+        (
+            Vec<crate::variance_reduction::WeightWindowBounds>,
+            DeGVRReport,
+        ),
+        String,
+    > {
+        use crate::variance_reduction::{VarianceReduction, WeightWindowGeneratorDeGVR};
+        // `validate` has refused more than one particle with targets but a
+        // coupled run's neutrons and photons. The corridor and the ramp are
+        // the source particle's; a coupled run's windows then come from the
+        // particles' forward importances for the targets.
+        let Some(&particle) = generator.particles.first() else {
+            return Err("targets= needs a particle".to_string());
+        };
+        let coupled = generator.particles.len() > 1;
+        let source_field = WeightWindowGeneratorDeGVR {
+            particles: vec![particle],
+            ..generator.clone()
+        };
+        let generator = &source_field;
+        if self.sources.is_empty() || self.sources.iter().any(|s| s.particle_type() != particle) {
+            return Err(format!(
+                "targets= makes windows for the particle the sources emit, and these sources \
+                 do not all emit {}s",
+                format!("{particle:?}").to_lowercase()
+            ));
+        }
+        let nv = generator.mesh.num_voxels();
+        let ng = generator.n_groups();
+        let reverse_sources = self.target_sources(generator)?;
+        let births = self.normalisation_births();
+
+        // The two analog passes, the ramp's, and for a coupled run the
+        // importance pass, each with an equal share of a time budget.
+        let ramp_steps = {
+            let (mut d, mut k) = (1.0 / n, 0usize);
+            while d < 1.0 {
+                d = (d * LOCAL_RAMP_STEP).min(1.0);
+                k += 1;
+            }
+            k
+        };
+        let passes = (2 + ramp_steps + usize::from(coupled)) as f64;
+        let passes_run = std::cell::Cell::new(0.0_f64);
+        let one_field = std::slice::from_ref(generator);
+        let run_pass = |density: f64,
+                        windows: Option<crate::variance_reduction::WeightWindowBounds>,
+                        sources: Option<&Vec<yamc_source::source::ParticleSource>>|
+         -> Result<(Vec<f64>, Vec<f64>, DeGVRPass), String> {
+            let share = clock.pass(settings, 1.0, passes - passes_run.get());
+            passes_run.set(passes_run.get() + 1.0);
+            let mut pass = self.scaled_density_copy(density)?;
+            pass.tallies = Self::degvr_flux_tallies(generator, one_field)?;
+            pass.convergence_targets = targets.to_vec();
+            pass.variance_reduction = windows
+                .into_iter()
+                .map(|w| VarianceReduction::WeightWindowBounds(Box::new(w)))
+                .collect();
+            if let Some(s) = sources {
+                pass.sources = s.clone();
+            }
+            pass.simulate_transport(&share)?;
+            let report = DeGVRPass::of(&pass)?;
+            let mean = pass.tallies[0].get_mean();
+            if mean.len() != ng * nv {
+                return Err(format!(
+                    "local generation flux tally returned {} bins, expected {}",
+                    mean.len(),
+                    ng * nv
+                ));
+            }
+            Ok((mean, pass.tallies[0].get_rel_error(), report))
+        };
+
+        // 1. The two analog passes, and the corridor mask.
+        let d0 = 1.0 / n;
+        let (forward, _, forward_pass) = run_pass(d0, None, None)?;
+        let (reverse, _, reverse_pass) = run_pass(d0, None, Some(&reverse_sources))?;
+        let (mask, corridor_voxels, scored_voxels) =
+            WeightWindowGeneratorDeGVR::corridor_mask(&forward, &reverse, ng, nv);
+        let masked = |flux: &[f64]| {
+            let mut w = generator.build_bounds(flux, particle);
+            // Bins are group-major, so bin b is voxel b % nv.
+            for (b, (lower, upper)) in w
+                .lower_bounds
+                .iter_mut()
+                .zip(w.upper_bounds.iter_mut())
+                .enumerate()
+            {
+                if *lower >= 0.0 {
+                    *lower *= mask[b % nv];
+                    *upper *= mask[b % nv];
+                }
+            }
+            w
+        };
+
+        // 2. The density ramp.
+        let mut densities = vec![d0];
+        while *densities.last().unwrap_or(&1.0) < 1.0 {
+            let next = (densities.last().copied().unwrap_or(1.0) * LOCAL_RAMP_STEP).min(1.0);
+            densities.push(next);
+        }
+        let mut fields: Vec<Vec<f64>> = vec![forward];
+        let mut ramp = Vec::with_capacity(densities.len() - 1);
+        let mut last_error = Vec::new();
+        for k in 1..densities.len() {
+            let predicted = if k >= 2 {
+                let p = (densities[k] / densities[k - 1]).ln()
+                    / (densities[k - 1] / densities[k - 2]).ln();
+                fields[k - 1]
+                    .iter()
+                    .zip(&fields[k - 2])
+                    .map(|(&a, &b)| {
+                        if a > 0.0 && b > 0.0 {
+                            let g = a * (a / b).powf(p);
+                            if g.is_finite() {
+                                g
+                            } else {
+                                0.0
+                            }
+                        } else {
+                            a
+                        }
+                    })
+                    .collect()
+            } else {
+                fields[0].clone()
+            };
+            let windows = Self::scaled_for_a_pass(masked(&predicted), &births);
+            let (flux, error, pass) = run_pass(densities[k], Some(windows), None)?;
+            fields.push(flux);
+            last_error = error;
+            ramp.push((densities[k], pass));
+        }
+
+        // 3. The full-density flux, masked.
+        let full = fields.last().cloned().unwrap_or_default();
+        let mut windows = masked(&full);
+        if coupled {
+            let final_pass = ramp
+                .last()
+                .map(|(_, p)| p.clone())
+                .ok_or("the local ramp ran no pass")?;
+            return self.coupled_importance_windows(
+                generator,
+                &clock.pass(settings, 1.0, 1.0),
+                targets,
+                windows,
+                &births,
+                CoupledReport {
+                    density_reduction: n,
+                    optical_depth,
+                    forward: forward_pass,
+                    final_pass,
+                    local: LocalGeneration {
+                        targets: generator.targets.clone(),
+                        reverse: reverse_pass,
+                        ramp,
+                        corridor_voxels,
+                        scored_voxels,
+                        importance: None,
+                    },
+                    last_error,
+                },
+            );
+        }
+        // Scaled to the source only now: the passes ran under the windows
+        // they always have, so their histories do not change.
+        let scale = windows.normalise_at_births(&births);
+        let window_relative_error: Vec<f64> = last_error
+            .iter()
+            .zip(&windows.lower_bounds)
+            .map(|(&e, &l)| if l < 0.0 { f64::NAN } else { e })
+            .collect();
+        let final_pass = ramp
+            .last()
+            .map(|(_, p)| p.clone())
+            .ok_or("the local ramp ran no pass")?;
+        let report = DeGVRReport {
+            decay_photons: self.use_decay_photons,
+            density_reduction: n,
+            optical_depth,
+            fiducial: forward_pass,
+            asymptotic: final_pass,
+            fine_energy_bins: Vec::new(),
+            importance: None,
+            importance_tallies: Vec::new(),
+            tally_estimates: Vec::new(),
+            importance_unreached: Vec::new(),
+            importance_known_share: Vec::new(),
+            importance_peaks_lowered: Vec::new(),
+            importance_troughs_raised: Vec::new(),
+            importance_unresolved_raised: Vec::new(),
+            importance_tally_means_from_probe: false,
+            window_relative_error: vec![window_relative_error],
+            source_scale: vec![scale],
+            mesh: None,
+            local: Some(LocalGeneration {
+                targets: generator.targets.clone(),
+                reverse: reverse_pass,
+                ramp,
+                corridor_voxels,
+                scored_voxels,
+                importance: None,
+            }),
+        };
+        Ok((vec![windows], report))
+    }
+
+    /// A coupled run's local windows from forward importances: one
+    /// full-density pass under the corridor's neutron windows `neutron`,
+    /// crediting every score of the neutrons' and the photons' flux in the
+    /// target cells to the window bins the scoring track and its ancestors
+    /// entered (a photon's ancestors are the neutrons that made it). Each
+    /// target is weighted by the inverse of the flux the pass measured for
+    /// it, so both get about the same relative error. A bin's window is then
+    /// the inverse of its importance, the score expected per unit weight
+    /// there: a particle anywhere then carries about the same expected
+    /// contribution, neutron or photon. Bins entered too seldom keep the
+    /// corridor's window (neutrons, matched to the importance windows where
+    /// both are known) or take the highest photon window. The windows of both
+    /// particles are scaled together to the source.
+    fn coupled_importance_windows(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        settings: &TransportSettings,
+        targets: &[yamc_tallies::ConvergenceTarget],
+        mut neutron: crate::variance_reduction::WeightWindowBounds,
+        births: &[yamc_particle::particle::Particle],
+        carried: CoupledReport,
+    ) -> Result<
+        (
+            Vec<crate::variance_reduction::WeightWindowBounds>,
+            DeGVRReport,
+        ),
+        String,
+    > {
+        use crate::forward_importance::{ImportanceBins, ImportanceRequest};
+        use crate::variance_reduction::{VarianceReduction, WeightWindowBounds};
+        use yamc_particle::ParticleType;
+        use yamc_tallies::filter::Filter;
+        use yamc_tallies::{CellFilter, FluxScore, ParticleTypeFilter, Score, Tally};
+        let mut photon = WeightWindowBounds {
+            particle: ParticleType::Photon,
+            ..neutron.clone()
+        };
+        let mut pass = self.scaled_density_copy(1.0)?;
+        pass.tallies = [ParticleType::Neutron, ParticleType::Photon]
+            .into_iter()
+            .map(|p| {
+                let mut t = Tally::new();
+                t.name = Some(format!("importance_target_{p:?}").to_lowercase());
+                t.scores = vec![Score::Flux(FluxScore)];
+                t.filters = vec![
+                    Filter::Cell(CellFilter::from_ids(generator.targets.clone())),
+                    Filter::ParticleType(ParticleTypeFilter::new(p)),
+                ];
+                t.validate()?;
+                Ok(Arc::new(t))
+            })
+            .collect::<Result<_, String>>()?;
+        pass.convergence_targets = targets.to_vec();
+        pass.variance_reduction = vec![VarianceReduction::WeightWindowBounds(Box::new(
+            Self::scaled_for_a_pass(neutron.clone(), births),
+        ))];
+        let n_cells = generator.targets.len();
+        pass.importance_estimation = Some(ImportanceRequest {
+            bins: ImportanceBins::new(vec![neutron.clone(), photon.clone()])?,
+            credit: vec![Some((0, vec![1.0; n_cells])), Some((1, vec![1.0; n_cells]))],
+            by_direction: false,
+        });
+        pass.simulate_transport(settings)?;
+        let report = DeGVRPass::of(&pass)?;
+        let tally = pass
+            .last_importance
+            .take()
+            .ok_or("the importance pass kept no importances")?;
+        let flux: Vec<f64> = pass
+            .tallies
+            .iter()
+            .map(|t| t.get_mean().iter().sum())
+            .collect();
+        let inverse = |f: f64| {
+            if f > 0.0 && f.is_finite() {
+                1.0 / f
+            } else {
+                0.0
+            }
+        };
+        let slot_weights = [inverse(flux[0]), inverse(flux[1])];
+        if slot_weights == [0.0, 0.0] {
+            return Err(
+                "the importance pass scored nothing in the targets: generate longer, or with \
+                 a smaller relative_error"
+                    .to_string(),
+            );
+        }
+        let importance = tally.importance(slot_weights);
+        let n_bins = neutron.lower_bounds.len();
+        let (imp_n, imp_p) = importance.split_at(n_bins);
+        let (entries_n, entries_p) = tally.entries.split_at(n_bins);
+        // Neutrons: the inverse importance where it is known, matched on a log
+        // average to the corridor's windows where both are, which keep the
+        // rest.
+        let (scored_n, scored_p) = tally.scored.split_at(n_bins);
+        let known = |imp: f64, entries: u64, scored: u64| {
+            imp > 0.0 && entries >= IMPORTANCE_MIN_ENTRIES && scored >= IMPORTANCE_MIN_SCORED
+        };
+        let within = |w: f64, reference: f64| {
+            w.clamp(
+                reference / IMPORTANCE_MAX_SHIFT,
+                reference * IMPORTANCE_MAX_SHIFT,
+            )
+        };
+        let (mut sum, mut count) = (0.0, 0usize);
+        for b in 0..n_bins {
+            if known(imp_n[b], entries_n[b], scored_n[b]) && neutron.lower_bounds[b] > 0.0 {
+                sum += (neutron.lower_bounds[b] * imp_n[b]).ln();
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return Err(
+                "the importance pass resolved no neutron window bin: generate longer".to_string(),
+            );
+        }
+        let k = (sum / count as f64).exp();
+        let ratio = generator.ratio;
+        // The corridor's windows are the reference: importance refines them,
+        // by at most IMPORTANCE_MAX_SHIFT either way.
+        for b in 0..n_bins {
+            let reference = neutron.lower_bounds[b];
+            if known(imp_n[b], entries_n[b], scored_n[b]) && reference > 0.0 {
+                let lower = within(k / imp_n[b], reference);
+                neutron.lower_bounds[b] = lower;
+                neutron.upper_bounds[b] = ratio * lower;
+            }
+        }
+        // Photons: the same constant, so a photon carries the contribution a
+        // neutron at its birth did. A photon starts with the weight of the
+        // neutron that made it, so the neutron's window in the same bin is
+        // the reference: where too few photons went or scored, and the bound
+        // on how far importance may move the window elsewhere.
+        for b in 0..n_bins {
+            let reference = neutron.lower_bounds[b];
+            let lower = if reference < 0.0 {
+                -1.0
+            } else if known(imp_p[b], entries_p[b], scored_p[b]) && reference > 0.0 {
+                within(k / imp_p[b], reference)
+            } else {
+                reference
+            };
+            photon.lower_bounds[b] = lower;
+            photon.upper_bounds[b] = if lower >= 0.0 { ratio * lower } else { -1.0 };
+        }
+        // Both scaled to the neutron source.
+        let scale = neutron.normalise_at_births(births);
+        if let Some(f) = scale {
+            for (lower, upper) in photon
+                .lower_bounds
+                .iter_mut()
+                .zip(photon.upper_bounds.iter_mut())
+            {
+                if *lower >= 0.0 {
+                    *lower *= f;
+                    *upper *= f;
+                }
+            }
+        }
+        let neutron_error: Vec<f64> = carried
+            .last_error
+            .iter()
+            .zip(&neutron.lower_bounds)
+            .map(|(&e, &l)| if l < 0.0 { f64::NAN } else { e })
+            .collect();
+        let photon_error = vec![f64::NAN; n_bins];
+        let mut local = carried.local;
+        local.importance = Some(report);
+        let report = DeGVRReport {
+            decay_photons: self.use_decay_photons,
+            density_reduction: carried.density_reduction,
+            optical_depth: carried.optical_depth,
+            fiducial: carried.forward,
+            asymptotic: carried.final_pass,
+            fine_energy_bins: Vec::new(),
+            importance: None,
+            importance_tallies: Vec::new(),
+            tally_estimates: Vec::new(),
+            importance_unreached: Vec::new(),
+            importance_known_share: Vec::new(),
+            importance_peaks_lowered: Vec::new(),
+            importance_troughs_raised: Vec::new(),
+            importance_unresolved_raised: Vec::new(),
+            importance_tally_means_from_probe: false,
+            window_relative_error: vec![neutron_error, photon_error],
+            source_scale: vec![scale, scale],
+            local: Some(local),
+            mesh: None,
+        };
+        neutron.validate()?;
+        photon.validate()?;
+        Ok((vec![neutron, photon], report))
+    }
+
+    /// One source per target cell of `generator`: particles of its particle
+    /// type born uniformly in the cell (a box over its bounding box, kept
+    /// within the cell), isotropic, with the model's first source's energies,
+    /// each cell weighted by its bounding box's volume.
+    fn target_sources(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+    ) -> Result<Vec<yamc_source::source::ParticleSource>, String> {
+        use yamc_source::distribution::mesh::{MeshDistribution, MeshElements, SourceDomain};
+        use yamc_source::source::{ParticleSource, Source, SourceSpatialDistribution};
+        let energy = self
+            .sources
+            .first()
+            .map(|s| s.source().energy.clone())
+            .ok_or("targets= needs the model to have a source")?;
+        let mut out = Vec::new();
+        for &id in &generator.targets {
+            let cell = self
+                .geometry
+                .cells()
+                .iter()
+                .find(|c| c.cell_id == Some(id))
+                .ok_or_else(|| format!("target cell id {id} is not a cell of the geometry"))?;
+            let bbox = cell.region.bounding_box();
+            let width = [0, 1, 2].map(|i| bbox.upper_right[i] - bbox.lower_left[i]);
+            if !width.iter().all(|w| w.is_finite() && *w > 0.0) {
+                return Err(format!(
+                    "target cell id {id} is unbounded: a target must be a bounded cell"
+                ));
+            }
+            let space = MeshDistribution::new(
+                MeshElements::Rectangular {
+                    lower_left: bbox.lower_left,
+                    width,
+                    shape: [1, 1, 1],
+                },
+                None,
+            )?
+            .with_domain(SourceDomain::Cells(vec![id]))?;
+            let source = Source {
+                space: SourceSpatialDistribution::Mesh(Box::new(space)),
+                angle: yamc_source::distribution::angular::AngularDistribution::Isotropic,
+                energy: energy.clone(),
+                strength: width.iter().product(),
+            };
+            out.push(match generator.particles.first() {
+                Some(yamc_particle::ParticleType::Photon) => ParticleSource::Photon(source),
+                _ => ParticleSource::Neutron(source),
+            });
+        }
+        Ok(out)
     }
 
     /// Populate the global LINEAR-space TTB energy grids from element 0's raw
@@ -1905,7 +4064,7 @@ impl Model {
             }
             let mut material = (**material_arc).clone();
             material
-                .ensure_nuclides_loaded()
+                .ensure_nuclides_loaded_for_transport()
                 .map_err(|e| format!("{}: {e}", material_label(&material, i)))?;
             *material_arc = Arc::new(material);
         }
@@ -1947,7 +4106,17 @@ impl Model {
         let material_prep_start = std::time::Instant::now();
 
         let data_load_start = crate::util::timer::Timer::start();
+        // Per-tet materials and temperatures take material slots of their own,
+        // prepared below with the rest.
+        #[cfg(feature = "mesh")]
+        if let GeometryKind::Mesh(g) = &mut self.geometry {
+            g.stage_tet_materials();
+        }
         self.ensure_nuclear_data_loaded(self.transport_secondary_photons)?;
+        #[cfg(feature = "mesh")]
+        if let GeometryKind::Mesh(g) = &mut self.geometry {
+            g.resolve_tet_fields()?;
+        }
 
         // Validate photon data presence BEFORE acquiring the photon-init lock,
         // so that an explicit user error (forgot photon_data) doesn't poison
@@ -2044,7 +4213,7 @@ impl Model {
         Ok(data_load_secs)
     }
 
-    /// Refuse a decay-photon (D1S) run whose transmutation sources leave out
+    /// Refuse a decay-photon (N1S) run whose transmutation sources leave out
     /// what it reads, before any data is loaded: the decay data, and the
     /// reactions that say which emitter a collision makes. There is no
     /// default library for either.
@@ -2115,6 +4284,21 @@ impl Model {
                 }
                 VarianceReduction::WeightWindowBounds(ww) => {
                     ww.validate()?;
+                    // Delta tracking has no flight from face to face to stop
+                    // at, and the hybrid mode delta-tracks the dense cells.
+                    // Unset checks check there at collisions only; checks set
+                    // to act at crossings cannot be honoured, so refuse them.
+                    if ww.checks.is_some_and(|c| c.at_crossings())
+                        && self.tracking_mode != TrackingMode::Surface
+                    {
+                        return Err(format!(
+                            "weight windows set to check at voxel crossings (entry or exit) need \
+                             tracking_mode='surface', but the model uses '{}': check them at \
+                             collisions only (checks=[\"collision\"]), leave checks unset (delta \
+                             tracking then checks at collisions only), or use surface tracking.",
+                            format!("{:?}", self.tracking_mode).to_lowercase()
+                        ));
+                    }
                 }
             }
         }
@@ -2149,7 +4333,7 @@ impl Model {
     }
 
     /// Build the photon Woodcock majorant when photons can appear (photon
-    /// sources, coupled production, or D1S decay -- all of which have set
+    /// sources, coupled production, or N1S decay -- all of which have set
     /// `transport_secondary_photons` by this point) and we're not surface
     /// tracking; bounds the macroscopic photon total XS across the model.
     fn build_photon_majorant(&self) -> Option<std::sync::Arc<dyn yamc_materials::Majorant>> {
@@ -2171,7 +4355,7 @@ impl Model {
         }
     }
 
-    /// Load the D1S chain file and precompute decay-photon data when
+    /// Load the N1S chain file and precompute decay-photon data when
     /// `use_decay_photons` is set (otherwise an empty Vec). Interns nuclide
     /// names into `nuclide_registry` and re-Arcs the model's materials with
     /// `sorted_nuclide_ids` populated so the hot path avoids String lookups.
@@ -2220,7 +4404,7 @@ impl Model {
                 .map(|d| d.channels.len())
                 .sum();
             println!(
-                "D1S: precomputed photon data for {n_nuclides} nuclides ({n_channels} channels)"
+                "N1S: precomputed photon data for {n_nuclides} nuclides ({n_channels} channels)"
             );
         }
 
@@ -2236,7 +4420,7 @@ impl Model {
         Ok(data)
     }
 
-    /// Prepare D1S decay-photon data for the GPU dispatch and resolve any
+    /// Prepare N1S decay-photon data for the GPU dispatch and resolve any
     /// `parent_nuclides` tally filters against the SAME freshly-built registry.
     ///
     /// This mirrors the registry setup `run_internal` does (build one registry,
@@ -2289,8 +4473,8 @@ impl Model {
         )
     }
 
-    /// A CPU run that captures decay photons at birth or replays captured
-    /// ones as its source (see [`crate::shutdown_dose`]).
+    /// A CPU run that transports a shutdown dose schedule's decay photons
+    /// (see [`crate::shutdown_dose`]) or an R2S decay-photon source.
     pub(crate) fn run_staged(
         &mut self,
         settings: &TransportSettings,
@@ -2308,18 +4492,22 @@ impl Model {
         print_tracking_summary: bool,
         staged: Option<crate::shutdown_dose::StagedRun<'_>>,
     ) -> Result<TrackStorage, String> {
-        use crate::shutdown_dose::{Captured, RawBirth, ReplayStats, StagedRun};
+        use crate::shutdown_dose::StagedRun;
         // A run that fails must not leave the previous run's counts behind.
         self.last_weight_window_counts = None;
         self.last_weight_window_coverage.clear();
+        self.last_weight_window_maps.clear();
+        self.last_importance = None;
+        self.last_weight_window_findings.clear();
         self.last_stop_reason = None;
-        let (mut capture_out, replay, mut replay_out, cell_source) = match staged {
+        let (dose_plan, dose_options, mut dose_out, cell_source) = match staged {
             None => (None, None, None, None),
-            Some(StagedRun::Capture(out)) => (Some(out), None, None, None),
-            Some(StagedRun::Replay { plan, out }) => (None, Some(plan), Some(out), None),
+            Some(StagedRun::ShutdownDose { plan, options, out }) => {
+                (Some(plan), Some(options), Some(out), None)
+            }
             Some(StagedRun::Cells(c)) => (None, None, None, Some(c)),
         };
-        let staged = capture_out.is_some() || replay.is_some() || cell_source.is_some();
+        let staged = dose_plan.is_some() || cell_source.is_some();
         let threads = settings.threads;
         let start_time = crate::util::timer::Timer::start();
         let debug = std::env::var("YAMC_DEBUG").is_ok();
@@ -2330,14 +4518,25 @@ impl Model {
         self.check_decay_photon_sources()?;
         self.validate_source_domains()?;
 
-        // Mesh-filled cells require surface tracking: Woodcock/hybrid
-        // flights cross cells against a global majorant and never see the
-        // embedded mesh surfaces, so results would be silently biased.
-        if self.tracking_mode != TrackingMode::Surface && self.geometry.has_mesh_fills() {
+        // Bodies require surface tracking: Woodcock/hybrid flights cross
+        // cells against a global majorant and never see the body surfaces,
+        // so results would be silently biased.
+        if self.tracking_mode != TrackingMode::Surface && self.geometry.has_bodies() {
             return Err(format!(
-                "tracking_mode='{}' does not support mesh-filled cells: delta \
-                 tracking never sees the embedded mesh surfaces. Use \
-                 tracking_mode='surface'.",
+                "tracking_mode='{}' does not support bodies (Cell(bodies=...)): \
+                 delta tracking never sees the body surfaces. Use tracking_mode='surface'.",
+                self.tracking_mode
+            ));
+        }
+
+        // A reflection or periodic move happens where a flight meets the
+        // surface, which only surface tracking finds: a delta-tracking flight
+        // would fly through it and out of the geometry.
+        if self.tracking_mode != TrackingMode::Surface && self.geometry.has_returning_surfaces() {
+            return Err(format!(
+                "tracking_mode='{}' does not support reflective, periodic or stellarator-symmetric surfaces: \
+                 delta tracking does not stop on surfaces, so it cannot turn a particle \
+                 back there. Use tracking_mode='surface'.",
                 self.tracking_mode
             ));
         }
@@ -2375,6 +4574,15 @@ impl Model {
         let mpi_ctx = MpiContext::init();
         let mpi_rank = mpi_ctx.rank();
         let mpi_size = mpi_ctx.size();
+        // Forward importances are summed over this process's threads only.
+        if self.importance_estimation.is_some() && mpi_size > 1 {
+            return Err(
+                "forward importance estimation runs on one MPI rank: generate the windows \
+                 without MPI"
+                    .to_string(),
+            );
+        }
+        let importance_request = self.importance_estimation.clone();
         let is_root = mpi_ctx.is_root();
 
         if staged && mpi_size > 1 {
@@ -2392,21 +4600,27 @@ impl Model {
         // the run is refused when its implicit complement holds a material.
         self.close_mesh_geometry(is_root)?;
 
-        if self.geometry.has_density_factors() {
+        // After the vacuum box, which is part of the geometry a particle can
+        // be born in. A cell-source run does not sample the model's sources
+        // (a shutdown dose run holds every pulse's).
+        if cell_source.is_none() {
+            self.check_source_in_geometry()?;
+        }
+
+        if self.geometry.has_tet_fields() {
             if self.tracking_mode == TrackingMode::Surface {
-                return Err("per-tet density factors need delta tracking: set \
-                            tracking_mode='hybrid' (or 'woodcock')"
-                    .to_string());
+                return Err(
+                    "per-tet fields (density factors, temperatures, materials) need \
+                            delta tracking: set tracking_mode='hybrid' (or 'woodcock')"
+                        .to_string(),
+                );
             }
             if settings.data_uncertainty.is_some() {
-                return Err(
-                    "data_uncertainty does not yet support per-tet density factors".to_string(),
-                );
+                return Err("data_uncertainty does not yet support per-tet fields".to_string());
             }
             if transmutation_tallies.is_some() {
                 return Err(
-                    "transport-coupled transmutation does not yet support per-tet \
-                            density factors"
+                    "transport-coupled transmutation does not yet support per-tet fields"
                         .to_string(),
                 );
             }
@@ -2430,7 +4644,8 @@ impl Model {
         // `settings.convergence` (`until_converged`).
         let until_converged = settings.total_particles.is_none()
             && settings.max_runtime.is_none()
-            && self.convergence_targets.is_empty();
+            && self.convergence_targets.is_empty()
+            && dose_plan.is_none();
         if until_converged && self.tallies.is_empty() {
             return Err(
                 "A run with no stop condition stops once every tally passes its \
@@ -2500,15 +4715,11 @@ impl Model {
         let has_nuclide_tallies = self.tallies.iter().any(|t| !t.nuclides.is_empty());
 
         // Log each nuclear-data file as it loads when verbose "nuclear_data" is
-        // set. Scoped to the data-load phase; reset even if loading errors so
-        // the process-global toggle never leaks past this run.
-        if self.verbose.nuclear_data {
-            yamc_nuclide::set_load_logging(true);
-        }
-        let prepared = self.prepare_transport_data(&mt_filter, has_nuclide_tallies, debug);
-        if self.verbose.nuclear_data {
-            yamc_nuclide::set_load_logging(false);
-        }
+        // set, for the data-load phase only: the module setting is put back
+        // afterwards, even if loading errors.
+        let prepared = yamc_nuclide::output::with_nuclear_data(self.verbose.nuclear_data, || {
+            self.prepare_transport_data(&mt_filter, has_nuclide_tallies, debug)
+        });
         let data_load_secs = prepared?;
 
         // The draws, tabulated per material for the transport loop.
@@ -2587,11 +4798,11 @@ impl Model {
             }
         }
 
-        // Load D1S chain file and precompute D1S photon data if decay photon mode is enabled.
+        // Load N1S chain file and precompute N1S photon data if decay photon mode is enabled.
         // Chain data replaces prompt photon yields with decay photon yields at setup time,
         // avoiding per-collision chain lookups during transport.
         // Registry for interning nuclide names used on the hot path (Particle.parent_nuclide
-        // and ParentNuclideFilter). Populated during D1S precompute (which re-Arcs the
+        // and ParentNuclideFilter). Populated during N1S precompute (which re-Arcs the
         // materials), then used to resolve any parent-nuclide filters on the tallies.
         // Runs before the `tallies`/`base_seed` reads below so its &mut self borrow
         // doesn't overlap the immutable `tallies` borrow (both are otherwise independent).
@@ -2603,35 +4814,35 @@ impl Model {
         let tallies: Vec<&Tally> = self.tallies.iter().map(Arc::as_ref).collect();
         let base_seed = settings.seed;
 
-        // Resolve any parent-nuclide filters against the registry now that D1S target
-        // names have been interned. Filter names that aren't D1S targets still get ids
+        // Resolve any parent-nuclide filters against the registry now that N1S target
+        // names have been interned. Filter names that aren't N1S targets still get ids
         // (they simply won't match any particle).
         for tally_arc in &self.tallies {
             if let Some(pnf) = tally_arc.get_parent_nuclide_filter() {
                 pnf.resolve(&mut nuclide_registry);
             }
         }
-        // A replay's photons carry their parents as this run's ids, interned
-        // after the filters so a parent the filters name matches them.
-        let replay_ids: Vec<yamc_nuclide::nuclide_registry::NuclideId> = match (replay, cell_source)
-        {
-            (Some(r), _) => r
-                .classes
-                .iter()
-                .map(|n| nuclide_registry.intern(n))
-                .collect(),
-            (_, Some(c)) => c
+        // An R2S source's photons carry their parents as this run's ids,
+        // interned after the filters so a parent the filters name matches them.
+        let cell_source_ids: Vec<yamc_nuclide::nuclide_registry::NuclideId> = match cell_source {
+            Some(c) => c
                 .parents()
                 .iter()
                 .map(|n| nuclide_registry.intern(n))
                 .collect(),
-            _ => Vec::new(),
+            None => Vec::new(),
         };
-
-        // Global particle ID counter for tracking (atomic for thread safety)
-        // Arc so the heartbeat thread can read this live progress counter
-        // (workers fetch_add it per particle; the heartbeat only loads it).
-        let global_particle_id = Arc::new(AtomicU64::new(0));
+        // A shutdown dose run's classes, over every radionuclide the N1S
+        // data can stamp on a decay photon.
+        let dose = match (dose_plan, &dose_options) {
+            (Some(plan), Some(options)) => Some(plan.setup(
+                &nuclide_registry,
+                &decay_photon_nuclide_data,
+                &tallies,
+                options,
+            )?),
+            _ => None,
+        };
 
         // Collect tracks from all batches
         let all_tracks: Mutex<Vec<TrackStorage>> = Mutex::new(Vec::new());
@@ -2682,6 +4893,16 @@ impl Model {
             .as_ref()
             .map(|p| p.current_num_threads())
             .unwrap_or_else(rayon::current_num_threads);
+        // Histories begun, one counter per rayon thread for the heartbeat to
+        // sum. Each on its own cache line, as the Welford slots below are: one
+        // counter shared by every thread was written at every history, and on
+        // a processor of two core complexes that line crossed between them each
+        // time, which cost several percent of short (photon) histories.
+        let histories_begun: Arc<Vec<CachePadded<AtomicU64>>> = Arc::new(
+            (0..n_rayon_threads)
+                .map(|_| CachePadded::new(AtomicU64::new(0)))
+                .collect(),
+        );
         // Replica sums cost `(2R + 2)` doubles per bin per worker, and with
         // `K` modes `2K + 2R + 2` more. Refuse a run that would not fit rather
         // than let it fail allocating mid-setup.
@@ -2729,42 +4950,70 @@ impl Model {
                 ));
             }
         }
-        let welford_workers: Vec<parking_lot::Mutex<yamc_tallies::welford::WelfordWorkerState>> =
-            (0..n_rayon_threads)
-                .map(|_| {
-                    let state =
-                        yamc_tallies::welford::WelfordWorkerState::new(&welford_tally_num_bins)
-                            .with_covariance(&welford_covariance);
-                    let state = match &replica_tallies {
-                        Some(data) => state.with_replicas(
-                            &vec![true; welford_tally_num_bins.len()],
-                            data.replicas,
-                            data.seed,
-                            replica_ctx.as_ref().and_then(|r| r.modes.clone()),
-                        ),
-                        None => state,
-                    };
-                    // A replay takes the statistics of each history's
-                    // time-corrected dose rather than of its raw tallies.
-                    let state = match replay {
-                        Some(plan) => state.with_folds(&plan.folds)?,
-                        None => state,
-                    };
-                    // A run stopping on convergence at the strict level keeps
-                    // each bin's largest scores for its tail slope.
-                    let state = if until_converged && settings.convergence.needs_tail() {
-                        state.with_bin_tails()
-                    } else {
-                        state
-                    };
-                    Ok(parking_lot::Mutex::new(state))
-                })
-                .collect::<Result<_, String>>()?;
-
-        // A capture keeps one birth list per rayon worker, like the Welford slots.
-        let capture_pool: Option<Vec<parking_lot::Mutex<Vec<RawBirth>>>> = capture_out
-            .is_some()
-            .then(|| (0..n_rayon_threads).map(|_| Default::default()).collect());
+        // A run keeping weight-window maps also traces where its scores come
+        // from: the window bin in which each scoring track's weight was last
+        // raised by roulette (see `yamc_tallies::origins`). A pass estimating
+        // importances uses the particles' ledger entries for its own.
+        let traces_origins = settings.weight_window_maps
+            && self.importance_estimation.is_none()
+            && !self.weight_windows().is_empty();
+        let welford_workers: Vec<WelfordSlot> = (0..n_rayon_threads)
+            .map(|_| {
+                let state = yamc_tallies::welford::WelfordWorkerState::new(&welford_tally_num_bins)
+                    .with_covariance(&welford_covariance);
+                let state = match &replica_tallies {
+                    Some(data) => state.with_replicas(
+                        &vec![true; welford_tally_num_bins.len()],
+                        data.replicas,
+                        data.seed,
+                        replica_ctx.as_ref().and_then(|r| r.modes.clone()),
+                    ),
+                    None => state,
+                };
+                // A shutdown dose run takes the statistics of each
+                // history's time-corrected dose, by class, rather than
+                // of its raw tallies.
+                let state = match &dose {
+                    Some(d) => state
+                        .with_class_folds(&d.folds.iter().cloned().map(Some).collect::<Vec<_>>())?,
+                    None => state,
+                };
+                // A run stopping on convergence at the strict level keeps
+                // each bin's largest scores for its tail slope.
+                let state = if until_converged && settings.convergence.needs_tail() {
+                    state.with_bin_tails()
+                } else {
+                    state
+                };
+                let state = match &self.importance_estimation {
+                    Some(request) => {
+                        let importance = yamc_tallies::importance::ImportanceState::new(
+                            request.bins.n_bins(),
+                            request.credit.clone(),
+                        );
+                        let importance = if request.by_direction {
+                            importance.with_directions()
+                        } else {
+                            importance
+                        };
+                        // A shutdown dose pass credits its copies' scores
+                        // by what they add to the time-corrected rows.
+                        let importance = match dose.as_ref().and_then(|d| d.class_credit.clone()) {
+                            Some(c) => importance.with_class_credit(c),
+                            None => importance,
+                        };
+                        state.with_importance(importance)
+                    }
+                    None => state,
+                };
+                let state = if traces_origins {
+                    state.with_origins()
+                } else {
+                    state
+                };
+                Ok(CachePadded::new(parking_lot::Mutex::new(state)))
+            })
+            .collect::<Result<_, String>>()?;
 
         // The transmutation tally's per-history statistics, when on, keep a
         // scratch vector per rayon worker the same way; size it for this pool.
@@ -2816,6 +5065,30 @@ impl Model {
         // How much of the geometry each weight window covers, kept for the
         // results once the run's borrow of the windows ends.
         let window_coverage;
+        // What the checks before transport found about the windows; the run's
+        // own findings join them after transport.
+        let mut window_findings: Vec<crate::ww_diagnose::Finding> = Vec::new();
+        // Per-voxel counters of what each window does, when the run asked for
+        // them; read back into `last_weight_window_maps` after transport.
+        let ww_map_accumulators: Vec<crate::ww_maps::WeightWindowMapAccumulator> =
+            if settings.weight_window_maps {
+                let mut offset = 0u32;
+                self.weight_windows()
+                    .iter()
+                    .map(|w| {
+                        let acc = crate::ww_maps::WeightWindowMapAccumulator::new(w);
+                        let acc = if traces_origins {
+                            acc.with_origin_offset(offset)
+                        } else {
+                            acc
+                        };
+                        offset += (w.n_groups() * w.num_voxels()) as u32;
+                        acc
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
         {
             // Progress reporting is in terms of total particles (not
@@ -2860,7 +5133,7 @@ impl Model {
                     if panel_active {
                         const HEARTBEAT_SECS: u64 = 60;
                         let panel = Arc::clone(&live_panel);
-                        let counter = Arc::clone(&global_particle_id);
+                        let counter = Arc::clone(&histories_begun);
                         let stop = Arc::clone(&heartbeat_stop);
                         // 0 = uncapped (no total to scale against or cap to).
                         let total = settings.total_particles.unwrap_or(0) as u64;
@@ -2888,7 +5161,9 @@ impl Model {
                                 // uncapped run (total == 0) has nothing to cap
                                 // against, so report the raw scaled count.
                                 let scaled = counter
-                                    .load(std::sync::atomic::Ordering::Relaxed)
+                                    .iter()
+                                    .map(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+                                    .sum::<u64>()
                                     .saturating_mul(ranks);
                                 let done = if total == 0 {
                                     scaled
@@ -2974,9 +5249,15 @@ impl Model {
             }
             window_coverage = coverage;
             // Said once per transmutation, before its first transport.
-            if is_root && transmutation_tallies.is_none() {
-                for warning in self.checked_window_warnings() {
-                    eprintln!("WARNING: {warning}");
+            if transmutation_tallies.is_none() {
+                window_findings = self.checked_window_findings();
+                if is_root {
+                    for f in window_findings
+                        .iter()
+                        .filter(|f| f.severity == crate::ww_diagnose::Severity::Warning)
+                    {
+                        eprintln!("WARNING: {}", f.printed());
+                    }
                 }
             }
             // Flattened per-(nuclide, MT) inelastic kinematics tables, built
@@ -2987,6 +5268,56 @@ impl Model {
             let inelastic_flat_cache = InelasticFlatCache::default();
             let surface_scoring =
                 crate::transport::SurfaceScoring::build(&self.geometry, &tallies)?;
+            // Scatter aiming for the window sets that ask for it: the run's,
+            // and a shutdown dose run's photon windows per configuration (its
+            // neutron walks score nothing, so have nothing to aim at). Under
+            // surface tracking only: a delta-tracking collision does not end
+            // the streaming an aimed outcome starts.
+            let dose_windows: Vec<&crate::variance_reduction::WeightWindowBounds> = dose
+                .as_ref()
+                .map(|d| d.walk_windows())
+                .unwrap_or_default()
+                .into_iter()
+                .flat_map(|[_, photon]| photon)
+                .collect();
+            // Source particles the aim weighs the targets' direct arrivals
+            // by, on a stream of their own.
+            let aim_births: Vec<yamc_particle::particle::Particle> = if self.tracking_mode
+                == TrackingMode::Surface
+                && !self.sources.is_empty()
+                && weight_window_refs
+                    .iter()
+                    .chain(&dose_windows)
+                    .any(|w| w.scatter_aim)
+            {
+                let selector = SourceSelector::new(&self.sources);
+                let mut rng = FastRng::new(0x5EED_A1D5);
+                (0..crate::transport::scatter_aim::DIRECT_BIRTHS)
+                    .map(|_| self.sample_source_with(&selector, &mut rng))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let [photon_aim, neutron_aim] = [
+                yamc_particle::particle::ParticleType::Photon,
+                yamc_particle::particle::ParticleType::Neutron,
+            ]
+            .map(|particle| {
+                if self.tracking_mode != TrackingMode::Surface {
+                    return None;
+                }
+                crate::transport::scatter_aim::ScatterAimSetup::for_run(
+                    &self.scatter_aim_cache,
+                    &self.geometry,
+                    &tallies,
+                    weight_window_refs
+                        .iter()
+                        .copied()
+                        .chain(dose_windows.iter().copied()),
+                    particle,
+                    &aim_births,
+                )
+            });
             let transport_ctx = TransportCtx {
                 geometry: &self.geometry,
                 photon_cutoff_energy: self.photon_cutoff_energy,
@@ -3000,6 +5331,8 @@ impl Model {
                 score_urr_xs: tallies.iter().any(|t| t.reads_urr_xs()),
                 woodcock_tl_mesh_eligible: &woodcock_tl_mesh_eligible,
                 weight_windows: &weight_window_refs,
+                ww_maps: (!ww_map_accumulators.is_empty()).then_some(&ww_map_accumulators[..]),
+                window_factor: 1.0,
                 transmutation_tallies: transmutation_tallies.as_deref(),
                 decay_photon_nuclide_data: &decay_photon_nuclide_data,
                 lost_particle_count: &lost_particle_count,
@@ -3009,8 +5342,43 @@ impl Model {
                 inelastic_flat_cache: &inelastic_flat_cache,
                 replica: replica_ctx.as_ref(),
                 surface_scoring: surface_scoring.as_ref(),
+                importance: importance_request.as_ref().map(|r| &r.bins),
+                photon_aim: photon_aim.as_deref(),
+                neutron_aim: neutron_aim.as_deref(),
             };
             let transport_ctx = &transport_ctx;
+            // The same without tallies, for the walks of a shutdown dose run
+            // that score nothing (its neutrons).
+            let quiet_ctx = TransportCtx {
+                tallies: &[],
+                score_urr_xs: false,
+                woodcock_tl_mesh_eligible: &[],
+                surface_scoring: None,
+                neutron_aim: None,
+                ..*transport_ctx
+            };
+            // A shutdown dose run with windows per configuration: per
+            // configuration, the contexts of its neutron walks (quiet, with
+            // the neutron window) and of its photon copies (the photon
+            // window).
+            let dose_walk_windows = dose.as_ref().map(|d| d.walk_windows()).unwrap_or_default();
+            let dose_ctxs: Vec<[TransportCtx; 2]> = dose_walk_windows
+                .iter()
+                .map(|[neutron, photon]| {
+                    [
+                        TransportCtx {
+                            weight_windows: neutron,
+                            ww_maps: None,
+                            ..quiet_ctx
+                        },
+                        TransportCtx {
+                            weight_windows: photon,
+                            ww_maps: None,
+                            ..*transport_ctx
+                        },
+                    ]
+                })
+                .collect();
 
             // Global index of the first particle in the current chunk. Per-
             // particle seeds are keyed purely to the global particle index
@@ -3165,6 +5533,7 @@ impl Model {
                                     FastRng::new(0),
                                     tracker,
                                     neighbor_lists,
+                                    yamc_materials::PhotonXsCache::default(),
                                 )
                             },
                             |(
@@ -3172,6 +5541,7 @@ impl Model {
                                 mut thread_rng,
                                 mut thread_tracker,
                                 mut thread_neighbors,
+                                mut thread_photon_xs,
                             ),
                              local_particle_idx| {
                                 let rng = &mut thread_rng;
@@ -3232,25 +5602,22 @@ impl Model {
                                     dep_tallies.begin_history(global_particle_index);
                                 }
 
+                                // This rayon thread's slot, in the Welford
+                                // pool and the heartbeat's counters.
+                                let thread_idx = rayon::current_thread_index().unwrap_or(0);
                                 // Count the history (progress heartbeat).
-                                global_particle_id
+                                histories_begun[thread_idx]
                                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-                                // A replay's history is every decay photon its
-                                // neutron history made, already in hand.
-                                if let Some(plan) = replay {
-                                    plan.load(
-                                        global_particle_index,
-                                        &mut particle_bank,
-                                        source_seed,
-                                        &replay_ids,
-                                    );
-                                }
-                                // Otherwise start with the source particle.
-                                if replay.is_none() {
-                                    let mut particle = match cell_source {
-                                        Some(c) => c.sample(rng, &replay_ids),
-                                        None => self.sample_source_with(&source_selector, rng),
+                                // Start with the source particle: a shutdown
+                                // dose history's first irradiation stage's.
+                                {
+                                    let mut particle = match (cell_source, &dose) {
+                                        (Some(c), _) => c.sample(rng, &cell_source_ids),
+                                        (None, Some(d)) => d.source_particle(self, 0, rng),
+                                        (None, None) => {
+                                            self.sample_source_with(&source_selector, rng)
+                                        }
                                     };
                                     particle.alive = true;
                                     // Every replica starts at the source with
@@ -3260,12 +5627,14 @@ impl Model {
                                     }
                                     particle_bank.add_source_particle(particle, source_seed);
                                 }
+                                // The shutdown dose stage whose neutron the
+                                // bank holds.
+                                let mut stage = 0usize;
 
                                 // Tracked histories only: the (id, generation)
                                 // of the particle that banked each entry, kept
-                                // parallel to the bank. Everything in the bank
-                                // now (the source, or a replay's decay photons)
-                                // is generation 0.
+                                // parallel to the bank. The source in the bank
+                                // now is generation 0.
                                 let mut lineage: Vec<Option<(u64, u32)>> = Vec::new();
                                 if tracker.should_track() {
                                     lineage.resize(particle_bank.len(), None);
@@ -3274,7 +5643,6 @@ impl Model {
                                 // Lock this thread's welford worker slot for the
                                 // duration of this source history. No contention --
                                 // each rayon thread always touches the same slot.
-                                let thread_idx = rayon::current_thread_index().unwrap_or(0);
                                 let mut welford_worker = welford_workers_ref[thread_idx].lock();
 
                                 // Process all particles in the bank (primary + secondaries)
@@ -3295,21 +5663,47 @@ impl Model {
                                 // this one is the backstop for a chain that grows too
                                 // slowly to trip it.
                                 //
-                                // The allowance scales with the lineages (#36):
-                                // MAX_PARTICLES_PER_HISTORY particles that are not split
-                                // copies for the source and for each weight-window split
-                                // copy, pooled over the history, so one runaway lineage
-                                // can use it all. A copy carries a share of its parent's
-                                // weight and starts a chain like the source's, so a fixed
-                                // ceiling refused subcritical multiplying models under
-                                // splitting windows as critical. Without windows it is
-                                // the fixed ceiling; with them it is at most
-                                // MAX_PARTICLES_PER_HISTORY x (1 + the split budget), so
-                                // under splitting windows the fission-bank guard is what
-                                // stops a supercritical chain promptly.
-                                const MAX_PARTICLES_PER_HISTORY: usize = 50_000;
+                                // The allowance scales with the lineages (#36, #171):
+                                // MAX_PARTICLES_PER_LINEAGE particles that do not
+                                // start a lineage for the source, each weight-window
+                                // split copy and each shutdown dose stage neutron and
+                                // decay-photon copy, pooled over the history, so one
+                                // runaway lineage can use it all. A copy carries a
+                                // share of its parent's weight and starts a chain like
+                                // the source's, so a fixed ceiling refused subcritical
+                                // multiplying models under splitting windows as
+                                // critical, and shutdown dose histories with many
+                                // views as not draining. Without windows or a shutdown
+                                // dose run it is the fixed ceiling; with windows it is
+                                // at most MAX_PARTICLES_PER_LINEAGE x (1 + the split
+                                // budget), so under splitting windows the fission-bank
+                                // guard is what stops a supercritical chain promptly.
 
-                                while let Some(mut particle) = particle_bank.pop_particle() {
+                                loop {
+                                    let Some(mut particle) = particle_bank.pop_particle() else {
+                                        // A shutdown dose history is one source
+                                        // neutron per irradiation stage, each on
+                                        // a stream of its own, run one after
+                                        // another.
+                                        let Some(d) = &dose else { break };
+                                        stage += 1;
+                                        if stage >= d.n_stages() {
+                                            break;
+                                        }
+                                        let seed = yamc_rng::secondary_seed(
+                                            source_seed,
+                                            u32::MAX - stage as u32,
+                                        );
+                                        rng.reseed(yamc_rng::expand_seed(seed));
+                                        let mut particle = d.source_particle(self, stage, rng);
+                                        particle.alive = true;
+                                        particle_bank.add_source_particle(particle, seed);
+                                        particle_bank.record_extra_lineages(1);
+                                        if tracker.should_track() {
+                                            lineage.push(None);
+                                        }
+                                        continue;
+                                    };
                                     // Start this walk on ITS OWN stream. The seed
                                     // came from the particle's place in the
                                     // history's emission tree, not from where the
@@ -3326,11 +5720,9 @@ impl Model {
                                     #[cfg(feature = "debug_diagnostics")]
                                     batch_secondary_count
                                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                    // Copies made, not processed, are subtracted, so a
-                                    // queued copy only delays the ceiling.
-                                    let copies = particle_bank.ww_splits();
-                                    let not_copies = particles_processed.saturating_sub(copies);
-                                    if not_copies > MAX_PARTICLES_PER_HISTORY * (1 + copies) {
+                                    if particle_bank.past_drain_ceiling(particles_processed) {
+                                        let copies = particle_bank.ww_splits();
+                                        let lineages = particle_bank.extra_lineages();
                                         // The particle just popped is not transported.
                                         let transported = particles_processed - 1;
                                         let queued = particle_bank.len() + 1;
@@ -3360,6 +5752,17 @@ impl Model {
                                         } else {
                                             diagnosis
                                         };
+                                        let diagnosis = if lineages > 0 {
+                                            format!(
+                                                "{diagnosis} The shutdown dose run started \
+                                                 {lineages} more lineages in this history \
+                                                 (a source neutron per later irradiation \
+                                                 stage, and a copy of each decay photon per \
+                                                 view it scores in)."
+                                            )
+                                        } else {
+                                            diagnosis
+                                        };
                                         panic!(
                                             "Source history {global_particle_index} did not \
                                              drain: {transported} particles \
@@ -3376,34 +5779,100 @@ impl Model {
                                     let parent =
                                         tracker.should_track().then(|| lineage.pop().flatten());
 
-                                    // A capture records each decay photon at
-                                    // birth and leaves it untracked.
-                                    if let (Some(pool), Some(parent)) =
-                                        (&capture_pool, particle.parent_nuclide)
+                                    // A shutdown dose run transports a decay
+                                    // photon as its copies, one per view it
+                                    // scores in, each where its emitter decays
+                                    // there; other photons without a class are
+                                    // not transported, as they would score
+                                    // nothing (see `crate::shutdown_dose`).
+                                    let unclassed = particle.decay_class
+                                        == yamc_particle::NO_DECAY_CLASS;
+                                    if let Some(d) = &dose
+                                        && unclassed
+                                        && particle.particle_type
+                                            != yamc_particle::particle::ParticleType::Neutron
                                     {
-                                        let cell = if particle.current_cell_index
-                                            != yamc_particle::particle::NO_CELL
-                                        {
-                                            Some(particle.current_cell_index)
-                                        } else {
-                                            let p = particle.position;
-                                            self.geometry
-                                                .find_cell_index((p[0], p[1], p[2]))
-                                                .map(|i| i as u32)
-                                        };
-                                        if let Some(cell) = cell {
-                                            pool[thread_idx].lock().push(RawBirth {
-                                                history: global_particle_index,
-                                                position: particle.position,
-                                                direction: particle.direction,
-                                                energy: particle.energy,
-                                                weight: particle.weight,
-                                                parent,
-                                                cell,
-                                            });
+                                        if let Some(parent_id) = particle.parent_nuclide {
+                                            // With windows, each copy is aimed where
+                                            // it is born as its view's photon walks
+                                            // aim an even emission.
+                                            let mut aim_at_birth =
+                                                |copy: &mut yamc_particle::particle::Particle,
+                                                 to: usize,
+                                                 rng: &mut FastRng| {
+                                                    crate::transport::aim_even_emission(
+                                                        &dose_ctxs[to][1],
+                                                        copy,
+                                                        rng,
+                                                    )
+                                                };
+                                            let aim: Option<
+                                                crate::shutdown_dose::AimAtBirth<'_>,
+                                            > = (!dose_ctxs.is_empty())
+                                                .then_some(&mut aim_at_birth);
+                                            d.emit_copies(
+                                                &self.geometry,
+                                                &particle,
+                                                parent_id,
+                                                stage,
+                                                particle_bank.walk_seed(),
+                                                &mut particle_bank,
+                                                welford_worker.importance.as_deref_mut(),
+                                                aim,
+                                            );
+                                            if let Some(p) = parent {
+                                                lineage.resize(particle_bank.len(), p);
+                                            }
                                         }
                                         continue;
                                     }
+                                    // A class-folded tally scores under the
+                                    // walk's class; a shutdown dose run's
+                                    // neutrons score nothing at all.
+                                    welford_worker.class = particle.decay_class;
+                                    let base_ctx = match (&dose, unclassed) {
+                                        (None, _) => transport_ctx,
+                                        (Some(_), _) if !dose_ctxs.is_empty() => &dose_ctxs
+                                            [particle.configuration as usize]
+                                            [usize::from(!unclassed)],
+                                        (Some(_), true) => &quiet_ctx,
+                                        (Some(_), false) => transport_ctx,
+                                    };
+                                    // A copy's weight counts for its class's
+                                    // factor against the windows and on an
+                                    // importance pass's ledger.
+                                    let factor = match &dose {
+                                        Some(d) if !unclassed => d.factor(particle.decay_class),
+                                        _ => 1.0,
+                                    };
+                                    let factored_ctx;
+                                    let walk_ctx = if factor == 1.0 {
+                                        base_ctx
+                                    } else {
+                                        factored_ctx = TransportCtx {
+                                            window_factor: factor,
+                                            ..*base_ctx
+                                        };
+                                        &factored_ctx
+                                    };
+                                    // A decay photon's copy draws its flights
+                                    // from a stream of its own, as it does its
+                                    // collisions, so the copies of one photon in
+                                    // several views share every random number
+                                    // (common random numbers), and the history's
+                                    // stream is left as it was.
+                                    let mut copy_rng;
+                                    let walk_rng: &mut FastRng = if dose.is_some() && !unclassed {
+                                        copy_rng = FastRng::new(yamc_rng::expand_seed(
+                                            yamc_rng::secondary_seed(
+                                                particle_bank.walk_seed(),
+                                                u32::MAX,
+                                            ),
+                                        ));
+                                        &mut copy_rng
+                                    } else {
+                                        &mut *rng
+                                    };
 
                                     // Every walk opens its own track.
                                     let me = parent.map(|parent| {
@@ -3412,9 +5881,10 @@ impl Model {
                                         let p = &particle;
                                         let cell = self
                                             .geometry
-                                            .find_cell_index_along(
+                                            .find_cell_index_along_in(
                                                 (p.position[0], p.position[1], p.position[2]),
                                                 p.direction,
+                                                p.configuration as usize,
                                             )
                                             .and_then(|i| self.geometry.cells()[i].cell_id);
                                         tracker.record_birth(
@@ -3435,15 +5905,16 @@ impl Model {
                                     match tracking_mode {
                                         TrackingMode::Surface => {
                                             transport_particle(
-                                                transport_ctx,
+                                                walk_ctx,
                                                 &mut particle,
-                                                rng,
+                                                walk_rng,
                                                 &mut pcg_state,
                                                 tracker,
                                                 neighbor_lists,
                                                 &mut particle_bank,
                                                 particle_idx,
                                                 &mut welford_worker,
+                                                &mut thread_photon_xs,
                                             );
                                         }
                                         TrackingMode::Woodcock | TrackingMode::Hybrid => {
@@ -3454,7 +5925,7 @@ impl Model {
                                             // `cell_mean_chords_ref` is only
                                             // read when `hybrid` is true.
                                             transport_particle_woodcock(
-                                                transport_ctx,
+                                                walk_ctx,
                                                 &mut particle,
                                                 majorant_ref.expect(
                                                     "Woodcock majorant must be built for tracking_mode=Woodcock/Hybrid",
@@ -3462,13 +5933,14 @@ impl Model {
                                                 photon_majorant_ref,
                                                 cell_mean_chords_ref,
                                                 tracking_mode == TrackingMode::Hybrid,
-                                                rng,
+                                                walk_rng,
                                                 &mut pcg_state,
                                                 tracker,
                                                 neighbor_lists,
                                                 &mut particle_bank,
                                                 particle_idx,
                                                 &mut welford_worker,
+                                                &mut thread_photon_xs,
                                             );
                                         }
                                     }
@@ -3492,10 +5964,16 @@ impl Model {
                                 // Lock automatically released at end of scope.
 
                                 // Return state for the next iteration
-                                (particle_bank, thread_rng, thread_tracker, thread_neighbors)
+                                (
+                                    particle_bank,
+                                    thread_rng,
+                                    thread_tracker,
+                                    thread_neighbors,
+                                    thread_photon_xs,
+                                )
                             },
                         )
-                        .map(|(bank, _, tracker, _)| (tracker.into_storage(), bank.ww_counts()))
+                        .map(|(bank, _, tracker, _, _)| (tracker.into_storage(), bank.ww_counts()))
                         .reduce(
                             || (TrackStorage::new(), WeightWindowCounts::default()),
                             |(mut a, mut wa), (b, wb)| {
@@ -3536,7 +6014,7 @@ impl Model {
                     let ttb = photon_diag::TTB_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
                     let pe = photon_diag::PE_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
                     println!(
-                        "  Batch {} done in {:.3}s | particles: {} ({:.1}/source) | collisions: {} | D1S: {} | fluor: {} | TTB: {} | PE: {}",
+                        "  Batch {} done in {:.3}s | particles: {} ({:.1}/source) | collisions: {} | N1S: {} | fluor: {} | TTB: {} | PE: {}",
                         batch + 1,
                         batch_secs,
                         n_secondary,
@@ -3565,6 +6043,9 @@ impl Model {
                 // Per-tally stream lines for this batch, collected for the
                 // in-place live render below (printed directly in non-live mode).
                 let mut stream_lines: Vec<String> = Vec::new();
+                // How many times the histories so far the convergence targets
+                // need, for the plain-mode progress line (root only).
+                let mut targets_ratio: Option<f64> = None;
                 if any_welford {
                     let elapsed = transport_loop_start.elapsed_secs();
                     // Per-tally aggregate moments for THIS rank. Under MPI they are
@@ -3738,6 +6219,12 @@ impl Model {
                                     });
                                 }
                             }
+                            targets_ratio = convergence_targets_ratio(
+                                &folded,
+                                &tallies,
+                                &self.convergence_targets,
+                                &bin_errors,
+                            );
                             decision[0] = if convergence_targets_met(
                                 &folded,
                                 &tallies,
@@ -3752,6 +6239,12 @@ impl Model {
                         mpi_ctx.broadcast_f64(&mut decision, 0);
                         decision[0] > 0.5
                     } else {
+                        targets_ratio = convergence_targets_ratio(
+                            &local_aggs,
+                            &tallies,
+                            &self.convergence_targets,
+                            &bin_errors,
+                        );
                         convergence_targets_met(
                             &local_aggs,
                             &tallies,
@@ -3862,6 +6355,33 @@ impl Model {
                     }
                 }
 
+                // --- Plain-mode progress for an uncapped run with a stop condition ---
+                // A capped run prints a line per chunk and a run with no stop
+                // condition prints from its convergence checkpoints; a run that
+                // stops on max_runtime or convergence targets would otherwise
+                // print nothing until it ends when stdout is not a terminal (a
+                // log file, nohup, CI). Same doubling schedule as the
+                // until-converged line, with the time left of max_runtime and
+                // the targets' projection.
+                if is_root
+                    && !panel_active
+                    && self.verbose.eta
+                    && settings.total_particles.is_none()
+                    && !until_converged
+                {
+                    let elapsed = transport_loop_start.elapsed_secs();
+                    if elapsed >= next_status {
+                        println!(
+                            "Progress: {} particles  elapsed {}{}",
+                            particles_before_chunk,
+                            format_secs(elapsed),
+                            stop_condition_eta(settings.max_runtime, targets_ratio, elapsed)
+                        );
+                        let _ = std::io::stdout().flush();
+                        next_status = (elapsed * 2.0).max(elapsed + 1.0).min(elapsed + 60.0);
+                    }
+                }
+
                 // Live in-place render at this chunk boundary. Refresh the
                 // tally snapshot (the heartbeat shows its age) and redraw
                 // progress/ETA + tally under the panel lock, so the boundary
@@ -3937,21 +6457,22 @@ impl Model {
         // or Welford are left alone -- their sum / sum_sq /
         // mean / m2 have already been populated by accumulate_batch in
         // the per-batch loop above.
+        // Where the run's scores came from, when it traced them.
+        let mut score_origins: Option<yamc_tallies::origins::OriginTally> = None;
         if any_welford {
             let combined: Option<yamc_tallies::welford::WelfordWorkerState> = welford_workers
                 .into_iter()
-                .map(|m| m.into_inner())
+                .map(|m| CachePadded::into_inner(m).into_inner())
                 .reduce(|a, b| a.combine(b));
             if let Some(mut combined) = combined {
-                let raw_sums = combined.take_raw_sums();
+                self.last_importance = combined.importance.take().map(|state| state.tally);
+                score_origins = combined.origins.take().map(|state| state.tally);
                 let mut global_stats = combined.finalize();
-                // A replay hands back its folded statistics as they are: the
-                // tallies' own layout is the raw one, not the folded.
-                if let Some(out) = replay_out.take() {
-                    *out = Some(ReplayStats {
-                        per_tally: std::mem::take(&mut global_stats.per_tally),
-                        raw_sums,
-                    });
+                // A shutdown dose run hands back its folded statistics as
+                // they are: the tallies' own layout is the raw one, not the
+                // folded.
+                if let (Some(out), Some(d)) = (dose_out.take(), &dose) {
+                    *out = Some(d.finish(std::mem::take(&mut global_stats.per_tally)));
                 }
                 // Under MPI each rank's Welford state covers only its own
                 // particle range. Gather the per-rank raw (mean, m2, n)
@@ -4105,24 +6626,104 @@ impl Model {
         // the run's totals.
         let mut ww_counts = sum_weight_window_counts(&mpi_ctx, &ww_counts);
         ww_counts.split_budget = crate::transport::WW_SPLIT_BUDGET_PER_HISTORY as u64;
-        let windowed = !self.weight_windows().is_empty();
-        self.last_weight_window_counts = windowed.then_some(ww_counts);
+        // A shutdown dose run's own windows count as the model's would; a
+        // generation's passes run under stand-ins, which are counted (what a
+        // pass's history costs) but not checked.
+        let windowed = !self.weight_windows().is_empty()
+            || dose_options
+                .as_ref()
+                .is_some_and(|o| o.windows.is_some() && !o.generation);
+        let generation_pass = dose_options
+            .as_ref()
+            .is_some_and(|o| o.windows.is_some() && o.generation);
+        self.last_weight_window_counts = (windowed || generation_pass).then_some(ww_counts);
         self.last_weight_window_coverage = window_coverage;
+        let window_maps = sum_weight_window_maps(
+            &mpi_ctx,
+            ww_map_accumulators
+                .iter()
+                .zip(self.weight_windows())
+                .map(|(acc, w)| acc.snapshot(w))
+                .collect(),
+        );
+        self.last_weight_window_maps = window_maps;
+        let score_origins = score_origins.map(|o| sum_score_origins(&mpi_ctx, o));
+        let mut run_findings = if windowed {
+            crate::ww_diagnose::check_run(
+                &ww_counts,
+                &self.last_weight_window_coverage,
+                &self.weight_windows(),
+                &self.last_weight_window_maps,
+            )
+        } else {
+            Vec::new()
+        };
+        if let Some(origins) = &score_origins {
+            let labels: Vec<String> = self
+                .tallies
+                .iter()
+                .enumerate()
+                .map(|(i, t)| Self::tally_label(i, t))
+                .collect();
+            run_findings.extend(crate::ww_diagnose::check_score_origins(
+                origins,
+                &self.weight_windows(),
+                &labels,
+            ));
+            let mut offset = 0usize;
+            for map in self.last_weight_window_maps.iter_mut() {
+                let n = map.n_bins();
+                map.score_origins =
+                    crate::ww_maps::ScoreOriginShares::from_origins(origins, offset, n, &labels);
+                offset += n;
+            }
+        }
+        self.last_score_origins = score_origins;
+        // The tallies against the windows' generation's estimates of them.
+        if windowed && dose_options.is_none() && !self.generation_tally_estimates.is_empty() {
+            let run: Vec<crate::ww_diagnose::TallyEstimate> = self
+                .tallies
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (Self::tally_label(i, t), t))
+                .filter(|(label, _)| {
+                    self.generation_tally_estimates
+                        .iter()
+                        .any(|g| &g.tally == label)
+                })
+                .map(|(label, t)| crate::ww_diagnose::TallyEstimate {
+                    tally: label,
+                    mean: t.get_mean(),
+                    std_dev: t.get_std_dev(),
+                    n_histories: t.get_n_histories(),
+                })
+                .collect();
+            run_findings.extend(crate::ww_diagnose::check_generation_agreement(
+                &run,
+                &self.generation_tally_estimates,
+            ));
+        }
 
         // Only root rank prints the summary (or all ranks if single process),
         // and only when the `summary` verbose flag is set.
         if is_root && self.verbose.summary {
+            // A shutdown dose run's statistics are folded per step and handed
+            // back in its DoseResult; its tallies' own accumulators stay empty,
+            // so their per-tally lines would read zero.
             self.print_run_summary(
                 elapsed_secs,
                 data_load_secs,
                 transport_secs,
                 total_particles,
                 particles_per_second,
+                dose_plan.is_none(),
             );
         }
         if is_root && windowed {
-            self.report_weight_windows(&ww_counts);
+            self.report_weight_windows(&ww_counts, &run_findings);
         }
+        window_findings.extend(run_findings);
+        self.last_weight_window_findings = window_findings;
 
         // Collect lost particles into the model
         let total_lost = lost_particle_count.load(std::sync::atomic::Ordering::Relaxed);
@@ -4134,14 +6735,6 @@ impl Model {
             );
         }
 
-        if let (Some(out), Some(pool)) = (capture_out.take(), capture_pool) {
-            *out = Some(Captured::from_raw(
-                pool.into_iter().flat_map(|m| m.into_inner()).collect(),
-                &nuclide_registry,
-                global_particle_id.load(std::sync::atomic::Ordering::Relaxed),
-            ));
-        }
-
         // Merge all collected tracks from all batches
         let all_storages = all_tracks.into_inner().unwrap();
         let mut merged = TrackStorage::new();
@@ -4150,8 +6743,9 @@ impl Model {
         }
         merged.sort();
 
-        // Print tracking summary if enabled
-        if print_tracking_summary && is_root && !merged.tracks.is_empty() {
+        // Print tracking summary if enabled, with the "summary" verbosity, so
+        // verbose=[] keeps a run with capture_tracks silent.
+        if print_tracking_summary && is_root && self.verbose.summary && !merged.tracks.is_empty() {
             println!(
                 "Tracked {} particles from {} histories with {} total events",
                 merged.tracks.len(),
@@ -4172,8 +6766,11 @@ impl Model {
     /// playing roulette inside the windows, or windows that never acted. The causes they name are
     /// in the windows, which the user controls; the limits themselves are not
     /// settings.
-    fn report_weight_windows(&self, c: &WeightWindowCounts) {
-        let budget = c.split_budget;
+    fn report_weight_windows(
+        &self,
+        c: &WeightWindowCounts,
+        findings: &[crate::ww_diagnose::Finding],
+    ) {
         if self.verbose.summary {
             println!(
                 "Weight windows: {} splits ({} copies, {} capped at max_split), {} of {} \
@@ -4195,38 +6792,11 @@ impl Model {
                 c.max_particles_per_history,
             );
         }
-        if c.histories > 0
-            && c.histories_at_split_budget as f64 >= SPLIT_BUDGET_WARN_SHARE * c.histories as f64
+        for f in findings
+            .iter()
+            .filter(|f| f.severity == crate::ww_diagnose::Severity::Warning)
         {
-            eprintln!(
-                "WARNING: {} of {} histories ({:.1}%) reached the weight-window split budget of \
-                 {budget} copies, which refused {} more. Tallies stay unbiased, but what these \
-                 histories reach last gets fewer, heavier particles, and this many histories at \
-                 the budget usually means the windows split far more than the flux falls: they \
-                 drop faster than the flux from voxel to voxel, or sit far below the source \
-                 weight.",
-                c.histories_at_split_budget,
-                c.histories,
-                100.0 * c.histories_at_split_budget as f64 / c.histories as f64,
-                c.splits_cut_short,
-            );
-        }
-        if c.weight_floor_roulettes > 0 {
-            eprintln!(
-                "WARNING: the weight floor played {} roulettes inside the windows, which killed \
-                 {} particles. The roulette keeps the tallies unbiased, but a floor above the \
-                 windows overrides them there. Set weight_floor below every window's lower \
-                 bound.",
-                c.weight_floor_roulettes, c.weight_floor_kills,
-            );
-        }
-        if c.checks == 0 && c.no_window > 0 {
-            eprintln!(
-                "WARNING: the weight windows acted at none of the {} collisions of their particle \
-                 types: every one was outside the window mesh or energy bins, or in a voxel \
-                 without a window, so the windows did nothing.",
-                c.no_window,
-            );
+            eprintln!("WARNING: {}", f.printed());
         }
     }
 
@@ -4240,6 +6810,7 @@ impl Model {
         transport_secs: f64,
         total_particles: usize,
         particles_per_second: u64,
+        tally_statistics: bool,
     ) {
         // Format numbers with thousand separators
         let format_with_commas = |n: u64| -> String {
@@ -4273,7 +6844,7 @@ impl Model {
         // against the converged state at end-of-run. Mesh / multi-bin
         // tallies also get min/median/max across nonzero per-bin FOMs so
         // the aggregate doesn't hide bin-level spread on dense meshes.
-        if !self.tallies.is_empty() {
+        if tally_statistics && !self.tallies.is_empty() {
             println!("Tally statistics:");
             for tally in &self.tallies {
                 let name = tally.name.as_deref().unwrap_or("(unnamed)");
@@ -4371,31 +6942,18 @@ impl Model {
     }
 }
 
-/// Distribute `particles_per_chunk` particles across MPI ranks
-/// (embarrassingly parallel decomposition over the per-chunk slice --
-/// each rank processes its share of `particles_per_chunk` particles
-/// each batch). Returns `(local_particles, particle_offset)` for the
-/// given rank.
-/// Whether every active convergence target is satisfied by these per-tally
-/// aggregate moments.
-///
-/// `aggs` is indexed like `tallies`. A target with no tally selector applies to
-/// every tally; one with a selector applies only to the tallies it names. All
-/// active targets must hold, so the run stops at the first checkpoint where the
-/// whole set is satisfied.
-///
-/// Shared by the single-process path and the MPI path (which passes the
-/// rank-folded moments), so both decide from one implementation and cannot
-/// drift on the metric formulas.
-pub(crate) fn convergence_targets_met(
+/// Each convergence target's statistic now, per tally it watches: the
+/// tally's relative error or standard deviation, the variance of its
+/// variance, or the bin relative error from `bin_errors` (NaN where that was
+/// not computed). Shared by [`convergence_targets_met`] and
+/// [`convergence_targets_ratio`].
+fn convergence_target_statistics<'t>(
     aggs: &[yamc_tallies::welford::AggMoments],
     tallies: &[&yamc_tallies::tally::Tally],
-    targets: &[yamc_tallies::ConvergenceTarget],
+    targets: &'t [yamc_tallies::ConvergenceTarget],
     bin_errors: &[f64],
-) -> bool {
-    if targets.is_empty() {
-        return false;
-    }
+) -> Vec<(&'t yamc_tallies::ConvergenceTarget, f64)> {
+    let mut statistics = Vec::new();
     for (ti, (agg, tally)) in aggs.iter().zip(tallies.iter()).enumerate() {
         let std = if agg.n >= 2 {
             let n = agg.n as f64;
@@ -4423,14 +6981,69 @@ pub(crate) fn convergence_targets_met(
                     bin_errors.get(ti).copied().unwrap_or(f64::NAN)
                 }
             };
-            if !target.is_satisfied_by(value) {
-                return false;
-            }
+            statistics.push((target, value));
         }
     }
-    true
+    statistics
 }
 
+/// Whether every active convergence target is satisfied by these per-tally
+/// aggregate moments (false when there are none).
+///
+/// `aggs` is indexed like `tallies`. A target with no tally selector applies to
+/// every tally; one with a selector applies only to the tallies it names. All
+/// active targets must hold, so the run stops at the first checkpoint where the
+/// whole set is satisfied.
+///
+/// Shared by the single-process path and the MPI path (which passes the
+/// rank-folded moments), so both decide from one implementation and cannot
+/// drift on the metric formulas.
+pub(crate) fn convergence_targets_met(
+    aggs: &[yamc_tallies::welford::AggMoments],
+    tallies: &[&yamc_tallies::tally::Tally],
+    targets: &[yamc_tallies::ConvergenceTarget],
+    bin_errors: &[f64],
+) -> bool {
+    !targets.is_empty()
+        && convergence_target_statistics(aggs, tallies, targets, bin_errors)
+            .iter()
+            .all(|(target, value)| target.is_satisfied_by(*value))
+}
+
+/// How many times the histories run so far the convergence targets need,
+/// projected from where each target's statistic stands: a relative error,
+/// standard deviation or bin relative error falls as 1/sqrt(n), and a
+/// variance of variance as 1/n. The largest ratio over the targets, at least
+/// 1, or `None` when there are no targets or a statistic cannot be projected
+/// yet (nothing scored).
+pub(crate) fn convergence_targets_ratio(
+    aggs: &[yamc_tallies::welford::AggMoments],
+    tallies: &[&yamc_tallies::tally::Tally],
+    targets: &[yamc_tallies::ConvergenceTarget],
+    bin_errors: &[f64],
+) -> Option<f64> {
+    if targets.is_empty() {
+        return None;
+    }
+    let mut ratio = 1.0_f64;
+    for (target, value) in convergence_target_statistics(aggs, tallies, targets, bin_errors) {
+        if !(value.is_finite() && value > 0.0 && target.threshold > 0.0) {
+            return None;
+        }
+        let power = match target.metric {
+            yamc_tallies::ConvergenceMetric::VarianceOfVariance => 1,
+            _ => 2,
+        };
+        ratio = ratio.max((value / target.threshold).powi(power));
+    }
+    Some(ratio)
+}
+
+/// Distribute `particles_per_chunk` particles across MPI ranks
+/// (embarrassingly parallel decomposition over the per-chunk slice --
+/// each rank processes its share of `particles_per_chunk` particles
+/// each batch). Returns `(local_particles, particle_offset)` for the
+/// given rank.
 fn mpi_decompose(particles_per_chunk: usize, mpi_rank: i32, mpi_size: i32) -> (usize, usize) {
     let particles_per_rank = particles_per_chunk / (mpi_size as usize);
     let extra_particles = particles_per_chunk % (mpi_size as usize);
@@ -4518,14 +7131,70 @@ pub(crate) fn derive_chunk_size(total_particles: usize, n_chunks: usize, batch: 
     }
 }
 
-/// Share of histories that may reach the weight-window split budget before
-/// the run warns. With DeGVR windows on 3D concrete, steel and air models, up
-/// to 1.5% of histories reached it. Lifting the budget a hundredfold there cut
-/// the deepest tally's error per history by up to a quarter, but transported
-/// up to about 80% more particles, so the run was no more efficient: below this
-/// share there is nothing to change. A large share usually means windows that
-/// split far more than the flux falls.
-const SPLIT_BUDGET_WARN_SHARE: f64 = 0.05;
+/// Sum each weight-window map over MPI ranks, so every rank holds the run's
+/// totals. Without MPI, or on one rank, unchanged.
+/// Sum the score origins of every MPI rank, so every rank holds the run's.
+fn sum_score_origins(
+    mpi_ctx: &crate::mpi_context::MpiContext,
+    origins: yamc_tallies::origins::OriginTally,
+) -> yamc_tallies::origins::OriginTally {
+    if mpi_ctx.size() <= 1 {
+        return origins;
+    }
+    // Ranks trace different origins: pad each rank's quadruples to the
+    // longest, with a tally that is not a number.
+    let mut flat = origins.to_flat();
+    let mut len = [flat.len() as u64];
+    let longest = mpi_ctx
+        .gather_u64(&len, 0)
+        .map_or(0, |all| all.into_iter().max().unwrap_or(0));
+    len[0] = longest;
+    mpi_ctx.broadcast_u64(&mut len, 0);
+    flat.resize(len[0] as usize, f64::NAN);
+    let mut total = yamc_tallies::origins::OriginTally::new(origins.by_tally.len());
+    let mut merged = Vec::new();
+    if let Some(all) = mpi_ctx.gather_f64(&flat, 0) {
+        total.add_flat(&all);
+        merged = total.to_flat();
+    }
+    let mut n = [merged.len() as u64];
+    mpi_ctx.broadcast_u64(&mut n, 0);
+    merged.resize(n[0] as usize, f64::NAN);
+    mpi_ctx.broadcast_f64(&mut merged, 0);
+    let mut out = yamc_tallies::origins::OriginTally::new(origins.by_tally.len());
+    out.add_flat(&merged);
+    out
+}
+
+fn sum_weight_window_maps(
+    mpi_ctx: &crate::mpi_context::MpiContext,
+    mut maps: Vec<crate::ww_maps::WeightWindowMap>,
+) -> Vec<crate::ww_maps::WeightWindowMap> {
+    if mpi_ctx.size() <= 1 {
+        return maps;
+    }
+    for map in &mut maps {
+        let n = map.counts.len();
+        let bins = map.n_bins();
+        let mut local: Vec<u64> = map.counts.clone();
+        local.extend(&map.log_above_sum);
+        local.extend(&map.log_below_sum);
+        let k = local.len();
+        let mut total = vec![0u64; k];
+        if let Some(all) = mpi_ctx.gather_u64(&local, 0) {
+            for rank in all.chunks_exact(k) {
+                for (t, &v) in total.iter_mut().zip(rank) {
+                    *t = t.wrapping_add(v);
+                }
+            }
+        }
+        mpi_ctx.broadcast_u64(&mut total, 0);
+        map.counts.copy_from_slice(&total[..n]);
+        map.log_above_sum.copy_from_slice(&total[n..n + bins]);
+        map.log_below_sum.copy_from_slice(&total[n + bins..]);
+    }
+    maps
+}
 
 /// Sum `counts` over MPI ranks (the per-history maxima take the largest), so
 /// every rank holds the run's totals. Without MPI, or on one rank, a copy.
@@ -4553,6 +7222,8 @@ fn sum_weight_window_counts(
         c.roulette_survivals,
         c.weight_floor_roulettes,
         c.weight_floor_kills,
+        c.crossing_checks,
+        c.split_copies_into_void,
     ];
     let k = local.len();
     let mut out = local;
@@ -4575,6 +7246,8 @@ fn sum_weight_window_counts(
                 roulette_survivals: rank[12],
                 weight_floor_roulettes: rank[13],
                 weight_floor_kills: rank[14],
+                crossing_checks: rank[15],
+                split_copies_into_void: rank[16],
                 split_budget: 0,
             });
         }
@@ -4595,6 +7268,8 @@ fn sum_weight_window_counts(
             t.roulette_survivals,
             t.weight_floor_roulettes,
             t.weight_floor_kills,
+            t.crossing_checks,
+            t.split_copies_into_void,
         ];
     }
     mpi_ctx.broadcast_u64(&mut out, 0);
@@ -4614,6 +7289,8 @@ fn sum_weight_window_counts(
         roulette_survivals: out[12],
         weight_floor_roulettes: out[13],
         weight_floor_kills: out[14],
+        crossing_checks: out[15],
+        split_copies_into_void: out[16],
         split_budget: counts.split_budget,
     }
 }
@@ -4670,13 +7347,635 @@ pub struct DeGVRReport {
     /// The estimated optical depth an automatic N came from; `None` when N
     /// was given.
     pub optical_depth: Option<f64>,
-    /// The analog pass at density / N.
+    /// The analog pass at density / N. On an adapted mesh guided by its
+    /// probe (see [`WindowMeshAdaptation::probe_guided`]), which runs no flux
+    /// passes of its own, the probe's.
     pub fiducial: DeGVRPass,
-    /// The pass at density / (N/2) under the fiducial windows.
+    /// The pass at density / (N/2) under the fiducial windows. On an
+    /// adapted mesh guided by its probe, the probe's.
     pub asymptotic: DeGVRPass,
+    /// With an automatic grouping, the fine group edges each particle's flux
+    /// was scored in by both passes, in `particles` order; the windows carry
+    /// the merged groups as their `energy_bins`. Empty when the groups were
+    /// given (and when reading a report written before this was recorded).
+    #[serde(default)]
+    pub fine_energy_bins: Vec<Option<Vec<f64>>>,
+    /// Per particle, in `particles` order, the relative error of each window
+    /// bin's extrapolated flux, in the windows' bin order (see
+    /// [`WeightWindowGeneratorDeGVR::extrapolation_relative_error`]); NaN for a
+    /// bin without a window. Saved windows keep their own particle's as a
+    /// column of the Arrow file rather than in the JSON, so it is skipped
+    /// here; empty for windows saved before it was recorded.
+    #[serde(skip)]
+    pub window_relative_error: Vec<Vec<f64>>,
+    /// Per particle, in `particles` order, the factor the windows were scaled
+    /// by so the source particles start at their survival weight (see
+    /// [`crate::variance_reduction::WeightWindowBounds::normalise_at_births`]):
+    /// 1 for a point source at the flux peak, `None` for a particle no source
+    /// emits (secondary photons), whose windows keep their scaling to the
+    /// flux peak.
+    #[serde(default)]
+    pub source_scale: Vec<Option<f64>>,
+    /// For local windows (generated with `targets`), how: the reverse pass,
+    /// the density ramp and the corridor. `fiducial` is then the forward
+    /// analog pass and `asymptotic` the last, full-density pass of the ramp.
+    #[serde(default)]
+    pub local: Option<LocalGeneration>,
+    /// With `importance`, the full-density pass that estimated the
+    /// windows' forward importances.
+    #[serde(default)]
+    pub importance: Option<DeGVRPass>,
+    /// The tallies that pass credited, by name: the model's own, so the
+    /// windows serve them. Empty when it credited the flux in the window
+    /// mesh instead (a model without tallies, or none of whose tallies
+    /// scored).
+    #[serde(default)]
+    pub importance_tallies: Vec<String>,
+    /// The model's tallies as the importance pass estimated them, pooled
+    /// over its sub-passes (an unbiased estimate under other windows than
+    /// the ones returned), for a run to compare its own with
+    /// ([`crate::ww_diagnose::check_generation_agreement`]). Tallies of more
+    /// than [`crate::ww_diagnose::MAX_ESTIMATE_BINS`] bins are left out.
+    /// Empty without an importance pass, or when it ran none of the model's
+    /// tallies.
+    #[serde(default)]
+    pub tally_estimates: Vec<crate::ww_diagnose::TallyEstimate>,
+    /// The model's tallies the importance pass never scored, by name: their
+    /// scores were never credited, so the windows do not aim at them.
+    #[serde(default)]
+    pub importance_unreached: Vec<String>,
+    /// Per particle, the share of its window bins whose window came from an
+    /// importance; the rest took theirs from the weight that entered them,
+    /// or have none. Empty without an importance pass.
+    #[serde(default)]
+    pub importance_known_share: Vec<f64>,
+    /// Per particle, how many of its windows were lowered as isolated peaks:
+    /// more than `max_split` above the median of their neighbours (see
+    /// [`crate::variance_reduction::WeightWindowBounds::clamp_isolated_windows`]).
+    /// Empty without an importance pass.
+    #[serde(default)]
+    pub importance_peaks_lowered: Vec<usize>,
+    /// Per particle, how many of its windows were raised as isolated
+    /// troughs: more than `max_split` cubed below the median of their
+    /// neighbours. The windows the source particles start in are never
+    /// moved. Empty without an importance pass.
+    #[serde(default)]
+    pub importance_troughs_raised: Vec<usize>,
+    /// Per particle, how many windows of bins without an importance were
+    /// raised to the lowest window an importance set in their energy group.
+    /// Empty without an importance pass.
+    #[serde(default)]
+    pub importance_unresolved_raised: Vec<usize>,
+    /// Whether the importance pass weighed its tally scores by the means an
+    /// adapted mesh's probe measured, in place of a first sub-pass measuring
+    /// them (see [`Model::generate_weight_windows_on_adapted_mesh`]).
+    #[serde(default)]
+    pub importance_tally_means_from_probe: bool,
+    /// How the window mesh was chosen, when the generation chose it (see
+    /// [`Model::generate_weight_windows_on_adapted_mesh`]); `None` for a mesh
+    /// the generator was given.
+    #[serde(default)]
+    pub mesh: Option<WindowMeshAdaptation>,
+    /// Whether the model's photons were its decay photons
+    /// (`use_decay_photons`): their windows aim at the dose of every emitter
+    /// as the run scores it, before any time correction.
+    #[serde(default)]
+    pub decay_photons: bool,
+}
+
+/// How [`Model::generate_weight_windows_on_adapted_mesh`] chose the window
+/// mesh.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct WindowMeshAdaptation {
+    /// The probe mesh's voxels along x, y and z, near cubes over the
+    /// geometry's bounding box; `None` without a probe (a generation without
+    /// the importance pass, or with `targets`), whose mesh is
+    /// [`Model::default_window_mesh`].
+    pub probe_shape: Option<[usize; 3]>,
+    /// Wall-clock seconds the probe generation took; 0 without one.
+    pub probe_seconds: f64,
+    /// Along x, y and z, the importance gradient (e-folds per cm) below
+    /// which [`WINDOW_MESH_GRADIENT_QUANTILE`] of the response crossed the
+    /// probe's voxel faces; zero along an axis no response crossed. `None`
+    /// without a probe or when it resolved no importance, and the mesh is
+    /// [`Model::default_window_mesh`].
+    pub gradient: Option<[f64; 3]>,
+    /// The chosen mesh's voxel widths along x, y and z, cm.
+    pub widths: [f64; 3],
+    /// Whether the probe's windows stood in for the chosen mesh's flux
+    /// passes, with its importance pass refining under them: a model with
+    /// tallies whose probe's flux passes reached their relative error.
+    /// Otherwise the chosen mesh ran its own flux passes.
+    #[serde(default)]
+    pub probe_guided: bool,
+}
+
+/// How local windows were generated; see `Model::generate_weight_windows`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LocalGeneration {
+    /// The target cells' ids.
+    pub targets: Vec<u32>,
+    /// The analog pass at density / N from the targets.
+    pub reverse: DeGVRPass,
+    /// Each pass of the density ramp, with its density factor.
+    pub ramp: Vec<(f64, DeGVRPass)>,
+    /// Voxels in the corridor, and voxels both analog passes scored.
+    pub corridor_voxels: usize,
+    pub scored_voxels: usize,
+    /// For a coupled run's windows, the full-density pass that estimated the
+    /// neutrons' and photons' forward importances for the targets.
+    #[serde(default)]
+    pub importance: Option<DeGVRPass>,
+}
+
+/// Most voxels a window mesh the generation chooses has (see
+/// `Model::default_window_mesh` and
+/// `Model::generate_weight_windows_on_adapted_mesh`): beyond this its voxels
+/// are made wider. A 3 m concrete bioshield's tokamak hall, 42 m across, then
+/// has cubes about 1 m wide.
+///
+/// The passes that generate windows split particles to fill every voxel
+/// alike, so a history's particles grow with the voxels and, within a time
+/// budget, each voxel's statistics fall as the voxels grow. On the benchmark
+/// suite, meshes of 250,000 voxels (10 cm in a labyrinth, 1.7 cm around a
+/// tungsten shield) ran their importance passes at 7,000 to 10,000 particles
+/// a history, resolved few voxels' importances in 15 minutes, and gave windows
+/// no better than analog; around the tungsten shield, 41,000 to 48,000 voxels
+/// gave about 400 to 500 times analog's figure of merit.
+pub const DEFAULT_WINDOW_MESH_MAX_VOXELS: usize = 50_000;
+
+/// Voxels of the probe mesh
+/// `Model::generate_weight_windows_on_adapted_mesh` measures the importance
+/// gradients on: coarse enough for a short generation to resolve it.
+pub const WINDOW_MESH_PROBE_VOXELS: usize = 8_000;
+
+/// The share of a generation's time budget its probe takes (see
+/// `Model::generate_weight_windows_on_adapted_mesh`).
+pub const WINDOW_MESH_PROBE_SHARE: f64 = 0.2;
+
+/// The relative error the probe's flux passes stop at, at the least, when
+/// the model has tallies to credit: the probe only has to find the shape of
+/// the importance, which its importance pass measures.
+pub const WINDOW_MESH_PROBE_RELATIVE_ERROR: f64 = 0.2;
+
+/// The share of the probe's importance pass spent exploring under its flux
+/// windows before it refines under windows from what it found.
+pub const WINDOW_MESH_PROBE_EXPLORE_SHARE: f64 = 0.08;
+
+/// The relative error of the credited tallies at which the probe's
+/// importance pass stops refining.
+pub const WINDOW_MESH_PROBE_IMPORTANCE_TARGET: f64 = 0.1;
+
+/// The relative error of the credited tallies at which the importance pass
+/// on an adapted mesh stops, once past its floor.
+pub const WINDOW_MESH_IMPORTANCE_TARGET: f64 = 0.03;
+
+/// The importance pass on an adapted mesh runs at least this many times the
+/// probe's time before it rebuilds its windows and stops on its target.
+/// On five suite cases (photons through tungsten and an offset concrete duct,
+/// neutrons along a straight and an offset duct, a coupled steel and water
+/// shield), one and a half times kept the figure of merit of three times
+/// (0.94 to 1.15 of it, within the runs' scatter) for 30% to 50% less
+/// generation time, the floor being what ended every one of these passes;
+/// three quarters lost about 30% of it on three of the five.
+pub const WINDOW_MESH_IMPORTANCE_FLOOR: f64 = 1.5;
+
+/// The importance pass on an adapted mesh runs at most this many times the
+/// probe's time.
+pub const WINDOW_MESH_IMPORTANCE_CAP: f64 = 6.0;
+
+/// The share of the response, by the score crossing each voxel face, whose
+/// importance gradient an adapted window mesh resolves to
+/// [`WINDOW_MESH_EFOLDS_PER_VOXEL`] e-folds per voxel (see
+/// `Model::generate_weight_windows_on_adapted_mesh`). Lower shares let the
+/// steep few percent (a shield face, a duct wall) set no voxel width at all.
+pub const WINDOW_MESH_GRADIENT_QUANTILE: f64 = 0.95;
+
+/// The fall of importance, in e-folds, across an adapted window mesh's voxel
+/// along each axis (see `Model::generate_weight_windows_on_adapted_mesh`): a
+/// fivefold fall. An e-fold per voxel gave concrete shields five to ten times
+/// the voxels of mean-free-path cubes, more than a generation's passes could
+/// resolve in their time, and on the benchmark suite lost to them.
+pub const WINDOW_MESH_EFOLDS_PER_VOXEL: f64 = 1.6;
+
+/// Most times wider than its narrowest an adapted window mesh's voxels are
+/// along any axis: a gradient measured on few voxel faces cannot stretch the
+/// mesh into slabs.
+pub const WINDOW_MESH_MAX_ASPECT: f64 = 8.0;
+
+/// Fewest voxels a default window mesh has: a thin or transparent geometry
+/// still gets windows that vary across it.
+pub const DEFAULT_WINDOW_MESH_MIN_VOXELS: usize = 1_000;
+
+/// Steps per e-fold of the grid the windows a generation pass runs under are
+/// snapped to (see `Model::scaled_for_a_pass`): 2^20, so a window moves by at
+/// most 5e-7 of itself, and windows a few last bits apart (about 1e-16 of
+/// themselves) land on the same step but once in billions.
+const PASS_WINDOW_STEPS_PER_EFOLD: f64 = 1_048_576.0;
+
+/// What a coupled local generation carries from its ramp to its importance
+/// pass, for the report.
+struct CoupledReport {
+    density_reduction: f64,
+    optical_depth: Option<f64>,
+    forward: DeGVRPass,
+    final_pass: DeGVRPass,
+    local: LocalGeneration,
+    last_error: Vec<f64>,
+}
+
+/// Window bins entered fewer times than this in the importance pass, or
+/// whose entries went on to score fewer times than
+/// [`IMPORTANCE_MIN_SCORED`], keep their reference window (see
+/// `Model::coupled_importance_windows`): a ratio of few entries or few scores
+/// is mostly noise.
+pub(crate) const IMPORTANCE_MIN_ENTRIES: u64 = 20;
+
+/// See [`IMPORTANCE_MIN_ENTRIES`].
+pub(crate) const IMPORTANCE_MIN_SCORED: u64 = 10;
+
+/// Bins whose entries and turns went on to score fewer times than this get
+/// no direction lobe: the direction of a mean resultant from a few scores
+/// is mostly noise, and a lobe from it would turn windows the wrong way.
+pub(crate) const IMPORTANCE_LOBE_MIN_SCORED: u64 = 30;
+
+/// Fine bins whose entries went on to score fewer times than this take no
+/// part in merging automatic groups of windows from importances: at about
+/// 1/sqrt(30) their importances are good to 20%, inside the window ratio.
+const IMPORTANCE_MERGE_MIN_SCORED: u64 = 30;
+
+/// Voxels along each axis for about `voxels` near cubes over `extent` (cm),
+/// at least one per axis.
+fn near_cubes(extent: [f64; 3], voxels: usize) -> [usize; 3] {
+    let h = (extent.iter().product::<f64>() / voxels.max(1) as f64).cbrt();
+    extent.map(|e| ((e / h).round() as usize).max(1))
+}
+
+/// Along x, y and z, the gradient of `windows` on `mesh` (e-folds per cm)
+/// below which `quantile` of the response crosses the voxel faces, from what
+/// an importance pass credited each window's bins (`credit`, one per
+/// window). Each pair of neighbouring bins in an energy group, both with a
+/// window and an importance resting on at least
+/// [`IMPORTANCE_MERGE_MIN_SCORED`] scores, weighs by the geometric mean of
+/// their scores. Its step between the two, in e-folds, is first shortened
+/// by its noise, at least `sqrt(1/n_a + 1/n_b)` for `n` scores each, so a
+/// step within that reads as no gradient. (Split copies make a bin's scores
+/// correlated, so its importance is noisier than that: a probe too short to
+/// resolve its importances overstates their gradients, and the mesh comes
+/// out finer than it needs, within the voxel limit.) Zero along an axis no
+/// response crossed.
+fn importance_gradients(
+    mesh: &yamc_tallies::RegularRectangularMesh,
+    windows: &[crate::variance_reduction::WeightWindowBounds],
+    credit: &[BinCredit],
+    quantile: f64,
+) -> [f64; 3] {
+    let [nx, ny, nz] = mesh.shape();
+    let nv = nx * ny * nz;
+    let width = mesh.width();
+    std::array::from_fn(|axis| {
+        let stride = [1, nx, nx * ny][axis];
+        let along = [nx, ny, nz][axis];
+        let mut pairs: Vec<(f64, f64)> = Vec::new();
+        for (w, c) in windows.iter().zip(credit) {
+            let lower = &w.lower_bounds;
+            if c.score.len() != lower.len() || c.scored.len() != lower.len() || nv == 0 {
+                continue;
+            }
+            for g in 0..lower.len() / nv {
+                for v in 0..nv {
+                    if (v / stride) % along + 1 >= along {
+                        continue;
+                    }
+                    let (a, b) = (g * nv + v, g * nv + v + stride);
+                    let (na, nb) = (c.scored[a], c.scored[b]);
+                    let weight = (c.score[a] * c.score[b]).sqrt();
+                    if lower[a] > 0.0
+                        && lower[b] > 0.0
+                        && na >= IMPORTANCE_MERGE_MIN_SCORED
+                        && nb >= IMPORTANCE_MERGE_MIN_SCORED
+                        && weight > 0.0
+                        && weight.is_finite()
+                    {
+                        let noise = (1.0 / na as f64 + 1.0 / nb as f64).sqrt();
+                        let step = ((lower[b] / lower[a]).ln().abs() - noise).max(0.0);
+                        pairs.push((step / width[axis], weight));
+                    }
+                }
+            }
+        }
+        weighted_quantile(&mut pairs, quantile)
+    })
+}
+
+/// The `quantile` of `(value, weight)` pairs by weight: the least value with
+/// at least that share of the weight at or below it. Zero without weight.
+fn weighted_quantile(pairs: &mut [(f64, f64)], quantile: f64) -> f64 {
+    let total: f64 = pairs.iter().map(|p| p.1).sum();
+    if !(total > 0.0 && total.is_finite()) {
+        return 0.0;
+    }
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut below = 0.0;
+    for &(value, weight) in pairs.iter() {
+        below += weight;
+        if below >= quantile * total {
+            return value;
+        }
+    }
+    pairs.last().map_or(0.0, |p| p.0)
+}
+
+/// Voxels along x, y and z for a window mesh over `extent` (cm) whose
+/// importance falls `gradient` e-folds per cm along each axis:
+/// [`WINDOW_MESH_EFOLDS_PER_VOXEL`] e-folds per voxel (the whole extent along
+/// an axis without a gradient), no axis's
+/// voxels more than [`WINDOW_MESH_MAX_ASPECT`] times wider than another's,
+/// then widened or narrowed alike to between
+/// [`DEFAULT_WINDOW_MESH_MIN_VOXELS`] and [`DEFAULT_WINDOW_MESH_MAX_VOXELS`]
+/// voxels (as near as whole voxels allow).
+fn adapted_window_shape(extent: [f64; 3], gradient: [f64; 3]) -> [usize; 3] {
+    let mut h: [f64; 3] = std::array::from_fn(|a| {
+        if gradient[a] > 0.0 && gradient[a].is_finite() {
+            (WINDOW_MESH_EFOLDS_PER_VOXEL / gradient[a]).min(extent[a])
+        } else {
+            extent[a]
+        }
+    });
+    let narrowest = h.iter().copied().fold(f64::INFINITY, f64::min);
+    for w in h.iter_mut() {
+        *w = w.min(WINDOW_MESH_MAX_ASPECT * narrowest);
+    }
+    let shape_of = |h: &[f64; 3]| -> [usize; 3] {
+        std::array::from_fn(|a| ((extent[a] / h[a]).round() as usize).max(1))
+    };
+    for _ in 0..200 {
+        let shape = shape_of(&h);
+        let n = shape.iter().product::<usize>();
+        let factor = if n > DEFAULT_WINDOW_MESH_MAX_VOXELS {
+            (n as f64 / DEFAULT_WINDOW_MESH_MAX_VOXELS as f64)
+                .cbrt()
+                .max(1.01)
+        } else if n < DEFAULT_WINDOW_MESH_MIN_VOXELS {
+            (n as f64 / DEFAULT_WINDOW_MESH_MIN_VOXELS as f64)
+                .cbrt()
+                .min(0.99)
+        } else {
+            return shape;
+        };
+        for (a, w) in h.iter_mut().enumerate() {
+            *w = (*w * factor).min(extent[a]);
+        }
+    }
+    shape_of(&h)
+}
+
+/// Give every window bin without an importance (`resolved` false) that the
+/// importance pass entered often enough a window from the weight that
+/// entered it (`entered`, a flux), scaled by the log average of window over
+/// entered weight in the resolved bins entered as often; a bin entered too
+/// few times (`entered` `None`) gets no window. Changes nothing, and
+/// returns false, when no resolved bin was entered often enough.
+///
+/// A particle arriving in such a bin at the weight particles entered it
+/// with is then neither split nor rouletted on average, where a flux-based
+/// window is not on the importance windows' scale. Behind 130 cm of iron
+/// the bins around a detector the pass left unresolved kept flux-based
+/// windows four decades above the importance windows in front of them, a
+/// wall that rouletted what reached it, and half the generations scored
+/// the detector at 10x analog or less (one not at all). At the edges of a
+/// 90 cm concrete slab, low-energy photon bins kept flux-based windows a
+/// thousandfold below their neighbours, and a photon scattered there split
+/// until its history's budget was spent. Decay photons, born wherever
+/// neutrons activated the material at a neutron's weight times its yield,
+/// were split without end under flux-based windows on a 40 cm steel slab.
+pub(crate) fn windows_from_entered_weight(
+    lower: &mut [f64],
+    resolved: &[bool],
+    entered: &[Option<f64>],
+) -> bool {
+    let (mut sum, mut count) = (0.0, 0usize);
+    for ((&l, &r), &w) in lower.iter().zip(resolved).zip(entered) {
+        if let (true, Some(w)) = (r, w) {
+            sum += (l / w).ln();
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return false;
+    }
+    let c = (sum / count as f64).exp();
+    for ((l, &r), &w) in lower.iter_mut().zip(resolved).zip(entered) {
+        if !r {
+            *l = w.map_or(-1.0, |w| c * w);
+        }
+    }
+    true
+}
+
+/// Raise every window of a bin without an importance (`resolved` false) to
+/// the lowest window of a bin with one in the same energy group, where it is
+/// below that; `lower` holds groups of `nv` bins each, negative for bins
+/// without a window. Returns how many were raised.
+///
+/// A bin the importance pass did not resolve takes its window from the
+/// weight that entered it (see [`windows_from_entered_weight`]), and where
+/// a few light particles entered it that window can sit orders of
+/// magnitude below its neighbours (flux-based windows sat at 1e-8 behind a
+/// shield whose measured windows are 1e-6, and at 1e-39 for decay photons). A
+/// particle straying into it splits until its history's budget is spent,
+/// and the copies carry on together. No window the pass could not measure
+/// asks for more splitting than the most important bin it did measure.
+pub(crate) fn raise_unresolved_windows(lower: &mut [f64], resolved: &[bool], nv: usize) -> usize {
+    let mut raised = 0;
+    for (group, known) in lower.chunks_mut(nv).zip(resolved.chunks(nv)) {
+        let floor = group
+            .iter()
+            .zip(known)
+            .filter(|&(&l, &k)| k && l > 0.0)
+            .map(|(&l, _)| l)
+            .fold(f64::INFINITY, f64::min);
+        if !floor.is_finite() {
+            continue;
+        }
+        for (l, &k) in group.iter_mut().zip(known) {
+            if !k && *l > 0.0 && *l < floor {
+                *l = floor;
+                raised += 1;
+            }
+        }
+    }
+    raised
+}
+
+/// What `Model::importance_windows` made: each particle's windows, the
+/// factor they were scaled to the source by, the importance pass, and the
+/// names of the tallies it credited (empty when it credited the flux).
+struct ImportanceWindows {
+    windows: Vec<crate::variance_reduction::WeightWindowBounds>,
+    scale: Option<f64>,
+    pass: DeGVRPass,
+    credited: Vec<String>,
+    /// The model's tallies the pass never scored, so did not credit.
+    unreached: Vec<String>,
+    /// Per particle, the share of its window bins whose window came from an
+    /// importance rather than from the weight that entered it.
+    known_share: Vec<f64>,
+    /// Per particle, the windows lowered as isolated peaks and raised as
+    /// isolated troughs (see `WeightWindowBounds::clamp_isolated_windows`).
+    peaks_lowered: Vec<usize>,
+    troughs_raised: Vec<usize>,
+    /// Per particle, the flux-based windows raised to the lowest window an
+    /// importance set in their group (see `raise_unresolved_windows`).
+    unresolved_raised: Vec<usize>,
+    /// Per particle, what the pass credited to each window bin. Empty when
+    /// no importance was resolved.
+    credit: Vec<BinCredit>,
+    /// The model's tallies as the pass estimated them, pooled over its
+    /// sub-passes; empty when it ran none of them.
+    estimates: Vec<crate::ww_diagnose::TallyEstimate>,
+    /// Whether the plan's tally means (the probe's) weighed the scores, in
+    /// place of a first sub-pass measuring them.
+    means_from_plan: bool,
+}
+
+/// The windows `Model::windows_from_importance` builds from an importance
+/// tally, with what it did to them.
+struct FromImportance {
+    windows: Vec<crate::variance_reduction::WeightWindowBounds>,
+    scale: Option<f64>,
+    known_share: Vec<f64>,
+    peaks_lowered: Vec<usize>,
+    troughs_raised: Vec<usize>,
+    unresolved_raised: Vec<usize>,
+    credit: Vec<BinCredit>,
+}
+
+/// How a generation's importance pass runs (see `Model::importance_windows`).
+/// The default is one stage under the flux windows for the pass's budget.
+#[derive(Debug, Clone, Copy, Default)]
+struct ImportancePlan<'a> {
+    /// Windows the pass refines under from the start (an adapted mesh's
+    /// probe's), in place of exploring under the flux windows.
+    guide: Option<&'a [crate::variance_reduction::WeightWindowBounds]>,
+    /// With a guide: the guide's windows stand in for the flux passes on
+    /// this mesh, which are then not run.
+    guide_only: bool,
+    /// Without a guide: explore under the flux windows for this share of the
+    /// pass's time, then refine under windows from the importance found.
+    explore: Option<f64>,
+    /// A refining stage stops once every credited tally's bins reach this
+    /// relative error.
+    target: Option<f64>,
+    /// The first refining stage runs this long (seconds) whatever the
+    /// tallies' error; the windows are then rebuilt from what it found and a
+    /// second stage stops on `target`.
+    floor_secs: Option<f64>,
+    /// With `guide_only`: the pass's time limit (seconds), within the
+    /// generation's.
+    cap_secs: Option<f64>,
+    /// The model's tallies as an earlier pass estimated them (an adapted
+    /// mesh's probe's importance pass): when they cover every tally, their
+    /// means weigh the scores, and no first sub-pass measures them.
+    tally_means: Option<&'a [crate::ww_diagnose::TallyEstimate]>,
+}
+
+/// The importance pass's time limit when a guide stands in for the flux
+/// passes and neither the generation nor the plan sets one (the pass
+/// otherwise stops on its tallies' target).
+const GUIDE_ONLY_CAP_SECS: f64 = 600.0;
+
+/// What an importance pass credited to each bin of one particle's windows,
+/// summed over the bin's fine bins.
+struct BinCredit {
+    /// The score that passed through the bin: flux times importance there,
+    /// so where the response flows.
+    score: Vec<f64>,
+    /// The bin's entries that went on to score: its importance is good to
+    /// about one over the square root of this.
+    scored: Vec<u64>,
+}
+
+/// The share of an importance pass's budget spent first measuring the mean of
+/// each bin of the model's tallies, whose inverse weighs the bin's scores in
+/// the rest (see `Model::importance_windows`).
+const IMPORTANCE_TALLY_MEAN_SHARE: f64 = 0.25;
+
+/// The relative error at which measuring the tally bins' means stops, within
+/// [`IMPORTANCE_TALLY_MEAN_SHARE`] of the budget (95% of the scored bins, as
+/// [`yamc_tallies::ConvergenceMetric::BinRelativeError`] counts them). Behind
+/// the steel and water layers of the benchmark suite, stopping there cut an
+/// adapted mesh's probe's measuring from 9.7 s to 2.7 s and the generation's
+/// CPU time by a quarter, for the same figure of merit; a tally whose bins
+/// never get there (a 3,204-bin flux map of a labyrinth) is measured for the
+/// whole share as before.
+const IMPORTANCE_TALLY_MEAN_RELATIVE_ERROR: f64 = 0.2;
+
+/// The furthest an importance window may move from its reference window,
+/// either way. At full tokamak depth a pass of 2e5 histories credited some
+/// bins with one or two scores, and unbounded windows from them spanned 1e-43
+/// to 6e3: a few histories split without end and nothing reached the target.
+const IMPORTANCE_MAX_SHIFT: f64 = 100.0;
+
+/// Source particles sampled to scale generated windows to the source: enough
+/// that the geometric mean of their windows is good to about 1% however
+/// widely the windows vary over a volume source.
+const NORMALISATION_BIRTHS: usize = 4096;
+
+/// How much the density rises per step of the local generation's ramp.
+const LOCAL_RAMP_STEP: f64 = 1.6;
+
+/// A weight-window generation's time budget, `max_runtime`, shared out
+/// among its passes as they start. Each pass gets its part of what is left:
+/// a pass that converges early leaves its time to the passes after it, and
+/// one that overruns (`max_runtime` is checked between chunks) takes it from
+/// them, so the generation as a whole keeps to the budget.
+struct GenerationClock {
+    start: std::time::Instant,
+    budget: Option<f64>,
+}
+
+impl GenerationClock {
+    fn start(budget: Option<f64>) -> Self {
+        Self {
+            start: std::time::Instant::now(),
+            budget,
+        }
+    }
+
+    /// Seconds of the budget left, or `None` without one.
+    fn left(&self) -> Option<f64> {
+        self.budget
+            .map(|b| (b - self.start.elapsed().as_secs_f64()).max(0.0))
+    }
+
+    /// `settings` for a pass that takes `share` of the `shares_left` still
+    /// to run, its own included.
+    fn pass(
+        &self,
+        settings: &TransportSettings,
+        share: f64,
+        shares_left: f64,
+    ) -> TransportSettings {
+        let mut s = settings.clone();
+        s.max_runtime = self
+            .left()
+            .map(|left| left * share / shares_left.max(share));
+        s
+    }
 }
 
 impl DeGVRPass {
+    /// For a pass that scored each of `n` fields twice, in fine groups and
+    /// summed over energy (an automatic grouping), the relative errors of the
+    /// summed tallies, which its stop rule watched.
+    fn watching(mut self, n: usize) -> Self {
+        if self.bin_relative_error.len() == 2 * n {
+            self.bin_relative_error = self.bin_relative_error.split_off(n);
+        }
+        self
+    }
+
     /// Read a pass off its model after the run; the model's tallies are the
     /// pass's flux tallies, one per generated particle field.
     fn of(pass: &Model) -> Result<Self, String> {
@@ -4753,6 +8052,35 @@ pub(crate) fn budgeted_chunk_size(schedule: usize, done: u64, elapsed: f64, budg
     (fits as usize).clamp(1, schedule)
 }
 
+/// Progress-line suffix for an uncapped run that stops on `max_runtime` or
+/// convergence targets: the time left of the budget, and the time the targets
+/// are projected to need at the current rate (`targets_ratio` is the
+/// histories they need over those run, see [`convergence_targets_ratio`]).
+fn stop_condition_eta(
+    max_runtime: Option<f64>,
+    targets_ratio: Option<f64>,
+    elapsed: f64,
+) -> String {
+    let mut parts = Vec::new();
+    if let Some(ratio) = targets_ratio {
+        parts.push(format!(
+            "convergence targets projected in ~{}",
+            format_secs(elapsed * (ratio - 1.0).max(0.0))
+        ));
+    }
+    if let Some(budget) = max_runtime {
+        parts.push(format!(
+            "{} left of max_runtime",
+            format_secs((budget - elapsed).max(0.0))
+        ));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(", {}", parts.join(", "))
+    }
+}
+
 /// Progress-line suffix for a run that stops on convergence: ETA from the
 /// projected histories at the current rate, and how many checks the worst
 /// bin passes.
@@ -4778,10 +8106,265 @@ fn convergence_eta(
 
 // ----------------------------- Tests -----------------------------
 
+/// A tally's bin means with each replaced by the sum over its emitters (the
+/// parent-nuclide axis of a N1S tally), so that the emitters scored in one
+/// place share one importance credit. They are parts of one dose: credited
+/// each by its own mean, the rarest emitters, which add least to the dose,
+/// would take the windows. A tally without emitter bins is returned as is.
+fn summed_over_emitters(tally: &yamc_tallies::Tally, mean: Vec<f64>) -> Vec<f64> {
+    let emitters = tally.num_parent_nuclide_bins();
+    let inner = tally.num_energy_bins() * tally.num_mesh_bins();
+    if emitters <= 1 || inner == 0 || !mean.len().is_multiple_of(emitters * inner) {
+        return mean;
+    }
+    let mut summed = vec![0.0; mean.len()];
+    for outer in 0..mean.len() / (emitters * inner) {
+        for i in 0..inner {
+            let at = |k: usize| (outer * emitters + k) * inner + i;
+            let total: f64 = (0..emitters)
+                .map(|k| mean[at(k)])
+                .filter(|m| m.is_finite())
+                .sum();
+            for k in 0..emitters {
+                summed[at(k)] = total;
+            }
+        }
+    }
+    summed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emitters_of_one_bin_share_their_summed_mean() {
+        use yamc_tallies::filter::Filter;
+        use yamc_tallies::{EnergyFilter, ParentNuclideFilter};
+        let mut tally = yamc_tallies::Tally::new();
+        tally.scores = vec![yamc_tallies::score::Score::Flux(
+            yamc_tallies::score::FluxScore,
+        )];
+        tally.filters = vec![
+            Filter::Energy(EnergyFilter::new(vec![0.0, 1e6, 20e6])),
+            Filter::ParentNuclide(ParentNuclideFilter::new(
+                ["Co58", "Mn56", "Cr51"].map(String::from).to_vec(),
+            )),
+        ];
+        // Emitter-major: emitter k, energy bin e at k * 2 + e. An unscored
+        // bin adds nothing.
+        let mean = vec![1.0, 2.0, 3.0, f64::NAN, 5.0, 6.0];
+        assert_eq!(
+            summed_over_emitters(&tally, mean),
+            vec![9.0, 8.0, 9.0, 8.0, 9.0, 8.0]
+        );
+        tally.filters.pop();
+        assert_eq!(summed_over_emitters(&tally, vec![1.0, 2.0]), vec![1.0, 2.0]);
+    }
     use crate::geometry::cell::Cell;
+
+    #[test]
+    fn unresolved_photon_windows_come_from_the_weight_that_entered_them() {
+        // Two bins with an importance, entered by 10 and 40 (windows 2 and
+        // 2, so the windows are 1/5 and 1/20 of the weight that entered:
+        // a log average of 1/10), one entered often without one, one barely
+        // entered and one with a flux-based window but never entered.
+        let mut lower = vec![2.0, 2.0, 1e-30, 1e-30, 7.0];
+        let resolved = [true, true, false, false, false];
+        let entered = [Some(10.0), Some(40.0), Some(300.0), None, None];
+        assert!(windows_from_entered_weight(&mut lower, &resolved, &entered));
+        assert_eq!(&lower[..2], &[2.0, 2.0]);
+        assert!((lower[2] - 30.0).abs() < 1e-12);
+        assert_eq!(&lower[3..], &[-1.0, -1.0]);
+        // No resolved bin entered often: nothing to match on, nothing changed.
+        let mut lower = vec![2.0, 1e-30];
+        assert!(!windows_from_entered_weight(
+            &mut lower,
+            &[true, false],
+            &[None, Some(5.0)]
+        ));
+        assert_eq!(lower, vec![2.0, 1e-30]);
+    }
+
+    #[test]
+    fn unresolved_windows_rise_to_the_lowest_resolved_one_of_their_group() {
+        // Two groups of four bins; the last bin has no window.
+        let mut lower = vec![
+            1e-2, 1e-3, 1e-8, -1.0, // resolved, resolved, not, no window
+            5.0, 1e-9, 2.0, 0.5, // not, not, resolved, resolved
+        ];
+        let resolved = [true, true, false, false, false, false, true, true];
+        assert_eq!(raise_unresolved_windows(&mut lower, &resolved, 4), 2);
+        assert_eq!(&lower[..4], &[1e-2, 1e-3, 1e-3, -1.0]);
+        // Above the floor stays; below rises to the group's own floor.
+        assert_eq!(&lower[4..], &[5.0, 0.5, 2.0, 0.5]);
+        // A group with nothing resolved is left alone.
+        let mut lone = vec![1e-9, 1.0];
+        assert_eq!(raise_unresolved_windows(&mut lone, &[false, false], 2), 0);
+        assert_eq!(lone, vec![1e-9, 1.0]);
+    }
+
+    /// Windows on 1 cm cubes, 4 x 3 x 5, from `lower(ix, iy, iz)`.
+    fn windows_on_cubes(
+        lower: impl Fn(usize, usize, usize) -> f64,
+    ) -> crate::variance_reduction::WeightWindowBounds {
+        let mesh = yamc_tallies::RegularRectangularMesh::try_new(
+            [0.0, 0.0, 0.0],
+            [4.0, 3.0, 5.0],
+            [4, 3, 5],
+        )
+        .unwrap();
+        let mut bounds = Vec::new();
+        for iz in 0..5 {
+            for iy in 0..3 {
+                for ix in 0..4 {
+                    bounds.push(lower(ix, iy, iz));
+                }
+            }
+        }
+        crate::variance_reduction::WeightWindowBounds {
+            mesh,
+            particle: yamc_particle::ParticleType::Neutron,
+            energy_bins: None,
+            upper_bounds: bounds.iter().map(|l| 5.0 * l).collect(),
+            lower_bounds: bounds,
+            survival_factor: 3.0,
+            max_split: 10,
+            weight_floor: 1e-38,
+            checks: None,
+            crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
+            interpolated: false,
+            scatter_aim: true,
+            direction_lobes: None,
+        }
+    }
+
+    /// Credit of `score` in every bin, each resting on `scored` scores.
+    fn credit(score: Vec<f64>, scored: u64) -> BinCredit {
+        let n = score.len();
+        BinCredit {
+            score,
+            scored: vec![scored; n],
+        }
+    }
+
+    #[test]
+    fn importance_gradients_follow_the_windows_where_the_response_flows() {
+        // Windows falling three e-folds per cm along z, flat across, every
+        // bin's importance resting on a million scores (noise 0.0014).
+        let w = windows_on_cubes(|_, _, iz| (-3.0 * iz as f64).exp());
+        let everywhere = || credit(vec![1.0; 60], 1_000_000);
+        let g = importance_gradients(&w.mesh, std::slice::from_ref(&w), &[everywhere()], 0.95);
+        assert_eq!(g[0], 0.0);
+        assert_eq!(g[1], 0.0);
+        assert!((g[2] - 3.0).abs() < 2e-3, "{g:?}");
+        // A steep step along x where no response flows does not count: the
+        // windows jump four e-folds between ix 2 and 3, credited nothing.
+        let w = windows_on_cubes(|ix, _, iz| {
+            (-3.0 * iz as f64 - if ix == 3 { 4.0 } else { 0.0 }).exp()
+        });
+        let off = credit(
+            (0..60)
+                .map(|v| if v % 4 == 3 { 0.0 } else { 1.0 })
+                .collect(),
+            1_000_000,
+        );
+        let g = importance_gradients(&w.mesh, std::slice::from_ref(&w), &[off], 0.95);
+        assert_eq!(g[0], 0.0, "{g:?}");
+        // Credited, it sets the x gradient: a quarter of the x faces cross
+        // it, above the 5% the quantile leaves out.
+        let g = importance_gradients(&w.mesh, std::slice::from_ref(&w), &[everywhere()], 0.95);
+        assert!((g[0] - 4.0).abs() < 2e-3, "{g:?}");
+        // On 100 scores a bin's importance is good to 10%, a pair's step to
+        // 0.14 e-folds, and steps that small read as no gradient at all.
+        let noisy =
+            windows_on_cubes(|ix, iy, iz| (0.1 * ((ix + 2 * iy + 3 * iz) % 2) as f64).exp());
+        let g = importance_gradients(
+            &noisy.mesh,
+            std::slice::from_ref(&noisy),
+            &[credit(vec![1.0; 60], 100)],
+            0.95,
+        );
+        assert_eq!(g, [0.0; 3]);
+        // Importances on fewer scores than a merge needs take no part.
+        assert_eq!(
+            importance_gradients(
+                &w.mesh,
+                std::slice::from_ref(&w),
+                &[credit(vec![1.0; 60], 29)],
+                0.95
+            ),
+            [0.0; 3]
+        );
+        // Bins without a window, or credit of a different length, add nothing.
+        let mut none = w.clone();
+        none.lower_bounds.fill(-1.0);
+        assert_eq!(
+            importance_gradients(
+                &none.mesh,
+                std::slice::from_ref(&none),
+                &[everywhere()],
+                0.95
+            ),
+            [0.0; 3]
+        );
+        assert_eq!(
+            importance_gradients(
+                &w.mesh,
+                std::slice::from_ref(&w),
+                &[credit(vec![1.0; 7], 1_000_000)],
+                0.95
+            ),
+            [0.0; 3]
+        );
+    }
+
+    #[test]
+    fn weighted_quantile_is_the_least_value_holding_its_share() {
+        let mut pairs = vec![(3.0, 1.0), (1.0, 1.0), (2.0, 2.0)];
+        assert_eq!(weighted_quantile(&mut pairs, 0.25), 1.0);
+        assert_eq!(weighted_quantile(&mut pairs, 0.5), 2.0);
+        assert_eq!(weighted_quantile(&mut pairs, 0.75), 2.0);
+        assert_eq!(weighted_quantile(&mut pairs, 0.95), 3.0);
+        assert_eq!(weighted_quantile(&mut [], 0.5), 0.0);
+        assert_eq!(weighted_quantile(&mut [(1.0, 0.0)], 0.5), 0.0);
+    }
+
+    #[test]
+    fn an_adapted_window_shape_resolves_each_axis_gradient_within_the_budget() {
+        // A slab: a voxel's worth of e-folds per cm through it (z), a tenth
+        // of that across. Unbounded that is 1,000 x 1,000 x 100 voxels; the
+        // aspect limit brings x and y to 8 cm, and the budget then widens all
+        // alike.
+        let per_cm = WINDOW_MESH_EFOLDS_PER_VOXEL;
+        let shape = adapted_window_shape(
+            [1000.0, 1000.0, 100.0],
+            [0.1 * per_cm, 0.1 * per_cm, per_cm],
+        );
+        let n: usize = shape.iter().product();
+        assert!(n <= DEFAULT_WINDOW_MESH_MAX_VOXELS, "{shape:?}");
+        assert!(n >= DEFAULT_WINDOW_MESH_MAX_VOXELS / 2, "{shape:?}");
+        let widths = [
+            1000.0 / shape[0] as f64,
+            1000.0 / shape[1] as f64,
+            100.0 / shape[2] as f64,
+        ];
+        let aspect = widths[0] / widths[2];
+        assert!((aspect - WINDOW_MESH_MAX_ASPECT).abs() < 1.0, "{widths:?}");
+        // Within the budget each axis gets a voxel's worth of e-folds per
+        // voxel.
+        assert_eq!(
+            adapted_window_shape([40.0, 40.0, 40.0], [0.5 * per_cm, 0.5 * per_cm, per_cm]),
+            [20, 20, 40]
+        );
+        // No gradient along an axis: one voxel there, unless the aspect
+        // limit and the voxel floor need more.
+        let shape = adapted_window_shape([100.0, 100.0, 100.0], [0.0, 0.0, 0.0]);
+        let n: usize = shape.iter().product();
+        assert!(n >= DEFAULT_WINDOW_MESH_MIN_VOXELS, "{shape:?}");
+        assert_eq!(shape[0], shape[2]);
+        assert_eq!(near_cubes([200.0, 100.0, 50.0], 8_000), [40, 20, 10]);
+    }
 
     #[test]
     fn format_secs_picks_a_sensible_unit() {
@@ -4815,6 +8398,38 @@ mod tests {
         assert!(runtime_budget_exhausted(Some(5.0), 5.001));
         // Degenerate zero budget: exhausted at the first checkpoint.
         assert!(runtime_budget_exhausted(Some(0.0), 0.0));
+    }
+
+    #[test]
+    fn generation_clock_shares_out_what_is_left() {
+        let settings = TransportSettings {
+            total_particles: Some(7),
+            max_runtime: Some(1.0),
+            ..Default::default()
+        };
+        // No budget: no pass gets a time limit, and the other settings stand.
+        let unbounded = GenerationClock::start(None);
+        assert_eq!(unbounded.left(), None);
+        let s = unbounded.pass(&settings, 1.0, 4.0);
+        assert_eq!(s.max_runtime, None);
+        assert_eq!(s.total_particles, Some(7));
+        // A budget: a pass gets its share of what is left, and the last
+        // pass all of it.
+        let clock = GenerationClock {
+            start: std::time::Instant::now(),
+            budget: Some(1000.0),
+        };
+        let first = clock.pass(&settings, 1.0, 4.0).max_runtime.unwrap();
+        assert!((249.0..=250.0).contains(&first), "{first}");
+        let last = clock.pass(&settings, 1.0, 1.0).max_runtime.unwrap();
+        assert!((999.0..=1000.0).contains(&last), "{last}");
+        // Spent: nothing left, never negative.
+        let spent = GenerationClock {
+            start: std::time::Instant::now() - std::time::Duration::from_secs(5),
+            budget: Some(1.0),
+        };
+        assert_eq!(spent.left(), Some(0.0));
+        assert_eq!(spent.pass(&settings, 1.0, 2.0).max_runtime, Some(0.0));
     }
 
     use crate::geo::{BoundaryType, Surface};
@@ -4900,7 +8515,7 @@ mod tests {
     }
 
     #[test]
-    fn particle_source_preflight_checks_d1s_and_each_element() {
+    fn particle_source_preflight_checks_n1s_and_each_element() {
         let mut config = yamc_nuclide::config::Config::new();
         config.set_cross_sections("fendl-3.2d");
         let mut model = particle_source_preflight_model(false);
@@ -5244,15 +8859,18 @@ mod tests {
             particle.weight = 1.0;
             particle.alive = true;
 
-            let macro_xs = mat.calculate_photon_xs(particle.energy);
+            let mut photon_xs = yamc_materials::PhotonXsCache::default();
+            let macro_xs = mat.cached_photon_xs(particle.energy, &mut photon_xs);
             let mut bank = ParticleBank::new();
 
             let crate::transport::PhotonCollision { mt, .. } = handle_photon_collision(
                 &mut particle,
                 &mat,
                 &macro_xs,
+                &photon_xs,
                 &mut bank,
                 1000.0,
+                None,
                 &mut rng,
             );
 
@@ -5610,6 +9228,59 @@ mod tests {
             // The zero-strength source sits at x = 1 and must never emit.
             assert_ne!(selected.position[0], 1.0);
         }
+    }
+
+    #[test]
+    fn convergence_targets_ratio_projects_each_metric() {
+        use yamc_tallies::{ConvergenceMetric, ConvergenceTarget};
+        let tally = yamc_tallies::tally::Tally::new();
+        let tallies = [&tally];
+        // 100 histories, mean 1, relative error 0.1 (std of the mean 0.1).
+        let n = 100.0;
+        let agg = yamc_tallies::welford::AggMoments {
+            n: 100,
+            mean: 1.0,
+            m2: 0.1 * 0.1 * (n - 1.0) * n,
+            m3: 0.0,
+            m4: 0.0,
+        };
+        let rel = |threshold| ConvergenceTarget::new(ConvergenceMetric::RelativeError, threshold);
+        // Halving the error takes four times the histories.
+        let ratio = convergence_targets_ratio(&[agg], &tallies, &[rel(0.05)], &[]).unwrap();
+        assert!((ratio - 4.0).abs() < 1e-9, "{ratio}");
+        // Met already: no more needed.
+        assert_eq!(
+            convergence_targets_ratio(&[agg], &tallies, &[rel(0.5)], &[]),
+            Some(1.0)
+        );
+        // The largest over the targets.
+        let both =
+            convergence_targets_ratio(&[agg], &tallies, &[rel(0.05), rel(0.02)], &[]).unwrap();
+        assert!((both - 25.0).abs() < 1e-9, "{both}");
+        // Nothing scored yet: no projection.
+        let empty = yamc_tallies::welford::AggMoments::ZERO;
+        assert_eq!(
+            convergence_targets_ratio(&[empty], &tallies, &[rel(0.05)], &[]),
+            None
+        );
+        assert_eq!(convergence_targets_ratio(&[agg], &tallies, &[], &[]), None);
+    }
+
+    #[test]
+    fn stop_condition_eta_names_the_budget_and_the_targets() {
+        assert_eq!(stop_condition_eta(None, None, 10.0), "");
+        assert_eq!(
+            stop_condition_eta(Some(70.0), None, 10.0),
+            ", 1m 00s left of max_runtime"
+        );
+        assert_eq!(
+            stop_condition_eta(Some(70.0), Some(4.0), 10.0),
+            ", convergence targets projected in ~30.0s, 1m 00s left of max_runtime"
+        );
+        assert_eq!(
+            stop_condition_eta(Some(5.0), None, 10.0),
+            ", 0 ms left of max_runtime"
+        );
     }
 
     #[test]

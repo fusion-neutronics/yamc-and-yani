@@ -50,6 +50,7 @@ from yani._core import (  # noqa: F811
     lookup_photon_cross_section_data as lookup_photon_cross_section_data,  # noqa: F401
     get_transmutation_branch_ratios as _get_transmutation_branch_ratios,
     get_transmutation_decay_data as _get_transmutation_decay_data,
+    get_verbose as _get_verbose,
     get_transmutation_fission_yields as _get_transmutation_fission_yields,
     get_transmutation_reactions as _get_transmutation_reactions,
     lookup_neutron_cross_section_data as lookup_neutron_cross_section_data,  # noqa: F401
@@ -58,6 +59,7 @@ from yani._core import (  # noqa: F811
     set_neutron_cross_section_data_entry as set_neutron_cross_section_data_entry,  # noqa: F401
     set_transmutation_branch_ratios as _set_transmutation_branch_ratios,
     set_transmutation_decay_data as _set_transmutation_decay_data,
+    set_verbose as _set_verbose,
     set_transmutation_fission_yields as _set_transmutation_fission_yields,
     set_transmutation_reactions as _set_transmutation_reactions,
 )
@@ -104,6 +106,14 @@ class _YaniModule(types.ModuleType):
     @transmutation_decay_data.setter
     def transmutation_decay_data(self, value):
         _set_transmutation_decay_data(value)
+
+    @property
+    def verbose(self):
+        return _get_verbose()
+
+    @verbose.setter
+    def verbose(self, value):
+        _set_verbose(value)
 
     @property
     def transmutation_reactions(self):

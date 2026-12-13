@@ -98,7 +98,7 @@ pub fn thick_target_bremsstrahlung<R: rand::Rng + ?Sized>(
         &ttb_data.electron
     };
 
-    let ttb_e_grid = yamc_element::photon::ttb_e_grid_log();
+    let ttb_e_grid = &ttb_data.e_grid_log;
     let n_e = ttb_e_grid.len();
     if n_e == 0 {
         return 0.0;
@@ -108,7 +108,7 @@ pub fn thick_target_bremsstrahlung<R: rand::Rng + ?Sized>(
     let e = electron_energy.ln();
 
     // Find lower bounding index
-    let mut j = lower_bound_index(&ttb_e_grid, e);
+    let mut j = lower_bound_index(ttb_e_grid, e);
     if j >= n_e - 1 {
         j = n_e - 2;
     }

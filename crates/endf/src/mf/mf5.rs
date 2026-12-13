@@ -72,7 +72,8 @@ pub enum EnergyDistribution {
     },
     /// ACE law 2: a photon of one energy.
     DiscretePhoton {
-        /// 1 for a primary photon, 2 for a non-primary one.
+        /// 2 for a primary photon, whose energy rises with the incident
+        /// energy; 0 or 1 for one of fixed energy.
         primary_flag: i64,
         /// The photon energy if primary, the binding energy if not, in eV.
         energy: f64,

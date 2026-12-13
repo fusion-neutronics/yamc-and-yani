@@ -183,7 +183,7 @@ pub fn run_multi_cell_transport(
     // photons into the device bank. `photon_bank_capacity` slots are allocated
     // for the bank (ignored / size-1 when coupled-off).
     coupled: &CoupledPhotonInputs,
-    // D1S decay-photon production. Pass `DecayPhotonInputs::decay_off(..)` (gate
+    // N1S decay-photon production. Pass `DecayPhotonInputs::decay_off(..)` (gate
     // 0) to keep the neutron path byte-identical; pass
     // `DecayPhotonInputs::from_materials(..)` (gate 1) to emit decay photons
     // into the device bank. Mutually exclusive with `coupled` (at most one gate
@@ -1309,7 +1309,7 @@ pub fn run_multi_cell_transport(
         client.create_from_slice(bytemuck::cast_slice(&coupled.prod_base_per_material));
     let ph_pp_base_h =
         client.create_from_slice(bytemuck::cast_slice(&coupled.pp_base_per_material));
-    // D1S decay-photon buffers (decay_off keeps them size-1 / gate 0).
+    // N1S decay-photon buffers (decay_off keeps them size-1 / gate 0).
     let decay_enabled_h = client.create_from_slice(bytemuck::cast_slice(&decay.decay_enabled));
     let decay_pp_h = client.create_from_slice(bytemuck::cast_slice(&decay.photon_prod));
     let decay_ch_xs_h = client.create_from_slice(bytemuck::cast_slice(&decay.ch_xs));
@@ -1811,12 +1811,12 @@ pub fn run_multi_cell_transport(
     // over the banked records only, which is empty on a run that banks nothing.
     //
     // The `ptype` test is load-bearing, not defensive: `gen` only means
-    // "provenance" on a banked NEUTRON. On a banked PHOTON the D1S emission site
+    // "provenance" on a banked NEUTRON. On a banked PHOTON the N1S emission site
     // reuses the same slot for the parent-nuclide id, so a decay photon whose
     // parent id happens to be `BANK_GEN_NXN_SPILL` (2, i.e. the third entry in
-    // the D1S parent registry) is indistinguishable from a spilled neutron
+    // the N1S parent registry) is indistinguishable from a spilled neutron
     // without it. Reading `gen` unqualified reported thousands of phantom spills
-    // on every D1S run and made the coupled dispatch refuse to run at all.
+    // on every N1S run and made the coupled dispatch refuse to run at all.
     let n_spilled_secondaries =
         crate::common::particle_bank::count_nxn_spills(&photon_bank.bank_u32, photon_bank.count);
 
