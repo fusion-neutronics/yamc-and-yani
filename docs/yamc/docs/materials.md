@@ -3,6 +3,8 @@
 !!! example "See it in use"
     Pictures: [Materials gallery](gallery/materials.md).
 
+    Used in: [How many dpa does the first wall take?](examples/first_wall_dpa.md).
+
     Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md).
 
 ### Creating a material

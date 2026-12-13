@@ -1,7 +1,7 @@
 # Results and post-processing
 
 !!! example "See it in use"
-    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md).
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [How much heat does the blanket make?](examples/blanket_heating.md), [How thick a shield does a neutron generator need?](examples/generator_shield.md), [How much dose does one ICF shot give?](examples/icf_shot_dose.md).
 
 ### Tally results
 
