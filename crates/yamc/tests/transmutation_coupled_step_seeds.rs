@@ -129,6 +129,7 @@ fn run(path: &str, capture: &Arc<Tally>) -> StepTallies {
             None,
             0.0,
             None,
+            None,
         )
         .unwrap()
         .1

@@ -180,7 +180,10 @@ pub fn load_chain_sources(
         &branching,
     )
 }
-pub use damage::{DamageRequest, DisplacementDamage};
+pub use damage::{
+    load_damage_data, tallied_displacement_damage, tallied_replica, DamageRequest,
+    DisplacementDamage, TalliedReplica,
+};
 pub use derived::{Estimate, LineEstimate};
 pub use gas::{GAS_KEYS, GAS_NUCLIDES};
 pub use history_statistics::{HistoryCovariance, RateCovariance, RateLabel, YieldChannelLabel};

@@ -172,6 +172,40 @@ or a ``(value, unit)`` tuple. ``n`` is the number of points and must be at least
 2. Log spacing needs a positive ``start``, since the first point is a ratio from
 it and zero has no logarithm.
 
+### Displacement damage
+
+``displacement_damage=True`` adds the damage energy per atom and the NRT dpa of
+every transmutable material, read with the same getters as on
+``Material.transmute()`` ([Materials](materials.md#displacement-damage)):
+
+<!-- doctest: skip -->
+```python
+results = model.simulate_transmutation(
+    method="coupled", schedule=schedule, total_particles=10_000,
+    displacement_damage=True,
+)
+results.get_dpa(material_id=steel.id)                # cumulative, one per state
+results.get_dpa(material_id=steel.id, element="Fe")
+results.get_damage_energy(material_id=steel.id)      # eV per atom
+```
+
+Each irradiation step's flux, tallied on the material's union energy grid,
+is folded with each nuclide's MT=444 over the step's start and end
+compositions; in ``"coupled"`` mode the flux is the mean of the step's
+predictor and corrector, as its rates are. On a tungsten sphere around a
+14.1 MeV source this gives the damage energy the transport's own track-length
+``damage-energy`` tally scores to within 0.6%. A product whose cross sections
+the run never loaded is listed under ``without_damage_energy`` in
+``get_displacement_damage_info`` with the atom fraction it reached.
+
+With ``data_uncertainty``, ``get_dpa_uncertainty`` and
+``get_damage_energy_uncertainty`` give the spread. Each replica's damage is
+accumulated over its own compositions and folded against its own transport's
+flux. In ``"coupled"`` mode with ``"cross_sections"``, the replica's MT=444 is
+its own as well, moved by what its drawn reactions deposit. In
+``"independent"`` mode the replica weights move the flux but not the damage
+energy per reaction, which stays nominal.
+
 ### TransmutationResults
 
 Results are keyed by each transmutable material's ``id``. Below, ``material`` is

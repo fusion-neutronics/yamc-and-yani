@@ -245,6 +245,7 @@ impl Model {
             uncertainty,
             product_threshold,
             processing,
+            None,
         )
         .map(|(results, _)| results)
     }
@@ -325,6 +326,11 @@ impl Model {
     ///   not hold, a storage tank say, is taken from `receivers`, carried
     ///   unirradiated and reported like the transmutable ones. `None` solves
     ///   every material independently, as before.
+    /// * `damage` - Displacement damage to report for every transmutable
+    ///   material: each step's tallied flux folded with each nuclide's MT=444
+    ///   over the step's compositions
+    ///   ([`yani_transmute::tallied_displacement_damage`]), and with
+    ///   `uncertainty`, every replica's over its own compositions and flux.
     ///
     /// # Returns
     /// TransmutationResults containing material compositions at each timestep,
@@ -341,6 +347,7 @@ impl Model {
         uncertainty: Option<&yani_transmute::uncertainty::DataUncertainty>,
         product_threshold: f64,
         processing: Option<yani_transmute::ProcessingRun<'_>>,
+        damage: Option<&yani_transmute::DamageRequest>,
     ) -> Result<(TransmutationResults, StepTallies), Box<dyn std::error::Error>> {
         yani_transmute::screening::check_threshold(product_threshold)?;
         if processing.is_some() && uncertainty.is_some() {
@@ -815,6 +822,15 @@ impl Model {
         let mut fy_weights: HashMap<u32, FissionYieldWeights> = HashMap::new();
 
         let mut tallied: HashMap<u32, yani_transmute::TransportTallied> = HashMap::new();
+        // Each material's flux from the one transport of independent mode,
+        // and per material the flux every schedule step was irradiated
+        // under, `None` for a cooling step: what the damage fold reads.
+        let mut independent_spectra: HashMap<u32, yani_transmute::MultigroupSpectrum> =
+            HashMap::new();
+        let mut step_spectra: StepSpectra = transmutable_cells
+            .keys()
+            .map(|&id| (id, Vec::new()))
+            .collect();
         // The initial compositions the replicas start from, sum mode, with
         // the nuclear data the fold reads.
         let initial_for_replicas: HashMap<u32, Material> = if uncertainty.is_some() {
@@ -920,6 +936,12 @@ impl Model {
                 "Independent mode: extracted micro rates for {} materials",
                 micro_rates.len()
             );
+            for (&mat_id, cell_indices) in &transmutable_cells {
+                let volume = self.transmutable_volume(cell_indices);
+                if let Some(s) = dep_tallies.flux_spectrum(mat_id, volume) {
+                    independent_spectra.insert(mat_id, s);
+                }
+            }
             Some(micro_rates)
         } else {
             None
@@ -962,7 +984,7 @@ impl Model {
             // Each material's end-of-step composition, the receivers' under
             // processing, the edge rates each was solved with, the branching
             // reports and, in coupled mode, the step's error estimates.
-            let (transmuted_materials, tanks, mut edges, mut step_reports, estimates) =
+            let (transmuted_materials, tanks, mut edges, mut step_reports, estimates, spectra) =
                 if source_rate > 0.0 && !is_independent {
                     // Coupled mode: a predictor-corrector pair of transports.
                     let outcome = self.coupled_irradiation_step(
@@ -983,6 +1005,7 @@ impl Model {
                         outcome.edges,
                         outcome.reports,
                         outcome.estimates,
+                        outcome.spectra,
                     )
                 } else {
                     // Independent mode scales the pre-computed micro rates by
@@ -1058,9 +1081,18 @@ impl Model {
                             (mat_id, edges)
                         })
                         .collect::<HashMap<_, _>>();
-                    (cells, tanks, edges, step_reports, HashMap::new())
+                    // The one transport's flux drives every irradiated step.
+                    let spectra = if source_rate > 0.0 {
+                        independent_spectra.clone()
+                    } else {
+                        HashMap::new()
+                    };
+                    (cells, tanks, edges, step_reports, HashMap::new(), spectra)
                 };
             t0 += dt;
+            for (&id, series) in step_spectra.iter_mut() {
+                series.push(spectra.get(&id).cloned());
+            }
 
             // In independent mode every irradiation step shares the one run.
             step_tallies
@@ -1164,6 +1196,38 @@ impl Model {
             transmutation_loop_start.elapsed().as_secs_f64()
         );
 
+        // The data the damage fold reads, per material: its starting
+        // composition with the nuclear data the transport ended the run
+        // holding, so a product the coupled transport loaded is folded too,
+        // and MT=444 loaded into it. Before the replicas, which leave the
+        // geometry where they ended.
+        let mut damage_data: HashMap<u32, Material> = HashMap::new();
+        if damage.is_some() {
+            let mut ids: Vec<u32> = transmutable_cells.keys().copied().collect();
+            ids.sort_unstable();
+            for id in ids {
+                let states: Vec<Material> = (0..=timesteps.len())
+                    .filter_map(|i| results.get_material(id, i).cloned())
+                    .collect();
+                let mut data = states[0].clone();
+                for slot in self.transmutable_slots(&transmutable_cells[&id]) {
+                    let held = self.geometry.materials()[slot as usize].as_ref();
+                    for (name, nd) in &held.nuclide_data {
+                        data.nuclide_data
+                            .entry(name.clone())
+                            .or_insert_with(|| Arc::clone(nd));
+                    }
+                }
+                yani_transmute::load_damage_data(&mut data, &states)
+                    .map_err(|e| format!("material {id}: {e}"))?;
+                damage_data.insert(id, data);
+            }
+        }
+        // Per coupled replica, each material's damage-energy rates under its
+        // own flux and data, folded as the replica finishes.
+        let mut replica_damage: HashMap<u64, HashMap<u32, yani_transmute::TalliedReplica>> =
+            HashMap::new();
+
         // Coupled uncertainty: the whole coupled run again per replica, from
         // the geometry the nominal loop started from, after which the model
         // is put back as the nominal loop left it, so the nominal results and
@@ -1221,7 +1285,37 @@ impl Model {
                         .filter(|_| these.cross_sections())
                         .map(|l| l.replica(k));
                     let branch = these.branch(&branch, k);
-                    self.coupled_replica(&run, edited, &branch, &replica_settings, data.as_mut())
+                    let (inventories, spectra) = self.coupled_replica(
+                        &run,
+                        edited,
+                        &branch,
+                        &replica_settings,
+                        data.as_mut(),
+                    )?;
+                    // The whole ensemble runs first; an attribution rerun of
+                    // the same index draws one source alone and is not it.
+                    if damage.is_some() && !replica_damage.contains_key(&k) {
+                        let mut folded = HashMap::new();
+                        for (&id, nominal) in &damage_data {
+                            let mut fold = nominal.clone();
+                            if let Some(d) = data.as_mut() {
+                                d.apply(&mut fold)?;
+                            }
+                            folded.insert(
+                                id,
+                                yani_transmute::tallied_replica(
+                                    &fold,
+                                    &nominal.nuclides,
+                                    inventories.get(&id).map_or(&[][..], Vec::as_slice),
+                                    &step_spectra[&id],
+                                    &spectra[&id],
+                                    &source_rates,
+                                ),
+                            );
+                        }
+                        replica_damage.insert(k, folded);
+                    }
+                    Ok::<_, Box<dyn std::error::Error>>(inventories)
                 },
             );
             self.geometry.materials_mut().clone_from_slice(&end);
@@ -1271,6 +1365,62 @@ impl Model {
             }
         }
 
+        if let Some(request) = damage {
+            let mut ids: Vec<u32> = damage_data.keys().copied().collect();
+            ids.sort_unstable();
+            for id in ids {
+                let states: Vec<Material> = (0..=timesteps.len())
+                    .filter_map(|i| results.get_material(id, i).cloned())
+                    .collect();
+                // Coupled: what each replica folded. Independent: each
+                // replica's own tallied flux on every irradiated step, read
+                // with the nominal data.
+                let replicas: Vec<yani_transmute::TalliedReplica> = if is_independent {
+                    tallied
+                        .get(&id)
+                        .and_then(|t| t.replicas.as_ref())
+                        .map(|t| {
+                            t.spectra
+                                .iter()
+                                .map(|own| {
+                                    yani_transmute::TalliedReplica::flux(
+                                        step_spectra[&id]
+                                            .iter()
+                                            .map(|s| s.as_ref().map(|_| own.clone()))
+                                            .collect(),
+                                    )
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    (0..replica_damage.len() as u64)
+                        .map(|k| {
+                            replica_damage
+                                .get_mut(&k)
+                                .and_then(|r| r.remove(&id))
+                                .unwrap_or_default()
+                        })
+                        .collect()
+                };
+                let mut data = damage_data.remove(&id).expect("listed");
+                let out = yani_transmute::tallied_displacement_damage(
+                    &mut data,
+                    &states,
+                    &step_spectra[&id],
+                    &timesteps,
+                    &source_rates,
+                    request,
+                    results
+                        .uncertainty
+                        .get(&id)
+                        .map(|e| (e, replicas.as_slice())),
+                )
+                .map_err(|e| format!("material {id}: {e}"))?;
+                results.displacement_damage.insert(id, out);
+            }
+        }
+
         // What the transports read, and what the chain was built from.
         results.data_releases = self.data_releases();
         results
@@ -1296,6 +1446,10 @@ struct CoupledRun<'a> {
     parts: yani::ChainParts,
     has_nuclide_tallies: bool,
 }
+
+/// Per material, the flux each schedule step was irradiated under, `None` for
+/// a cooling step or where the transport did not reach the material.
+type StepSpectra = HashMap<u32, Vec<Option<yani_transmute::MultigroupSpectrum>>>;
 
 /// Each material's next composition, or why its solve failed.
 type Transmuted = Vec<(u32, Result<Material, String>)>;
@@ -1438,6 +1592,9 @@ struct Tallied {
     sigmas: HashMap<u32, (ReactionRates, Option<f64>)>,
     /// The source histories the transport ran.
     histories: usize,
+    /// Per material, the flux the transport tallied on the union grid, per
+    /// source particle, for the displacement-damage fold.
+    spectra: HashMap<u32, yani_transmute::MultigroupSpectrum>,
 }
 
 impl Tallied {
@@ -1495,6 +1652,32 @@ fn mean_edges(a: yani::EdgeRates, b: yani::EdgeRates) -> yani::EdgeRates {
     out
 }
 
+/// Per material, the mean of two transports' fluxes on the same union grid,
+/// or whichever one reached it.
+fn mean_spectra(
+    a: &HashMap<u32, yani_transmute::MultigroupSpectrum>,
+    b: &HashMap<u32, yani_transmute::MultigroupSpectrum>,
+) -> HashMap<u32, yani_transmute::MultigroupSpectrum> {
+    let mut out = b.clone();
+    for (id, s) in a {
+        let mean = match b.get(id) {
+            Some(t) if t.boundaries == s.boundaries => yani_transmute::MultigroupSpectrum {
+                boundaries: s.boundaries.clone(),
+                masses: s
+                    .masses
+                    .iter()
+                    .zip(&t.masses)
+                    .map(|(x, y)| 0.5 * (x + y))
+                    .collect(),
+                flux_error: None,
+            },
+            _ => s.clone(),
+        };
+        out.insert(*id, mean);
+    }
+    out
+}
+
 /// What the coupled loop and every coupled replica share for one step.
 struct CoupledSolve<'a> {
     cells: &'a HashMap<u32, Vec<usize>>,
@@ -1524,6 +1707,9 @@ struct IrradiationStep {
     /// The model's own tallies from the predictor's transport, when asked
     /// for.
     predictor_tallies: Option<TransportResults>,
+    /// Per material, the step's flux: the mean of the predictor's and the
+    /// corrector's, as the rates it was solved with are the mean of theirs.
+    spectra: HashMap<u32, yani_transmute::MultigroupSpectrum>,
 }
 
 impl Model {
@@ -1715,6 +1901,14 @@ impl Model {
             step,
             &mut tallied.rates,
         )?;
+        tallied.spectra = solve
+            .cells
+            .iter()
+            .filter_map(|(&id, cells)| {
+                let volume = self.transmutable_volume(cells);
+                Some((id, solve.tallies.flux_spectrum(id, volume)?))
+            })
+            .collect();
         tallied.sigmas = solve
             .cells
             .keys()
@@ -1898,12 +2092,14 @@ impl Model {
             HashMap::new()
         };
 
+        let spectra = mean_spectra(&predictor.spectra, &corrector.spectra);
         Ok(IrradiationStep {
             solved: corrected,
             tanks,
             edges,
             reports: predictor.reports,
             estimates,
+            spectra,
             predictor_tallies,
         })
     }
@@ -1911,7 +2107,8 @@ impl Model {
     /// One replica of the coupled run: every step of `run`'s schedule from its
     /// starting geometry, solved on `chain` and transported with `settings`,
     /// exactly as the nominal loop steps, returning each material's per-step
-    /// inventories. Leaves the geometry at the replica's last step.
+    /// inventories and the flux each step was irradiated under (`None` for a
+    /// cooling step). Leaves the geometry at the replica's last step.
     ///
     /// With `data`, every material of the geometry reads that replica's
     /// nuclear data from the start, and so does every nuclide a step loads
@@ -1924,7 +2121,10 @@ impl Model {
         settings: &crate::model::TransportSettings,
         mut data: Option<&mut crate::coupled_xs::Replica>,
     ) -> Result<
-        HashMap<u32, yani_transmute::coupled_uncertainty::Inventories>,
+        (
+            HashMap<u32, yani_transmute::coupled_uncertainty::Inventories>,
+            StepSpectra,
+        ),
         Box<dyn std::error::Error>,
     > {
         self.geometry.materials_mut().clone_from_slice(run.start);
@@ -1979,11 +2179,13 @@ impl Model {
             .keys()
             .map(|&id| (id, Vec::with_capacity(run.timesteps.len())))
             .collect();
+        let mut spectra: StepSpectra = run.cells.keys().map(|&id| (id, Vec::new())).collect();
         let mut t0 = 0.0;
         for (step, (&dt, &source_rate)) in run.timesteps.iter().zip(run.source_rates).enumerate() {
             let mut adjust = |m: &mut Material| data.as_mut().map_or(Ok(false), |d| d.apply(m));
+            let mut flux = HashMap::new();
             let next = if source_rate > 0.0 {
-                self.coupled_irradiation_step(
+                let outcome = self.coupled_irradiation_step(
                     &solve,
                     settings,
                     (step, t0, dt, source_rate),
@@ -1991,8 +2193,9 @@ impl Model {
                     &[],
                     (false, false),
                     &mut adjust,
-                )?
-                .solved
+                )?;
+                flux = outcome.spectra;
+                outcome.solved
             } else {
                 solved(solve_step(
                     run.cells,
@@ -2006,6 +2209,9 @@ impl Model {
                 ))?
             };
             t0 += dt;
+            for (id, series) in spectra.iter_mut() {
+                series.push(flux.remove(id));
+            }
             let mut ids: Vec<u32> = next.keys().copied().collect();
             ids.sort_unstable();
             for mat_id in ids {
@@ -2024,7 +2230,7 @@ impl Model {
                 )?;
             }
         }
-        Ok(out)
+        Ok((out, spectra))
     }
 
     /// Hand `transmuted_material` to the next step's transport, in every

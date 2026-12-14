@@ -1471,6 +1471,27 @@ class Estimate:
         How many replicas the ensemble held.
         """
     @property
+    def median(self) -> typing.Optional[builtins.float]:
+        r"""
+        The replicas' median, or None below two replicas.
+        
+        Read it beside ``mean`` where a channel's relative sigma is near one or
+        above. Such a cross section is drawn from a lognormal whose median is
+        ``1/sqrt(1 + sigma**2)`` of its mean (0.01 at sigma = 100), so its
+        spread comes from a few very large draws: ``mean`` and ``std_dev``
+        rest on the replicas that drew one, and ``median`` and ``interval``
+        do not. Over the replicas as solved, Monte Carlo noise included.
+        """
+    @property
+    def interval(self) -> typing.Optional[tuple[builtins.float, builtins.float]]:
+        r"""
+        ``(low, high)``, the replicas' 15.87th and 84.13th percentiles, or None
+        below two replicas.
+        
+        The interval a normal output gives as ``mean -/+ std_dev``. Off-centre
+        on ``median`` for a skewed output, which ``std_dev`` cannot show.
+        """
+    @property
     def replica_spread(self) -> typing.Optional[builtins.float]:
         r"""
         The replicas' standard deviation as they were solved, before any Monte
@@ -2919,7 +2940,8 @@ class Material:
                 add nothing. dpa is ``0.8 * E_damage / (2 * E_d)`` per element,
                 and the material total weights the elements by atom fraction.
                 Off by default, and then MT=444 is not fetched and nothing about
-                the solve changes. No uncertainty is given for it yet.
+                the solve changes. With ``data_uncertainty``, read its spread with
+                ``get_dpa_uncertainty`` and ``get_damage_energy_uncertainty``.
         
             displacement_energies (dict[str, float], optional): Displacement
                 threshold energies ``E_d`` in eV by element symbol, e.g.
@@ -4254,7 +4276,7 @@ class Model:
         Returns:
             A :class:`GeometrySliceData` -- also supports tuple unpacking.
         """
-    def simulate_transmutation(self, method: builtins.str, schedule: typing.Any, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, max_runtime: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', data_uncertainty: typing.Optional[DataUncertainty] = None, product_threshold: builtins.float = 1e-12, processing: typing.Optional[Processing] = None) -> ModelTransmutationResults:
+    def simulate_transmutation(self, method: builtins.str, schedule: typing.Any, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, max_runtime: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', data_uncertainty: typing.Optional[DataUncertainty] = None, product_threshold: builtins.float = 1e-12, processing: typing.Optional[Processing] = None, displacement_damage: builtins.bool = False, displacement_energies: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> ModelTransmutationResults:
         r"""
         Run transport-transmutation calculation.
         
@@ -4441,6 +4463,30 @@ class Model:
                 say, is carried unirradiated and reported under its own id, so
                 its activity and contact dose read like any other's. Not yet
                 combined with ``data_uncertainty``.
+        
+            displacement_damage (bool): Also compute displacement damage for
+                every transmutable material: damage energy per atom (eV) and
+                NRT dpa, per element and for the material, read with
+                ``get_dpa``, ``get_damage_energy`` and
+                ``get_displacement_damage_info`` as from ``Material.transmute``.
+                Each step's flux, tallied on the material's union energy grid
+                (in ``"coupled"`` mode the mean of the step's two transports),
+                is folded with each nuclide's MT=444 over the step's start and
+                end compositions. A product whose data the run never loaded
+                is listed in ``without_damage_energy`` rather than fetched.
+                With ``data_uncertainty``, every replica's dpa follows its own
+                compositions and its own transport's flux, and in
+                ``"coupled"`` mode with ``"cross_sections"`` its own MT=444 as
+                well, moved by what its drawn reactions deposit; read the
+                spread with ``get_dpa_uncertainty`` and
+                ``get_damage_energy_uncertainty``. In ``"independent"`` mode a
+                replica's MT=444 is the nominal one: its flux carries the
+                drawn cross sections, the damage energy per reaction does not.
+        
+            displacement_energies (dict[str, float], optional): Displacement
+                threshold energies ``E_d`` in eV by element symbol, replacing
+                the defaults, as on ``Material.transmute``. Needs
+                ``displacement_damage=True``.
         
         Returns:
             ModelTransmutationResults: a ``TransmutationResults`` with the

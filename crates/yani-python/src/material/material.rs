@@ -1611,7 +1611,8 @@ impl PyMaterial {
     ///         add nothing. dpa is ``0.8 * E_damage / (2 * E_d)`` per element,
     ///         and the material total weights the elements by atom fraction.
     ///         Off by default, and then MT=444 is not fetched and nothing about
-    ///         the solve changes. No uncertainty is given for it yet.
+    ///         the solve changes. With ``data_uncertainty``, read its spread with
+    ///         ``get_dpa_uncertainty`` and ``get_damage_energy_uncertainty``.
     ///
     ///     displacement_energies (dict[str, float], optional): Displacement
     ///         threshold energies ``E_d`` in eV by element symbol, e.g.
@@ -1808,7 +1809,7 @@ impl PyMaterial {
 /// Threshold energies without the switch are refused rather than taken to turn
 /// it on: a run that silently computed nothing with them would read as one
 /// that had used them.
-pub(crate) fn damage_request(
+pub fn damage_request(
     displacement_damage: bool,
     displacement_energies: Option<HashMap<String, f64>>,
 ) -> PyResult<Option<yani_transmute::DamageRequest>> {
