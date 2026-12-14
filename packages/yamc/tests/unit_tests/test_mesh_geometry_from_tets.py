@@ -71,11 +71,10 @@ def test_transport_matches_csg():
     mesh_results = yamc.Model(
         geometry=geometry, source=source, tallies=[mesh_tally, tet_tally], verbose=[]
     ).simulate_transport(total_particles=20_000, seed=1)
-    # a bin for every tet of the mesh, scoring in a's tets only
+    # a bin for each of a's tets alone
     per_tet = np.array(mesh_results[tet_tally].mean)
-    assert len(per_tet) == len(tets)
-    assert (per_tet[np.array(names) == "a"] > 0).all()
-    assert (per_tet[np.array(names) == "b"] == 0).all()
+    assert len(per_tet) == names.count("a")
+    assert (per_tet > 0).all()
     assert sum(mesh_results[tet_tally].mean) == pytest.approx(
         mesh_results[mesh_tally].mean[0], rel=1e-9
     )

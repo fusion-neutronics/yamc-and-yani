@@ -162,7 +162,7 @@ tally = yamc.Tally(scores=["flux"], mesh=mesh)
 # Unstructured mesh binning: a bin per tet of a MeshGeometry, in the
 # order of mesh_geom.tetrahedra
 tally = yamc.Tally(scores=["flux"], mesh=mesh_geom)
-tally = yamc.Tally(scores=["flux"], mesh=(mesh_geom, "fuel"))  # one volume's tets
+tally = yamc.Tally(scores=["flux"], mesh=(mesh_geom, "fuel"))  # a bin per tet of "fuel"
 
 # A tally-only mesh, from any mesher and at any resolution: it need not match
 # the geometry, and a bin per cell, in the order given
@@ -172,8 +172,8 @@ tally = yamc.Tally(scores=["heating"], mesh=thermal)
 
 ``mesh=`` takes every kind of mesh. A regular mesh bins on its grid. A
 ``MeshGeometry`` or an ``UnstructuredMesh`` has a bin per cell, and with a
-region name, ``(mesh_geom, "fuel")``, only that volume's cells score (a volume
-ID is accepted for a ``MeshGeometry`` too). ``UnstructuredMesh`` takes
+region name, ``(mesh_geom, "fuel")``, the bins are that volume's cells alone,
+in the mesh's order (a volume ID is accepted for a ``MeshGeometry`` too). ``UnstructuredMesh`` takes
 ``cell_regions=`` to name regions, and has ``cells``, ``cell_volumes``,
 ``cell_regions`` and ``to_vtkhdf``.
 

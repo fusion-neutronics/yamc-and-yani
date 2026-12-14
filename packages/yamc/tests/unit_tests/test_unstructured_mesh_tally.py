@@ -79,10 +79,9 @@ def test_an_overlay_sums_to_the_cell_flux():
     assert len(flux) == 96
     # the tets tile the cell, so their track lengths add up to the cell's
     assert flux.sum() == pytest.approx(results[whole].mean[0], rel=1e-9)
-    a = np.array(results[in_a].mean)
+    # a bin per tet of region a alone, in the mesh's order
     mask = np.array(regions) == "a"
-    assert (a[~mask] == 0).all()
-    assert a[mask] == pytest.approx(flux[mask], rel=1e-12)
+    assert np.array(results[in_a].mean) == pytest.approx(flux[mask], rel=1e-12)
     with pytest.raises(ValueError, match="no region named"):
         yamc.Tally(scores=["flux"], mesh=(mesh, "c"))
 
@@ -126,9 +125,14 @@ def test_a_geometry_tallies_its_own_tets():
     flux = np.array(results[every].mean)
     assert len(flux) == len(tets)
     assert flux == pytest.approx(np.array(results[via_mesh].mean), rel=1e-12)
-    assert flux == pytest.approx(
-        np.array(results[in_a].mean) + np.array(results[in_b].mean), rel=1e-12
-    )
+    names = np.array(geometry.tet_volume_names)
+    for volume, tally in (("a", in_a), ("b", in_b)):
+        assert np.array(results[tally].mean) == pytest.approx(
+            flux[names == volume], rel=1e-12
+        )
+    assert in_a.unstructured_mesh_connectivity == [
+        list(t) for t, n in zip(geometry.tetrahedra, names) if n == "a"
+    ]
 
 
 def test_a_surface_only_geometry_has_no_unstructured_mesh(tmp_path):

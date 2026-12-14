@@ -1197,13 +1197,14 @@ impl PyTally {
         None
     }
 
-    /// Unstructured mesh connectivity (for vtkhdf export). None if no unstructured mesh.
+    /// Unstructured mesh connectivity (for vtkhdf export), one tet per bin.
+    /// None if no unstructured mesh.
     #[getter]
     pub fn unstructured_mesh_connectivity(&self) -> Option<Vec<[u32; 4]>> {
         #[cfg(feature = "mesh")]
         for f in &self.inner.filters {
             if let Filter::UnstructuredMesh(umf) = f {
-                return Some(umf.mesh().topology.tetrahedra.clone());
+                return Some(umf.tets());
             }
         }
         None
@@ -1844,14 +1845,11 @@ fn unstructured_mesh_filter(
     } else {
         return Ok(None);
     };
-    let volumes = match region {
-        Some(name) => vec![mesh.region_id(&name)?],
-        None => mesh.all_regions(),
-    };
-    Ok(Some(yamc_tallies::UnstructuredMeshFilter::over_volumes(
-        std::sync::Arc::clone(&mesh.mesh),
-        volumes,
-    )))
+    let arc = std::sync::Arc::clone(&mesh.mesh);
+    Ok(Some(match region {
+        Some(name) => yamc_tallies::UnstructuredMeshFilter::new(arc, mesh.region_id(&name)?),
+        None => yamc_tallies::UnstructuredMeshFilter::over_volumes(arc, mesh.all_regions()),
+    }))
 }
 
 fn resolve_volume_name(mesh: &yamt::MeshGeometry, name: &str) -> PyResult<u32> {

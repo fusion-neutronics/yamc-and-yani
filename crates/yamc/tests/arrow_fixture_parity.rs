@@ -107,9 +107,8 @@ fn flux_tally(name: &str, filter: Filter) -> Arc<Tally> {
     Arc::new(t)
 }
 
-/// Tet-mesh tally over one volume of an Arrow fixture. Bins are global tet
-/// ids; only the queried volume's tets ever score, so the bin total is that
-/// volume's track length.
+/// Tet-mesh tally over one volume of an Arrow fixture, a bin per tet of
+/// that volume, so the bin total is that volume's track length.
 fn tet_tally(name: &str, path: &str, volume_id: yamt::VolumeId) -> Arc<Tally> {
     let mesh = Arc::new(yamt::MeshGeometry::from_arrow(std::path::Path::new(path)).unwrap());
     flux_tally(
