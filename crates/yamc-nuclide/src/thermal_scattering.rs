@@ -422,15 +422,35 @@ pub fn load_thermal(source: &str, name: &str, kelvin: f64) -> Result<ThermalTabl
     let request = format!("{}", kelvin.round());
     let scope =
         crate::LoadScope::full().with_temperatures(Some(std::iter::once(request).collect()));
-    let dir = url_cache::resolve_data_path(source, Some(name), DataKind::Thermal, &scope)?;
-    let dir = Path::new(&dir);
-    let header = read_arrow_file(&dir.join("thermal.arrow"))
-        .map_err(|e| format!("thermal table {name}: {e}"))?;
+    // A folder laid out as a release (`<source>/thermal/<name>.arrow`) is read
+    // where it is, through the storage backend: the browser's in-memory store
+    // is one, and the filesystem checks below cannot see it.
+    let in_store = Path::new(source)
+        .join("thermal")
+        .join(format!("{name}.arrow"));
+    let dir = if crate::storage::exists(&in_store.join("thermal.arrow")) {
+        in_store
+    } else {
+        PathBuf::from(url_cache::resolve_data_path(
+            source,
+            Some(name),
+            DataKind::Thermal,
+            &scope,
+        )?)
+    };
+    let available = thermal_temperatures(&dir).map_err(|e| format!("thermal table {name}: {e}"))?;
+    let wanted = labels_for_temperature(&available, kelvin)?;
+    read_thermal_from_arrow(&dir, Some(&wanted))
+}
+
+#[cfg(feature = "arrow")]
+/// The temperatures a thermal table in `dir` publishes, as its labels spell
+/// them (`"294K"`) with their kelvin, from `thermal.arrow`.
+pub fn thermal_temperatures(dir: &Path) -> Result<Vec<(String, f64)>, Box<dyn Error>> {
+    let header = read_arrow_file(&dir.join("thermal.arrow"))?;
     let labels = get_str_list(&header, "temperatures", 0)?;
     let kelvins = get_f64_list(&header, "temperatures_k", 0)?;
-    let available: Vec<(String, f64)> = labels.into_iter().zip(kelvins).collect();
-    let wanted = labels_for_temperature(&available, kelvin)?;
-    read_thermal_from_arrow(dir, Some(&wanted))
+    Ok(labels.into_iter().zip(kelvins).collect())
 }
 
 #[cfg(test)]

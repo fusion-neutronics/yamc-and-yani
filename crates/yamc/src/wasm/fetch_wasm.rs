@@ -58,8 +58,8 @@ use yamc_nuclide::storage::release::{
 use yamc_nuclide::storage::Storage;
 
 use super::fetch_plan::{
-    neutron_url, photon_url, plan_neutron_sections, plan_photon_sections, store_dir, wanted_labels,
-    SectionPlan,
+    neutron_url, photon_url, plan_neutron_sections, plan_photon_sections, plan_thermal_sections,
+    store_dir, thermal_store_dir, thermal_url, wanted_labels, SectionPlan,
 };
 use super::simulation_wasm::WasmSimulation;
 
@@ -379,6 +379,9 @@ struct Targets {
     nuclides: Vec<(String, Option<BTreeSet<String>>)>,
     /// Element symbols photon transport needs.
     elements: Vec<String>,
+    /// Thermal scattering tables and the material temperatures (kelvin) each
+    /// is used at.
+    thermal: Vec<(String, Vec<f64>)>,
 }
 
 /// Fetch and register one nuclide. Returns whether its reactions were ranged.
@@ -477,17 +480,72 @@ async fn fetch_element(
     Ok(())
 }
 
+/// Fetch and register one thermal scattering table, only the temperatures
+/// `kelvins` read (each one table, or the two it falls between).
+async fn fetch_thermal(
+    storage: &InMemoryStorage,
+    release: &ReleaseView,
+    table: &str,
+    kelvins: &[f64],
+    stats: &mut Stats,
+) -> Result<(), String> {
+    let base_url = thermal_url(&release.base_url, table);
+    let dir = thermal_store_dir(table);
+    let published = format!("thermal/{table}.arrow");
+    let what = format!("Thermal table '{table}'");
+    let first_plan = ["version.json", "thermal.arrow"]
+        .into_iter()
+        .map(|name| SectionPlan {
+            name,
+            required: true,
+            spans: None,
+        })
+        .collect();
+    let mut version = serde_json::Value::Null;
+    for (plan, entry) in release.listed(&published, first_plan, &what)? {
+        let section = plan.name;
+        let bytes = finish_section(start_section(&base_url, plan), Some(&entry), stats)
+            .await?
+            .expect("a required section is bytes or an error");
+        if section == "version.json" {
+            version = serde_json::from_slice(&bytes)
+                .map_err(|e| format!("{base_url}/version.json: not JSON: {e}"))?;
+        }
+        storage.add_file(format!("{dir}/{section}"), bytes);
+    }
+    // The labels the loader will read, by the same function it reads them by.
+    let available = yamc_nuclide::thermal_scattering::thermal_temperatures(Path::new(&dir))
+        .map_err(|e| format!("{table}: {e}"))?;
+    let mut wanted = BTreeSet::new();
+    for &kelvin in kelvins {
+        let labels = yamc_nuclide::thermal_scattering::labels_for_temperature(&available, kelvin)
+            .map_err(|e| format!("{table}: {e}"))?;
+        wanted.extend(labels);
+    }
+    let plan = plan_thermal_sections(&version, &wanted).map_err(|e| format!("{table}: {e}"))?;
+    for (plan, entry) in release.listed(&published, plan, &what)? {
+        let section = plan.name;
+        if let Some(bytes) =
+            finish_section(start_section(&base_url, plan), Some(&entry), stats).await?
+        {
+            storage.add_file(format!("{dir}/{section}"), bytes);
+        }
+    }
+    Ok(())
+}
+
 async fn fetch_all(
     storage: InMemoryStorage,
     targets: Targets,
     library_url: String,
     progress: Progress,
 ) -> Result<String, String> {
-    let total = targets.nuclides.len() + targets.elements.len();
+    let total = targets.nuclides.len() + targets.elements.len() + targets.thermal.len();
     let mut stats = Stats::default();
     let mut nuclides = Vec::new();
     let mut ranged = Vec::new();
     let mut elements = Vec::new();
+    let mut thermal = Vec::new();
     let mut done = 0;
     if total == 0 {
         progress.report("Done", 0, 0);
@@ -496,6 +554,7 @@ async fn fetch_all(
             "nuclides": nuclides,
             "ranged": ranged,
             "elements": elements,
+            "thermal": thermal,
             "requests": 0,
             "bytes": 0,
             "metadata_bytes": 0,
@@ -526,6 +585,16 @@ async fn fetch_all(
         elements.push(element.clone());
         done += 1;
     }
+    for (table, kelvins) in &targets.thermal {
+        progress.report(
+            &format!("Fetching thermal table {table} ({}/{total})", done + 1),
+            done,
+            total,
+        );
+        fetch_thermal(&storage, &release, table, kelvins, &mut stats).await?;
+        thermal.push(table.clone());
+        done += 1;
+    }
     progress.report("Done", total, total);
 
     Ok(serde_json::json!({
@@ -536,6 +605,7 @@ async fn fetch_all(
         "nuclides": nuclides,
         "ranged": ranged,
         "elements": elements,
+        "thermal": thermal,
         "requests": stats.requests,
         "bytes": stats.bytes,
         "metadata_bytes": stats.metadata_bytes,
@@ -577,6 +647,28 @@ impl WasmSimulation {
                     .nuclides
                     .push((name, temperatures));
             }
+            // A material reads its thermal tables from its neutron library.
+            for (table, kelvins) in targets.thermal {
+                let selected = sources.get("neutron").ok_or_else(|| {
+                    JsValue::from_str(&format!(
+                        "no neutron_cross_section_data selected for thermal table '{table}'"
+                    ))
+                })?;
+                let source = selected
+                    .library_url
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| {
+                        JsValue::from_str(&format!(
+                            "thermal table '{table}' needs a neutron library_url to fetch from"
+                        ))
+                    })?;
+                groups
+                    .entry(source.to_string())
+                    .or_default()
+                    .thermal
+                    .push((table, kelvins));
+            }
             for name in targets.elements {
                 let selected = sources.get("photon").ok_or_else(|| {
                     JsValue::from_str(&format!(
@@ -594,7 +686,7 @@ impl WasmSimulation {
             }
             let mut combined = serde_json::json!({
                 "status": "ok", "libraries": [], "nuclides": [], "ranged": [],
-                "elements": [], "requests": 0, "bytes": 0, "metadata_bytes": 0,
+                "elements": [], "thermal": [], "requests": 0, "bytes": 0, "metadata_bytes": 0,
             });
             for (source, wanted) in groups {
                 let text = fetch_all(
@@ -607,7 +699,7 @@ impl WasmSimulation {
                 .map_err(|error| JsValue::from_str(&error))?;
                 let report: serde_json::Value = serde_json::from_str(&text)
                     .map_err(|error| JsValue::from_str(&error.to_string()))?;
-                for field in ["nuclides", "ranged", "elements"] {
+                for field in ["nuclides", "ranged", "elements", "thermal"] {
                     combined[field]
                         .as_array_mut()
                         .expect("summary array")
@@ -649,14 +741,17 @@ impl WasmSimulation {
     /// (or the two that bracket it), which is most of the saving: on
     /// ENDF/B-VIII.1 one temperature of a nuclide's reactions is about a sixth
     /// of them. Per-element photon data follows when the model has photons in
-    /// flight. A nuclide or element whose data is already in the store (fetched
-    /// earlier, or embedded by the exporting Python) is skipped.
+    /// flight, then each thermal scattering table a material's `s_alpha_beta`
+    /// names, its per-temperature sections ranged to the temperatures the
+    /// materials read. A nuclide, element or table whose data is already in
+    /// the store (fetched earlier, or embedded by the exporting Python) is
+    /// skipped.
     ///
     /// `on_progress`, when given, is called as `(message, done, total)` as each
     /// nuclide or element starts.
     ///
     /// Resolves to a JSON string,
-    /// `{"status":"ok","library":k,"release":r,"manifest_sha256":h,"nuclides":[...],"ranged":[...],"elements":[...],"requests":n,"bytes":n,"metadata_bytes":n}`,
+    /// `{"status":"ok","library":k,"release":r,"manifest_sha256":h,"nuclides":[...],"ranged":[...],"elements":[...],"thermal":[...],"requests":n,"bytes":n,"metadata_bytes":n}`,
     /// where `bytes` counts section data and `metadata_bytes` the release
     /// pointer and manifest (`library`, `release` and `manifest_sha256` are
     /// absent when there was nothing to fetch),
@@ -707,7 +802,21 @@ impl WasmSimulation {
                     !storage.exists(Path::new(&format!("{}/element.arrow", store_dir(element))))
                 })
                 .collect();
-            Targets { nuclides, elements }
+            let thermal = model
+                .required_thermal_tables()
+                .into_iter()
+                .filter(|(table, _)| {
+                    !storage.exists(Path::new(&format!(
+                        "{}/thermal.arrow",
+                        thermal_store_dir(table)
+                    )))
+                })
+                .collect();
+            Targets {
+                nuclides,
+                elements,
+                thermal,
+            }
         })
     }
 }

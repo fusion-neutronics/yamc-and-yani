@@ -745,6 +745,25 @@ impl Model {
         wanted
     }
 
+    /// The thermal scattering tables the model's materials use, each with the
+    /// temperatures (in kelvin) of the materials that use it. Empty when no
+    /// neutrons will be in flight.
+    pub fn required_thermal_tables(&self) -> std::collections::BTreeMap<String, Vec<f64>> {
+        let mut wanted: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
+        if !self.has_neutrons() {
+            return wanted;
+        }
+        for material in self.geometry.materials() {
+            for (table, _) in material.s_alpha_beta() {
+                let at = wanted.entry(table.clone()).or_default();
+                if !at.contains(&material.temperature_k()) {
+                    at.push(material.temperature_k());
+                }
+            }
+        }
+        wanted
+    }
+
     /// Element symbols the model needs PHOTON data for, sorted and de-duplicated.
     /// Empty when no photons will be in flight, since photon data is only loaded
     /// when [`Self::has_photons`] holds.
