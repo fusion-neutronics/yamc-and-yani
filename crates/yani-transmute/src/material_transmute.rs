@@ -1670,58 +1670,61 @@ pub fn preload_activation_data(
         None
     };
 
-    // Collect (name, path) pairs while holding CONFIG lock, then drop it.
+    // Self-shielding needs two MTs the network never names: the total, which
+    // is what depresses the flux, and elastic, which is the in-scattering that
+    // fills the dips again. They are the expensive full-grid kind (Fe56's are
+    // 1.36 MB each against 0.14 MB for a threshold reaction), so they are read
+    // only when a chord was given and the correction is going to be applied.
+    // MF=2 and MF=32 ride along with the covariance: a replica samples the
+    // resonance parameters where a folder carries them (`resonance_rates`),
+    // and a folder without them reads as before.
+    let scope = LoadScope::activation(collapse_mts(activation, shielding))
+        .with_temperatures(temp_filter)
+        .with_covariance(want_covariance)
+        .with_resonance_parameters(want_covariance);
+
+    // Collect (name, path, scope) while holding CONFIG lock, then drop it.
     // Skip nuclides whose chain entry has no neutron reactions: they are
     // decay-only sinks (e.g. fission products pulled in by yield edges)
     // and don't need cross-section data.
-    let to_load: Vec<(String, String)> = {
+    let to_load: Vec<(String, String, LoadScope)> = {
         let cfg = yamc_nuclide::config::CONFIG
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         nuclides
             .iter()
             .filter(|name| chain.get(*name).is_some_and(|cn| !cn.reactions.is_empty()))
-            // Already loaded is normally enough, but an entry loaded
-            // WITHOUT covariance cannot serve a request for it: skipping
-            // here would leave the nuclide reported as having no
-            // uncertainty data when the directory has some.
-            .filter(|name| match material.nuclide_data.get(*name) {
-                None => true,
-                Some(nd) => want_covariance && !nd.load_scope.covariance,
+            // Already loaded is enough only when what is held covers this
+            // request. An entry loaded for an unshielded call has no MT=1 or
+            // MT=2, and one loaded without covariance cannot serve an
+            // uncertainty run; reusing either silently drops the shielding or
+            // the uncertainty. Reloaded at the union, so nothing held is lost.
+            .filter_map(|name| {
+                let scope = match material.nuclide_data.get(name) {
+                    None => scope.clone(),
+                    Some(nd) if nd.load_scope.covers(&scope) => return None,
+                    Some(nd) => nd.load_scope.union(&scope),
+                };
+                cfg.get_cross_section(name)
+                    .map(|path| (name.clone(), path, scope))
             })
-            .filter_map(|name| cfg.get_cross_section(name).map(|path| (name.clone(), path)))
             .collect()
     };
 
-    // Nothing to load is the common case on every call after the first, so the
-    // MT set and the scope are not built for it.
+    // Nothing to load is the common case on every call after the first.
     if !to_load.is_empty() {
-        // This path runs no transport, so it needs the union energy grid and the
-        // cross sections of the MTs the network names, and nothing else. On the TENDL-2025 conversion that is roughly a fifth of the
-        // per-nuclide data, and Fe56's nine full-grid transport MTs (total,
-        // elastic, nonelastic, inelastic, absorption, disappearance, heating,
-        // damage) are 1.36 MB each against 0.14 MB for a threshold reaction.
-        // Self-shielding needs two MTs the network never names: the total,
-        // which is what depresses the flux, and elastic, which is the
-        // in-scattering that fills the dips again. They are the expensive
-        // full-grid kind the comment above is about, so they are read only when
-        // a chord was actually given and the correction is going to be applied.
-        let wanted = collapse_mts(activation, shielding);
-        // MF=2 and MF=32 ride along with the covariance: a replica samples
-        // the resonance parameters where a folder carries them
-        // (`resonance_rates`), and a folder without them reads as before.
-        let scope = LoadScope::activation(wanted)
-            .with_temperatures(temp_filter)
-            .with_covariance(want_covariance)
-            .with_resonance_parameters(want_covariance);
+        // This path runs no transport, so it needs the union energy grid and
+        // the cross sections of the MTs the network names, and nothing else.
+        // On the TENDL-2025 conversion that is roughly a fifth of the
+        // per-nuclide data.
 
         // One Arrow decode per nuclide, and they are independent: `to_load`'s
         // names are distinct, so no two tasks want the same file, and the
         // global cache's mutex is held only for the lookup and the insert,
         // never across the parse. Each `Nuclide` is a pure function of its
-        // bytes and the scope, and `scope` is one value for every item, so the
-        // results do not depend on the order they are produced in -- nor does
-        // the map they land in, which is keyed by name.
+        // bytes and its scope, so the results do not depend on the order they
+        // are produced in -- nor does the map they land in, which is keyed by
+        // name.
         // A nuclide the material is MADE of is not optional. Most of what a
         // screening asks for is daughters and grand-daughters, and a library
         // may legitimately not publish one of those,
@@ -1742,16 +1745,16 @@ pub fn preload_activation_data(
         yamc_nuclide::url_cache::prefetch(
             &to_load
                 .iter()
-                .map(|(name, path)| yamc_nuclide::url_cache::DataRequest {
+                .map(|(name, path, scope)| yamc_nuclide::url_cache::DataRequest {
                     source: path,
                     name,
                     kind: yamc_nuclide::url_cache::DataKind::Neutron,
-                    scope: &scope,
+                    scope,
                 })
                 .collect::<Vec<_>>(),
         );
         let decoded: Vec<LoadOutcome> = {
-            let load_one = |(name, path): (String, String)| {
+            let load_one = |(name, path, scope): (String, String, LoadScope)| {
                 let sources = HashMap::from([(name.clone(), path)]);
                 match get_or_load_nuclide(&name, &sources, &scope) {
                     Ok(nd) => Ok(Some((name, nd))),
@@ -4912,7 +4915,38 @@ pub(crate) fn collapse_and_fold(
     {
         eprintln!("{warning}");
     }
+    if shielding.is_some()
+        && let Some(warning) = unshielded_warning(material, &info)
+    {
+        eprintln!("{warning}");
+    }
     Ok((collapse, info, report))
+}
+
+/// A warning naming the nuclides the material is made of that a shielded run
+/// could not shield, or `None` when every one of them was.
+///
+/// A run that asked for shielding and got none otherwise reads exactly like
+/// one that got it, and the reason is only in `get_self_shielding_info`.
+/// Daughters are left to that report: they are trace amounts, and a library
+/// often has no elastic for them.
+fn unshielded_warning(material: &Material, info: &ShieldingInfo) -> Option<String> {
+    let mut missed: Vec<String> = info
+        .not_shielded
+        .iter()
+        .filter(|(name, _)| material.nuclides.contains_key(*name))
+        .map(|(name, why)| format!("{name} ({why})"))
+        .collect();
+    if missed.is_empty() {
+        return None;
+    }
+    missed.sort();
+    Some(format!(
+        "warning: self-shielding was requested but {} of the material's nuclides were \
+         left unshielded, so their rates are the dilute ones: {}",
+        missed.len(),
+        missed.join(", ")
+    ))
 }
 
 /// [`collapse_and_fold`] without what it checks and reports of the result,
