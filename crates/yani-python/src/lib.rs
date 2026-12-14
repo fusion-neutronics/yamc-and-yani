@@ -59,18 +59,7 @@ pub use transmutation_results::PyTransmutationResults;
 /// `package` is the wheel's import name (`"yamc"` or `"yani"`), and is the only
 /// thing that differs between the two registrations.
 pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) -> PyResult<()> {
-    // The converters stamp what they write with the wheel that wrote it.
-    build_identity::set_wheel(package);
-    // Ctrl-C ends a DataUncertainty run at its next block boundary with the
-    // replicas done. Only the thread that imported the module asks: Python
-    // delivers signals there alone, and a worker taking the GIL while that
-    // thread holds it would never get it.
-    static MAIN: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
-    MAIN.get_or_init(|| std::thread::current().id());
-    yani_transmute::uncertainty::set_interrupt_check(|| {
-        MAIN.get() == Some(&std::thread::current().id())
-            && Python::attach(|py| py.check_signals().is_err())
-    });
+    set_wheel(package);
     // Transport-only surface. These are reachable from the shared types
     // (`Nuclide.reactions` -> `Reaction` -> `ReactionProduct` ->
     // `AngleDistribution`), so they must remain *usable* in both wheels, but
@@ -247,9 +236,7 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
     // it can be subscripted with the source document's verbatim names.
     let materials = PyModule::new(py, "materials")?;
     materials.add_class::<material::PyMaterialCollection>()?;
-    for c in yamc_materials::collections::all() {
-        materials.add(c.key, Py::new(py, material::PyMaterialCollection::new(c))?)?;
-    }
+    add_collections(&materials)?;
     materials.add_function(wrap_pyfunction!(material::collections, &materials)?)?;
     add_submodule(py, m, &materials, package, "materials")?;
 
@@ -261,14 +248,46 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
     )?)?;
     add_submodule(py, m, &decay_photons, package, "_decay_photons")?;
 
-    // The git commit this extension was built from, and whether a tracked
-    // file differed from it. Both are None outside a git checkout of this
-    // repository. See build.rs.
+    finish(m, package)
+}
+
+/// What a wheel sets up at import beyond its classes: the converters stamp
+/// what they write with the wheel that wrote it, and Ctrl-C ends a
+/// DataUncertainty run at its next block boundary with the replicas done.
+fn set_wheel(package: &str) {
+    build_identity::set_wheel(package);
+    // Only the thread that imported the module asks: Python delivers
+    // signals there alone, and a worker taking the GIL while that thread
+    // holds it would never get it.
+    static MAIN: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
+    MAIN.get_or_init(|| std::thread::current().id());
+    yani_transmute::uncertainty::set_interrupt_check(|| {
+        MAIN.get() == Some(&std::thread::current().id())
+            && Python::attach(|py| py.check_signals().is_err())
+    });
+}
+
+/// The curated material collections, one instance per collection, which
+/// `materials` carries as attributes so they subscript with the source
+/// document's verbatim names.
+fn add_collections(materials: &Bound<'_, PyModule>) -> PyResult<()> {
+    for c in yamc_materials::collections::all() {
+        materials.add(
+            c.key,
+            Py::new(materials.py(), material::PyMaterialCollection::new(c))?,
+        )?;
+    }
+    Ok(())
+}
+
+/// The last of a wheel's import: the git commit this extension was built
+/// from and whether a tracked file differed from it (both None outside a git
+/// checkout of this repository, see build.rs), and every class re-homed onto
+/// the importing package.
+fn finish(m: &Bound<'_, PyModule>, package: &str) -> PyResult<()> {
     m.add("__commit__", build_identity::COMMIT)?;
     m.add("__commit_dirty__", build_identity::dirty())?;
-
-    rehome(m, package)?;
-    Ok(())
+    rehome(m, package)
 }
 
 /// Attach `child` to `parent` and register it in `sys.modules` under
@@ -280,8 +299,19 @@ fn add_submodule(
     package: &str,
     name: &str,
 ) -> PyResult<()> {
-    rehome(child, package)?;
     parent.add_submodule(child)?;
+    register_submodule(py, child, package, name)
+}
+
+/// Re-home `child`'s classes and register it in `sys.modules` under
+/// `<package>._core.<name>` and `<package>.<name>`.
+fn register_submodule(
+    py: Python<'_>,
+    child: &Bound<'_, PyModule>,
+    package: &str,
+    name: &str,
+) -> PyResult<()> {
+    rehome(child, package)?;
     let modules = py.import("sys")?.getattr("modules")?;
     modules.set_item(format!("{package}._core.{name}"), child)?;
     // Also register the public path, so `from yani.sources import Histogram`
@@ -320,15 +350,128 @@ fn rehome(m: &Bound<'_, PyModule>, package: &str) -> PyResult<()> {
     Ok(())
 }
 
-/// The `yani` wheel's extension module.
+/// The `yani` wheel's extension module, declared inline so that everything it
+/// exports is known at compile time, which PyO3's introspection reads.
 ///
-/// Only compiled with the `entry-point` feature, which the `yani` wheel
-/// turns on and the `yamc` wheel does not, so the two cdylibs never both
-/// define `PyInit__core`.
+/// It is `register_classes(.., "yani")` written out: the transport-only
+/// surface is not in it. Only compiled with the `entry-point` feature, which
+/// the `yani` wheel turns on and the `yamc` wheel does not, so the two cdylibs
+/// never both define `PyInit__core`.
 #[cfg(feature = "entry-point")]
 #[pyo3::pymodule]
-fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
-    register_classes(py, m, "yani")
+mod _core {
+    #[cfg(target_os = "emscripten")]
+    #[pymodule_export]
+    use crate::config::_set_data_fetcher;
+    #[pymodule_export]
+    use crate::config::{
+        cache_dir, get_neutron_cross_section_data, get_photon_cross_section_data,
+        get_transmutation_branch_ratios, get_transmutation_decay_data,
+        get_transmutation_fission_yields, get_transmutation_reactions, get_verbose,
+        lookup_neutron_cross_section_data, lookup_photon_cross_section_data,
+        set_neutron_cross_section_data, set_neutron_cross_section_data_entry,
+        set_photon_cross_section_data, set_transmutation_branch_ratios,
+        set_transmutation_decay_data, set_transmutation_fission_yields,
+        set_transmutation_reactions, set_verbose,
+    };
+    #[pymodule_export]
+    use crate::contributors::largest_contributors;
+    #[pymodule_export]
+    use crate::convert::{
+        convert_branching, convert_neutron_transport, convert_neutron_xs, convert_photon,
+        convert_photonuclear, convert_transmutation, radionuclide_production,
+    };
+    #[pymodule_export]
+    use crate::data_uncertainty::PyDataUncertainty;
+    #[pymodule_export]
+    use crate::distribution::{
+        cooldown_steps, cooldown_to, pulse_train, PyCooldown, PyNeutronSource, PyPulse,
+        PyPulseSchedule,
+    };
+    #[pymodule_export]
+    use crate::element::PyElement;
+    #[pymodule_export]
+    use crate::group_structures::{group_structure, group_structure_names};
+    #[pymodule_export]
+    use crate::library::{available_nuclear_data_libraries, verify_library};
+    #[cfg(not(target_os = "emscripten"))]
+    #[pymodule_export]
+    use crate::library::{download_library, generate_library};
+    #[pymodule_export]
+    use crate::material::{
+        enriched, PyChain, PyClearanceResult, PyDoseCoefficients, PyEnriched, PyMaterial,
+        PyNuclide, PyPhotonCoefficients, PyPhotonContinuum, PyReaction,
+    };
+    #[pymodule_export]
+    use crate::processing::PyProcessing;
+    #[pymodule_export]
+    use crate::read::{
+        read_element_from_arrow, read_nuclide_from_arrow, read_photonuclear_from_arrow,
+    };
+    #[pymodule_export]
+    use crate::transmutation_results::{PyEstimate, PyLineEstimate, PyTransmutationResults};
+    #[pymodule_export]
+    use crate::transmute::transmute;
+
+    /// The source-building distributions. NeutronSource stays top level as
+    /// the primary builder.
+    #[pymodule]
+    mod sources {
+        #[pymodule_export]
+        use crate::distribution::PyHistogram;
+    }
+
+    /// Lump shapes for self-shielding: small value types the caller
+    /// constructs and hands in.
+    #[pymodule]
+    mod shapes {
+        #[pymodule_export]
+        use crate::shapes::{PyCube, PyCylinder, PyFoil, PySphere, PyWire};
+    }
+
+    #[pymodule]
+    mod data {
+        #[pymodule_export]
+        use crate::material::{
+            atomic_number, atomic_symbol, clear_nuclide_cache, dose_coefficients, element_names,
+            element_nuclides, mass_attenuation_coefficient, mass_energy_absorption_coefficient,
+            natural_abundance, natural_abundance_records, reaction_names, split_nuclide,
+        };
+    }
+
+    /// Curated material collections. Each is an object, not a submodule, so
+    /// it can be subscripted with the source document's verbatim names.
+    #[pymodule]
+    mod materials {
+        use pyo3::prelude::*;
+
+        #[pymodule_export]
+        use crate::material::{collections, PyMaterialCollection};
+
+        #[pymodule_init]
+        fn init(m: &Bound<'_, PyModule>) -> PyResult<()> {
+            crate::add_collections(m)
+        }
+    }
+
+    /// Private: the chain walk behind Model.radionuclides().
+    #[pymodule]
+    mod _decay_photons {
+        #[pymodule_export]
+        use crate::distribution::get_radionuclides_from_chain;
+    }
+
+    use pyo3::prelude::*;
+
+    #[pymodule_init]
+    fn init(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        crate::set_wheel("yani");
+        for name in ["sources", "shapes", "data", "materials", "_decay_photons"] {
+            let child = m.getattr(name)?.cast_into::<PyModule>()?;
+            crate::register_submodule(m.py(), &child, "yani", name)?;
+        }
+        crate::finish(m, "yani")
+    }
 }
 
 /// Build the [`pyo3_stub_gen::StubInfo`] the `stub_gen` binary uses to emit
