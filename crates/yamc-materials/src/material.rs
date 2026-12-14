@@ -431,6 +431,9 @@ pub struct Material {
     /// Where the tables were read from, so a change of temperature can read
     /// them again.
     thermal_source: Option<String>,
+    /// Where the tables are read from whatever the nuclides' sources are,
+    /// set by [`Material::pin_thermal_source`].
+    pinned_thermal_source: Option<String>,
 }
 
 /// A thermal scattering table as one material uses it.
@@ -758,6 +761,7 @@ impl Material {
             s_alpha_beta: Vec::new(),
             thermal: Vec::new(),
             thermal_source: None,
+            pinned_thermal_source: None,
         })
     }
 
@@ -835,6 +839,7 @@ impl Material {
             s_alpha_beta: Vec::new(),
             thermal: Vec::new(),
             thermal_source: None,
+            pinned_thermal_source: None,
         }
     }
 
@@ -936,6 +941,15 @@ impl Material {
     /// fraction of each.
     pub fn s_alpha_beta(&self) -> &[(String, f64)] {
         &self.s_alpha_beta
+    }
+
+    /// Read the thermal scattering tables from `source` (a library keyword,
+    /// or a folder laid out as a release, with the tables under `thermal/`),
+    /// rather than from the library the cross sections come from. For a
+    /// host whose nuclides each sit in a folder of their own, as the
+    /// browser's in-memory store holds them.
+    pub fn pin_thermal_source(&mut self, source: impl Into<String>) {
+        self.pinned_thermal_source = Some(source.into());
     }
 
     /// Use these thermal scattering tables (`c_H_in_H2O`), each with the

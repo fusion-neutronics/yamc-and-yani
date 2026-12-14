@@ -829,6 +829,11 @@ impl WasmSimulation {
                         None
                     };
                     if neutron_on {
+                        // Each nuclide sits in a folder of its own, so the
+                        // thermal tables are read from the store's `thermal/`.
+                        if !mat.s_alpha_beta().is_empty() {
+                            mat.pin_thermal_source(super::fetch_plan::THERMAL_STORE_ROOT);
+                        }
                         let nuclide_map: HashMap<String, String> = mat
                             .nuclides
                             .keys()

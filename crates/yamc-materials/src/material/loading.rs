@@ -89,7 +89,10 @@ impl Material {
         if self.s_alpha_beta.is_empty() {
             return Ok(());
         }
-        let source = self.thermal_source_from(|n| source_map.get(n).cloned())?;
+        let source = match &self.pinned_thermal_source {
+            Some(source) => source.clone(),
+            None => self.thermal_source_from(|n| source_map.get(n).cloned())?,
+        };
         self.thermal_source = Some(source.clone());
         self.load_thermal_from(&source)
     }

@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nuclear_data_schema::energy_ranges::EnergyRanges;
 use nuclear_data_schema::reaction_ranges::{Range, ReactionRanges};
 use yamc_nuclide::temperature::{resolve, strip_k, TemperatureSource};
-use yamc_nuclide::url_cache::{NEUTRON_SECTIONS, PHOTON_SECTIONS};
+use yamc_nuclide::url_cache::{NEUTRON_SECTIONS, PHOTON_SECTIONS, THERMAL_SECTIONS};
 
 /// The published library an exported page fetches from unless the host names
 /// another. Its `latest.json` names the current release; within the release
@@ -80,6 +80,25 @@ pub fn photon_url(library_url: &str, element: &str) -> String {
         "{}/photon/{element}.arrow",
         library_url.trim_end_matches('/')
     )
+}
+
+/// Base URL of one thermal scattering table's section objects, under a
+/// release URL.
+pub fn thermal_url(library_url: &str, table: &str) -> String {
+    format!(
+        "{}/thermal/{table}.arrow",
+        library_url.trim_end_matches('/')
+    )
+}
+
+/// Where the browser's in-memory store holds the thermal tables: a release's
+/// `thermal/` folder under the store root, which a material reads its tables
+/// from once pinned to [`THERMAL_STORE_ROOT`].
+pub const THERMAL_STORE_ROOT: &str = "/";
+
+/// The virtual directory a thermal table's sections are registered under.
+pub fn thermal_store_dir(table: &str) -> String {
+    format!("/thermal/{table}.arrow")
 }
 
 /// The virtual directory a nuclide's or element's sections are registered under
@@ -187,6 +206,50 @@ pub fn plan_photon_sections() -> Vec<SectionPlan> {
             spans: None,
         })
         .collect()
+}
+
+/// Plan every thermal section after `version.json` and `thermal.arrow`, which
+/// the fetcher needs first (for the index and the temperature list).
+///
+/// With `wanted` labels and an index under `temperature_ranges.<section>`,
+/// each per-temperature section comes as the spans of those labels' batches;
+/// a section with no index, or whose every batch is wanted, is fetched whole.
+/// A section the index names but that publishes no wanted batch is a broken
+/// publish, as for neutron data.
+pub fn plan_thermal_sections(
+    version: &serde_json::Value,
+    wanted: &BTreeSet<String>,
+) -> Result<Vec<SectionPlan>, String> {
+    let mut plan = Vec::new();
+    for &(name, required) in THERMAL_SECTIONS {
+        if name == "version.json" || name == "thermal.arrow" {
+            continue;
+        }
+        let index = version
+            .get("temperature_ranges")
+            .and_then(|r| r.get(name))
+            .and_then(EnergyRanges::from_json);
+        let spans = match index {
+            Some(index) if !index.temperatures.keys().all(|l| same_label(wanted, l)) => {
+                let spans = index.spans_for(|label| same_label(wanted, label));
+                if spans.len() == 1 {
+                    return Err(format!(
+                        "version.json indexes {name} but publishes no table at {wanted:?}; the \
+                         index names {:?}",
+                        index.temperatures.keys().collect::<Vec<_>>()
+                    ));
+                }
+                Some(spans)
+            }
+            _ => None,
+        };
+        plan.push(SectionPlan {
+            name,
+            required,
+            spans,
+        });
+    }
+    Ok(plan)
 }
 
 fn reaction_spans(
@@ -319,6 +382,52 @@ mod tests {
                 "temperatures": {"0K": [448, 50], "250K": [498, 50], "294K": [548, 50], "600K": [598, 50]}
             }
         })
+    }
+
+    /// A thermal `version.json` in the shape the converter writes: the
+    /// inelastic and elastic sections one batch per temperature.
+    fn thermal_version() -> serde_json::Value {
+        let ranges = |at: u64| {
+            serde_json::json!({
+                "schema": [64, 256],
+                "temperatures": {"294K": [at, 1000], "400K": [at + 1000, 1000], "600K": [at + 2000, 1000]}
+            })
+        };
+        serde_json::json!({
+            "temperature_ranges": {"inelastic.arrow": ranges(320), "elastic.arrow": ranges(320)}
+        })
+    }
+
+    #[test]
+    fn a_thermal_table_ranges_its_sections_to_the_wanted_temperatures() {
+        let plan = plan_thermal_sections(&thermal_version(), &set(&["400K"])).unwrap();
+        let names: Vec<&str> = plan.iter().map(|p| p.name).collect();
+        assert_eq!(names, ["inelastic.arrow", "elastic.arrow"]);
+        for section in &plan {
+            assert_eq!(
+                section.spans,
+                Some(vec![(64, 256), (1320, 1000)]),
+                "{}",
+                section.name
+            );
+        }
+        // Optional as natively: H in H2O has no elastic part.
+        assert!(plan[0].required && !plan[1].required);
+    }
+
+    #[test]
+    fn every_thermal_temperature_or_no_index_fetches_whole() {
+        let all = set(&["294K", "400K", "600K"]);
+        let plan = plan_thermal_sections(&thermal_version(), &all).unwrap();
+        assert!(plan.iter().all(|p| p.spans.is_none()));
+        let plan = plan_thermal_sections(&serde_json::json!({}), &set(&["400K"])).unwrap();
+        assert!(plan.iter().all(|p| p.spans.is_none()));
+    }
+
+    #[test]
+    fn a_thermal_temperature_the_index_lacks_is_a_broken_publish() {
+        let err = plan_thermal_sections(&thermal_version(), &set(&["800K"])).unwrap_err();
+        assert!(err.contains("publishes no table"), "{err}");
     }
 
     #[test]
