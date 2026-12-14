@@ -987,7 +987,12 @@ pub(crate) fn dose_model(
     Ok((model, plan))
 }
 
-/// Each step's row of every tally, and the per-radionuclide shares.
+/// The emitter at the end of the decay path `tag`.
+fn emitter(tag: &str) -> String {
+    yani_decay::tag_emitter(tag).to_string()
+}
+
+/// Each step's row of every tally, and the per-emitter shares.
 fn assemble(run: DoseRun, steps: &[Step], tallies: &[Arc<Tally>]) -> ShutdownDose {
     let n_steps = steps.len();
     let scored: BTreeSet<usize> = run
@@ -1001,13 +1006,15 @@ fn assemble(run: DoseRun, steps: &[Step], tallies: &[Arc<Tally>]) -> ShutdownDos
         let w = t.num_bins();
         let std = stats.std_err();
         let n = stats.n_histories.max(1) as f64;
+        // Keyed by emitter, as R2S keys it: the decay paths to one emitter
+        // (`Co57` made directly and `Ni57>Co57`) are one entry.
         let mut by_nuclide: BTreeMap<String, Vec<Vec<f64>>> = scored
             .iter()
-            .map(|&p| (run.parents[p].clone(), vec![vec![0.0; w]; n_steps]))
+            .map(|&p| (emitter(&run.parents[p]), vec![vec![0.0; w]; n_steps]))
             .collect();
         for (k, x) in sums {
             let rows = by_nuclide
-                .get_mut(&run.parents[*k as usize % run.n_parents])
+                .get_mut(&emitter(&run.parents[*k as usize % run.n_parents]))
                 .expect("every scored parent");
             for &(s, c) in &run.coeffs[*k as usize] {
                 for (m, v) in rows[s as usize].iter_mut().zip(x) {
@@ -1033,9 +1040,12 @@ fn assemble(run: DoseRun, steps: &[Step], tallies: &[Arc<Tally>]) -> ShutdownDos
             },
         });
     }
-    let mut radionuclides: Vec<String> =
-        scored.into_iter().map(|p| run.parents[p].clone()).collect();
+    let mut radionuclides: Vec<String> = scored
+        .into_iter()
+        .map(|p| emitter(&run.parents[p]))
+        .collect();
     radionuclides.sort();
+    radionuclides.dedup();
     ShutdownDose {
         times: step_times(steps),
         tallies: out,
@@ -1049,6 +1059,13 @@ fn assemble(run: DoseRun, steps: &[Step], tallies: &[Arc<Tally>]) -> ShutdownDos
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_decay_path_is_keyed_by_its_emitter() {
+        assert_eq!(emitter("Ni57>Co57"), "Co57");
+        assert_eq!(emitter("Mo99>Tc99_m1"), "Tc99_m1");
+        assert_eq!(emitter("Co60"), "Co60");
+    }
 
     #[test]
     fn a_class_is_its_stage_view_and_parent() {
