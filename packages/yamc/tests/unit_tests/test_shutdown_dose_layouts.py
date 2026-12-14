@@ -347,3 +347,29 @@ def test_r2s_of_iron_needs_no_fission_yields():
     dose = yamc.simulate_shutdown_dose(_model(), schedule, tallies=[_tally()],
                                        total_particles=500, method="r2s")["dose"]
     assert _total(dose)[1] > 0
+
+
+@pytest.mark.parametrize("method", ["n1s", "r2s"])
+def test_a_cell_dose_converts_per_volume(method):
+    """A cell tally's dose divides by the cell's volume, as from transport,
+    with every energy bin of the cell sharing it."""
+    world = yamc.Sphere(radius=400.0, boundary="vacuum")
+    box = None
+    for axis, a, b in zip("xyz", (-10.0, -10.0, 6.0), (10.0, 10.0, 26.0)):
+        slab = yamc.Plane(axis=axis, offset=a).above & yamc.Plane(axis=axis, offset=b).below
+        box = slab if box is None else box & slab
+    detector = yamc.Cell(name="detector", region=box, volume=20.0 ** 3)
+    hall = yamc.Cell(name="space", region=world.below & ~box, bodies=[_rod()])
+    model = yamc.Model(geometry=yamc.Geometry([hall, detector]), source=_source(), verbose=[])
+    tally = yamc.Tally(scores=["flux"], name="dose", cells=[detector], particle="photon",
+                       energy_bins=[0.0, 1e6, 2e7])
+    dose = yamc.simulate_shutdown_dose(
+        model,
+        yamc.PulseSchedule([yamc.Pulse(rate=1e12, duration=(1, "h")),
+                            yamc.Cooldown(duration=(1, "h"))]),
+        tallies=[tally], total_particles=PARTICLES, seed=3, method=method,
+    )["dose"]
+    np.testing.assert_allclose(
+        dose.to("1/(cm2 s)").mean, np.array(dose.mean) / 20.0 ** 3, rtol=1e-12
+    )
+    assert np.array(dose.mean)[1].sum() > 0.0
