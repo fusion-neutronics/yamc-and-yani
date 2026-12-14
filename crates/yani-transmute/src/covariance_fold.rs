@@ -3411,6 +3411,63 @@ pub fn nubar_change(
     change / nu
 }
 
+/// The field over a nuclide's MF=34 blocks for reaction `mt` with itself in
+/// the centre of mass (`angular_covariance.arrow`), or `None` when none
+/// expands to anything. A cell's `mt` is the Legendre order `l` of the
+/// coefficient `a_l` it covers: relative cells from LB 1, 5 and 6, absolute
+/// ones (in units of `a_l`) from LB 0, as [`nubar_field`] builds ν̄'s. Order
+/// zero is the normalisation, which MF=34 never moves; lab-frame blocks and
+/// ones with another reaction or material are left out.
+pub fn angular_field(
+    blocks: &[yamc_nuclide::covariance::AngularCovarianceBlock],
+    mt: i32,
+) -> Option<CellField> {
+    let synthetic: Vec<CovarianceBlock> = blocks
+        .iter()
+        .filter(|b| b.mt == mt && (b.mt1 == 0 || b.mt1 == mt))
+        .filter(|b| (b.mat1 == 0 || b.mat1 == b.mat) && b.lct != 1 && b.l >= 1 && b.l1 >= 1)
+        .map(|b| CovarianceBlock {
+            mt: b.l,
+            subsection_idx: b.pair_idx,
+            block_idx: b.block_idx,
+            mat1: 0,
+            mt1: b.l1,
+            xmf1: 0.0,
+            xlfs1: 0.0,
+            mtl: 0,
+            mat: 0,
+            data: CovarianceData::Ni(b.block.clone()),
+        })
+        .collect();
+    let stated: BTreeSet<(i32, i32)> = synthetic.iter().map(|b| (b.mt, b.mt1)).collect();
+    let consumed: Vec<(&CovarianceBlock, ExpandedBlock)> = synthetic
+        .iter()
+        .filter(|b| b.mt <= b.mt1 || !stated.contains(&(b.mt1, b.mt)))
+        .filter_map(|b| match &b.data {
+            CovarianceData::Ni(ni) => Some((b, expand_ni(ni).ok()?)),
+            _ => None,
+        })
+        .filter(|(_, e)| !e.is_empty() && e.scale != Scale::ShortRange)
+        .collect();
+    if consumed.is_empty() {
+        return None;
+    }
+    let Refined {
+        relative: (relative_cells, relative),
+        absolute: (absolute_cells, absolute),
+        ..
+    } = refine(&consumed);
+    (!relative_cells.is_empty() || !absolute_cells.is_empty()).then(|| CellField {
+        relative_cells,
+        relative,
+        absolute_cells,
+        absolute,
+        short: Vec::new(),
+        projections: Vec::new(),
+        damage: Vec::new(),
+    })
+}
+
 /// Whether `mt` is one of `partials` or sums (under the ENDF sum rules,
 /// recursively) any of them.
 fn sums_held_partials(mt: i32, partials: &BTreeSet<i32>) -> bool {

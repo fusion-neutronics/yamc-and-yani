@@ -559,20 +559,7 @@ fn replicas(
     ensemble: &crate::uncertainty::Ensemble,
     request: &DamageRequest,
 ) -> DamageReplicas {
-    let mut out = DamageReplicas {
-        element_damage_energy: nominal
-            .element_damage_energy
-            .keys()
-            .map(|el| (el.clone(), Vec::new()))
-            .collect(),
-        element_dpa: nominal
-            .element_dpa
-            .keys()
-            .map(|el| (el.clone(), Vec::new()))
-            .collect(),
-        ..Default::default()
-    };
-    let zeros = vec![0.0; steps.len() + 1];
+    let mut out = DamageReplicas::shaped_as(nominal);
     for r in 0..ensemble.replicas() {
         let rates: Vec<HashMap<String, Option<f64>>> = per_spectrum
             .iter()
@@ -590,17 +577,204 @@ fn replicas(
         let held = ensemble.replica_inventories(r);
         let mut states = vec![initial];
         states.extend(held.iter());
-        let d = accumulate(&states, steps, &rates, request);
-        for (el, series) in out.element_damage_energy.iter_mut() {
-            series.push(d.element_damage_energy.get(el).unwrap_or(&zeros).clone());
-        }
-        for (el, series) in out.element_dpa.iter_mut() {
-            series.push(d.element_dpa.get(el).unwrap_or(&zeros).clone());
-        }
-        out.damage_energy.push(d.damage_energy);
-        out.dpa.push(d.dpa);
+        out.push(accumulate(&states, steps, &rates, request));
     }
     out
+}
+
+impl DamageReplicas {
+    /// No replicas yet, over the elements of `nominal`'s breakdown.
+    fn shaped_as(nominal: &DisplacementDamage) -> Self {
+        let empty =
+            |m: &BTreeMap<String, Vec<f64>>| m.keys().map(|el| (el.clone(), Vec::new())).collect();
+        Self {
+            element_damage_energy: empty(&nominal.element_damage_energy),
+            element_dpa: empty(&nominal.element_dpa),
+            ..Default::default()
+        }
+    }
+
+    /// Append one replica's series. An element of the nominal breakdown the
+    /// replica never reached is a zero series in it.
+    fn push(&mut self, d: DisplacementDamage) {
+        let zeros = vec![0.0; d.dpa.len()];
+        for (el, series) in self.element_damage_energy.iter_mut() {
+            series.push(d.element_damage_energy.get(el).unwrap_or(&zeros).clone());
+        }
+        for (el, series) in self.element_dpa.iter_mut() {
+            series.push(d.element_dpa.get(el).unwrap_or(&zeros).clone());
+        }
+        self.damage_energy.push(d.damage_energy);
+        self.dpa.push(d.dpa);
+    }
+}
+
+/// What one uncertainty replica of a transport-coupled run read for its
+/// damage: its own damage-energy rates, folded as it finished
+/// ([`tallied_replica`]), or its own flux alone on the nominal data
+/// ([`TalliedReplica::flux`]).
+#[derive(Clone, Debug, Default)]
+pub struct TalliedReplica {
+    /// Per irradiated step, in step order, each nuclide's rate per atom per
+    /// source particle, `None` for one without MT=444.
+    rates: Option<Vec<HashMap<String, Option<f64>>>>,
+    /// Per schedule step, the replica's own flux, `None` where it is the
+    /// nominal's.
+    own: Vec<Option<MultigroupSpectrum>>,
+}
+
+impl TalliedReplica {
+    /// A replica that read the nominal data under its own flux: per schedule
+    /// step, the flux its transport tallied, `None` where it is the nominal's.
+    pub fn flux(own: Vec<Option<MultigroupSpectrum>>) -> Self {
+        Self { rates: None, own }
+    }
+}
+
+/// The irradiated steps of a tallied schedule: those with a source and a flux
+/// in the material.
+fn irradiated(spectra: &[Option<MultigroupSpectrum>], source_rates: &[f64]) -> Vec<usize> {
+    (0..spectra.len())
+        .filter(|&i| spectra[i].is_some() && source_rates[i] > 0.0)
+        .collect()
+}
+
+/// Every irradiated step's damage-energy rates for the nuclides present at
+/// either end of it, folded from `data` against the step's flux: `own[i]`
+/// where the replica tallied its own, else `nominal[i]`.
+fn fold_steps(
+    data: &Material,
+    states: &[&HashMap<String, f64>],
+    nominal: &[Option<MultigroupSpectrum>],
+    own: &[Option<MultigroupSpectrum>],
+    source_rates: &[f64],
+) -> Vec<HashMap<String, Option<f64>>> {
+    irradiated(nominal, source_rates)
+        .into_iter()
+        .map(|i| {
+            let spectrum = own
+                .get(i)
+                .and_then(Option::as_ref)
+                .or(nominal[i].as_ref())
+                .expect("an irradiated step has a flux");
+            let mut names: Vec<String> = states[i..=i + 1]
+                .iter()
+                .flat_map(|m| m.iter().filter(|&(_, &n)| n > 0.0).map(|(k, _)| k.clone()))
+                .collect();
+            names.sort();
+            names.dedup();
+            crate::multigroup::damage_energy_rates(
+                data,
+                &spectrum.masses,
+                &spectrum.boundaries,
+                1.0,
+                None,
+                &names,
+            )
+        })
+        .collect()
+}
+
+/// One replica's damage-energy rates, from its own data and flux.
+///
+/// `data` holds the nuclear data the replica read (the nominal material from
+/// [`ensure_damage_data_loaded`], or that material with the replica's draw
+/// applied, its MT=444 moved by what the drawn reactions deposit); `initial`
+/// and `inventories` are its states, the starting one and one per step;
+/// `nominal` the nominal run's per-step flux and `own` the replica's, `None`
+/// where it is the nominal's. Called as each replica finishes, so its
+/// perturbed library need not be kept.
+pub fn tallied_replica(
+    data: &Material,
+    initial: &HashMap<String, f64>,
+    inventories: &[HashMap<String, f64>],
+    nominal: &[Option<MultigroupSpectrum>],
+    own: &[Option<MultigroupSpectrum>],
+    source_rates: &[f64],
+) -> TalliedReplica {
+    let mut states = vec![initial];
+    states.extend(inventories);
+    TalliedReplica {
+        rates: Some(fold_steps(data, &states, nominal, own, source_rates)),
+        own: Vec::new(),
+    }
+}
+
+/// Load the MT=444 a damage fold reads into `material`, the starting
+/// composition, for it and every product the states reach that it holds data
+/// for ([`ensure_damage_data_loaded`]).
+pub fn load_damage_data(
+    material: &mut Material,
+    states: &[Material],
+) -> Result<(), Box<dyn std::error::Error>> {
+    ensure_damage_data_loaded(material, states)
+}
+
+/// Displacement damage on a transport-coupled transmutation: damage energy per
+/// atom and NRT dpa, with every replica's series when `ensemble` is given.
+///
+/// The transport tallies each material's flux on its union energy grid, per
+/// source particle, and `spectra[i]` is step `i`'s (the mean of its predictor
+/// and corrector in the coupled method; the one transport in the independent
+/// one), `None` for a cooling step or a material the transport did not
+/// reach. Each nuclide's MT=444 is folded against it as the spectrum path
+/// folds it against a given spectrum ([`displacement_damage`]), and the step
+/// adds `source_rates[i] * timesteps[i]` of that rate over the average of its
+/// start and end compositions, `states[i]` and `states[i + 1]`.
+///
+/// `material` is the starting composition, sum mode; the MT=444 the fold
+/// needs is loaded into it ([`ensure_damage_data_loaded`]).
+///
+/// Replica `r` of `ensemble` is accumulated over its own inventories with
+/// `replicas[r]`'s rates ([`tallied_replica`]), so its damage moves with its
+/// composition, its own transport's flux and the library it read. A replica
+/// without an entry read the nominal flux and data.
+pub fn tallied_displacement_damage(
+    material: &mut Material,
+    states: &[Material],
+    spectra: &[Option<MultigroupSpectrum>],
+    timesteps: &[f64],
+    source_rates: &[f64],
+    request: &DamageRequest,
+    ensemble: Option<(&crate::uncertainty::Ensemble, &[TalliedReplica])>,
+) -> Result<DisplacementDamage, Box<dyn std::error::Error>> {
+    ensure_damage_data_loaded(material, states)?;
+    let on = irradiated(spectra, source_rates);
+    let used: Vec<MultigroupSpectrum> = on.iter().map(|&i| spectra[i].clone().unwrap()).collect();
+    let steps: Vec<TransmuteStep> = timesteps
+        .iter()
+        .enumerate()
+        .map(|(i, &dt)| TransmuteStep {
+            dt,
+            irradiation: on
+                .iter()
+                .position(|&k| k == i)
+                .map(|s| (s, source_rates[i])),
+        })
+        .collect();
+    let mut out = displacement_damage(material, states, &used, &steps, &[], None, request, None)?;
+    if let Some((ensemble, replicas)) = ensemble.filter(|(e, _)| e.replicas() > 0) {
+        let plain: Vec<(f64, Option<(usize, f64)>)> =
+            steps.iter().map(|st| (st.dt, st.irradiation)).collect();
+        let mut series = DamageReplicas::shaped_as(&out);
+        for r in 0..ensemble.replicas() {
+            let held = ensemble.replica_inventories(r);
+            let mut states_r = vec![&states[0].nuclides];
+            states_r.extend(held.iter());
+            let rates = match replicas.get(r) {
+                Some(TalliedReplica {
+                    rates: Some(rates), ..
+                }) => rates.clone(),
+                Some(replica) => {
+                    fold_steps(material, &states_r, spectra, &replica.own, source_rates)
+                }
+                None => fold_steps(material, &states_r, spectra, &[], source_rates),
+            };
+            series.push(accumulate(&states_r, &plain, &rates, request));
+        }
+        out.replicas = Some(series);
+    }
+    Ok(out)
 }
 
 /// One state's per-element sums.

@@ -1058,6 +1058,27 @@ class Estimate:
         How many replicas the ensemble held.
         """
     @property
+    def median(self) -> typing.Optional[builtins.float]:
+        r"""
+        The replicas' median, or None below two replicas.
+        
+        Read it beside ``mean`` where a channel's relative sigma is near one or
+        above. Such a cross section is drawn from a lognormal whose median is
+        ``1/sqrt(1 + sigma**2)`` of its mean (0.01 at sigma = 100), so its
+        spread comes from a few very large draws: ``mean`` and ``std_dev``
+        rest on the replicas that drew one, and ``median`` and ``interval``
+        do not. Over the replicas as solved, Monte Carlo noise included.
+        """
+    @property
+    def interval(self) -> typing.Optional[tuple[builtins.float, builtins.float]]:
+        r"""
+        ``(low, high)``, the replicas' 15.87th and 84.13th percentiles, or None
+        below two replicas.
+        
+        The interval a normal output gives as ``mean -/+ std_dev``. Off-centre
+        on ``median`` for a skewed output, which ``std_dev`` cannot show.
+        """
+    @property
     def replica_spread(self) -> typing.Optional[builtins.float]:
         r"""
         The replicas' standard deviation as they were solved, before any Monte
@@ -2004,7 +2025,8 @@ class Material:
                 add nothing. dpa is ``0.8 * E_damage / (2 * E_d)`` per element,
                 and the material total weights the elements by atom fraction.
                 Off by default, and then MT=444 is not fetched and nothing about
-                the solve changes. No uncertainty is given for it yet.
+                the solve changes. With ``data_uncertainty``, read its spread with
+                ``get_dpa_uncertainty`` and ``get_damage_energy_uncertainty``.
         
             displacement_energies (dict[str, float], optional): Displacement
                 threshold energies ``E_d`` in eV by element symbol, e.g.

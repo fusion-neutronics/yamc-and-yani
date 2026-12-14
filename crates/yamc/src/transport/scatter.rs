@@ -28,8 +28,10 @@ use super::*;
 /// the rest of the history from the GPU stream -- worth ~100% of thermal
 /// moderating histories in a matched-stream GPU/CPU comparison.
 ///
-/// Always returns `true` (the free-gas sampler handles the near-zero CM-speed
-/// case internally instead of terminating the history).
+/// Returns the centre-of-mass cosine drawn from the elastic angular table,
+/// or `None` where a thermal scattering table scattered the neutron instead.
+/// The history always continues: the free-gas sampler handles the near-zero
+/// CM-speed case internally.
 ///
 /// `free_gas_threshold` (the model option, default `400.0`) sets the free-gas
 /// regime boundary at `free_gas_threshold * kT`. It is forwarded to the shared
@@ -47,7 +49,7 @@ pub(super) fn scatter_elastic(
     // the kernel/twin `xi3`. Replaces the draw this function used to make.
     xi3: f64,
     pcg: &mut u64,
-) -> bool {
+) -> Option<f64> {
     use yamc_rng::next_xi;
 
     // Debug: count MT 2 (elastic)
@@ -77,21 +79,12 @@ pub(super) fn scatter_elastic(
         particle.energy = if e_out > 1e-20 { e_out } else { 1e-11 };
         particle.direction = rotate_direction_fast(dx, dy, dz, mu, phi);
         let _ = (xi3, particle_idx);
-        return true;
+        return None;
     }
 
     // Locate the elastic neutron product's CM angular distribution (if any),
     // then fetch the per-nuclide flat table (built + cached on first use).
-    let angle = constituent_reaction
-        .products
-        .iter()
-        .find(|p| p.is_particle_type(&yamc_nuclide::reaction_product::ParticleType::Neutron))
-        .and_then(|p| p.distribution.first())
-        .and_then(|d| match d {
-            AngleEnergyDistribution::UncorrelatedAngleEnergy { angle, .. } => Some(angle),
-            _ => None,
-        });
-    let flat = nuclide.elastic_flat_cache.get_or_build(angle);
+    let flat = elastic_flat(nuclide, constituent_reaction);
 
     // (1) CM scattering cosine via the shared tabulated sampler. `xi3` (the
     // angle seed, passed in from the reaction-type split) seeds the isotropic
@@ -166,7 +159,7 @@ pub(super) fn scatter_elastic(
         log_scatter_result(particle_idx, e_in, 1e-11, 2);
     }
     let _ = particle_idx; // used only under `debug_collision`
-    true
+    Some(mu_cm)
 }
 
 /// For an elastic scatter at `e_in` that `scatter_elastic` gives two-body
@@ -204,49 +197,8 @@ pub(super) fn elastic_at_rest_density<'a>(
     {
         return None;
     }
-    let angle = constituent_reaction
-        .products
-        .iter()
-        .find(|p| p.is_particle_type(&yamc_nuclide::reaction_product::ParticleType::Neutron))
-        .and_then(|p| p.distribution.first())
-        .and_then(|d| match d {
-            AngleEnergyDistribution::UncorrelatedAngleEnergy { angle, .. } => Some(angle),
-            _ => None,
-        });
-    let flat = nuclide.elastic_flat_cache.get_or_build(angle);
-    // The sampler's mixture of the two bracketing rows (the upper with
-    // probability r, as it draws it).
-    let n_ae = flat.energy_grid.len();
-    let rows: [(usize, f64); 2] = if n_ae == 0 {
-        [(usize::MAX, 1.0), (usize::MAX, 0.0)]
-    } else {
-        let (i, r) = bracket(e_in, &flat.energy_grid);
-        if i + 1 < n_ae {
-            [(i, 1.0 - r), (i + 1, r)]
-        } else {
-            [(i, 1.0), (i, 0.0)]
-        }
-    };
-    let row_pdf = move |k: usize, c: f64| -> f64 {
-        if k == usize::MAX || flat.n_mu[k] < 2 {
-            return 0.5;
-        }
-        let n = flat.n_mu[k] as usize;
-        let off = flat.mu_offset[k] as usize;
-        let x = &flat.mu[off..off + n];
-        let p = &flat.pdf[off..off + n];
-        if c < x[0] || c > x[n - 1] {
-            return 0.0;
-        }
-        let j = (x.partition_point(|&v| v <= c).max(1) - 1).min(n - 2);
-        let dx = x[j + 1] - x[j];
-        if flat.interp[k] == yamc_physics::gpu::flat::elastic_mu_cm::ANGLE_INTERP_LINLIN && dx > 0.0
-        {
-            p[j] + (p[j + 1] - p[j]) * (c - x[j]) / dx
-        } else {
-            p[j]
-        }
-    };
+    let flat = elastic_flat(nuclide, constituent_reaction);
+    let rows = elastic_rows(flat, e_in);
     let a = awr;
     Some(move |m: f64| {
         let m = m.clamp(-1.0, 1.0);
@@ -256,10 +208,74 @@ pub(super) fn elastic_at_rest_density<'a>(
         let pdf_cm: f64 = rows
             .iter()
             .filter(|r| r.1 > 0.0)
-            .map(|&(k, w)| w * row_pdf(k, c))
+            .map(|&(k, w)| w * elastic_row_pdf(flat, k, c))
             .sum();
         (pdf_cm * dc_dm, e_in * s / ((a + 1.0) * (a + 1.0)))
     })
+}
+
+/// The elastic neutron's CM angular table of `nuclide`, from `elastic`'s
+/// distribution (built and cached on first use; isotropic where it has none).
+pub(super) fn elastic_flat<'a>(
+    nuclide: &'a Nuclide,
+    elastic: &Reaction,
+) -> &'a yamc_nuclide::reaction_product::angle::ElasticAngleFlat {
+    let angle = elastic
+        .products
+        .iter()
+        .find(|p| p.is_particle_type(&yamc_nuclide::reaction_product::ParticleType::Neutron))
+        .and_then(|p| p.distribution.first())
+        .and_then(|d| match d {
+            AngleEnergyDistribution::UncorrelatedAngleEnergy { angle, .. } => Some(angle),
+            _ => None,
+        });
+    nuclide.elastic_flat_cache.get_or_build(angle)
+}
+
+/// The rows of `flat` the elastic sampler mixes at `e`, each with the
+/// probability it draws it (the upper with probability `r`), `usize::MAX`
+/// standing for the isotropic fallback of an empty table.
+pub(super) fn elastic_rows(
+    flat: &yamc_nuclide::reaction_product::angle::ElasticAngleFlat,
+    e: f64,
+) -> [(usize, f64); 2] {
+    let n_ae = flat.energy_grid.len();
+    if n_ae == 0 {
+        return [(usize::MAX, 1.0), (usize::MAX, 0.0)];
+    }
+    let (i, r) = bracket(e, &flat.energy_grid);
+    if i + 1 < n_ae {
+        [(i, 1.0 - r), (i + 1, r)]
+    } else {
+        [(i, 1.0), (i, 0.0)]
+    }
+}
+
+/// The density row `k` of `flat` samples the CM cosine `c` by, as the
+/// elastic sampler reads it (histogram or lin-lin, isotropic where the row
+/// has no table).
+pub(super) fn elastic_row_pdf(
+    flat: &yamc_nuclide::reaction_product::angle::ElasticAngleFlat,
+    k: usize,
+    c: f64,
+) -> f64 {
+    if k == usize::MAX || flat.n_mu[k] < 2 {
+        return 0.5;
+    }
+    let n = flat.n_mu[k] as usize;
+    let off = flat.mu_offset[k] as usize;
+    let x = &flat.mu[off..off + n];
+    let p = &flat.pdf[off..off + n];
+    if c < x[0] || c > x[n - 1] {
+        return 0.0;
+    }
+    let j = (x.partition_point(|&v| v <= c).max(1) - 1).min(n - 2);
+    let dx = x[j + 1] - x[j];
+    if flat.interp[k] == yamc_physics::gpu::flat::elastic_mu_cm::ANGLE_INTERP_LINLIN && dx > 0.0 {
+        p[j] + (p[j + 1] - p[j]) * (c - x[j]) / dx
+    } else {
+        p[j]
+    }
 }
 
 /// The row below `e` on `grid` and the fraction of the way to the next, as

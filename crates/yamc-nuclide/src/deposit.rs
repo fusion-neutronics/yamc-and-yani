@@ -202,7 +202,7 @@ impl Lindhard {
 }
 
 /// Gauss-Legendre nodes and weights on `[-1, 1]`.
-fn gauss_legendre(n: usize) -> (Vec<f64>, Vec<f64>) {
+pub fn gauss_legendre(n: usize) -> (Vec<f64>, Vec<f64>) {
     let mut x = vec![0.0; n];
     let mut w = vec![0.0; n];
     for i in 0..n.div_ceil(2) {

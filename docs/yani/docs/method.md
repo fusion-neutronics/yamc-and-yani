@@ -681,6 +681,19 @@ populated bound (described below) are listed in
 `sigma_at_least_one_outside_bound`, since a draw on such a channel can be
 orders of magnitude above nominal and populate the nuclide.
 
+These channels are still drawn from the moment-matched lognormal at whatever
+sigma the evaluation states. A ceiling on sigma would replace the evaluation's
+variance with a number of our own, and a narrower distribution would drop its
+stated mean or covariance; either would make the answer depend on a choice
+the evaluation never made. What changes at large sigma is how the ensemble
+should be read. The multiplier's median is $1/\sqrt{1 + \sigma^2}$, about 0.01
+at $\sigma = 100$, so its mean and variance come from a few very large draws,
+and so do an output's `mean` and `std_dev`. Every `Estimate` therefore also
+carries the replicas' `median` and `interval`, their 15.87th and 84.13th
+percentiles. For a normal output these match `mean` and `mean -/+ std_dev`;
+for one driven by heavy-tailed channels they converge where the moments do
+not, and an interval off-centre on the median shows the skew a sigma cannot.
+
 Each factor comes from an eigendecomposition of a correlation matrix, scaled
 back by the standard deviations, so every cell is factorised as accurately as
 its own variance allows: cyclic Jacobi for small blocks, and a blocked

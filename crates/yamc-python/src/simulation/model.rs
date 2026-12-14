@@ -2016,6 +2016,30 @@ impl PyModel {
     ///         its activity and contact dose read like any other's. Not yet
     ///         combined with ``data_uncertainty``.
     ///
+    ///     displacement_damage (bool): Also compute displacement damage for
+    ///         every transmutable material: damage energy per atom (eV) and
+    ///         NRT dpa, per element and for the material, read with
+    ///         ``get_dpa``, ``get_damage_energy`` and
+    ///         ``get_displacement_damage_info`` as from ``Material.transmute``.
+    ///         Each step's flux, tallied on the material's union energy grid
+    ///         (in ``"coupled"`` mode the mean of the step's two transports),
+    ///         is folded with each nuclide's MT=444 over the step's start and
+    ///         end compositions. A product whose data the run never loaded
+    ///         is listed in ``without_damage_energy`` rather than fetched.
+    ///         With ``data_uncertainty``, every replica's dpa follows its own
+    ///         compositions and its own transport's flux, and in
+    ///         ``"coupled"`` mode with ``"cross_sections"`` its own MT=444 as
+    ///         well, moved by what its drawn reactions deposit; read the
+    ///         spread with ``get_dpa_uncertainty`` and
+    ///         ``get_damage_energy_uncertainty``. In ``"independent"`` mode a
+    ///         replica's MT=444 is the nominal one: its flux carries the
+    ///         drawn cross sections, the damage energy per reaction does not.
+    ///
+    ///     displacement_energies (dict[str, float], optional): Displacement
+    ///         threshold energies ``E_d`` in eV by element symbol, replacing
+    ///         the defaults, as on ``Material.transmute``. Needs
+    ///         ``displacement_damage=True``.
+    ///
     /// Returns:
     ///     ModelTransmutationResults: a ``TransmutationResults`` with the
     ///     material compositions at each timestep, plus the model's own tallies
@@ -2038,7 +2062,7 @@ impl PyModel {
     ///     >>> results.get_nuclide_uncertainty(steel.id, "Co60", 1)
     ///     >>> results.get_data_uncertainty_info(steel.id)["flux_response"]
     ///     'replica_weights'
-    #[pyo3(signature = (method, schedule, total_particles=None, seed=1, threads=None, max_runtime=None, compute="cpu", data_uncertainty=None, product_threshold=1e-12, processing=None))]
+    #[pyo3(signature = (method, schedule, total_particles=None, seed=1, threads=None, max_runtime=None, compute="cpu", data_uncertainty=None, product_threshold=1e-12, processing=None, displacement_damage=false, displacement_energies=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn simulate_transmutation(
         &mut self,
@@ -2052,8 +2076,12 @@ impl PyModel {
         data_uncertainty: Option<yani_python::data_uncertainty::PyDataUncertainty>,
         product_threshold: f64,
         processing: Option<PyRef<'_, yani_python::processing::PyProcessing>>,
+        displacement_damage: bool,
+        displacement_energies: Option<HashMap<String, f64>>,
         py: Python<'_>,
     ) -> PyResult<Py<crate::simulation::PyModelTransmutationResults>> {
+        let damage =
+            yani_python::material::damage_request(displacement_damage, displacement_energies)?;
         // Every material it names, copied out while the GIL is held; the
         // driver takes those the geometry does not hold.
         let processing = processing.as_ref().map(|p| p.run(py, &[])).transpose()?;
@@ -2156,6 +2184,7 @@ impl PyModel {
                             uncertainty.as_ref(),
                             product_threshold,
                             processing,
+                            damage.as_ref(),
                         )
                         .map_err(|e| e.to_string())
                 });

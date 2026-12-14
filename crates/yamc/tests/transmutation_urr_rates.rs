@@ -147,6 +147,7 @@ fn capture_rate_inside_the_band_matches_the_capture_tally() {
             None,
             0.0,
             None,
+            None,
         )
         .unwrap();
     let after = results.get_final_material(1).unwrap();

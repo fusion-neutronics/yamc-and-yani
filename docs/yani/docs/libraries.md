@@ -235,8 +235,9 @@ MF=33 interval counts as uncovered, so such a capture reads a
 `rate_fraction_covered` well below 1 (about 0.07 for ENDF/B-VIII.1 W186 on the
 FNS spectrum, with MF=33 alone). The isomeric splits' MF=40 covariance, in the
 branching subsection's `branching_covariance.arrow`, is drawn by the
-`isomer_branching` source. The ENDF parser also reads angular-distribution
-covariance (MF=34), and nothing consumes it yet. The decay data's own sigmas on
+`isomer_branching` source. Angular-distribution covariance (MF=34) of elastic
+scattering moves yamc's transport replica weights; nothing in yani consumes
+it, as an activation fold does not see scattering angles. The decay data's own sigmas on
 half-lives, decay energies, decay branching ratios (any number of modes),
 decay photon lines and fission yields are carried as well, and propagated.
 Everything held at nominal is listed under [What is not

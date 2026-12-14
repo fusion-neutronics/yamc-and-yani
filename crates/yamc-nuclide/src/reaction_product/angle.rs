@@ -144,6 +144,14 @@ impl Clone for ElasticFlatCache {
     }
 }
 
+impl From<ElasticAngleFlat> for ElasticFlatCache {
+    /// A cache holding `flat` already, so the nuclide scatters by it whatever
+    /// its distribution says.
+    fn from(flat: ElasticAngleFlat) -> Self {
+        Self(std::sync::OnceLock::from(flat))
+    }
+}
+
 impl ElasticFlatCache {
     /// Return the cached flat table, building it from `angle` (or an empty
     /// table when `angle` is `None`) on first access. A nuclide's elastic
