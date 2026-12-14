@@ -40,3 +40,20 @@ def test_the_cells_own_material_does_not_set_the_mass():
     light = yamc.Material(composition={"Si": 1.0}, density=0.001, temperature=294)
     result = _silicon_detector(cell_material=light)
     assert result.to("eV/g").mean[0] == pytest.approx(result.mean[0] / (4000.0 * 2.33), rel=1e-12)
+
+
+def test_a_material_response_on_a_mesh_has_the_mesh_shape():
+    """A material response is one combined bin: its result has no nuclide
+    axis, so it indexes as the same mesh tally without response= does."""
+    yamc.neutron_cross_section_data = {name: str(path) for name, path in SILICON.items()}
+    silicon = yamc.Material(composition={"Si": 1.0}, density=2.33, temperature=294)
+    sphere = yamc.Sphere(radius=10.0, boundary="vacuum")
+    geometry = yamc.Geometry([yamc.Cell(region=sphere.below)])
+    mesh = yamc.RegularRectangularMesh(lower_left=[-10, -10, -1], upper_right=[10, 10, 1], shape=[4, 3, 1])
+    tally = yamc.Tally(scores=["heating"], mesh=mesh, response=silicon, particle="neutron")
+    model = yamc.Model(
+        geometry=geometry, tallies=[tally], source=yamc.NeutronSource(energy=14.06e6), verbose=[]
+    )
+    result = model.simulate_transport(total_particles=500, seed=1)[tally]
+    assert result.dim_labels == ["score", "mesh_z", "mesh_y", "mesh_x"]
+    assert list(result.shape) == [1, 1, 3, 4]
