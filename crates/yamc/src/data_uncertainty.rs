@@ -99,8 +99,9 @@ pub struct DataUncertaintyCoverage {
     pub not_perturbed: Vec<String>,
     /// Every nuclide whose evaluation carries MF=34, the covariance of
     /// angular distributions: per reaction, the sorted (L, L1) pairs of
-    /// Legendre orders a covariance block correlates. Reported so the data is
-    /// visible; no run samples it yet, which `not_perturbed` says.
+    /// Legendre orders a covariance block correlates. Transport replica
+    /// weights sample elastic scattering's (MT 2) in the centre of mass; the
+    /// rest is reported only, which `not_perturbed` says.
     pub angular_covariance: BTreeMap<String, BTreeMap<i32, Vec<(i32, i32)>>>,
     /// Every nuclide whose folder carries resonance parameters (MF=2 and
     /// MF=32), and how a run takes its resonance-range uncertainty: the
@@ -115,7 +116,8 @@ pub struct DataUncertaintyCoverage {
 /// The inputs no transport uncertainty run perturbs, whatever the evaluation
 /// carries.
 const NOT_PERTURBED: [&str; 8] = [
-    "angular and energy distributions of secondaries (MF=34, MF=35, MF=6)",
+    "angular distributions (MF=34) other than elastic scattering's in the centre of mass, \
+     and energy distributions of secondaries (MF=35, MF=6)",
     "resonance-parameter covariance (MF=32) of a nuclide whose folder has no \
      resonance_parameters.arrow and no first-order MF=32 rows in covariance.arrow",
     "fission neutron spectrum (MF=35)",
@@ -479,6 +481,9 @@ impl Model {
             material
                 .ensure_nubar_covariance_loaded()
                 .map_err(|e| format!("loading fission multiplicity covariance: {e}"))?;
+            material
+                .ensure_angular_covariance_loaded()
+                .map_err(|e| format!("loading angular covariance: {e}"))?;
             *material_arc = Arc::new(material);
         }
         Ok(())

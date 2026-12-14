@@ -2286,7 +2286,8 @@ fn aim_annihilation(
 /// several outcomes of `scatter_elastic`, the first from `xi3`, and off a
 /// nuclide at rest one heading at a region drawn by the exact lab density
 /// (see [`scatter::elastic_at_rest_density`]), one kept by importance, the
-/// weight multiplied to match. Returns `scatter_elastic`'s result.
+/// weight multiplied to match, and the replica ratios moved by the kept
+/// CM cosine (`replica::apply_elastic_angle`). Always returns `true`.
 #[allow(clippy::too_many_arguments)]
 fn scatter_elastic_aimed(
     ctx: &TransportCtx,
@@ -2294,17 +2295,20 @@ fn scatter_elastic_aimed(
     nuclide: &Nuclide,
     material: &Material,
     elastic: &Reaction,
+    slot: Option<u32>,
+    nuclide_name: &str,
     particle_idx: usize,
     xi3: f64,
     pcg: &mut u64,
     rng: &mut FastRng,
 ) -> bool {
     let free_gas_threshold = ctx.free_gas_threshold;
+    let e0 = particle.energy;
     let Some(aim) = ctx
         .neutron_aim
         .and_then(|a| a.for_collision(ctx.weight_windows, ctx.geometry, particle))
     else {
-        return scatter_elastic(
+        let mu_cm = scatter_elastic(
             particle,
             nuclide,
             material,
@@ -2314,13 +2318,20 @@ fn scatter_elastic_aimed(
             xi3,
             pcg,
         );
+        if let Some(c) = mu_cm {
+            replica::apply_elastic_angle(ctx.replica, particle, slot, nuclide_name, e0, c);
+        }
+        return true;
     };
     // The candidates are drawn on a copy, without the replica state.
     let replica = particle.replica.take();
     let mut probe = particle.clone();
     particle.replica = replica;
-    let (e0, u0) = (particle.energy, particle.direction);
+    let u0 = particle.direction;
     let mut first = Some(xi3);
+    // Each candidate's outcome and the CM cosine it drew, for the replica
+    // weights of the one kept.
+    let mut drawn: Vec<(f64, f64, Option<f64>)> = Vec::new();
     let density =
         scatter::elastic_at_rest_density(nuclide, material, elastic, free_gas_threshold, e0);
     // Exact, so weighed by the balance heuristic: at high energy the
@@ -2337,7 +2348,7 @@ fn scatter_elastic_aimed(
             probe.energy = e0;
             probe.direction = u0;
             let xi3 = first.take().unwrap_or_else(|| yamc_rng::next_xi(pcg));
-            scatter_elastic(
+            let mu_cm = scatter_elastic(
                 &mut probe,
                 nuclide,
                 material,
@@ -2351,10 +2362,29 @@ fn scatter_elastic_aimed(
             // target, so its cosine and energy are the outcome.
             let d = probe.direction;
             let mu = (d[0] * u0[0] + d[1] * u0[1] + d[2] * u0[2]).clamp(-1.0, 1.0);
+            if ctx.replica.is_some() {
+                drawn.push((mu, probe.energy, mu_cm));
+            }
             (mu, probe.energy, 1)
         },
         toward.as_ref(),
     );
+    // The kept outcome's CM cosine: a candidate's own, or, for one drawn
+    // toward a region off a nuclide at rest, the cosine its energy gives,
+    // `c = ((A + 1)^2 E' / E - A^2 - 1) / (2A)`.
+    let mu_cm = match drawn
+        .iter()
+        .find(|&&(mu, e, _)| mu == aimed.mu && e == aimed.energy)
+    {
+        Some(&(_, _, c)) => c,
+        None => density.as_ref().and(nuclide.atomic_weight_ratio).map(|a| {
+            let s = (a + 1.0) * (a + 1.0) * aimed.energy / e0;
+            ((s - a * a - 1.0) / (2.0 * a)).clamp(-1.0, 1.0)
+        }),
+    };
+    if let Some(c) = mu_cm {
+        replica::apply_elastic_angle(ctx.replica, particle, slot, nuclide_name, e0, c);
+    }
     particle.direction = rotate_direction_fast(u0[0], u0[1], u0[2], aimed.mu, aimed.phi);
     particle.energy = aimed.energy;
     particle.weight *= aimed.factor;
@@ -3259,6 +3289,8 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                                 nuclide,
                                 material,
                                 elastic,
+                                cell.material_idx,
+                                nuclide_name,
                                 particle_idx,
                                 split.xi3,
                                 pcg,
@@ -3403,6 +3435,8 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                                     nuclide,
                                     material,
                                     constituent_reaction,
+                                    cell.material_idx,
+                                    nuclide_name,
                                     particle_idx,
                                     xi3,
                                     pcg,

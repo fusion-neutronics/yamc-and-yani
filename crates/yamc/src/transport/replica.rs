@@ -106,7 +106,8 @@ use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
 use yamc_tallies::welford::ReplicaModes;
 use yani_transmute::covariance_fold::{
-    nubar_change, nubar_field, transport_fields_of, CellField, Read, TransportField,
+    angular_field, nubar_change, nubar_field, transport_fields_of, Cell, CellField, Read,
+    TransportField,
 };
 use yani_transmute::covariance_sample::{Modes, Sampler};
 use yani_transmute::cross_material::CrossMaterial;
@@ -575,6 +576,9 @@ pub(crate) struct ReplicaMaterial {
     transmutation_mts: Vec<i32>,
     /// Per fissionable nuclide whose evaluation carries MF=31, its ν̄ draws.
     nubar: HashMap<String, NubarDraw>,
+    /// Per nuclide whose evaluation carries MF=34 for elastic scattering, its
+    /// draws of the CM angular distribution.
+    angular: HashMap<String, AngularDraw>,
 }
 
 /// One nuclide's draws of its fission multiplicity's covariance (MF=31,
@@ -643,6 +647,174 @@ impl NubarDraw {
             *x *= (1.0 + change).max(0.0);
         }
     }
+}
+
+/// One nuclide's draws of its elastic CM angular distribution's covariance
+/// (MF=34 MT 2, [`angular_field`]), on a stream of their own: the evaluation
+/// states none with the cross sections. Replica `k` scatters by
+/// `p'_k(c) = p(c) + Σ_l (2l+1)/2 Δa_l,k P_l(c)`, so an elastic collision
+/// whose CM cosine `c` the nominal table drew multiplies its ratio by
+/// `p'_k(c) / p(c)`, floored at zero. `p` is the sampler's own mixture of
+/// the two rows bracketing the incident energy, and the `a_l` a relative cell
+/// scales are that mixture's normalised Legendre moments. Order zero is never
+/// moved, so the factor's expectation over `p` is one. Like ν̄'s draw it is
+/// not linear in the cross sections' modes, so it stays out of the control
+/// variate's predictor.
+struct AngularDraw {
+    flat: yamc_nuclide::reaction_product::ElasticAngleFlat,
+    /// The highest Legendre order the field covers.
+    order: usize,
+    /// Per row of `flat`, its normalisation then its normalised moments
+    /// `a_1..=a_order`, `order + 1` values a row.
+    moments: Vec<f64>,
+    field: CellField,
+    /// Per replica, `m - 1` per relative cell and the shift per absolute
+    /// cell, in units of `a_l`.
+    draws: Vec<(Vec<f64>, Vec<f64>)>,
+}
+
+impl AngularDraw {
+    /// The draws of every nuclide of `material` whose data carries MF=34 for
+    /// elastic scattering in the centre of mass that expands to a field.
+    fn of(material: &Material, replicas: usize, seed: u64) -> HashMap<String, AngularDraw> {
+        material
+            .nuclides
+            .keys()
+            .filter_map(|name| {
+                let nuclide = material.nuclide_data.get(name)?;
+                let field = angular_field(nuclide.angular_covariance.as_deref()?, 2)?;
+                let elastic = nuclide.elastic_reaction(material.temperature())?;
+                let flat = super::scatter::elastic_flat(nuclide, elastic).clone();
+                let key = format!("{name} MF=34");
+                let sampler = Sampler::new(&BTreeMap::from([(key.clone(), field.clone())]), &[]);
+                let draws = (0..replicas as u64)
+                    .map(|k| {
+                        let d = sampler.draw(seed, k);
+                        let of = |v: Option<&[f64]>| v.unwrap_or(&[]).to_vec();
+                        (of(d.relative(&key)), of(d.absolute(&key)))
+                    })
+                    .collect();
+                Some((name.clone(), AngularDraw::new(flat, field, draws)))
+            })
+            .collect()
+    }
+
+    fn new(
+        flat: yamc_nuclide::reaction_product::ElasticAngleFlat,
+        field: CellField,
+        draws: Vec<(Vec<f64>, Vec<f64>)>,
+    ) -> Self {
+        let order = field
+            .relative_cells
+            .iter()
+            .chain(&field.absolute_cells)
+            .map(|c| c.mt.max(0) as usize)
+            .max()
+            .unwrap_or(0);
+        // Exact on a lin-lin segment for every order kept.
+        let (nodes, weights) = yamc_nuclide::deposit::gauss_legendre(order / 2 + 2);
+        let mut moments = Vec::with_capacity(flat.n_mu.len() * (order + 1));
+        let mut p = vec![0.0; order + 1];
+        for k in 0..flat.n_mu.len() {
+            let mut m = vec![0.0; order + 1];
+            if flat.n_mu[k] < 2 {
+                m[0] = 1.0;
+            } else {
+                let off = flat.mu_offset[k] as usize;
+                let x = &flat.mu[off..off + flat.n_mu[k] as usize];
+                for w in x.windows(2) {
+                    let (mid, half) = (0.5 * (w[0] + w[1]), 0.5 * (w[1] - w[0]));
+                    for (t, g) in nodes.iter().zip(&weights) {
+                        let c = mid + half * t;
+                        let f = g * half * super::scatter::elastic_row_pdf(&flat, k, c);
+                        legendre(c, &mut p);
+                        m.iter_mut().zip(&p).for_each(|(m, p)| *m += f * p);
+                    }
+                }
+            }
+            let norm = m[0];
+            moments.push(norm);
+            moments.extend(
+                m[1..]
+                    .iter()
+                    .map(|v| if norm > 0.0 { v / norm } else { 0.0 }),
+            );
+        }
+        Self {
+            flat,
+            order,
+            moments,
+            field,
+            draws,
+        }
+    }
+
+    /// Multiply each replica's ratio by `p'_k(c) / p(c)` for an elastic
+    /// scatter at incident energy `e` whose CM cosine is `c`.
+    fn apply(&self, e: f64, c: f64, ratios: &mut [f64]) {
+        let n = self.order + 1;
+        let (mut density, mut a) = (0.0, vec![0.0; n]);
+        for (k, w) in super::scatter::elastic_rows(&self.flat, e) {
+            if w <= 0.0 {
+                continue;
+            }
+            let pdf = super::scatter::elastic_row_pdf(&self.flat, k, c);
+            if k == usize::MAX {
+                density += w * pdf;
+                continue;
+            }
+            let row = &self.moments[k * n..(k + 1) * n];
+            if row[0] > 0.0 {
+                density += w * pdf / row[0];
+            }
+            a.iter_mut().zip(row).skip(1).for_each(|(a, m)| *a += w * m);
+        }
+        if density <= 0.0 {
+            return;
+        }
+        let mut p = vec![0.0; n];
+        legendre(c, &mut p);
+        // `(2l + 1) / 2 P_l(c) / p(c)` per order, and `a_l` for a relative cell.
+        let at = |l: i32| (l as f64 + 0.5) * p[l as usize] / density;
+        let relative: Vec<(usize, f64)> = cells_at(&self.field.relative_cells, e)
+            .map(|(i, l)| (i, at(l) * a[l as usize]))
+            .collect();
+        let absolute: Vec<(usize, f64)> = cells_at(&self.field.absolute_cells, e)
+            .map(|(i, l)| (i, at(l)))
+            .collect();
+        for (x, (dr, da)) in ratios.iter_mut().zip(&self.draws) {
+            let change = relative
+                .iter()
+                .map(|&(i, s)| s * dr.get(i).copied().unwrap_or(0.0))
+                .chain(
+                    absolute
+                        .iter()
+                        .map(|&(i, s)| s * da.get(i).copied().unwrap_or(0.0)),
+                )
+                .sum::<f64>();
+            *x *= (1.0 + change).max(0.0);
+        }
+    }
+}
+
+/// Legendre polynomials `P_0..P_{n-1}` at `x`, into `p`.
+fn legendre(x: f64, p: &mut [f64]) {
+    for l in 0..p.len() {
+        p[l] = match l {
+            0 => 1.0,
+            1 => x,
+            _ => ((2 * l - 1) as f64 * x * p[l - 1] - (l - 1) as f64 * p[l - 2]) / l as f64,
+        };
+    }
+}
+
+/// The cells holding `e`, one per `mt` at most, with that `mt`: `[lo, hi)`,
+/// the top one of an `mt` on `[lo, hi]` too.
+fn cells_at(cells: &[Cell], e: f64) -> impl Iterator<Item = (usize, i32)> + '_ {
+    cells.iter().enumerate().filter_map(move |(i, c)| {
+        let top = e == c.hi && !cells.iter().any(|o| o.mt == c.mt && o.lo <= e && e < o.hi);
+        ((c.lo <= e && e < c.hi) || top).then_some((i, c.mt))
+    })
 }
 
 /// The replica weights of one run: the draws, tabulated per material slot.
@@ -1081,7 +1253,8 @@ impl ReplicaContext {
             products.push(tab);
         }
         let nubar = NubarDraw::of(material, replicas, seed);
-        any_covered |= !nubar.is_empty();
+        let angular = AngularDraw::of(material, replicas, seed);
+        any_covered |= !nubar.is_empty() || !angular.is_empty();
         let (transmutation, transmutation_mts) = match layout {
             Some((tallied, mts)) => (
                 tallied
@@ -1104,6 +1277,7 @@ impl ReplicaContext {
             transmutation,
             transmutation_mts,
             nubar,
+            angular,
         }))
     }
 
@@ -2119,6 +2293,30 @@ pub(crate) fn apply_nubar(
     }
 }
 
+/// Multiply a particle's ratios by `p'_k(c) / p(c)`, the change replica `k`
+/// makes to the density of the CM cosine `mu_cm` an elastic scatter off
+/// `nuclide` at incident `energy` drew ([`AngularDraw`]). Unchanged where the
+/// evaluation carries no MF=34 for elastic scattering.
+pub(crate) fn apply_elastic_angle(
+    ctx: Option<&ReplicaContext>,
+    particle: &mut yamc_particle::particle::Particle,
+    slot: Option<u32>,
+    nuclide: &str,
+    energy: f64,
+    mu_cm: f64,
+) {
+    let Some(ctx) = ctx else {
+        return;
+    };
+    let (Some(draw), Some(state)) = (
+        ctx.material_at(slot).and_then(|m| m.angular.get(nuclide)),
+        particle.replica.as_mut(),
+    ) else {
+        return;
+    };
+    draw.apply(energy, mu_cm, &mut state[..ctx.replicas]);
+}
+
 /// Multiply a particle's ratios by the factor of a collision ending in
 /// reaction `mt` on `nuclide`, at the particle's current (incident) energy,
 /// and add the factor's gradient to its derivatives. Call it after the
@@ -2590,5 +2788,112 @@ mod nubar_tests {
     #[test]
     fn without_mf31_nothing_is_drawn() {
         assert!(NubarDraw::of(&material(fissile(None)), 8, 3).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod angular_tests {
+    //! The elastic angular draw (MF=34): its factor keeps the CM density
+    //! normalised and moves each Legendre moment by the drawn change.
+    use super::*;
+    use yamc_nuclide::reaction_product::ElasticAngleFlat;
+
+    /// Two lin-lin rows at 1 and 3 MeV, forward-peaked by different amounts
+    /// and left unnormalised, so the draw must normalise them as the sampler
+    /// does.
+    fn flat() -> ElasticAngleFlat {
+        let mu = vec![-1.0, -0.2, 0.5, 1.0, -1.0, 0.0, 1.0];
+        let pdf = vec![0.3, 0.6, 1.1, 2.0, 0.2, 0.7, 3.0];
+        ElasticAngleFlat {
+            energy_grid: vec![1.0e6, 3.0e6],
+            n_mu: vec![4, 3],
+            interp: vec![yamc_physics::gpu::flat::elastic_mu_cm::ANGLE_INTERP_LINLIN; 2],
+            cdf: vec![0.0; 7],
+            mu,
+            pdf,
+            mu_offset: vec![0, 4],
+        }
+    }
+
+    /// `∫ g(c) dc` over [-1, 1] at the table's breakpoints, exact for a
+    /// polynomial on each segment of degree up to 2*12 - 1.
+    fn integrate(g: impl Fn(f64) -> f64) -> f64 {
+        let (x, w) = yamc_nuclide::deposit::gauss_legendre(12);
+        let edges = [-1.0, -0.2, 0.0, 0.5, 1.0];
+        edges
+            .windows(2)
+            .map(|s| {
+                let (mid, half) = (0.5 * (s[0] + s[1]), 0.5 * (s[1] - s[0]));
+                x.iter()
+                    .zip(&w)
+                    .map(|(t, w)| w * half * g(mid + half * t))
+                    .sum::<f64>()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn the_factor_keeps_the_density_normalised_and_moves_each_moment() {
+        let e = 1.5e6;
+        let flat = flat();
+        let (rows, pdf) = (
+            super::super::scatter::elastic_rows(&flat, e),
+            |c: f64| -> f64 {
+                super::super::scatter::elastic_rows(&flat, e)
+                    .iter()
+                    .filter(|r| r.1 > 0.0)
+                    .map(|&(k, w)| {
+                        let norm =
+                            integrate(|x| super::super::scatter::elastic_row_pdf(&flat, k, x));
+                        w * super::super::scatter::elastic_row_pdf(&flat, k, c) / norm
+                    })
+                    .sum()
+            },
+        );
+        assert_eq!(rows[0].0, 0);
+        let cell = |mt| Cell {
+            mt,
+            lo: 1.0e5,
+            hi: 2.0e7,
+        };
+        // a_1 moved by 4 % of itself, a_2 shifted by 0.01.
+        let field = CellField {
+            relative_cells: vec![cell(1)],
+            relative: vec![1.0],
+            absolute_cells: vec![cell(2)],
+            absolute: vec![1.0],
+            short: Vec::new(),
+            projections: Vec::new(),
+            damage: Vec::new(),
+        };
+        let (dr, da) = (0.04, 0.01);
+        let draw = AngularDraw::new(flat.clone(), field, vec![(vec![dr], vec![da])]);
+        let factor = |c: f64| {
+            let mut r = [1.0];
+            draw.apply(e, c, &mut r);
+            r[0]
+        };
+        let moment = |l: usize, weight: &dyn Fn(f64) -> f64| {
+            integrate(|c| {
+                let mut p = [0.0; 3];
+                legendre(c, &mut p);
+                pdf(c) * weight(c) * p[l]
+            })
+        };
+        let nominal = |_c: f64| 1.0;
+        let a1 = moment(1, &nominal);
+        let a2 = moment(2, &nominal);
+        assert!((moment(0, &nominal) - 1.0).abs() < 1e-12);
+        assert!(
+            (moment(0, &factor) - 1.0).abs() < 1e-12,
+            "{}",
+            moment(0, &factor)
+        );
+        assert!((moment(1, &factor) - a1 * (1.0 + dr)).abs() < 1e-12);
+        assert!((moment(2, &factor) - (a2 + da)).abs() < 1e-12);
+        // A cosine outside every cell's energy leaves the ratio alone.
+        let mut r = [1.0];
+        draw.apply(5.0e7, 0.3, &mut r);
+        assert_eq!(r, [1.0]);
     }
 }
