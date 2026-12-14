@@ -532,7 +532,9 @@ impl Model {
                     }
                 }
             }
-            println!("Scouting transport for the flux spectrum the product screening needs...");
+            if self.verbose.shows_progress() {
+                println!("Scouting transport for the flux spectrum the product screening needs...");
+            }
             let scout = {
                 let seeded: HashMap<u32, &Material> = transmutable_cells
                     .iter()
@@ -842,7 +844,9 @@ impl Model {
         // Independent mode: run transport ONCE and extract micro rates (per-source-particle).
         // These are scaled by each step's source_rate during transmutation.
         let independent_micro_rates: Option<HashMap<u32, ReactionRates>> = if is_independent {
-            println!("Independent mode: running single transport for micro reaction rates...");
+            if self.verbose.shows_progress() {
+                println!("Independent mode: running single transport for micro reaction rates...");
+            }
 
             dep_tallies.reset();
 
@@ -932,10 +936,12 @@ impl Model {
                 }
             }
 
-            println!(
-                "Independent mode: extracted micro rates for {} materials",
-                micro_rates.len()
-            );
+            if self.verbose.shows_progress() {
+                println!(
+                    "Independent mode: extracted micro rates for {} materials",
+                    micro_rates.len()
+                );
+            }
             for (&mat_id, cell_indices) in &transmutable_cells {
                 let volume = self.transmutable_volume(cell_indices);
                 if let Some(s) = dep_tallies.flux_spectrum(mat_id, volume) {
@@ -970,13 +976,15 @@ impl Model {
         // Transmutation loop
         let mut t0 = 0.0;
         for (step, (&dt, &source_rate)) in timesteps.iter().zip(source_rates.iter()).enumerate() {
-            println!(
-                "Transmutation step {}/{}: dt={:.2e} s, source_rate={:.2e} n/s",
-                step + 1,
-                timesteps.len(),
-                dt,
-                source_rate
-            );
+            if self.verbose.shows_progress() {
+                println!(
+                    "Transmutation step {}/{}: dt={:.2e} s, source_rate={:.2e} n/s",
+                    step + 1,
+                    timesteps.len(),
+                    dt,
+                    source_rate
+                );
+            }
 
             #[cfg(feature = "debug_timing")]
             let transmute_solve_start = std::time::Instant::now();
@@ -1275,7 +1283,9 @@ impl Model {
                 &initial_for_replicas,
                 &nominal,
                 |these, k, edited| {
-                    println!("Coupled uncertainty: replica {}...", k + 1);
+                    if self.verbose.shows_progress() {
+                        println!("Coupled uncertainty: replica {}...", k + 1);
+                    }
                     let replica_settings = crate::model::TransportSettings {
                         seed: these.transport_seed(settings.seed, k),
                         ..settings.clone()
