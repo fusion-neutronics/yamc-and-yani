@@ -304,9 +304,14 @@ dose = yamc.simulate_shutdown_dose(machine, schedule, tallies=[worker],
                                    total_particles=1_000_000)
 dose["worker"].to("uSv/h").mean   # one row per schedule step
 dose["worker"].std_dev            # the whole calculation's standard error
-dose["worker"].by_nuclide
+dose["worker"].by_nuclide       # by emitter, as for method="r2s"
 dose["worker"].times
 ```
+
+``by_nuclide`` is keyed by emitter for either method: Co57 made directly and Co57
+made by Ni57's decay are one ``"Co57"`` entry, so an N1S and an R2S result
+compare key for key. (``time_correct_tally`` keeps the decay paths apart, as
+above.)
 
 A history transports one source neutron per *irradiation*, a distinct pair of
 layout and source among the pulses (one above), each in its layout with decay
@@ -453,7 +458,13 @@ a schedule that irradiates in several. A cell's volume is estimated by sampling
 unless ``Cell(volume=...)`` gives it.
 
 A whole cell emitting uniformly is the method's weak point in a thick component,
-where the activation falls with depth. Pass a ``RegularRectangularMesh`` over the
+where the activation falls with depth. It reads high there: photons born nearer
+the surface escape more easily. A 1 cm nickel ball around a 14 MeV point source
+gives a dose a day after a year's irradiation 10% above N1S's with the ball as
+one cell, 3% above with a 4 x 4 x 4 mesh over it and 1% above with 10 x 10 x 10.
+Most of the gap is the 122 keV photons of Co57, which a threshold reaction
+makes near the source. N1S, which emits each photon where its reaction happened,
+has no such error. Pass a ``RegularRectangularMesh`` over the
 activated components as ``mesh`` and the source follows the flux instead
 (cell-under-mesh R2S): every part of a material-filled cell under a voxel is a
 region of its own, solved with reaction rates scored from the flights inside it

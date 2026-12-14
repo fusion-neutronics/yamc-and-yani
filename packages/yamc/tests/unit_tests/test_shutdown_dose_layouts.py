@@ -96,6 +96,8 @@ def test_an_unchanged_machine_matches_time_correct_tally():
     assert one_run[0] > one_run[1] > one_run[2]
     by_nuc = sum(np.array(v).sum(axis=1) for v in dose.by_nuclide.values())
     np.testing.assert_allclose(by_nuc, one_run, rtol=1e-9)
+    # keyed by emitter, as R2S keys it, not by decay path
+    assert dose.by_nuclide and not any(">" in k for k in dose.by_nuclide)
     # Without a source of its own, a pulse irradiates with the model's.
     model_source = _dose([yamc.Pulse(rate=1e12, duration=(1, "h"))] + steps[1:], model)
     np.testing.assert_allclose(model_source.mean, dose.mean, rtol=1e-12)
