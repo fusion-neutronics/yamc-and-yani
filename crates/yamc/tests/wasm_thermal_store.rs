@@ -10,7 +10,7 @@
 //!
 //! Runs as part of `cargo test -p yamc --features wasm-test`.
 
-#![cfg(feature = "wasm")]
+#![cfg(all(feature = "wasm", not(target_arch = "wasm32")))]
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
