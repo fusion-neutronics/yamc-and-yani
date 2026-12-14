@@ -22,3 +22,9 @@ They come from the NNDC tarballs pinned in
 | `n-*` | `neutrons-version.VIII.1.tar.gz` | `decff90016bfb5c25c8d4c7fb8d81f94ff2f104853165f0fe6a21bf61c4164e4` |
 | `photoat-*` | `photoat-version.VIII.1.tar.gz` | `d39dfc8708b62dd8647bd7ff0af36741f629260d70724f71be13c949c62aa79f` |
 | `atom-*` | `atomic_relax-version.VIII.1.tar.gz` | `95845646a25982aa84d7e4c3459bd51332ee35f345f8d84a9d62181a448ccd23` |
+
+`n-040_Zr_090.endfb80.endf.xz` is ENDF/B-VIII.0 Zr90, the principal atom of
+`crates/endf/fixtures/tsl-ZrinZrH.endf.xz`, read by `tests/thermal_split_runs.rs`.
+It is NJOY2016's own test tape `tests/resources/n-040_Zr_090-ENDF8.0.endf`
+(commit `ab27c6414a0f25b173f2b637e6dc7e428fdaff00`), sha256
+`8d23b7edb1e8f6ff68824858a20dbb2f0d63507bb813f89fff70d33ff5c83682` uncompressed.

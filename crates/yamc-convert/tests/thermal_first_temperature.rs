@@ -66,6 +66,7 @@ fn njoy_is_handed_the_first_temperature_only() {
         ace_name: "zr90z",
         nmix: 1,
         njoy_exec: njoy.to_str().expect("a UTF-8 path"),
+        runs: 1,
     };
 
     let err = convert_thermal(&source, &tmp.path().join("out"), &Provenance::default())
