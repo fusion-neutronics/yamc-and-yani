@@ -189,16 +189,8 @@ impl Model {
         let cells = self.geometry.cells();
         let materials = self.geometry.materials();
         let cell = |id| cells.iter().find(|c| c.cell_id == Some(id));
-        // A cell without its own volume takes its material's, when that
-        // material fills no other cell: the two are then the same region.
-        let material_volume = |c: &crate::geometry::cell::Cell| {
-            let m = c.material_idx?;
-            let sole = cells.iter().filter(|o| o.material_idx == Some(m)).count() == 1;
-            sole.then(|| materials.get(m as usize).and_then(|mat| mat.volume))
-                .flatten()
-        };
         results.set_cell_volumes(
-            |id| cell(id).and_then(|c| c.volume.or_else(|| material_volume(c))),
+            |id| self.cell_volume(id),
             |id| {
                 cell(id)
                     .and_then(|c| c.material_idx)
@@ -207,6 +199,19 @@ impl Model {
             },
         );
         Ok(results)
+    }
+
+    /// Volume in cm³ of cell `id`: its own, or else its material's when
+    /// that material fills no other cell (the two are then the same region).
+    pub fn cell_volume(&self, id: u32) -> Option<f64> {
+        let cells = self.geometry.cells();
+        let c = cells.iter().find(|c| c.cell_id == Some(id))?;
+        c.volume.or_else(|| {
+            let m = c.material_idx?;
+            let sole = cells.iter().filter(|o| o.material_idx == Some(m)).count() == 1;
+            sole.then(|| self.geometry.materials().get(m as usize)?.volume)
+                .flatten()
+        })
     }
 
     /// Stable hash (SHA-256 hex) of the model's physics identity. See

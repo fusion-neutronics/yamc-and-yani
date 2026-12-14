@@ -234,7 +234,9 @@ pub fn simulate_shutdown_dose(
                 d.by_nuclide,
                 dose.times.clone(),
                 yamc_tallies::units::result_units(&tally.inner, Some(per_second)),
-                tally.mesh_element_volumes(),
+                tally
+                    .mesh_element_volumes()
+                    .or_else(|| cell_bin_volumes(model, &tally.inner)),
             )?
             .with_run(
                 py,
@@ -251,6 +253,25 @@ pub fn simulate_shutdown_dose(
             .map(|r| (name, r))
         })
         .collect()
+}
+
+/// The volume of each of one score's bins of a cell-filtered `tally`, from
+/// its cells' volumes, as a transport result has them; `None` when any of
+/// its cells has no volume.
+fn cell_bin_volumes(model: &yamc::model::Model, tally: &yamc_tallies::Tally) -> Option<Vec<f64>> {
+    let cells = &tally.get_cell_filter()?.cell_ids;
+    let volumes: Vec<f64> = cells
+        .iter()
+        .map(|&id| model.cell_volume(id))
+        .collect::<Option<_>>()?;
+    let block = tally.num_bins() / tally.scores.len().max(1);
+    // the bins after the cell axis, which vary faster
+    let after = block / (tally.num_surface_bins() * tally.num_cosine_bins() * cells.len()).max(1);
+    Some(
+        (0..block)
+            .map(|b| volumes[(b / after.max(1)) % volumes.len()])
+            .collect(),
+    )
 }
 
 /// `total_particles` and `max_runtime` checked: at least one given, a

@@ -92,8 +92,9 @@ flux = schedule.time_correct_tally(results[flux_tally], steps=-1)  # a plain pho
 flux.to("1/(cm2 s)").mean  # photon flux per mesh cell
 ```
 
-A per-volume unit needs the bin volumes: a mesh tally's, or, with
-``time_correct_tally``, a cell tally's whose cells were given a ``volume``. Pass the tally result as it
+A per-volume unit needs the bin volumes: a mesh tally's, or a cell tally's
+whose cells were given a ``volume`` (or whose material has one and fills that
+cell alone). Pass the tally result as it
 comes: the schedule's pulse rates are the source strength, so a result already
 given one with ``with_source_strength`` is refused rather than scaled twice.
 ``yamc.simulate_shutdown_dose`` returns the same ``DoseResult``, so
