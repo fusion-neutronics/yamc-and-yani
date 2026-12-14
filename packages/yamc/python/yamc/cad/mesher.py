@@ -40,6 +40,10 @@ _DEFAULT_ANGULAR_TOLERANCE = 0.2
 # (see :mod:`yamc.cad._face_volumes`). Off only to compare against.
 _PRESERVE_FACE_VOLUMES = True
 
+# Times a face whose facets fold against its CAD surface is meshed again, each
+# at half the tolerances of the last: down to a sixteenth of the requested.
+_FOLD_REFINEMENTS = 4
+
 
 @dataclass
 class SurfaceMesh:
@@ -454,15 +458,19 @@ class _CadMesher:
                 lies inside it, so the vertices of curved surfaces and edges
                 are then moved off them, by less than the tolerance, until
                 each surface's mesh encloses the volume the CAD surface does:
-                a coarse mesh keeps its solids' volumes. Default 0.5 cm.
+                a coarse mesh keeps its solids' volumes. A surface whose
+                facets fold against it (face the wrong way, as a coarse mesh
+                of a tight spline bend can) is meshed again at half its
+                tolerances, up to four times. Default 0.5 cm.
             angular_tolerance: Angular deflection tolerance for surface
                 meshing (radians), a number or a per-solid dict as for
                 *tolerance*.  Default 0.2 (~11.5 degrees).
             fidelity_check: Refuse, raising ``MeshFidelityError``, a mesh
                 whose face areas or solid volumes are far from the CAD's, in
-                which a solid's surface is open, or in which it crosses itself
+                which a solid's surface is open, in which it crosses itself
                 (a wall thinner than its facets' sag, meshed at too loose an
-                angular tolerance). Default True.
+                angular tolerance), or in which facets still fold against the
+                CAD surface after refining. Default True.
             imprint: Imprint the assembly first, so solids that touch share
                 one surface where they meet (a conformal mesh). ``False``
                 skips the imprint and meshes every solid on its own: much
@@ -731,41 +739,53 @@ class _CadMesher:
         self._tet_data = {}
         self._tet_index_maps = {}
 
+        from ._fidelity import describe_folds, find_folds
+
         brep_fids, scene_fids = _route_faces(pa)
-
-        per_face = {}
-        per_face.update(
-            brepmesh_face_meshes(pa, brep_fids, face_tolerances, mesh_threads)
-        )
-        per_face.update(
-            scene_face_meshes(pa, face_tolerances, scene_fids, rayon_threads)
-        )
-        release_freed_memory()
-
-        (vertices, triangles, triangle_face_ids, triangle_surface_ids,
-         face_to_surface_id) = assemble_surface_mesh(pa, per_face)
-
-        self._surface_mesh = SurfaceMesh(
-            vertices=vertices,
-            triangles=triangles,
-            triangle_face_ids=triangle_face_ids,
-            triangle_surface_ids=triangle_surface_ids,
-            face_to_surface_id=face_to_surface_id,
-            solid_faces=pa.solid_faces,
-            shared_faces=pa.shared_faces,
-            material_tags=pa.material_tags,
-            num_solids=len(pa.solid_faces),
-            num_faces=len(pa.faces),
-            face_solid_reversed=pa.face_solid_reversed,
-        )
-
-        self._face_volume_stats = None
-        if _PRESERVE_FACE_VOLUMES:
-            from ._face_volumes import preserve_face_volumes
-
-            self._face_volume_stats = preserve_face_volumes(
-                self._surface_mesh, pa, face_tolerances
+        # A face whose facets fold against its CAD surface is meshed again at
+        # half its tolerances, a fixed number of times, so the same inputs
+        # always give the same mesh (or the same error).
+        for refinement in range(_FOLD_REFINEMENTS + 1):
+            per_face = {}
+            per_face.update(
+                brepmesh_face_meshes(pa, brep_fids, face_tolerances, mesh_threads)
             )
+            per_face.update(
+                scene_face_meshes(pa, face_tolerances, scene_fids, rayon_threads)
+            )
+            release_freed_memory()
+
+            (vertices, triangles, triangle_face_ids, triangle_surface_ids,
+             face_to_surface_id) = assemble_surface_mesh(pa, per_face)
+
+            self._surface_mesh = SurfaceMesh(
+                vertices=vertices,
+                triangles=triangles,
+                triangle_face_ids=triangle_face_ids,
+                triangle_surface_ids=triangle_surface_ids,
+                face_to_surface_id=face_to_surface_id,
+                solid_faces=pa.solid_faces,
+                shared_faces=pa.shared_faces,
+                material_tags=pa.material_tags,
+                num_solids=len(pa.solid_faces),
+                num_faces=len(pa.faces),
+                face_solid_reversed=pa.face_solid_reversed,
+            )
+
+            self._face_volume_stats = None
+            if _PRESERVE_FACE_VOLUMES:
+                from ._face_volumes import preserve_face_volumes
+
+                self._face_volume_stats = preserve_face_volumes(
+                    self._surface_mesh, pa, face_tolerances
+                )
+
+            folds = find_folds(self._surface_mesh, pa, face_tolerances)
+            if not folds or refinement == _FOLD_REFINEMENTS:
+                break
+            for fid in folds:
+                deflection, angle = face_tolerances[fid]
+                face_tolerances[fid] = (0.5 * deflection, 0.5 * angle)
 
         if fidelity_check:
             from ._fidelity import (
@@ -778,6 +798,7 @@ class _CadMesher:
             problems += check_self_crossing(
                 self._surface_mesh, solid_angular_tolerance, rayon_threads
             )
+            problems += describe_folds(self._surface_mesh, folds, face_tolerances)
             if problems:
                 detail = "\n  ".join(problems)
                 raise MeshFidelityError(

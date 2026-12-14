@@ -14,6 +14,7 @@ cq = pytest.importorskip("cadquery")
 from yamc.cad.mesher import _CadMesher  # noqa: E402
 from yamc.cad._fidelity import (  # noqa: E402
     MeshFidelityError, _occ_face_area, _occ_signed_volume, check_mesh_fidelity,
+    find_folds,
 )
 
 
@@ -309,3 +310,74 @@ def test_a_shelled_spline_solid_passes_the_gate():
     c2y = _CadMesher()
     c2y.add_cadquery_object(assy, material_tags=["casing"])
     c2y.mesh(tolerance=0.1)
+
+
+def _wavy_wall():
+    """A block whose top is a spline with 30 tight waves of amplitude 1."""
+    import math
+
+    points = [(i / 3.0, math.sin(i * math.pi / 2)) for i in range(121)]
+    wall = (
+        cq.Workplane("XY").spline(points).lineTo(40, -10).lineTo(0, -10).close().extrude(5)
+    )
+    assy = cq.Assembly()
+    assy.add(wall, name="wall")
+    c2y = _CadMesher()
+    c2y.add_cadquery_object(assy, material_tags=["wall"])
+    return c2y
+
+
+def _tolerances(pa, tolerance, angular_tolerance):
+    return {fid: (tolerance, angular_tolerance) for fid in pa.faces}
+
+
+def test_correct_meshes_have_no_folds():
+    """No facet of a correctly meshed solid folds, whichever way its faces
+    are oriented and whatever their surfaces."""
+    for shape in (
+        cq.Workplane().box(10, 10, 10),
+        cq.Workplane().cylinder(10, 3),
+        cq.Workplane().sphere(5),
+        cq.Workplane().box(10, 10, 10).faces(">Z").shell(-1),
+        cq.Solid.makeTorus(10, 2),
+    ):
+        assy = cq.Assembly()
+        assy.add(shape, name="s")
+        c2y = _CadMesher()
+        c2y.add_cadquery_object(assy, material_tags=["s"])
+        mesh = c2y.mesh(tolerance=0.1)
+        assert find_folds(mesh, c2y._processed, _tolerances(c2y._processed, 0.1, 0.2)) == {}
+
+
+def test_flipped_facet_is_a_fold():
+    """One facet of a sphere wound the wrong way is found, on its face."""
+    mesh, pa = _meshed_spheres()
+    triangles = [list(t) for t in mesh.triangles]
+    a, b, c = triangles[7]
+    triangles[7] = [a, c, b]
+    flipped = dataclasses.replace(mesh, triangles=triangles)
+    folds = find_folds(flipped, pa, _tolerances(pa, 0.1, 0.2))
+    assert folds == {mesh.triangle_face_ids[7]: 1}
+
+
+def test_coarse_spline_folds_are_refined(monkeypatch):
+    """Meshed coarser than its waves, the spline wall folds; the mesher
+    remeshes the folded faces finer until none folds, and does so the same
+    way every time."""
+    from yamc.cad import mesher
+
+    monkeypatch.setattr(mesher, "_FOLD_REFINEMENTS", 0)
+    c2y = _wavy_wall()
+    mesh = c2y.mesh(tolerance=1.5, angular_tolerance=1.0, fidelity_check=False)
+    pa = c2y._processed
+    folds = find_folds(mesh, pa, _tolerances(pa, 1.5, 1.0))
+    assert sum(folds.values()) > 10
+    with pytest.raises(MeshFidelityError, match="fold against the CAD surface"):
+        c2y.mesh(tolerance=1.5, angular_tolerance=1.0)
+
+    monkeypatch.undo()
+    refined = c2y.mesh(tolerance=1.5, angular_tolerance=1.0)
+    assert find_folds(refined, c2y._processed, _tolerances(pa, 1.5, 1.0)) == {}
+    again = c2y.mesh(tolerance=1.5, angular_tolerance=1.0)
+    assert again.vertices == refined.vertices
+    assert again.triangles == refined.triangles

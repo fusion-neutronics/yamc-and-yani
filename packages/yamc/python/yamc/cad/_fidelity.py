@@ -37,11 +37,20 @@ itself (see check_self_crossing). A wall thinner than the faceting, meshed at
 a loose angular tolerance, can have its two faces cut through each other over
 a strip, which barely moves the volume but puts the solid's boundary in the
 wrong order there, so particles crossing the strip are lost or mis-tracked.
+
+Last, no facet may fold against the CAD surface it approximates (see
+find_folds). A few folded facets barely move an area or a volume, and
+surface-adjacency tracking crosses them without losing a particle, so the
+tallies come out wrong without a sign. The mesher remeshes the faces that
+fold at finer tolerances before this gate sees them.
 """
 
 from collections import Counter
 
+import numpy as np
+
 from OCP.Bnd import Bnd_Box
+from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import BRepBuilderAPI_NurbsConvert
@@ -55,8 +64,9 @@ from OCP.GeomAbs import (
 from OCP.GProp import GProp_GProps
 from OCP.TopAbs import TopAbs_FACE, TopAbs_FORWARD, TopAbs_REVERSED
 from OCP.TopExp import TopExp_Explorer
+from OCP.ShapeAnalysis import ShapeAnalysis_Surface
 from OCP.TopoDS import TopoDS
-from OCP.gp import gp_Pnt
+from OCP.gp import gp_Pnt, gp_Vec
 
 from yamc._core import solid_open_edges, solid_self_intersections
 
@@ -377,4 +387,95 @@ def check_self_crossing(mesh, angular_tolerance, threads=None):
         for sid, pairs, depth, points in solid_self_intersections(
             mesh.vertices, solids, threads=threads
         )
+    ]
+
+
+def find_folds(mesh, pa, face_tolerances):
+    """Faces of *mesh* (SurfaceMesh) with facets folded against the CAD, as
+    ``{face_id: count}``.
+
+    Every face's facets are wound along its surface's parametric normal
+    (the cross product of the derivatives in u and v), whichever way the face
+    is oriented in its solids. A facet is folded when it faces against that
+    normal at each of its three vertices and at its centroid, each point
+    projected onto the surface. A facet spanning a bend it does not resolve
+    faces against the normal at some of these points but not all.
+    A point where the normal vanishes (the pole of a sphere) faces neither
+    way, so a facet touching one is never counted as folded.
+
+    *face_tolerances* (``{face_id: (deflection, angle)}``) are what each face
+    was meshed at. Each point is projected starting from the last one's
+    parameters, a step away, which is fast, and from scratch when that lands
+    further from the point than the face's deflection.
+    """
+    vertices = np.asarray(mesh.vertices, dtype=float)
+    triangles = np.asarray(mesh.triangles, dtype=np.int64).reshape(-1, 3)
+    face_ids = np.asarray(mesh.triangle_face_ids)
+    corners = vertices[triangles]
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    order = np.argsort(face_ids, kind="stable")
+    starts = np.flatnonzero(np.r_[True, face_ids[order][1:] != face_ids[order][:-1]])
+    folds = {}
+    for fid, own in zip(face_ids[order][starts].tolist(), np.split(order, starts[1:])):
+        occ_face = pa.face_to_occ[fid]
+        surface = BRep_Tool.Surface_s(occ_face)
+        if pa.faces[fid].is_planar:
+            against = normals[own] @ _surface_normal(surface, 0.0, 0.0) < 0.0
+            folded = int(np.count_nonzero(against))
+        else:
+            project = ShapeAnalysis_Surface(surface)
+            precision = BRep_Tool.Tolerance_s(occ_face)
+            reach = face_tolerances[fid][0]
+            last = None
+
+            def normal_at(xyz):
+                nonlocal last
+                point = gp_Pnt(*xyz)
+                if last is not None:
+                    last = project.NextValueOfUV(last, point, precision)
+                if last is None or project.Gap() > reach:
+                    last = project.ValueOfUV(point, precision)
+                return _surface_normal(surface, last.X(), last.Y())
+
+            index, local = np.unique(triangles[own], return_inverse=True)
+            at_vertex = np.array([normal_at(vertices[i]) for i in index])
+            against = (
+                np.einsum("tij,tj->ti", at_vertex[local.reshape(-1, 3)], normals[own])
+                < 0.0
+            ).all(axis=1)
+            folded = sum(
+                1 for t in own[against]
+                if normals[t] @ normal_at(corners[t].mean(axis=0)) < 0.0
+            )
+        if folded:
+            folds[fid] = folded
+    return folds
+
+
+def _surface_normal(surface, u, v):
+    """The parametric normal of *surface* (Geom_Surface) at (u, v)."""
+    point, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
+    surface.D1(u, v, point, du, dv)
+    n = du.Crossed(dv)
+    return np.array([n.X(), n.Y(), n.Z()])
+
+
+def describe_folds(mesh, folds, face_tolerances):
+    """One problem string per solid of *mesh* holding a face in *folds*
+    (``{face_id: count}``, see find_folds), quoting the tolerances
+    (``{face_id: (deflection, angle)}``) its faces were last meshed at."""
+    return [
+        f"{_name(mesh, sid)}: {sum(folds[fid] for fid in fids)} of its facets fold "
+        "against the CAD surface they approximate, on faces "
+        + ", ".join(
+            f"{fid} (meshed at {face_tolerances[fid][0]:g}, {face_tolerances[fid][1]:g} rad)"
+            for fid in fids
+        )
+        + ": transport crosses them without losing a particle and scores the "
+        "wrong side of them; mesh the solid at a tighter tolerance"
+        for sid, fids in sorted(
+            (sid, [fid for fid in dict.fromkeys(fids) if fid in folds])
+            for sid, fids in mesh.solid_faces.items()
+        )
+        if fids
     ]
