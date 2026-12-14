@@ -35,7 +35,7 @@ By default a tally is macroscopic: cross sections are multiplied by the cell's a
 The type of ``response`` selects the regime:
 
 - ``response="Si28"`` or ``response=["Li6", "Li7"]``: microscopic cross sections (barns) at unit density, with one result bin per nuclide. Weighting by atom density is left to post-processing.
-- ``response=<Material>``: the material's macroscopic response, weighting each nuclide's microscopic XS by its real atom density and collapsing to a single combined bin (e.g. a SiO2 dose map). No post-processing is needed: per-mass units such as ``"Gy/s"`` divide by the response material's mass in each cell or mesh element (see [unit conversion](results.md)).
+- ``response=<Material>``: the material's macroscopic response, weighting each nuclide's microscopic XS by its real atom density and collapsing to a single combined bin (e.g. a SiO2 dose map), so its result has no ``nuclide`` axis and is shaped as the same tally without ``response=``. No post-processing is needed: per-mass units such as ``"Gy/s"`` divide by the response material's mass in each cell or mesh element (see [unit conversion](results.md)).
 
 <!-- doctest: skip -->
 ```python

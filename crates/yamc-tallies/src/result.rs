@@ -1288,8 +1288,9 @@ fn is_roughly_constant(v: &[f64]) -> Option<bool> {
 /// Compute `(shape, dim_labels)` for a tally.
 ///
 /// Dimension order (each included only if it has >1 bin, except score which
-/// is always included and mesh which is included whenever a mesh filter is
-/// present):
+/// is always included, nuclide which is included whenever nuclides are named
+/// (not for a material response's one combined bin), and mesh which is
+/// included whenever a mesh filter is present):
 ///
 ///   score → surface → cosine → cell → material → nuclide → parent_nuclide → energy → mesh_z → mesh_y → mesh_x
 ///
@@ -1329,8 +1330,9 @@ pub(crate) fn compute_shape_and_dims(tally: &Tally) -> (Vec<usize>, Vec<String>)
         dims.push("material".to_string());
     }
 
-    // Nuclide dimension only when nuclides list is non-empty.
-    if !tally.nuclides.is_empty() {
+    // Nuclide dimension when the tally names nuclides. A material response
+    // (`overlay_material`) holds one combined bin, which is no axis.
+    if !tally.nuclides.is_empty() && tally.overlay_material.is_none() {
         shape.push(tally.nuclides.len());
         dims.push("nuclide".to_string());
     }

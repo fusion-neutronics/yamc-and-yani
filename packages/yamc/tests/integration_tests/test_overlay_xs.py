@@ -269,6 +269,8 @@ def test_material_response_in_void():
 
     mean = results[tally].mean
     assert len(mean) == 1
+    # one combined bin, so no nuclide axis
+    assert results[tally].dim_labels == ["score"]
     assert mean[0] > 0.0, (
         f"Material response in void should be non-zero, got {mean[0]}"
     )
