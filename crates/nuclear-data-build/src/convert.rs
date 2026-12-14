@@ -150,6 +150,9 @@ struct Job {
     names: Vec<String>,
     /// Estimated working set, in bytes.
     cost: u64,
+    /// The pool's workers it keeps busy: its NJOY runs at once for a thermal
+    /// table, one otherwise.
+    slots: usize,
 }
 
 impl Job {
@@ -164,6 +167,11 @@ impl Job {
 #[derive(Debug, Clone)]
 struct ThermalJob {
     files: Vec<PathBuf>,
+    /// How many temperatures the files give, which bounds how many NJOY runs
+    /// the table splits into.
+    temperatures: usize,
+    /// Their total size in bytes.
+    size: u64,
     binding: crate::thermal::Binding,
     bound: Vec<String>,
     zaids: Vec<i64>,
@@ -225,9 +233,6 @@ pub fn convert(materials: &[Material], path: &Path, options: &Options) -> Result
         }
     }
 
-    // Largest first: the evaluations that take longest start first, so the
-    // run does not end with one of them going alone.
-    todo.sort_by(|a, b| b.cost.cmp(&a.cost).then(a.input.cmp(&b.input)));
     let budget = match options.memory_budget {
         Some(b) => b,
         None => available_memory().saturating_mul(SAFETY_PERCENT) / 100,
@@ -236,6 +241,22 @@ pub fn convert(materials: &[Material], path: &Path, options: &Options) -> Result
         .workers
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
         .max(1);
+    // A thermal table is NJOY's longest job by far (H in H2O's 94
+    // temperatures), so it splits its temperatures over as many runs as
+    // there are workers and the budget has NJOY working sets for.
+    for job in &mut todo {
+        if let Some(t) = &job.thermal {
+            let fit = (1..=t.temperatures.min(workers))
+                .rev()
+                .find(|&runs| thermal_cost(t.size, runs) <= budget)
+                .unwrap_or(1);
+            job.slots = fit;
+            job.cost = thermal_cost(t.size, fit);
+        }
+    }
+    // Largest first: the evaluations that take longest start first, so the
+    // run does not end with one of them going alone.
+    todo.sort_by(|a, b| b.cost.cmp(&a.cost).then(a.input.cmp(&b.input)));
     let done = std::sync::atomic::AtomicUsize::new(0);
     let results = run_pool(&todo, workers, budget, options.stop, |job| {
         let result = run_job(job, path, options);
@@ -376,6 +397,7 @@ fn jobs(materials: &[&Material], particles: &BTreeSet<Particle>) -> Result<Vec<J
                     thermal: None,
                     names: vec![m.name.clone()],
                     cost: cost(&m.path),
+                    slots: 1,
                 });
             }
             Sublibrary::Photonuclear if particles.contains(&Particle::Photonuclear) => {
@@ -386,6 +408,7 @@ fn jobs(materials: &[&Material], particles: &BTreeSet<Particle>) -> Result<Vec<J
                     thermal: None,
                     names: vec![m.name.clone()],
                     cost: cost(&m.path),
+                    slots: 1,
                 });
             }
             Sublibrary::Photoatomic if particles.contains(&Particle::Photon) => {
@@ -417,6 +440,7 @@ fn jobs(materials: &[&Material], particles: &BTreeSet<Particle>) -> Result<Vec<J
             thermal: None,
             names: elements.iter().map(|m| m.name.clone()).collect(),
             cost: cost(file),
+            slots: 1,
         });
     }
     Ok(jobs)
@@ -487,18 +511,22 @@ fn thermal_jobs(
             .iter()
             .map(|p| std::fs::metadata(p).map_or(0, |m| m.len()))
             .sum();
+        let temperatures = paths.iter().map(|p| temperature_count(p)).sum();
         jobs.push(Job {
             particle: Particle::Thermal,
             input: neutron.to_path_buf(),
             relaxation: None,
             thermal: Some(ThermalJob {
                 files: paths,
+                temperatures,
+                size,
                 binding: *binding,
                 bound,
                 zaids,
             }),
             names: vec![binding.name.to_string()],
-            cost: thermal_cost(size),
+            cost: thermal_cost(size, 1),
+            slots: 1,
         });
     }
     if problems.is_empty() {
@@ -511,6 +539,15 @@ fn thermal_jobs(
             problems.join("\n  - ")
         ))
     }
+}
+
+/// How many temperatures a thermal evaluation gives, for scheduling: one
+/// when its law does not read (the conversion reports why).
+fn temperature_count(path: &Path) -> usize {
+    endf::Material::from_file(path)
+        .ok()
+        .and_then(|m| endf::njoy::thermal_temperatures(&m).ok())
+        .map_or(1, |t| t.len().max(1))
 }
 
 /// The element symbols MF=7 MT=451 names, or `None` when the evaluation has
@@ -633,6 +670,7 @@ fn convert_one(job: &Job, path: &Path, options: &Options) -> Result<(), String> 
                 ace_name: t.binding.ace,
                 nmix: t.binding.nmix,
                 njoy_exec: options.njoy_exec,
+                runs: job.slots,
             };
             vec![
                 yamc_convert::thermal::convert_thermal(&source, &out, &provenance)
@@ -689,12 +727,15 @@ const BYTES_PER_SOURCE_BYTE: f64 = 0.115 * 1024.0;
 pub(crate) const SAFETY_PERCENT: u64 = 80;
 
 /// The estimated peak working set of converting a thermal table whose
-/// evaluation files total `source_bytes`: NJOY's own (about 0.4 GB, measured
-/// on the largest), and the ACE tables the converter reads back, which run to
-/// about 30 times the evaluation (2.6 GB of ACE text for H in H2O's 87 MB at
-/// 94 temperatures) and are held together with what is read from them.
-fn thermal_cost(source_bytes: u64) -> u64 {
-    BASE_BYTES + 400 * 1024 * 1024 + source_bytes.saturating_mul(THERMAL_BYTES_PER_SOURCE_BYTE)
+/// evaluation files total `source_bytes` in `runs` NJOY runs at once: NJOY's
+/// own per run (about 0.4 GB, measured on the largest), and the ACE tables the
+/// converter reads back, which run to about 30 times the evaluation (2.6 GB of
+/// ACE text for H in H2O's 87 MB at 94 temperatures) and are held together
+/// with what is read from them, however the runs split them.
+fn thermal_cost(source_bytes: u64, runs: usize) -> u64 {
+    BASE_BYTES
+        + 400 * 1024 * 1024 * runs as u64
+        + source_bytes.saturating_mul(THERMAL_BYTES_PER_SOURCE_BYTE)
 }
 
 /// See [`thermal_cost`].
@@ -715,10 +756,11 @@ pub(crate) fn available_memory() -> u64 {
     system.available_memory()
 }
 
-/// Run `work` on every job with at most `workers` at once, starting them in
-/// order and only while their costs fit `budget` together. A job larger than
-/// the whole budget runs when nothing else is running, so it is never
-/// skipped. Returns each job's result in order, or `None` for a job not
+/// Run `work` on every job with at most `workers` busy at once, starting
+/// them in order and only while their costs fit `budget` together; a job keeps
+/// [`HasCost::slots`] workers busy. A job larger than the whole budget, or
+/// busier than every worker, runs when nothing else is running, so it is
+/// never skipped. Returns each job's result in order, or `None` for a job not
 /// started because `stop` was set.
 pub(crate) fn run_pool<J: HasCost + Sync, R: Send>(
     jobs: &[J],
@@ -731,11 +773,13 @@ pub(crate) fn run_pool<J: HasCost + Sync, R: Send>(
         next: usize,
         reserved: u64,
         running: usize,
+        busy: usize,
     }
     let state = Mutex::new(State {
         next: 0,
         reserved: 0,
         running: 0,
+        busy: 0,
     });
     let freed = Condvar::new();
     let results: Vec<Mutex<Option<R>>> = jobs.iter().map(|_| Mutex::new(None)).collect();
@@ -744,15 +788,18 @@ pub(crate) fn run_pool<J: HasCost + Sync, R: Send>(
     std::thread::scope(|scope| {
         for _ in 0..workers.min(jobs.len()) {
             scope.spawn(|| loop {
-                let (index, cost) = {
+                let (index, cost, slots) = {
                     let mut s = state.lock().unwrap();
-                    let cost = loop {
+                    let (cost, slots) = loop {
                         if s.next >= jobs.len() || stopped() {
                             return;
                         }
-                        let cost = jobs[s.next].cost();
-                        if s.running == 0 || s.reserved.saturating_add(cost) <= budget {
-                            break cost;
+                        let (cost, slots) = (jobs[s.next].cost(), jobs[s.next].slots());
+                        if s.running == 0
+                            || (s.reserved.saturating_add(cost) <= budget
+                                && s.busy + slots <= workers)
+                        {
+                            break (cost, slots);
                         }
                         s = freed.wait(s).unwrap();
                     };
@@ -760,13 +807,15 @@ pub(crate) fn run_pool<J: HasCost + Sync, R: Send>(
                     s.next += 1;
                     s.running += 1;
                     s.reserved += cost;
-                    (index, cost)
+                    s.busy += slots;
+                    (index, cost, slots)
                 };
                 let result = work(&jobs[index]);
                 *results[index].lock().unwrap() = Some(result);
                 let mut s = state.lock().unwrap();
                 s.running -= 1;
                 s.reserved -= cost;
+                s.busy -= slots;
                 freed.notify_all();
             });
         }
@@ -780,11 +829,18 @@ pub(crate) fn run_pool<J: HasCost + Sync, R: Send>(
 /// What the pool reserves for a job.
 pub(crate) trait HasCost {
     fn cost(&self) -> u64;
+    /// The workers the job keeps busy: the threads it runs on.
+    fn slots(&self) -> usize {
+        1
+    }
 }
 
 impl HasCost for Job {
     fn cost(&self) -> u64 {
         self.cost
+    }
+    fn slots(&self) -> usize {
+        self.slots
     }
 }
 
@@ -796,6 +852,17 @@ mod tests {
     struct Cost(u64);
     impl HasCost for Cost {
         fn cost(&self) -> u64 {
+            self.0
+        }
+    }
+
+    /// A job that keeps `.0` workers busy.
+    struct Busy(usize);
+    impl HasCost for Busy {
+        fn cost(&self) -> u64 {
+            1
+        }
+        fn slots(&self) -> usize {
             self.0
         }
     }
@@ -823,6 +890,29 @@ mod tests {
     #[test]
     fn the_pool_runs_no_more_than_its_workers() {
         assert_eq!(peak(&[1; 8], 2, 1000), 2);
+    }
+
+    #[test]
+    fn a_job_busy_on_several_workers_holds_them_all() {
+        // Four workers: the 3-slot job leaves room for one 1-slot job, and
+        // the 6-slot job, busier than every worker, runs alone.
+        let jobs = [Busy(3), Busy(1), Busy(1), Busy(6), Busy(1)];
+        let busy = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        let results = run_pool(&jobs, 4, 1000, None, |job| {
+            let n = busy.fetch_add(job.0, Ordering::SeqCst) + job.0;
+            most.fetch_max(n, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            busy.fetch_sub(job.0, Ordering::SeqCst);
+            n
+        });
+        assert_eq!(results[3], Some(6), "the 6-slot job ran alone");
+        let most = most.into_inner();
+        assert!(most == 6, "{most}");
+        assert!(results
+            .iter()
+            .enumerate()
+            .all(|(i, r)| i == 3 || r.unwrap() <= 4));
     }
 
     #[test]

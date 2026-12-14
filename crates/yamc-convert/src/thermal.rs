@@ -59,6 +59,10 @@ pub struct ThermalSource<'a> {
     /// ACER's number of atom types in a mixed moderator.
     pub nmix: u32,
     pub njoy_exec: &'a str,
+    /// The most NJOY runs to have going at once. The temperatures are split
+    /// into this many runs when there are enough of them (see
+    /// [`njoy_runs`]); the merged table is the one a single run makes.
+    pub runs: usize,
 }
 
 /// One temperature of a table, everything its rows need.
@@ -765,43 +769,49 @@ impl Copies {
     }
 }
 
-/// Convert one thermal table into `output_dir/<name>.arrow/`, running NJOY on
-/// every evaluation file at all of its temperatures. Returns the folder.
-pub fn convert_thermal(
+/// How the temperatures of a table's evaluation files are split into NJOY
+/// runs: `(file, temperatures)` per run, contiguous and in order, at most
+/// `runs` of them where a file has temperatures to spare, and never fewer
+/// than one per file. NJOY's time and its working set both go with the
+/// number of temperatures it processes, so equal shares are equal costs.
+pub fn njoy_runs(temperatures: &[Vec<f64>], runs: usize) -> Vec<(usize, Vec<f64>)> {
+    let total: usize = temperatures.iter().map(Vec::len).sum();
+    let size = total.div_ceil(runs.max(1)).max(1);
+    temperatures
+        .iter()
+        .enumerate()
+        .flat_map(|(file, t)| t.chunks(size).map(move |c| (file, c.to_vec())))
+        .collect()
+}
+
+/// One evaluation file, ready for NJOY: the material it reads as, the law,
+/// and the tape NJOY is handed (the file itself, or its first temperature
+/// written into `_cut`, which keeps it while the runs read it).
+struct Evaluation {
+    material: Material,
+    law: ThermalScattering,
+    input: PathBuf,
+    _cut: Option<endf::njoy::Scratch>,
+}
+
+/// What one NJOY run wrote: the ACE tables and THERMR's incoherent elastic
+/// grids at its temperatures, in order.
+type RunOutput = (Vec<ThermalAce>, Vec<ThermrIncoherentGrid>);
+
+fn run_njoy(
     source: &ThermalSource,
+    neutron: &Material,
     output_dir: &Path,
-    provenance: &Provenance,
-) -> Result<PathBuf, Box<dyn Error>> {
-    let neutron = Material::from_file(source.neutron)
-        .map_err(|e| format!("{}: {e}", source.neutron.display()))?;
-    std::fs::create_dir_all(output_dir)?;
-    let mut laws = Vec::new();
-    let mut aces = Vec::new();
-    let mut copies = Copies::default();
-    let mut grids = Vec::new();
-    for file in source.thermal {
-        let located = |e: endf::Error| format!("{}: {e}", file.display());
-        let text = endf::material::read_text(file).map_err(located)?;
+    evaluation: &Evaluation,
+    file: &Path,
+    temperatures: &[f64],
+) -> Result<RunOutput, String> {
+    let run = || -> Result<RunOutput, Box<dyn Error>> {
         // NJOY works in a directory of its own inside the output directory,
         // removed when `work` drops (see `entry::read` for why not /tmp).
         let work = endf::njoy::Scratch::new_in(output_dir, source.name)?;
-        // A file whose later temperatures are copies of its first, within the
-        // window NJOY cannot tell apart, is read and processed at its first
-        // temperature only (see `first_temperature_only` for why).
-        let (material, njoy_input) = match first_temperature_only(&text).map_err(located)? {
-            Some(cut) => {
-                copies.add(&cut);
-                let name = file
-                    .file_name()
-                    .ok_or("an evaluation path with no file name")?;
-                let path = work.path().join(name);
-                std::fs::write(&path, &cut.text)?;
-                (Material::from_str(&cut.text).map_err(located)?, path)
-            }
-            None => (Material::from_str(&text).map_err(located)?, file.clone()),
-        };
-        let law = ThermalScattering::from_endf(&material)?;
         let options = endf::njoy::ThermalAceOptions {
+            temperatures: temperatures.to_vec(),
             table_name: source.ace_name.to_string(),
             zaids: source.zaids.to_vec(),
             nmix: source.nmix,
@@ -812,26 +822,113 @@ pub fn convert_thermal(
         };
         let ace = endf::njoy::make_ace_thermal(
             source.neutron,
-            &neutron,
-            &njoy_input,
-            &material,
+            neutron,
+            &evaluation.input,
+            &evaluation.material,
             &options,
         )
         .map_err(|e| format!("NJOY failed on {}: {e}", file.display()))?;
         // THERMR's grids for the incoherent elastic part, which the check
         // needs to model NJOY's interpolation; the tape goes with `work`.
-        grids.push(match endf::njoy::thermr_incoherent_mt(&law) {
+        let grids = match endf::njoy::thermr_incoherent_mt(&evaluation.law) {
             Some(mt) => endf::njoy::read_thermr_incoherent(&work.path().join("pendf"), mt)?,
             None => Vec::new(),
-        });
-        let text = std::fs::read_to_string(&ace)?;
-        let tables = endf::ace::tables_from_str(&text, None)?
+        };
+        let tables = endf::ace::tables_from_str(&std::fs::read_to_string(&ace)?, None)?
             .iter()
             .map(ThermalAce::from_ace)
             .collect::<Result<Vec<_>, _>>()?;
-        laws.push(law);
-        aces.push(tables);
+        Ok((tables, grids))
+    };
+    run().map_err(|e| e.to_string())
+}
+
+/// Convert one thermal table into `output_dir/<name>.arrow/`, running NJOY on
+/// every evaluation file at all of its temperatures, in up to
+/// `source.runs` runs at once. Returns the folder.
+pub fn convert_thermal(
+    source: &ThermalSource,
+    output_dir: &Path,
+    provenance: &Provenance,
+) -> Result<PathBuf, Box<dyn Error>> {
+    let neutron = Material::from_file(source.neutron)
+        .map_err(|e| format!("{}: {e}", source.neutron.display()))?;
+    std::fs::create_dir_all(output_dir)?;
+    let mut copies = Copies::default();
+    let mut evaluations = Vec::new();
+    for file in source.thermal {
+        let located = |e: endf::Error| format!("{}: {e}", file.display());
+        let text = endf::material::read_text(file).map_err(located)?;
+        // A file whose later temperatures are copies of its first, within the
+        // window NJOY cannot tell apart, is read and processed at its first
+        // temperature only (see `first_temperature_only` for why).
+        let evaluation = match first_temperature_only(&text).map_err(located)? {
+            Some(cut) => {
+                copies.add(&cut);
+                let name = file
+                    .file_name()
+                    .ok_or("an evaluation path with no file name")?;
+                let scratch = endf::njoy::Scratch::new_in(output_dir, source.name)?;
+                let input = scratch.path().join(name);
+                std::fs::write(&input, &cut.text)?;
+                let material = Material::from_str(&cut.text).map_err(located)?;
+                Evaluation {
+                    law: ThermalScattering::from_endf(&material)?,
+                    material,
+                    input,
+                    _cut: Some(scratch),
+                }
+            }
+            None => {
+                let material = Material::from_str(&text).map_err(located)?;
+                Evaluation {
+                    law: ThermalScattering::from_endf(&material)?,
+                    material,
+                    input: file.clone(),
+                    _cut: None,
+                }
+            }
+        };
+        evaluations.push(evaluation);
     }
+
+    let temperatures: Vec<Vec<f64>> = evaluations
+        .iter()
+        .map(|e| e.law.temperatures.clone())
+        .collect();
+    let runs = njoy_runs(&temperatures, source.runs);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let outputs: Vec<std::sync::Mutex<Option<Result<RunOutput, String>>>> =
+        runs.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..source.runs.clamp(1, runs.len().max(1)) {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((file, t)) = runs.get(i) else { return };
+                let out = run_njoy(
+                    source,
+                    &neutron,
+                    output_dir,
+                    &evaluations[*file],
+                    &source.thermal[*file],
+                    t,
+                );
+                *outputs[i].lock().unwrap() = Some(out);
+            });
+        }
+    });
+    let mut aces = vec![Vec::new(); evaluations.len()];
+    let mut grids = vec![Vec::new(); evaluations.len()];
+    for ((file, _), out) in runs.iter().zip(outputs) {
+        let (tables, grid) = out
+            .into_inner()
+            .unwrap()
+            .ok_or("an NJOY run never started")??;
+        aces[*file].extend(tables);
+        grids[*file].extend(grid);
+    }
+    let laws = evaluations.into_iter().map(|e| e.law).collect();
+
     let names: Vec<String> = source
         .thermal
         .iter()
@@ -976,6 +1073,29 @@ pub fn inspect_thermal(dir: &Path) -> Result<ThermalSummary, Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn njoy_runs_split_temperatures_in_order_and_never_across_files() {
+        let t = |n: usize| (0..n).map(|i| 300.0 + i as f64).collect::<Vec<_>>();
+        let sizes = |runs: Vec<(usize, Vec<f64>)>| {
+            runs.into_iter()
+                .map(|(f, t)| (f, t.len()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sizes(njoy_runs(&[t(8)], 3)), [(0, 3), (0, 3), (0, 2)]);
+        assert_eq!(sizes(njoy_runs(&[t(8)], 1)), [(0, 8)]);
+        assert_eq!(sizes(njoy_runs(&[t(2)], 16)), [(0, 1), (0, 1)]);
+        // JEFF's one file per temperature: one run each, however few asked.
+        assert_eq!(
+            sizes(njoy_runs(&[t(1), t(1), t(1)], 1)),
+            [(0, 1), (1, 1), (2, 1)]
+        );
+        let merged: Vec<f64> = njoy_runs(&[t(94)], 8)
+            .into_iter()
+            .flat_map(|r| r.1)
+            .collect();
+        assert_eq!(merged, t(94));
+    }
     use arrow_array::cast::AsArray;
     use arrow_array::Array;
     use arrow_ipc::reader::FileReader;
