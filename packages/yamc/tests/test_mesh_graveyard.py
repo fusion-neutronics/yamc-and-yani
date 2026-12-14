@@ -1,7 +1,7 @@
 """The vacuum box a Model adds around a whole-model mesh geometry.
 
 A mesh made from CAD has no vacuum surface. Before transport the Model
-closes such a mesh with a vacuum box 10 cm outside its bounding box when
+closes such a mesh with a vacuum box 10 cm outside it and the source when
 the implicit complement is void, and refuses the run with ``ValueError``
 when the complement holds a material. A mesh tally reaching outside the
 vacuum boundary gets a warning. Inside a real volume, a particle with no
@@ -79,7 +79,7 @@ def test_void_complement_gets_a_vacuum_box(capfd):
     model.simulate_transport(total_particles=500, seed=1)
     assert len(model.lost_particles) == 0
     out = capfd.readouterr().out
-    assert "added a vacuum box 10 cm outside its bounding box" in out
+    assert "added a vacuum box 10 cm outside it and the source" in out
     assert "x [-10.0000, 20.0000]" in out
 
 
