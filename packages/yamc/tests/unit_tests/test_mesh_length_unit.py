@@ -71,7 +71,7 @@ def test_implausible_extent_is_warned_about():
 def test_from_cadquery_in_mm_matches_cm():
     cq = pytest.importorskip("cadquery")
 
-    def mesh(size, unit):
+    def mesh(size, unit, per_volume=False):
         # two placements of one shape: the second's translation scales too
         block = cq.Workplane("XY").box(2 * size, 2 * size, 2 * size)
         assembly = cq.Assembly()
@@ -80,7 +80,8 @@ def test_from_cadquery_in_mm_matches_cm():
         iron = _materials()["a"]
         return yamc.MeshGeometry.from_cadquery(
             assembly, {"a": iron, "b": iron}, tet_volumes=["a", "b"],
-            target_edge_length=0.5 * size, graveyard_offset=5.0 * size,
+            target_edge_length={"a": 0.5 * size, "b": 0.5 * size} if per_volume else 0.5 * size,
+            graveyard_offset=5.0 * size,
             tolerance=0.1 * size, length_unit=unit,
         )
 
@@ -90,3 +91,5 @@ def test_from_cadquery_in_mm_matches_cm():
     assert sum(mm.tet_volumes) == pytest.approx(16.0, rel=1e-9)
     assert len(mm.tetrahedra) == len(cm.tetrahedra)
     assert mm.graveyard_offset == pytest.approx(5.0)
+    # a size per volume is in the unit given too
+    assert len(mesh(10.0, "mm", per_volume=True).tetrahedra) == len(cm.tetrahedra)

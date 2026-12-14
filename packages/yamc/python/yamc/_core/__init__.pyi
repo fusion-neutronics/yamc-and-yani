@@ -3305,7 +3305,7 @@ class MeshGeometry:
     @graveyard_offset.setter
     def graveyard_offset(self, value: typing.Optional[builtins.float]) -> None: ...
     @classmethod
-    def from_cadquery(cls, assembly: typing.Any, materials: dict, *, material_tags: list[str] | str | None = None, tet_volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: typing.Optional[builtins.float] = None, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, boundary_tags: dict[str, list[int] | str] | None = None, length_unit: builtins.str = 'cm', **mesh_options: typing.Any) -> MeshGeometry:
+    def from_cadquery(cls, assembly: typing.Any, materials: dict, *, material_tags: list[str] | str | None = None, tet_volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: float | dict[str, float] | None = None, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, boundary_tags: dict[str, list[int] | str] | None = None, length_unit: builtins.str = 'cm', **mesh_options: typing.Any) -> MeshGeometry:
         r"""
         Mesh a CadQuery assembly and return it as a geometry, ready for
         transport. No file is written; save it with :meth:`to_arrow` if wanted.
@@ -3326,8 +3326,11 @@ class MeshGeometry:
                 cannot be made conformal with its surface raises
                 ``RuntimeError`` naming it: leave it out to keep it
                 surface-only.
-            target_edge_length (float | None): Target tet edge length, in
-                *length_unit*; needed with *tet_volumes*.
+            target_edge_length (float | dict[str, float] | None): Target tet
+                edge length, in *length_unit*, one for every volume or a dict
+                by volume name, as for :meth:`add_tets`. ``None``, or a volume
+                the dict leaves out, takes a tenth of the volume's bounding-box
+                diagonal.
             implicit_complement_material (Material | None): As for
                 :meth:`from_arrow`.
             graveyard_offset (float | None): As for :meth:`from_arrow`.

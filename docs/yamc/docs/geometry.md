@@ -800,6 +800,12 @@ geometry = yamc.MeshGeometry.from_cadquery(
     assembly, materials, tet_volumes=["fuel"], target_edge_length=2.0
 )
 
+# or a size per volume; a volume left out of the dict takes a tenth of its
+# bounding-box diagonal, as it does with no target_edge_length at all
+geometry = yamc.MeshGeometry.from_cadquery(
+    assembly, materials, tet_volumes=["fuel", "moderator"], target_edge_length={"fuel": 2.0}
+)
+
 # or tets added to a surface mesh afterwards (a new geometry; this one is unchanged)
 geometry = geometry.add_tets(["moderator"], target_edge_length={"moderator": 4.0})
 ```

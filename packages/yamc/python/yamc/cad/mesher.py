@@ -1290,8 +1290,6 @@ def _mesh_geometry_from_cadquery(
     The assembly and every length given (in the caller's unit) are scaled by
     *cm_per_unit* first, so the mesher, its defaults and its checks all work
     in cm."""
-    if tet_volumes and target_edge_length is None:
-        raise ValueError("target_edge_length is required when tet_volumes is specified")
     mesher = _CadMesher()
     if isinstance(material_tags, str):
         material_tags = _resolve_material_tags(assembly, material_tags)
@@ -1301,7 +1299,10 @@ def _mesh_geometry_from_cadquery(
         def scale(x):
             return None if x is None else x * cm_per_unit
 
-        target_edge_length = scale(target_edge_length)
+        if isinstance(target_edge_length, dict):
+            target_edge_length = {k: scale(v) for k, v in target_edge_length.items()}
+        else:
+            target_edge_length = scale(target_edge_length)
         graveyard_offset = scale(graveyard_offset)
         for key in ("tolerance", "contact_tolerance"):
             if isinstance(mesh_options.get(key), dict):

@@ -85,6 +85,18 @@ def test_one_volume_at_a_time():
     _assert_conformal(both, {"sphere", "box"})
 
 
+def test_from_cadquery_takes_the_same_sizes_as_add_tets():
+    """A size per volume, or none, means the same to from_cadquery as to add_tets."""
+    iron = yamc.Material(composition={"Fe56": 1.0}, density=7.8)
+    for sizes in ({"sphere": 1.0, "box": 2.0}, {"sphere": 1.0}, None):
+        direct = yamc.MeshGeometry.from_cadquery(
+            _assembly(), {"sphere": iron, "box": iron}, tolerance=0.2,
+            tet_volumes=["sphere", "box"], target_edge_length=sizes,
+        )
+        _assert_conformal(direct, {"sphere", "box"})
+        assert direct.tetrahedra == _surface().add_tets(["sphere", "box"], sizes).tetrahedra
+
+
 def test_default_is_every_volume_without_tets():
     meshed = _surface().add_tets(target_edge_length=1.5)
     _assert_conformal(meshed, {"sphere", "box"})
