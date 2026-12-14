@@ -366,3 +366,12 @@ def test_a_tet_spanning_cells_or_a_wrong_mesh_is_refused(tmp_path):
         run(box)
     with pytest.raises(TypeError, match="mesh must be"):
         run((0, 0, 0))
+
+
+@pytest.mark.parametrize("method", ["r2s", "n1s"])
+def test_a_quiet_model_prints_nothing(method, capfd):
+    """``verbose=[]`` quiets the transmutation and dose runs, as it does transport."""
+    capfd.readouterr()
+    _dose(_model(), [yamc.Pulse(rate=1e12, duration=(1, "h")), yamc.Cooldown(duration=(1, "h"))],
+          method=method)
+    assert capfd.readouterr().out == ""
