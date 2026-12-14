@@ -497,8 +497,11 @@ impl PyMeshGeometry {
     ///         cannot be made conformal with its surface raises
     ///         ``RuntimeError`` naming it: leave it out to keep it
     ///         surface-only.
-    ///     target_edge_length (float | None): Target tet edge length, in
-    ///         *length_unit*; needed with *tet_volumes*.
+    ///     target_edge_length (float | dict[str, float] | None): Target tet
+    ///         edge length, in *length_unit*, one for every volume or a dict
+    ///         by volume name, as for :meth:`add_tets`. ``None``, or a volume
+    ///         the dict leaves out, takes a tenth of the volume's bounding-box
+    ///         diagonal.
     ///     implicit_complement_material (Material | None): As for
     ///         :meth:`from_arrow`.
     ///     graveyard_offset (float | None): As for :meth:`from_arrow`.
@@ -557,7 +560,8 @@ impl PyMeshGeometry {
             &Bound<'py, PyAny>,
         >,
         tet_volumes: Option<Vec<String>>,
-        target_edge_length: Option<f64>,
+        #[gen_stub(override_type(type_repr = "float | dict[str, float] | None"))]
+        target_edge_length: Option<&Bound<'py, PyAny>>,
         implicit_complement_material: Option<&Bound<'py, PyMaterial>>,
         graveyard_offset: Option<f64>,
         #[gen_stub(override_type(type_repr = "dict[str, list[int] | str] | None"))]
