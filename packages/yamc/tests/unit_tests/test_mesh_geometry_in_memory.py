@@ -119,9 +119,11 @@ def test_cad_mesh_goes_to_transport_without_a_file(tmp_path):
     assert results is not None
 
 
-def test_from_cadquery_needs_an_edge_length_for_tets():
+def test_from_cadquery_picks_an_edge_length_for_tets():
+    """Without target_edge_length the tets take a tenth of the volume's
+    bounding-box diagonal, as add_tets does."""
     cq = pytest.importorskip("cadquery")
     assembly = cq.Assembly()
     assembly.add(cq.Workplane("XY").box(2, 2, 2), name="block")
-    with pytest.raises(ValueError, match="target_edge_length"):
-        yamc.MeshGeometry.from_cadquery(assembly, {"block": _iron()}, tet_volumes=["block"])
+    geometry = yamc.MeshGeometry.from_cadquery(assembly, {"block": _iron()}, tet_volumes=["block"])
+    assert len(geometry.tetrahedra) > 0
