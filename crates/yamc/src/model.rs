@@ -1585,6 +1585,8 @@ impl Model {
         // The indices of the credited tallies, as `credited` names them.
         let mut credited_tallies: Vec<usize> = Vec::new();
         let mut unreached = Vec::new();
+        // The sub-pass that measured the tallies' means, if one ran.
+        let mut means_pass: Option<DeGVRPass> = None;
         let mut pass_settings = budget(1.0);
         // One tally of one bin (its emitters aside, whose bins share their
         // summed mean): every score would be weighed by the same constant,
@@ -1635,6 +1637,7 @@ impl Model {
                     )];
                     first.variance_reduction = pass.variance_reduction.clone();
                     first.simulate_transport(&budget(IMPORTANCE_TALLY_MEAN_SHARE))?;
+                    means_pass = Some(DeGVRPass::of(&first)?);
                     Self::pool_estimates(&mut estimates, Self::tally_estimates(&first.tallies));
                     first.tallies.iter().map(|t| t.get_mean()).collect()
                 }
@@ -1686,6 +1689,39 @@ impl Model {
                 pass.tallies = self.fresh_tallies().ok_or("tallies could not be copied")?;
                 pass.convergence_targets = Vec::new();
                 pass_settings = budget(1.0 - IMPORTANCE_TALLY_MEAN_SHARE);
+            } else if plan.guide_only {
+                // No tally scored at all, under a guide that stands in for
+                // the flux passes: `single` then holds no flux (one window
+                // everywhere), so crediting the flux would weigh every voxel
+                // alike and flatten the windows. Keep the guide's, as a
+                // generation that resolved nothing keeps its flux-based ones,
+                // and say so (`known_share` 0).
+                let n = particles.len();
+                return Ok(ImportanceWindows {
+                    windows: grouped.to_vec(),
+                    scale: None,
+                    pass: means_pass.unwrap_or(DeGVRPass {
+                        n_histories: 0,
+                        stop_reason: StopReason::TotalParticles,
+                        transport_secs: 0.0,
+                        bin_relative_error: Vec::new(),
+                        weight_window_counts: None,
+                    }),
+                    credited,
+                    unreached: self
+                        .tallies
+                        .iter()
+                        .enumerate()
+                        .map(|(i, t)| t.name.clone().unwrap_or_else(|| format!("tally {i}")))
+                        .collect(),
+                    known_share: vec![0.0; n],
+                    peaks_lowered: vec![0; n],
+                    troughs_raised: vec![0; n],
+                    unresolved_raised: vec![0; n],
+                    credit: Vec::new(),
+                    estimates,
+                    means_from_plan,
+                });
             } else {
                 // No tally scored at all: fall back on the flux.
                 unreached = self

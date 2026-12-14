@@ -802,6 +802,26 @@ def test_chosen_mesh_refines_under_the_probe_windows():
 
 
 @requires_data
+def test_chosen_mesh_keeps_the_probe_windows_when_no_tally_scores():
+    """Under the probe's windows the chosen mesh runs no flux passes, so when
+    none of the model's tallies scores (here the only one is above the
+    source energy) there is no flux to aim at instead: the probe's windows
+    are kept, and the report says no importance was resolved."""
+    model = _al_rod(10.0, [1, 1, 5])
+    rod = model.geometry.cells[0]
+    unreachable = yamc.Tally(
+        scores=["flux"], cells=rod, energy_bins=[5e6, 1e7, 2e7], name="above_source", particle="neutron"
+    )
+    model = yamc.Model(geometry=model.geometry, source=model.source, tallies=[unreachable])
+    windows = model.generate_weight_windows(relative_error=0.3, total_particles=400_000, seed=1)
+    g = windows.generation
+    assert g["mesh"]["probe_guided"] is True
+    assert g["importance"]["unreached_tallies"] == ["above_source"]
+    assert g["importance"]["known_share"] == 0.0
+    assert any(x > 0 for x in windows.lower_bounds)
+
+
+@requires_data
 def test_a_run_compares_its_tallies_with_the_generations_estimate(tmp_path):
     """The importance pass estimates the model's tallies under windows of its
     own, and the windows carry that estimate. A run of the same model agrees
