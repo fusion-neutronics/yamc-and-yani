@@ -43,7 +43,8 @@ pub use mt::Mt;
 pub use result::{ConvergencePoint, Normalisation, StatisticalChecks, TallyResult, WorstBin};
 pub use score::{
     CurrentDirection, CurrentScore, DamageEnergyScore, FluxScore, HeatingLocalScore, HeatingScore,
-    PhotonComponent, PhotonXSScore, ProductionScore, ReactionRateScore, Score, ScoreKind,
+    LeakageScore, PhotonComponent, PhotonXSScore, ProductionScore, ReactionRateScore, Score,
+    ScoreKind,
 };
 pub use tally::{NuclideBin, Tally};
 pub use transport_results::TransportResults;

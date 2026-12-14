@@ -1333,6 +1333,12 @@ fn classify_score(
         Score::PhotonXS(p) if expected_particle == ParticleType::Photon => {
             (SCORE_PER_MT, Some(p.mt().as_i32()))
         }
+        Score::Leakage(_) => {
+            return Err(GpuDispatchError::UnsupportedTallyScore {
+                tally_index: idx,
+                reason: "the GPU path does not score leakage yet; run on the CPU".to_string(),
+            });
+        }
         other => {
             return Err(GpuDispatchError::UnsupportedTallyScore {
                 tally_index: idx,

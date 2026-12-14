@@ -908,6 +908,16 @@ pub(crate) fn transport_particle<T: Tracker>(
                         welford_worker,
                     );
                 }
+                if boundary_hit.boundary == BoundaryType::Vacuum {
+                    score_leak(
+                        particle,
+                        geometry,
+                        cell_index,
+                        ctx.tallies,
+                        welford_worker,
+                        ctx.replica,
+                    );
+                }
                 let turn = handle_surface_crossing(
                     particle,
                     geometry,
@@ -1642,6 +1652,16 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                         segment.apply(particle);
                     }
                     importance_flight(ctx, particle, welford_worker, boundary_hit.distance);
+                    if boundary_hit.boundary == BoundaryType::Vacuum {
+                        score_leak(
+                            particle,
+                            geometry,
+                            cell_index,
+                            ctx.tallies,
+                            welford_worker,
+                            ctx.replica,
+                        );
+                    }
                     // Hybrid tracking refuses reflective and periodic surfaces
                     // up front.
                     handle_surface_crossing(
@@ -1793,6 +1813,28 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                     ctx.tallies,
                     ctx.woodcock_tl_mesh_eligible,
                     welford_worker,
+                );
+            }
+            // The flight may have crossed into other cells before the
+            // exit: the cell left is the one just short of it.
+            if ctx.tallies.iter().any(|t| t.is_leakage_tally()) {
+                let back =
+                    |i: usize| particle.position[i] - particle.direction[i] * SURFACE_TOLERANCE;
+                let left_from = geometry
+                    .locate_cell(
+                        neighbor_lists,
+                        (back(0), back(1), back(2)),
+                        pre_flight_cell_idx,
+                        particle.configuration as usize,
+                    )
+                    .unwrap_or(pre_flight_cell_idx);
+                score_leak(
+                    particle,
+                    geometry,
+                    left_from,
+                    ctx.tallies,
+                    welford_worker,
+                    ctx.replica,
                 );
             }
             // Mirror handle_surface_crossing's vacuum branch: a clean

@@ -15,6 +15,7 @@ pub enum ScoreKind {
     ReactionRate,
     PhotonXS,
     Current,
+    Leakage,
 }
 
 // ---------------------------------------------------------------------------
@@ -80,6 +81,11 @@ impl CurrentScore {
         }
     }
 }
+
+/// The weight of every particle that leaves the geometry through a vacuum
+/// boundary, scored at the exit with the energy it leaves with.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LeakageScore;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HeatingLocalScore;
