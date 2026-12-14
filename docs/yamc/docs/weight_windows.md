@@ -179,8 +179,10 @@ refines under windows from what it found until the credited tallies reach a
 relative error of 0.1. If its flux passes reached their relative error, the
 chosen mesh then runs no flux passes: the probe's windows, read at each
 voxel's centre, stand in for them, both as the windows the importance pass
-runs under and as the windows kept where it resolves no importance. Its
-importance pass first runs one and a half times as long as the probe took,
+runs under and as the windows kept where it resolves no importance. Where
+none of the model's tallies scores at all, they are kept whole
+(``generation["importance"]["known_share"]`` 0): with no flux passes on this
+mesh there is no flux to aim at instead. Its importance pass first runs one and a half times as long as the probe took,
 whatever the tallies' error, then, under windows rebuilt from what it found,
 until the credited tallies reach 3%, within six times the probe's time and the
 ``max_runtime`` left. That first stage is what ends the pass on most models,
