@@ -176,8 +176,8 @@ fn leakage_sums_the_currents_out_through_every_vacuum_surface() {
         .map(|i| (1..4).map(|t| model.tallies[t].get_mean()[i]).sum())
         .collect();
     assert_same(&leak, &summed);
-    for t in 1..4 {
-        assert!(model.tallies[t].get_mean().iter().sum::<f64>() > 0.05);
+    for t in &model.tallies[1..4] {
+        assert!(t.get_mean().iter().sum::<f64>() > 0.05);
     }
 }
 
