@@ -119,6 +119,29 @@ impl PyEstimate {
         self.inner.replicas
     }
 
+    /// The replicas' median, or None below two replicas.
+    ///
+    /// Read it beside ``mean`` where a channel's relative sigma is near one or
+    /// above. Such a cross section is drawn from a lognormal whose median is
+    /// ``1/sqrt(1 + sigma**2)`` of its mean (0.01 at sigma = 100), so its
+    /// spread comes from a few very large draws: ``mean`` and ``std_dev``
+    /// rest on the replicas that drew one, and ``median`` and ``interval``
+    /// do not. Over the replicas as solved, Monte Carlo noise included.
+    #[getter]
+    fn median(&self) -> Option<f64> {
+        self.inner.median
+    }
+
+    /// ``(low, high)``, the replicas' 15.87th and 84.13th percentiles, or None
+    /// below two replicas.
+    ///
+    /// The interval a normal output gives as ``mean -/+ std_dev``. Off-centre
+    /// on ``median`` for a skewed output, which ``std_dev`` cannot show.
+    #[getter]
+    fn interval(&self) -> Option<(f64, f64)> {
+        self.inner.interval
+    }
+
     /// The replicas' standard deviation as they were solved, before any Monte
     /// Carlo noise was removed, or None below two replicas. Equal to
     /// ``std_dev`` where no noise was measured.
@@ -152,13 +175,19 @@ impl PyEstimate {
             (Some(low), Some(high)) if high != low => format!(", std_dev_correlated={high:.4e}"),
             _ => String::new(),
         };
+        let order = match (self.inner.median, self.inner.interval) {
+            (Some(median), Some((lo, hi))) => {
+                format!(", median={median:.4e}, interval=({lo:.4e}, {hi:.4e})")
+            }
+            _ => String::new(),
+        };
         match (self.inner.std_dev, self.inner.std_dev_standard_error) {
             (Some(sigma), Some(se)) => format!(
-                "Estimate(nominal={:.4e}, std_dev={:.4e} +/- {:.2e}{correlated}, replicas={})",
+                "Estimate(nominal={:.4e}, std_dev={:.4e} +/- {:.2e}{correlated}{order}, replicas={})",
                 self.inner.nominal, sigma, se, self.inner.replicas
             ),
             (Some(sigma), None) => format!(
-                "Estimate(nominal={:.4e}, std_dev={:.4e}{correlated}, replicas={})",
+                "Estimate(nominal={:.4e}, std_dev={:.4e}{correlated}{order}, replicas={})",
                 self.inner.nominal, sigma, self.inner.replicas
             ),
             (None, _) => format!(

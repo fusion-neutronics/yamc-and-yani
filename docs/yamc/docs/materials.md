@@ -1454,7 +1454,7 @@ results.get_dpa(material_id=iron.id, element="Fe")  # one element's dpa
 results.get_damage_energy(material_id=iron.id)      # eV per atom, before the NRT conversion
 
 dpa = results.get_dpa_uncertainty(material_id=iron.id, step=1)
-# Estimate(nominal=6.4939e0, std_dev=1.5820e-1 +/- 6.90e-3, replicas=256)
+# Estimate(nominal=6.4939e0, std_dev=1.5820e-1 +/- 6.90e-3, median=..., interval=(..., ...), replicas=256)
 results.get_damage_energy_uncertainty(material_id=iron.id, step=1)
 ```
 

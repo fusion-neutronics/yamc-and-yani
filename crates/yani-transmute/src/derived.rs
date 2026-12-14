@@ -84,8 +84,53 @@ pub struct Estimate {
     /// the even half of the histories measures that noise
     /// ([`crate::uncertainty::Info::noise_removed`]).
     pub noise: Option<f64>,
+    /// The replicas' median, or `None` below two replicas.
+    ///
+    /// Beside `mean` for an output driven by channels whose relative sigma is
+    /// near one or above. Those are drawn from a lognormal with the stated mean
+    /// and covariance, whose median is `1/sqrt(1 + sigma^2)` of its mean (0.01
+    /// at sigma = 100): its spread comes from rare, very large multipliers, so
+    /// the mean and `std_dev` of a finite ensemble rest on the few replicas
+    /// that drew one, while the median and [`Self::interval`] do not. Over
+    /// the replicas as solved, Monte Carlo noise and all.
+    pub median: Option<f64>,
+    /// The replicas' 15.87th and 84.13th percentiles, the central interval a
+    /// normal output would give as `mean -/+ std_dev`, or `None` below two
+    /// replicas. Linear interpolation between order statistics, as numpy's
+    /// default. A skewed output has it off-centre on the median, which is the
+    /// skew `std_dev` cannot show.
+    pub interval: Option<(f64, f64)>,
     /// How many replicas the ensemble held.
     pub replicas: usize,
+}
+
+/// The lower tail probability of the central interval one standard deviation
+/// either side of a normal's mean, `Phi(-1)`.
+const ONE_SIGMA_TAIL: f64 = 0.158_655_253_931_457_05;
+
+/// The `p` quantile of ascending `sorted`, interpolated linearly between order
+/// statistics (Hyndman and Fan type 7, numpy's default).
+fn quantile(sorted: &[f64], p: f64) -> f64 {
+    let h = p * (sorted.len() - 1) as f64;
+    let (lo, hi) = (h.floor() as usize, h.ceil() as usize);
+    sorted[lo] + (h - lo as f64) * (sorted[hi] - sorted[lo])
+}
+
+/// The median and the one-sigma central interval of `values`, both absent
+/// below two.
+fn order_statistics(values: &[f64]) -> (Option<f64>, Option<(f64, f64)>) {
+    if values.len() < 2 {
+        return (None, None);
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    (
+        Some(quantile(&sorted, 0.5)),
+        Some((
+            quantile(&sorted, ONE_SIGMA_TAIL),
+            quantile(&sorted, 1.0 - ONE_SIGMA_TAIL),
+        )),
+    )
 }
 
 /// A unit to give an extensive quantity in: its own unit, the one asked for,
@@ -110,6 +155,12 @@ impl Estimate {
             std_dev_standard_error: s(self.std_dev_standard_error),
             replica_spread: s(self.replica_spread),
             noise: s(self.noise),
+            median: self.median.map(|m| m * k),
+            // A negative factor swaps the ends.
+            interval: self.interval.map(|(lo, hi)| {
+                let (a, b) = (lo * k, hi * k);
+                (a.min(b), a.max(b))
+            }),
             replicas: self.replicas,
         }
     }
@@ -215,6 +266,7 @@ pub(crate) fn estimate(
     even: Option<Even<'_>>,
 ) -> Estimate {
     let (mean, raw) = spread(values);
+    let (median, interval) = order_statistics(values);
     let raw_correlated = correlated.map_or(raw, |c| spread(c).1);
     let Some(even) = even.filter(|e| e.values.len() == values.len() && raw.is_some()) else {
         return Estimate {
@@ -225,6 +277,8 @@ pub(crate) fn estimate(
             std_dev_standard_error: crate::uncertainty::std_dev_standard_error(values),
             replica_spread: raw,
             noise: None,
+            median,
+            interval,
             replicas: values.len(),
         };
     };
@@ -250,6 +304,8 @@ pub(crate) fn estimate(
         ),
         replica_spread: raw,
         noise: Some(noise),
+        median,
+        interval,
         replicas: values.len(),
     }
 }
@@ -1201,6 +1257,75 @@ fn replica_chain(
 
 #[cfg(test)]
 mod tests {
+    use super::{estimate, order_statistics};
+
+    #[test]
+    fn quantiles_interpolate_between_order_statistics() {
+        // numpy.quantile([4, 1, 3, 2], [0.5, 0.15865525, 0.84134475])
+        let (median, interval) = order_statistics(&[4.0, 1.0, 3.0, 2.0]);
+        assert_eq!(median, Some(2.5));
+        let (lo, hi) = interval.unwrap();
+        assert!((lo - 1.475_965_76).abs() < 1e-8, "{lo}");
+        assert!((hi - 3.524_034_24).abs() < 1e-8, "{hi}");
+        assert_eq!(order_statistics(&[1.0]), (None, None));
+    }
+
+    /// A heavy-tailed output: the lognormal multiplier of a channel at
+    /// sigma = 100. The median sits at 1/sqrt(1 + sigma^2) of the mean, and
+    /// the interval is far off-centre on it.
+    #[test]
+    fn a_heavy_tailed_output_reports_its_median() {
+        let sigma: f64 = 100.0;
+        let s2 = (1.0 + sigma * sigma).ln();
+        // Evenly spaced normal quantiles, so the test is deterministic.
+        let n = 4001;
+        let values: Vec<f64> = (1..=n)
+            .map(|i| {
+                let z = std::f64::consts::SQRT_2 * erf_inv(2.0 * i as f64 / (n + 1) as f64 - 1.0);
+                (s2.sqrt() * z - s2 / 2.0).exp()
+            })
+            .collect();
+        let e = estimate(1.0, &values, None, None);
+        let median = e.median.unwrap();
+        assert!(
+            (median * (1.0 + sigma * sigma).sqrt() - 1.0).abs() < 1e-3,
+            "{median}"
+        );
+        let (lo, hi) = e.interval.unwrap();
+        assert!(lo < median && median < hi);
+        // The upper end is ~20x further from the median than the lower one.
+        assert!(hi - median > 10.0 * (median - lo), "{lo} {median} {hi}");
+        // A scaling by a negative factor keeps the interval ordered.
+        let (a, b) = e.scaled(-2.0).interval.unwrap();
+        assert!(a < b);
+        assert_eq!(e.scaled(-2.0).median, Some(-2.0 * median));
+    }
+
+    /// Inverse error function by bisection on `erf`.
+    fn erf_inv(y: f64) -> f64 {
+        let (mut lo, mut hi) = (-4.0f64, 4.0f64);
+        for _ in 0..80 {
+            let mid = 0.5 * (lo + hi);
+            if erf(mid) < y {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        0.5 * (lo + hi)
+    }
+
+    /// `erf` by its Taylor series, adequate for |x| <= 4.
+    fn erf(x: f64) -> f64 {
+        let mut term = x;
+        let mut sum = x;
+        for n in 1..200 {
+            term *= -x * x / n as f64;
+            sum += term / (2 * n + 1) as f64;
+        }
+        2.0 / std::f64::consts::PI.sqrt() * sum
+    }
+
     use super::*;
     use crate::uncertainty::Ensemble;
     use yamc_materials::material::Material;
