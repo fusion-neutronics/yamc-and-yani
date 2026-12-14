@@ -3,7 +3,7 @@
 //! A mesh made from CAD has no vacuum surface, and a particle in its
 //! implicit complement with nothing ahead is a lost particle. So before
 //! transport the model closes such a mesh with a vacuum box
-//! `DEFAULT_GRAVEYARD_OFFSET` cm outside its bounding box when the complement
+//! `DEFAULT_GRAVEYARD_OFFSET` cm outside the mesh and the source when the complement
 //! is void, and refuses the run when the complement holds a material (where
 //! the box sits would change the answer). A mesh used as a CSG fill gets no
 //! box: the CSG geometry bounds it.
@@ -132,7 +132,7 @@ fn automatic_graveyard_matches_an_explicit_one() {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
-    let expected_box = mesh(false, None, None).graveyard_box(DEFAULT_GRAVEYARD_OFFSET);
+    let expected_box = mesh(false, None, None).graveyard_box(DEFAULT_GRAVEYARD_OFFSET, &[]);
     for mode in [
         TrackingMode::Surface,
         TrackingMode::Woodcock,
@@ -169,6 +169,41 @@ fn automatic_graveyard_matches_an_explicit_one() {
             );
         }
     }
+}
+
+/// A source outside the mesh, as in front of a CAD part, is inside the
+/// automatic box: the box holds the source with the same margin, and the run
+/// loses nothing. An explicit `graveyard_offset` box that leaves the source
+/// out is refused, naming `graveyard_offset`.
+#[test]
+fn automatic_graveyard_holds_the_source() {
+    let far = [-50.0, 0.5, 0.5];
+    let model = Model::new_with_mesh(mesh(false, None, None), vec![source(far)], vec![]);
+    let extent = model.mesh_transport_extent().unwrap().unwrap();
+    let cube = mesh(false, None, None).graveyard_box(DEFAULT_GRAVEYARD_OFFSET, &[]);
+    assert!(
+        (extent[0] - (far[0] - DEFAULT_GRAVEYARD_OFFSET)).abs() < 1e-9,
+        "{extent:?}"
+    );
+    assert_eq!(&extent[1..], &cube[1..]);
+    if !data_present() {
+        eprintln!("skipping transport: {NUCLIDE} fixture absent");
+        return;
+    }
+    let mut model = Model::new_with_mesh(mesh(true, None, None), vec![source(far)], vec![]);
+    run(&mut model, TrackingMode::Surface).unwrap();
+    assert!(model.lost_particles.is_empty());
+
+    let mut boxed = Model::new_with_mesh(
+        mesh(true, Some(DEFAULT_GRAVEYARD_OFFSET), None),
+        vec![source(far)],
+        vec![],
+    );
+    let err = run(&mut boxed, TrackingMode::Surface).unwrap_err();
+    assert!(
+        err.contains("source is outside the geometry") && err.contains("graveyard_offset"),
+        "{err}"
+    );
 }
 
 /// With a material in the complement the box position is physics, so the

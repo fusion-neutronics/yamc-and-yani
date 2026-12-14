@@ -3560,7 +3560,7 @@ class Model:
     
     A :class:`MeshGeometry` used as the whole geometry must be closed by a
     vacuum boundary. When the mesh has none, the run adds a vacuum box 10 cm
-    outside its bounding box around a void implicit complement (and prints
+    outside the mesh and the source around a void implicit complement (and prints
     its extent), or raises ``ValueError`` when the implicit complement holds
     a material (pass ``graveyard_offset`` to the MeshGeometry then). A mesh
     tally that reaches outside the vacuum boundary gets a warning, since its

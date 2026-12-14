@@ -891,11 +891,17 @@ impl MeshGeometry {
         self.cells.last().is_some_and(|c| c.material_idx.is_some())
     }
 
-    /// The vacuum box [`Self::add_graveyard`] would add with `offset`: the
-    /// mesh's bounding box grown by `offset` on every side, as
-    /// `[xmin, ymin, zmin, xmax, ymax, zmax]`.
-    pub fn graveyard_box(&self, offset: f64) -> [f64; 6] {
-        let bb = &self.mesh.topology.global_aabb;
+    /// The vacuum box [`Self::add_graveyard`] would add: the mesh's bounding
+    /// box, grown to hold every point of `points`, then by `offset` on every
+    /// side, as `[xmin, ymin, zmin, xmax, ymax, zmax]`.
+    pub fn graveyard_box(&self, offset: f64, points: &[[f64; 3]]) -> [f64; 6] {
+        let mut bb = self.mesh.topology.global_aabb;
+        for p in points.iter().filter(|p| p.iter().all(|v| v.is_finite())) {
+            for k in 0..3 {
+                bb[k] = bb[k].min(p[k]);
+                bb[k + 3] = bb[k + 3].max(p[k]);
+            }
+        }
         [
             bb[0] - offset,
             bb[1] - offset,
@@ -906,13 +912,13 @@ impl MeshGeometry {
         ]
     }
 
-    /// Close the geometry with a vacuum box `offset` cm outside the mesh's
-    /// bounding box, returning the box. The box bounds the implicit
-    /// complement as a `graveyard_offset` box of the same offset does: a
-    /// particle in the complement that reaches it leaks. It is added
-    /// analytically rather than as triangles, so the mesh is not rebuilt.
-    pub fn add_graveyard(&mut self, offset: f64) -> [f64; 6] {
-        let bb = self.graveyard_box(offset);
+    /// Close the geometry with the vacuum box [`Self::graveyard_box`] gives,
+    /// returning the box. The box bounds the implicit complement as a
+    /// `graveyard_offset` box does: a particle in the complement that reaches
+    /// it leaks. It is added analytically rather than as triangles, so the
+    /// mesh is not rebuilt.
+    pub fn add_graveyard(&mut self, offset: f64, points: &[[f64; 3]]) -> [f64; 6] {
+        let bb = self.graveyard_box(offset, points);
         self.graveyard = Some(bb);
         bb
     }
@@ -1318,7 +1324,7 @@ mod tests {
         let mut geom = MeshGeometry::new(cube_mesh(), &HashMap::new(), None).unwrap();
         let copy = geom.clone();
         assert!(Arc::ptr_eq(&geom.mesh, &copy.mesh));
-        geom.add_graveyard(DEFAULT_GRAVEYARD_OFFSET);
+        geom.add_graveyard(DEFAULT_GRAVEYARD_OFFSET, &[]);
         assert_ne!(geom.transport_extent(), copy.transport_extent());
         assert_eq!(copy.transport_extent(), copy.mesh.topology.global_aabb);
     }

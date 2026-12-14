@@ -82,14 +82,13 @@ def _cube_mesh_geometry():
     return yamc.MeshGeometry.from_arrow(path, {"a": lithium})
 
 
-def test_a_source_outside_a_mesh_geometry_and_its_vacuum_box_is_refused():
-    """The case from the examples: a CAD body away from the default point
-    source at the origin. The vacuum box spans -10 to 20 cm, so a source at
-    x = 50 is outside it."""
+def test_the_vacuum_box_holds_a_source_away_from_the_mesh():
+    """A CAD body away from its source: the vacuum box added without a
+    graveyard_offset holds the source as well as the mesh, so a source at
+    x = 50, 40 cm beyond the cube, starts in the void complement."""
     model = yamc.Model(geometry=_cube_mesh_geometry(), source=_source((50.0, 5.0, 5.0)))
-    with pytest.raises(ValueError, match="the source is outside the geometry") as excinfo:
-        model.simulate_transport(total_particles=100, seed=1)
-    assert "x [-10.0000, 20.0000]" in str(excinfo.value)
+    model.simulate_transport(total_particles=100, seed=1)
+    assert len(model.lost_particles) == 0
 
 
 def test_a_source_in_the_void_inside_the_vacuum_box_runs():

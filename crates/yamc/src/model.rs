@@ -869,8 +869,10 @@ impl Model {
     /// A mesh with a vacuum boundary (a `graveyard_offset` box or a
     /// `boundary:vacuum` group) keeps it and reports its bounding box. One
     /// without is closed at run start by a vacuum box 10 cm
-    /// (`geometry::mesh::DEFAULT_GRAVEYARD_OFFSET`) outside its bounding box,
-    /// which is reported here before it is added. That needs a void implicit
+    /// (`geometry::mesh::DEFAULT_GRAVEYARD_OFFSET`) outside the box holding
+    /// both the mesh and the source sites [`Self::source_sites`] samples, so
+    /// a source in front of a CAD part is inside the model; the box is
+    /// reported here before it is added. That needs a void implicit
     /// complement: with a material there,
     /// where the box sits decides how much of that material surrounds the
     /// model, so the run is refused with an `Err` asking for an explicit
@@ -893,6 +895,7 @@ impl Model {
                 } else {
                     Ok(Some(mesh.graveyard_box(
                         crate::geometry::mesh::DEFAULT_GRAVEYARD_OFFSET,
+                        &self.source_site_positions(),
                     )))
                 }
             }
@@ -958,12 +961,13 @@ impl Model {
         if matches!(&self.geometry, GeometryKind::Mesh(m) if !m.has_vacuum_boundary()) {
             self.mesh_transport_extent()?;
             let offset = crate::geometry::mesh::DEFAULT_GRAVEYARD_OFFSET;
+            let sites = self.source_site_positions();
             if let GeometryKind::Mesh(mesh) = &mut self.geometry {
-                let bb = mesh.add_graveyard(offset);
+                let bb = mesh.add_graveyard(offset, &sites);
                 if announce && self.verbose.summary {
                     println!(
                         "Mesh geometry has no vacuum boundary: added a vacuum box {offset} cm \
-                         outside its bounding box, x [{:.4}, {:.4}] y [{:.4}, {:.4}] \
+                         outside it and the source, x [{:.4}, {:.4}] y [{:.4}, {:.4}] \
                          z [{:.4}, {:.4}] cm. Pass graveyard_offset= to MeshGeometry to \
                          choose the margin.",
                         bb[0], bb[3], bb[1], bb[4], bb[2], bb[5]
@@ -1245,7 +1249,6 @@ impl Model {
         if self.sources.is_empty() {
             return Ok(());
         }
-        let selector = SourceSelector::new(&self.sources);
         // A mesh geometry counts every point outside its volumes as the
         // implicit complement, including points beyond its vacuum boundary,
         // so for a mesh a site outside the box it transports in (its vacuum
@@ -1254,16 +1257,9 @@ impl Model {
         let mesh_box = self.mesh_transport_extent().ok().flatten();
         let beyond_box =
             |p: [f64; 3]| mesh_box.is_some_and(|e| (0..3).any(|i| p[i] < e[i] || p[i] > e[i + 3]));
-        let mut rng = FastRng::new(0x5EED_50CE);
         let mut outside = 0usize;
         let mut first: Option<(usize, [f64; 3])> = None;
-        for _ in 0..SOURCE_SITE_CHECKS {
-            let n = if self.sources.len() == 1 {
-                0
-            } else {
-                selector.index_for(rng.random() * selector.total())
-            };
-            let particle = self.sample_one(&self.sources[n], &mut rng);
+        for (n, particle) in self.source_sites() {
             let [x, y, z] = particle.position;
             if beyond_box(particle.position)
                 || self
@@ -1303,9 +1299,46 @@ impl Model {
              particles sampled before transport are born in no cell, the first at \
              ({x:.4}, {y:.4}, {z:.4}) cm{which}{extent}. A particle born outside the \
              geometry is lost, and more than max_lost_particles={} lost particles stop the \
-             run. Move the source inside the geometry, or extend the geometry around it.",
-            self.max_lost_particles
+             run. Move the source inside the geometry, or extend the geometry around it{}.",
+            self.max_lost_particles,
+            if mesh_box.is_some() {
+                " (for a mesh geometry, with a larger graveyard_offset, or none: the vacuum \
+                 box added without one holds the source)"
+            } else {
+                ""
+            }
         ))
+    }
+
+    /// [`SOURCE_SITE_CHECKS`] particles sampled from the model's sources by
+    /// strength, as transport does, each with the index of its source, on a
+    /// fixed stream of their own (the transport's streams are untouched), so
+    /// every call gives the same sites.
+    fn source_sites(&self) -> Vec<(usize, yamc_particle::particle::Particle)> {
+        if self.sources.is_empty() {
+            return Vec::new();
+        }
+        let selector = SourceSelector::new(&self.sources);
+        let mut rng = FastRng::new(0x5EED_50CE);
+        (0..SOURCE_SITE_CHECKS)
+            .map(|_| {
+                let n = if self.sources.len() == 1 {
+                    0
+                } else {
+                    selector.index_for(rng.random() * selector.total())
+                };
+                (n, self.sample_one(&self.sources[n], &mut rng))
+            })
+            .collect()
+    }
+
+    /// Where [`Self::source_sites`] puts its particles.
+    #[cfg_attr(not(feature = "mesh"), allow(dead_code))]
+    fn source_site_positions(&self) -> Vec<[f64; 3]> {
+        self.source_sites()
+            .into_iter()
+            .map(|(_, p)| p.position)
+            .collect()
     }
 
     /// Build the list of MT numbers needed for transport cross section calculation.
