@@ -788,7 +788,7 @@ fn is_fission(mt: i32) -> bool {
 
 /// The MT whose replica table a score reads: a reaction rate's or a
 /// production's own, MT 301, 901 or 444 for neutron heating, local heating
-/// and damage energy; `None` for flux and photon scores.
+/// and damage energy; `None` for flux, photon, current and leakage scores.
 fn score_mt(score: &Score) -> Option<i32> {
     match score {
         Score::ReactionRate(r) => Some(r.mt.as_i32()),
@@ -796,7 +796,7 @@ fn score_mt(score: &Score) -> Option<i32> {
         Score::Heating(_) => Some(Response::Heating.mt()),
         Score::HeatingLocal(_) => Some(Response::HeatingLocal.mt()),
         Score::DamageEnergy(_) => Some(Response::DamageEnergy.mt()),
-        Score::Flux(_) | Score::PhotonXS(_) | Score::Current(_) => None,
+        Score::Flux(_) | Score::PhotonXS(_) | Score::Current(_) | Score::Leakage(_) => None,
     }
 }
 

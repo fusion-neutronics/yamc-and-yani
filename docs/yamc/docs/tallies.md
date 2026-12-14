@@ -416,6 +416,25 @@ ax.set_ylabel("Leakage per unit lethargy per source neutron")
 fig.savefig("leakage_spectrum.png", dpi=150)
 ```
 
+### Leakage
+
+``scores=["leakage"]`` counts every particle that leaves the geometry through any vacuum boundary, with its weight, per source particle. No surfaces are listed, so it stays right when the vacuum surfaces change, and it works on CSG, CAD and hybrid models with any ``tracking_mode``. Only exits through a vacuum boundary count: weight-window roulette, energy cutoffs and lost particles do not.
+
+<!-- doctest: skip -->
+```python
+# Neutron leakage spectrum
+leak_n = yamc.Tally(
+    scores=["leakage"],
+    energy_group_structure="VITAMIN-J-175",
+    particle="neutron",
+)
+
+# Photon leakage, split by the cell the photons left from
+leak_by_cell = yamc.Tally(scores=["leakage"], cells=[outer_shell, port_plug], particle="photon")
+```
+
+A leakage tally takes ``energy_bins`` (the energy the particle leaves with), ``particle``, an energy function or dose coefficients, and ``cells`` or ``materials`` (the cell or material it leaves from). It takes no other scores, and no ``surfaces``, ``cosine_bins``, ``mesh``, ``nuclides`` or ``response``. It runs on the CPU only.
+
 ### Energy function weighting
 
 Apply an energy-dependent weighting function to the tally (e.g. response functions, DPA cross sections).

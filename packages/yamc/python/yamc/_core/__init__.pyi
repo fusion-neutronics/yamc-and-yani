@@ -6530,7 +6530,14 @@ class Tally:
         Create a new Tally.
         
         Args:
-            scores (list, optional): Scores to tally (e.g., ['flux'], [101, 'heating'])
+            scores (list, optional): Scores to tally (e.g., ['flux'], [101, 'heating']).
+                ``"leakage"`` is the weight of every particle that leaves through
+                any vacuum boundary, per source particle, scored at the exit with
+                the energy it leaves with; it needs no surfaces and works on CSG
+                and CAD models with any tracking mode. A leakage tally takes
+                ``energy_bins``, ``particle``, an energy function, and ``cells`` or
+                ``materials`` for the cell or material the particle leaked from,
+                and only leakage scores. CPU only.
             name (str, optional): Name for the tally
             id (int, optional): Numeric ID for the tally
             nuclides (list, optional): Nuclides for per-nuclide *macroscopic*

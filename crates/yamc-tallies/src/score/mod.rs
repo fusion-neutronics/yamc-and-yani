@@ -24,6 +24,7 @@ pub enum Score {
     ReactionRate(ReactionRateScore),
     PhotonXS(PhotonXSScore),
     Current(CurrentScore),
+    Leakage(LeakageScore),
 }
 
 impl Score {
@@ -38,6 +39,7 @@ impl Score {
             Self::ReactionRate(_) => ScoreKind::ReactionRate,
             Self::PhotonXS(_) => ScoreKind::PhotonXS,
             Self::Current(_) => ScoreKind::Current,
+            Self::Leakage(_) => ScoreKind::Leakage,
         }
     }
 
@@ -55,13 +57,14 @@ impl Score {
             },
             Self::PhotonXS(p) => p.component.name().to_string(),
             Self::Current(c) => c.name().to_string(),
+            Self::Leakage(_) => "leakage".to_string(),
         }
     }
 
     /// MT number, if applicable (returns `None` for flux).
     pub fn mt(&self) -> Option<Mt> {
         match self {
-            Self::Flux(_) | Self::Current(_) => None,
+            Self::Flux(_) | Self::Current(_) | Self::Leakage(_) => None,
             Self::Heating(_) => Some(Mt::HEATING),
             Self::HeatingLocal(_) => Some(Mt::HEATING_LOCAL),
             Self::DamageEnergy(_) => Some(Mt::DAMAGE_ENERGY),
@@ -78,9 +81,9 @@ impl Score {
             Self::Flux(_) => panic!(
                 "Direct integer value for flux score is not supported. Use 'flux' string only."
             ),
-            Self::Current(c) => panic!(
+            Self::Current(_) | Self::Leakage(_) => panic!(
                 "Direct integer value for the {} score is not supported. Use its name.",
-                c.name()
+                self.name()
             ),
             _ => self.mt().unwrap().as_i32(),
         }
@@ -129,7 +132,7 @@ impl Score {
             Self::Production(_) => None,
             Self::DamageEnergy(_) => None,
             Self::PhotonXS(_) => None,
-            Self::Current(_) => None,
+            Self::Current(_) | Self::Leakage(_) => None,
         }
     }
 
@@ -140,7 +143,7 @@ impl Score {
             Self::Heating(_) | Self::HeatingLocal(_) | Self::DamageEnergy(_) => "eV",
             Self::Production(_) => "particles",
             Self::ReactionRate(_) | Self::PhotonXS(_) => "reactions",
-            Self::Current(_) => "particles",
+            Self::Current(_) | Self::Leakage(_) => "particles",
         }
     }
 

@@ -38,7 +38,7 @@ pub(crate) fn score_track_length_segment(
     for (tally_idx, tally) in tallies.iter().enumerate() {
         // Only track-length tallies score here: collision tallies at
         // collision sites, surface tallies at surface crossings.
-        if tally.estimator != yamc_tallies::Estimator::TrackLength {
+        if tally.estimator != yamc_tallies::Estimator::TrackLength || tally.is_leakage_tally() {
             continue;
         }
         if let Some(seg) = replica.filter(|_| welford_worker.has_replicas(tally_idx)) {
@@ -200,7 +200,7 @@ pub(crate) fn score_collision_event(
         super::replica::ReplicaSegment::at_point(context, particle, cell.material_idx)
     });
     for (tally_idx, tally) in tallies.iter().enumerate() {
-        if tally.estimator != yamc_tallies::Estimator::Collision {
+        if tally.estimator != yamc_tallies::Estimator::Collision || tally.is_leakage_tally() {
             continue;
         }
         if let Some(point) = point
@@ -591,5 +591,49 @@ impl SurfaceScoring {
                 );
             }
         }
+    }
+}
+
+/// Score a particle leaving the geometry through a vacuum boundary into
+/// every leakage tally, with the weight and energy it leaves with, binned by
+/// the cell `cell_index` it leaves from and that cell's material. Replicas
+/// take the particle's own likelihood ratios: a leak has no cross section.
+#[inline]
+pub(crate) fn score_leak(
+    particle: &yamc_particle::particle::Particle,
+    geometry: &GeometryKind,
+    cell_index: usize,
+    tallies: &[&Tally],
+    welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
+    replica: Option<&super::replica::ReplicaContext>,
+) {
+    let cell = &geometry.cells()[cell_index];
+    let material_id = geometry
+        .material_for(cell)
+        .and_then(|m| m.get_material_id());
+    let point = replica.and_then(|context| {
+        super::replica::ReplicaSegment::at_point(context, particle, cell.material_idx)
+    });
+    for (tally_idx, tally) in tallies.iter().enumerate() {
+        if !tally.is_leakage_tally() {
+            continue;
+        }
+        let factors = point
+            .as_ref()
+            .filter(|_| welford_worker.has_replicas(tally_idx))
+            .map(|p| p.factors_for(&tally.scores[0], particle.energy));
+        tally.score_leakage(
+            &mut |bin, value| {
+                welford_worker.add_contribution(tally_idx, bin, value);
+                if let Some(factors) = &factors {
+                    welford_worker.add_replica_contribution(tally_idx, bin, value, factors);
+                }
+            },
+            particle.weight,
+            particle.energy,
+            particle.particle_type,
+            cell.cell_id,
+            material_id,
+        );
     }
 }

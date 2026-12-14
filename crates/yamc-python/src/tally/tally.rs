@@ -136,7 +136,14 @@ impl PyTally {
     /// Create a new Tally.
     ///
     /// Args:
-    ///     scores (list, optional): Scores to tally (e.g., ['flux'], [101, 'heating'])
+    ///     scores (list, optional): Scores to tally (e.g., ['flux'], [101, 'heating']).
+    ///         ``"leakage"`` is the weight of every particle that leaves through
+    ///         any vacuum boundary, per source particle, scored at the exit with
+    ///         the energy it leaves with; it needs no surfaces and works on CSG
+    ///         and CAD models with any tracking mode. A leakage tally takes
+    ///         ``energy_bins``, ``particle``, an energy function, and ``cells`` or
+    ///         ``materials`` for the cell or material the particle leaked from,
+    ///         and only leakage scores. CPU only.
     ///     name (str, optional): Name for the tally
     ///     id (int, optional): Numeric ID for the tally
     ///     nuclides (list, optional): Nuclides for per-nuclide *macroscopic*
@@ -771,8 +778,11 @@ impl PyTally {
             .validate_nuclide_axis()
             .map_err(pyo3::exceptions::PyValueError::new_err)?;
 
-        let has_current = tally.scores.iter().any(|s| matches!(s, Score::Current(_)));
-        if !filters.is_empty() || has_current {
+        let exit_scored = tally
+            .scores
+            .iter()
+            .any(|s| matches!(s, Score::Current(_) | Score::Leakage(_)));
+        if !filters.is_empty() || exit_scored {
             tally.filters = filters;
             tally
                 .validate()

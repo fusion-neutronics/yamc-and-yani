@@ -574,7 +574,8 @@ impl Tally {
                 | Score::Production(_)
                 | Score::DamageEnergy(_)
                 | Score::PhotonXS(_)
-                | Score::Current(_) => false,
+                | Score::Current(_)
+                | Score::Leakage(_) => false,
             }),
         }
     }
@@ -1169,8 +1170,9 @@ impl Tally {
             for (nuc_idx, nuc_bin) in nuclide_bins.iter().enumerate() {
                 let base_contribution = match score {
                     Score::Flux(_) => Some(weighted_track_length),
-                    // Scored only at surface crossings, never along a track.
-                    Score::Current(_) => None,
+                    // Scored only at surface crossings or vacuum exits,
+                    // never along a track.
+                    Score::Current(_) | Score::Leakage(_) => None,
                     Score::Heating(_) => {
                         // Overlay mode: use microscopic XS from cache (both neutron & photon)
                         if let Some(ovl) = overlay {
@@ -1579,6 +1581,63 @@ impl Tally {
                 self.get_surface_bin_index(score_index, surface_bin, cosine_bin, energy_bin)
             {
                 scratch.add_contribution(tally_idx, bin, value * ef_weight);
+            }
+        }
+    }
+
+    /// Whether this tally scores leakage. Validation keeps a leakage tally
+    /// to leakage scores only, so the first score decides.
+    #[inline]
+    pub fn is_leakage_tally(&self) -> bool {
+        matches!(self.scores.first(), Some(Score::Leakage(_)))
+    }
+
+    /// Score a particle of weight `weight` and energy `energy` leaving the
+    /// geometry through a vacuum boundary from the cell `cell_id`, filled
+    /// with `material_id` (`None` for a void): `score_fn(bin, value)` per bin.
+    pub fn score_leakage(
+        &self,
+        score_fn: &mut dyn FnMut(usize, f64),
+        weight: f64,
+        energy: f64,
+        particle_type: yamc_particle::ParticleType,
+        cell_id: Option<u32>,
+        material_id: Option<u32>,
+    ) {
+        let mut ef_weight = 1.0_f64;
+        for filter in &self.filters {
+            match filter {
+                Filter::ParticleType(ptf) if !ptf.matches(particle_type) => return,
+                Filter::EnergyFunction(ef) => match ef.weight_for(particle_type, energy) {
+                    Some(w) => ef_weight = w,
+                    None => return,
+                },
+                _ => {}
+            }
+        }
+        let bin = |found: Option<usize>, filtered: bool| if filtered { found } else { Some(0) };
+        let (Some(energy_bin), Some(cell_bin), Some(material_bin)) = (
+            bin(
+                self.get_energy_filter().and_then(|f| f.get_bin(energy)),
+                self.get_energy_filter().is_some(),
+            ),
+            bin(
+                cell_id.and_then(|id| self.get_cell_filter().and_then(|f| f.get_bin(id))),
+                self.get_cell_filter().is_some(),
+            ),
+            bin(
+                self.get_material_filter()
+                    .and_then(|f| f.get_bin(material_id)),
+                self.get_material_filter().is_some(),
+            ),
+        ) else {
+            return;
+        };
+        for score_index in 0..self.scores.len() {
+            if let Some(index) =
+                self.get_bin_index_7d(score_index, cell_bin, material_bin, 0, 0, energy_bin, 0)
+            {
+                score_fn(index, weight * ef_weight);
             }
         }
     }
@@ -2613,6 +2672,49 @@ impl Tally {
         Ok(())
     }
 
+    /// A leakage tally scores where a particle leaves the geometry, so it
+    /// takes only what an exit has: the cell and material left, the energy,
+    /// the particle type and an energy function.
+    fn validate_leakage_tally(&self) -> Result<(), String> {
+        let name = self.display_name();
+        let leakage = |s: &Score| matches!(s, Score::Leakage(_));
+        if !self.scores.iter().any(leakage) {
+            return Ok(());
+        }
+        if let Some(other) = self.scores.iter().find(|s| !leakage(s)) {
+            return Err(format!(
+                "Tally '{name}': 'leakage' is scored at vacuum exits; put '{}' in another tally",
+                other.name()
+            ));
+        }
+        for filter in &self.filters {
+            let refused = match filter {
+                Filter::Mesh(_) => Some("mesh"),
+                #[cfg(feature = "mesh")]
+                Filter::UnstructuredMesh(_) => Some("unstructured_mesh"),
+                Filter::ParentNuclide(_) => Some("parent_nuclides"),
+                Filter::Surface(_) => Some("surfaces"),
+                Filter::Cosine(_) => Some("cosine_bins"),
+                Filter::Cell(_)
+                | Filter::Material(_)
+                | Filter::Energy(_)
+                | Filter::EnergyFunction(_)
+                | Filter::ParticleType(_) => None,
+            };
+            if let Some(arg) = refused {
+                return Err(format!(
+                    "Tally '{name}': a leakage tally cannot also take {arg}="
+                ));
+            }
+        }
+        if !self.nuclides.is_empty() || !self.multiply_density {
+            return Err(format!(
+                "Tally '{name}': a leakage tally takes no nuclides= or response="
+            ));
+        }
+        Ok(())
+    }
+
     /// A surface-current tally scores at surface crossings, so it takes
     /// only what a crossing has: the surfaces, a cosine, an energy, the
     /// particle type and an energy function. The `current` score, the
@@ -2728,6 +2830,7 @@ impl Tally {
 
         self.validate_nuclide_axis()?;
         self.validate_surface_tally()?;
+        self.validate_leakage_tally()?;
 
         // Validate score/estimator compatibility. Heating-family scores
         // require the collision estimator; everything else is permissive.

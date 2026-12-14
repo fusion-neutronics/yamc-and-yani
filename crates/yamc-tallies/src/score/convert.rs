@@ -64,6 +64,7 @@ pub(super) const NAMED_SCORES: &[(&str, MakeScore)] = &[
     ("current-net", || Score::Current(CurrentScore::NET)),
     ("current-above", || Score::Current(CurrentScore::ABOVE)),
     ("current-below", || Score::Current(CurrentScore::BELOW)),
+    ("leakage", || Score::Leakage(LeakageScore)),
     ("heating", || Score::Heating(HeatingScore)),
     ("heating-local", || Score::HeatingLocal(HeatingLocalScore)),
     ("damage-energy", || Score::DamageEnergy(DamageEnergyScore)),
