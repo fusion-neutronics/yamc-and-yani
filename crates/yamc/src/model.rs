@@ -4507,7 +4507,6 @@ impl Model {
             }
             Some(StagedRun::Cells(c)) => (None, None, None, Some(c)),
         };
-        let staged = dose_plan.is_some() || cell_source.is_some();
         let threads = settings.threads;
         let start_time = crate::util::timer::Timer::start();
         let debug = std::env::var("YAMC_DEBUG").is_ok();
@@ -4584,12 +4583,6 @@ impl Model {
         }
         let importance_request = self.importance_estimation.clone();
         let is_root = mpi_ctx.is_root();
-
-        if staged && mpi_size > 1 {
-            return Err(
-                "the staged shutdown dose runs on one process; run it without MPI".to_string(),
-            );
-        }
 
         // Only root prints MPI info
         if is_root && mpi_size > 1 {
@@ -6471,8 +6464,16 @@ impl Model {
                 // A shutdown dose run hands back its folded statistics as
                 // they are: the tallies' own layout is the raw one, not the
                 // folded.
+                // Under MPI the folded statistics fold across ranks as any
+                // tally's do, and the class sums, being sums, add.
                 if let (Some(out), Some(d)) = (dose_out.take(), &dose) {
-                    *out = Some(d.finish(std::mem::take(&mut global_stats.per_tally)));
+                    let mut per_tally = std::mem::take(&mut global_stats.per_tally);
+                    fold_stats_across_ranks(&mpi_ctx, &mut per_tally);
+                    let mut run = d.finish(per_tally);
+                    for sums in &mut run.class_sums {
+                        *sums = sum_class_sums(&mpi_ctx, std::mem::take(sums));
+                    }
+                    *out = Some(run);
                 }
                 // Under MPI each rank's Welford state covers only its own
                 // particle range. Gather the per-rank raw (mean, m2, n)
@@ -6487,92 +6488,7 @@ impl Model {
                 // rank holding the same global result is also why
                 // `combine_results` refuses non-root MPI results: combining
                 // two ranks' results would count the run twice.
-                if mpi_size > 1 {
-                    use yamc_tallies::welford::WelfordTallyStats;
-                    let ranks = mpi_size as usize;
-                    let n_local = global_stats
-                        .per_tally
-                        .first()
-                        .map(|t| t.n_histories)
-                        .unwrap_or(0);
-                    let rank_n = mpi_ctx.gather_u64(&[n_local], 0);
-                    let mut n_total = [rank_n.as_ref().map_or(0, |n| n.iter().sum())];
-                    mpi_ctx.broadcast_u64(&mut n_total, 0);
-                    for stats in global_stats.per_tally.iter_mut() {
-                        let bins = stats.mean.len();
-                        if bins == 0 {
-                            continue;
-                        }
-                        let means = mpi_ctx.gather_f64(&stats.mean, 0);
-                        let m2s = mpi_ctx.gather_f64(&stats.m2, 0);
-                        // Every rank keeps the per-bin higher moments, as
-                        // every CPU run does.
-                        let m3s = mpi_ctx.gather_f64(&stats.m3, 0);
-                        let m4s = mpi_ctx.gather_f64(&stats.m4, 0);
-                        // A covariance's raw products are sums, so they reduce
-                        // rather than fold. Every rank carries them or none do:
-                        // the flag is the tally's, and every rank has the same
-                        // tallies.
-                        let mut summed_comoment = stats.comoment.clone().map(|mut c| {
-                            mpi_ctx.reduce_sum_f64(&mut c, 0);
-                            c
-                        });
-                        // So are the nuclear-data replicas' sums: every rank
-                        // draws the same replicas from the same seed, and the
-                        // sums of their scores over each rank's histories add.
-                        let mut summed_replicas = stats.replicas.clone().map(|mut r| {
-                            mpi_ctx.reduce_sum_f64(&mut r.sums, 0);
-                            r
-                        });
-                        if let (Some(means), Some(m2s), Some(m3s), Some(m4s), Some(rank_n)) =
-                            (means, m2s, m3s, m4s, rank_n.as_ref())
-                        {
-                            let mut folded: Option<WelfordTallyStats> = None;
-                            for r in 0..ranks {
-                                let rank_stats = WelfordTallyStats {
-                                    mean: means[r * bins..(r + 1) * bins].to_vec(),
-                                    m2: m2s[r * bins..(r + 1) * bins].to_vec(),
-                                    m3: m3s[r * bins..(r + 1) * bins].to_vec(),
-                                    m4: m4s[r * bins..(r + 1) * bins].to_vec(),
-                                    n_histories: rank_n[r],
-                                    // The per-history aggregate moments / PDF
-                                    // are not gathered across ranks yet, so the
-                                    // tally-level reliability stats are reported
-                                    // only for single-process runs. (follow-up)
-                                    agg: yamc_tallies::welford::AggMoments::ZERO,
-                                    score_pdf: yamc_tallies::welford::ScorePdf::default(),
-                                    comoment: None,
-                                    replicas: None,
-                                };
-                                match &mut folded {
-                                    None => folded = Some(rank_stats),
-                                    Some(acc) => acc
-                                        .combine(&rank_stats)
-                                        .expect("rank Welford states share bin counts"),
-                                }
-                            }
-                            if let Some(mut folded) = folded {
-                                // Raw products add across ranks.
-                                folded.comoment = summed_comoment.take();
-                                folded.replicas = summed_replicas.take();
-                                *stats = folded;
-                            }
-                        }
-                        mpi_ctx.broadcast_f64(&mut stats.mean, 0);
-                        mpi_ctx.broadcast_f64(&mut stats.m2, 0);
-                        mpi_ctx.broadcast_f64(&mut stats.m3, 0);
-                        mpi_ctx.broadcast_f64(&mut stats.m4, 0);
-                        if let Some(c) = stats.comoment.as_mut() {
-                            mpi_ctx.broadcast_f64(c, 0);
-                        }
-                        if let Some(r) = stats.replicas.as_mut() {
-                            mpi_ctx.broadcast_f64(&mut r.sums, 0);
-                        }
-                        stats.n_histories = n_total[0];
-                        stats.agg = yamc_tallies::welford::AggMoments::ZERO;
-                        stats.score_pdf = yamc_tallies::welford::ScorePdf::default();
-                    }
-                }
+                fold_stats_across_ranks(&mpi_ctx, &mut global_stats.per_tally);
                 for (i, tally) in tallies.iter().enumerate() {
                     if let Some(ts) = global_stats.per_tally.get(i) {
                         tally.install_finalized(ts.clone());
@@ -7129,6 +7045,154 @@ pub(crate) fn derive_chunk_size(total_particles: usize, n_chunks: usize, batch: 
     } else {
         base
     }
+}
+
+/// Fold every rank's per-history Welford state of each tally in `per_tally`
+/// into the run's, in rank order, and give every rank the result. Without
+/// MPI, or on one rank, unchanged.
+fn fold_stats_across_ranks(
+    mpi_ctx: &crate::mpi_context::MpiContext,
+    per_tally: &mut [yamc_tallies::welford::WelfordTallyStats],
+) {
+    let mpi_size = mpi_ctx.size();
+    if mpi_size <= 1 {
+        return;
+    }
+    use yamc_tallies::welford::WelfordTallyStats;
+    let ranks = mpi_size as usize;
+    let n_local = per_tally.first().map(|t| t.n_histories).unwrap_or(0);
+    let rank_n = mpi_ctx.gather_u64(&[n_local], 0);
+    let mut n_total = [rank_n.as_ref().map_or(0, |n| n.iter().sum())];
+    mpi_ctx.broadcast_u64(&mut n_total, 0);
+    for stats in per_tally.iter_mut() {
+        let bins = stats.mean.len();
+        if bins == 0 {
+            continue;
+        }
+        let means = mpi_ctx.gather_f64(&stats.mean, 0);
+        let m2s = mpi_ctx.gather_f64(&stats.m2, 0);
+        // Every rank keeps the per-bin higher moments, as
+        // every CPU run does.
+        let m3s = mpi_ctx.gather_f64(&stats.m3, 0);
+        let m4s = mpi_ctx.gather_f64(&stats.m4, 0);
+        // A covariance's raw products are sums, so they reduce
+        // rather than fold. Every rank carries them or none do:
+        // the flag is the tally's, and every rank has the same
+        // tallies.
+        let mut summed_comoment = stats.comoment.clone().map(|mut c| {
+            mpi_ctx.reduce_sum_f64(&mut c, 0);
+            c
+        });
+        // So are the nuclear-data replicas' sums: every rank
+        // draws the same replicas from the same seed, and the
+        // sums of their scores over each rank's histories add.
+        let mut summed_replicas = stats.replicas.clone().map(|mut r| {
+            mpi_ctx.reduce_sum_f64(&mut r.sums, 0);
+            r
+        });
+        if let (Some(means), Some(m2s), Some(m3s), Some(m4s), Some(rank_n)) =
+            (means, m2s, m3s, m4s, rank_n.as_ref())
+        {
+            let mut folded: Option<WelfordTallyStats> = None;
+            for r in 0..ranks {
+                let rank_stats = WelfordTallyStats {
+                    mean: means[r * bins..(r + 1) * bins].to_vec(),
+                    m2: m2s[r * bins..(r + 1) * bins].to_vec(),
+                    m3: m3s[r * bins..(r + 1) * bins].to_vec(),
+                    m4: m4s[r * bins..(r + 1) * bins].to_vec(),
+                    n_histories: rank_n[r],
+                    // The per-history aggregate moments / PDF
+                    // are not gathered across ranks yet, so the
+                    // tally-level reliability stats are reported
+                    // only for single-process runs. (follow-up)
+                    agg: yamc_tallies::welford::AggMoments::ZERO,
+                    score_pdf: yamc_tallies::welford::ScorePdf::default(),
+                    comoment: None,
+                    replicas: None,
+                };
+                match &mut folded {
+                    None => folded = Some(rank_stats),
+                    Some(acc) => acc
+                        .combine(&rank_stats)
+                        .expect("rank Welford states share bin counts"),
+                }
+            }
+            if let Some(mut folded) = folded {
+                // Raw products add across ranks.
+                folded.comoment = summed_comoment.take();
+                folded.replicas = summed_replicas.take();
+                *stats = folded;
+            }
+        }
+        mpi_ctx.broadcast_f64(&mut stats.mean, 0);
+        mpi_ctx.broadcast_f64(&mut stats.m2, 0);
+        mpi_ctx.broadcast_f64(&mut stats.m3, 0);
+        mpi_ctx.broadcast_f64(&mut stats.m4, 0);
+        if let Some(c) = stats.comoment.as_mut() {
+            mpi_ctx.broadcast_f64(c, 0);
+        }
+        if let Some(r) = stats.replicas.as_mut() {
+            mpi_ctx.broadcast_f64(&mut r.sums, 0);
+        }
+        stats.n_histories = n_total[0];
+        stats.agg = yamc_tallies::welford::AggMoments::ZERO;
+        stats.score_pdf = yamc_tallies::welford::ScorePdf::default();
+    }
+}
+
+/// Sum one tally's per-class raw sums (`(class, per-bin sums)`, sorted by
+/// class) over MPI ranks, in rank order, so every rank holds the run's. Ranks
+/// score different classes, so each sends its records padded to the most any
+/// rank has, a padding record's class not a number. Without MPI, or on one
+/// rank, unchanged.
+fn sum_class_sums(
+    mpi_ctx: &crate::mpi_context::MpiContext,
+    sums: Vec<(u32, Vec<f64>)>,
+) -> Vec<(u32, Vec<f64>)> {
+    if mpi_ctx.size() <= 1 {
+        return sums;
+    }
+    let width = sums.first().map_or(0, |s| s.1.len());
+    let local = [width as u64, sums.len() as u64];
+    let mut shape = mpi_ctx.gather_u64(&local, 0).map_or([0, 0], |all| {
+        all.as_chunks::<2>()
+            .0
+            .iter()
+            .fold([0, 0], |m, r| [m[0].max(r[0]), m[1].max(r[1])])
+    });
+    mpi_ctx.broadcast_u64(&mut shape, 0);
+    let (width, records) = (shape[0] as usize, shape[1] as usize);
+    if width == 0 {
+        return sums;
+    }
+    let stride = width + 1;
+    let mut flat = vec![f64::NAN; records * stride];
+    for (k, (class, bins)) in sums.iter().enumerate() {
+        flat[k * stride] = f64::from(*class);
+        flat[k * stride + 1..(k + 1) * stride].copy_from_slice(bins);
+    }
+    let mut merged = Vec::new();
+    if let Some(all) = mpi_ctx.gather_f64(&flat, 0) {
+        let mut total: std::collections::BTreeMap<u32, Vec<f64>> = Default::default();
+        for record in all.chunks_exact(stride).filter(|r| !r[0].is_nan()) {
+            let bins = total
+                .entry(record[0] as u32)
+                .or_insert_with(|| vec![0.0; width]);
+            bins.iter_mut().zip(&record[1..]).for_each(|(t, x)| *t += x);
+        }
+        merged = total
+            .into_iter()
+            .flat_map(|(class, bins)| std::iter::once(f64::from(class)).chain(bins))
+            .collect();
+    }
+    let mut n = [merged.len() as u64];
+    mpi_ctx.broadcast_u64(&mut n, 0);
+    merged.resize(n[0] as usize, 0.0);
+    mpi_ctx.broadcast_f64(&mut merged, 0);
+    merged
+        .chunks_exact(stride)
+        .map(|r| (r[0] as u32, r[1..].to_vec()))
+        .collect()
 }
 
 /// Sum each weight-window map over MPI ranks, so every rank holds the run's

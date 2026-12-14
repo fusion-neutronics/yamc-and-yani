@@ -332,7 +332,10 @@ numbers, so a difference between layouts (the dose with the plug in, against
 pulled out) is estimated with less noise than two separate runs give. As with
 the single-model run, only the decay photons score, not the photons they make
 (fluorescence, bremsstrahlung, annihilation), and neither the neutrons nor
-their prompt photons do. Runs on the CPU, on one process. Where the dose is
+their prompt photons do. Runs on the CPU, under MPI too (N1S and R2S alike):
+the histories are split across ranks by global index, so a run on any number
+of ranks gives the serial answer. Making windows for the schedule
+(``generate_shutdown_dose_weight_windows``) still runs on one process. Where the dose is
 deep (behind a shield, far from the activated parts), weight windows made for
 the schedule speed it up: see [Weight windows](#weight-windows).
 

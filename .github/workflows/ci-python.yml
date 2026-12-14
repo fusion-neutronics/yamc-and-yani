@@ -948,7 +948,8 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = pull_request ]; then
             cargo test -p yamc --features mpi --lib \
-              --test mpi_host_initialised --test mpi_replica_weights --test mpi_weight_windows
+              --test mpi_host_initialised --test mpi_replica_weights --test mpi_weight_windows \
+              --test mpi_shutdown_dose
           else
             cargo test -p yamc --features mpi
           fi

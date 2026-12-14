@@ -48,7 +48,9 @@ use crate::variance_reduction::PyWeightWindowBounds;
 /// standard error. As there, only the decay photons themselves score, not the
 /// photons they make. The copies of one decay photon in different layouts use
 /// the same random numbers, so differences between layouts are estimated with
-/// less noise than separate runs give. Runs on the CPU, on one process.
+/// less noise than separate runs give. Runs on the CPU, under MPI as well:
+/// histories are split across ranks by global index, so any rank count gives
+/// the serial answer.
 ///
 /// With ``method="r2s"`` (cell-based rigorous two-step) the inventory of every
 /// material-filled cell is solved instead, through the whole schedule with the
