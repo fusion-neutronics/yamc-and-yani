@@ -197,6 +197,14 @@ nav:
     - How much heat does the blanket make?: examples/blanket_heating.md
     - How thick a shield does a neutron generator need?: examples/generator_shield.md
     - How much dose does one ICF shot give?: examples/icf_shot_dose.md
+    - How much gets out of a shield tank, and where?: examples/shield_tank.md
+    - Where does a CAD blanket module make its tritium?: examples/blanket_module.md
+    - What does five years do to a tungsten first wall?: examples/first_wall_transmutation.md
+    - When can activated parts leave the site?: examples/activation_waste.md
+    - Do the one-step and two-step shutdown dose methods agree?: examples/r2s_n1s.md
+    - How many particles does an answer need?: examples/convergence.md
+    - How far can the nuclear data move an answer?: examples/data_uncertainty.md
+    - How fast do coupled weight windows get a gamma dose?: examples/coupled_windows.md
   - Method: method.md
   - Python API: api.md
   # The WebAssembly API page was here; it moves to core's docs, which are not

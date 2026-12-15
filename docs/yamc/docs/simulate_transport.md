@@ -1,5 +1,6 @@
 !!! example "See it in use"
     Pictures: [Particle tracks gallery](gallery/particle_tracks.md).
+    Used in: [How many particles does an answer need?](examples/convergence.md), [How far can the nuclear data move an answer?](examples/data_uncertainty.md).
 
     Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md).
 
