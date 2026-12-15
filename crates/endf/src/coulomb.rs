@@ -104,6 +104,25 @@ fn cf2(l: usize, x: f64, eta: f64) -> (f64, f64) {
     (ik.0, 1.0 - eta / x + ik.1)
 }
 
+/// `int_rho^turning sqrt(V(x)) dx` with `V = L/x^2 + 2 eta/x - 1`, the WKB
+/// exponent of the barrier, in closed form: with `R = L + 2 eta x - x^2`,
+/// `int sqrt(R)/x dx = sqrt(R) + eta asin((x - eta)/s) - sqrt(L)
+/// ln((2L + 2 eta x + 2 sqrt(L R))/x)`, `s = sqrt(eta^2 + L)`.
+fn barrier_integral(ll: f64, rho: f64, eta: f64, turning: f64) -> f64 {
+    let s = (eta * eta + ll).sqrt();
+    let r = (ll + 2.0 * eta * rho - rho * rho).max(0.0);
+    let mut w =
+        eta * (0.5 * std::f64::consts::PI - ((rho - eta) / s).clamp(-1.0, 1.0).asin()) - r.sqrt();
+    if ll > 0.0 {
+        let root = ll.sqrt();
+        w += root
+            * (((2.0 * ll + 2.0 * eta * rho + 2.0 * root * r.sqrt()) / rho)
+                / ((2.0 * ll + 2.0 * eta * turning) / turning))
+                .ln();
+    }
+    w
+}
+
 /// The Coulomb penetrability `rho / (F_l^2 + G_l^2)` for `rho > 0` and
 /// `eta >= 0`; zero for `rho <= 0`. With `eta = 0` it is the hard-sphere
 /// penetrability of any `l`.
@@ -119,14 +138,7 @@ pub(crate) fn penetrability(l: usize, rho: f64, eta: f64) -> f64 {
     // A barrier this thick leaves nothing to compute: the WKB exponent
     // 2 int sqrt(V) dx past ~700 underflows exp anyway.
     let v = |x: f64| ll / (x * x) + 2.0 * eta / x - 1.0;
-    let (steps, mut wkb) = (2000usize, 0.0);
-    let (a, b) = (rho.ln(), turning.ln());
-    for i in 0..steps {
-        let t = a + (b - a) * (i as f64 + 0.5) / steps as f64;
-        let x = t.exp();
-        wkb += v(x).max(0.0).sqrt() * x * (b - a) / steps as f64;
-    }
-    if 2.0 * wkb > 1400.0 {
+    if 2.0 * barrier_integral(ll, rho, eta, turning) > 1400.0 {
         return 0.0;
     }
     // At the turning point: H'/H from CF2 and F'/F from CF1 give G and G'.
@@ -235,6 +247,38 @@ pub(crate) fn penetrability(l: usize, rho: f64, eta: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The barrier's closed-form WKB exponent is the integral, taken here by
+    /// a fine quadrature in `ln x`.
+    #[test]
+    fn barrier_integral_is_the_quadrature() {
+        for l in 0..4usize {
+            let ll = (l * (l + 1)) as f64;
+            for eta in [0.0, 0.3, 2.0, 15.0, 120.0] {
+                let turning = eta + (eta * eta + ll).sqrt();
+                if turning == 0.0 {
+                    continue;
+                }
+                for f in [1e-4, 0.01, 0.3, 0.9, 0.999] {
+                    let rho = f * turning;
+                    let v = |x: f64| ll / (x * x) + 2.0 * eta / x - 1.0;
+                    let (n, a, b) = (400_000, rho.ln(), turning.ln());
+                    let h = (b - a) / n as f64;
+                    let quad: f64 = (0..n)
+                        .map(|i| {
+                            let x = (a + h * (i as f64 + 0.5)).exp();
+                            v(x).max(0.0).sqrt() * x * h
+                        })
+                        .sum();
+                    let exact = barrier_integral(ll, rho, eta, turning);
+                    assert!(
+                        (exact - quad).abs() <= 1e-6 * quad.max(1.0),
+                        "l {l} eta {eta} rho {rho}: {exact} against {quad}"
+                    );
+                }
+            }
+        }
+    }
 
     /// With no charge the Coulomb functions are the Riccati-Bessel ones, and
     /// the penetrability is the hard-sphere one, inside the barrier and out.
