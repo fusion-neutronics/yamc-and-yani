@@ -45,7 +45,7 @@ builds, the wasm blobs and the release procedure, are in
 | workflow | what it covers |
 |---|---|
 | [`ci-rust.yml`](.github/workflows/ci-rust.yml) | the Rust workspace across the supported targets |
-| [`ci-python.yml`](.github/workflows/ci-python.yml) | the wheels, the Python test suites, the published stubs, both docs sites and the PyPI releases |
+| [`ci-python.yml`](.github/workflows/ci-python.yml) | the wheels, the Python test suites, the published stubs, both docs sites and the PyPI releases; on each merge to main, the docs deployment |
 | [`ci-wasm.yml`](.github/workflows/ci-wasm.yml) | the wasm32 builds |
 | [`ci-pyodide.yml`](.github/workflows/ci-pyodide.yml) | the Pyodide wheels, and both online pages run against them |
 | [`licenses.yml`](.github/workflows/licenses.yml) | the third-party license bundle shipped in each wheel |

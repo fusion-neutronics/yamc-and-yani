@@ -3,8 +3,9 @@
 //
 // Pyodide is the version ci-pyodide.yml builds the wheels against: a Pyodide
 // wheel's platform tag is that Pyodide's ABI, so the page has to run the same
-// one. The release is the newest on PyPI, which is the one just published when
-// the docs and the pages deploy at the end of a release run (ci-python.yml).
+// one. The release is the newest on PyPI: the one just published when the docs
+// and the pages deploy at the end of a release run (ci-python.yml), and the
+// latest one when they deploy on a merge to main.
 
 import { readFile } from "node:fs/promises";
 
