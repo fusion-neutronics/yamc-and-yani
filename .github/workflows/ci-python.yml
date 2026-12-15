@@ -1,8 +1,12 @@
 name: Python CI
 
 on:
-  # Not on a push to main: every change reaches main through a pull request,
-  # which already ran this workflow.
+  # A push to main (a merged pull request) only rebuilds the docs sites and
+  # deploys them with the online pages, so the published docs follow main. It
+  # runs no tests: every change reaches main through a pull request, which
+  # already ran them.
+  push:
+    branches: [main]
   # Every pull request, whatever its base, so a PR stacked on another
   # PR's branch is tested before it is retargeted at main.
   pull_request:
@@ -66,8 +70,10 @@ on:
         default: false
 
 # A newer push to a pull request makes its older run moot, so that run is
-# cancelled. Only pull-request runs: a release and a manual
-# dispatch always finish, so nothing that builds or publishes is cut short.
+# cancelled. Only pull-request runs: a release, a manual dispatch and a merge
+# to main always finish, so nothing that builds, publishes or deploys is cut
+# short. Merges to main share one group, so while one deploys the newest of
+# those after it waits, and any between are skipped.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -123,7 +129,8 @@ jobs:
       # Markdown and licences. Its run builds the one Linux wheel of each
       # project the docs job installs, and builds those sites and checks their
       # examples; it skips the other wheels, the tests, MPI, CAD, parity and
-      # stubs, which nothing it changes can break.
+      # stubs, which nothing it changes can break. Also 'true' for a push to
+      # main, which builds and deploys the docs and nothing else.
       docs_only: ${{ steps.plan.outputs.docs_only }}
       # The rows of the linux and yani-wheel matrices: all of them, or only
       # the Linux x86_64 one the docs job installs when docs_only.
@@ -232,6 +239,13 @@ jobs:
               if [ -n "${YANI_OVERRIDE:-}" ] && [ "$build_yani" = false ]; then
                 echo "::warning::yani_version is set, but publish=${PUBLISH:-none} builds no yani wheel, so the override reaches nothing." >&2
               fi
+              ;;
+            push)
+              # A merge to main: the Linux x86_64 wheel of each project, the
+              # docs sites built against them, and the deployment. The pull
+              # request ran everything else.
+              build_yamc=true; build_yani=true
+              docs_only=true
               ;;
             *)
               # pull_request: build and test everything, publish
@@ -1493,12 +1507,13 @@ jobs:
           retention-days: 7
 
   # The splash page, both docs sites and both online pages (yamc-online and
-  # yani-online, from online/) as one GitHub Pages deployment, on a release,
-  # so the published docs describe what is on PyPI, or on a dispatch from main
-  # with deploy_docs ticked (to republish without releasing). The github-pages
-  # environment must allow the release tags (Settings > Environments >
-  # github-pages > deployment branches and tags: `yamc-*`, `yani-*`), since by
-  # default it accepts only the default branch.
+  # yani-online, from online/) as one GitHub Pages deployment: on each merge
+  # to main, so the published docs follow main; on a release, so the online
+  # pages move to the release just published; or on a dispatch from main with
+  # deploy_docs ticked (to republish by hand). The github-pages environment
+  # must allow the release tags (Settings > Environments > github-pages >
+  # deployment branches and tags: `yamc-*`, `yani-*`), since by default it
+  # accepts only the default branch.
   #
   # After `assert-published`, when the run publishes: each online page pins the
   # newest release on PyPI when it is built (online/versions.mjs), so it has to
@@ -1520,7 +1535,7 @@ jobs:
       ${{ !cancelled() &&
           needs.docs.result == 'success' &&
           needs['assert-published'].result != 'failure' &&
-          (github.event_name == 'release' ||
+          (github.event_name == 'release' || github.event_name == 'push' ||
            (github.event_name == 'workflow_dispatch' && inputs.deploy_docs)) }}
     runs-on: ubuntu-latest
     steps:

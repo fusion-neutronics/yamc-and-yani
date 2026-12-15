@@ -262,17 +262,21 @@ The same for yani from `docs/yani`, with `pip install -e packages/yani` and
 `mkdocs build --strict`.
 
 In CI the `docs` jobs of `ci-python.yml` build both sites from the wheels that
-run built, on every pull request. A release run assembles the splash
-page, both sites and both online pages (yamc-online and yani-online, from
-`online/`) into one GitHub Pages deployment once the wheels are on PyPI, so the
-published docs and pages always describe the version on PyPI. Each page pins
-the newest release when it is built, so there is nothing to bump in `online/`
-after a release; `ci-pyodide.yml` checks both pages on every pull request with
-the Pyodide wheels that run built, and each page's `dev-readme.md` says how to
-build and check it locally.
-To republish without releasing, run `ci-python.yml` from main (Actions >
-Python CI > Run workflow) with **deploy docs** ticked and publish left at
-`none`. Pages must have Settings > Pages > Source set to "GitHub Actions".
+run built, on every pull request. Each merge to main runs `ci-python.yml` again
+in its docs-only mode: it builds the Linux wheel of each project, both sites
+against them, and assembles the splash page, both sites and both online pages
+(yamc-online and yani-online, from `online/`) into one GitHub Pages
+deployment, so the published docs follow main. A release run deploys them
+again once the wheels are on PyPI. Each online page pins the newest release on
+PyPI when it is built, so the pages run the latest release while the docs
+describe main, and there is nothing to bump in `online/` after a release;
+`ci-pyodide.yml` checks both pages on every pull request with the Pyodide
+wheels that run built, and each page's `dev-readme.md` says how to build and
+check it locally.
+To republish by hand, run `ci-python.yml` from main (Actions > Python CI > Run
+workflow) with **deploy docs** ticked and publish left at `none`. Pages must
+have Settings > Pages > Source set to "GitHub Actions". A fork deploys its own
+Pages site the same way on each merge to its main.
 
 ## Photonuclear Data Processing
 
