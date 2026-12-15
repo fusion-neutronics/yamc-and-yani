@@ -2,11 +2,7 @@
 
 !!! example "See it in use"
     Pictures: [Materials gallery](gallery/materials.md).
-    Used in: [What does five years do to a tungsten first wall?](examples/first_wall_transmutation.md), [When can activated parts leave the site?](examples/activation_waste.md), [How far can the nuclear data move an answer?](examples/data_uncertainty.md).
-
-    Used in: [How many dpa does the first wall take?](examples/first_wall_dpa.md).
-
-    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md).
+    Used in: [What does five years do to a tungsten first wall?](examples/first_wall_transmutation.md), [When can activated parts leave the site?](examples/activation_waste.md), [How far can the nuclear data move an answer?](examples/data_uncertainty.md), [How many dpa does the first wall take?](examples/first_wall_dpa.md), [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Which alloy lets the vacuum vessel become low level waste?](examples/vessel_material.md).
 
 ### Creating a material
 
