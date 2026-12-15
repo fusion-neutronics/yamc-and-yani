@@ -278,6 +278,10 @@ side = yamc.Plane(
 half = floor.above & side.above  # the 36° between the two planes
 ```
 
+Cut the plasma source to the same 36°, with
+`stellarator_source(..., start_angle=0.0, rotation_angle=half_period)`: a
+source particle born outside the model is refused.
+
 The two planes must meet on the machine's axis at an angle that is half a
 field period (360° over it an even number), with the midplane through the
 origin: the turn is about the line in each plane that crosses the axis at

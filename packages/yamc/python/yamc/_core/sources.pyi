@@ -996,7 +996,7 @@ class FluxShell:
         """
     def __repr__(self) -> builtins.str: ...
 
-def stellarator_source(*, shape: StellaratorShape, mode: builtins.str, ion_density_centre: builtins.float, ion_density_peaking_factor: builtins.float, ion_density_pedestal: builtins.float, ion_density_separatrix: builtins.float, ion_temperature_centre: builtins.float, ion_temperature_peaking_factor: builtins.float, ion_temperature_beta: builtins.float, ion_temperature_pedestal: builtins.float, ion_temperature_separatrix: builtins.float, pedestal_rho: builtins.float, fuel: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> builtins.list[NeutronSource]:
+def stellarator_source(*, shape: StellaratorShape, mode: builtins.str, ion_density_centre: builtins.float, ion_density_peaking_factor: builtins.float, ion_density_pedestal: builtins.float, ion_density_separatrix: builtins.float, ion_temperature_centre: builtins.float, ion_temperature_peaking_factor: builtins.float, ion_temperature_beta: builtins.float, ion_temperature_pedestal: builtins.float, ion_temperature_separatrix: builtins.float, pedestal_rho: builtins.float, fuel: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, start_angle: builtins.float = 0.0, rotation_angle: builtins.float = 6.283185307179586) -> builtins.list[NeutronSource]:
     r"""
     Build the neutron sources describing a stellarator plasma.
     
@@ -1032,6 +1032,13 @@ def stellarator_source(*, shape: StellaratorShape, mode: builtins.str, ion_densi
         pedestal_rho: ``rho`` of the pedestal, between 0 and 1.
         fuel: Fuel species as keys ('D', 'T') and atom fractions as values,
                 which must sum to 1. Defaults to 50:50 D-T.
+        start_angle: Toroidal angle at which the plasma starts, in radians.
+                Defaults to 0.
+        rotation_angle: Toroidal extent of the plasma, in radians. Negative
+                extends the plasma the other way from ``start_angle``.
+                Defaults to the whole torus. A sector model, such as half a
+                field period between stellarator boundaries, needs the source
+                cut to the same sector.
     
     Returns:
         list[NeutronSource]: One source per (radial shell, reaction).
