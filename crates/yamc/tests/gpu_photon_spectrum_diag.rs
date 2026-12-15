@@ -3,7 +3,7 @@
 //! photoelectric matrix sweep. photoelectric ∝ E^-3 is dominated by the
 //! low-energy tail; this shows WHERE the GPU under-populates so we can
 //! attribute the photoelectric deficit. Run with:
-//!   cargo test --release --test gpu_photon_spectrum_diag -- --nocapture --test-threads=1
+//!   cargo test --release --test integration gpu_photon_spectrum_diag:: -- --nocapture --test-threads=1
 //!
 //! Both tests here assert nothing: they print tables for a person to read.
 //! They no longer carry `#[ignore]`, because the adapter guard each one opens

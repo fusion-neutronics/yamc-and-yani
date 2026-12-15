@@ -5,6 +5,8 @@ edition = "2024"
 rust-version.workspace = true
 description = "GPU compute infrastructure for yamc -- Vulkan via cubecl, f64 required"
 license = "MIT OR Apache-2.0"
+# Integration tests are listed below: see tests/integration.rs.
+autotests = false
 
 [lib]
 crate-type = ["rlib"]
@@ -85,3 +87,7 @@ unsafe_code = "deny"
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

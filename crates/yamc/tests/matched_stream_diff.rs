@@ -66,7 +66,7 @@
 //!
 //! Run it:
 //!   cargo test -p yamc --features gpu --release \
-//!       --test matched_stream_diff -- --nocapture
+//!       --test integration matched_stream_diff:: -- --nocapture
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

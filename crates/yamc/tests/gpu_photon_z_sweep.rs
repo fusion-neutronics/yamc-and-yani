@@ -35,7 +35,7 @@
 //! it (needs an f64 GPU and the W184 / Pb208 / C12 / O16 nuclide fixtures with
 //! the W / Pb / C / O photon data in the cache):
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_photon_z_sweep -- --nocapture
+//!       --test integration gpu_photon_z_sweep:: -- --nocapture
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

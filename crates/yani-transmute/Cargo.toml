@@ -5,6 +5,8 @@ edition = "2024"
 rust-version.workspace = true
 description = "Transmutation and activation driver over the yani solver -- irradiation schedules, multigroup spectrum collapse, per-material inventories"
 license = "MIT OR Apache-2.0"
+# Integration tests are listed below: see tests/integration.rs.
+autotests = false
 
 [lib]
 name = "yani_transmute"
@@ -104,3 +106,51 @@ unsafe_code = "deny"
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "chain_scope"
+path = "tests/chain_scope.rs"
+
+[[test]]
+name = "data_uncertainty"
+path = "tests/data_uncertainty.rs"
+
+[[test]]
+name = "displacement_damage"
+path = "tests/displacement_damage.rs"
+
+[[test]]
+name = "displacement_damage_uncertainty"
+path = "tests/displacement_damage_uncertainty.rs"
+
+[[test]]
+name = "gas_production"
+path = "tests/gas_production.rs"
+
+[[test]]
+name = "mt5_gas_production"
+path = "tests/mt5_gas_production.rs"
+
+[[test]]
+name = "n1s_uncertainty"
+path = "tests/n1s_uncertainty.rs"
+
+[[test]]
+name = "no_cross_section_library"
+path = "tests/no_cross_section_library.rs"
+
+[[test]]
+name = "no_transmutation_data"
+path = "tests/no_transmutation_data.rs"
+
+[[test]]
+name = "shielding_after_unshielded"
+path = "tests/shielding_after_unshielded.rs"
+
+[[test]]
+name = "thread_count_determinism"
+path = "tests/thread_count_determinism.rs"

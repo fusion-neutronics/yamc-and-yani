@@ -15,7 +15,7 @@
 //! is selected by a process-global environment variable and so lives in its own
 //! test binary (`tet_orientation_conforming.rs`).
 
-mod common;
+use crate::common;
 
 use common::{
     assert_positively_oriented, cube, cylinder, first_inward_face, icosphere, signed_tet_volume,

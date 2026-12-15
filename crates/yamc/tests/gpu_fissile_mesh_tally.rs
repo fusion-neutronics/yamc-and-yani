@@ -17,7 +17,7 @@
 //!
 //! Run it (needs an f64 GPU and the U240 fixture; U235 from the cache):
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_fissile_mesh_tally -- --nocapture --test-threads=1
+//!       --test integration gpu_fissile_mesh_tally:: -- --nocapture --test-threads=1
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

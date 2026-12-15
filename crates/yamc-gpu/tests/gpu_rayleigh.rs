@@ -5,7 +5,7 @@
 //! same table.
 //!
 //! Run on a GPU box single-threaded:
-//!   cargo test -p yamc-gpu --release --test gpu_rayleigh -- --test-threads=1 --nocapture
+//!   cargo test -p yamc-gpu --release --test integration gpu_rayleigh:: -- --test-threads=1 --nocapture
 
 #![cfg(not(target_os = "macos"))]
 

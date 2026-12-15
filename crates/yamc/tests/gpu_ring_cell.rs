@@ -10,7 +10,7 @@
 //! cell-flux within Monte-Carlo tolerance.
 //!
 //! Self-skips without the C12 data cache or an f64 GPU. Run:
-//!   cargo test -p yamc --features gpu --release --test gpu_ring_cell -- --nocapture --test-threads=1
+//!   cargo test -p yamc --features gpu --release --test integration gpu_ring_cell:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use std::collections::HashMap;

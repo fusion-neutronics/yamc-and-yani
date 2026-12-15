@@ -20,7 +20,7 @@
 //!
 //! Run it:
 //!   cargo test -p yamc --features gpu --release \
-//!       --test matched_stream_localize -- --nocapture
+//!       --test integration matched_stream_localize:: -- --nocapture
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

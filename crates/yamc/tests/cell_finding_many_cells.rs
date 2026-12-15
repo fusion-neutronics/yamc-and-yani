@@ -15,7 +15,7 @@
 //! (BVH, pre-built neighbour tables, surface-shared adjacency, etc.):
 //! anything new must agree with the linear-scan answer on every probe.
 
-mod common;
+use crate::common;
 
 use common::cell_geometries::{
     build_concentric_shells, build_cube_grid, build_pin_lattice, expected_cube_grid_index,

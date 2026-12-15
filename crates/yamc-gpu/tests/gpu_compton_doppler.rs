@@ -4,7 +4,7 @@
 //! helper's broadened-E_out distribution matches the CPU
 //! `PhotonInteraction::compton_doppler` at a fixed incident energy + mu.
 //!
-//!   cargo test -p yamc-gpu --release --test gpu_compton_doppler -- --test-threads=1 --nocapture
+//!   cargo test -p yamc-gpu --release --test integration gpu_compton_doppler:: -- --test-threads=1 --nocapture
 
 #![cfg(not(target_os = "macos"))]
 

@@ -486,7 +486,7 @@ fn cells_stop_flux_searches_at_their_bounding_box() {
 }
 
 /// The million-history checks quoted in the pull requests; run them in
-/// release with `cargo test --release -p yamc --test flux_surface_transport
+/// release with `cargo test --release -p yamc --test integration flux_surface_transport::
 /// -- --ignored`.
 #[test]
 #[ignore]

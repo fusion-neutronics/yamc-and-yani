@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-mod common;
+use crate::common;
 use common::fe56_with_covariance;
 
 use endf::mf::covariance::NiSubsection;

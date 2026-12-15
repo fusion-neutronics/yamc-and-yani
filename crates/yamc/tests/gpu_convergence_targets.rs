@@ -22,14 +22,14 @@
 //! Run them (needs an f64 GPU and the Fe56 and Fe fixtures; the fissile case
 //! takes U235 from the cache):
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_convergence_targets -- --nocapture
+//!       --test integration gpu_convergence_targets:: -- --nocapture
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-mod common;
+use crate::common;
 use common::relaunch::in_child_with_env;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
@@ -192,6 +192,7 @@ fn gpu_ready() -> bool {
 #[test]
 fn an_uncapped_neutron_run_stops_when_the_target_is_met() {
     if !in_child_with_env(
+        module_path!(),
         "an_uncapped_neutron_run_stops_when_the_target_is_met",
         "YAMC_GPU_LAUNCH_CHUNK",
         &CHUNK.to_string(),
@@ -245,6 +246,7 @@ fn an_uncapped_neutron_run_stops_when_the_target_is_met() {
 #[test]
 fn a_particle_cap_alongside_the_target_does_not_change_where_it_stops() {
     if !in_child_with_env(
+        module_path!(),
         "a_particle_cap_alongside_the_target_does_not_change_where_it_stops",
         "YAMC_GPU_LAUNCH_CHUNK",
         &CHUNK.to_string(),
@@ -274,6 +276,7 @@ fn a_particle_cap_alongside_the_target_does_not_change_where_it_stops() {
 #[test]
 fn single_bin_aggregate_moments_reproduce_the_bin_statistics() {
     if !in_child_with_env(
+        module_path!(),
         "single_bin_aggregate_moments_reproduce_the_bin_statistics",
         "YAMC_GPU_LAUNCH_CHUNK",
         &CHUNK.to_string(),
@@ -315,6 +318,7 @@ fn single_bin_aggregate_moments_reproduce_the_bin_statistics() {
 #[test]
 fn fissile_per_source_aggregate_stops_on_the_target_and_matches_the_bin() {
     if !in_child_with_env(
+        module_path!(),
         "fissile_per_source_aggregate_stops_on_the_target_and_matches_the_bin",
         "YAMC_GPU_LAUNCH_CHUNK",
         &CHUNK.to_string(),
@@ -355,6 +359,7 @@ fn fissile_per_source_aggregate_stops_on_the_target_and_matches_the_bin() {
 #[test]
 fn multi_bin_aggregate_agrees_with_the_cpu() {
     if !in_child_with_env(
+        module_path!(),
         "multi_bin_aggregate_agrees_with_the_cpu",
         "YAMC_GPU_LAUNCH_CHUNK",
         &CHUNK.to_string(),
@@ -523,6 +528,7 @@ fn assert_single_bin_identity(label: &str, tally: &Tally, n: u64) {
 #[test]
 fn a_photon_run_stops_when_the_target_is_met() {
     if !in_child_with_env(
+        module_path!(),
         "a_photon_run_stops_when_the_target_is_met",
         "YAMC_GPU_LAUNCH_CHUNK",
         &CHUNK.to_string(),
@@ -553,6 +559,7 @@ fn a_photon_run_stops_when_the_target_is_met() {
 #[test]
 fn a_coupled_run_stops_when_both_tallies_meet_the_target() {
     if !in_child_with_env(
+        module_path!(),
         "a_coupled_run_stops_when_both_tallies_meet_the_target",
         "YAMC_GPU_LAUNCH_CHUNK",
         &CHUNK.to_string(),

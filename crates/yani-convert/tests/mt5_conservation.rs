@@ -5,7 +5,7 @@
 //! directory holding `endfb-viii.1-endf/`, `jeff-4.0-endf/`,
 //! `tendl-2025-endf/` and `fendl-3.2d-endf/` as the build scripts unpack
 //! them, and run
-//! `RAYON_NUM_THREADS=8 cargo test -p yani-convert --test mt5_conservation -- --ignored --nocapture`.
+//! `RAYON_NUM_THREADS=8 cargo test -p yani-convert --test integration mt5_conservation:: -- --ignored --nocapture`.
 //! The evaluations are streamed one at a time per thread, as a build does.
 
 use std::path::{Path, PathBuf};

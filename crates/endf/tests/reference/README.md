@@ -63,7 +63,7 @@ it from the tapes with
 
 ```sh
 DOPPLER_NJOY_DIR=/path/to/njoy/run \
-  cargo test -p endf --test doppler -- --ignored regenerate_njoy_reference
+  cargo test -p endf --test integration doppler:: -- --ignored regenerate_njoy_reference
 ```
 
 `tests/doppler.rs` broadens the 0 K tables at the broadened tables' energies

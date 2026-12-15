@@ -165,10 +165,12 @@ jobs:
           # The same for NJOY, installed above: an NJOY test that finds none
           # fails rather than skipping (yamc_test_cache::njoy_on_path).
           YAMC_REQUIRE_NJOY: "1"
-        # nextest runs tests from all ~400 test binaries side by side, where
-        # `cargo test` runs the binaries one after another: 247 of them hold
-        # three tests or fewer, so most of the runner sat idle for a third of
-        # the step. Each test runs in its own process, and the slowest are
+        # nextest runs tests from all test binaries side by side, where
+        # `cargo test` runs the binaries one after another, so the runner is
+        # never left idle on a binary's last slow test. (There were ~400
+        # binaries, one per file, until each crate's files that can share a
+        # process were merged into one `integration` binary: linking them took
+        # 23 minutes of this step on Windows.) Each test runs in its own process, and the slowest are
         # reported (see .config/nextest.toml).
         run: cargo nextest run --workspace --profile ci
       - name: Doc tests

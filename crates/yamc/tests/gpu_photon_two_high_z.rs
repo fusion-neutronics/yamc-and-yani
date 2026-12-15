@@ -22,7 +22,7 @@
 //!
 //! Run it (single-threaded -- the shared cubecl client serialises launches):
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_photon_two_high_z -- --nocapture --test-threads=1
+//!       --test integration gpu_photon_two_high_z:: -- --nocapture --test-threads=1
 //! Self-skips when the W/Pb photon Arrow data or an f64 GPU adapter is absent.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]

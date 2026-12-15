@@ -15,7 +15,7 @@
 //! because the twin lives in the optional crate.
 //!
 //! Run it:
-//!   cargo test -p yamc --features gpu --test energy_function_twin
+//!   cargo test -p yamc --features gpu --test integration energy_function_twin::
 #![cfg(feature = "gpu")]
 
 use yamc_gpu::common::tallies::{efunc_table_len, energy_function_weight};

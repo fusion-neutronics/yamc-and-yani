@@ -6,7 +6,7 @@
 //! component-wise against the CPU reference
 //! `yamc_physics::neutron::interaction::rotate_direction_fast`.
 //!
-//!   cargo test -p yamc-gpu --release --test gpu_rotate_mu_phi -- --test-threads=1 --nocapture
+//!   cargo test -p yamc-gpu --release --test integration gpu_rotate_mu_phi:: -- --test-threads=1 --nocapture
 
 #![cfg(not(target_os = "macos"))]
 

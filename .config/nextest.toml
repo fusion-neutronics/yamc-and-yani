@@ -22,5 +22,7 @@ failure-output = "immediate-final"
 nuclear-data-cache = { max-threads = 1 }
 
 [[profile.ci.overrides]]
-filter = 'binary(ranged_reactions_download) | binary(batched_download) | binary(set_cross_sections_storage_backend) | binary(fixture_cache_is_readable)'
+# All but the last are binaries of their own (they change process-wide state);
+# fixture_cache_is_readable is a module of yamc's `integration` binary.
+filter = 'binary(ranged_reactions_download) | binary(batched_download) | binary(set_cross_sections_storage_backend) | (binary_id(yamc::integration) & test(/^fixture_cache_is_readable::/))'
 test-group = 'nuclear-data-cache'

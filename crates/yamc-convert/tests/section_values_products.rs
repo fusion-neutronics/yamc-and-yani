@@ -41,7 +41,7 @@
 //! from `expect_flat` and `expect_mu` below, which are written from the
 //! `endf::univariate` and `endf::mf::mf4` types directly.
 
-mod section_values;
+use crate::section_values;
 use section_values::*;
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -25,7 +25,7 @@
 //!
 //! Needs a real f64 GPU adapter; self-skips otherwise. Run it:
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_multi_score_tally -- --nocapture --test-threads=1
+//!       --test integration gpu_multi_score_tally:: -- --nocapture --test-threads=1
 
 #![cfg(feature = "gpu")]
 

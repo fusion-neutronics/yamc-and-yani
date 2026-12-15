@@ -15,7 +15,7 @@
 //! Needs a real f64 GPU adapter and the fixtures (`scripts/fetch_test_fixtures.py`);
 //! self-skips otherwise. Run it:
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_surface_current_tally -- --nocapture --test-threads=1
+//!       --test integration gpu_surface_current_tally:: -- --nocapture --test-threads=1
 
 #![cfg(feature = "gpu")]
 

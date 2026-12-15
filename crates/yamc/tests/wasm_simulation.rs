@@ -15,8 +15,7 @@
 
 #![cfg(feature = "wasm")]
 
-#[path = "common/li6_model.rs"]
-mod li6_model;
+use crate::li6_model;
 
 use yamc::wasm::simulation_wasm::WasmSimulation;
 

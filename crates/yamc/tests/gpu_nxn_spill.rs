@@ -33,7 +33,7 @@
 //!
 //! Run it:
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_nxn_spill -- --nocapture --test-threads=1
+//!       --test integration gpu_nxn_spill:: -- --nocapture --test-threads=1
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

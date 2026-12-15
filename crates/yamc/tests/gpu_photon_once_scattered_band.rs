@@ -14,7 +14,7 @@
 //!
 //! Run it (needs an f64 GPU and the Fe56 / Fe fixtures):
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_photon_once_scattered_band -- --nocapture
+//!       --test integration gpu_photon_once_scattered_band:: -- --nocapture
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

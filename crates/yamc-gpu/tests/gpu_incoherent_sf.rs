@@ -4,7 +4,7 @@
 //! transfers and checks it matches the CPU
 //! `incoherent_form_factor.evaluate(x)` on the same table.
 //!
-//!   cargo test -p yamc-gpu --release --test gpu_incoherent_sf -- --test-threads=1 --nocapture
+//!   cargo test -p yamc-gpu --release --test integration gpu_incoherent_sf:: -- --test-threads=1 --nocapture
 
 #![cfg(not(target_os = "macos"))]
 

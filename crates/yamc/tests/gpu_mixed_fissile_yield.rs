@@ -23,7 +23,7 @@
 //!
 //! Run it (needs an f64 GPU and U235 / U238 in the cache):
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_mixed_fissile_yield -- --nocapture
+//!       --test integration gpu_mixed_fissile_yield:: -- --nocapture
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

@@ -4,7 +4,7 @@
 //! transition-index distribution against the transition CDF it shares with
 //! the CPU (built from Fe via `extract_atomic_relaxation_for_gpu`).
 //!
-//!   cargo test -p yamc-gpu --release --test gpu_atomic_relaxation -- --test-threads=1 --nocapture
+//!   cargo test -p yamc-gpu --release --test integration gpu_atomic_relaxation:: -- --test-threads=1 --nocapture
 
 #![cfg(not(target_os = "macos"))]
 

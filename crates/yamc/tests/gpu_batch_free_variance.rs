@@ -21,7 +21,7 @@
 //! Entirely in Rust (`Model::simulate_transport` vs `yamc::gpu::run_on_gpu`);
 //! self-skips if the endf-b8.1 C12 cache or an f64 GPU is absent. Run it:
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_batch_free_variance -- --nocapture
+//!       --test integration gpu_batch_free_variance:: -- --nocapture
 //!
 //! The launch-chunk override is a process-global env var, so the multi-chunk
 //! test sets it on a child run of itself (`common::relaunch`) rather than in
@@ -32,7 +32,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-mod common;
+use crate::common;
 use common::relaunch::in_child_with_env;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
@@ -248,6 +248,7 @@ fn total_particles_invariance_multi_chunk() {
     let chunk = 800usize;
     let n = 3 * chunk;
     if !in_child_with_env(
+        module_path!(),
         "total_particles_invariance_multi_chunk",
         "YAMC_GPU_LAUNCH_CHUNK",
         &chunk.to_string(),

@@ -2,7 +2,7 @@
 //! material from its header, on small archives built here and on the ENDF
 //! parser's own fixtures.
 
-mod common;
+use crate::common;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

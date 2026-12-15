@@ -10,7 +10,7 @@
 //! output to agree bit for bit.
 //!
 //! Self-skips without the Fe56 / Fe fixtures or an f64 GPU. Run it:
-//!   cargo test -p yamc --features gpu --release --test gpu_dispatch_slices \
+//!   cargo test -p yamc --features gpu --release --test integration gpu_dispatch_slices:: \
 //!       -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
@@ -148,12 +148,14 @@ fn slicing_a_launch_does_not_change_its_result() {
     }
     let whole = (digest(false).unwrap(), digest(true).unwrap());
 
+    // libtest names a test by its module path less the crate: `<file>::<name>`
+    // in `tests/integration.rs`, the bare name in a binary of its own.
+    let test_path = match module_path!().split_once("::") {
+        Some((_, m)) => format!("{m}::slicing_a_launch_does_not_change_its_result"),
+        None => "slicing_a_launch_does_not_change_its_result".to_string(),
+    };
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "slicing_a_launch_does_not_change_its_result",
-            "--exact",
-            "--nocapture",
-        ])
+        .args([test_path.as_str(), "--exact", "--nocapture"])
         .env(SLICE_ENV, SLICE)
         .output()
         .expect("re-run the test binary");

@@ -26,7 +26,7 @@
 //!
 //! Run it:
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_per_mt_reaction_rate_overflow -- --test-threads=1
+//!       --test integration gpu_per_mt_reaction_rate_overflow:: -- --test-threads=1
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

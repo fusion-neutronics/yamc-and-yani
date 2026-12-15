@@ -23,7 +23,7 @@
 //!
 //! After adding a fixture, or a deliberate change to what the reader returns,
 //! rewrite the goldens with
-//! `cargo test -p endf --test golden -- --ignored regenerate_goldens` and
+//! `cargo test -p endf --test integration golden:: -- --ignored regenerate_goldens` and
 //! review the diff.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -2737,7 +2737,8 @@ fn render(g: &Golden) -> String {
 }
 
 /// The command that rewrites the goldens, quoted in each one.
-const REGENERATE: &str = "cargo test -p endf --test golden -- --ignored regenerate_goldens";
+const REGENERATE: &str =
+    "cargo test -p endf --test integration golden:: -- --ignored regenerate_goldens";
 
 /// Where a fixture's golden is stored: its name with the format suffix and
 /// any `.xz` taken off, as `.txt.xz`.

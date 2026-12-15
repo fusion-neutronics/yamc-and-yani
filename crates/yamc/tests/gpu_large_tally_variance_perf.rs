@@ -23,7 +23,7 @@
 //!
 //! ```text
 //! cargo test -p yamc --features gpu --release \
-//!     --test gpu_large_tally_variance_perf -- --ignored --nocapture --test-threads=1
+//!     --test integration gpu_large_tally_variance_perf:: -- --ignored --nocapture --test-threads=1
 //! ```
 //!
 //! `PERF_N` sets the history count, `PERF_STEPS` the step cap, and `PERF_SHAPE`

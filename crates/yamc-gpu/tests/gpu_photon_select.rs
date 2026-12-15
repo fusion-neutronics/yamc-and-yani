@@ -4,7 +4,7 @@
 //! cumulative selection in `yamc::transport::handle_photon_collision`
 //! (exact, since it's deterministic given the cutoff).
 //!
-//!   cargo test -p yamc-gpu --release --test gpu_photon_select -- --test-threads=1 --nocapture
+//!   cargo test -p yamc-gpu --release --test integration gpu_photon_select:: -- --test-threads=1 --nocapture
 
 #![cfg(not(target_os = "macos"))]
 

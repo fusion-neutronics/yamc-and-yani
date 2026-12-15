@@ -5,7 +5,7 @@
 //! builder accepts (2016.80 or later) is on PATH, and skips otherwise, as
 //! the converter's own NJOY tests do.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

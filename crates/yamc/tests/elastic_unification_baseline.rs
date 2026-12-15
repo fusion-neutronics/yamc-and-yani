@@ -155,7 +155,7 @@ fn report(name: &str, comp: &[(&str, f64)], density: f64, baseline_sum: f64) {
 }
 
 // Heavy CPU transport (4 spheres x 400k histories): run explicitly with
-// `cargo test --release -p yamc --test elastic_unification_baseline -- --ignored`.
+// `cargo test --release -p yamc --test integration elastic_unification_baseline:: -- --ignored`.
 // Self-skips without the cached isotope data, so it is inert in CI regardless.
 #[test]
 #[ignore = "heavy CPU transport regression; run with --release --ignored"]

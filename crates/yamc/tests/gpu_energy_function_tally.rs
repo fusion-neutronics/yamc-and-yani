@@ -23,7 +23,7 @@
 //!
 //! Self-skips without an f64 GPU or the C12/Fe56 cache. Run it:
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_energy_function_tally -- --nocapture --test-threads=1
+//!       --test integration gpu_energy_function_tally:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use std::collections::HashMap;

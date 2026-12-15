@@ -15,7 +15,7 @@
 //!
 //! Self-skips if the endf-b8.1 Fe56 cache or an f64 GPU is absent. Run it:
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_lost_particles -- --nocapture --test-threads=1
+//!       --test integration gpu_lost_particles:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use std::collections::HashMap;
