@@ -126,9 +126,23 @@ function checkDownloadCounter(out, label, what) {
   check(m && m[1] === m[2] && m[3] === what, `${label}: the download counter reaches M of M ${what}, on one line`, lines.join(" | "));
 }
 
-// The gamma shield's first and last layers: depth, mean and its deviation.
-const GAMMA_FIRST = /^ +3\.0 +([0-9.e+-]+) \+\/- ([0-9.e+-]+)/m;
-const GAMMA_LAST = /^ +57\.0 +([0-9.e+-]+) \+\/- ([0-9.e+-]+)/m;
+// The 60 cm shields' first and last layers: depth, mean and its deviation.
+const FIRST_LAYER = /^ +3\.0 +([0-9.e+-]+) \+\/- ([0-9.e+-]+)/m;
+const LAST_LAYER = /^ +57\.0 +([0-9.e+-]+) \+\/- ([0-9.e+-]+)/m;
+
+// A shield's attenuation, its first layer's mean over its last's, against a
+// reference within four standard deviations, taken from the two layers'
+// printed deviations as if independent (the layers share histories, so this
+// overstates it).
+function nearAttenuation(out, reference, label) {
+  const a = out.match(FIRST_LAYER);
+  const b = out.match(LAST_LAYER);
+  const [m0, s0, m1, s1] = a && b ? [a[1], a[2], b[1], b[2]].map(parseFloat) : [NaN, NaN, NaN, NaN];
+  const ratio = m0 / m1;
+  const std = ratio * Math.hypot(s0 / m0, s1 / m1);
+  check(Math.abs(ratio - reference) <= 4 * std, label,
+    a && b ? `${ratio.toFixed(2)} +/- ${std.toFixed(2)} (reference ${reference})` : out.slice(-300));
+}
 
 const page = await context.newPage();
 const pageErrors = [];
@@ -237,8 +251,9 @@ try {
   });
   out = await runCode(examples["Shielding slab"]);
   check(out.includes(CONVERGED), "slab: runs until its statistical checks pass", out);
-  near(out, /^ +3\.0 +([0-9.e+-]+)/m, 11.93, 0.3, "slab: flux in the first layer matches native");
-  near(out, /Front to back attenuation: ([0-9.]+)x/, 13.7, 0.8, "slab: attenuation matches native");
+  // References from 3,000,000 histories: 11.959 +/- 0.008 and 13.51 +/- 0.05.
+  nearStats(out, FIRST_LAYER, 11.959, "slab: flux in the first layer matches native");
+  nearAttenuation(out, 13.51, "slab: attenuation matches native");
 
   // -- Another page reads what the browser kept --------------------------------
   // The release files and byte ranges a run fetches are kept in Cache Storage,
@@ -269,7 +284,7 @@ try {
   await reload.evaluate((c) => { window.yamcOnline.setCode(c); window.yamcOnline.run(); }, examples["Shielding slab"]);
   await reload.waitForFunction(() => window.yamcOnline.state !== "running", null, { timeout: RUN_TIMEOUT });
   await reload.waitForFunction(() => window.yamcOnline.state === "ready", null, { timeout: RUN_TIMEOUT });
-  near(await reload.textContent("#output"), /^ +3\.0 +([0-9.e+-]+)/m, 11.93, 0.3, "after a reload, the kept data gives the same answer");
+  nearStats(await reload.textContent("#output"), FIRST_LAYER, 11.959, "after a reload, the kept data gives the same answer");
   const again = await reload.evaluate(() => window.yamcOnline.runFetch);
   check(again.cached > 0 && asked === 0, "after a reload, no data request but the release index goes to the network", `${asked} requests, ${again.cached} bytes from the browser`);
   const reloadStatus = await reload.textContent("#status");
@@ -287,8 +302,8 @@ try {
   out = await runCode(examples["Gamma shielding"]);
   check(out.includes(CONVERGED), "gamma shield: runs until its statistical checks pass", out);
   // References from 400,000 histories: 10.963 +/- 0.015 and 2.153 +/- 0.009.
-  nearStats(out, GAMMA_FIRST, 10.963, "gamma shield: flux in the first layer");
-  nearStats(out, GAMMA_LAST, 2.153, "gamma shield: flux in the last layer");
+  nearStats(out, FIRST_LAYER, 10.963, "gamma shield: flux in the first layer");
+  nearStats(out, LAST_LAYER, 2.153, "gamma shield: flux in the last layer");
   check((await app(() => window.yamcOnline.plots)) === 2, "gamma shield drew the tally and the geometry");
   fetched = await app(() => window.yamcOnline.fetched);
   const photonData = fetched.filter((f) => f.kind === "photon").map((f) => f.name).sort().join(",");
@@ -529,7 +544,7 @@ try {
     await live.evaluate((c) => { window.yamcOnline.setCode(c); window.yamcOnline.run(); }, examples["Gamma shielding"]);
     await live.waitForFunction(() => window.yamcOnline.state === "ready" && window.yamcOnline.plots > 0, null, { timeout: RUN_TIMEOUT });
     const livePhoton = await live.textContent("#output");
-    nearStats(livePhoton, GAMMA_FIRST, 10.963, "live: the published photon data gives the same answer");
+    nearStats(livePhoton, FIRST_LAYER, 10.963, "live: the published photon data gives the same answer");
     await live.close();
   }
 

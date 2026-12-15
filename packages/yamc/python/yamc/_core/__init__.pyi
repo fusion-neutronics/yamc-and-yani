@@ -6105,16 +6105,26 @@ class StatisticalChecks:
     @property
     def mean_stable(self) -> typing.Optional[builtins.bool]: ...
     @property
-    def relative_error_decreasing(self) -> typing.Optional[builtins.bool]: ...
+    def relative_error_decreasing(self) -> typing.Optional[builtins.bool]:
+        r"""
+        The relative error never rises between checkpoints over the last half
+        of the run's histories by more than 5%, or by more than its own
+        sampling noise (from the variance of the variance) explains.
+        """
     @property
-    def variance_of_variance_decreasing(self) -> typing.Optional[builtins.bool]: ...
+    def variance_of_variance_decreasing(self) -> typing.Optional[builtins.bool]:
+        r"""
+        The variance of the variance at the last checkpoint is no more than 5%
+        above its value half the run's histories ago.
+        """
     @property
     def figure_of_merit_stable(self) -> typing.Optional[builtins.bool]:
         r"""
         The figure of merit per history, ``1 / (R² N)``, within a factor of 2
-        over the last half of the run. On a machine doing nothing else this is
-        the wall-time figure of merit over a constant; judging it per history
-        gives the same histories the same verdict on any machine.
+        over the last half of the run, or every checkpoint's within its own
+        sampling noise of the last one's. On a machine doing nothing else this
+        is the wall-time figure of merit over a constant; judging it per
+        history gives the same histories the same verdict on any machine.
         """
     @property
     def relative_error_rate_ok(self) -> typing.Optional[builtins.bool]:

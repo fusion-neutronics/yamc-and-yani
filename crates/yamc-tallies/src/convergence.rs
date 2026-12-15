@@ -87,6 +87,22 @@ impl ConvergenceLevel {
     pub fn n_checks(self) -> usize {
         self.checks(&StatisticalChecks::default()).len()
     }
+
+    /// The names of this level's checks, in the order of [`Self::checks`].
+    pub fn check_names(self) -> &'static [&'static str] {
+        const NAMES: [&str; 9] = [
+            "relative error < 0.10",
+            "mean stable",
+            "relative error decreasing",
+            "relative error falls as 1/sqrt(N)",
+            "figure of merit stable",
+            "variance of variance < 0.10",
+            "variance of variance decreasing",
+            "variance of variance falls as 1/N",
+            "large-score tail slope > 3",
+        ];
+        &NAMES[..self.n_checks()]
+    }
 }
 
 /// Most history points kept per bin. When full, every other older point is
@@ -129,6 +145,10 @@ pub struct ConvergenceStatus {
     /// The bin projected to need the most histories: tally index, bin
     /// index and its relative error.
     pub worst: Option<(usize, usize, f64)>,
+    /// A scored bin passing the fewest checks, and the first check it does
+    /// not pass (fails, or cannot judge yet): tally index, bin index and the
+    /// check's name. `None` once every scored bin passes every check.
+    pub holding: Option<(usize, usize, &'static str)>,
 }
 
 /// Per-bin convergence history of every tally of a run, and the decision at
@@ -188,6 +208,7 @@ impl BinConvergence {
             passing: level.n_checks(),
             needed: Some(0),
             worst: None,
+            holding: None,
         };
         let mut worst_needed = 0u64;
         for (ti, hist) in self.tallies.iter_mut().enumerate() {
@@ -255,6 +276,10 @@ impl BinConvergence {
                 let results = level.checks(&checks);
                 let passed = results.iter().filter(|v| **v == Some(true)).count();
                 status.converged &= passed == results.len();
+                if passed < results.len() && (status.holding.is_none() || passed < status.passing) {
+                    let first = results.iter().position(|v| *v != Some(true)).unwrap_or(0);
+                    status.holding = Some((ti, b, level.check_names()[first]));
+                }
                 status.passing = status.passing.min(passed);
                 let vov = if level.needs_higher_moments() {
                     m.variance_of_variance()
@@ -484,6 +509,60 @@ mod tests {
                 streak = if status.converged { streak + 1 } else { 0 };
                 assert!(streak < 2, "a drift of {drift} stopped the run at {done}");
             }
+        }
+    }
+
+    /// Issue #133: a stationary tally of 200 sparse bins (a mesh far from
+    /// the source, a rarely reached energy group: each scored by 50% down to
+    /// 0.2% of histories) stops at every level within a few times the
+    /// histories at which every bin's error first projects as converged.
+    /// Judged against fixed tolerances alone, and back to the start of the
+    /// last half of its points, some bin always failed a trend check, and
+    /// the run never stopped.
+    #[test]
+    fn a_sparse_stationary_family_stops() {
+        let nb = 200usize;
+        let p: Vec<f64> = (0..nb)
+            .map(|b| 0.5 * (0.002f64 / 0.5).powf(b as f64 / (nb - 1) as f64))
+            .collect();
+        for level in [ConvergenceLevel::Loose, ConvergenceLevel::Standard] {
+            let mut rng = 0x2545_f491_4f6c_dd1du64;
+            let mut next = || {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                (rng >> 11) as f64 / (1u64 << 53) as f64
+            };
+            // Histories until each bin's next score.
+            let gap = |pb: f64, u: f64| ((1.0 - u).ln() / (1.0 - pb).ln()).floor() as u64;
+            let mut next_hit: Vec<u64> = p.iter().map(|&pb| gap(pb, next())).collect();
+            let mut w = WelfordWorkerState::new(&[nb]);
+            let mut monitor = BinConvergence::new(level);
+            let (mut done, mut streak, mut errors_met) = (0u64, 0, None);
+            while streak < 2 && done < 20_000_000 {
+                let size = (done / 4).max(100);
+                for h in done..done + size {
+                    for b in 0..nb {
+                        if next_hit[b] == h {
+                            w.add_contribution(0, b, -(1.0 - next()).ln());
+                            next_hit[b] = h + 1 + gap(p[b], next());
+                        }
+                    }
+                    w.finish_history();
+                }
+                done += size;
+                let status = monitor.checkpoint(std::iter::once(&w), done);
+                if status.needed.is_some_and(|n| n <= done) {
+                    errors_met.get_or_insert(done);
+                }
+                streak = if status.converged { streak + 1 } else { 0 };
+            }
+            let met = errors_met.expect("every bin's error converges");
+            assert!(
+                streak >= 2 && done <= 4 * met,
+                "{level:?}: errors converged by {met} histories, but the run had not \
+                 stopped by {done}"
+            );
         }
     }
 

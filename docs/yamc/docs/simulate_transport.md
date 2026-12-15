@@ -100,11 +100,13 @@ The checks read the tallies alone, never the clock, so a run with the same seed 
 
 ```text
 No stop condition set: running until every scored bin passes the standard statistical checks (8).
-Progress: 12500 particles  elapsed 1.2s, ETA ~3.4s (statistical checks 6/8 passing)
+Progress: 12500 particles  elapsed 1.2s, ETA ~3.4s (statistical checks 6/8 passing, waiting on 'relative error < 0.10')
 Every scored bin passed the standard statistical checks (8) after 51046 particles; stopping.
 ```
 
-Converging every bin can take a long time, for example deep in a shield without variance reduction. When, after a minute, the ETA is more than ten times the time already spent, a warning names the slowest tally bin and its relative error. Cancel the run, add [weight windows](weight_windows.md), or set ``total_particles``, ``max_runtime`` or a ``ConvergenceTarget`` to stop sooner.
+A mesh or spectrum tally can have hundreds of bins judged at once, many of them scored by few histories, so the trend checks are built not to fail a healthy bin by chance. The mean-drift test is corrected for how many bins are judged together, and so is the noise allowance of the relative-error and figure-of-merit checks. A sparse bin's error moves between checkpoints with the noise of its variance estimate, not only with its ``1/sqrt(N)`` fall, so a rise its variance of the variance explains passes. The "decreasing" checks judge the last half of the run's histories, and a bin is not failed for its error rising from 0 when it first scores. On synthetic tallies of 400 bins, each scored by between 50% and 0.02% of histories, runs stop within about 1.5 to 6 times the histories every bin's error needs, and 5% of the answers lie outside two standard errors, as they should.
+
+Converging every bin can take a long time, for example deep in a shield without variance reduction. When, after a minute, the ETA is more than ten times the time already spent, a warning names the slowest tally bin and its relative error. When every bin's relative error (and above ``"loose"``, its variance of the variance) has reached 0.10 but a trend check still holds the run for four times as many histories again, a warning names the tally, the bin and the check: its scores may hold rare large values the run has not yet outgrown. Cancel the run, add [weight windows](weight_windows.md), or set ``total_particles``, ``max_runtime`` or a ``ConvergenceTarget`` to stop sooner.
 
 Running until converged is CPU only and single process. On the GPU or under MPI, set a stop condition.
 

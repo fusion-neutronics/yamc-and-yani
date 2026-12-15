@@ -688,18 +688,24 @@ impl PyStatisticalChecks {
     fn mean_stable(&self) -> Option<bool> {
         self.inner.mean_stable
     }
+    /// The relative error never rises between checkpoints over the last half
+    /// of the run's histories by more than 5%, or by more than its own
+    /// sampling noise (from the variance of the variance) explains.
     #[getter]
     fn relative_error_decreasing(&self) -> Option<bool> {
         self.inner.relative_error_decreasing
     }
+    /// The variance of the variance at the last checkpoint is no more than 5%
+    /// above its value half the run's histories ago.
     #[getter]
     fn variance_of_variance_decreasing(&self) -> Option<bool> {
         self.inner.variance_of_variance_decreasing
     }
     /// The figure of merit per history, ``1 / (R² N)``, within a factor of 2
-    /// over the last half of the run. On a machine doing nothing else this is
-    /// the wall-time figure of merit over a constant; judging it per history
-    /// gives the same histories the same verdict on any machine.
+    /// over the last half of the run, or every checkpoint's within its own
+    /// sampling noise of the last one's. On a machine doing nothing else this
+    /// is the wall-time figure of merit over a constant; judging it per
+    /// history gives the same histories the same verdict on any machine.
     #[getter]
     fn figure_of_merit_stable(&self) -> Option<bool> {
         self.inner.figure_of_merit_stable
