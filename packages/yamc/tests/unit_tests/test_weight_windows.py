@@ -756,6 +756,22 @@ def test_generation_fits_the_mesh_to_the_importance():
     assert given.generation["mesh"] is None
 
 
+@requires_data
+def test_a_fixed_seed_generates_the_same_windows_on_any_number_of_threads():
+    """The windows come from sums whose last bits depend on the order the
+    threads added them in; they are snapped to a grid, so passes that stop on
+    their particle budget give the same windows on every call and on any
+    number of threads."""
+    model, gen = _degvr_rod_model(density_reduction=4.0, importance=False)
+    fingerprints = {
+        model.generate_weight_windows(
+            gen, total_particles=20_000, seed=1, threads=threads, relative_error=None
+        ).fingerprint
+        for threads in (None, None, None, 1, 2)
+    }
+    assert len(fingerprints) == 1, fingerprints
+
+
 def _al_rod(length, tally_mesh_shape, tally_name="flux", energy=1.0e6):
     """An Al27 rod 3 cm in radius and ``length`` cm long with a point source
     of ``energy`` eV (1 MeV) at one end and a flux mesh tally over it
