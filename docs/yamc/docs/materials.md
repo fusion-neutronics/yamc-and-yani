@@ -2,11 +2,7 @@
 
 !!! example "See it in use"
     Pictures: [Materials gallery](gallery/materials.md).
-    Used in: [What does five years do to a tungsten first wall?](examples/first_wall_transmutation.md), [When can activated parts leave the site?](examples/activation_waste.md), [How far can the nuclear data move an answer?](examples/data_uncertainty.md).
-
-    Used in: [How many dpa does the first wall take?](examples/first_wall_dpa.md).
-
-    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md).
+    Used in: [What does five years do to a tungsten first wall?](examples/first_wall_transmutation.md), [When can activated parts leave the site?](examples/activation_waste.md), [How far can the nuclear data move an answer?](examples/data_uncertainty.md), [How many dpa does the first wall take?](examples/first_wall_dpa.md), [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Which alloy lets the vacuum vessel become low level waste?](examples/vessel_material.md).
 
 ### Creating a material
 
@@ -269,19 +265,28 @@ yamc.materials.pnnl["Steel, Stainless 999"]
 
 `yamc.materials.fusion` holds the common fusion materials at their specified
 compositions by mass. Activation is decided by the impurities (cobalt, niobium,
-tantalum, uranium), so these are included at their specified maxima wherever a
-specification gives them. `entry(name)["source"]` says which values are targets,
-which are maxima and which a heat's analysis, and where each comes from.
+tantalum, uranium), so where a source gives them a material comes twice: `NAME`
+with its specified elements only, and `NAME-with-impurities` with the
+impurities at their specified maxima or a heat's analysis. Use the
+`-with-impurities` entries for activation, shutdown dose and waste.
+`entry(name)["source"]` says which values are targets, which are maxima and
+which a heat's analysis, and where each comes from.
 
 | Name | Density (g/cm³) | Source |
 | --- | --- | --- |
-| `Eurofer97` | 7.75 | F4E-2008-GRT-010 specification: targets, impurities at their maxima |
-| `F82H` | 7.87 | IEA heat 9741 alloying elements (no impurities) |
-| `316L(N)-IG` | 7.93 | ITER grade: mid-range alloying, Co, Nb, Ta at their maxima |
-| `V-4Cr-4Ti` | 6.05 | NIFS-HEAT-2 Cr, Ti, C, N, O (no metallic impurities) |
-| `CuCrZr-IG` | 8.90 | ITER grade: mid-range Cr and Zr, O at its maximum |
-| `Tungsten` | 19.25 | Plansee pure tungsten, impurities at their guaranteed maxima |
-| `Beryllium S-65C` | 1.85 | S-65C maxima, uranium at ITER's 30 wppm |
+| `Eurofer97` | 7.75 | F4E-2008-GRT-010 specification: alloying targets |
+| `Eurofer97-with-impurities` | 7.75 | the same, impurities at their specified maxima |
+| `F82H` | 7.87 | IEA heat 9741 alloying elements (no impurity analysis bundled) |
+| `316L(N)-IG` | 7.93 | ITER grade: mid-range alloying |
+| `316L(N)-IG-with-impurities` | 7.93 | the same, Co, Nb, Ta, Cu, Ti, P, S, B at their maxima |
+| `V-4Cr-4Ti` | 6.05 | NIFS-HEAT-2 Cr and Ti |
+| `V-4Cr-4Ti-with-impurities` | 6.05 | the same, NIFS-HEAT-2 impurity analysis (17 elements, wppm) |
+| `CuCrZr-IG` | 8.90 | ITER grade: mid-range Cr and Zr |
+| `CuCrZr-IG-with-impurities` | 8.90 | the same, O at its maximum (no other impurity is specified) |
+| `Tungsten` | 19.25 | pure tungsten at Plansee's density |
+| `Tungsten-with-impurities` | 19.25 | Plansee pure tungsten, impurities at their guaranteed maxima |
+| `Beryllium S-65C` | 1.85 | beryllium alone at S-65C's density |
+| `Beryllium S-65C-with-impurities` | 1.85 | S-65C maxima, uranium at ITER's 30 wppm |
 | `Pb-17Li` | 9.84 | eutectic, natural lithium, density at 300 °C |
 | `Li4SiO4` | 2.40 | stoichiometric, natural lithium, theoretical density |
 | `Li2TiO3` | 3.43 | stoichiometric, natural lithium, theoretical density |

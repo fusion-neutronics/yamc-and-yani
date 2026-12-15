@@ -1486,6 +1486,17 @@ pub const LOCAL_MASK_CAP: f64 = 1.0e4;
 /// Fine groups per decade the fiducial pass of an automatic grouping scores.
 pub const AUTO_GROUPS_PER_DECADE: usize = 2;
 
+/// A group's windows in a voxel take the shape of its own extrapolated flux
+/// only below this relative error of it, and the single-group windows above.
+/// The extrapolation raises each group's ratio of the two passes' flux to the
+/// power `N - 1`, so a few percent of noise in a group few histories reach
+/// becomes a window off by orders of magnitude: on a coupled steel and
+/// concrete shield (#131), generated in 40 s on 4 threads, adjacent photon
+/// groups' windows sat up to 1e10 times apart, and the importance pass
+/// run under them split nearly every history to the budget. The flux of
+/// every group summed is resolved further than any one group's.
+pub const GROUP_WINDOW_MAX_RELATIVE_ERROR: f64 = 1.0;
+
 /// A fine group's window in a voxel takes part in merging only below this
 /// relative error of its extrapolated flux: one that few histories reached
 /// says nothing about the window's shape, and its noise would keep apart
@@ -1633,16 +1644,18 @@ impl WeightWindowGeneratorDeGVR {
     ///
     /// Each group's windows are its own extrapolated flux where the
     /// extrapolation is in its attenuation regime, the asymptotic flux no
-    /// higher than the fiducial one; elsewhere they are the single-group
-    /// windows. Particles slowed down by collisions (thermal and epithermal
-    /// neutrons, at about 4 to 20 times the fiducial flux in the asymptotic
-    /// pass) grow with density rather than fall, and raising that growth to
-    /// the power `N - 1` makes nonsense of their shape. Each group's own
-    /// shape is scaled to agree, on a flux-weighted log average over the
-    /// voxels it is used in, with the single-group windows, so a particle
-    /// changing group is not split or rouletted on average: groups scaled
-    /// each to its own peak sat ten to a hundred times apart deep in a
-    /// shield, and every neutron slowing down there was rouletted.
+    /// higher than the fiducial one, and resolved, its relative error below
+    /// [`GROUP_WINDOW_MAX_RELATIVE_ERROR`]; elsewhere they are the
+    /// single-group windows. Particles slowed down by collisions (thermal
+    /// and epithermal neutrons, at about 4 to 20 times the fiducial flux in
+    /// the asymptotic pass) grow with density rather than fall, and raising
+    /// that growth to the power `N - 1` makes nonsense of their shape; a
+    /// group few histories reached says nothing about its shape. Each
+    /// group's own shape is scaled to agree, on a flux-weighted log average
+    /// over the voxels it is used in, with the single-group windows, so a
+    /// particle changing group is not split or rouletted on average: groups
+    /// scaled each to its own peak sat ten to a hundred times apart deep in
+    /// a shield, and every neutron slowing down there was rouletted.
     #[allow(clippy::too_many_arguments)]
     pub fn aligned_field(
         &self,
@@ -1667,6 +1680,7 @@ impl WeightWindowGeneratorDeGVR {
                 g_all[base + v] > 0.0
                     && single[v] > 0.0
                     && asymptotic[base + v] <= fiducial[base + v]
+                    && e_all[base + v] < GROUP_WINDOW_MAX_RELATIVE_ERROR
             };
             let (mut sum_w, mut sum) = (0.0, 0.0);
             for v in (0..nv).filter(|&v| uses_own(v)) {
@@ -2378,7 +2392,7 @@ impl WeightWindowBounds {
 mod tests {
     use super::{
         DirectionLobe, WeightWindowBounds, WeightWindowGeneratorDeGVR, AUTO_GROUPS_PER_DECADE,
-        LOBE_MAX_RAISE, LOBE_SHARE,
+        GROUP_WINDOW_MAX_RELATIVE_ERROR, LOBE_MAX_RAISE, LOBE_SHARE,
     };
     use yamc_particle::ParticleType;
     use yamc_tallies::RegularRectangularMesh;
@@ -2862,6 +2876,41 @@ mod tests {
         assert!((w.lower_bounds[0] - 1.0 / 3.0).abs() < 1e-12);
         assert!((w.lower_bounds[2] - 1.0 / 3.0).abs() < 1e-12);
         assert!((w.lower_bounds[3] - 0.1 / 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn groups_borrow_the_single_group_windows_where_their_own_are_unresolved() {
+        // Two voxels, two groups, both attenuating everywhere. Group 1's flux
+        // in voxel 1 is too noisy to shape its windows: its relative error
+        // is above `GROUP_WINDOW_MAX_RELATIVE_ERROR`.
+        let generator = WeightWindowGeneratorDeGVR {
+            mesh: RegularRectangularMesh::try_new([0.0; 3], [2.0, 1.0, 1.0], [2, 1, 1]).unwrap(),
+            energy_bins: Some(vec![1.0, 2.0, 3.0]),
+            ..degvr(3.0, 5.0, 2.0)
+        };
+        let fiducial = [1.0, 0.5, 1.0, 1.0];
+        let asymptotic = [0.1, 0.01, 0.5, 0.0005];
+        let fiducial_error = [0.1; 4];
+        let mut asymptotic_error = [0.1; 4];
+        asymptotic_error[3] = 2.0 * GROUP_WINDOW_MAX_RELATIVE_ERROR;
+        // N = 2: the extrapolation is the asymptotic flux, its relative error
+        // the asymptotic pass's.
+        let single = [1.0, 0.1];
+        let a = generator.aligned_field(
+            &fiducial,
+            &asymptotic,
+            &fiducial_error,
+            &asymptotic_error,
+            2.0,
+            &single,
+            &[0.2; 2],
+        );
+        assert!(a.own[2] && !a.own[3]);
+        assert_eq!(a.flux[3], 0.1);
+        assert_eq!(a.relative_error[3], 0.2);
+        // The noisy bin does not pull the group's scale either: voxel 0
+        // alone aligns it to the single group.
+        assert!((a.flux[2] - 1.0).abs() < 1e-12);
     }
 
     #[test]

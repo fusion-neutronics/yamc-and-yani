@@ -832,7 +832,7 @@ def test_simulate_transport_gpu_vitamin_j_175_runs():
     )
     tally = yamc.Tally(
         scores=['flux'], cells=cell,
-        energy_group_structure='VITAMIN-J-175',
+        energy_bins='VITAMIN-J-175',
     )
     model = yamc.Model(
         geometry=geometry, tallies=[tally], source=source,

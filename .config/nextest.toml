@@ -26,3 +26,65 @@ nuclear-data-cache = { max-threads = 1 }
 # fixture_cache_is_readable is a module of yamc's `integration` binary.
 filter = 'binary(ranged_reactions_download) | binary(batched_download) | binary(set_cross_sections_storage_backend) | (binary_id(yamc::integration) & test(/^fixture_cache_is_readable::/))'
 test-group = 'nuclear-data-cache'
+
+# Pull requests, on Windows and macOS only (ci-rust.yml picks it): the `ci`
+# profile less the slow tests that check numerics, which come out the same on
+# every OS. Each took over a minute on windows-latest, together over an hour of
+# runner time; Linux runs them on every pull request and a release runs them
+# everywhere. What does depend on the OS stays in, however slow: the
+# filesystem, the cache, NJOY as a subprocess, cfg-gated code, and the
+# bit-for-bit `*_reproducibility` checks, whose answer rides on each OS's libm.
+#
+# Exact names, so a renamed test runs again rather than dropping out unseen.
+[profile.ci-pr]
+inherits = "ci"
+default-filter = """
+not (
+  package(yamc-convert) & (
+    test(=thermal_split_runs::split_njoy_runs_make_the_table_one_run_makes) |
+    test(=covariance::a_charged_particle_channel_gets_its_covariance)
+  ) |
+  package(endf) & (
+    test(=resonance::r_matrix_tests::full_r_matrix_covariance_matches_errorr)
+  ) |
+  package(yamc) & (
+    test(=replica_weights_everywhere::delta_tracking_carries_sampled_resonance_parameters) |
+    test(=transmutation_replica_weights_everywhere::each_replica_is_the_transports_replica_in_every_game) |
+    test(=transmutation_replica_weights::each_replica_is_the_transports_replica) |
+    test(=transmutation_replica_weights::the_replicas_monte_carlo_noise_is_removed) |
+    test(=resonance_parameter_replicas::the_coverage_report_says_which_parameters_are_sampled) |
+    test(=resonance_parameter_replicas::each_replica_matches_its_rerun_on_a_thin_target) |
+    test(=resonance_parameter_replicas::each_replica_matches_its_rerun_through_a_thick_sphere) |
+    test(=gpu_twin_kernel_fissile_parity::cpu_and_twin_agree_on_tallies) |
+    test(=twin_temperature_parity::twin_and_cpu_agree_on_a_hot_material) |
+    test(=twin_urr_parity::twin_reproduces_cpu_urr_self_shielding) |
+    test(=option_matrix::cpu_neutron_full_score_cross) |
+    test(=flux_surface_transport::tokamak_layers_lose_no_particles_and_tracking_modes_agree) |
+    test(=flux_surface_transport::stellarator_layers_lose_no_particles_and_tracking_modes_agree) |
+    test(=mesh_internal_faces::transport_through_internal_faces_loses_nothing_and_scores_as_without_them) |
+    test(=matched_stream_localize::localize_u235_dense_chain) |
+    test(=test_woodcock_validation::hybrid_void_flux_matches_surface) |
+    test(=transport::scatter::tests::elastic_at_rest_density_matches_the_sampler) |
+    test(=a_barely_supercritical_sphere_under_splitting_windows_is_refused) |
+    test(=a_just_subcritical_sphere_runs_untouched)
+  ) |
+  package(yamc-nuclide) & (
+    test(=heating_local::the_row_is_heating_plus_the_photons_on_every_grid_point) |
+    test(=deposit::tests::photon_energy_matches_the_nodes)
+  ) |
+  package(yamm) & (
+    test(=thin_plate_refinement::thin_plate_tet_count_follows_its_volume)
+  ) |
+  package(yani-transmute) & (
+    test(=resonance_parameter_sampling::sampled_capture_sigma_agrees_with_first_order) |
+    test(=resonance_parameter_sampling::parameters_that_fail_fall_back_to_the_rows) |
+    test(=uncertainty_attribution::attribution_is_off_unless_asked_and_changes_no_total) |
+    test(=uncertainty_attribution::the_breakdown_accounts_for_the_total) |
+    test(=uncertainty_attribution::a_wide_input_reads_as_less_linear) |
+    test(=shielded_replicas::a_thinned_resonance_change_matches_the_full_grid) |
+    test(=shielded_replicas::sampled_resonance_parameters_are_applied_point_by_point) |
+    test(=fission_yield_uncertainty::the_fission_product_total_moves_by_the_yields_in_quadrature) |
+    test(=resonance_parameters_under_transport::the_tabulated_change_is_the_folded_one)
+  )
+)
+"""

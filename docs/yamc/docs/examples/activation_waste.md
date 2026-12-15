@@ -70,7 +70,7 @@ geometry = yamc.Geometry(
         yamc.Cell(region=spheres[2].above & spheres[3].below, material=breeder, name="breeder"),
     ]
 )
-spectra = yamc.Tally(scores=["flux"], cells=list(cells.values()), energy_group_structure="CCFE-709", name="spectra")
+spectra = yamc.Tally(scores=["flux"], cells=list(cells.values()), energy_bins="CCFE-709", name="spectra")
 model = yamc.Model(geometry=geometry, source=yamc.NeutronSource(), tallies=[spectra], verbose=[])
 neutrons_per_second = 500e6 / (17.59e6 * 1.602176634e-19)
 flux = np.array(

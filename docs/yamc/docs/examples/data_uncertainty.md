@@ -53,7 +53,7 @@ geometry = yamc.Geometry([yamc.Cell(region=spheres[0].below, name="plasma"), *ce
 
 tbr = yamc.Tally(scores=["H3-production"], cells=cells[1], name="tbr")
 shield_spectrum = yamc.Tally(
-    scores=["flux"], cells=cells[2], energy_group_structure="CCFE-709", name="shield spectrum"
+    scores=["flux"], cells=cells[2], energy_bins="CCFE-709", name="shield spectrum"
 )
 model = yamc.Model(geometry=geometry, source=yamc.NeutronSource(), tallies=[tbr, shield_spectrum], verbose=[])
 ```
