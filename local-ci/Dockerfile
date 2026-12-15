@@ -1,9 +1,10 @@
 # The Linux side of .github/workflows, in one image, for running CI locally
 # while the repository is private. Built by local-ci/run.sh; see its README.
 FROM debian:trixie
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    PATH=/root/.cargo/bin:/root/.local/bin:/opt/node/bin:$PATH \
+    PATH=/root/.cargo/bin:/opt/node/bin:$PATH \
     CARGO_TERM_COLOR=always \
     CARGO_NET_RETRY=10
 
@@ -18,17 +19,20 @@ RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 instal
         libopenmpi-dev openmpi-bin \
     && rm -rf /var/lib/apt/lists/*
 
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+RUN curl -fsSL "https://github.com/astral-sh/uv/releases/latest/download/uv-$(uname -m)-unknown-linux-gnu.tar.gz" \
+    | tar -xz --strip-components=1 -C /usr/local/bin
 
 RUN arch=$(dpkg --print-architecture | sed 's/amd64/x64/') \
     && v=$(curl -fsSL https://nodejs.org/dist/index.json | python3 -c 'import json,sys; print(next(r["version"] for r in json.load(sys.stdin) if r["version"].startswith("v22.")))') \
     && mkdir /opt/node && curl -fsSL "https://nodejs.org/dist/$v/node-$v-linux-$arch.tar.xz" | tar -xJ --strip-components=1 -C /opt/node
 
-RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component rustfmt,clippy \
+RUN curl -fsSL -o /tmp/rustup-init "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init" \
+    && chmod +x /tmp/rustup-init && /tmp/rustup-init -y --profile minimal --component rustfmt,clippy && rm /tmp/rustup-init \
     && rustup target add wasm32-unknown-unknown wasm32-unknown-emscripten aarch64-unknown-linux-gnu \
         powerpc64le-unknown-linux-gnu riscv64gc-unknown-linux-gnu
 
-RUN curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash \
+RUN curl -fsSL "https://github.com/cargo-bins/cargo-binstall/releases/latest/download/cargo-binstall-$(uname -m)-unknown-linux-musl.tgz" \
+    | tar -xz -C /root/.cargo/bin \
     && cargo binstall -y --locked cargo-nextest wasm-pack cargo-about@0.9.0
 
 # The system libraries Playwright's Chromium needs. The browsers themselves
