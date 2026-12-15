@@ -1031,7 +1031,7 @@ impl Model {
             let mut rng = FastRng::new(0x5EED_3636);
             (0..1000).map(|_| self.sample_source(&mut rng)).collect()
         };
-        let mut out = crate::ww_diagnose::check_windows(&windows, &births);
+        let mut out = crate::ww_diagnose::check_windows(&windows, &births, Some(&self.geometry));
         out.extend(crate::ww_diagnose::particles_without_windows(
             &windows,
             &self.default_window_particles(),

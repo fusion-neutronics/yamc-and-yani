@@ -1339,7 +1339,7 @@ run, come first, then those from what the windows did:
 | ``weight_floor_above_windows``, ``weight_floor_roulettes`` | ``weight_floor`` above some windows | lower ``weight_floor`` |
 | ``steep_neighbours`` | neighbouring voxels whose windows differ by more than ``max_split`` (info: generated windows nearly always have such steps, and smoothing them did not make runs more efficient) | nothing, unless the run reports ``splits_capped``, ``arrive_too_heavy`` or ``tally_undersampled`` there: then a finer window mesh there |
 | ``steep_groups`` | neighbouring energy groups whose windows differ by more than ``max_split`` in a voxel | expected deep in a shield; fewer groups if the maps show heavy splitting there |
-| ``missing_windows``, ``no_window_collisions``, ``windows_never_acted`` | bins, or collisions, with no window | a longer generation, or a mesh and energy bins over where particles go |
+| ``missing_windows``, ``no_window_collisions``, ``windows_never_acted`` | bins, or collisions, with no window; with the model (before a run), ``missing_windows`` counts only voxels that hold material, since void and the space outside the geometry need none | a longer generation, or a mesh and energy bins over where particles go |
 | ``particles_without_windows`` | the model transports a particle its tallies score, and no window is for it, so it runs analog (a coupled model given neutron windows only) | windows for every particle the tallies need: ``generate_weight_windows()`` makes them |
 | ``mesh_short_of_geometry`` | the window mesh stops short of the geometry | extend the mesh, unless that part needs no windows |
 | ``split_budget`` | more than 5% of histories reached the split budget | regenerate the windows, or a coarser window mesh |

@@ -579,7 +579,7 @@ impl PyWeightWindowBounds {
     /// (``decay_photons_not_time_corrected``). Returns findings, the dicts
     /// ``TransportResults.diagnose()`` describes.
     pub fn diagnose<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
-        let mut findings = yamc::ww_diagnose::check_windows(&[&self.inner], &[]);
+        let mut findings = yamc::ww_diagnose::check_windows(&[&self.inner], &[], None);
         if let Some(g) = &self.generation {
             findings.extend(yamc::ww_diagnose::check_generation(
                 &self.inner,
