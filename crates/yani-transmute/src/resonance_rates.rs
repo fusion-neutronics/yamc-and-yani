@@ -106,7 +106,9 @@ use std::sync::{Arc, Mutex};
 
 use endf::doppler::{broaden_many, broadened_weight, BroadenedWeight, Flux};
 use endf::mf::mf2::ResonanceRange;
-use endf::resonance::{cross_sections_on, CrossSections, RangeReconstruction, REACTIONS};
+use endf::resonance::{
+    cross_sections_on, ChannelTerm, CrossSections, RangeReconstruction, REACTIONS,
+};
 use endf::resonance_covariance::{reconstruction_at, reconstruction_grid, RangeCovariance};
 use yamc_materials::Material;
 use yamc_nuclide::resonance_parameters::ResonanceParameters;
@@ -223,6 +225,10 @@ struct PreparedRange {
     slot_mts: [Option<i32>; REACTIONS],
     nominal_grid: Vec<f64>,
     nominal_values: Vec<CrossSections>,
+    /// An R-matrix limited range's channel terms on the nominal grid, point
+    /// after point, which a draw that keeps the channels shares: the
+    /// penetrabilities are most of a draw's cost.
+    nominal_terms: Vec<ChannelTerm>,
 }
 
 impl PreparedRange {
@@ -244,6 +250,45 @@ impl PreparedRange {
                 }
             })
             .collect()
+    }
+
+    /// The nominal and `perturbed` cross sections on `grid`: each channel
+    /// term taken once a point and shared where the two ranges' channels are
+    /// the same, the nominal grid's read off the cache. To the bit what
+    /// [`PreparedRange::nominal_on`] and `cross_sections_on` give.
+    fn pair_on(
+        &self,
+        perturbed: &dyn RangeReconstruction,
+        grid: &[f64],
+    ) -> (Vec<CrossSections>, Vec<CrossSections>) {
+        let shared = match (self.nominal.as_r_matrix(), perturbed.as_r_matrix()) {
+            (Some(a), Some(b)) if a.same_channels(b) => Some((a, b)),
+            _ => None,
+        };
+        let Some((a, b)) = shared else {
+            return (self.nominal_on(grid), cross_sections_on(perturbed, grid));
+        };
+        let stride = self.nominal_terms.len() / self.nominal_grid.len();
+        let mut j = self
+            .nominal_grid
+            .partition_point(|&g| grid.first().is_some_and(|&e| g < e));
+        grid.iter()
+            .map(|&e| {
+                while j < self.nominal_grid.len() && self.nominal_grid[j] < e {
+                    j += 1;
+                }
+                if j < self.nominal_grid.len() && self.nominal_grid[j] == e {
+                    let terms = &self.nominal_terms[j * stride..(j + 1) * stride];
+                    (self.nominal_values[j], b.cross_sections_with(e, terms))
+                } else {
+                    let terms = a.channel_terms(e);
+                    (
+                        a.cross_sections_with(e, &terms),
+                        b.cross_sections_with(e, &terms),
+                    )
+                }
+            })
+            .unzip()
     }
 }
 
@@ -318,7 +363,24 @@ fn prepare(name: &str, data: &ResonanceParameters) -> Result<PreparedNuclide, St
         let edges = [lo, hi];
         let nominal_grid = reconstruction_grid(&[nominal.as_ref()], &edges)
             .map_err(|e| format!("{where_}: {e}"))?;
-        let nominal_values = cross_sections_on(nominal.as_ref(), &nominal_grid);
+        let nominal_terms: Vec<ChannelTerm> = nominal.as_r_matrix().map_or_else(Vec::new, |a| {
+            pointwise(&nominal_grid, |at| {
+                at.iter().flat_map(|&e| a.channel_terms(e)).collect()
+            })
+        });
+        let nominal_values = match nominal.as_r_matrix() {
+            Some(a) => {
+                let stride = nominal_terms.len() / nominal_grid.len();
+                nominal_grid
+                    .iter()
+                    .enumerate()
+                    .map(|(j, &e)| {
+                        a.cross_sections_with(e, &nominal_terms[j * stride..(j + 1) * stride])
+                    })
+                    .collect()
+            }
+            None => cross_sections_on(nominal.as_ref(), &nominal_grid),
+        };
         let others = nominal.other_reactions();
         // A range with no fission width gives no fission, nominal or drawn: a
         // width stated with a zero mean is held at zero.
@@ -339,6 +401,7 @@ fn prepare(name: &str, data: &ResonanceParameters) -> Result<PreparedNuclide, St
             ],
             nominal_grid,
             nominal_values,
+            nominal_terms,
             nominal,
             range,
         });
@@ -564,8 +627,7 @@ impl ResonanceRun {
                 let perturbed = reconstruction_at(&r.range, &r.cov, &values).map_err(fail)?;
                 let grid = reconstruction_grid(&[r.nominal.as_ref(), perturbed.as_ref()], &r.edges)
                     .map_err(fail)?;
-                let nominal = r.nominal_on(&grid);
-                let drawn = cross_sections_on(perturbed.as_ref(), &grid);
+                let (nominal, drawn) = r.pair_on(perturbed.as_ref(), &grid);
                 // The difference is zero outside the range: a repeated end
                 // point steps it there, so neither continuation the weight's
                 // integral applies past a table's ends reaches it.
@@ -923,8 +985,12 @@ impl TransportResonance {
             let perturbed = reconstruction_at(&r.range, &r.cov, &values).map_err(fail)?;
             let rgrid = reconstruction_grid(&[r.nominal.as_ref(), perturbed.as_ref()], &r.edges)
                 .map_err(fail)?;
-            let nominal = pointwise(&rgrid, |at| r.nominal_on(at));
-            let drawn = pointwise(&rgrid, |at| cross_sections_on(perturbed.as_ref(), at));
+            let (nominal, drawn): (Vec<_>, Vec<_>) = pointwise(&rgrid, |at| {
+                let (a, b) = r.pair_on(perturbed.as_ref(), at);
+                a.into_iter().zip(b).collect()
+            })
+            .into_iter()
+            .unzip();
             // Zero outside the range, by a step at each end, as for the fold.
             let mut energy = Vec::with_capacity(rgrid.len() + 2);
             energy.push(rgrid[0]);

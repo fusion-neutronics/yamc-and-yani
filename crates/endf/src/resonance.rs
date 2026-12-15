@@ -711,6 +711,12 @@ pub trait RangeReconstruction {
         [None, None]
     }
 
+    /// The range as an R-matrix limited one, where it is: what sharing
+    /// channel terms between a nominal and a drawn range needs.
+    fn as_r_matrix(&self) -> Option<&RMatrixRange> {
+        None
+    }
+
     /// The derivatives at `energy` with respect to each of `cov`'s
     /// parameters, in order. A parameter this range does not have reads zero.
     fn parameter_gradients(
@@ -920,6 +926,41 @@ impl RmlChannel {
     }
 }
 
+/// One channel's terms at one energy, which depend on the channel and the
+/// energy but on no resonance: the penetrability `P`, `Delta + i` and
+/// `exp(-i phi)`. A drawn range whose channels are the nominal one's takes
+/// them from it ([`RMatrixRange::channel_terms`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChannelTerm {
+    p: f64,
+    k: Complex,
+    omega: Complex,
+}
+
+impl RmlChannel {
+    fn term(&self, energy: f64, k_wave: f64, mass_ratio: f64) -> ChannelTerm {
+        let (p, delta, phi) = self.at(energy, k_wave, mass_ratio);
+        ChannelTerm {
+            p,
+            k: Complex::new(delta, 1.0),
+            omega: phi.map_or(Complex::ONE, |phi| Complex::new(phi.cos(), -phi.sin())),
+        }
+    }
+}
+
+impl RmlGroup {
+    fn k_wave(&self, energy: f64) -> f64 {
+        WAVE_NUMBER * self.mass_ratio * energy.abs().sqrt()
+    }
+
+    fn terms(&self, energy: f64) -> impl Iterator<Item = ChannelTerm> + '_ {
+        let k_wave = self.k_wave(energy);
+        self.channels
+            .iter()
+            .map(move |ch| ch.term(energy, k_wave, self.mass_ratio))
+    }
+}
+
 /// One R-matrix limited resonance, as reconstruction reads it.
 #[derive(Debug, Clone, PartialEq)]
 struct RmlResonance {
@@ -1051,21 +1092,30 @@ impl RmlState {
     /// in fixed arrays for a spin group of up to [`RML_FIXED`] channels:
     /// without the dozen allocations a group and energy otherwise make, or
     /// the per-resonance amplitudes and `D_r` only the derivatives read.
-    fn parts_at(group: &RmlGroup, energy: f64) -> Gradient {
+    /// With the group's channel terms `given`, or taken here.
+    fn parts_at(group: &RmlGroup, energy: f64, given: Option<&[ChannelTerm]>) -> Gradient {
         const N: usize = RML_FIXED;
         let n = group.channels.len();
         if n > N {
-            return Self::new(group, energy).parts();
+            let terms = given.map_or_else(|| group.terms(energy).collect(), <[_]>::to_vec);
+            return Self::with_terms(group, energy, &terms).parts();
         }
-        let k_wave = WAVE_NUMBER * group.mass_ratio * energy.abs().sqrt();
         let (mut root_p, mut k, mut omega) = ([0.0; N], [Complex::ZERO; N], [Complex::ONE; N]);
-        for (c, ch) in group.channels.iter().enumerate() {
-            let (pc, delta, phi) = ch.at(energy, k_wave, group.mass_ratio);
-            root_p[c] = amplitude(pc);
-            k[c] = Complex::new(delta, 1.0);
-            if let Some(phi) = phi {
-                omega[c] = Complex::new(phi.cos(), -phi.sin());
+        let mut taken = [ChannelTerm {
+            p: 0.0,
+            k: Complex::ZERO,
+            omega: Complex::ONE,
+        }; N];
+        let terms = given.unwrap_or_else(|| {
+            for (t, term) in taken.iter_mut().zip(group.terms(energy)) {
+                *t = term;
             }
+            &taken[..n]
+        });
+        for (c, t) in terms.iter().enumerate() {
+            root_p[c] = amplitude(t.p);
+            k[c] = t.k;
+            omega[c] = t.omega;
         }
         let mut r = [Complex::ZERO; N * N];
         let mut a = [0.0; N];
@@ -1128,19 +1178,14 @@ impl RmlState {
     }
 
     fn new(group: &RmlGroup, energy: f64) -> Self {
+        Self::with_terms(group, energy, &group.terms(energy).collect::<Vec<_>>())
+    }
+
+    fn with_terms(group: &RmlGroup, energy: f64, terms: &[ChannelTerm]) -> Self {
         let n = group.channels.len();
-        let k_wave = WAVE_NUMBER * group.mass_ratio * energy.abs().sqrt();
-        let mut p = vec![0.0; n];
-        let mut k = vec![Complex::ZERO; n];
-        let mut omega = vec![Complex::ONE; n];
-        for (c, ch) in group.channels.iter().enumerate() {
-            let (pc, delta, phi) = ch.at(energy, k_wave, group.mass_ratio);
-            p[c] = pc;
-            k[c] = Complex::new(delta, 1.0);
-            if let Some(phi) = phi {
-                omega[c] = Complex::new(phi.cos(), -phi.sin());
-            }
-        }
+        let p: Vec<f64> = terms.iter().map(|t| t.p).collect();
+        let k: Vec<Complex> = terms.iter().map(|t| t.k).collect();
+        let omega: Vec<Complex> = terms.iter().map(|t| t.omega).collect();
         let mut r = vec![Complex::ZERO; n * n];
         let mut amplitudes = Vec::with_capacity(group.resonances.len());
         let mut d = Vec::with_capacity(group.resonances.len());
@@ -1246,11 +1291,44 @@ impl RMatrixRange {
 
     /// The cross sections at `energy` (eV).
     pub fn cross_sections(&self, energy: f64) -> CrossSections {
+        self.cross_sections_given(energy, None)
+    }
+
+    /// Every channel's terms at `energy`, group by group: what
+    /// [`RMatrixRange::cross_sections_with`] needs at that energy, for this
+    /// range or any other with [`RMatrixRange::same_channels`].
+    pub fn channel_terms(&self, energy: f64) -> Vec<ChannelTerm> {
+        self.groups.iter().flat_map(|g| g.terms(energy)).collect()
+    }
+
+    /// The cross sections at `energy` (eV) from its channel terms, those
+    /// [`RMatrixRange::channel_terms`] gives there: to the bit
+    /// [`RMatrixRange::cross_sections`].
+    pub fn cross_sections_with(&self, energy: f64, terms: &[ChannelTerm]) -> CrossSections {
+        self.cross_sections_given(energy, Some(terms))
+    }
+
+    /// Whether `other`'s channels are this range's, so that the two share
+    /// their channel terms: true of a draw that moves no channel radius.
+    pub fn same_channels(&self, other: &RMatrixRange) -> bool {
+        self.groups.len() == other.groups.len()
+            && self
+                .groups
+                .iter()
+                .zip(&other.groups)
+                .all(|(a, b)| a.mass_ratio == b.mass_ratio && a.channels == b.channels)
+    }
+
+    fn cross_sections_given(&self, energy: f64, terms: Option<&[ChannelTerm]>) -> CrossSections {
         let mut sum = [0.0; REACTIONS];
+        let mut at = 0;
         for g in &self.groups {
-            let k = WAVE_NUMBER * g.mass_ratio * energy.abs().sqrt();
+            let k = g.k_wave(energy);
             let factor = std::f64::consts::PI / (k * k) * g.g;
-            for (s, v) in sum.iter_mut().zip(RmlState::parts_at(g, energy)) {
+            let n = g.channels.len();
+            let given = terms.map(|t| &t[at..at + n]);
+            at += n;
+            for (s, v) in sum.iter_mut().zip(RmlState::parts_at(g, energy, given)) {
                 *s += factor * v;
             }
         }
@@ -1568,6 +1646,10 @@ fn rml_groups(rml: &crate::mf::mf2::RMatrixLimited) -> Result<(Vec<RmlGroup>, [O
 impl RangeReconstruction for RMatrixRange {
     fn bounds(&self) -> (f64, f64) {
         (self.el, self.eh)
+    }
+
+    fn as_r_matrix(&self) -> Option<&RMatrixRange> {
+        Some(self)
     }
 
     fn cross_sections(&self, energy: f64) -> CrossSections {
@@ -3174,7 +3256,8 @@ mod r_matrix_tests {
             for i in 0..2000 {
                 let e = lo * (hi / lo).powf((i as f64 + 0.5) / 2000.0);
                 for g in &rm.groups {
-                    let (fast, full) = (RmlState::parts_at(g, e), RmlState::new(g, e).parts());
+                    let (fast, full) =
+                        (RmlState::parts_at(g, e, None), RmlState::new(g, e).parts());
                     for (a, b) in fast.iter().zip(full) {
                         assert!(
                             (a - b).abs() <= 1e-12 * b.abs() + 1e-300,
@@ -3183,6 +3266,51 @@ mod r_matrix_tests {
                     }
                 }
             }
+        }
+    }
+
+    /// A drawn range takes the nominal one's channel terms and gives its own
+    /// cross sections to the bit, while its channels are the nominal's: a
+    /// moved resonance keeps them, a moved channel radius does not.
+    #[test]
+    fn r_matrix_shared_channel_terms_are_the_ranges_own() {
+        for fixture in [W186, V51, CL35, CA40] {
+            let source = material(fixture).mf2().unwrap().isotopes[0].ranges[0].clone();
+            let nominal = RMatrixRange::new(&source).unwrap();
+            let mut moved = source.clone();
+            let ResonanceParameters::RMatrixLimited(rml) = &mut moved.parameters else {
+                unreachable!()
+            };
+            for sg in &mut rml.spin_groups {
+                for (e, g) in sg.er.iter_mut().zip(&mut sg.gam[0]) {
+                    *e *= 1.0003;
+                    *g *= 0.97;
+                }
+            }
+            let mut radius = moved.clone();
+            let drawn = RMatrixRange::new(&moved).unwrap();
+            assert!(nominal.same_channels(&drawn));
+            let (lo, hi) = (nominal.el.max(1e-5), nominal.eh);
+            for i in 0..500 {
+                let e = lo * (hi / lo).powf((i as f64 + 0.5) / 500.0);
+                let terms = nominal.channel_terms(e);
+                assert_eq!(
+                    drawn.cross_sections_with(e, &terms),
+                    drawn.cross_sections(e)
+                );
+                assert_eq!(
+                    nominal.cross_sections_with(e, &terms),
+                    nominal.cross_sections(e)
+                );
+            }
+            let ResonanceParameters::RMatrixLimited(rml) = &mut radius.parameters else {
+                unreachable!()
+            };
+            let sg = &mut rml.spin_groups[0];
+            for c in 0..sg.channels.apt.len() {
+                shift_channel_radius(&mut sg.channels, c, 0.01);
+            }
+            assert!(!nominal.same_channels(&RMatrixRange::new(&radius).unwrap()));
         }
     }
 
