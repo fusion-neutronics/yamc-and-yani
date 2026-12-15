@@ -86,45 +86,64 @@ references.
 ## Results
 
 The default windows, `model.generate_weight_windows()` given only a seed and a
-15 minute `max_runtime`, against analog transport, on commit `7bede9c`:
-figures of merit per CPU second from three runs of 30 s on 16 threads on
+15 minute `max_runtime`, against analog transport, on the transport and
+window code of commit `ca03228`:
+figures of merit per CPU second from three runs of 60 s on 16 threads on
 each of two generations, pooled per generation. The ranges are over the
 generations, and generation is in CPU seconds.
 
 | Case | Analog | Default windows | Speed-up | Generation, CPU s |
 |---|---|---|---|---|
-| `g_solid` | 0.026 | 38 to 49 | 1500x to 1900x | 481 to 560 |
-| `g_tungsten` | 0.14 | 87 to 94 | 640x to 690x | 827 to 1090 |
-| `n_solid_v10` | 0.15 | 166 to 179 | 1100x to 1200x | 249 to 276 |
-| `n_water` | 0.91 | 336 to 356 | 370x to 390x | 422 to 434 |
-| `c_steel_water` | 0.12 | 27 to 29 | 230x to 240x | 2344 to 3028 |
-| `g_dogleg` | 0.56 | 35 to 43 | 62x to 76x | 519 to 1245 |
-| `n_dogleg` | 1.1 | 37 to 42 | 34x to 38x | 341 to 812 |
-| `g_offset` | 0.43 | 6.7 to 6.9 | 16x | 1211 to 1392 |
-| `n_offset` | 0.91 | 5.4 to 5.6 | 6x | 741 to 982 |
-| `n_straight` | 47 | 75 to 83 | 1.6x to 1.8x | 583 to 596 |
-| `c_offset`, photon detector | 0.15 | 0.78 to 1.2 | 5x to 8x | 4825 to 6053 |
-| `c_offset`, neutron detector | 0.11 | 1.7 to 2.0 | 15x to 18x | (the same generations) |
-| `n_labyrinth` | no score | 6.6 to 6.8 | | 7494 to 8395 |
+| `g_solid` | 0.15 | 474 to 506 | 3300x to 3500x | 61 to 73 |
+| `g_tungsten` | 0.79 | 656 to 731 | 830x to 930x | 89 to 91 |
+| `n_solid_v10` | 0.14 | 150 to 173 | 1100x to 1200x | 169 to 336 |
+| `n_water` | 0.93 | 303 to 363 | 330x to 390x | 256 to 260 |
+| `c_steel_water`, neutron detector | 0.10 | 80 | 780x | 568 to 606 |
+| `c_steel_water`, photon detector | 0.33 | 55 to 57 | 170x | (the same generations) |
+| `g_dogleg` | 2.9 | 211 to 295 | 74x to 100x | 87 to 169 |
+| `n_dogleg` | 1.1 | 38 to 40 | 34x to 35x | 190 to 215 |
+| `g_offset` | 2.5 | 465 to 536 | 190x to 220x | 133 to 165 |
+| `n_offset` | 0.95 | 17 to 18 | 18x to 19x | 173 to 237 |
+| `n_straight` | 52 | 88 to 89 | 1.7x | 327 to 331 |
+| `c_offset`, photon detector | 0.54 | 15 to 17 | 27x to 31x | 849 to 861 |
+| `c_offset`, neutron detector | 0.34 | 8.6 to 11 | 25x to 33x | (the same generations) |
+| `n_two_detectors`, behind the duct | 0.88 | 8.0 to 8.3 | 9.1x to 9.4x | 397 to 503 |
+| `n_two_detectors`, behind solid concrete | 0.13 | 99 to 105 | 790x to 830x | (the same generations) |
+| `n_iron`, at 54 cm | 0.11 | 1.6 to 2.2 | 14x to 19x | 248 to 251 |
+| `n_iron`, at 94 cm | unconverged | 0.015 to 0.032 | | (the same generations) |
+| `n_labyrinth` | one score | 6.9 to 7.0 | | 5080 to 5105 |
+| `d_steel` | 0.080 | 7.5 to 8.8 | 94x to 110x | 5153 to 8220 |
+| `d_steel_water` | 0.23 | 23 to 32 | 100x to 140x | 6380 to 8493 |
 
-The means agree with analog within its error, every case within 1.2
-standard deviations. The shutdown dose case, `d_steel`, is not in this run.
+The windows' means agree with analog wherever both are measured. The two
+furthest apart were checked with more runs. At `c_steel_water`'s photon
+detector, 39 analog runs put the windows 0.7% to 1.4% high, at most 1.5
+standard deviations. At `g_solid`, 120 analog runs put them 1.3% to 1.5% low,
+at most 1.8 standard deviations, with or without the scatter aim, the
+direction lobes or windows blended between voxels. The tokamaks are not in
+this run.
 
 A straight duct is the case analog transport already does well: the particles
-that matter fly straight down it. There a 1% answer takes analog about 210 CPU
+that matter fly straight down it. There a 1% answer takes analog about 190 CPU
 seconds, less than generating windows does.
 
-The coupled offset duct's photon detector is still the weak point. Its runs
-are heavy-tailed (a variance of the variance up to 0.58 over three runs), and
-`results.diagnose()` finds most of its second moment coming from roulette
-survivors in a few window bins (`scores_from_roulette_survivors`). Its
-figures of merit say little beyond the order of magnitude.
+The coupled offset duct remains the most heavy-tailed case: over three runs
+the variance of the variance reaches 0.24 at its photon detector and 0.22 at
+its neutron one, so its figures of merit are rough.
 
-In the labyrinth analog transport scored nothing in 16 CPU minutes. Both
-generations of windows score, and they agree (1.509e-6 and 1.505e-6, each
-±1.0%). Its generation takes 8 to 9 of the 15 minutes allowed, and its global mesh
-tally still has bins deep in the labyrinth whose variance of the variance is
-above 0.1 (`tally_undersampled`).
+At 94 cm in the iron block the analog runs have a relative error of 0.52 and
+a variance of the variance of 1, too few scores for a figure of merit. The
+windows' runs reach 0.10 to 0.16 there.
+
+In the labyrinth analog transport scored once in 48 CPU minutes. Both
+generations of windows score, and they agree (1.494e-6 and 1.468e-6, each
+±0.7%). Generation takes about 5,100 CPU seconds, under six minutes on 16
+threads, and the global mesh tally scores in every one of its 3,204 bins,
+where analog leaves about 690 unscored.
+
+The two shutdown dose cases spend most of their time generating: windows for
+the neutrons and then for the decay photons, 5,200 to 8,500 CPU seconds, at
+most nine minutes on 16 threads.
 
 ## Add your geometry
 
