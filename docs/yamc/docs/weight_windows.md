@@ -1,7 +1,7 @@
 # Weight windows
 
 !!! example "See it in use"
-    Used in: [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How thick a shield does a neutron generator need?](examples/generator_shield.md), [How much dose does one ICF shot give?](examples/icf_shot_dose.md).
+    Used in: [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How thick a shield does a neutron generator need?](examples/generator_shield.md), [How much dose does one ICF shot give?](examples/icf_shot_dose.md), [How fast do coupled weight windows get a gamma dose?](examples/coupled_windows.md).
 
 Weight windows are a variance-reduction technique for deep-penetration and
 streaming problems: places where an analog simulation almost never sends a

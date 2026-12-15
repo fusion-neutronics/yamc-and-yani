@@ -2,6 +2,7 @@
 
 !!! example "See it in use"
     Pictures: [Materials gallery](gallery/materials.md).
+    Used in: [What does five years do to a tungsten first wall?](examples/first_wall_transmutation.md), [When can activated parts leave the site?](examples/activation_waste.md), [How far can the nuclear data move an answer?](examples/data_uncertainty.md).
 
     Used in: [How many dpa does the first wall take?](examples/first_wall_dpa.md).
 

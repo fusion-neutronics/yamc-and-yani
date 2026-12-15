@@ -40,3 +40,31 @@ page that explains them, which is where every option is listed.
   The dose per shot through a hall and its 2 m concrete wall with neutron and
   photon weight windows, the dose in silicon electronics in the hall, and the
   shots a year before the dose outside the wall reaches 1 mSv.
+- [How much gets out of a neutron generator's shield tank, and where?](shield_tank.md)
+  Flux on cells, materials and meshes, neutron and photon spectra, the current
+  and the ``leakage`` out of each face of a steel and water tank, and the dose
+  electronics on its skin would take.
+- [Where does a blanket module make its tritium, and where is its first wall damaged?](blanket_module.md)
+  A CadQuery blanket module with tets in its first wall and breeder: tritium
+  per box, per tet and on a regular mesh, and dpa across the first wall.
+- [What do five years at full power do to a tungsten first wall?](first_wall_transmutation.md)
+  Coupled transport and transmutation: the rhenium, osmium, tantalum and gas
+  made in the armour, the TBR as the breeder burns, and a pulsed week against
+  a steady one.
+- [When can the activated first wall and shield leave the site?](activation_waste.md)
+  Activity, decay heat and contact dose over a century of cooling, the
+  nuclides behind them, and how long each part takes to reach the UK waste
+  and clearance limits.
+- [Do the one-step and two-step shutdown dose methods agree?](r2s_n1s.md)
+  N1S against R2S for a port plug, and how fine the R2S activation mesh
+  must be before the two agree.
+- [How many particles does a shielding answer need?](convergence.md)
+  The statistical checks, ``worst_bin``, running until converged at each
+  level, precision targets on a tally and a mesh, and a time budget.
+- [How far can the nuclear data move a TBR and a waste class?](data_uncertainty.md)
+  The nuclear-data uncertainty of a TBR beside its statistical error, the
+  nuclides it comes from, and the uncertainty of a steel shield's activity by
+  source and evaluation.
+- [What gamma dose gets through a steel and concrete shield, and how fast can a run say?](coupled_windows.md)
+  Coupled neutron and photon weight windows with automatic energy groups,
+  against one group, survival biasing, and an analog run of the same length.

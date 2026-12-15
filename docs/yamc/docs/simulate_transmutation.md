@@ -1,5 +1,8 @@
 # Transmutation
 
+!!! example "See it in use"
+    Used in: [What does five years do to a tungsten first wall?](examples/first_wall_transmutation.md), [When can activated parts leave the site?](examples/activation_waste.md).
+
 ### Model.simulate_transmutation()
 
 <!-- run-online: activated_sphere -->
