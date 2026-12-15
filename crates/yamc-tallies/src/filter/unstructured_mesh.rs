@@ -20,8 +20,13 @@ pub struct UnstructuredMeshFilter {
     /// The volumes of the mesh to score on, ascending; their tets share the
     /// one global bin numbering.
     volumes: Vec<yamt::VolumeId>,
-    /// Total number of tets in the mesh (bins = global tet IDs).
+    /// Total number of tets in the mesh.
     num_tets: usize,
+    /// For a filter on one volume, its bins are that volume's tets alone:
+    /// the global tet id of each bin, and the bin of each global tet
+    /// (`u32::MAX` off the volume). `None` for a filter over several
+    /// volumes, whose bins are the global tet ids.
+    bins: Option<VolumeBins>,
 }
 
 // The mesh geometry is shared via `Arc<yamt::MeshGeometry>` and has no
@@ -65,14 +70,41 @@ impl<'de> serde::Deserialize<'de> for UnstructuredMeshFilter {
     }
 }
 
+/// The bins of a filter on one volume: the global tet id of each bin, and
+/// the bin of each global tet (`u32::MAX` off the volume).
+#[derive(Clone, Debug)]
+struct VolumeBins {
+    tets: Arc<[u32]>,
+    bin_of: Arc<[u32]>,
+}
+
 impl UnstructuredMeshFilter {
-    /// Create a new unstructured mesh filter.
+    /// A filter on one volume of the mesh, with a bin per tet of that volume
+    /// alone, in the mesh's own order.
     ///
     /// # Arguments
     /// * `mesh` -- the mesh geometry (shared via Arc for thread safety)
     /// * `volume_id` -- which volume of the mesh to walk through
     pub fn new(mesh: Arc<yamt::MeshGeometry>, volume_id: yamt::VolumeId) -> Self {
-        Self::over_volumes(mesh, vec![volume_id])
+        let topo = &mesh.topology;
+        let range = topo
+            .volume_tet_ranges
+            .get(volume_id as usize)
+            .cloned()
+            .unwrap_or(0..0);
+        let mut tets = topo.volume_tet_indices[range.start as usize..range.end as usize].to_vec();
+        tets.sort_unstable();
+        let tets: Arc<[u32]> = tets.into();
+        let mut bin_of = vec![u32::MAX; topo.tetrahedra.len()];
+        for (bin, &tet) in tets.iter().enumerate() {
+            bin_of[tet as usize] = bin as u32;
+        }
+        let mut filter = Self::over_volumes(mesh, vec![volume_id]);
+        filter.bins = Some(VolumeBins {
+            tets,
+            bin_of: bin_of.into(),
+        });
+        filter
     }
 
     /// A filter scoring on several volumes of one mesh at once, in one set of
@@ -90,6 +122,25 @@ impl UnstructuredMeshFilter {
             mesh,
             volumes,
             num_tets,
+            bins: None,
+        }
+    }
+
+    /// The bin of global tet `tet`.
+    #[inline]
+    fn bin_of(&self, tet: yamt::TetrahedronId) -> usize {
+        match &self.bins {
+            Some(b) => b.bin_of[tet as usize] as usize,
+            None => tet as usize,
+        }
+    }
+
+    /// The global tet id of `bin`.
+    #[inline]
+    pub fn tet_of_bin(&self, bin: usize) -> yamt::TetrahedronId {
+        match &self.bins {
+            Some(b) => b.tets[bin],
+            None => bin as yamt::TetrahedronId,
         }
     }
 
@@ -126,31 +177,41 @@ impl UnstructuredMeshFilter {
         segments
             .into_iter()
             .map(|(tet_id, segment_length)| MeshCrossing {
-                bin: tet_id as usize,
+                bin: self.bin_of(tet_id),
                 length_fraction: segment_length / total_length,
             })
             .collect()
     }
 
     /// Bin (tetrahedron) containing the given position, or `None` when
-    /// the point lies outside the mesh volume. The bin index is the
-    /// global tetrahedron id -- the same mapping `get_bins_crossed`
-    /// uses -- resolved with yamt's element-BVH point query.
+    /// the point lies outside the mesh volume. The bin is the one
+    /// `get_bins_crossed` uses for that tet, resolved with yamt's
+    /// element-BVH point query.
     pub fn get_bin(&self, position: [f64; 3]) -> Option<usize> {
         self.volumes
             .iter()
             .find_map(|&v| self.mesh.find_element(v, position))
-            .map(|tet_id| tet_id as usize)
+            .map(|tet_id| self.bin_of(tet_id))
     }
 
-    /// Total number of bins (tetrahedra).
+    /// Total number of bins: the volume's tets for a filter on one volume,
+    /// every tet of the mesh for one over several.
     pub fn num_bins(&self) -> usize {
-        self.num_tets
+        self.bins.as_ref().map_or(self.num_tets, |b| b.tets.len())
+    }
+
+    /// The tets of the bins, in bin order.
+    pub fn tets(&self) -> Vec<[u32; 4]> {
+        let all = &self.mesh.topology.tetrahedra;
+        match &self.bins {
+            Some(b) => b.tets.iter().map(|&t| all[t as usize]).collect(),
+            None => all.clone(),
+        }
     }
 
     /// Get the tet volume for a given bin (for normalizing tally results).
     pub fn get_element_volume(&self, bin: usize) -> f64 {
-        self.mesh.tet_volume(bin as yamt::TetrahedronId)
+        self.mesh.tet_volume(self.tet_of_bin(bin))
     }
 
     /// Access the underlying mesh geometry.

@@ -6532,7 +6532,8 @@ class Tally:
     @property
     def unstructured_mesh_connectivity(self) -> typing.Optional[builtins.list[builtins.list[builtins.int]]]:
         r"""
-        Unstructured mesh connectivity (for vtkhdf export). None if no unstructured mesh.
+        Unstructured mesh connectivity (for vtkhdf export), one tet per bin.
+        None if no unstructured mesh.
         """
     @property
     def mean(self) -> builtins.list[builtins.float]:
