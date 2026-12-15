@@ -11,12 +11,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # Debian's python3 is 3.13 with a shared libpython, which the yamc-python test
 # binary links against (ci-rust.yml pins 3.13 for the same reason). firefox-esr
 # is for `wasm-pack test --firefox`, the cross gcc for the aarch64 check,
-# openmpi for the MPI job.
+# openmpi and libclang (mpi-sys runs bindgen) for the MPI job.
 RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         build-essential pkg-config cmake curl ca-certificates git rsync xz-utils \
         python3 python3-dev python3-venv libpython3-dev libhdf5-dev \
         firefox-esr gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
-        libopenmpi-dev openmpi-bin \
+        libopenmpi-dev openmpi-bin libclang-dev \
     && rm -rf /var/lib/apt/lists/*
 
 RUN curl -fsSL "https://github.com/astral-sh/uv/releases/latest/download/uv-$(uname -m)-unknown-linux-gnu.tar.gz" \
@@ -33,7 +33,9 @@ RUN curl -fsSL -o /tmp/rustup-init "https://static.rust-lang.org/rustup/dist/$(u
 
 RUN curl -fsSL "https://github.com/cargo-bins/cargo-binstall/releases/latest/download/cargo-binstall-$(uname -m)-unknown-linux-musl.tgz" \
     | tar -xz -C /root/.cargo/bin \
-    && cargo binstall -y --locked cargo-nextest wasm-pack cargo-about@0.9.0
+    && cargo binstall -y --locked cargo-nextest wasm-pack \
+    && cargo install --locked --features cli cargo-about@0.9.0 \
+    && cargo nextest --version && wasm-pack --version && cargo about --version
 
 # The system libraries Playwright's Chromium needs. The browsers themselves
 # are fetched at run time, at each lockfile's version, into the cache volume.
