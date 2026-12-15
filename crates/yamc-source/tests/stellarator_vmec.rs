@@ -586,6 +586,8 @@ fn fitted_shape_drives_the_source() {
             pedestal: 0.8,
         },
         fuel: vec![(FuelIon::Deuterium, 0.5), (FuelIon::Tritium, 0.5)],
+        start_angle: 0.0,
+        rotation_angle: std::f64::consts::TAU,
     };
     let sources = plasma.sources().unwrap();
     let mut rng = StdRng::seed_from_u64(9);

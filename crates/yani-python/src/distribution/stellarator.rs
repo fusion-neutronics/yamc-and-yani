@@ -374,6 +374,13 @@ impl PyFluxShell {
 ///     pedestal_rho: ``rho`` of the pedestal, between 0 and 1.
 ///     fuel: Fuel species as keys ('D', 'T') and atom fractions as values,
 ///             which must sum to 1. Defaults to 50:50 D-T.
+///     start_angle: Toroidal angle at which the plasma starts, in radians.
+///             Defaults to 0.
+///     rotation_angle: Toroidal extent of the plasma, in radians. Negative
+///             extends the plasma the other way from ``start_angle``.
+///             Defaults to the whole torus. A sector model, such as half a
+///             field period between stellarator boundaries, needs the source
+///             cut to the same sector.
 ///
 /// Returns:
 ///     list[NeutronSource]: One source per (radial shell, reaction).
@@ -419,6 +426,8 @@ impl PyFluxShell {
         ion_temperature_separatrix,
         pedestal_rho,
         fuel = None,
+        start_angle = 0.0,
+        rotation_angle = std::f64::consts::TAU,
     )
 )]
 pub fn py_stellarator_source(
@@ -435,6 +444,8 @@ pub fn py_stellarator_source(
     ion_temperature_separatrix: f64,
     pedestal_rho: f64,
     fuel: Option<HashMap<String, f64>>,
+    start_angle: f64,
+    rotation_angle: f64,
 ) -> PyResult<Vec<PyNeutronSource>> {
     let plasma = StellaratorPlasma {
         shape: shape.inner,
@@ -452,6 +463,8 @@ pub fn py_stellarator_source(
             pedestal: pedestal_rho,
         },
         fuel: parse_fuel(fuel)?,
+        start_angle,
+        rotation_angle,
     };
     Ok(plasma
         .sources()

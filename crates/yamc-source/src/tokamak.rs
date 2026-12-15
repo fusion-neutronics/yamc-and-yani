@@ -777,7 +777,7 @@ impl TokamakPlasma {
             );
         }
 
-        let (phi_low, phi_high) = self.toroidal_bounds();
+        let [phi_low, phi_high] = toroidal_sector(self.start_angle, self.rotation_angle)?;
         let phi = Univariate::Uniform(Uniform::new(phi_low, phi_high)?);
 
         let mut sources = Vec::new();
@@ -807,19 +807,6 @@ impl TokamakPlasma {
             }
         }
         Ok(sources)
-    }
-
-    /// The toroidal sector as an ascending `(low, high)` pair of angles. The
-    /// angles are not wrapped into `[0, 2*pi)`: a ring source takes the sine
-    /// and cosine of whatever it samples, so a sector crossing the seam needs
-    /// no special case.
-    fn toroidal_bounds(&self) -> (f64, f64) {
-        let end = self.start_angle + self.rotation_angle;
-        if self.rotation_angle < 0.0 {
-            (end, self.start_angle)
-        } else {
-            (self.start_angle, end)
-        }
     }
 
     /// Check the parameters that [`TokamakPlasma::sources`] relies on, so a
@@ -881,18 +868,7 @@ impl TokamakPlasma {
                 return Err(format!("{name} must not be negative (got {value})"));
             }
         }
-        if !(-TAU..=TAU).contains(&self.start_angle) {
-            return Err(format!(
-                "start_angle must be between -2*pi and 2*pi (got {})",
-                self.start_angle
-            ));
-        }
-        if !(-TAU..=TAU).contains(&self.rotation_angle) || self.rotation_angle == 0.0 {
-            return Err(format!(
-                "rotation_angle must be a non-zero value between -2*pi and 2*pi (got {})",
-                self.rotation_angle
-            ));
-        }
+        toroidal_sector(self.start_angle, self.rotation_angle)?;
         if self.mesh_resolution.0 == 0 || self.mesh_resolution.1 == 0 {
             return Err(format!(
                 "mesh_resolution must be positive in both directions (got {:?})",
@@ -923,4 +899,29 @@ fn bin_index(value: f64, low: f64, high: f64, bins: usize) -> Option<usize> {
     }
     let position = (value - low) / (high - low) * bins as f64;
     Some((position as usize).min(bins - 1))
+}
+
+/// The toroidal sector from `start` through `rotation` (radians) as an
+/// ascending `[low, high]` pair, checked: `start` in `[-2 pi, 2 pi]` and
+/// `rotation` non-zero in `[-2 pi, 2 pi]`, negative extending the sector the
+/// other way. The angles are not wrapped into `[0, 2 pi)`: samplers take the
+/// sine and cosine of whatever they draw, so a sector crossing the seam needs
+/// no special case.
+pub(crate) fn toroidal_sector(start: f64, rotation: f64) -> Result<[f64; 2], String> {
+    if !(-TAU..=TAU).contains(&start) {
+        return Err(format!(
+            "start_angle must be between -2*pi and 2*pi (got {start})"
+        ));
+    }
+    if !(-TAU..=TAU).contains(&rotation) || rotation == 0.0 {
+        return Err(format!(
+            "rotation_angle must be a non-zero value between -2*pi and 2*pi (got {rotation})"
+        ));
+    }
+    let end = start + rotation;
+    Ok(if rotation < 0.0 {
+        [end, start]
+    } else {
+        [start, end]
+    })
 }

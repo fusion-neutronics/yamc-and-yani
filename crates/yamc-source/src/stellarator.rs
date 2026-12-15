@@ -38,7 +38,8 @@ use crate::distribution::check_finite;
 use crate::distribution::energy::fusion_neutron_spectrum;
 use crate::source::{Source, SourceEnergyDistribution, SourceSpatialDistribution};
 use crate::tokamak::{
-    fusion_reactions, neutron_source_density, validate_fuel, FuelIon, PlasmaProfiles,
+    fusion_reactions, neutron_source_density, toroidal_sector, validate_fuel, FuelIon,
+    PlasmaProfiles,
 };
 
 /// Radial shells the plasma is split into. Each costs one source per
@@ -305,7 +306,7 @@ impl StellaratorShape {
 
     /// Plasma volume (cm^3).
     pub fn volume(&self) -> f64 {
-        let grid = AngularGrid::new(self);
+        let grid = AngularGrid::new(self, [0.0, TAU]);
         let mut surface = Surface::default();
         let mut volume = 0.0;
         for shell in 0..SHELLS {
@@ -323,7 +324,7 @@ impl StellaratorShape {
     fn check_geometry(&self) -> Result<(), String> {
         let (l_max, _, _) = self.resolution();
         let n_rho = (2 * l_max + 8).max(16);
-        let grid = AngularGrid::new(self);
+        let grid = AngularGrid::new(self, [0.0, TAU]);
         let mut surface = Surface::default();
         let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
         for i in 1..=n_rho {
@@ -446,11 +447,17 @@ fn radial_sum(alpha: i32, terms: &[(i32, f64)], rho: f64) -> (f64, f64) {
     (sum, d_sum)
 }
 
-/// A shape tabulated on the angular grid over one field period on which the
-/// trapezoid rule integrates `R * tau` exactly: it is a trigonometric
-/// polynomial of degree at most `3 |m|max` in theta and `3 |n|max` in
-/// `N zeta`, and the grid has more points than that.
+/// A shape tabulated on the angular grid over one field period. `R * tau` is
+/// a trigonometric polynomial of degree at most `3 |m|max` in theta and
+/// `3 |n|max` in `N zeta`: the theta points integrate it exactly, and the
+/// zeta points, more than twice its degree, give its exact harmonics in zeta,
+/// which integrate exactly over any toroidal sector.
 struct AngularGrid {
+    n_theta: usize,
+    n_zeta: usize,
+    nfp: f64,
+    /// Toroidal sector `[low, high]` (radians) the volume is taken over.
+    sector: [f64; 2],
     points: usize,
     r: TabulatedSeries,
     z: TabulatedSeries,
@@ -474,9 +481,9 @@ impl Surface {
 }
 
 impl AngularGrid {
-    fn new(shape: &StellaratorShape) -> Self {
+    fn new(shape: &StellaratorShape, sector: [f64; 2]) -> Self {
         let (_, m_max, n_max) = shape.resolution();
-        let (n_theta, n_zeta) = ((4 * m_max + 8).max(32), (4 * n_max + 8).max(16));
+        let (n_theta, n_zeta) = ((4 * m_max + 8).max(32), (6 * n_max + 8).max(16));
         let period = TAU / shape.num_field_periods as f64;
         let thetas: Vec<f64> = (0..n_theta)
             .map(|i| TAU * i as f64 / n_theta as f64)
@@ -486,6 +493,10 @@ impl AngularGrid {
             .collect();
         let nfp = shape.num_field_periods;
         Self {
+            n_theta,
+            n_zeta,
+            nfp: nfp as f64,
+            sector,
             points: n_theta * n_zeta,
             r: TabulatedSeries::new(&shape.r_modes, &shape.r_lmn, nfp, &thetas, &zetas),
             z: TabulatedSeries::new(&shape.z_modes, &shape.z_lmn, nfp, &thetas, &zetas),
@@ -507,17 +518,36 @@ impl AngularGrid {
         self.z.surface(rho, &mut s.z, &mut s.z_rho, &mut s.z_theta);
     }
 
-    /// At `rho`: the volume derivative `dV/drho` (full torus, unsigned) and
-    /// the largest `|R * tau| / rho` over the grid.
+    /// At `rho`: the volume derivative `dV/drho` over the sector (unsigned)
+    /// and the largest `|R * tau| / rho` over the grid.
     fn stats(&self, rho: f64, s: &mut Surface) -> (f64, f64) {
         self.surface(rho, s);
-        let (mut sum, mut peak) = (0.0, 0.0_f64);
+        let n = self.n_zeta;
+        // Theta integral at each zeta point (points run zeta fastest).
+        let mut g = vec![0.0; n];
+        let mut peak = 0.0_f64;
         for p in 0..self.points {
             let f = s.jacobian(p);
-            sum += f;
+            g[p % n] += f * TAU / self.n_theta as f64;
             peak = peak.max(f.abs());
         }
-        ((sum * TAU * TAU / self.points as f64).abs(), peak / rho)
+        // Integrate g's harmonics in `N zeta` over the sector.
+        let [lo, hi] = self.sector;
+        let mut volume = g.iter().sum::<f64>() / n as f64 * (hi - lo);
+        for k in 1..n.div_ceil(2) {
+            let (mut a, mut b) = (0.0, 0.0);
+            for (j, gj) in g.iter().enumerate() {
+                let (sj, cj) = (TAU * (k * j) as f64 / n as f64).sin_cos();
+                a += gj * cj;
+                b += gj * sj;
+            }
+            let kn = k as f64 * self.nfp;
+            volume += 2.0 / n as f64
+                * (a * ((kn * hi).sin() - (kn * lo).sin())
+                    - b * ((kn * hi).cos() - (kn * lo).cos()))
+                / kn;
+        }
+        (volume.abs(), peak / rho)
     }
 }
 
@@ -617,6 +647,8 @@ pub struct FluxShell {
     pub emission: [f64; 2],
     /// Upper bound of `S(rho) R |tau| / rho` over the shell.
     pub majorant: f64,
+    /// Toroidal sector `[low, high]` (radians) the shell is sampled in.
+    pub sector: [f64; 2],
 }
 
 #[derive(Deserialize)]
@@ -625,6 +657,7 @@ struct FluxShellData {
     rho: [f64; 2],
     emission: [f64; 2],
     majorant: f64,
+    sector: [f64; 2],
 }
 
 impl TryFrom<FluxShellData> for FluxShell {
@@ -652,36 +685,37 @@ impl TryFrom<FluxShellData> for FluxShell {
                 d.majorant
             ));
         }
+        let [low, high] = d.sector;
+        toroidal_sector(low, high - low)?;
         Ok(Self {
             shape: d.shape,
             rho: d.rho,
             emission: d.emission,
             majorant: d.majorant,
+            sector: d.sector,
         })
     }
 }
 
 impl FluxShell {
     /// Sample a position (cm). `rho` is proposed with density `~ rho` (the
-    /// volume element vanishes linearly on the axis), the angles uniformly,
-    /// and accepted against the majorant; the field period is then chosen at
-    /// random.
+    /// volume element vanishes linearly on the axis), theta and the toroidal
+    /// angle uniformly over the sector, and accepted against the majorant.
     pub fn sample<R: Rng + ?Sized>(&self, rng: &mut R) -> [f64; 3] {
-        let periods = self.shape.num_field_periods;
-        let period = TAU / periods as f64;
+        let period = TAU / self.shape.num_field_periods as f64;
+        let [phi_lo, phi_hi] = self.sector;
         let [lo, hi] = self.rho;
         let (lo2, hi2) = (lo * lo, hi * hi);
         loop {
             let rho = (lo2 + rng.random::<f64>() * (hi2 - lo2)).sqrt();
             let theta = TAU * rng.random::<f64>();
-            let zeta = period * rng.random::<f64>();
-            let p = self.shape.point(rho, theta, zeta);
+            let phi = phi_lo + (phi_hi - phi_lo) * rng.random::<f64>();
+            let p = self.shape.point(rho, theta, phi.rem_euclid(period));
             let t = (rho - lo) / (hi - lo);
             let emission = self.emission[0] + t * (self.emission[1] - self.emission[0]);
             // NaN when rho is exactly 0, which the comparison rejects.
             let density = emission * p.jacobian().abs() / rho;
             if rng.random::<f64>() * self.majorant < density {
-                let phi = zeta + period * rng.random_range(0..periods) as f64;
                 let (s, c) = phi.sin_cos();
                 return [p.r * c, p.r * s, p.z];
             }
@@ -696,6 +730,11 @@ pub struct StellaratorPlasma {
     pub profiles: PlasmaProfiles,
     /// Fuel species and their atom fractions, which must sum to 1.
     pub fuel: Vec<(FuelIon, f64)>,
+    /// Toroidal angle at which the plasma sector starts (radians).
+    pub start_angle: f64,
+    /// Toroidal extent of the plasma sector (radians). Negative extends the
+    /// sector the other way from `start_angle`.
+    pub rotation_angle: f64,
 }
 
 impl StellaratorPlasma {
@@ -706,6 +745,7 @@ impl StellaratorPlasma {
         self.profiles.validate()?;
         validate_fuel(&self.fuel)?;
         let reactions = fusion_reactions(&self.fuel)?;
+        let sector = toroidal_sector(self.start_angle, self.rotation_angle)?;
         let profiles = &self.profiles;
         let emission = |rho: f64, reactants, pair_factor: f64| {
             let density = profiles.ion_density(rho);
@@ -718,7 +758,7 @@ impl StellaratorPlasma {
 
         // Angular statistics at each shell edge and Gauss point, shared by
         // every reaction.
-        let grid = AngularGrid::new(&self.shape);
+        let grid = AngularGrid::new(&self.shape, sector);
         let mut surface = Surface::default();
         let mut shells = Vec::with_capacity(SHELLS);
         for index in 0..SHELLS {
@@ -764,6 +804,7 @@ impl StellaratorPlasma {
                         rho: [*lo, *hi],
                         emission: ends,
                         majorant: MAJORANT_MARGIN * ends[0].max(ends[1]) * peak,
+                        sector,
                     },
                 ));
             }
