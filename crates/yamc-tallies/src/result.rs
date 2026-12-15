@@ -974,7 +974,9 @@ pub struct StatisticalChecks {
     pub tail_slope_ok: Option<bool>,
     /// Mean shows no systematic drift over the last half of the run.
     pub mean_stable: Option<bool>,
-    /// Relative error decreasing over the last half of the run.
+    /// Relative error decreasing over the last half of the run: it never
+    /// rises between two points by more than 5%, or than its own sampling
+    /// noise explains (see [`NOISE_ALPHA`]).
     pub relative_error_decreasing: Option<bool>,
     /// Relative error falling as `1/sqrt(N)` over the last half of the run.
     pub relative_error_rate_ok: Option<bool>,
@@ -983,8 +985,9 @@ pub struct StatisticalChecks {
     /// Variance of the variance falling as `1/N` over the last half of the run.
     pub variance_of_variance_rate_ok: Option<bool>,
     /// The figure of merit per history, `1 / (R² N)`, within a factor of 2
-    /// over the last half of the run, so the verdict does not depend on how
-    /// fast the machine ran.
+    /// over the last half of the run, or every point's within its own
+    /// sampling noise of the last one's. Judged per history, so the verdict
+    /// does not depend on how fast the machine ran.
     pub figure_of_merit_stable: Option<bool>,
 }
 
@@ -995,8 +998,10 @@ impl StatisticalChecks {
     /// how a run with no stop condition decides it has converged.
     ///
     /// `family` is how many of these checks are judged together (one per
-    /// tally when a run must pass them for every tally). The mean-drift test
-    /// is Bonferroni-corrected for it, so the family as a whole keeps the 5%
+    /// tally when a run must pass them for every tally, one per bin when it
+    /// must pass them for every bin). The mean-drift test, and the noise
+    /// allowance of the relative-error trend and figure-of-merit checks, are
+    /// Bonferroni-corrected for it, so the family as a whole keeps the 5%
     /// false-alarm rate of a single test; `1` is a lone tally's own verdict.
     pub fn aggregate(
         agg: &crate::welford::AggMoments,
@@ -1116,15 +1121,157 @@ fn trend_checks(
     if half.len() < 3 {
         return (None, None, None, None);
     }
-    let res: Vec<f64> = half.iter().map(|p| p.relative_error).collect();
-    let vovs: Vec<f64> = half.iter().map(|p| p.variance_of_variance).collect();
-    let foms: Vec<f64> = half.iter().map(fom_per_history).collect();
     (
         mean_drift_check(half, family),
-        Some(is_non_increasing(&res)),
-        Some(is_non_increasing(&vovs)),
-        is_roughly_constant(&foms),
+        Some(relative_error_decreasing(half, family)),
+        Some(variance_of_variance_decreasing(half)),
+        figure_of_merit_stable(half, family),
     )
+}
+
+/// The points of the last half of the run's histories: those from half the
+/// last point's count on. A run that stops on its checks takes a checkpoint
+/// every quarter more histories, so the last half of its points reaches back
+/// up to a thousandfold in histories; a rise there, followed by that much
+/// falling, says nothing about the estimate now.
+fn last_half_of_run(half: &[ConvergencePoint]) -> &[ConvergencePoint] {
+    let Some(last) = half.last() else {
+        return half;
+    };
+    &half[half.partition_point(|p| 2 * p.n_histories < last.n_histories)..]
+}
+
+/// Whether the variance of the variance fell over the last half of the
+/// run's histories ([`last_half_of_run`]): the last point's no more than 5%
+/// above the first one's with a variance of the variance. Judged end to end
+/// rather than step by step, since it is set by the largest scores and jumps
+/// at every one: a healthy bin's halves as the histories double, and a jump
+/// that lifts it above where it was half the run ago is a large score the
+/// run has not yet outgrown.
+fn variance_of_variance_decreasing(half: &[ConvergencePoint]) -> bool {
+    let run = last_half_of_run(half);
+    let Some(first) = run.iter().find(|p| p.variance_of_variance > 0.0) else {
+        return true;
+    };
+    run.last()
+        .is_none_or(|last| last.variance_of_variance <= first.variance_of_variance * 1.05)
+}
+
+/// Family-wise false-failure rate of the relative-error trend and
+/// figure-of-merit checks' noise allowance: 5%, as the mean-drift test.
+///
+/// A bin's relative error `R` moves between checkpoints by the noise of its
+/// variance estimate as well as by its `1/sqrt(N)` fall. Judged against fixed
+/// tolerances alone (a 5% rise, a factor of 2), a bin whose variance is
+/// still poorly known (a sparse voxel, a rarely reached energy group) fails at
+/// some point of the last half, and of hundreds of bins judged together one
+/// nearly always has, so a run that must pass them for every bin never stops.
+/// So each of those checks also passes when the movement is within `z` of its
+/// standard deviation, `z` the normal quantile at this rate over `family`
+/// times the number of points or steps judged. Where the noise is small the
+/// fixed tolerance is the wider one, and the checks judge as before.
+const NOISE_ALPHA: f64 = 0.05;
+
+/// The standard normal quantile `z` with `P(Z > z) = alpha`. A per-bin run
+/// asks for the same few at every bin of every checkpoint, so they are cached.
+fn normal_quantile_above(alpha: f64) -> f64 {
+    use statrs::distribution::{ContinuousCDF, Normal};
+    thread_local! {
+        static Z: std::cell::RefCell<rustc_hash::FxHashMap<u64, f64>> = Default::default();
+    }
+    Z.with(|z| {
+        *z.borrow_mut().entry(alpha.to_bits()).or_insert_with(|| {
+            Normal::new(0.0, 1.0)
+                .expect("unit normal")
+                .inverse_cdf(1.0 - alpha)
+        })
+    })
+}
+
+/// Variance of `ln R` at a point from the sampling noise of the variance `R`
+/// is estimated from: the variance of the variance `V` is that estimate's
+/// relative variance, so `ln R` moves by about `sqrt(V) / 2`. `V` falls as
+/// `1 / N`, so the last point's, from the most histories, also gives every
+/// earlier point's; the larger of that and the point's own is taken, since a
+/// point early in a sparse bin's history rests on a few scores and its own
+/// understates it. 0 when unknown.
+///
+/// Between two points `a` and `b` of one run, `ln(R sqrt(N))` differs by
+/// noise of variance `c_a (1 - N_a / N_b)`, `c_a` this at `a`: the histories
+/// up to `a` are shared.
+fn ln_rel_err_variance(p: &ConvergencePoint, last: &ConvergencePoint) -> f64 {
+    let own = |q: &ConvergencePoint| {
+        let v = q.variance_of_variance;
+        if v.is_finite() && v > 0.0 {
+            v
+        } else {
+            0.0
+        }
+    };
+    let scaled = if p.n_histories > 0 {
+        own(last) * last.n_histories as f64 / p.n_histories as f64
+    } else {
+        0.0
+    };
+    own(p).max(scaled) / 4.0
+}
+
+/// Whether the relative error never rises between consecutive points over
+/// the last half of the run's histories by more than 5%, or than its own
+/// noise explains: its rise above the `1/sqrt(N)` fall within `z` standard
+/// deviations (see [`NOISE_ALPHA`]), judged one-sided over the steps.
+///
+/// The steps judged are those of [`last_half_of_run`], not every step of the
+/// last half of the points. A point
+/// where the bin had not yet scored twice (a relative error of 0) has no
+/// error to judge, so the steps from it are skipped: a bin that first scores
+/// late is not failed for its error rising from 0.
+fn relative_error_decreasing(half: &[ConvergencePoint], family: usize) -> bool {
+    let Some(last) = half.last() else {
+        return true;
+    };
+    let steps: Vec<(&ConvergencePoint, &ConvergencePoint)> = last_half_of_run(half)
+        .windows(2)
+        .map(|w| (&w[0], &w[1]))
+        .filter(|(a, b)| {
+            a.relative_error > 0.0 && b.relative_error.is_finite() && b.n_histories > a.n_histories
+        })
+        .collect();
+    let z = normal_quantile_above(NOISE_ALPHA / (family.max(1) * steps.len().max(1)) as f64);
+    steps.iter().all(|(a, b)| {
+        let rise = (b.relative_error / a.relative_error).ln();
+        if rise <= 1.05f64.ln() {
+            return true;
+        }
+        let shared = a.n_histories as f64 / b.n_histories as f64;
+        let excess = rise - 0.5 * shared.ln();
+        excess <= z * ((1.0 - shared) * ln_rel_err_variance(a, last)).sqrt()
+    })
+}
+
+/// Whether the figure of merit per history stays within a factor of 2 over
+/// the last half, or else every point's is within its own noise of the last
+/// point's: `ln FOM = -2 ln R - ln N`, so two points' differ by noise of
+/// standard deviation twice `ln R`'s, judged two-sided over the points (see
+/// [`NOISE_ALPHA`]). `None` when no point has one (a tally that has not
+/// scored has nothing to judge).
+fn figure_of_merit_stable(half: &[ConvergencePoint], family: usize) -> Option<bool> {
+    let foms: Vec<f64> = half.iter().map(fom_per_history).collect();
+    if is_roughly_constant(&foms)? {
+        return Some(true);
+    }
+    let judged: Vec<(&ConvergencePoint, f64)> = half
+        .iter()
+        .zip(foms)
+        .filter(|(_, f)| f.is_finite() && *f > 0.0)
+        .collect();
+    let &(last, last_fom) = judged.last()?;
+    let z = normal_quantile_above(NOISE_ALPHA / (2 * family.max(1) * judged.len()) as f64);
+    Some(judged.iter().all(|&(p, fom)| {
+        let fresh = 1.0 - p.n_histories as f64 / last.n_histories as f64;
+        (fom / last_fom).ln().abs()
+            <= 2.0 * z * (fresh.max(0.0) * ln_rel_err_variance(p, last)).sqrt()
+    }))
 }
 
 /// The figure of merit per history, `1 / (R² N)`, that the checks judge, or
@@ -1266,10 +1413,6 @@ fn mean_drift_check(points: &[ConvergencePoint], family: usize) -> Option<bool> 
         })
     });
     Some(slope.abs() <= critical * standard_error)
-}
-
-fn is_non_increasing(v: &[f64]) -> bool {
-    v.windows(2).all(|w| w[1] <= w[0] * 1.05 + 1e-300)
 }
 
 /// Whether the positive values stay within a factor of 2, or `None` when
@@ -2118,6 +2261,130 @@ mod tests {
         assert_eq!(c.relative_error_decreasing, Some(true));
         assert_eq!(c.variance_of_variance_decreasing, Some(true));
         assert_eq!(c.figure_of_merit_stable, Some(true));
+    }
+
+    /// The trend checks of a history alone, judged as one of `family`.
+    fn trends(h: &[ConvergencePoint], family: usize) -> StatisticalChecks {
+        StatisticalChecks::aggregate(&crate::welford::AggMoments::ZERO, 0.0, h, family)
+    }
+
+    /// `n` checkpoints a quarter more histories apart from 1000, as a run
+    /// that stops on its checks takes them, with a relative error falling as
+    /// `1/sqrt(N)` from 0.5 and a variance of the variance falling as `1/N`
+    /// to `vov_last` at the last point.
+    fn quarter_steps(n: usize, vov_last: f64) -> Vec<ConvergencePoint> {
+        let counts: Vec<u64> = (0..n)
+            .map(|k| (1000.0 * 1.25f64.powi(k as i32)) as u64)
+            .collect();
+        let last = *counts.last().unwrap() as f64;
+        counts
+            .iter()
+            .map(|&c| {
+                let n = c as f64;
+                ConvergencePoint {
+                    n_histories: c,
+                    mean: 2.0,
+                    relative_error: 0.5 * (1000.0 / n).sqrt(),
+                    variance_of_variance: vov_last * last / n,
+                    figure_of_merit: 0.0,
+                    tail_slope: 0.0,
+                    elapsed_secs: 0.0,
+                }
+            })
+            .collect()
+    }
+
+    /// A rise in the relative error that the bin's own variance of the
+    /// variance explains passes; the same rise in a bin whose variance is
+    /// well known fails. Issue #133: a sparse bin's error moves by the noise
+    /// of its variance, and judged against 5% alone, some bin of hundreds
+    /// always failed and a run with no stop condition never stopped.
+    #[test]
+    fn a_rise_in_the_error_within_its_own_noise_passes() {
+        for (vov, decreasing) in [(0.15, true), (1e-4, false)] {
+            let mut h = quarter_steps(30, vov);
+            // A 20% rise at the last step, as one large score gives.
+            h.last_mut().unwrap().relative_error *= 1.2 * 1.25f64.sqrt();
+            assert_eq!(
+                trends(&h, 400).relative_error_decreasing,
+                Some(decreasing),
+                "variance of the variance {vov}"
+            );
+        }
+    }
+
+    /// The decreasing checks judge the last half of the run's histories. On
+    /// checkpoints a quarter apart, the last half of the points reaches back
+    /// a hundredfold here, and a rise that far back, followed by that much
+    /// falling, says nothing about the estimate now.
+    #[test]
+    fn a_rise_before_half_the_run_is_not_judged() {
+        let mut h = quarter_steps(30, 1e-4);
+        let n = h.len();
+        // A fourfold rise between the 21st and 22nd points, a tenth of the
+        // last point's histories.
+        for p in &mut h[..n - 8] {
+            p.relative_error /= 4.0;
+            p.variance_of_variance /= 4.0;
+        }
+        let c = trends(&h, 1);
+        assert_eq!(c.relative_error_decreasing, Some(true));
+        assert_eq!(c.variance_of_variance_decreasing, Some(true));
+        // The same between the 28th and 29th, in the last half of the run.
+        for p in &mut h[..n - 2] {
+            p.relative_error /= 4.0;
+            p.variance_of_variance /= 4.0;
+        }
+        let c = trends(&h, 1);
+        assert_eq!(c.relative_error_decreasing, Some(false));
+        assert_eq!(c.variance_of_variance_decreasing, Some(false));
+    }
+
+    /// A bin that first scores late has a relative error of 0 at the points
+    /// before (nothing to judge), and is not failed for its error rising
+    /// from 0.
+    #[test]
+    fn a_bin_that_first_scores_late_is_not_failed_for_it() {
+        let mut h = quarter_steps(20, 1e-3);
+        for p in &mut h[..14] {
+            p.relative_error = 0.0;
+            p.variance_of_variance = 0.0;
+        }
+        let c = trends(&h, 1);
+        assert_eq!(c.relative_error_decreasing, Some(true));
+        assert_eq!(c.variance_of_variance_decreasing, Some(true));
+    }
+
+    /// The variance of the variance is judged end to end over the last half
+    /// of the run: a jump it has since fallen back from passes, one that
+    /// leaves it above where it was half the run ago does not.
+    #[test]
+    fn variance_of_variance_is_judged_end_to_end() {
+        let mut h = quarter_steps(30, 1e-3);
+        let n = h.len();
+        h[n - 3].variance_of_variance *= 1.5;
+        h[n - 2].variance_of_variance *= 1.3;
+        assert_eq!(trends(&h, 1).variance_of_variance_decreasing, Some(true));
+        h[n - 1].variance_of_variance *= 2.5;
+        assert_eq!(trends(&h, 1).variance_of_variance_decreasing, Some(false));
+    }
+
+    /// The figure of merit per history of an early point far from the last
+    /// one's passes when the bin's variance was then too poorly known to say
+    /// otherwise, and fails when it was well known.
+    #[test]
+    fn figure_of_merit_is_judged_against_its_noise() {
+        for (vov, stable) in [(0.02, true), (1e-5, false)] {
+            let mut h = quarter_steps(30, vov);
+            let n = h.len();
+            // Threefold in the figure of merit at the first point judged.
+            h[n / 2].relative_error /= 3f64.sqrt();
+            assert_eq!(
+                trends(&h, 400).figure_of_merit_stable,
+                Some(stable),
+                "variance of the variance {vov}"
+            );
+        }
     }
 
     /// A ten-snapshot history whose relative error and variance of the

@@ -5475,6 +5475,10 @@ impl Model {
             let mut convergence_state: Option<(yamc_tallies::ConvergenceStatus, usize)> = None;
             let mut next_status = 0.0_f64;
             let mut hard_warned = false;
+            // When every scored bin's error first projected as converged,
+            // and whether the run has warned that a check still holds it.
+            let mut errors_met_at: Option<u64> = None;
+            let mut held_warned = false;
             let mut bin_convergence =
                 until_converged.then(|| yamc_tallies::BinConvergence::new(settings.convergence));
             if until_converged && is_root && self.verbose.summary {
@@ -6400,6 +6404,34 @@ impl Model {
                                     format_secs(eta)
                                 );
                             }
+                        }
+                        // Warn once when every scored bin's error has
+                        // converged but a check still holds the run, after
+                        // four times the histories that took.
+                        if status.needed.is_some_and(|n| n <= done) {
+                            errors_met_at.get_or_insert(done);
+                        }
+                        if let (false, Some(met), Some((ti, bin, check))) =
+                            (held_warned, errors_met_at, status.holding)
+                            && is_root
+                            && elapsed >= 60.0
+                            && done >= 4 * met
+                        {
+                            held_warned = true;
+                            let name = tallies[ti].name.as_deref().unwrap_or("(unnamed)");
+                            let what = if settings.convergence.needs_higher_moments() {
+                                "relative error and variance of the variance"
+                            } else {
+                                "relative error"
+                            };
+                            eprintln!(
+                                "Warning: every scored bin's {what} reached 0.10 by {met} \
+                                 particles, but after {done} tally '{name}' bin {bin} still \
+                                 does not pass '{check}'. Its scores may hold rare large \
+                                 values the run has not yet outgrown. Variance reduction \
+                                 (weight windows) speeds this up, or set total_particles, \
+                                 max_runtime or a convergence target to stop sooner."
+                            );
                         }
                     }
                 }
@@ -8241,7 +8273,13 @@ fn convergence_eta(
     done: u64,
     elapsed: f64,
 ) -> String {
-    let checks = format!("statistical checks {}/{n_checks} passing", status.passing);
+    let checks = match status.holding {
+        Some((_, _, check)) => format!(
+            "statistical checks {}/{n_checks} passing, waiting on '{check}'",
+            status.passing
+        ),
+        None => format!("statistical checks {}/{n_checks} passing", status.passing),
+    };
     match status.needed {
         Some(n) if n > done && done > 0 => format!(
             ", ETA ~{} ({checks})",
