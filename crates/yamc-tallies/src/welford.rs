@@ -1952,8 +1952,8 @@ mod tests {
             }
         }
         // Replica 0 folds as the nominal does.
-        for b in 0..2 {
-            assert!((r.row(b)[0] / 3.0 - t.mean[b]).abs() < 1e-12);
+        for (b, m) in t.mean.iter().enumerate() {
+            assert!((r.row(b)[0] / 3.0 - m).abs() < 1e-12);
         }
     }
 
