@@ -1149,12 +1149,14 @@ class DoseResult:
     def data_standard_deviation(self) -> typing.Optional[typing.Any]:
         r"""
         The nuclear-data uncertainty on `mean`, same shape, when
-        ``time_correct_tally`` was given ``data_uncertainty``; ``None``
-        otherwise. From the half-lives behind the time-correction factors and
-        the decay photon spectrum normalisations that scale each emitter's
-        tally, with an emitter's gamma and x-ray normalisations drawn
-        independently: the lower end of the range ``data_standard_deviation_correlated``
-        closes.
+        ``time_correct_tally`` or ``yamc.simulate_shutdown_dose`` was given
+        ``data_uncertainty``; ``None`` otherwise. From ``time_correct_tally``,
+        the half-lives behind the time-correction factors and the decay photon
+        spectrum normalisations that scale each emitter's tally, with an
+        emitter's gamma and x-ray normalisations drawn independently: the
+        lower end of the range ``data_standard_deviation_correlated`` closes.
+        From ``simulate_shutdown_dose``, the cross sections as well (see
+        there).
         """
     @property
     def data_standard_deviation_standard_error(self) -> typing.Optional[typing.Any]:
@@ -11779,7 +11781,7 @@ def set_verbose(value: typing.Sequence[builtins.str]) -> None:
     warns whatever this is.
     """
 
-def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, method: builtins.str = 'n1s', mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | None = None, max_runtime: float | tuple[float, str] | None = None, weight_windows: typing.Optional[ShutdownDoseWeightWindows] = None) -> builtins.dict[builtins.str, DoseResult]:
+def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, method: builtins.str = 'n1s', mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | None = None, max_runtime: float | tuple[float, str] | None = None, weight_windows: typing.Optional[ShutdownDoseWeightWindows] = None, data_uncertainty: typing.Optional[DataUncertainty] = None) -> builtins.dict[builtins.str, DoseResult]:
     r"""
     Simulate the shutdown dose rate of a machine over its irradiation and
     cooling schedule, in one transport run.
@@ -11833,6 +11835,21 @@ def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typin
     With R2S, ``standard_deviation`` is the photon transport's statistical error given
     the solved inventories; the neutron transport's is not included.
     
+    With ``data_uncertainty``, the dose's nuclear-data uncertainty is drawn
+    too, ``samples`` replicas (32 when not set) in the one run, and reported
+    as ``.data_standard_deviation`` and ``.total_standard_deviation``.
+    With N1S each history carries a likelihood-ratio weight per replica from
+    the neutron cross sections (transport and the reactions that make each
+    emitter), and each replica's dose is time corrected with that replica's
+    half-lives and decay photon normalisations. With R2S each region's
+    inventory is solved per replica as ``Model.transmute`` solves it (cross
+    sections, flux spectrum, half-lives, branching, yields), and each decay
+    photon carries its emission rate in every replica over the nominal one
+    through the photon transport; the decay photon spectra are held at
+    nominal, and a ``mesh`` is not yet supported. Either way the replicas'
+    spread is taken with the Monte Carlo noise in it removed, and the
+    correlation between radionuclides and steps is kept.
+    
     Args:
         model: The machine: geometry (with bodies to move), materials, and
             the neutron source of pulses that give none. Its tallies are not
@@ -11863,6 +11880,9 @@ def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typin
             model, schedule and tallies; the model must then carry no weight
             windows of its own. ``None`` runs with the model's weight windows,
             if it carries any, else analog.
+        data_uncertainty: A ``DataUncertainty`` to draw the nuclear data
+            with; it must include ``cross_sections`` in its ``sources`` (the
+            default, every source). ``None`` draws nothing.
     
     Returns:
         ``{tally name: DoseResult}``, each with one row per schedule step:
@@ -11873,7 +11893,10 @@ def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typin
         ``standard_deviation`` can be trusted, and ``.diagnose()`` returns what the run
         found: what the weight windows did, and the steps a few histories
         carry (``step_undersampled``), with what to change. The run prints
-        the warnings.
+        the warnings. With ``data_uncertainty``, ``.data_standard_deviation``,
+        ``.total_standard_deviation`` (the two in quadrature) and
+        ``.data_uncertainty_info`` (``samples``, ``sources``,
+        ``not_perturbed``, ``half_lives_perturbed``).
     
     Examples:
         >>> plug = yamc.Body(name="plug", cells=plug_cells)

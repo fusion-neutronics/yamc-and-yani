@@ -4609,7 +4609,7 @@ impl Model {
             Some(StagedRun::ShutdownDose { plan, options, out }) => {
                 (Some(plan), Some(options), Some(out), None)
             }
-            Some(StagedRun::Cells(c)) => (None, None, None, Some(c)),
+            Some(StagedRun::Cells { source, out }) => (None, None, Some(out), Some(source)),
         };
         let threads = settings.threads;
         let start_time = crate::util::timer::Timer::start();
@@ -4726,7 +4726,11 @@ impl Model {
         // Nuclear-data replica weights: refuse what they do not carry yet, and
         // load covariance before the tables are prepared from the same data.
         if let Some(data) = &settings.data_uncertainty {
-            self.validate_data_uncertainty(data, transmutation_tallies.is_some())?;
+            self.validate_data_uncertainty(
+                data,
+                transmutation_tallies.is_some(),
+                dose_plan.is_some() || cell_source.is_some(),
+            )?;
             self.load_covariance_for_replicas()?;
         }
 
@@ -4819,9 +4823,12 @@ impl Model {
         });
         let data_load_secs = prepared?;
 
-        // The draws, tabulated per material for the transport loop.
-        let replica_ctx = match &settings.data_uncertainty {
-            Some(data) => Some(crate::transport::replica::ReplicaContext::new(
+        // The draws, tabulated per material for the transport loop. An R2S
+        // source's photons carry their replicas' activation from birth, and
+        // photon data moves nothing, so its run needs no draws.
+        let cell_replicas = cell_source.and_then(|c| c.replicas());
+        let replica_ctx = match (&settings.data_uncertainty, cell_replicas) {
+            (Some(data), _) => Some(crate::transport::replica::ReplicaContext::new(
                 self.geometry.materials(),
                 // A transmutation's replicas are its own tally's; the model's
                 // tallies are scored at nominal alongside (see
@@ -4835,7 +4842,8 @@ impl Model {
                 data.replicas,
                 data.seed,
             )?),
-            None => None,
+            (None, Some(r)) => Some(crate::transport::replica::ReplicaContext::photons(r)),
+            (None, None) => None,
         };
 
         // Clear any accumulation left over from a previous run.
@@ -4929,6 +4937,20 @@ impl Model {
                 .collect(),
             None => Vec::new(),
         };
+        // An R2S source's tallies, folded by emitter (its photons' class)
+        // onto one row: the dose and each emitter's share.
+        let cell_folds = match cell_source {
+            Some(c) => Some(
+                tallies
+                    .iter()
+                    .map(|t| {
+                        yamc_tallies::welford::ClassFold::new(t.num_bins(), 1, c.classes())
+                            .map(Arc::new)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            None => None,
+        };
         // A shutdown dose run's classes, over every radionuclide the N1S
         // data can stamp on a decay photon.
         let dose = match (dose_plan, &dose_options) {
@@ -5007,7 +5029,8 @@ impl Model {
         // alone, so the model's tallies keep no replica sums.
         let replica_tallies = settings
             .data_uncertainty
-            .filter(|_| transmutation_tallies.is_none());
+            .filter(|_| transmutation_tallies.is_none())
+            .or(cell_replicas.map(|replicas| TransportDataUncertainty { seed: 0, replicas }));
         if let Some(data) = &settings.data_uncertainty {
             let bins: usize = if replica_tallies.is_some() {
                 welford_tally_num_bins.iter().sum()
@@ -5070,10 +5093,13 @@ impl Model {
                 // A shutdown dose run takes the statistics of each
                 // history's time-corrected dose, by class, rather than
                 // of its raw tallies.
-                let state = match &dose {
-                    Some(d) => state
+                let state = match (&dose, &cell_folds) {
+                    (Some(d), _) => state
                         .with_class_folds(&d.folds.iter().cloned().map(Some).collect::<Vec<_>>())?,
-                    None => state,
+                    (None, Some(f)) => {
+                        state.with_class_folds(&f.iter().cloned().map(Some).collect::<Vec<_>>())?
+                    }
+                    (None, None) => state,
                 };
                 // A run stopping on convergence at the strict level keeps
                 // each bin's largest scores for its tail slope.
@@ -5722,8 +5748,11 @@ impl Model {
                                     };
                                     particle.alive = true;
                                     // Every replica starts at the source with
-                                    // the nominal's weight.
-                                    if let Some(r) = replica_ctx.as_ref() {
+                                    // the nominal's weight, unless the source
+                                    // gave it the replicas' own.
+                                    if let Some(r) = replica_ctx.as_ref()
+                                        && particle.replica.is_none()
+                                    {
                                         particle.replica = Some(r.source_state());
                                     }
                                     particle_bank.add_source_particle(particle, source_seed);
@@ -5798,6 +5827,9 @@ impl Model {
                                         rng.reseed(yamc_rng::expand_seed(seed));
                                         let mut particle = d.source_particle(self, stage, rng);
                                         particle.alive = true;
+                                        if let Some(r) = replica_ctx.as_ref() {
+                                            particle.replica = Some(r.source_state());
+                                        }
                                         particle_bank.add_source_particle(particle, seed);
                                         particle_bank.record_extra_lineages(1);
                                         if tracker.should_track() {
@@ -6602,14 +6634,23 @@ impl Model {
                 // folded.
                 // Under MPI the folded statistics fold across ranks as any
                 // tally's do, and the class sums, being sums, add.
-                if let (Some(out), Some(d)) = (dose_out.take(), &dose) {
-                    let mut per_tally = std::mem::take(&mut global_stats.per_tally);
-                    fold_stats_across_ranks(&mpi_ctx, &mut per_tally);
-                    let mut run = d.finish(per_tally);
-                    for sums in &mut run.class_sums {
-                        *sums = sum_class_sums(&mpi_ctx, std::mem::take(sums));
+                if let Some(out) = dose_out.take() {
+                    let run = match (&dose, cell_source, &cell_folds) {
+                        (Some(d), _, _) => {
+                            Some(d.finish(std::mem::take(&mut global_stats.per_tally)))
+                        }
+                        (None, Some(c), Some(f)) => {
+                            Some(c.finish(std::mem::take(&mut global_stats.per_tally), f))
+                        }
+                        _ => None,
+                    };
+                    if let Some(mut run) = run {
+                        fold_stats_across_ranks(&mpi_ctx, &mut run.per_tally);
+                        for sums in &mut run.class_sums {
+                            *sums = sum_class_sums(&mpi_ctx, std::mem::take(sums));
+                        }
+                        *out = Some(run);
                     }
-                    *out = Some(run);
                 }
                 // Under MPI each rank's Welford state covers only its own
                 // particle range. Gather the per-rank raw (mean, m2, n)

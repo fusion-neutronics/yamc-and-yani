@@ -375,3 +375,50 @@ def test_a_quiet_model_prints_nothing(method, capfd):
     _dose(_model(), [yamc.Pulse(rate=1e12, duration=(1, "h")), yamc.Cooldown(duration=(1, "h"))],
           method=method)
     assert capfd.readouterr().out == ""
+
+
+def _has_covariance():
+    return os.path.isfile(os.path.join("tests", "Fe56.arrow", "covariance.arrow"))
+
+
+@pytest.mark.parametrize("sources", [None, ["cross_sections"]])
+@pytest.mark.parametrize("method", ["n1s", "r2s"])
+def test_data_uncertainty_leaves_the_dose_and_adds_its_sigma(method, sources):
+    """The draws ride on replica weights beside the nominal run, so the dose is the one a
+    run without them gives; each step that scores gains a nuclear-data sigma, from the
+    Fe56(n,p) cross section that makes the Mn56 and from its half-life."""
+    if not _has_covariance():
+        pytest.skip("Fe56 fixture carries no covariance")
+    steps = [yamc.Pulse(rate=1e12, duration=(1, "h")), yamc.Cooldown(duration=(1, "h"))]
+    tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
+    def run(**kw):
+        return yamc.simulate_shutdown_dose(
+            _shell(), yamc.PulseSchedule(steps), tallies=[tally], total_particles=PARTICLES, seed=3,
+            method=method, **kw)["dose"]
+
+    plain = run()
+    drawn = run(data_uncertainty=yamc.DataUncertainty(seed=1, samples=8, sources=sources))
+    assert plain.data_standard_deviation is None
+    assert np.allclose(drawn.mean, plain.mean, rtol=1e-12, atol=0)
+    data, total = np.array(drawn.data_standard_deviation), np.array(drawn.total_standard_deviation)
+    assert data.shape == np.array(drawn.mean).shape
+    assert np.all(data[np.array(drawn.mean) > 0] > 0)
+    assert np.allclose(total, np.hypot(data, drawn.standard_deviation))
+    info = drawn.data_uncertainty_info
+    assert info["samples"] == 8 and "cross_sections" in info["sources"]
+    # The per-volume conversion carries the sigmas too.
+    assert drawn.to("uSv/h").data_standard_deviation is not None
+
+
+def test_data_uncertainty_refusals():
+    steps = yamc.PulseSchedule([yamc.Pulse(rate=1e12, duration=(1, "h"))])
+    tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
+    with pytest.raises(ValueError, match="convergence"):
+        yamc.simulate_shutdown_dose(_shell(), steps, tallies=[tally], total_particles=10,
+                                    data_uncertainty=yamc.DataUncertainty(convergence=0.1))
+    with pytest.raises(ValueError, match="cross_sections"):
+        yamc.simulate_shutdown_dose(_shell(), steps, tallies=[tally], total_particles=10,
+                                    data_uncertainty=yamc.DataUncertainty(sources=["half_life"]))
+    with pytest.raises(ValueError, match="mesh"):
+        yamc.simulate_shutdown_dose(_shell(), steps, tallies=[tally], total_particles=10, method="r2s",
+                                    mesh=MESH, data_uncertainty=yamc.DataUncertainty(samples=4))
