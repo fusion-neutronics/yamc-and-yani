@@ -9,12 +9,14 @@
 //! Bins are flat window bins, `group * num_voxels + voxel`, the order of
 //! `lower_bounds` and of the weight-window maps.
 
+use rayon::prelude::*;
 use std::collections::BTreeMap;
 
 use yamc_particle::particle::Particle;
 use yamc_particle::ParticleType;
 use yamc_physics::util::bank::WeightWindowCounts;
 
+use crate::geometry::backend::GeometryKind;
 use crate::variance_reduction::{WeightWindowBounds, WindowCoverage};
 use crate::ww_maps::{Side, WeightWindowMap};
 
@@ -145,8 +147,13 @@ fn kind(p: ParticleType) -> String {
 
 /// Checks of the windows that need no transport: against the source particles
 /// `births` (sampled on a stream of their own) and against the windows' own
-/// shape.
-pub fn check_windows(windows: &[&WeightWindowBounds], births: &[Particle]) -> Vec<Finding> {
+/// shape. With the model's `geometry`, bins without a window are counted only
+/// in voxels that hold material, since void and the space outside need none.
+pub fn check_windows(
+    windows: &[&WeightWindowBounds],
+    births: &[Particle],
+    geometry: Option<&GeometryKind>,
+) -> Vec<Finding> {
     // One split makes at most max_split copies and one roulette raises a
     // weight at most max_split-fold, so a source particle further than this
     // from its window is still outside it after its first collision.
@@ -189,7 +196,7 @@ pub fn check_windows(windows: &[&WeightWindowBounds], births: &[Particle]) -> Ve
         }
         out.extend(steep_neighbours(ww));
         out.extend(steep_groups(ww));
-        out.extend(missing_windows(ww));
+        out.extend(missing_windows(ww, geometry));
 
         let born: Vec<_> = births.iter().filter(|b| b.particle_type == p).collect();
         if born.is_empty() {
@@ -423,28 +430,67 @@ fn steep_groups(ww: &WeightWindowBounds) -> Option<Finding> {
     )
 }
 
+/// Which voxels of `ww`'s mesh hold material: each is probed at its centre
+/// and at the eight points halfway from it to its corners, so a voxel that a
+/// material only partly fills counts.
+pub fn material_voxels(ww: &WeightWindowBounds, geometry: &GeometryKind) -> Vec<bool> {
+    let [nx, ny, _] = ww.mesh.shape();
+    let (lo, hi) = (ww.mesh.lower_left(), ww.mesh.upper_right());
+    let shape = ww.mesh.shape();
+    let width: [f64; 3] = std::array::from_fn(|i| (hi[i] - lo[i]) / shape[i] as f64);
+    (0..ww.num_voxels())
+        .into_par_iter()
+        .map(|v| {
+            let index = [v % nx, (v / nx) % ny, v / (nx * ny)];
+            let centre: [f64; 3] =
+                std::array::from_fn(|i| lo[i] + (index[i] as f64 + 0.5) * width[i]);
+            (0..9).any(|k| {
+                let p: [f64; 3] = std::array::from_fn(|i| {
+                    let side = if k == 0 {
+                        0.0
+                    } else if (k - 1) >> i & 1 == 1 {
+                        0.25
+                    } else {
+                        -0.25
+                    };
+                    centre[i] + side * width[i]
+                });
+                geometry
+                    .find_cell_index((p[0], p[1], p[2]))
+                    .is_some_and(|c| geometry.material_at(c, p, || 0.5).0.is_some())
+            })
+        })
+        .collect()
+}
+
 /// Bins without a window (a negative lower bound), where particles run
-/// analog: usually voxels the generation never reached.
-fn missing_windows(ww: &WeightWindowBounds) -> Option<Finding> {
+/// analog: usually voxels the generation never reached. With `geometry`, only
+/// bins in voxels that hold material count.
+fn missing_windows(ww: &WeightWindowBounds, geometry: Option<&GeometryKind>) -> Option<Finding> {
     let nv = ww.num_voxels();
+    let material = geometry.map(|g| material_voxels(ww, g));
+    let counted = |b: usize| material.as_ref().is_none_or(|m| m[b % nv]);
     let missing: Vec<(usize, f64)> = ww
         .lower_bounds
         .iter()
         .enumerate()
-        .filter(|&(_, &l)| l < 0.0)
+        .filter(|&(b, &l)| l < 0.0 && counted(b))
         .map(|(b, _)| (b, 0.0))
         .collect();
     if missing.is_empty() {
         return None;
     }
-    let share = missing.len() as f64 / ww.lower_bounds.len().max(1) as f64;
+    let voxels = material
+        .as_ref()
+        .map_or(nv, |m| m.iter().filter(|&&x| x).count());
+    let share = missing.len() as f64 / (voxels * ww.n_groups()).max(1) as f64;
     let k = kind(ww.particle);
     let mut per_group = String::new();
     if ww.n_groups() > 1 {
         let counts: Vec<String> = (0..ww.n_groups())
             .map(|g| {
                 let n = missing.iter().filter(|(b, _)| b / nv == g).count();
-                format!("{:.0}%", 100.0 * n as f64 / nv as f64)
+                format!("{:.0}%", 100.0 * n as f64 / voxels.max(1) as f64)
             })
             .collect();
         per_group = format!(" (by group: {})", counts.join(", "));
@@ -454,17 +500,27 @@ fn missing_windows(ww: &WeightWindowBounds) -> Option<Finding> {
     } else {
         Severity::Info
     };
+    let (bins, caveat) = if material.is_some() {
+        ("window bins in material", "")
+    } else {
+        (
+            "window bins",
+            "Bins outside the geometry or in void need none. Inside material they are \
+             usually",
+        )
+    };
+    let advice = "where the generation never reached: run it longer, or with a lower \
+                  relative_error target.";
     let mut finding = Finding::new("missing_windows", severity, Some(ww.particle))
         .message(format!(
-            "{:.1}% of the {k} window bins have no window{per_group}; particles there run \
-             analog.",
+            "{:.1}% of the {k} {bins} have no window{per_group}; particles there run analog.",
             100.0 * share
         ))
-        .suggest(
-            "Bins outside the geometry or in void need none. Inside material they are \
-             usually where the generation never reached: run it longer, or with a lower \
-             relative_error target.",
-        )
+        .suggest(if caveat.is_empty() {
+            format!("They are usually {advice}")
+        } else {
+            format!("{caveat} {advice}")
+        })
         .value("bins", missing.len() as f64)
         .value("share", share);
     // Listed in bin order: the shape of the gap matters more than an order.
@@ -1750,6 +1806,82 @@ mod tests {
         f.iter().map(|f| f.code.as_str()).collect()
     }
 
+    /// A steel ball in a void sphere, under a 8x8x8 box of 5 cm window voxels
+    /// that has windows only near the ball: the bins in the void and in the
+    /// box's corners outside the geometry need none, so with the geometry the
+    /// check is silent, and a bin in the steel without a window is reported
+    /// out of the voxels that hold material alone.
+    #[test]
+    fn bins_without_material_need_no_window() {
+        use crate::geo::{BoundaryType, HalfspaceType, Region, Surface};
+        use crate::geometry::cell::Cell;
+        use crate::geometry::Geometry;
+        use std::collections::HashMap;
+        use std::sync::Arc;
+        let sphere = |r: f64, id: usize, b: Option<BoundaryType>| {
+            Arc::new(Surface::sphere(0.0, 0.0, 0.0, r, Some(id), b))
+        };
+        let (inner, outer) = (
+            sphere(10.0, 1, None),
+            sphere(20.0, 2, Some(BoundaryType::Vacuum)),
+        );
+        let steel = yamc_materials::material::Material::new(
+            HashMap::from([("Fe56".into(), 1.0)]),
+            "atom",
+            "g/cm3",
+            Some(7.87),
+        )
+        .unwrap();
+        let cells = vec![
+            Cell::new(
+                Some(1),
+                Region::new_from_halfspace(HalfspaceType::Below(inner.clone())),
+                None,
+                Some(0),
+            ),
+            Cell::new(
+                Some(2),
+                Region::new_from_halfspace(HalfspaceType::Above(inner))
+                    .intersection(&Region::new_from_halfspace(HalfspaceType::Below(outer))),
+                None,
+                None,
+            ),
+        ];
+        let geometry = GeometryKind::Csg(Geometry::new(cells, vec![Arc::new(steel)]).unwrap());
+        let mut ww = window(vec![1.0; 512], None);
+        ww.mesh = RegularRectangularMesh::new([-20.0; 3], [20.0; 3], [8, 8, 8]);
+        let centre = |v: usize| [v % 8, (v / 8) % 8, v / 64].map(|i| -17.5 + 5.0 * i as f64);
+        for (v, l) in ww.lower_bounds.iter_mut().enumerate() {
+            if centre(v).iter().map(|c| c * c).sum::<f64>().sqrt() > 15.0 {
+                *l = -1.0;
+            }
+        }
+        let held = material_voxels(&ww, &geometry);
+        assert!(held
+            .iter()
+            .enumerate()
+            .all(|(v, &h)| !h || ww.lower_bounds[v] > 0.0));
+        assert!(held.iter().filter(|&&h| h).count() < 512 / 4);
+        // Without the geometry most of the box looks unwindowed.
+        assert_eq!(
+            codes(&check_windows(&[&ww], &[], None)),
+            ["missing_windows"]
+        );
+        assert!(check_windows(&[&ww], &[], Some(&geometry)).is_empty());
+        // A voxel of steel without a window is counted against the steel alone.
+        let steel_voxel = (0..512).find(|&v| held[v]).unwrap();
+        ww.lower_bounds[steel_voxel] = -1.0;
+        let f = check_windows(&[&ww], &[], Some(&geometry));
+        assert_eq!(codes(&f), ["missing_windows"]);
+        assert!(
+            f[0].message.contains("bins in material"),
+            "{}",
+            f[0].message
+        );
+        let share = 1.0 / held.iter().filter(|&&h| h).count() as f64;
+        assert!((f[0].values["share"] - share).abs() < 1e-12);
+    }
+
     #[test]
     fn a_tally_drawn_from_a_few_roulette_survivors_is_named_with_the_bin() {
         use yamc_tallies::origins::{OriginTally, NO_ORIGIN};
@@ -1845,7 +1977,7 @@ mod tests {
     #[test]
     fn steep_neighbours_names_the_lower_voxel() {
         let ww = window(vec![1.0, 0.5, 0.001, 0.0005], None);
-        let f = check_windows(&[&ww], &[]);
+        let f = check_windows(&[&ww], &[], None);
         assert_eq!(codes(&f), ["steep_neighbours"]);
         assert_eq!(f[0].bins, [2]);
         assert!((f[0].values["worst_ratio"] - 500.0).abs() < 1e-9);
@@ -1856,7 +1988,7 @@ mod tests {
     fn steep_groups_and_missing_windows() {
         // Two voxels, two groups; voxel 1 of group 1 has no window.
         let ww = window(vec![1.0, 0.5, 1e-3, -1.0], Some(vec![1.0, 10.0, 100.0]));
-        let f = check_windows(&[&ww], &[]);
+        let f = check_windows(&[&ww], &[], None);
         assert_eq!(codes(&f), ["steep_groups", "missing_windows"]);
         assert_eq!(f[0].bins, [2]);
         assert_eq!(f[1].bins, [3]);
@@ -1871,7 +2003,7 @@ mod tests {
         let births: Vec<Particle> = (0..10)
             .map(|_| Particle::new([0.5, 0.5, 0.5], [1.0, 0.0, 0.0], 1e6))
             .collect();
-        let f = check_windows(&[&ww], &births);
+        let f = check_windows(&[&ww], &births, None);
         assert_eq!(codes(&f), ["windows_below_source_weight"]);
         assert_eq!(f[0].bins, [0]);
         assert!((f[0].values["factor"] - 200.0).abs() < 1e-9);
