@@ -70,7 +70,7 @@ def build_model(nuclide, **model_kwargs):
         name="neutron_spectrum",
         cells=cell,
         particle="neutron",
-        energy_group_structure=NEUTRON_GROUP_STRUCTURE)
+        energy_bins=NEUTRON_GROUP_STRUCTURE)
 
     model = yamc.Model(
         geometry=geometry,

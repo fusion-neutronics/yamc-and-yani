@@ -78,7 +78,7 @@ def test_r2s_agrees_with_n1s_on_single_step_activation():
     shell = _shell()
     r2s, n1s = _dose(shell, steps), _dose(shell, steps, method="n1s")
     a, b = _total(r2s), _total(n1s)
-    sigma = np.hypot(np.array(r2s.std_dev).sum(axis=1), np.array(n1s.std_dev).sum(axis=1))
+    sigma = np.hypot(np.array(r2s.standard_deviation).sum(axis=1), np.array(n1s.standard_deviation).sum(axis=1))
     assert r2s.times == n1s.times == [3600.0, 7200.0, 7200.0 + 86400.0]
     assert np.all(a > 0) and a[0] > a[1] > a[2]
     assert np.all(np.abs(a - b) < 5 * sigma), (a, b, sigma)
@@ -116,7 +116,7 @@ def test_photon_windows_made_for_a_unit_source_fit_the_decay_photons(capfd):
     windowed = _dose(shell, steps)
     assert "split budget" not in capfd.readouterr().err
     a, b = _total(plain), _total(windowed)
-    sigma = np.hypot(np.array(plain.std_dev).sum(axis=1), np.array(windowed.std_dev).sum(axis=1))
+    sigma = np.hypot(np.array(plain.standard_deviation).sum(axis=1), np.array(windowed.standard_deviation).sum(axis=1))
     assert np.all(a > 0) and np.all(np.abs(a - b) < 5 * sigma), (a, b, sigma)
 
 
@@ -179,7 +179,7 @@ def _mesh_and_cells(model, steps, mesh):
 
 def _assert_agree(by_mesh, cells):
     a, b = _total(by_mesh), _total(cells)
-    sigma = np.hypot(np.array(by_mesh.std_dev).sum(axis=1), np.array(cells.std_dev).sum(axis=1))
+    sigma = np.hypot(np.array(by_mesh.standard_deviation).sum(axis=1), np.array(cells.standard_deviation).sum(axis=1))
     # Both score their rates continuous-energy on the same neutron histories,
     # so what differs is where the photons are born: the noise.
     assert np.all(np.abs(a - b) < 5 * sigma), (a, b, sigma)

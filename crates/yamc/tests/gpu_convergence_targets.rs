@@ -292,7 +292,7 @@ fn single_bin_aggregate_moments_reproduce_the_bin_statistics() {
     assert_eq!(result.n_particles, n);
     let agg = tally.get_agg();
     let mean = tally.get_mean()[0];
-    let std = tally.get_std_dev()[0];
+    let std = tally.get_standard_deviation()[0];
     let agg_std = (agg.m2 / ((agg.n as f64 - 1.0) * agg.n as f64)).sqrt();
     eprintln!(
         "single bin: mean {mean:.6e} vs agg {:.6e}; std {std:.4e} vs agg {agg_std:.4e}; VoV {:.3e}",
@@ -336,7 +336,7 @@ fn fissile_per_source_aggregate_stops_on_the_target_and_matches_the_bin() {
     let agg = tally.get_agg();
     let rel = agg_rel_error(&agg);
     let mean = tally.get_mean()[0];
-    let std = tally.get_std_dev()[0];
+    let std = tally.get_standard_deviation()[0];
     let agg_std = (agg.m2 / ((agg.n as f64 - 1.0) * agg.n as f64)).sqrt();
     eprintln!(
         "U235: stopped after {} sources ({} progeny re-launched), rel err {rel:.4}; \
@@ -377,7 +377,11 @@ fn multi_bin_aggregate_agrees_with_the_cpu() {
     cpu.simulate_transport(&capped(n)).expect("CPU run");
     let (ga, ca) = (gpu_t.get_agg(), cpu_t.get_agg());
     let bin_mean_sum: f64 = gpu_t.get_mean().iter().sum();
-    let bin_var_sum: f64 = gpu_t.get_std_dev().iter().map(|s| s * s).sum::<f64>();
+    let bin_var_sum: f64 = gpu_t
+        .get_standard_deviation()
+        .iter()
+        .map(|s| s * s)
+        .sum::<f64>();
     let agg_var = ga.m2 / ((ga.n as f64 - 1.0) * ga.n as f64);
     eprintln!(
         "multi bin: GPU agg mean {:.6e} (bins sum {bin_mean_sum:.6e}) CPU {:.6e}; \
@@ -505,7 +509,7 @@ fn build_photon_model(
 fn assert_single_bin_identity(label: &str, tally: &Tally, n: u64) {
     let agg = tally.get_agg();
     let mean = tally.get_mean()[0];
-    let std = tally.get_std_dev()[0];
+    let std = tally.get_standard_deviation()[0];
     let agg_std = (agg.m2 / ((agg.n as f64 - 1.0) * agg.n as f64)).sqrt();
     eprintln!(
         "{label}: n {} mean {mean:.6e} vs agg {:.6e}; std {std:.4e} vs agg {agg_std:.4e}",

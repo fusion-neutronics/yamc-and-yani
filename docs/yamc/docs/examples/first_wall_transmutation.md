@@ -84,7 +84,7 @@ transport again at every step on the compositions the burning has reached.
 source = yamc.NeutronSource()
 tbr = yamc.Tally(scores=["H3-production"], cells=blanket, name="tbr")
 damage = yamc.Tally(scores=["damage-energy"], cells=armour, name="armour damage")
-armour_spectrum = yamc.Tally(scores=["flux"], cells=armour, energy_group_structure="CCFE-709", name="armour spectrum")
+armour_spectrum = yamc.Tally(scores=["flux"], cells=armour, energy_bins="CCFE-709", name="armour spectrum")
 model = yamc.Model(geometry=geometry, source=source, tallies=[tbr, damage, armour_spectrum], verbose=[])
 
 neutrons_per_second = 500e6 / (17.59e6 * 1.602176634e-19)

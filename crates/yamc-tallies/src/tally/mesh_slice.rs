@@ -128,7 +128,7 @@ impl Tally {
     fn slice_values(&self, value_type: &str) -> Result<Vec<f64>, String> {
         match value_type {
             "mean" => Ok(self.get_mean()),
-            "standard_deviation" => Ok(self.get_std_dev()),
+            "standard_deviation" => Ok(self.get_standard_deviation()),
             "relative_error" => Ok(self.get_rel_error()),
             _ => Err(format!(
                 "Invalid value_type '{value_type}', must be 'mean', 'standard_deviation', or 'relative_error'"

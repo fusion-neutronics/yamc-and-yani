@@ -35,7 +35,7 @@ pub(crate) struct TallyAccumulator {
 
     /// Per-history Welford global state, installed once at the end
     /// of `Model::simulate_transport` after the rayon fold/reduce
-    /// completes. `get_mean` / `get_std_dev` / `total_mean` /
+    /// completes. `get_mean` / `get_standard_deviation` / `total_mean` /
     /// `total_std` read from this.
     pub(crate) welford_finalized: Mutex<Option<crate::welford::WelfordTallyStats>>,
 

@@ -73,7 +73,7 @@ def _run(geometry, tally):
     results = model.simulate_transport(total_particles=N_PARTICLES, seed=42)
     assert not model.lost_particles, f"run lost particles: {model.lost_particles}"
     result = results[tally]
-    return float(result.aggregate_mean), float(result.aggregate_std_dev)
+    return float(result.aggregate_mean), float(result.aggregate_standard_deviation)
 
 
 def _assert_agrees(label, mesh, csg):

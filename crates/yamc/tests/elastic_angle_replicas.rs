@@ -151,7 +151,7 @@ fn run(material: Material, particles: usize, seed: u64, replicas: bool) -> Arc<T
 }
 
 fn mean_and_error(t: &Tally) -> (f64, f64) {
-    (t.get_mean()[0], t.get_std_dev()[0])
+    (t.get_mean()[0], t.get_standard_deviation()[0])
 }
 
 /// Replica `k`'s mean and its standard error, from a replica run.

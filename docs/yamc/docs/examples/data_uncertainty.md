@@ -53,7 +53,7 @@ geometry = yamc.Geometry([yamc.Cell(region=spheres[0].below, name="plasma"), *ce
 
 tbr = yamc.Tally(scores=["H3-production"], cells=cells[1], name="tbr")
 shield_spectrum = yamc.Tally(
-    scores=["flux"], cells=cells[2], energy_group_structure="CCFE-709", name="shield spectrum"
+    scores=["flux"], cells=cells[2], energy_bins="CCFE-709", name="shield spectrum"
 )
 model = yamc.Model(geometry=geometry, source=yamc.NeutronSource(), tallies=[tbr, shield_spectrum], verbose=[])
 ```
@@ -118,12 +118,12 @@ run = steel.transmute(schedule=schedule, data_uncertainty=yamc.DataUncertainty(s
 
 for step, when in ((2, "a day after shutdown"), (3, "ten years after")):
     activity = run.get_activity_uncertainty(material_id=steel.id, step=step)
-    print(f"{when:>22}: {activity.nominal:.3g} Bq/cm3 +/- {activity.relative_std_dev:.1%} ({activity.replicas} replicas)")
+    print(f"{when:>22}: {activity.nominal:.3g} Bq/cm3 +/- {activity.relative_standard_deviation:.1%} ({activity.replicas} replicas)")
     for nuclide, estimate in sorted(
         run.get_activity_uncertainty(material_id=steel.id, step=step, by_nuclide=True).items(),
         key=lambda kv: -kv[1].nominal,
     )[:3]:
-        print(f"{nuclide:>30}: {estimate.nominal / activity.nominal:5.1%} of it, +/- {estimate.relative_std_dev:.1%}")
+        print(f"{nuclide:>30}: {estimate.nominal / activity.nominal:5.1%} of it, +/- {estimate.relative_standard_deviation:.1%}")
 ```
 
 ```text

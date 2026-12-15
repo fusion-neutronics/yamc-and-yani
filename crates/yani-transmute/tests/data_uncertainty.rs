@@ -590,9 +590,12 @@ fn a_flux_error_moves_the_inventory_on_its_own() {
     let spectra = vec![MultigroupSpectrum {
         boundaries: GROUPS.to_vec(),
         masses: FLUX.iter().map(|f| f / total).collect(),
-        flux_error: Some(yani_transmute::flux_uncertainty::FluxError::RelativeStdDev(
-            vec![0.10; FLUX.len()],
-        )),
+        flux_error: Some(
+            yani_transmute::flux_uncertainty::FluxError::RelativeStandardDeviation(vec![
+                0.10;
+                FLUX.len()
+            ]),
+        ),
     }];
 
     let results = transmute_material(
@@ -651,7 +654,7 @@ fn a_spectrum_without_an_error_is_reported_not_assumed_exact() {
 
     let results = transmute_material(
         &mut material,
-        &spectra(), // no relative_std_dev
+        &spectra(), // no relative_standard_deviation
         &schedule(),
         chain(),
         branch(),
@@ -694,9 +697,12 @@ fn a_source_switched_off_is_named_as_held() {
     let with_sigma = vec![MultigroupSpectrum {
         boundaries: GROUPS.to_vec(),
         masses: FLUX.iter().map(|f| f / total).collect(),
-        flux_error: Some(yani_transmute::flux_uncertainty::FluxError::RelativeStdDev(
-            vec![0.05; FLUX.len()],
-        )),
+        flux_error: Some(
+            yani_transmute::flux_uncertainty::FluxError::RelativeStandardDeviation(vec![
+                0.05;
+                FLUX.len()
+            ]),
+        ),
     }];
     let held = |spectra: &[MultigroupSpectrum], sources: Vec<Source>| {
         let mut material = iron(std::path::Path::new(&dir));
@@ -782,9 +788,11 @@ fn the_inventory_spread_scales_with_the_flux_error() {
         let spectra = vec![MultigroupSpectrum {
             boundaries: GROUPS.to_vec(),
             masses: FLUX.iter().map(|f| f / total).collect(),
-            flux_error: Some(yani_transmute::flux_uncertainty::FluxError::RelativeStdDev(
-                vec![rel; FLUX.len()],
-            )),
+            flux_error: Some(
+                yani_transmute::flux_uncertainty::FluxError::RelativeStandardDeviation(
+                    vec![rel; FLUX.len()],
+                ),
+            ),
         }];
         transmute_material(
             &mut material,

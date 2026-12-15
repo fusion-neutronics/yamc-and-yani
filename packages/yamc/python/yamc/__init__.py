@@ -422,7 +422,7 @@ def _tallyresult_to_xarray(self, field="mean"):
     strength when one is set. Requires xarray (``pip install yamc[xarray]``).
 
     Args:
-        field (str): which field -- ``"mean"`` (default), ``"std_dev"``,
+        field (str): which field -- ``"mean"`` (default), ``"standard_deviation"``,
             ``"rel_err"``, ``"variance"``, or ``"count"``.
     """
     try:
@@ -441,7 +441,7 @@ def _tallyresult_to_xarray(self, field="mean"):
     elif field == "variance" and "units" in attrs:
         attrs["units"] = f"({attrs['units']})2"
     da = xr.DataArray(arr, dims=dims, coords=coords, name=self.tally.name or field, attrs=attrs)
-    if field not in ("mean", "std_dev"):
+    if field not in ("mean", "standard_deviation"):
         if "energy" in da.coords:
             da["energy"].attrs["units"] = "eV"
         return da
@@ -449,10 +449,10 @@ def _tallyresult_to_xarray(self, field="mean"):
 
 
 def _tallyresult_to_dataset(self):
-    """Return ``mean``, ``std_dev`` and ``rel_err`` as one labelled
+    """Return ``mean``, ``standard_deviation`` and ``rel_err`` as one labelled
     ``xarray.Dataset`` sharing the tally's named, coordinate-bearing axes.
 
-    ``mean`` and ``std_dev`` carry ``attrs["units"]`` (see
+    ``mean`` and ``standard_deviation`` carry ``attrs["units"]`` (see
     ``TallyResult.units``), ``rel_err`` is ``"1"``, and the dataset's attrs
     hold the source strength when one is set. Requires xarray
     (``pip install yamc[xarray]``).
@@ -470,7 +470,7 @@ def _tallyresult_to_dataset(self):
     units = {"units": attrs.pop("units")} if "units" in attrs else {}
     data_vars = {
         "mean": (dims, self.to_numpy("mean"), units),
-        "std_dev": (dims, self.to_numpy("std_dev"), units),
+        "standard_deviation": (dims, self.to_numpy("standard_deviation"), units),
         "rel_err": (dims, self.to_numpy("rel_err"), {"units": "1"}),
     }
     return _with_score_units(xr.Dataset(data_vars=data_vars, coords=coords, attrs=attrs), self)

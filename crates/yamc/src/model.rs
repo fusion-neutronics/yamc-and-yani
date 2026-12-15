@@ -2224,7 +2224,7 @@ impl Model {
             .map(|(i, t)| crate::ww_diagnose::TallyEstimate {
                 tally: Self::tally_label(i, t),
                 mean: t.get_mean(),
-                std_dev: t.get_std_dev(),
+                standard_deviation: t.get_standard_deviation(),
                 n_histories: t.get_n_histories(),
             })
             .collect()
@@ -2693,8 +2693,10 @@ impl Model {
     /// voxels. The windows are generated on that mesh in the time left.
     ///
     /// A generator without the importance pass, or with `targets`, gets
-    /// [`Self::default_window_mesh`] without a probe, as does one whose probe
-    /// resolved no importance (after it). The report's `mesh` says which.
+    /// [`Self::default_window_mesh`] without a probe. One whose probe
+    /// resolved no gradient gets the coarsest mesh, about
+    /// [`DEFAULT_WINDOW_MESH_MIN_VOXELS`] near cubes (see
+    /// [`chosen_window_shape`]). The report's `mesh` says which.
     pub fn generate_weight_windows_on_adapted_mesh(
         &self,
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
@@ -2774,16 +2776,11 @@ impl Model {
                 WINDOW_MESH_GRADIENT_QUANTILE,
             )
         });
-        // A probe that resolved no gradient on any axis says nothing about
-        // the voxels' shape: mean-free-path cubes then.
-        chosen.mesh = match gradient.filter(|g| g.iter().any(|&x| x > 0.0)) {
-            Some(g) => yamc_tallies::RegularRectangularMesh::try_new(
-                bb.lower_left,
-                bb.upper_right,
-                adapted_window_shape(extent, g),
-            )?,
-            None => self.default_window_mesh(generator)?,
-        };
+        chosen.mesh = yamc_tallies::RegularRectangularMesh::try_new(
+            bb.lower_left,
+            bb.upper_right,
+            chosen_window_shape(extent, gradient),
+        )?;
         // What the probe left, though never under half the rest's share, so
         // a probe that overran its share leaves the generation time to run.
         let mut rest = settings.clone();
@@ -6581,7 +6578,7 @@ impl Model {
         // actually requested WelfordPerHistory. Combine all per-thread
         // worker states, run the lazy zero-fold, and install per-tally
         // global stats onto each WelfordPerHistory tally so its
-        // `get_mean` / `get_std_dev` / `total_mean` / `total_std` route
+        // `get_mean` / `get_standard_deviation` / `total_mean` / `total_std` route
         // through the per-history Welford state. Tallies using BatchedSumSq
         // or Welford are left alone -- their sum / sum_sq /
         // mean / m2 have already been populated by accumulate_batch in
@@ -6746,7 +6743,7 @@ impl Model {
                 .map(|(label, t)| crate::ww_diagnose::TallyEstimate {
                     tally: label,
                     mean: t.get_mean(),
-                    std_dev: t.get_std_dev(),
+                    standard_deviation: t.get_standard_deviation(),
                     n_histories: t.get_n_histories(),
                 })
                 .collect();
@@ -6933,7 +6930,7 @@ impl Model {
                     }
                 } else {
                     let mean = result.aggregate_mean();
-                    let std = result.aggregate_std_dev();
+                    let std = result.aggregate_standard_deviation();
                     let rel = result.aggregate_relative_error() * 100.0;
                     println!(
                         "  {name}: mean={mean:.4e} +/- {std:.2e} ({rel:.1}% r.e.)  FOM={agg:.3e}  VOV={:.2e}  checks={verdict}",
@@ -7657,8 +7654,10 @@ pub struct WindowMeshAdaptation {
     /// Along x, y and z, the importance gradient (e-folds per cm) below
     /// which [`WINDOW_MESH_GRADIENT_QUANTILE`] of the response crossed the
     /// probe's voxel faces; zero along an axis no response crossed. `None`
-    /// without a probe or when it resolved no importance, and the mesh is
-    /// [`Model::default_window_mesh`].
+    /// without a probe, when the mesh is [`Model::default_window_mesh`], or
+    /// when the probe resolved no importance. Without a gradient on any axis
+    /// the mesh is the coarsest, about [`DEFAULT_WINDOW_MESH_MIN_VOXELS`]
+    /// near cubes.
     pub gradient: Option<[f64; 3]>,
     /// The chosen mesh's voxel widths along x, y and z, cm.
     pub widths: [f64; 3],
@@ -7803,6 +7802,26 @@ const IMPORTANCE_MERGE_MIN_SCORED: u64 = 30;
 fn near_cubes(extent: [f64; 3], voxels: usize) -> [usize; 3] {
     let h = (extent.iter().product::<f64>() / voxels.max(1) as f64).cbrt();
     extent.map(|e| ((e / h).round() as usize).max(1))
+}
+
+/// The voxels along x, y and z of the mesh
+/// [`Model::generate_weight_windows_on_adapted_mesh`] chooses over a bounding
+/// box of `extent` from its probe's `gradient` (see [`adapted_window_shape`]).
+///
+/// A probe that resolved no gradient, with no importance at all (`None`) or
+/// none between neighbouring bins on any axis, met a problem too deep for its
+/// [`WINDOW_MESH_PROBE_VOXELS`] voxels in a fifth of the time, and says
+/// nothing about the voxels' shape. The rest of the generation then gets the
+/// coarsest mesh, about [`DEFAULT_WINDOW_MESH_MIN_VOXELS`] near cubes, so its
+/// passes spread their histories over the fewest bins. On the quarter-density
+/// tokamak (#137) mean-free-path cubes there, at the voxel limit, left the
+/// deep voxels without windows, and the importance pass under them reached
+/// neither detector or only one; on 12 x 12 x 7 voxels it reached both.
+fn chosen_window_shape(extent: [f64; 3], gradient: Option<[f64; 3]>) -> [usize; 3] {
+    match gradient {
+        Some(g) if g.iter().any(|&x| x > 0.0) => adapted_window_shape(extent, g),
+        _ => near_cubes(extent, DEFAULT_WINDOW_MESH_MIN_VOXELS),
+    }
 }
 
 /// Along x, y and z, the gradient of `windows` on `mesh` (e-folds per cm)
@@ -8187,7 +8206,7 @@ impl DeGVRPass {
                 let mean = t.get_mean();
                 let errors = mean
                     .iter()
-                    .zip(t.get_std_dev())
+                    .zip(t.get_standard_deviation())
                     .filter(|(m, _)| **m != 0.0)
                     .map(|(m, s)| s / m.abs())
                     .collect();
@@ -8564,6 +8583,24 @@ mod tests {
         assert!(n >= DEFAULT_WINDOW_MESH_MIN_VOXELS, "{shape:?}");
         assert_eq!(shape[0], shape[2]);
         assert_eq!(near_cubes([200.0, 100.0, 50.0], 8_000), [40, 20, 10]);
+    }
+
+    #[test]
+    fn a_probe_that_resolved_no_gradient_leaves_the_coarsest_mesh() {
+        // The quarter-density tokamak's bounding box: 42 m across, 26 m high.
+        let extent = [4200.0, 4200.0, 2600.0];
+        let shape = chosen_window_shape(extent, None);
+        assert_eq!(shape, [12, 12, 7]);
+        let n: usize = shape.iter().product();
+        assert!(n.abs_diff(DEFAULT_WINDOW_MESH_MIN_VOXELS) * 10 < DEFAULT_WINDOW_MESH_MIN_VOXELS);
+        // An importance without a gradient on any axis says no more.
+        assert_eq!(chosen_window_shape(extent, Some([0.0; 3])), shape);
+        // A gradient sets the shape.
+        let g = [0.005; 3];
+        assert_eq!(
+            chosen_window_shape(extent, Some(g)),
+            adapted_window_shape(extent, g)
+        );
     }
 
     #[test]

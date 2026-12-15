@@ -303,7 +303,7 @@ for step in range(1, results.num_steps + 1):
     if step_results is not None:
         print(results.times[step], step_results[tbr].mean, step_results[tbr].standard_deviation)
 
-tbrs, std_devs = results.tally_evolution(tbr)   # per source particle, one list per transport step
+tbrs, standard_deviations = results.tally_evolution(tbr)   # per source particle, one list per transport step
 ```
 
 ``tally_results(step)`` returns the whole ``TransportResults`` of that step's
@@ -542,10 +542,10 @@ uncertain = model.simulate_transmutation(
     total_particles=5000,
     data_uncertainty=yamc.DataUncertainty(sources=["statistical"]),
 )
-for nuclide, reaction, target, rate, std_dev in (
+for nuclide, reaction, target, rate, standard_deviation in (
     uncertain.get_reaction_rate_uncertainty(material_id=material.id, step=1) or []
 ):
-    print(nuclide, reaction, target, rate, std_dev)   # 1/s per atom
+    print(nuclide, reaction, target, rate, standard_deviation)   # 1/s per atom
 ```
 
 A reaction total has a ``target`` of ``None`` and an isomeric partial names its

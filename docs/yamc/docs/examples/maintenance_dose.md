@@ -191,7 +191,7 @@ cooling steps.
 ```python
 steps = ["1 d after shutdown", "plug pulled out", "shield up", "plug in storage"]
 mean = at_worker.mean[1:, 0]
-std = at_worker.std_dev[1:, 0]
+std = at_worker.standard_deviation[1:, 0]
 for name, m, s in zip(steps, mean, std):
     print(f"{name:>20}: {m:7.3g} +/- {s:.2g} Sv/h")
 ```

@@ -14,7 +14,7 @@ use crate::material::PyMaterial;
 /// A quantity's value, and the spread the nuclear-data ensemble puts on it.
 ///
 /// ``nominal`` is the unperturbed run, and is present whether or not
-/// uncertainty was asked for. ``mean`` and ``std_dev`` are ``None`` below two
+/// uncertainty was asked for. ``mean`` and ``standard_deviation`` are ``None`` below two
 /// replicas: a spread over fewer than two samples is unmeasured, not zero, and
 /// reporting it as zero would read as a quantity known exactly.
 ///
@@ -22,9 +22,9 @@ use crate::material::PyMaterial;
 /// spectrum, and the decay heat through its gamma part) has a range rather
 /// than one spread when the ``"decay_photon_lines"`` source is on, because
 /// the decay data do not state how a nuclide's photon intensities are
-/// correlated. ``std_dev`` is the lower end, every unstated correlation taken
-/// as zero, and ``std_dev_correlated`` the upper end, every one taken as one;
-/// ``std_dev_range`` gives both. For any other quantity, or with the source
+/// correlated. ``standard_deviation`` is the lower end, every unstated correlation taken
+/// as zero, and ``standard_deviation_correlated`` the upper end, every one taken as one;
+/// ``standard_deviation_range`` gives both. For any other quantity, or with the source
 /// off, the two are equal.
 #[gen_stub_pyclass]
 #[pyclass(name = "Estimate", frozen)]
@@ -55,29 +55,29 @@ impl PyEstimate {
 
     /// The ensemble's sample standard deviation, or None below two replicas.
     ///
-    /// The lower end of ``std_dev_range``: where the ``"decay_photon_lines"``
+    /// The lower end of ``standard_deviation_range``: where the ``"decay_photon_lines"``
     /// source is drawn, the correlations the decay data leave unstated
     /// between a nuclide's photon intensities are taken as zero, which is the
     /// evaluation read literally.
     #[getter]
-    fn std_dev(&self) -> Option<f64> {
-        self.inner.std_dev
+    fn standard_deviation(&self) -> Option<f64> {
+        self.inner.standard_deviation
     }
 
     /// The ensemble's sample standard deviation with those correlations taken
     /// as one, or None below two replicas: within each nuclide the lines of a
     /// spectrum, the spectrum's normalisation and its lines, and its gamma and
-    /// x-ray spectra all move together. The upper end of ``std_dev_range``.
+    /// x-ray spectra all move together. The upper end of ``standard_deviation_range``.
     ///
-    /// Evaluated on the same inventories as ``std_dev``, so the two differ by
-    /// the line data alone. Equal to ``std_dev`` for activity, or when the
+    /// Evaluated on the same inventories as ``standard_deviation``, so the two differ by
+    /// the line data alone. Equal to ``standard_deviation`` for activity, or when the
     /// ``"decay_photon_lines"`` source is not drawn.
     #[getter]
-    fn std_dev_correlated(&self) -> Option<f64> {
-        self.inner.std_dev_correlated
+    fn standard_deviation_correlated(&self) -> Option<f64> {
+        self.inner.standard_deviation_correlated
     }
 
-    /// ``(std_dev, std_dev_correlated)``, the range every non-negative
+    /// ``(standard_deviation, standard_deviation_correlated)``, the range every non-negative
     /// correlation between a nuclide's photon intensities gives, or None below
     /// two replicas.
     ///
@@ -85,32 +85,35 @@ impl PyEstimate {
     /// unstated is a shared normalisation, which moves every line it scales
     /// the same way and cannot anticorrelate them.
     #[getter]
-    fn std_dev_range(&self) -> Option<(f64, f64)> {
-        Some((self.inner.std_dev?, self.inner.std_dev_correlated?))
+    fn standard_deviation_range(&self) -> Option<(f64, f64)> {
+        Some((
+            self.inner.standard_deviation?,
+            self.inner.standard_deviation_correlated?,
+        ))
     }
 
-    /// ``std_dev`` as a fraction of ``nominal``, or None if either is absent.
+    /// ``standard_deviation`` as a fraction of ``nominal``, or None if either is absent.
     #[getter]
-    fn relative_std_dev(&self) -> Option<f64> {
-        self.inner.relative_std_dev()
+    fn relative_standard_deviation(&self) -> Option<f64> {
+        self.inner.relative_standard_deviation()
     }
 
-    /// ``std_dev_correlated`` as a fraction of ``nominal``, or None if either
+    /// ``standard_deviation_correlated`` as a fraction of ``nominal``, or None if either
     /// is absent.
     #[getter]
-    fn relative_std_dev_correlated(&self) -> Option<f64> {
-        self.inner.relative_std_dev_correlated()
+    fn relative_standard_deviation_correlated(&self) -> Option<f64> {
+        self.inner.relative_standard_deviation_correlated()
     }
 
-    /// The standard error of ``std_dev``: how far another ensemble of the
+    /// The standard error of ``standard_deviation``: how far another ensemble of the
     /// same size could put it, or None below four replicas.
     ///
     /// It allows for a heavy tail, ``Var(s^2) = s^4 (2/(n-1) + kappa/n)`` with
     /// ``kappa`` the sample excess kurtosis, so a lognormal-tailed quantity
     /// reads as less settled than a Gaussian one at the same replica count.
     #[getter]
-    fn std_dev_standard_error(&self) -> Option<f64> {
-        self.inner.std_dev_standard_error
+    fn standard_deviation_standard_error(&self) -> Option<f64> {
+        self.inner.standard_deviation_standard_error
     }
 
     /// How many replicas the ensemble held.
@@ -124,7 +127,7 @@ impl PyEstimate {
     /// Read it beside ``mean`` where a channel's relative sigma is near one or
     /// above. Such a cross section is drawn from a lognormal whose median is
     /// ``1/sqrt(1 + sigma**2)`` of its mean (0.01 at sigma = 100), so its
-    /// spread comes from a few very large draws: ``mean`` and ``std_dev``
+    /// spread comes from a few very large draws: ``mean`` and ``standard_deviation``
     /// rest on the replicas that drew one, and ``median`` and ``interval``
     /// do not. Over the replicas as solved, Monte Carlo noise included.
     #[getter]
@@ -135,8 +138,8 @@ impl PyEstimate {
     /// ``(low, high)``, the replicas' 15.87th and 84.13th percentiles, or None
     /// below two replicas.
     ///
-    /// The interval a normal output gives as ``mean -/+ std_dev``. Off-centre
-    /// on ``median`` for a skewed output, which ``std_dev`` cannot show.
+    /// The interval a normal output gives as ``mean -/+ standard_deviation``. Off-centre
+    /// on ``median`` for a skewed output, which ``standard_deviation`` cannot show.
     #[getter]
     fn interval(&self) -> Option<(f64, f64)> {
         self.inner.interval
@@ -144,14 +147,14 @@ impl PyEstimate {
 
     /// The replicas' standard deviation as they were solved, before any Monte
     /// Carlo noise was removed, or None below two replicas. Equal to
-    /// ``std_dev`` where no noise was measured.
+    /// ``standard_deviation`` where no noise was measured.
     #[getter]
     fn replica_spread(&self) -> Option<f64> {
         self.inner.replica_spread
     }
 
     /// The standard deviation of the Monte Carlo noise removed from
-    /// ``replica_spread``, so ``std_dev**2 = replica_spread**2 - noise**2``
+    /// ``replica_spread``, so ``standard_deviation**2 = replica_spread**2 - noise**2``
     /// (floored at zero), or None where it was not measured.
     ///
     /// With transport replica weights each replica's tallied shift from the
@@ -171,8 +174,13 @@ impl PyEstimate {
     }
 
     fn __repr__(&self) -> String {
-        let correlated = match (self.inner.std_dev, self.inner.std_dev_correlated) {
-            (Some(low), Some(high)) if high != low => format!(", std_dev_correlated={high:.4e}"),
+        let correlated = match (
+            self.inner.standard_deviation,
+            self.inner.standard_deviation_correlated,
+        ) {
+            (Some(low), Some(high)) if high != low => {
+                format!(", standard_deviation_correlated={high:.4e}")
+            }
             _ => String::new(),
         };
         let order = match (self.inner.median, self.inner.interval) {
@@ -181,17 +189,17 @@ impl PyEstimate {
             }
             _ => String::new(),
         };
-        match (self.inner.std_dev, self.inner.std_dev_standard_error) {
+        match (self.inner.standard_deviation, self.inner.standard_deviation_standard_error) {
             (Some(sigma), Some(se)) => format!(
-                "Estimate(nominal={:.4e}, std_dev={:.4e} +/- {:.2e}{correlated}{order}, replicas={})",
+                "Estimate(nominal={:.4e}, standard_deviation={:.4e} +/- {:.2e}{correlated}{order}, replicas={})",
                 self.inner.nominal, sigma, se, self.inner.replicas
             ),
             (Some(sigma), None) => format!(
-                "Estimate(nominal={:.4e}, std_dev={:.4e}{correlated}{order}, replicas={})",
+                "Estimate(nominal={:.4e}, standard_deviation={:.4e}{correlated}{order}, replicas={})",
                 self.inner.nominal, sigma, self.inner.replicas
             ),
             (None, _) => format!(
-                "Estimate(nominal={:.4e}, std_dev=None, replicas={})",
+                "Estimate(nominal={:.4e}, standard_deviation=None, replicas={})",
                 self.inner.nominal, self.inner.replicas
             ),
         }
@@ -242,8 +250,8 @@ impl PyLineEstimate {
     /// replicas [eV], or None below two of them. Zero unless the
     /// ``"decay_photon_lines"`` source drew line energies.
     #[getter]
-    fn energy_std_dev(&self) -> Option<f64> {
-        self.inner.energy_estimate.std_dev
+    fn energy_standard_deviation(&self) -> Option<f64> {
+        self.inner.energy_estimate.standard_deviation
     }
 
     /// Emission rate from the unperturbed inventory [photons/s].
@@ -261,29 +269,29 @@ impl PyLineEstimate {
     /// The ensemble's sample standard deviation [photons/s], or None below
     /// two replicas.
     ///
-    /// The lower end of ``std_dev_range``: where the ``"decay_photon_lines"``
+    /// The lower end of ``standard_deviation_range``: where the ``"decay_photon_lines"``
     /// source is drawn, the correlations the decay data leave unstated
     /// between a nuclide's photon intensities are taken as zero, which is the
     /// evaluation read literally.
     #[getter]
-    fn std_dev(&self) -> Option<f64> {
-        self.inner.estimate.std_dev
+    fn standard_deviation(&self) -> Option<f64> {
+        self.inner.estimate.standard_deviation
     }
 
     /// The ensemble's sample standard deviation with those correlations taken
     /// as one, or None below two replicas: within each nuclide the lines of a
     /// spectrum, the spectrum's normalisation and its lines, and its gamma and
-    /// x-ray spectra all move together. The upper end of ``std_dev_range``.
+    /// x-ray spectra all move together. The upper end of ``standard_deviation_range``.
     ///
-    /// Evaluated on the same inventories as ``std_dev``, so the two differ by
-    /// the line data alone. Equal to ``std_dev`` when the
+    /// Evaluated on the same inventories as ``standard_deviation``, so the two differ by
+    /// the line data alone. Equal to ``standard_deviation`` when the
     /// ``"decay_photon_lines"`` source is not drawn.
     #[getter]
-    fn std_dev_correlated(&self) -> Option<f64> {
-        self.inner.estimate.std_dev_correlated
+    fn standard_deviation_correlated(&self) -> Option<f64> {
+        self.inner.estimate.standard_deviation_correlated
     }
 
-    /// ``(std_dev, std_dev_correlated)``, the range every non-negative
+    /// ``(standard_deviation, standard_deviation_correlated)``, the range every non-negative
     /// correlation between a nuclide's photon intensities gives, or None below
     /// two replicas.
     ///
@@ -291,31 +299,31 @@ impl PyLineEstimate {
     /// unstated is a shared normalisation, which moves every line it scales
     /// the same way and cannot anticorrelate them.
     #[getter]
-    fn std_dev_range(&self) -> Option<(f64, f64)> {
+    fn standard_deviation_range(&self) -> Option<(f64, f64)> {
         Some((
-            self.inner.estimate.std_dev?,
-            self.inner.estimate.std_dev_correlated?,
+            self.inner.estimate.standard_deviation?,
+            self.inner.estimate.standard_deviation_correlated?,
         ))
     }
 
-    /// ``std_dev`` as a fraction of ``nominal``, or None if either is absent.
+    /// ``standard_deviation`` as a fraction of ``nominal``, or None if either is absent.
     #[getter]
-    fn relative_std_dev(&self) -> Option<f64> {
-        self.inner.estimate.relative_std_dev()
+    fn relative_standard_deviation(&self) -> Option<f64> {
+        self.inner.estimate.relative_standard_deviation()
     }
 
-    /// ``std_dev_correlated`` as a fraction of ``nominal``, or None if either
+    /// ``standard_deviation_correlated`` as a fraction of ``nominal``, or None if either
     /// is absent.
     #[getter]
-    fn relative_std_dev_correlated(&self) -> Option<f64> {
-        self.inner.estimate.relative_std_dev_correlated()
+    fn relative_standard_deviation_correlated(&self) -> Option<f64> {
+        self.inner.estimate.relative_standard_deviation_correlated()
     }
 
-    /// The standard error of ``std_dev``, or None below four replicas (see
-    /// ``Estimate.std_dev_standard_error``).
+    /// The standard error of ``standard_deviation``, or None below four replicas (see
+    /// ``Estimate.standard_deviation_standard_error``).
     #[getter]
-    fn std_dev_standard_error(&self) -> Option<f64> {
-        self.inner.estimate.std_dev_standard_error
+    fn standard_deviation_standard_error(&self) -> Option<f64> {
+        self.inner.estimate.standard_deviation_standard_error
     }
 
     /// How many replicas the ensemble held.
@@ -638,7 +646,7 @@ impl PyTransmutationResults {
     /// Present for ``Model.simulate_transmutation`` run with
     /// ``data_uncertainty`` including the ``"statistical"`` source, and
     /// ``None`` otherwise. Each entry is ``(nuclide, reaction, target, rate,
-    /// std_dev)`` in 1/s per atom: a reaction total has ``target`` of ``None``,
+    /// standard_deviation)`` in 1/s per atom: a reaction total has ``target`` of ``None``,
     /// an isomeric partial names its final state. The rates are the tally's,
     /// scaled by the step's source rate, exactly as the step's solve used them
     /// before the branching fold.
@@ -679,7 +687,7 @@ impl PyTransmutationResults {
                         label.kind.clone(),
                         label.target.clone(),
                         covariance.rates[i] * rate,
-                        covariance.std_dev(i) * rate,
+                        covariance.standard_deviation(i) * rate,
                     )
                 })
                 .collect(),
@@ -1001,7 +1009,7 @@ impl PyTransmutationResults {
     /// intensity, plus each continuum's energy integral), and the part of E_EM
     /// the tabulated spectra do not carry is held at nominal. The beta and
     /// alpha parts keep their ``"decay_energy"`` draws. The heat then has a
-    /// range, ``Estimate.std_dev`` to ``Estimate.std_dev_correlated``, from the
+    /// range, ``Estimate.standard_deviation`` to ``Estimate.standard_deviation_correlated``, from the
     /// photon intensities' unstated correlations.
     ///
     /// Args:
@@ -1066,9 +1074,9 @@ impl PyTransmutationResults {
     /// and contribute nothing to it.
     ///
     /// With the ``"decay_photon_lines"`` source on, the band is a range:
-    /// ``Estimate.std_dev`` takes each nuclide's photon intensities as
+    /// ``Estimate.standard_deviation`` takes each nuclide's photon intensities as
     /// independent where the decay data state no correlation, and
-    /// ``Estimate.std_dev_correlated`` as fully correlated (the lines of a
+    /// ``Estimate.standard_deviation_correlated`` as fully correlated (the lines of a
     /// spectrum, its normalisation and lines, and its gamma and x-ray
     /// spectra). ENDF/B-VIII.1 folds each spectrum's normalisation sigma into
     /// every line's, so a multi-line emitter's range there is wide;
@@ -1136,13 +1144,13 @@ impl PyTransmutationResults {
     /// half-lives when the ``"half_life"`` source is on), and of each line's
     /// intensity per decay when the ``"decay_photon_lines"`` source is on.
     /// That source draws each line's energy too, so lines are matched across
-    /// replicas on their nominal energy, and ``LineEstimate.energy_std_dev``
+    /// replicas on their nominal energy, and ``LineEstimate.energy_standard_deviation``
     /// gives the spread of the energy drawn. A line's rate spread is a range,
-    /// ``LineEstimate.std_dev`` to ``LineEstimate.std_dev_correlated``, for the
+    /// ``LineEstimate.standard_deviation`` to ``LineEstimate.standard_deviation_correlated``, for the
     /// reason ``get_contact_dose_uncertainty`` gives.
     ///
     ///     >>> lines = results.get_decay_photon_spectrum_uncertainty(mid, step)
-    ///     >>> [(l.energy, l.nominal, l.std_dev) for l in lines[:2]]
+    ///     >>> [(l.energy, l.nominal, l.standard_deviation) for l in lines[:2]]
     ///
     /// Args:
     ///     material_id: Material ID number.
@@ -1546,7 +1554,7 @@ impl PyTransmutationResults {
     ///   its sigma folded into every line's dRI) to the radiation of each such
     ///   spectrum (``"gamma"``, ``"xray"``). How much of those dRI the lines
     ///   share is not stated, so they are where most of the range between a
-    ///   photon output's ``std_dev`` and ``std_dev_correlated`` comes from.
+    ///   photon output's ``standard_deviation`` and ``standard_deviation_correlated`` comes from.
     /// - ``fission_yields_perturbed`` / ``no_fission_yield_uncertainty``: the
     ///   same for the ``"fission_yield"`` source, over the reachable
     ///   parents the run gives a fission rate (one that never fissions is
@@ -1657,7 +1665,7 @@ impl PyTransmutationResults {
     ///   ``get_nuclide_uncertainty_noise``), and, the largest share first,
     ///   every tracked sigma whose removed noise variance exceeded a quarter
     ///   of the variance left, as dicts of ``output``, ``nuclide``, ``step``,
-    ///   ``replica_spread``, ``noise`` and ``std_dev`` (the sigma reported).
+    ///   ``replica_spread``, ``noise`` and ``standard_deviation`` (the sigma reported).
     ///   Those sigmas would sharpen most with more transport histories.
     ///
     /// Args:

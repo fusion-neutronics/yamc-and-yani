@@ -148,7 +148,7 @@ def test_a_cell_must_bound_a_formula_without_a_box():
 def test_the_formula_cell_holds_the_shape_volume():
     ball = yamc.ImplicitSurface("sqrt(x^2 + y^2 + z^2) - 5")
     result = ball.below.calculate_volume(samples=200_000, seed=7)
-    assert abs(result.volume - 4.0 / 3.0 * math.pi * 125.0) < 4.0 * result.std_dev
+    assert abs(result.volume - 4.0 / 3.0 * math.pi * 125.0) < 4.0 * result.standard_deviation
 
 
 def test_a_model_with_implicit_surfaces_saves_and_loads(tmp_path):

@@ -91,22 +91,22 @@ def test_tbr_falls_as_li6_burns(coupled):
     assert isinstance(results, yamc.TransmutationResults)
     li6 = results.get_nuclide_evolution(MAT_ID, "Li6")
     assert li6[3] < 0.7 * li6[0], "the schedule must burn a good share of the Li6"
-    means, std_devs = results.tally_evolution(tbr)
+    means, standard_deviations = results.tally_evolution(tbr)
     tbrs = [m[0] for m in means]
     assert tbrs[0] > tbrs[1] > tbrs[2] > 0.0
-    assert len(std_devs) == 3 and all(s[0] > 0.0 for s in std_devs)
+    assert len(standard_deviations) == 3 and all(s[0] > 0.0 for s in standard_deviations)
 
 
 def test_tally_evolution_is_per_source_particle(coupled):
     """A TBR tally reads as the TBR, not as tritons per second: the steps'
     source rates are what tally_results applies."""
     results, (tbr, _, _) = coupled
-    means, std_devs = results.tally_evolution(tbr)
+    means, standard_deviations = results.tally_evolution(tbr)
     assert 0.0 < means[0][0] < 2.0, "a TBR, not a rate"
     for i in range(3):
         scaled = results.tally_results(i + 1)[tbr]
         assert scaled.mean[0] == pytest.approx(means[i][0] * RATE, rel=1e-12)
-        assert scaled.standard_deviation[0] == pytest.approx(std_devs[i][0] * RATE, rel=1e-12)
+        assert scaled.standard_deviation[0] == pytest.approx(standard_deviations[i][0] * RATE, rel=1e-12)
         unscaled = results.tally_results(i + 1).with_source_strength(None)[tbr]
         assert unscaled.mean[0] == pytest.approx(means[i][0], rel=1e-12)
 

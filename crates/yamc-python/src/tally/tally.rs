@@ -207,8 +207,10 @@ impl PyTally {
     ///         gives a bin per cell, in the order of ``tetrahedra`` or
     ///         ``cells``; with a region name, ``(geometry, "breeder")``, only
     ///         that volume's cells score.
-    ///     energy_bins (list[float], optional): Energy bin boundaries in eV
-    ///     energy_group_structure (str, optional): Named group structure (e.g. "VITAMIN-J-175")
+    ///     energy_bins (list[float] | str, optional): Energy bin boundaries in
+    ///         eV, ascending, or the name of a built-in group structure such as
+    ///         ``"VITAMIN-J-175"`` or ``"CCFE-709"`` (all names are in
+    ///         ``group_structure_names()``).
     ///     energy_function (tuple, optional): ``(energy, y[, units[, interpolation]])``
     ///         for energy-dependent weighting. The optional fourth item names the
     ///         interpolation, as ``as_energy_function()`` returns it.
@@ -249,7 +251,7 @@ impl PyTally {
     ///     binning over both cells and materials is not supported (use separate
     ///     tallies).
     ///
-    ///     When multiple cells or materials are provided, the ``mean``/``std_dev``
+    ///     When multiple cells or materials are provided, the ``mean``/``standard_deviation``
     ///     arrays grow to hold one bin per cell/material, in the order given.
     ///     Flat bin layout (slowest → fastest varying) is:
     ///     ``score → cell → material → nuclide → parent_nuclide → energy → mesh``.
@@ -258,7 +260,7 @@ impl PyTally {
         scores=None, name=None, id=None, nuclides=None, response=None,
         cells=None, materials=None, surfaces=None, cosine_bins=None,
         mesh=None,
-        energy_bins=None, energy_group_structure=None, energy_function=None,
+        energy_bins=None, energy_function=None,
         interpolation=None, dose_coefficients=None, particle=None, parent_nuclides=None,
         estimator=None, covariance=false,
     ))]
@@ -285,8 +287,10 @@ impl PyTally {
             type_repr = "RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | UnstructuredMesh | tuple[MeshGeometry | UnstructuredMesh, builtins.str] | tuple[MeshGeometry, builtins.int] | None"
         ))]
         mesh: Option<&Bound<'_, PyAny>>,
-        energy_bins: Option<Vec<f64>>,
-        energy_group_structure: Option<String>,
+        #[gen_stub(override_type(
+            type_repr = "typing.Sequence[builtins.float] | builtins.str | None"
+        ))]
+        energy_bins: Option<&Bound<'_, PyAny>>,
         #[gen_stub(override_type(
             type_repr = "tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float]] | tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float], builtins.str] | tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float], builtins.str, builtins.str] | None"
         ))]
@@ -389,11 +393,6 @@ impl PyTally {
             Some(m) => (None, Some(m)),
             None => (None, None),
         };
-        if energy_bins.is_some() && energy_group_structure.is_some() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "energy_bins and energy_group_structure are mutually exclusive",
-            ));
-        }
         if energy_function.is_some() && dose_coefficients.is_some() {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "energy_function and dose_coefficients are mutually exclusive",
@@ -504,6 +503,17 @@ impl PyTally {
         }
 
         if let Some(bins) = energy_bins {
+            let bins: Vec<f64> = match bins.extract::<String>() {
+                Ok(name) => yamc_nuclide::group_structures::get_group_structure(&name)
+                    .map_err(pyo3::exceptions::PyValueError::new_err)?
+                    .to_vec(),
+                Err(_) => bins.extract().map_err(|_| {
+                    pyo3::exceptions::PyTypeError::new_err(
+                        "energy_bins must be a list of energy edges (eV, ascending) or the name \
+                         of a built-in group structure (e.g. 'CCFE-709', 'VITAMIN-J-175')",
+                    )
+                })?,
+            };
             if bins.len() < 2 {
                 return Err(pyo3::exceptions::PyValueError::new_err(
                     "energy_bins requires at least 2 boundaries",
@@ -517,12 +527,6 @@ impl PyTally {
                 }
             }
             filters.push(Filter::Energy(EnergyFilter::new(bins)));
-        }
-
-        if let Some(ref group_name) = energy_group_structure {
-            let ef = EnergyFilter::from_group_structure(group_name)
-                .map_err(pyo3::exceptions::PyValueError::new_err)?;
-            filters.push(Filter::Energy(ef));
         }
 
         if interpolation.is_some() && energy_function.is_none() {
@@ -1277,7 +1281,7 @@ impl PyTally {
     ///         before a simulation has run.
     #[getter]
     pub fn standard_deviation(&self) -> Vec<f64> {
-        self.inner.get_std_dev()
+        self.inner.get_standard_deviation()
     }
 
     /// Covariance of the bin means, a ``num_bins x num_bins`` nested list in the

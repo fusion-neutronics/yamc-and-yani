@@ -221,7 +221,7 @@ fn held_shape_sigma(material: &Material, name: &str, shielding: Option<&Shieldin
         .iter()
         .position(|k| k == "(n,gamma)")
         .expect("capture is folded");
-    n.relative_std_devs()[i]
+    n.relative_standard_deviations()[i]
 }
 
 /// The standard error of a sigma from `n` normal draws, relative to it.

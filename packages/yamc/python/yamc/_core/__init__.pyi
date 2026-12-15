@@ -477,7 +477,7 @@ class Cell:
         100,000 samples.
         
         Returns:
-            VolumeResult with volume, std_dev, num_hits, samples and stop_reason
+            VolumeResult with volume, standard_deviation, num_hits, samples and stop_reason
         """
     def sample_slice(self, origin: typing.Optional[typing.Any] = None, width: typing.Optional[typing.Any] = None, resolution: typing.Optional[typing.Any] = None, basis: builtins.str = 'xy') -> GeometrySliceData:
         r"""
@@ -520,7 +520,7 @@ class Cell:
 class CellOverlap:
     r"""
     One pair of overlapping cells found by :meth:`Geometry.check_overlaps`:
-    their ids, the estimated `volume` (cm³) they share, its `std_dev`, and the
+    their ids, the estimated `volume` (cm³) they share, its `standard_deviation`, and the
     number of sampled points (`num_hits`) found in both.
     """
     @property
@@ -528,7 +528,7 @@ class CellOverlap:
     @property
     def volume(self) -> builtins.float: ...
     @property
-    def std_dev(self) -> builtins.float: ...
+    def standard_deviation(self) -> builtins.float: ...
     @property
     def num_hits(self) -> builtins.int: ...
     def __repr__(self) -> builtins.str: ...
@@ -781,7 +781,7 @@ class ConvergenceTarget:
     def metric(self) -> builtins.str: ...
     def __new__(cls, metric: builtins.str, threshold: builtins.float, tally: typing.Optional[builtins.str] = None, tally_id: typing.Optional[builtins.int] = None) -> ConvergenceTarget:
         r"""
-        ``metric`` is one of ``"relative_error"``, ``"std_dev"``,
+        ``metric`` is one of ``"relative_error"``, ``"standard_deviation"``,
         ``"variance_of_variance"`` (all on the tally's total), or
         ``"bin_relative_error"``: the relative error that 95% of the tally's
         scored bins meet, so a mesh tally converges voxel by voxel rather than
@@ -849,7 +849,7 @@ class DataUncertainty:
       dip. A nuclide whose parameters cannot be sampled keeps the first-order
       MF=32 rows of ``covariance.arrow``, and the report says which and why;
     - ``"flux_spectrum"``: the spectrum itself, from the per-bin
-      ``flux_std_dev`` given on a ``Pulse``;
+      ``flux_standard_deviation`` given on a ``Pulse``;
     - ``"half_life"``: every reachable nuclide's half-life, from the decay
       data's own standard deviation. A replica's half-lives are used in its
       solve AND in the activity, decay heat and dose evaluated from it, so a
@@ -890,8 +890,8 @@ class DataUncertainty:
       a nuclide's photon intensities are correlated beyond the normalisation
       (between the lines' dRI, between a normalisation and its lines, between
       gamma and x-ray spectra), so each output is evaluated at both ends:
-      ``Estimate.std_dev`` takes them independent and
-      ``Estimate.std_dev_correlated`` fully correlated. A N1S dose
+      ``Estimate.standard_deviation`` takes them independent and
+      ``Estimate.standard_deviation_correlated`` fully correlated. A N1S dose
       (``PulseSchedule.time_correct_tally``) draws the normalisations alone;
     - ``"fission_yield"``: each fissioning parent's independent yields (MT=454),
       from the DY the evaluation states on each, drawn on the tape's own
@@ -991,7 +991,7 @@ class DataUncertainty:
     - the material's composition, density, natural isotopic abundances and the
       AME2020 atomic masses used to convert mass fractions;
     - any source switched off with ``sources``, or with nothing to act on (a
-      spectrum given without ``flux_std_dev``). When only some of a material's
+      spectrum given without ``flux_standard_deviation``). When only some of a material's
       spectra have one, the entry is ``"flux spectrum (spectra without a sigma
       only)"`` and ``spectra_without_flux_sigma`` gives the count. A rate
       under a spectrum with a sigma that the flux draw cannot move is named
@@ -1122,7 +1122,7 @@ class DoseResult:
     r"""
     The result of time-correcting a tally: dose at the selected cooling step(s).
     
-    `mean` / `std_dev` are float64 arrays, 1-D (one selected step, when
+    `mean` / `standard_deviation` are float64 arrays, 1-D (one selected step, when
     ``steps`` was a single int) or 2-D (one row per selected step). `by_nuclide`
     maps each parent radionuclide to its mean contribution, an array in the
     same shape. `times` is the
@@ -1140,51 +1140,51 @@ class DoseResult:
         Mean dose rate, 1-D for a single selected step or 2-D (one row per step).
         """
     @property
-    def std_dev(self) -> typing.Any:
+    def standard_deviation(self) -> typing.Any:
         r"""
         Standard error on `mean`, same shape: the transport's statistical
         uncertainty alone.
         """
     @property
-    def data_std_dev(self) -> typing.Optional[typing.Any]:
+    def data_standard_deviation(self) -> typing.Optional[typing.Any]:
         r"""
         The nuclear-data uncertainty on `mean`, same shape, when
         ``time_correct_tally`` was given ``data_uncertainty``; ``None``
         otherwise. From the half-lives behind the time-correction factors and
         the decay photon spectrum normalisations that scale each emitter's
         tally, with an emitter's gamma and x-ray normalisations drawn
-        independently: the lower end of the range ``data_std_dev_correlated``
+        independently: the lower end of the range ``data_standard_deviation_correlated``
         closes.
         """
     @property
-    def data_std_dev_standard_error(self) -> typing.Optional[typing.Any]:
+    def data_standard_deviation_standard_error(self) -> typing.Optional[typing.Any]:
         r"""
-        The standard error of `data_std_dev`, same shape: how far another
+        The standard error of `data_standard_deviation`, same shape: how far another
         ensemble of the same size could put it. It allows for a heavy tail
-        (it carries the sample kurtosis). ``None`` when ``data_std_dev`` is,
+        (it carries the sample kurtosis). ``None`` when ``data_standard_deviation`` is,
         and NaN in a bin below four replicas.
         """
     @property
-    def data_std_dev_correlated(self) -> typing.Optional[typing.Any]:
+    def data_standard_deviation_correlated(self) -> typing.Optional[typing.Any]:
         r"""
-        ``data_std_dev`` with each emitter's gamma and x-ray normalisations
+        ``data_standard_deviation`` with each emitter's gamma and x-ray normalisations
         drawn fully correlated, the upper end of the range the decay data
-        leave by not stating their correlation. Equal to ``data_std_dev`` when
+        leave by not stating their correlation. Equal to ``data_standard_deviation`` when
         no normalisation is drawn. Negative correlations are not considered:
         what the spectra share (a decay scheme's normalisation, its conversion
         coefficients) moves them the same way.
         """
     @property
-    def total_std_dev(self) -> typing.Optional[typing.Any]:
+    def total_standard_deviation(self) -> typing.Optional[typing.Any]:
         r"""
-        `std_dev` and `data_std_dev` in quadrature, when both exist. They are
+        `standard_deviation` and `data_standard_deviation` in quadrature, when both exist. They are
         independent: one is the transport's sampling, the other the evaluated
         decay data.
         """
     @property
-    def total_std_dev_correlated(self) -> typing.Optional[typing.Any]:
+    def total_standard_deviation_correlated(self) -> typing.Optional[typing.Any]:
         r"""
-        `std_dev` and `data_std_dev_correlated` in quadrature, when both exist.
+        `standard_deviation` and `data_standard_deviation_correlated` in quadrature, when both exist.
         """
     @property
     def data_uncertainty_info(self) -> typing.Optional[typing.Any]:
@@ -1218,7 +1218,7 @@ class DoseResult:
         Per step and bin, the relative variance of the variance of the
         transport's estimate, ``M4 / M2^2 - 1/n``, the shape of ``mean``,
         from ``yamc.simulate_shutdown_dose`` (N1S); ``None`` otherwise. Above
-        0.10 a bin's ``std_dev`` is itself unreliable: a few large scores
+        0.10 a bin's ``standard_deviation`` is itself unreliable: a few large scores
         carry it. Unitless, so ``to()`` leaves it as it is.
         """
     @property
@@ -1263,7 +1263,7 @@ class DoseResult:
         per score. A per-volume unit divides each bin by its volume, which a
         mesh tally's bins have: ``dose.to("uSv/h")`` for a dose tally,
         ``dose.to("1/(cm2 s)")`` for a photon flux. Every array (``mean``,
-        ``std_dev``, ``by_nuclide`` and the nuclear-data uncertainties) is
+        ``standard_deviation``, ``by_nuclide`` and the nuclear-data uncertainties) is
         converted; ``times`` stays in seconds.
         
         Args:
@@ -1383,7 +1383,7 @@ class Estimate:
     A quantity's value, and the spread the nuclear-data ensemble puts on it.
     
     ``nominal`` is the unperturbed run, and is present whether or not
-    uncertainty was asked for. ``mean`` and ``std_dev`` are ``None`` below two
+    uncertainty was asked for. ``mean`` and ``standard_deviation`` are ``None`` below two
     replicas: a spread over fewer than two samples is unmeasured, not zero, and
     reporting it as zero would read as a quantity known exactly.
     
@@ -1391,9 +1391,9 @@ class Estimate:
     spectrum, and the decay heat through its gamma part) has a range rather
     than one spread when the ``"decay_photon_lines"`` source is on, because
     the decay data do not state how a nuclide's photon intensities are
-    correlated. ``std_dev`` is the lower end, every unstated correlation taken
-    as zero, and ``std_dev_correlated`` the upper end, every one taken as one;
-    ``std_dev_range`` gives both. For any other quantity, or with the source
+    correlated. ``standard_deviation`` is the lower end, every unstated correlation taken
+    as zero, and ``standard_deviation_correlated`` the upper end, every one taken as one;
+    ``standard_deviation_range`` gives both. For any other quantity, or with the source
     off, the two are equal.
     """
     @property
@@ -1412,31 +1412,31 @@ class Estimate:
         merely wide.
         """
     @property
-    def std_dev(self) -> typing.Optional[builtins.float]:
+    def standard_deviation(self) -> typing.Optional[builtins.float]:
         r"""
         The ensemble's sample standard deviation, or None below two replicas.
         
-        The lower end of ``std_dev_range``: where the ``"decay_photon_lines"``
+        The lower end of ``standard_deviation_range``: where the ``"decay_photon_lines"``
         source is drawn, the correlations the decay data leave unstated
         between a nuclide's photon intensities are taken as zero, which is the
         evaluation read literally.
         """
     @property
-    def std_dev_correlated(self) -> typing.Optional[builtins.float]:
+    def standard_deviation_correlated(self) -> typing.Optional[builtins.float]:
         r"""
         The ensemble's sample standard deviation with those correlations taken
         as one, or None below two replicas: within each nuclide the lines of a
         spectrum, the spectrum's normalisation and its lines, and its gamma and
-        x-ray spectra all move together. The upper end of ``std_dev_range``.
+        x-ray spectra all move together. The upper end of ``standard_deviation_range``.
         
-        Evaluated on the same inventories as ``std_dev``, so the two differ by
-        the line data alone. Equal to ``std_dev`` for activity, or when the
+        Evaluated on the same inventories as ``standard_deviation``, so the two differ by
+        the line data alone. Equal to ``standard_deviation`` for activity, or when the
         ``"decay_photon_lines"`` source is not drawn.
         """
     @property
-    def std_dev_range(self) -> typing.Optional[tuple[builtins.float, builtins.float]]:
+    def standard_deviation_range(self) -> typing.Optional[tuple[builtins.float, builtins.float]]:
         r"""
-        ``(std_dev, std_dev_correlated)``, the range every non-negative
+        ``(standard_deviation, standard_deviation_correlated)``, the range every non-negative
         correlation between a nuclide's photon intensities gives, or None below
         two replicas.
         
@@ -1445,20 +1445,20 @@ class Estimate:
         the same way and cannot anticorrelate them.
         """
     @property
-    def relative_std_dev(self) -> typing.Optional[builtins.float]:
+    def relative_standard_deviation(self) -> typing.Optional[builtins.float]:
         r"""
-        ``std_dev`` as a fraction of ``nominal``, or None if either is absent.
+        ``standard_deviation`` as a fraction of ``nominal``, or None if either is absent.
         """
     @property
-    def relative_std_dev_correlated(self) -> typing.Optional[builtins.float]:
+    def relative_standard_deviation_correlated(self) -> typing.Optional[builtins.float]:
         r"""
-        ``std_dev_correlated`` as a fraction of ``nominal``, or None if either
+        ``standard_deviation_correlated`` as a fraction of ``nominal``, or None if either
         is absent.
         """
     @property
-    def std_dev_standard_error(self) -> typing.Optional[builtins.float]:
+    def standard_deviation_standard_error(self) -> typing.Optional[builtins.float]:
         r"""
-        The standard error of ``std_dev``: how far another ensemble of the
+        The standard error of ``standard_deviation``: how far another ensemble of the
         same size could put it, or None below four replicas.
         
         It allows for a heavy tail, ``Var(s^2) = s^4 (2/(n-1) + kappa/n)`` with
@@ -1478,7 +1478,7 @@ class Estimate:
         Read it beside ``mean`` where a channel's relative sigma is near one or
         above. Such a cross section is drawn from a lognormal whose median is
         ``1/sqrt(1 + sigma**2)`` of its mean (0.01 at sigma = 100), so its
-        spread comes from a few very large draws: ``mean`` and ``std_dev``
+        spread comes from a few very large draws: ``mean`` and ``standard_deviation``
         rest on the replicas that drew one, and ``median`` and ``interval``
         do not. Over the replicas as solved, Monte Carlo noise included.
         """
@@ -1488,21 +1488,21 @@ class Estimate:
         ``(low, high)``, the replicas' 15.87th and 84.13th percentiles, or None
         below two replicas.
         
-        The interval a normal output gives as ``mean -/+ std_dev``. Off-centre
-        on ``median`` for a skewed output, which ``std_dev`` cannot show.
+        The interval a normal output gives as ``mean -/+ standard_deviation``. Off-centre
+        on ``median`` for a skewed output, which ``standard_deviation`` cannot show.
         """
     @property
     def replica_spread(self) -> typing.Optional[builtins.float]:
         r"""
         The replicas' standard deviation as they were solved, before any Monte
         Carlo noise was removed, or None below two replicas. Equal to
-        ``std_dev`` where no noise was measured.
+        ``standard_deviation`` where no noise was measured.
         """
     @property
     def noise(self) -> typing.Optional[builtins.float]:
         r"""
         The standard deviation of the Monte Carlo noise removed from
-        ``replica_spread``, so ``std_dev**2 = replica_spread**2 - noise**2``
+        ``replica_spread``, so ``standard_deviation**2 = replica_spread**2 - noise**2``
         (floored at zero), or None where it was not measured.
         
         With transport replica weights each replica's tallied shift from the
@@ -1981,7 +1981,7 @@ class LineEstimate:
         ``"decay_photon_lines"`` source drew line energies.
         """
     @property
-    def energy_std_dev(self) -> typing.Optional[builtins.float]:
+    def energy_standard_deviation(self) -> typing.Optional[builtins.float]:
         r"""
         The sample standard deviation of the drawn energy over the emitting
         replicas [eV], or None below two of them. Zero unless the
@@ -1998,32 +1998,32 @@ class LineEstimate:
         The ensemble mean [photons/s], or None below two replicas.
         """
     @property
-    def std_dev(self) -> typing.Optional[builtins.float]:
+    def standard_deviation(self) -> typing.Optional[builtins.float]:
         r"""
         The ensemble's sample standard deviation [photons/s], or None below
         two replicas.
         
-        The lower end of ``std_dev_range``: where the ``"decay_photon_lines"``
+        The lower end of ``standard_deviation_range``: where the ``"decay_photon_lines"``
         source is drawn, the correlations the decay data leave unstated
         between a nuclide's photon intensities are taken as zero, which is the
         evaluation read literally.
         """
     @property
-    def std_dev_correlated(self) -> typing.Optional[builtins.float]:
+    def standard_deviation_correlated(self) -> typing.Optional[builtins.float]:
         r"""
         The ensemble's sample standard deviation with those correlations taken
         as one, or None below two replicas: within each nuclide the lines of a
         spectrum, the spectrum's normalisation and its lines, and its gamma and
-        x-ray spectra all move together. The upper end of ``std_dev_range``.
+        x-ray spectra all move together. The upper end of ``standard_deviation_range``.
         
-        Evaluated on the same inventories as ``std_dev``, so the two differ by
-        the line data alone. Equal to ``std_dev`` when the
+        Evaluated on the same inventories as ``standard_deviation``, so the two differ by
+        the line data alone. Equal to ``standard_deviation`` when the
         ``"decay_photon_lines"`` source is not drawn.
         """
     @property
-    def std_dev_range(self) -> typing.Optional[tuple[builtins.float, builtins.float]]:
+    def standard_deviation_range(self) -> typing.Optional[tuple[builtins.float, builtins.float]]:
         r"""
-        ``(std_dev, std_dev_correlated)``, the range every non-negative
+        ``(standard_deviation, standard_deviation_correlated)``, the range every non-negative
         correlation between a nuclide's photon intensities gives, or None below
         two replicas.
         
@@ -2032,21 +2032,21 @@ class LineEstimate:
         the same way and cannot anticorrelate them.
         """
     @property
-    def relative_std_dev(self) -> typing.Optional[builtins.float]:
+    def relative_standard_deviation(self) -> typing.Optional[builtins.float]:
         r"""
-        ``std_dev`` as a fraction of ``nominal``, or None if either is absent.
+        ``standard_deviation`` as a fraction of ``nominal``, or None if either is absent.
         """
     @property
-    def relative_std_dev_correlated(self) -> typing.Optional[builtins.float]:
+    def relative_standard_deviation_correlated(self) -> typing.Optional[builtins.float]:
         r"""
-        ``std_dev_correlated`` as a fraction of ``nominal``, or None if either
+        ``standard_deviation_correlated`` as a fraction of ``nominal``, or None if either
         is absent.
         """
     @property
-    def std_dev_standard_error(self) -> typing.Optional[builtins.float]:
+    def standard_deviation_standard_error(self) -> typing.Optional[builtins.float]:
         r"""
-        The standard error of ``std_dev``, or None below four replicas (see
-        ``Estimate.std_dev_standard_error``).
+        The standard error of ``standard_deviation``, or None below four replicas (see
+        ``Estimate.standard_deviation_standard_error``).
         """
     @property
     def replicas(self) -> builtins.int:
@@ -3465,7 +3465,7 @@ class MeshGeometry:
         r"""
         The volume of every mesh volume, exact: the divergence theorem over
         its bounding triangles, worked out when the mesh is loaded. Nothing
-        is sampled, so ``std_dev`` is 0.
+        is sampled, so ``standard_deviation`` is 0.
         
         Returns:
             dict[int, VolumeResult]: Mapping volume_id -> VolumeResult.
@@ -4596,7 +4596,7 @@ class ModelTransmutationResults(TransmutationResults):
             tally: One of the model's tallies.
         
         Examples:
-            >>> tbr_per_step, std_devs = results.tally_evolution(tbr)
+            >>> tbr_per_step, standard_deviations = results.tally_evolution(tbr)
         """
 
 @typing.final
@@ -5006,7 +5006,7 @@ class OverlapReport:
         gap_volume: Estimated volume (cm³) inside the geometry's vacuum
             boundary that no cell holds, or None when the geometry has no
             vacuum boundary to test against.
-        gap_std_dev: Standard deviation of ``gap_volume``, or None.
+        gap_standard_deviation: Standard deviation of ``gap_volume``, or None.
         missed_volume: An overlap or gap smaller than this (cm³) may have
             gone unseen: ``3 / samples`` of the geometry's box, the 95% bound
             for no hits. 0 when exact volumes settled the check.
@@ -5020,7 +5020,7 @@ class OverlapReport:
     @property
     def gap_volume(self) -> typing.Optional[builtins.float]: ...
     @property
-    def gap_std_dev(self) -> typing.Optional[builtins.float]: ...
+    def gap_standard_deviation(self) -> typing.Optional[builtins.float]: ...
     @property
     def missed_volume(self) -> builtins.float: ...
     @property
@@ -5413,7 +5413,7 @@ class Pulse:
         The neutron source active during this pulse, or ``None`` if sourceless.
         """
     @property
-    def flux_std_dev(self) -> typing.Optional[builtins.list[builtins.float]]:
+    def flux_standard_deviation(self) -> typing.Optional[builtins.list[builtins.float]]:
         r"""
         The per-bin flux standard deviation, or ``None`` if none was given.
         """
@@ -5432,7 +5432,7 @@ class Pulse:
         r"""
         Pulse duration in seconds.
         """
-    def __new__(cls, rate: builtins.float, duration: typing.Any, source: typing.Optional[typing.Any] = None, flux_std_dev: typing.Optional[typing.Sequence[builtins.float]] = None, flux_covariance: typing.Optional[typing.Sequence[typing.Sequence[builtins.float]]] = None, layout: typing.Optional[typing.Any] = None) -> Pulse:
+    def __new__(cls, rate: builtins.float, duration: typing.Any, source: typing.Optional[typing.Any] = None, flux_standard_deviation: typing.Optional[typing.Sequence[builtins.float]] = None, flux_covariance: typing.Optional[typing.Sequence[typing.Sequence[builtins.float]]] = None, layout: typing.Optional[typing.Any] = None) -> Pulse:
         r"""
         Create an irradiation pulse.
         
@@ -5448,7 +5448,7 @@ class Pulse:
                 which ``Model.simulate_transmutation`` accepts (transport uses the
                 model's source); ``Material.transmute`` requires a source whose
                 energy is a ``Histogram`` and ignores its position/direction.
-            flux_std_dev: Per-bin standard deviation of the flux, in the same
+            flux_standard_deviation: Per-bin standard deviation of the flux, in the same
                 units and the same order as the ``Histogram`` values. Optional,
                 and omitting it is the common case: a spectrum taken from a
                 published reference set carries no stated error. From a yamc
@@ -5468,7 +5468,7 @@ class Pulse:
             flux_covariance: The full covariance of the ``Histogram`` values, a
                 square matrix (nested lists or a 2-D array) with one row and
                 column per bin, in the square of their units. The alternative
-                to ``flux_std_dev``, whose diagonal it contains: give one or
+                to ``flux_standard_deviation``, whose diagonal it contains: give one or
                 the other. It must be symmetric and positive semi-definite, and
                 is checked. Each replica's flux perturbation is drawn through
                 its factor, so correlated bins move together.
@@ -5550,9 +5550,9 @@ class PulseSchedule:
                 it after the fact; an emitter with several spectra is scaled by
                 their multipliers weighted by each one's share of its photon
                 energy. The draws are those a transmutation with the same seed
-                makes. Read ``.data_std_dev``, its standard error
-                ``.data_std_dev_standard_error``, and ``.total_std_dev``, and
-                ``.data_std_dev_correlated`` and ``.total_std_dev_correlated``
+                makes. Read ``.data_standard_deviation``, its standard error
+                ``.data_standard_deviation_standard_error``, and ``.total_standard_deviation``, and
+                ``.data_standard_deviation_correlated`` and ``.total_standard_deviation_correlated``
                 for the upper end of the range the unstated correlation between
                 an emitter's gamma and x-ray normalisations leaves. Replicas are
                 added until every emitter's time-correction factor has a
@@ -5567,9 +5567,9 @@ class PulseSchedule:
                 ``not_perturbed``.
         
         Returns:
-            DoseResult with ``.mean`` / ``.std_dev`` / ``.by_nuclide`` / ``.times``,
-            and ``.data_std_dev`` / ``.data_std_dev_standard_error`` /
-            ``.total_std_dev`` / ``.data_uncertainty_info`` when
+            DoseResult with ``.mean`` / ``.standard_deviation`` / ``.by_nuclide`` / ``.times``,
+            and ``.data_standard_deviation`` / ``.data_standard_deviation_standard_error`` /
+            ``.total_standard_deviation`` / ``.data_uncertainty_info`` when
             ``data_uncertainty`` was given.
         """
 
@@ -5725,7 +5725,7 @@ class Region:
         100,000 samples.
         
         Returns:
-            VolumeResult with volume, std_dev, num_hits, samples and stop_reason
+            VolumeResult with volume, standard_deviation, num_hits, samples and stop_reason
         """
     def sample_slice(self, origin: typing.Optional[typing.Any] = None, width: typing.Optional[typing.Any] = None, resolution: typing.Optional[typing.Any] = None, basis: builtins.str = 'xy') -> builtins.list[builtins.list[builtins.int]]:
         r"""
@@ -6592,7 +6592,7 @@ class Tally:
         Returns:
             list[float]: Relative error per bin.
         """
-    def __new__(cls, scores: typing.Sequence[builtins.str | builtins.int] | None = None, name: typing.Optional[builtins.str] = None, id: typing.Optional[builtins.int] = None, nuclides: typing.Optional[typing.Sequence[builtins.str]] = None, response: str | typing.Sequence[str] | Material | None = None, cells: Cell | typing.Sequence[Cell] | None = None, materials: Material | typing.Sequence[Material] | None = None, surfaces: Surface | typing.Sequence[Surface] | None = None, cosine_bins: typing.Optional[typing.Sequence[builtins.float]] = None, mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | UnstructuredMesh | tuple[MeshGeometry | UnstructuredMesh, builtins.str] | tuple[MeshGeometry, builtins.int] | None = None, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, energy_group_structure: typing.Optional[builtins.str] = None, energy_function: tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float]] | tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float], builtins.str] | tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float], builtins.str, builtins.str] | None = None, interpolation: typing.Optional[builtins.str] = None, dose_coefficients: tuple[builtins.str, builtins.str] | tuple[builtins.str, builtins.str, builtins.str] | None = None, particle: typing.Optional[builtins.str] = None, parent_nuclides: typing.Optional[typing.Sequence[builtins.str]] = None, estimator: typing.Optional[builtins.str] = None, covariance: builtins.bool = False) -> Tally:
+    def __new__(cls, scores: typing.Sequence[builtins.str | builtins.int] | None = None, name: typing.Optional[builtins.str] = None, id: typing.Optional[builtins.int] = None, nuclides: typing.Optional[typing.Sequence[builtins.str]] = None, response: str | typing.Sequence[str] | Material | None = None, cells: Cell | typing.Sequence[Cell] | None = None, materials: Material | typing.Sequence[Material] | None = None, surfaces: Surface | typing.Sequence[Surface] | None = None, cosine_bins: typing.Optional[typing.Sequence[builtins.float]] = None, mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | UnstructuredMesh | tuple[MeshGeometry | UnstructuredMesh, builtins.str] | tuple[MeshGeometry, builtins.int] | None = None, energy_bins: typing.Sequence[builtins.float] | builtins.str | None = None, energy_function: tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float]] | tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float], builtins.str] | tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float], builtins.str, builtins.str] | None = None, interpolation: typing.Optional[builtins.str] = None, dose_coefficients: tuple[builtins.str, builtins.str] | tuple[builtins.str, builtins.str, builtins.str] | None = None, particle: typing.Optional[builtins.str] = None, parent_nuclides: typing.Optional[typing.Sequence[builtins.str]] = None, estimator: typing.Optional[builtins.str] = None, covariance: builtins.bool = False) -> Tally:
         r"""
         Create a new Tally.
         
@@ -6668,8 +6668,10 @@ class Tally:
                 gives a bin per cell, in the order of ``tetrahedra`` or
                 ``cells``; with a region name, ``(geometry, "breeder")``, only
                 that volume's cells score.
-            energy_bins (list[float], optional): Energy bin boundaries in eV
-            energy_group_structure (str, optional): Named group structure (e.g. "VITAMIN-J-175")
+            energy_bins (list[float] | str, optional): Energy bin boundaries in
+                eV, ascending, or the name of a built-in group structure such as
+                ``"VITAMIN-J-175"`` or ``"CCFE-709"`` (all names are in
+                ``group_structure_names()``).
             energy_function (tuple, optional): ``(energy, y[, units[, interpolation]])``
                 for energy-dependent weighting. The optional fourth item names the
                 interpolation, as ``as_energy_function()`` returns it.
@@ -6710,7 +6712,7 @@ class Tally:
             binning over both cells and materials is not supported (use separate
             tallies).
         
-            When multiple cells or materials are provided, the ``mean``/``std_dev``
+            When multiple cells or materials are provided, the ``mean``/``standard_deviation``
             arrays grow to hold one bin per cell/material, in the order given.
             Flat bin layout (slowest → fastest varying) is:
             ``score → cell → material → nuclide → parent_nuclide → energy → mesh``.
@@ -6809,7 +6811,7 @@ class TallyResult:
     @property
     def relative_error(self) -> builtins.list[builtins.float]:
         r"""
-        Relative error (std_dev / mean) per bin.
+        Relative error (standard_deviation / mean) per bin.
         """
     @property
     def nuclear_data_standard_deviation(self) -> typing.Optional[builtins.list[builtins.float]]:
@@ -6982,7 +6984,7 @@ class TallyResult:
         divided by different volumes and their total has no unit.
         """
     @property
-    def aggregate_std_dev(self) -> builtins.float:
+    def aggregate_standard_deviation(self) -> builtins.float:
         r"""
         Standard error of the per-history total mean (captures within-history
         correlation between bins), in ``units``. Raises ``ValueError`` as
@@ -7122,7 +7124,7 @@ class TallyResult:
         
         Args:
             field: which array to return -- ``"mean"`` (default),
-                ``"std_dev"``, ``"rel_err"``, ``"variance"``, or ``"count"``,
+                ``"standard_deviation"``, ``"rel_err"``, ``"variance"``, or ``"count"``,
                 the names every export uses, or ``"vov"``, the per-bin
                 variance of the variance (CPU runs only). The flat getters
                 ``mean``, ``standard_deviation``, ``relative_error``,
@@ -7140,10 +7142,10 @@ class TallyResult:
         """
     def __repr__(self) -> builtins.str: ...
     def __str__(self) -> builtins.str: ...
-    def to_xarray(self, field: typing.Literal["mean", "std_dev", "rel_err", "variance", "count"] = "mean") -> typing.Any:
+    def to_xarray(self, field: typing.Literal["mean", "standard_deviation", "rel_err", "variance", "count"] = "mean") -> typing.Any:
         r"""Return one tally field as a labelled xarray.DataArray, its unit in attrs['units']. Requires xarray (pip install yamc[xarray])."""
     def to_dataset(self) -> typing.Any:
-        r"""Return mean/std_dev/rel_err as one labelled xarray.Dataset, each with attrs['units']. Requires xarray."""
+        r"""Return mean/standard_deviation/rel_err as one labelled xarray.Dataset, each with attrs['units']. Requires xarray."""
     def to_vtkhdf(self, filename: builtins.str, *, scores: typing.Optional[typing.Sequence[builtins.int | builtins.str]] = None, datasets: typing.Sequence[builtins.str] = ("mean", "standard_deviation", "relative_error"), sum_energy: builtins.bool = True, sum_nuclides: builtins.bool = True, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
         r"""Write this mesh tally result to a VTK-HDF file for ParaView, values in this result's units (convert with to() first, e.g. to('W/m3')), each dataset with attrs['units']."""
 
@@ -7642,7 +7644,7 @@ class TransmutationResults:
         Present for ``Model.simulate_transmutation`` run with
         ``data_uncertainty`` including the ``"statistical"`` source, and
         ``None`` otherwise. Each entry is ``(nuclide, reaction, target, rate,
-        std_dev)`` in 1/s per atom: a reaction total has ``target`` of ``None``,
+        standard_deviation)`` in 1/s per atom: a reaction total has ``target`` of ``None``,
         an isomeric partial names its final state. The rates are the tally's,
         scaled by the step's source rate, exactly as the step's solve used them
         before the branching fold.
@@ -7846,7 +7848,7 @@ class TransmutationResults:
         intensity, plus each continuum's energy integral), and the part of E_EM
         the tabulated spectra do not carry is held at nominal. The beta and
         alpha parts keep their ``"decay_energy"`` draws. The heat then has a
-        range, ``Estimate.std_dev`` to ``Estimate.std_dev_correlated``, from the
+        range, ``Estimate.standard_deviation`` to ``Estimate.standard_deviation_correlated``, from the
         photon intensities' unstated correlations.
         
         Args:
@@ -7895,9 +7897,9 @@ class TransmutationResults:
         and contribute nothing to it.
         
         With the ``"decay_photon_lines"`` source on, the band is a range:
-        ``Estimate.std_dev`` takes each nuclide's photon intensities as
+        ``Estimate.standard_deviation`` takes each nuclide's photon intensities as
         independent where the decay data state no correlation, and
-        ``Estimate.std_dev_correlated`` as fully correlated (the lines of a
+        ``Estimate.standard_deviation_correlated`` as fully correlated (the lines of a
         spectrum, its normalisation and lines, and its gamma and x-ray
         spectra). ENDF/B-VIII.1 folds each spectrum's normalisation sigma into
         every line's, so a multi-line emitter's range there is wide;
@@ -7941,13 +7943,13 @@ class TransmutationResults:
         half-lives when the ``"half_life"`` source is on), and of each line's
         intensity per decay when the ``"decay_photon_lines"`` source is on.
         That source draws each line's energy too, so lines are matched across
-        replicas on their nominal energy, and ``LineEstimate.energy_std_dev``
+        replicas on their nominal energy, and ``LineEstimate.energy_standard_deviation``
         gives the spread of the energy drawn. A line's rate spread is a range,
-        ``LineEstimate.std_dev`` to ``LineEstimate.std_dev_correlated``, for the
+        ``LineEstimate.standard_deviation`` to ``LineEstimate.standard_deviation_correlated``, for the
         reason ``get_contact_dose_uncertainty`` gives.
         
             >>> lines = results.get_decay_photon_spectrum_uncertainty(mid, step)
-            >>> [(l.energy, l.nominal, l.std_dev) for l in lines[:2]]
+            >>> [(l.energy, l.nominal, l.standard_deviation) for l in lines[:2]]
         
         Args:
             material_id: Material ID number.
@@ -8315,7 +8317,7 @@ class TransmutationResults:
           its sigma folded into every line's dRI) to the radiation of each such
           spectrum (``"gamma"``, ``"xray"``). How much of those dRI the lines
           share is not stated, so they are where most of the range between a
-          photon output's ``std_dev`` and ``std_dev_correlated`` comes from.
+          photon output's ``standard_deviation`` and ``standard_deviation_correlated`` comes from.
         - ``fission_yields_perturbed`` / ``no_fission_yield_uncertainty``: the
           same for the ``"fission_yield"`` source, over the reachable
           parents the run gives a fission rate (one that never fissions is
@@ -8426,7 +8428,7 @@ class TransmutationResults:
           ``get_nuclide_uncertainty_noise``), and, the largest share first,
           every tracked sigma whose removed noise variance exceeded a quarter
           of the variance left, as dicts of ``output``, ``nuclide``, ``step``,
-          ``replica_spread``, ``noise`` and ``std_dev`` (the sigma reported).
+          ``replica_spread``, ``noise`` and ``standard_deviation`` (the sigma reported).
           Those sigmas would sharpen most with more transport histories.
         
         Args:
@@ -9558,21 +9560,21 @@ class VolumeResult:
     
     Attributes:
         volume: The volume (cm³).
-        std_dev: Its standard deviation. For ``stop_reason="no_hits"``, the
+        standard_deviation: Its standard deviation. For ``stop_reason="no_hits"``, the
             95% upper bound on the volume instead: ``3 / samples`` of the box
             sampled.
         num_hits: Samples that landed inside.
         samples: Points drawn in the box this volume was sampled in.
-        stop_reason: ``"analytical"`` for an exact volume (``std_dev`` 0,
+        stop_reason: ``"analytical"`` for an exact volume (``standard_deviation`` 0,
             nothing sampled), ``"samples"`` (the sample count was taken),
             ``"relative_error"`` (the target was reached), ``"max_runtime"``
             (time ran out) or ``"no_hits"`` (no sample landed inside: the
-            volume is 0, below ``std_dev``).
+            volume is 0, below ``standard_deviation``).
     """
     @property
     def volume(self) -> builtins.float: ...
     @property
-    def std_dev(self) -> builtins.float: ...
+    def standard_deviation(self) -> builtins.float: ...
     @property
     def num_hits(self) -> builtins.int: ...
     @property
@@ -9717,7 +9719,7 @@ class WeightWindowBounds:
           peak), or ``None`` for windows without lobes (see
           ``direction_lobes``), and ``tally_estimates``, the model's tallies
           as the pass estimated them under its own windows: a dict by tally
-          name of ``mean`` and ``std_dev`` per bin and ``n_histories``
+          name of ``mean`` and ``standard_deviation`` per bin and ``n_histories``
           (tallies of more than 100,000 bins left out). A run with these
           windows compares its tallies with them
           (``tally_disagrees_with_generation``), and
@@ -9752,8 +9754,10 @@ class WeightWindowBounds:
           importances, or with ``targets``), ``probe_seconds``, its wall-clock
           time, ``gradient``, along x, y and z the importance gradient
           (e-folds per cm) below which 95% of the response crossed the probe's
-          voxel faces (``None`` without a probe or when it resolved no
-          importance: the mesh is then mean-free-path cubes), ``widths``,
+          voxel faces (``None`` without a probe, whose mesh is
+          mean-free-path cubes, or when the probe resolved no importance; a
+          probe without a gradient on any axis leaves the coarsest mesh,
+          about 1,000 near cubes), ``widths``,
           the chosen voxel widths (cm), and ``probe_guided``, whether the
           probe's windows stood in for the chosen mesh's flux passes, with its
           importance pass refining under them (a model with tallies whose
@@ -9958,8 +9962,12 @@ class WeightWindowGeneratorDeGVR:
             importance falls about fivefold: thin through a shield, wide across it, narrow
             across a duct and long along it. No axis's voxels are more than 8
             times wider than another's, and the mesh has 1,000 to 50,000
-            voxels. The probe takes a fifth of ``max_runtime``. Otherwise
-            (and when the probe resolves no importance) the voxels are cubes
+            voxels. The probe takes a fifth of ``max_runtime``. When the
+            probe resolves no gradient, the problem was too deep for it, and
+            the mesh is the coarsest, about 1,000 near cubes, so the rest of
+            the generation spreads its histories over the fewest bins.
+            Otherwise (windows not from importances, or with ``targets``) the
+            voxels are cubes
             about one mean free path of the source particle wide, at the
             source energy, in its most attenuating material (about 10 cm for
             14 MeV neutrons in concrete), with the same voxel limits; photons
@@ -11801,7 +11809,7 @@ def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typin
     each irradiation's own pulses. Nothing is held between the irradiation and
     the observation, so memory does not grow with the run.
     
-    ``std_dev`` is the standard error of the whole calculation: the spread of
+    ``standard_deviation`` is the standard error of the whole calculation: the spread of
     those per-history doses, so it covers the neutron and the photon transport
     and the correlation between radionuclides, irradiations and layouts that
     one history carries. For a machine that never changes the estimate is
@@ -11831,7 +11839,7 @@ def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typin
     parts' volumes are estimated by sampling each voxel. Voxels no neutron
     reaches are not activated.
     
-    With R2S, ``std_dev`` is the photon transport's statistical error given
+    With R2S, ``standard_deviation`` is the photon transport's statistical error given
     the solved inventories; the neutron transport's is not included.
     
     Args:
@@ -11867,11 +11875,11 @@ def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typin
     
     Returns:
         ``{tally name: DoseResult}``, each with one row per schedule step:
-        ``.mean`` / ``.std_dev`` / ``.by_nuclide`` / ``.times``, in
+        ``.mean`` / ``.standard_deviation`` / ``.by_nuclide`` / ``.times``, in
         ``.units`` (the tally's unit times the pulses' rate, per second);
         ``.to("uSv/h")`` converts a mesh dose tally to a dose rate. With
         N1S, ``.variance_of_variance`` says per step and bin whether
-        ``std_dev`` can be trusted, and ``.diagnose()`` returns what the run
+        ``standard_deviation`` can be trusted, and ``.diagnose()`` returns what the run
         found: what the weight windows did, and the steps a few histories
         carry (``step_undersampled``), with what to change. The run prints
         the warnings.

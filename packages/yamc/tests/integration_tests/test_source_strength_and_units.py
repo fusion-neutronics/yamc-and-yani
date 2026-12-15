@@ -142,10 +142,10 @@ def test_arrow_round_trip_keeps_strength_and_units(results):
 
 def test_to_numpy_uses_the_export_field_names(results):
     r = results.with_source_strength(3.0)["heating"]
-    assert r.to_numpy("std_dev").tolist() == r.standard_deviation
+    assert r.to_numpy("standard_deviation").tolist() == r.standard_deviation
     assert r.to_numpy("rel_err").tolist() == r.relative_error
     assert r.to_numpy("count").tolist() == r.total_count
-    with pytest.raises(ValueError, match="std_dev"):
+    with pytest.raises(ValueError, match="standard_deviation"):
         r.to_numpy("standard_deviation")
 
 

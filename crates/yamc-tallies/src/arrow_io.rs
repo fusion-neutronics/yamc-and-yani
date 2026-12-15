@@ -5,7 +5,7 @@
 //! - One Arrow IPC file per result set; plain IPC, externally readable
 //!   with pyarrow / polars.
 //! - One `RecordBatch` per tally with columns: `bin_index`, `mean`,
-//!   `std_dev`, `rel_err`, `m2`, `count`. `m2` is the raw Welford
+//!   `standard_deviation`, `rel_err`, `m2`, `count`. `m2` is the raw Welford
 //!   sum-of-squared-deviations: together with the history count it is
 //!   the exact merge state `combine_results` needs.
 //! - Schema-level metadata: format version, `yamc_version`, run-level
@@ -41,7 +41,7 @@ use crate::transport_results::{RunProvenance, TransportResults};
 /// Column names in each per-tally `RecordBatch`.
 const COL_BIN_INDEX: &str = "bin_index";
 const COL_MEAN: &str = "mean";
-const COL_STD_DEV: &str = "std_dev";
+const COL_STANDARD_DEVIATION: &str = "standard_deviation";
 const COL_REL_ERR: &str = "rel_err";
 const COL_M2: &str = "m2";
 const COL_M3: &str = "m3";
@@ -62,7 +62,7 @@ fn tally_schema() -> Schema {
     Schema::new(vec![
         Field::new(COL_BIN_INDEX, DataType::UInt64, false),
         Field::new(COL_MEAN, DataType::Float64, false),
-        Field::new(COL_STD_DEV, DataType::Float64, false),
+        Field::new(COL_STANDARD_DEVIATION, DataType::Float64, false),
         Field::new(COL_REL_ERR, DataType::Float64, false),
         Field::new(COL_M2, DataType::Float64, false),
         Field::new(COL_M3, DataType::Float64, false),
@@ -76,7 +76,8 @@ fn tally_record_batch(result: &TallyResult) -> Result<RecordBatch, String> {
     let schema = Arc::new(tally_schema());
     let bin_index = UInt64Array::from_iter_values((0..n).map(|i| i as u64));
     let mean = Float64Array::from_iter_values(result.mean.iter().copied());
-    let std_dev = Float64Array::from_iter_values(result.standard_deviation.iter().copied());
+    let standard_deviation =
+        Float64Array::from_iter_values(result.standard_deviation.iter().copied());
     let rel_err = Float64Array::from_iter_values(result.relative_error.iter().copied());
     // A result without Welford state (GPU runs) has an empty m2; pad
     // with zeros so the column shape stays rectangular. Such results
@@ -100,7 +101,7 @@ fn tally_record_batch(result: &TallyResult) -> Result<RecordBatch, String> {
         vec![
             Arc::new(bin_index),
             Arc::new(mean),
-            Arc::new(std_dev),
+            Arc::new(standard_deviation),
             Arc::new(rel_err),
             Arc::new(m2),
             Arc::new(m3),
@@ -335,7 +336,7 @@ fn read_transport_results_ipc<R: std::io::Read + std::io::Seek>(
         };
 
         let mean = f64_col(COL_MEAN)?;
-        let standard_deviation = f64_col(COL_STD_DEV)?;
+        let standard_deviation = f64_col(COL_STANDARD_DEVIATION)?;
         let relative_error = f64_col(COL_REL_ERR)?;
         let m2_raw = f64_col(COL_M2)?;
         let m3_raw = f64_col(COL_M3)?;

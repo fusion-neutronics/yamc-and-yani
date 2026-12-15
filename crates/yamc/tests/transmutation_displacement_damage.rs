@@ -205,6 +205,6 @@ fn coupled_replicas_carry_their_own_damage() {
     assert!(values.iter().all(|v| *v > 0.0));
     assert!(values.windows(2).any(|w| w[0] != w[1]), "{values:?}");
     let estimate = results.dpa_uncertainty(1, 1, None).unwrap().unwrap();
-    assert!(estimate.std_dev.unwrap() > 0.0);
+    assert!(estimate.standard_deviation.unwrap() > 0.0);
     assert!((estimate.mean.unwrap() / estimate.nominal - 1.0).abs() < 0.1);
 }

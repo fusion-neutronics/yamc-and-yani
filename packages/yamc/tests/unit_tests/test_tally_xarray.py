@@ -93,7 +93,7 @@ def test_to_dataset_has_mean_std_relerr():
     results = model.simulate_transport(**run_kwargs)
 
     ds = results[tally].to_dataset()
-    assert set(ds.data_vars) == {"mean", "std_dev", "rel_err"}
+    assert set(ds.data_vars) == {"mean", "standard_deviation", "rel_err"}
     assert "energy" in ds.dims
     assert ds["mean"].attrs["units"] == "cm/source-particle"
     assert ds["rel_err"].attrs["units"] == "1"

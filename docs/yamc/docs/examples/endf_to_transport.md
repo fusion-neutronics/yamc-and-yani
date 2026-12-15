@@ -90,7 +90,7 @@ geometry = yamc.Geometry([yamc.Cell(region=sphere.below, material=aluminium)])
 leakage = yamc.Tally(
     scores=["current-above"],
     surfaces=sphere,
-    energy_group_structure="CCFE-709",
+    energy_bins="CCFE-709",
 )
 
 model = yamc.Model(geometry=geometry, tallies=[leakage], source=yamc.NeutronSource())

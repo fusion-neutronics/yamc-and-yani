@@ -58,7 +58,7 @@ vessel_spectrum = yani.NeutronSource(
 # waste: Co makes Co60, Nb and Mo make Nb94 and Mo93, Ni makes Ni59 and Ni63,
 # and N makes C14.
 def vessel_steel(name: str) -> yani.Material:
-    return yani.materials.fusion.material(key="316L(N)-IG", name=name)
+    return yani.materials.fusion.material(key="316L(N)-IG-with-impurities", name=name)
 ```
 
 ## A lifetime of irradiation, at three fluxes

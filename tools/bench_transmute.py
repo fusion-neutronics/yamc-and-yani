@@ -127,7 +127,7 @@ def run_case(uncertainty: bool) -> dict:
 
     pulse_kwargs = {"rate": RATE, "duration": (1, "h"), "source": source}
     if uncertainty:
-        pulse_kwargs["flux_std_dev"] = [FLUX_RELATIVE_SIGMA * f for f in flux]
+        pulse_kwargs["flux_standard_deviation"] = [FLUX_RELATIVE_SIGMA * f for f in flux]
     schedule = yani.PulseSchedule([
         yani.Pulse(**pulse_kwargs),
         yani.Cooldown(duration=(1, "h")),

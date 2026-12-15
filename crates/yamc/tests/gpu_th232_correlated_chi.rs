@@ -212,8 +212,8 @@ fn th232_gpu_run_walks_the_cpu_histories() {
         ("flux", &cpu_t[0], &gpu_t[0]),
         ("fission", &cpu_t[1], &gpu_t[1]),
     ] {
-        let (cm, cs) = (c.get_mean()[0], c.get_std_dev()[0]);
-        let (gm, gs) = (g.get_mean()[0], g.get_std_dev()[0]);
+        let (cm, cs) = (c.get_mean()[0], c.get_standard_deviation()[0]);
+        let (gm, gs) = (g.get_mean()[0], g.get_standard_deviation()[0]);
         let z = (gm - cm) / (cs * cs + gs * gs).sqrt();
         eprintln!(
             "{name}: CPU {cm:.5e} +- {cs:.2e}  GPU {gm:.5e} +- {gs:.2e}  ratio {:.5}  z {z:+.2}  std ratio {:.4}",
@@ -226,15 +226,15 @@ fn th232_gpu_run_walks_the_cpu_histories() {
         );
         assert!(
             (gs / cs - 1.0).abs() < 0.15,
-            "{name} std_dev ratio {}",
+            "{name} standard_deviation ratio {}",
             gs / cs
         );
     }
     let (cm, cs, gm, gs) = (
         cpu_t[2].get_mean(),
-        cpu_t[2].get_std_dev(),
+        cpu_t[2].get_standard_deviation(),
         gpu_t[2].get_mean(),
-        gpu_t[2].get_std_dev(),
+        gpu_t[2].get_standard_deviation(),
     );
     let edges = spectrum_edges();
     let mut sum_z2 = 0.0;

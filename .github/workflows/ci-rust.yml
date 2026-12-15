@@ -9,10 +9,14 @@ on:
     # A change to prose alone cannot break a build or a test: no test, script or
     # include_str! reads a Markdown file.
     paths-ignore: ['**/*.md', 'docs/**', 'LICENSE*']
-  # Not on a release. A release tags a commit on main whose pull request ran
-  # this workflow, and nothing here builds or publishes what goes out, so a
-  # second run only competed with the release's own wheel builds for runners,
-  # the macOS ones above all.
+  # A pull request runs the whole suite on Linux but leaves the slowest
+  # OS-independent tests, and the docs and examples steps, off Windows and
+  # macOS (the `ci-pr` nextest profile and the `if:`s below), so a release runs
+  # everything on every OS. Nothing here builds or publishes what goes out, so
+  # it does not gate the release; it is where the full suite last runs on the
+  # macOS and Windows code that went out.
+  release:
+    types: [published]
   workflow_dispatch:
 
 # A newer push to a pull request makes its older run moot, so that run is
@@ -40,11 +44,12 @@ jobs:
       matrix:
         # The latest image of each OS on every run. macos-latest and macos-15
         # are both Apple Silicon (macos-26-arm64 and macos-15-arm64), so a pull
-        # request runs only the latest, which keeps it off the macOS queue PRs
-        # wait on. A manual dispatch adds macos-15 back, for the older
-        # macOS the wheels are built on.
+        # request or a release runs only the latest, which keeps it off the
+        # macOS queue both wait on (a release's own wheel builds above all). A
+        # manual dispatch adds macos-15 back, for the older macOS the wheels
+        # are built on.
         os: >-
-          ${{ fromJSON(github.event_name == 'pull_request'
+          ${{ fromJSON(github.event_name != 'workflow_dispatch'
           && '["ubuntu-latest","windows-latest","macos-latest"]'
           || '["ubuntu-latest","windows-latest","macos-latest","macos-15"]') }}
     steps:
@@ -165,22 +170,34 @@ jobs:
           # The same for NJOY, installed above: an NJOY test that finds none
           # fails rather than skipping (yamc_test_cache::njoy_on_path).
           YAMC_REQUIRE_NJOY: "1"
+          # A pull request on Windows or macOS runs the `ci-pr` profile, which
+          # leaves out the slow tests whose answer does not depend on the OS
+          # (.config/nextest.toml lists them): Linux runs them on every pull
+          # request, and every OS runs them on a release or a dispatch.
+          PROFILE: ${{ (github.event_name == 'pull_request' && runner.os != 'Linux') && 'ci-pr' || 'ci' }}
         # nextest runs tests from all test binaries side by side, where
         # `cargo test` runs the binaries one after another, so the runner is
         # never left idle on a binary's last slow test. (There were ~400
         # binaries, one per file, until each crate's files that can share a
         # process were merged into one `integration` binary: linking them took
-        # 23 minutes of this step on Windows.) Each test runs in its own process, and the slowest are
-        # reported (see .config/nextest.toml).
-        run: cargo nextest run --workspace --profile ci
+        # 23 minutes of this step on Windows.) Each test runs in its own
+        # process, and the slowest are reported (see .config/nextest.toml).
+        shell: bash
+        run: cargo nextest run --workspace --profile "$PROFILE"
+      # The four steps below exercise nothing that differs between OSes (doc
+      # examples, rustdoc, and examples the tests already cover), so a pull
+      # request runs them on Linux alone: about 11 minutes on windows-latest.
       - name: Doc tests
+        if: ${{ github.event_name != 'pull_request' || runner.os == 'Linux' }}
         # nextest does not run doc tests. The two binding crates set
         # `doctest = false` (their `///` comments are Python docs, not Rust),
         # which an explicit `--doc` overrides, so they are left out by name.
         run: cargo test --workspace --doc --exclude yamc-python --exclude yani-python
       - name: Build Rust docs (public API)
+        if: ${{ github.event_name != 'pull_request' || runner.os == 'Linux' }}
         run: cargo doc --workspace --no-deps
       - name: Test yamc examples
+        if: ${{ github.event_name != 'pull_request' || runner.os == 'Linux' }}
         run: |
           cargo run -p yamc --example test_sampling
           cargo run -p yamc --example test_real_sampling
@@ -188,6 +205,7 @@ jobs:
           cargo run -p yamc --example tbr
           cargo run -p yamc --example flux_example
       - name: Test yamt benchmark example
+        if: ${{ github.event_name != 'pull_request' || runner.os == 'Linux' }}
         run: cargo run -p yamt --example benchmark --release
       - name: Install cross-compilers (Linux only)
         if: runner.os == 'Linux'
@@ -235,6 +253,8 @@ jobs:
   # waits until every keyword is published.
   data-release:
     name: The origin serves a release this build reads
+    # A release runs the same check strictly in ci-python.yml's release gate.
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

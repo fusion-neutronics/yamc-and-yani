@@ -104,8 +104,14 @@ fn ratio(
             ..Default::default()
         })
         .unwrap();
-    let (t, st) = (tallies[0].total_mean(), tallies[0].get_std_dev()[0]);
-    let (c, sc) = (tallies[1].total_mean(), tallies[1].get_std_dev()[0]);
+    let (t, st) = (
+        tallies[0].total_mean(),
+        tallies[0].get_standard_deviation()[0],
+    );
+    let (c, sc) = (
+        tallies[1].total_mean(),
+        tallies[1].get_standard_deviation()[0],
+    );
     let r = t / c;
     Some((r, r * ((st / t).powi(2) + (sc / c).powi(2)).sqrt()))
 }

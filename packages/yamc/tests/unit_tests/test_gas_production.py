@@ -146,7 +146,7 @@ def test_uncertainty_comes_with_the_replicas():
             assert band[key].nominal == gas[key][step]
             assert band[key].replicas == 8
             assert band[key].mean is not None
-            assert band[key].std_dev is not None
-            assert band[key].std_dev_standard_error is not None
+            assert band[key].standard_deviation is not None
+            assert band[key].standard_deviation_standard_error is not None
     start = results.get_gas_production_uncertainty(mid, 0)
-    assert start["He4"].std_dev == 0.0, "the starting inventory has no spread"
+    assert start["He4"].standard_deviation == 0.0, "the starting inventory has no spread"

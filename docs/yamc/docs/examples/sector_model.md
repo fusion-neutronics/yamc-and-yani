@@ -183,9 +183,9 @@ for name, model in models.items():
     seconds = time.perf_counter() - start
     tbr, heat, leak = (results[name][tally] for tally in model.tallies)
     print(
-        f"{name:>20}: {tbr.aggregate_mean:.4f} ± {tbr.aggregate_std_dev:.4f}   "
-        f"{heat.aggregate_mean / 1e6:.4f} ± {heat.aggregate_std_dev / 1e6:.4f}   "
-        f"{leak.aggregate_mean:.4f} ± {leak.aggregate_std_dev:.4f}   {seconds:4.0f} s"
+        f"{name:>20}: {tbr.aggregate_mean:.4f} ± {tbr.aggregate_standard_deviation:.4f}   "
+        f"{heat.aggregate_mean / 1e6:.4f} ± {heat.aggregate_standard_deviation / 1e6:.4f}   "
+        f"{leak.aggregate_mean:.4f} ± {leak.aggregate_standard_deviation:.4f}   {seconds:4.0f} s"
     )
 ```
 

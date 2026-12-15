@@ -1,11 +1,13 @@
 //! The fusion materials collection.
 //!
 //! The structural, armour, breeder and multiplier materials of fusion
-//! blankets and divertors, at their specified compositions, by mass. The
-//! impurities that decide activation (cobalt, niobium, tantalum, uranium...)
-//! are at their specified maxima wherever a specification gives them. Each
-//! entry's `source` says which values are specified targets, which are maxima
-//! and which are a heat's analysis, and where they come from.
+//! blankets and divertors, at their specified compositions, by mass. Where a
+//! source gives impurities, a material comes twice: `NAME` with its specified
+//! elements only, and `NAME-with-impurities` adding the impurities that decide
+//! activation (cobalt, niobium, tantalum, uranium...) at their specified
+//! maxima or a heat's analysis. Each entry's `source` says which values are
+//! specified targets, which are maxima and which are a heat's analysis, and
+//! where they come from.
 
 use super::Collection;
 
@@ -24,7 +26,7 @@ mod tests {
 
     #[test]
     fn every_entry_is_whole_cited_and_builds() {
-        assert_eq!(FUSION.entries().len(), 10);
+        assert_eq!(FUSION.entries().len(), 16);
         for e in FUSION.entries() {
             let total: f64 = e.composition.iter().map(|(_, v)| v).sum();
             assert!(
@@ -56,9 +58,33 @@ mod tests {
         let li: f64 = ["Li6", "Li7"].iter().map(|k| n[*k]).sum();
         let all: f64 = n.values().sum();
         assert!((li / all - 0.17).abs() < 1e-4, "{}", li / all);
-        // Activation-deciding impurities are present in the steels.
-        let steel = FUSION.material("316L(N)-IG").unwrap();
+        // Activation-deciding impurities are in the -with-impurities steel
+        // only.
+        let steel = FUSION.material("316L(N)-IG-with-impurities").unwrap();
         assert!(steel.nuclides.contains_key("Co59") && steel.nuclides.contains_key("Nb93"));
+        let clean = FUSION.material("316L(N)-IG").unwrap();
+        assert!(!clean.nuclides.contains_key("Co59") && !clean.nuclides.contains_key("Nb93"));
+    }
+
+    #[test]
+    fn impurity_free_entries_are_their_impure_twin_without_impurities() {
+        // Every impurity-free entry with a twin keeps the twin's alloying
+        // elements, iron or the base metal taking up the balance.
+        for e in FUSION.entries() {
+            let Some(twin) = FUSION.entry(&format!("{}-with-impurities", e.name)) else {
+                continue;
+            };
+            assert_eq!(e.density, twin.density, "{}", e.name);
+            assert!(e.composition.len() < twin.composition.len(), "{}", e.name);
+            for (element, fraction) in &e.composition[1..] {
+                let theirs = twin.composition.iter().find(|(t, _)| t == element);
+                assert!(
+                    theirs.is_some_and(|(_, f)| f == fraction),
+                    "{}: {element} differs from its twin",
+                    e.name
+                );
+            }
+        }
     }
 
     #[test]

@@ -142,7 +142,7 @@ impl PyTallyResult {
             .map_err(pyo3::exceptions::PyValueError::new_err)
     }
 
-    /// Relative error (std_dev / mean) per bin.
+    /// Relative error (standard_deviation / mean) per bin.
     #[getter]
     pub fn relative_error(&self) -> Vec<f64> {
         self.inner.relative_error.clone()
@@ -381,8 +381,8 @@ impl PyTallyResult {
     /// correlation between bins), in ``units``. Raises ``ValueError`` as
     /// ``aggregate_mean`` does.
     #[getter]
-    pub fn aggregate_std_dev(&self) -> PyResult<f64> {
-        Ok(self.inner.aggregate_std_dev() * self.uniform_scale()?)
+    pub fn aggregate_standard_deviation(&self) -> PyResult<f64> {
+        Ok(self.inner.aggregate_standard_deviation() * self.uniform_scale()?)
     }
 
     /// Relative error of the per-history total.
@@ -517,7 +517,7 @@ impl PyTallyResult {
     ///
     /// Args:
     ///     field: which array to return -- ``"mean"`` (default),
-    ///         ``"std_dev"``, ``"rel_err"``, ``"variance"``, or ``"count"``,
+    ///         ``"standard_deviation"``, ``"rel_err"``, ``"variance"``, or ``"count"``,
     ///         the names every export uses, or ``"vov"``, the per-bin
     ///         variance of the variance (CPU runs only). The flat getters
     ///         ``mean``, ``standard_deviation``, ``relative_error``,
@@ -535,7 +535,7 @@ impl PyTallyResult {
         })?;
         let arr = match field {
             "mean" => numpy.call_method1("array", (self.mean(),))?,
-            "std_dev" => numpy.call_method1("array", (self.standard_deviation(),))?,
+            "standard_deviation" => numpy.call_method1("array", (self.standard_deviation(),))?,
             "rel_err" => numpy.call_method1("array", (self.inner.relative_error.clone(),))?,
             "variance" => numpy.call_method1("array", (self.variance(),))?,
             "count" => numpy.call_method1("array", (self.inner.total_count.clone(),))?,
@@ -551,7 +551,7 @@ impl PyTallyResult {
             }
             other => {
                 return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "unknown field {other:?}; expected \"mean\", \"std_dev\", \"rel_err\", \
+                    "unknown field {other:?}; expected \"mean\", \"standard_deviation\", \"rel_err\", \
                      \"variance\", \"count\" or \"vov\""
                 )));
             }
@@ -587,7 +587,7 @@ impl PyTallyResult {
                     .join(" × ")
             }
         };
-        let mean = match (self.aggregate_mean(), self.aggregate_std_dev()) {
+        let mean = match (self.aggregate_mean(), self.aggregate_standard_deviation()) {
             (Ok(m), Ok(s)) => format!("{} ± {}", num(m), num(s)),
             _ => "per-bin volumes differ".to_string(),
         };

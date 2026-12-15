@@ -177,7 +177,7 @@ def test_the_host_volume_leaves_out_its_bodies():
     hall = yamc.Cell(region=_box((-10, -10, -10), (10, 10, 10)), bodies=[body])
     result = hall.calculate_volume(samples=200_000, seed=3)
     expected = 20.0**3 - 4.0 / 3.0 * math.pi * 5.0**3
-    assert result.volume == pytest.approx(expected, rel=4 * result.std_dev / expected + 1e-3)
+    assert result.volume == pytest.approx(expected, rel=4 * result.standard_deviation / expected + 1e-3)
 
 
 def test_a_mesh_body_is_placed_and_named_after_the_body():
@@ -243,7 +243,7 @@ def test_a_clipped_body_has_the_volume_left_inside_its_host():
 
     result = geometry.calculate_volume(samples_per_cell=400_000, seed=3)[cell.id]
     half_ball = 2.0 / 3.0 * math.pi * 5.0**3
-    assert result.volume == pytest.approx(half_ball, abs=4 * result.std_dev)
+    assert result.volume == pytest.approx(half_ball, abs=4 * result.standard_deviation)
     cell = next(c for c in geometry.cells if c.name == "ball")
     assert cell.volume == result.volume and cell.material.volume == result.volume
 

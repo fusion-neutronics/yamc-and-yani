@@ -89,7 +89,7 @@ def test_bounding_box_for_material_works_after_construction():
 def test_calculate_volume_uses_analytic_values():
     """MeshGeometry.calculate_volume should return the exact analytic volumes
     (already known via the divergence theorem when the mesh was loaded), with
-    std_dev == 0 -- no stochastic sampling is performed."""
+    standard_deviation == 0 -- no stochastic sampling is performed."""
     fuel = _dummy_material("fuel")
     moderator = _dummy_material("moderator")
     mesh = yamc.MeshGeometry.from_arrow(TWO_REGION_ARROW, {"fuel": fuel, "moderator": moderator})
@@ -102,7 +102,7 @@ def test_calculate_volume_uses_analytic_values():
     expected_measures = mesh.volume_measures
     for vol_id, result in volumes.items():
         assert result.volume == expected_measures[vol_id]
-        assert result.std_dev == 0.0
+        assert result.standard_deviation == 0.0
         assert result.num_hits == 0
 
 
@@ -114,7 +114,7 @@ def test_calculate_volume_signature_matches_csg():
 
     volumes = mesh.calculate_volume()
     assert len(volumes) == mesh.num_volumes
-    assert all(r.std_dev == 0.0 for r in volumes.values())
+    assert all(r.standard_deviation == 0.0 for r in volumes.values())
 
 
 def test_implicit_complement_material_keeps_its_id():

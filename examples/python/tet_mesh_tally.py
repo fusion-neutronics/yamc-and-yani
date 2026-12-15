@@ -84,7 +84,7 @@ results = model.simulate_transport(total_particles=25000, seed=42)
 
 # Print summary
 mean = np.array(results[tally].mean)
-std_dev = np.array(results[tally].standard_deviation)
+standard_deviation = np.array(results[tally].standard_deviation)
 n_tets = len(mean)
 
 nonzero_count = np.count_nonzero(mean)

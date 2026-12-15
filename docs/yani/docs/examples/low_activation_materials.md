@@ -27,9 +27,9 @@ comes from a transport calculation, which
 [flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
 The steels come from [`yani.materials.fusion`](../usage.md#materials), by
 mass with their impurities at their specified maxima, since they decide the
-long-lived activity. The vanadium alloy is typed out, with assumed metallic
-impurities that the collection, which bundles only an analysis of its C, N and
-O, does not carry.
+long-lived activity. The vanadium alloy is typed out with assumed round-number
+impurities; the collection's `V-4Cr-4Ti-with-impurities` carries the measured
+ones of the NIFS-HEAT-2 heat instead.
 
 ```python
 import yani
@@ -47,10 +47,10 @@ first_wall = yani.NeutronSource(
     )
 )
 
-stainless = yani.materials.fusion["316L(N)-IG"]
-eurofer = yani.materials.fusion["Eurofer97"]
-# The collection's V-4Cr-4Ti carries only the analysed C, N and O, and here
-# the metallic impurities decide the answer, so they are assumed by mass.
+stainless = yani.materials.fusion.material(key="316L(N)-IG-with-impurities", name="316L(N)-IG")
+eurofer = yani.materials.fusion.material(key="Eurofer97-with-impurities", name="Eurofer97")
+# Round-number impurities by mass: here the metallic impurities decide the
+# answer.
 vanadium = yani.Material(
     composition={
         "V": 0.9183, "Cr": 0.04, "Ti": 0.04, "Si": 0.0004, "O": 0.0003,

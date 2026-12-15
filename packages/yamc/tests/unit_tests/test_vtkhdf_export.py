@@ -40,11 +40,11 @@ requires_keywords = pytest.mark.skipif(
 class _MockTally:
     """Minimal tally-like object with known data for testing."""
 
-    def __init__(self, scores, mesh, mean, std_dev, energy_bins=None):
+    def __init__(self, scores, mesh, mean, standard_deviation, energy_bins=None):
         self.scores = scores
         self._mesh = mesh
         self.mean = mean
-        self.standard_deviation = std_dev
+        self.standard_deviation = standard_deviation
         self._energy_bins = energy_bins
 
     @property
@@ -102,12 +102,12 @@ def simple_tally(mesh_2x3x4):
     mesh = mesh_2x3x4
     n = 2 * 3 * 4  # 24
     mean = np.arange(1.0, n + 1.0)
-    std_dev = mean * 0.1
+    standard_deviation = mean * 0.1
     return _MockTally(
         scores=["flux"],
         mesh=mesh,
         mean=mean.tolist(),
-        std_dev=std_dev.tolist())
+        standard_deviation=standard_deviation.tolist())
 
 
 @pytest.fixture
@@ -120,12 +120,12 @@ def energy_tally(mesh_2x3x4):
     n = n_energy * n_mesh  # 72
 
     mean = np.arange(1.0, n + 1.0)
-    std_dev = mean * 0.05
+    standard_deviation = mean * 0.05
     return _MockTally(
         scores=["flux"],
         mesh=mesh,
         mean=mean.tolist(),
-        std_dev=std_dev.tolist(),
+        standard_deviation=standard_deviation.tolist(),
         energy_bins=energy_bins)
 
 
@@ -137,12 +137,12 @@ def multi_score_tally(mesh_2x3x4):
     n = 2 * n_mesh  # 48
 
     mean = np.arange(1.0, n + 1.0)
-    std_dev = mean * 0.1
+    standard_deviation = mean * 0.1
     return _MockTally(
         scores=["flux", "heating"],
         mesh=mesh,
         mean=mean.tolist(),
-        std_dev=std_dev.tolist())
+        standard_deviation=standard_deviation.tolist())
 
 
 @pytest.fixture
@@ -154,12 +154,12 @@ def nonunit_mesh_tally():
         shape=[2, 2, 2])
     n = 2 * 2 * 2  # 8
     mean = np.arange(1.0, n + 1.0)
-    std_dev = mean * 0.1
+    standard_deviation = mean * 0.1
     return _MockTally(
         scores=["flux"],
         mesh=mesh,
         mean=mean.tolist(),
-        std_dev=std_dev.tolist())
+        standard_deviation=standard_deviation.tolist())
 
 
 # ---------------------------------------------------------------------------
@@ -285,7 +285,7 @@ def test_imagedata_structure(tmp_path, simple_tally):
 
 
 def test_imagedata_values(tmp_path, simple_tally):
-    """Mean and std_dev are volume-normalised by default."""
+    """Mean and standard_deviation are volume-normalised by default."""
     path = tmp_path / "test.vtkhdf"
     mesh_tally_to_vtkhdf(str(path), simple_tally)
 
@@ -355,7 +355,7 @@ def test_volume_normalization_nonunit(tmp_path, nonunit_mesh_tally):
 
 
 def test_scaling_factor(tmp_path, simple_tally):
-    """scaling_factor multiplies mean and std_dev but not rel_error."""
+    """scaling_factor multiplies mean and standard_deviation but not rel_error."""
     path = tmp_path / "test.vtkhdf"
     factor = 1e10
     mesh_tally_to_vtkhdf(
@@ -504,7 +504,7 @@ def test_no_mesh_filter_raises(tmp_path):
         scores=["flux"],
         mesh=None,
         mean=[1.0],
-        std_dev=[0.1])
+        standard_deviation=[0.1])
     with pytest.raises(ValueError, match="mesh"):
         mesh_tally_to_vtkhdf(str(tmp_path / "fail.vtkhdf"), tally)
 

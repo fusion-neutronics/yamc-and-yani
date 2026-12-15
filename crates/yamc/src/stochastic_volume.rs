@@ -92,7 +92,7 @@ pub struct VolumeResult {
     pub volume: f64,
     /// The standard deviation of `volume`; for a volume with no hits, the
     /// 95% upper bound on it instead (`3 / samples` of the box sampled).
-    pub std_dev: f64,
+    pub standard_deviation: f64,
     pub num_hits: u64,
     /// Points drawn on the volume's route.
     pub samples: u64,
@@ -109,7 +109,7 @@ impl VolumeResult {
             };
             return VolumeResult {
                 volume: 0.0,
-                std_dev: bound,
+                standard_deviation: bound,
                 num_hits: 0,
                 samples,
                 stop_reason: StopReason::NoHits,
@@ -119,7 +119,7 @@ impl VolumeResult {
         let p = hits as f64 / n;
         VolumeResult {
             volume: p * box_volume,
-            std_dev: (p * (1.0 - p) / n).sqrt() * box_volume,
+            standard_deviation: (p * (1.0 - p) / n).sqrt() * box_volume,
             num_hits: hits,
             samples,
             stop_reason,
@@ -403,14 +403,14 @@ mod tests {
         let r = estimate_volume(&cube(1.0), StopConditions::default(), 1, ball(1.0));
         assert_eq!(r.samples, DEFAULT_SAMPLES);
         let exact = 4.0 / 3.0 * std::f64::consts::PI;
-        assert!((r.volume - exact).abs() < 4.0 * r.std_dev);
+        assert!((r.volume - exact).abs() < 4.0 * r.standard_deviation);
     }
 
     #[test]
     fn a_region_never_hit_reports_an_upper_bound() {
         let r = estimate_volume(&cube(1.0), samples(30_000), 7, |_| false);
         assert_eq!((r.volume, r.stop_reason), (0.0, StopReason::NoHits));
-        assert_eq!(r.std_dev, 3.0 / 30_000.0 * 8.0);
+        assert_eq!(r.standard_deviation, 3.0 / 30_000.0 * 8.0);
         // with only a precision target, it stops at the default count
         let only_precision = StopConditions {
             relative_error: Some(0.01),
@@ -434,7 +434,7 @@ mod tests {
         };
         let r = estimate_volume(&cube(1.0), stop, 3, ball(1.0));
         assert_eq!(r.stop_reason, StopReason::RelativeError);
-        assert!(r.std_dev / r.volume <= 0.002);
+        assert!(r.standard_deviation / r.volume <= 0.002);
         assert_eq!(r.samples % (CHUNK * CHUNKS_PER_ROUND), 0);
         let again = estimate_volume(&cube(1.0), stop, 3, ball(1.0));
         assert_eq!((r.num_hits, r.samples), (again.num_hits, again.samples));
@@ -494,12 +494,12 @@ mod tests {
         let r = estimate_volumes(&cube(5.0), &units, samples(50_000), 1, classify, contains);
         assert_eq!(routes(&units, 1000.0), [Route::Own, Route::Shared]);
         let exact = 4.0 / 3.0 * std::f64::consts::PI * 0.125;
-        assert!((r[0].volume - exact).abs() < 4.0 * r[0].std_dev);
+        assert!((r[0].volume - exact).abs() < 4.0 * r[0].standard_deviation);
         assert!(
-            r[0].std_dev / r[0].volume < 0.01,
+            r[0].standard_deviation / r[0].volume < 0.01,
             "own box: about half its points hit"
         );
-        assert!((r[1].volume - (1000.0 - exact)).abs() < 4.0 * r[1].std_dev);
+        assert!((r[1].volume - (1000.0 - exact)).abs() < 4.0 * r[1].standard_deviation);
         let alone = estimate_volumes(
             &cube(5.0),
             &units[..1],

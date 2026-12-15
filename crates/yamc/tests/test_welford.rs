@@ -8,7 +8,7 @@
 //!    relative. Algebraically the same total contributions per bin
 //!    divided by the same total particle count, only the summation
 //!    order differs.
-//! 2. `std_dev` / `rel_err` differ from the default by sampling
+//! 2. `standard_deviation` / `rel_err` differ from the default by sampling
 //!    variance (per-history estimator vs per-batch estimator) but
 //!    both converge to the same `Var(mean_estimate)`. We use a 5σ
 //!    tolerance band based on the per-batch std-error-of-std-error.
@@ -123,10 +123,10 @@ fn mean_is_nonzero_and_reasonable() {
 }
 
 #[test]
-fn std_dev_is_positive_and_reasonable() {
+fn standard_deviation_is_positive_and_reasonable() {
     let tally = run_li6_sim(42, 1000, 10);
     let mean = tally.get_mean()[0];
-    let std = tally.get_std_dev()[0];
+    let std = tally.get_standard_deviation()[0];
     let rel = std / mean;
     assert!(
         std > 0.0,
@@ -145,7 +145,7 @@ fn std_dev_is_positive_and_reasonable() {
 /// against a hard-coded reference taken from the default build of the
 /// same Li6 fixed-seed sim.
 ///
-/// The reference is one realization of the fixed-seed stream (`std_dev` here
+/// The reference is one realization of the fixed-seed stream (`standard_deviation` here
 /// is 7.8e-3), so any change to draw order or stream seeding (the free-flight
 /// draw, the per-history collision PCG and its seeding) renumbers the streams
 /// and needs a recalibration, as does a change to the published Li6 data
@@ -168,18 +168,18 @@ fn mean_matches_default_reference() {
     );
 }
 
-/// Welford std_dev is a different statistical estimator than the
-/// default per-batch std_dev (different sample size, different
+/// Welford standard_deviation is a different statistical estimator than the
+/// default per-batch standard_deviation (different sample size, different
 /// realization unit). They estimate the same population quantity
 /// `Var(mean_estimate)` and should agree within statistical tolerance.
 /// Tolerance: 5σ on the per-batch estimator's own standard error.
 #[test]
-fn std_dev_within_statistical_tolerance_of_default() {
+fn standard_deviation_within_statistical_tolerance_of_default() {
     let tally = run_li6_sim(42, 1000, 10);
-    let welford_std = tally.get_std_dev()[0];
+    let welford_std = tally.get_standard_deviation()[0];
     let default_std = 0.007761421038803751_f64;
-    // Standard error of the std_dev estimator on a sample of size n:
-    // approximately std_dev / sqrt(2(n-1)). The reference value was
+    // Standard error of the standard_deviation estimator on a sample of size n:
+    // approximately standard_deviation / sqrt(2(n-1)). The reference value was
     // estimated from n=10 per-batch samples; that's the looser bound.
     let n_ref_samples: f64 = 10.0;
     let std_err_of_std = default_std / (2.0_f64 * (n_ref_samples - 1.0)).sqrt();
@@ -187,7 +187,7 @@ fn std_dev_within_statistical_tolerance_of_default() {
     let n_sigma = diff / std_err_of_std;
     assert!(
         n_sigma < 5.0,
-        "Welford std_dev = {welford_std:e} vs default {default_std:e}; \
+        "Welford standard_deviation = {welford_std:e} vs default {default_std:e}; \
          deviation {n_sigma:.2}σ exceeds 5σ tolerance"
     );
 }

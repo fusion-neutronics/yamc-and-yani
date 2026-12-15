@@ -28,7 +28,7 @@ use crate::uncertainty::{Moments, PhotonCorrelation};
 /// around it.
 ///
 /// `nominal` is always present -- it is the unperturbed run, which happens
-/// whether or not uncertainty was asked for. `mean` and `std_dev` are absent
+/// whether or not uncertainty was asked for. `mean` and `standard_deviation` are absent
 /// below two replicas, because a spread over fewer than two samples is not
 /// zero, it is unmeasured, and the two must not be reported the same way.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,38 +45,38 @@ pub struct Estimate {
     /// with the Monte Carlo noise of the transport's replica tallies removed
     /// where it was measured (see [`Self::noise`]).
     ///
-    /// The lower end of the range [`Self::std_dev_correlated`] closes: where
+    /// The lower end of the range [`Self::standard_deviation_correlated`] closes: where
     /// the `decay_photon_lines` source is drawn, every correlation the decay
     /// evaluation leaves unstated between a nuclide's photon intensities is
     /// taken as zero here, which is the evaluation read literally.
-    pub std_dev: Option<f64>,
+    pub standard_deviation: Option<f64>,
     /// The ensemble's sample standard deviation with those correlations taken
     /// as one instead: within each nuclide, the lines of a spectrum, the
     /// spectrum's normalisation and its lines, and its gamma and x-ray
     /// spectra all move together. The upper end of the range, `None` below two
     /// replicas.
     ///
-    /// The same inventories as `std_dev`, so the two differ by the line data
-    /// alone. Equal to `std_dev` for a quantity no photon intensity enters
+    /// The same inventories as `standard_deviation`, so the two differ by the line data
+    /// alone. Equal to `standard_deviation` for a quantity no photon intensity enters
     /// (activity), or when the `decay_photon_lines` source is not drawn.
     /// Every non-negative correlation between the two ends gives a spread
     /// between them; negative ones are not considered, since the common part
     /// they leave open is a shared normalisation, which moves every line it
     /// scales the same way.
-    pub std_dev_correlated: Option<f64>,
-    /// The standard error of `std_dev`, how far another ensemble of the same
+    pub standard_deviation_correlated: Option<f64>,
+    /// The standard error of `standard_deviation`, how far another ensemble of the same
     /// size could put it, or `None` below four replicas. It allows for a heavy
-    /// tail (see [`crate::uncertainty::std_dev_standard_error`]), and with the
+    /// tail (see [`crate::uncertainty::standard_deviation_standard_error`]), and with the
     /// noise removed for its sampling too
     /// ([`crate::uncertainty::noise_removed_standard_error`]); `None` as well
     /// where the noise swamps the spread.
-    pub std_dev_standard_error: Option<f64>,
+    pub standard_deviation_standard_error: Option<f64>,
     /// The replicas' standard deviation as they were solved, noise and all,
-    /// or `None` below two replicas. Equal to `std_dev` where no noise was
+    /// or `None` below two replicas. Equal to `standard_deviation` where no noise was
     /// measured.
     pub replica_spread: Option<f64>,
     /// The standard deviation of the Monte Carlo noise removed from
-    /// `replica_spread`, so `std_dev^2 = replica_spread^2 - noise^2` (floored
+    /// `replica_spread`, so `standard_deviation^2 = replica_spread^2 - noise^2` (floored
     /// at zero), or `None` where it was not measured: without transport
     /// replica weights, or below two replicas. With replica weights, each
     /// replica's tallied shift from the nominal is resolved only to the
@@ -90,15 +90,15 @@ pub struct Estimate {
     /// near one or above. Those are drawn from a lognormal with the stated mean
     /// and covariance, whose median is `1/sqrt(1 + sigma^2)` of its mean (0.01
     /// at sigma = 100): its spread comes from rare, very large multipliers, so
-    /// the mean and `std_dev` of a finite ensemble rest on the few replicas
+    /// the mean and `standard_deviation` of a finite ensemble rest on the few replicas
     /// that drew one, while the median and [`Self::interval`] do not. Over
     /// the replicas as solved, Monte Carlo noise and all.
     pub median: Option<f64>,
     /// The replicas' 15.87th and 84.13th percentiles, the central interval a
-    /// normal output would give as `mean -/+ std_dev`, or `None` below two
+    /// normal output would give as `mean -/+ standard_deviation`, or `None` below two
     /// replicas. Linear interpolation between order statistics, as numpy's
     /// default. A skewed output has it off-centre on the median, which is the
-    /// skew `std_dev` cannot show.
+    /// skew `standard_deviation` cannot show.
     pub interval: Option<(f64, f64)>,
     /// How many replicas the ensemble held.
     pub replicas: usize,
@@ -150,9 +150,9 @@ impl Estimate {
         Self {
             nominal: self.nominal * k,
             mean: self.mean.map(|m| m * k),
-            std_dev: s(self.std_dev),
-            std_dev_correlated: s(self.std_dev_correlated),
-            std_dev_standard_error: s(self.std_dev_standard_error),
+            standard_deviation: s(self.standard_deviation),
+            standard_deviation_correlated: s(self.standard_deviation_correlated),
+            standard_deviation_standard_error: s(self.standard_deviation_standard_error),
             replica_spread: s(self.replica_spread),
             noise: s(self.noise),
             median: self.median.map(|m| m * k),
@@ -169,15 +169,15 @@ impl Estimate {
     ///
     /// `None` when there is no spread to report, or when the nominal value is
     /// zero and a relative figure would mean nothing.
-    pub fn relative_std_dev(&self) -> Option<f64> {
-        let sigma = self.std_dev?;
+    pub fn relative_standard_deviation(&self) -> Option<f64> {
+        let sigma = self.standard_deviation?;
         (self.nominal != 0.0).then(|| sigma / self.nominal.abs())
     }
 
-    /// [`Self::std_dev_correlated`] as a fraction of the nominal value, under
-    /// the same conditions as [`Self::relative_std_dev`].
-    pub fn relative_std_dev_correlated(&self) -> Option<f64> {
-        let sigma = self.std_dev_correlated?;
+    /// [`Self::standard_deviation_correlated`] as a fraction of the nominal value, under
+    /// the same conditions as [`Self::relative_standard_deviation`].
+    pub fn relative_standard_deviation_correlated(&self) -> Option<f64> {
+        let sigma = self.standard_deviation_correlated?;
         (self.nominal != 0.0).then(|| sigma / self.nominal.abs())
     }
 
@@ -185,7 +185,7 @@ impl Estimate {
     /// [`crate::uncertainty::NOISE_FLAG_FRACTION`] of the variance left: the
     /// sigma is then mostly what more transport histories would sharpen.
     pub fn noise_dominated(&self) -> bool {
-        match (self.noise, self.std_dev) {
+        match (self.noise, self.standard_deviation) {
             (Some(noise), Some(sigma)) => {
                 noise * noise > crate::uncertainty::NOISE_FLAG_FRACTION * sigma * sigma
             }
@@ -240,7 +240,7 @@ fn spread(values: &[f64]) -> (Option<f64>, Option<f64>) {
     if moments.n < 2 {
         return (None, None);
     }
-    (Some(moments.mean), Some(moments.std_dev()))
+    (Some(moments.mean), Some(moments.standard_deviation()))
 }
 
 /// The same replicas evaluated from the even half of the transport's
@@ -272,9 +272,10 @@ pub(crate) fn estimate(
         return Estimate {
             nominal,
             mean,
-            std_dev: raw,
-            std_dev_correlated: raw_correlated,
-            std_dev_standard_error: crate::uncertainty::std_dev_standard_error(values),
+            standard_deviation: raw,
+            standard_deviation_correlated: raw_correlated,
+            standard_deviation_standard_error:
+                crate::uncertainty::standard_deviation_standard_error(values),
             replica_spread: raw,
             noise: None,
             median,
@@ -287,17 +288,17 @@ pub(crate) fn estimate(
         let (spread, noise) = crate::uncertainty::spread_and_noise(values, even, scale);
         ((spread - noise).max(0.0).sqrt(), noise.max(0.0).sqrt())
     };
-    let (std_dev, noise) = removed(values, even.values);
-    let std_dev_correlated = match (correlated, even.correlated) {
+    let (standard_deviation, noise) = removed(values, even.values);
+    let standard_deviation_correlated = match (correlated, even.correlated) {
         (Some(c), Some(e)) => removed(c, e).0,
-        _ => std_dev,
+        _ => standard_deviation,
     };
     Estimate {
         nominal,
         mean,
-        std_dev: Some(std_dev),
-        std_dev_correlated: Some(std_dev_correlated),
-        std_dev_standard_error: crate::uncertainty::noise_removed_standard_error(
+        standard_deviation: Some(standard_deviation),
+        standard_deviation_correlated: Some(standard_deviation_correlated),
+        standard_deviation_standard_error: crate::uncertainty::noise_removed_standard_error(
             values,
             even.values,
             scale,
@@ -916,7 +917,7 @@ impl TransmutationResults {
     ///
     /// With the `decay_photon_lines` source on, each replica's gamma decay
     /// energy follows its drawn lines (see `replica_chain`), so the heat has
-    /// a range, `std_dev` to `std_dev_correlated`, as the contact dose does.
+    /// a range, `standard_deviation` to `standard_deviation_correlated`, as the contact dose does.
     ///
     /// See [`Self::activity_uncertainty`] for the return convention.
     pub fn decay_heat_uncertainty(
@@ -1094,9 +1095,9 @@ impl TransmutationResults {
     /// held at their nominal values in every replica, since none of those
     /// sources publishes a per-value uncertainty.
     ///
-    /// With the photons drawn, [`Estimate::std_dev`] takes each nuclide's
+    /// With the photons drawn, [`Estimate::standard_deviation`] takes each nuclide's
     /// photon intensities as independent where the evaluation states no
-    /// correlation and [`Estimate::std_dev_correlated`] as fully correlated,
+    /// correlation and [`Estimate::standard_deviation_correlated`] as fully correlated,
     /// on the same inventories.
     ///
     /// See [`Self::activity_uncertainty`] for the return convention.
@@ -1162,7 +1163,7 @@ pub(crate) fn tracked_totals(
     let chain = if half_lives.is_empty() && decay_energy.is_none() && decay_photons.is_none() {
         chain
     } else {
-        // The independent end, the one `Estimate::std_dev` reports.
+        // The independent end, the one `Estimate::standard_deviation` reports.
         let photons =
             decay_photons.map(|(seed, replica)| (seed, replica, PhotonCorrelation::Independent));
         drawn = replica_chain(chain, inventory, half_lives, decay_energy, photons);
@@ -1481,7 +1482,7 @@ mod tests {
             .expect("an ensemble");
         assert_eq!(total.replicas, 6);
         assert!(
-            total.relative_std_dev().expect("a spread") < 1e-12,
+            total.relative_standard_deviation().expect("a spread") < 1e-12,
             "the total moved: {total:?}"
         );
 
@@ -1491,7 +1492,7 @@ mod tests {
             .expect("an ensemble");
         let quadrature: f64 = parts
             .values()
-            .map(|e| e.std_dev.expect("a spread").powi(2))
+            .map(|e| e.standard_deviation.expect("a spread").powi(2))
             .sum::<f64>()
             .sqrt();
         assert!(
@@ -1516,7 +1517,7 @@ mod tests {
             .decay_heat_uncertainty(7, 1, &chain())
             .unwrap()
             .unwrap();
-        assert_eq!(total.std_dev, Some(0.0));
+        assert_eq!(total.standard_deviation, Some(0.0));
         assert_eq!(total.mean, Some(total.nominal));
     }
 
@@ -1549,11 +1550,11 @@ mod tests {
 
         let mn = parts["Mn56"];
         assert_eq!(mn.replicas, 6);
-        assert!(mn.std_dev.expect("a spread") > 0.0);
+        assert!(mn.standard_deviation.expect("a spread") > 0.0);
         // Five replicas at the nominal value and one at zero: the mean is 5/6
         // of nominal, which it cannot be if the absence were skipped.
         assert!((mn.mean.unwrap() - mn.nominal * 5.0 / 6.0).abs() < 1e-9 * mn.nominal);
-        assert_eq!(parts["Fe56"].std_dev, Some(0.0));
+        assert_eq!(parts["Fe56"].standard_deviation, Some(0.0));
     }
 
     /// A nuclide only some replicas reach still gets an entry: a zero nominal
@@ -1576,8 +1577,12 @@ mod tests {
         let mn = parts["Mn56"];
         assert_eq!(mn.nominal, 0.0);
         assert_eq!(mn.replicas, 3);
-        assert!(mn.std_dev.expect("a spread") > 0.0);
-        assert_eq!(mn.relative_std_dev(), None, "no relative figure off a zero");
+        assert!(mn.standard_deviation.expect("a spread") > 0.0);
+        assert_eq!(
+            mn.relative_standard_deviation(),
+            None,
+            "no relative figure off a zero"
+        );
     }
 
     /// Below two replicas there is no spread to report, and `None` says so.
@@ -1593,7 +1598,7 @@ mod tests {
                 .unwrap();
             assert_eq!(est.replicas, count);
             assert_eq!(est.mean, None, "{count} replicas");
-            assert_eq!(est.std_dev, None, "{count} replicas");
+            assert_eq!(est.standard_deviation, None, "{count} replicas");
             assert!(est.nominal > 0.0, "the unperturbed run still has a value");
         }
     }
@@ -1612,7 +1617,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(est.replicas, 6);
-        assert_eq!(est.std_dev, Some(0.0));
+        assert_eq!(est.standard_deviation, Some(0.0));
         assert_eq!(est.mean, Some(est.nominal));
     }
 
@@ -1675,7 +1680,7 @@ mod tests {
                 "and all three are in the moments"
             );
             assert!(line.estimate.nominal > 0.0);
-            assert!(line.estimate.std_dev.expect("a spread") > 0.0);
+            assert!(line.estimate.standard_deviation.expect("a spread") > 0.0);
         }
     }
 
@@ -1694,7 +1699,7 @@ mod tests {
             .unwrap();
         for line in &lines {
             assert_eq!(line.emitting, 4);
-            assert_eq!(line.estimate.std_dev, Some(0.0));
+            assert_eq!(line.estimate.standard_deviation, Some(0.0));
         }
     }
 
@@ -1732,8 +1737,8 @@ mod tests {
             .unwrap();
 
         assert!(dose.nominal > 0.0, "the fixture has to produce a dose");
-        let moved = activity.relative_std_dev().expect("a spread");
-        let held = dose.relative_std_dev().expect("a spread");
+        let moved = activity.relative_standard_deviation().expect("a spread");
+        let held = dose.relative_standard_deviation().expect("a spread");
         // The sample standard deviation of the four scale factors about 1.0.
         let expected = (0.2_f64 / 3.0).sqrt();
         assert!(
@@ -1800,8 +1805,8 @@ mod tests {
             "decay heat is activity times the mean decay energy"
         );
         let (a, h) = (
-            activity.relative_std_dev().expect("a spread"),
-            heat.relative_std_dev().expect("a spread"),
+            activity.relative_standard_deviation().expect("a spread"),
+            heat.relative_standard_deviation().expect("a spread"),
         );
         assert!((a - h).abs() < 1e-12 * a.max(1e-300), "{a} vs {h}");
     }
@@ -1936,8 +1941,15 @@ mod tests {
         let chain = cobalt_with_sigmas();
 
         let activity = results.activity_uncertainty(7, 1, &chain).unwrap().unwrap();
-        assert_eq!(activity.std_dev, Some(0.0), "no line moves the activity");
-        assert_eq!(activity.std_dev_correlated, activity.std_dev);
+        assert_eq!(
+            activity.standard_deviation,
+            Some(0.0),
+            "no line moves the activity"
+        );
+        assert_eq!(
+            activity.standard_deviation_correlated,
+            activity.standard_deviation
+        );
 
         let heat = results
             .decay_heat_uncertainty(7, 1, &chain)
@@ -1954,8 +1966,8 @@ mod tests {
             .unwrap()
             .unwrap();
         for estimate in [heat, dose] {
-            let low = estimate.relative_std_dev().unwrap();
-            let high = estimate.relative_std_dev_correlated().unwrap();
+            let low = estimate.relative_standard_deviation().unwrap();
+            let high = estimate.relative_standard_deviation_correlated().unwrap();
             assert!(low > 0.0 && high > 1.2 * low, "{low} to {high}");
         }
         let lines = results
@@ -1963,8 +1975,11 @@ mod tests {
             .unwrap()
             .unwrap();
         for line in &lines {
-            let low = line.estimate.relative_std_dev().unwrap();
-            let high = line.estimate.relative_std_dev_correlated().unwrap();
+            let low = line.estimate.relative_standard_deviation().unwrap();
+            let high = line
+                .estimate
+                .relative_standard_deviation_correlated()
+                .unwrap();
             assert!(high > low, "{low} to {high}");
         }
     }

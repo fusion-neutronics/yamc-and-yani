@@ -135,7 +135,7 @@ def test_the_report_names_the_sources_that_applied():
     # the Monte Carlo noise that measures is out of every sigma.
     assert info["noise_removed"] is True
     for entry in info["noisy"]:
-        assert entry["noise"] ** 2 > 0.25 * entry["std_dev"] ** 2
+        assert entry["noise"] ** 2 > 0.25 * entry["standard_deviation"] ** 2
 
 
 def test_the_monte_carlo_noise_is_removed_from_the_sigmas():

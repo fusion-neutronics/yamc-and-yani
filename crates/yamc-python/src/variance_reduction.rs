@@ -380,7 +380,7 @@ impl PyWeightWindowBounds {
     ///   peak), or ``None`` for windows without lobes (see
     ///   ``direction_lobes``), and ``tally_estimates``, the model's tallies
     ///   as the pass estimated them under its own windows: a dict by tally
-    ///   name of ``mean`` and ``std_dev`` per bin and ``n_histories``
+    ///   name of ``mean`` and ``standard_deviation`` per bin and ``n_histories``
     ///   (tallies of more than 100,000 bins left out). A run with these
     ///   windows compares its tallies with them
     ///   (``tally_disagrees_with_generation``), and
@@ -415,8 +415,10 @@ impl PyWeightWindowBounds {
     ///   importances, or with ``targets``), ``probe_seconds``, its wall-clock
     ///   time, ``gradient``, along x, y and z the importance gradient
     ///   (e-folds per cm) below which 95% of the response crossed the probe's
-    ///   voxel faces (``None`` without a probe or when it resolved no
-    ///   importance: the mesh is then mean-free-path cubes), ``widths``,
+    ///   voxel faces (``None`` without a probe, whose mesh is
+    ///   mean-free-path cubes, or when the probe resolved no importance; a
+    ///   probe without a gradient on any axis leaves the coarsest mesh,
+    ///   about 1,000 near cubes), ``widths``,
     ///   the chosen voxel widths (cm), and ``probe_guided``, whether the
     ///   probe's windows stood in for the chosen mesh's flux passes, with its
     ///   importance pass refining under them (a model with tallies whose
@@ -535,7 +537,7 @@ impl PyWeightWindowBounds {
                 for e in &g.report.tally_estimates {
                     let ed = PyDict::new(py);
                     ed.set_item("mean", e.mean.clone())?;
-                    ed.set_item("std_dev", e.std_dev.clone())?;
+                    ed.set_item("standard_deviation", e.standard_deviation.clone())?;
                     ed.set_item("n_histories", e.n_histories)?;
                     estimates.set_item(&e.tally, ed)?;
                 }
@@ -884,8 +886,12 @@ impl PyWeightWindowBounds {
 ///         importance falls about fivefold: thin through a shield, wide across it, narrow
 ///         across a duct and long along it. No axis's voxels are more than 8
 ///         times wider than another's, and the mesh has 1,000 to 50,000
-///         voxels. The probe takes a fifth of ``max_runtime``. Otherwise
-///         (and when the probe resolves no importance) the voxels are cubes
+///         voxels. The probe takes a fifth of ``max_runtime``. When the
+///         probe resolves no gradient, the problem was too deep for it, and
+///         the mesh is the coarsest, about 1,000 near cubes, so the rest of
+///         the generation spreads its histories over the fewest bins.
+///         Otherwise (windows not from importances, or with ``targets``) the
+///         voxels are cubes
 ///         about one mean free path of the source particle wide, at the
 ///         source energy, in its most attenuating material (about 10 cm for
 ///         14 MeV neutrons in concrete), with the same voxel limits; photons

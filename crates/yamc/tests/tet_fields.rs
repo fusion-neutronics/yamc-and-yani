@@ -152,7 +152,7 @@ fn run(model: &mut Model) -> Vec<(f64, f64)> {
     model
         .tallies
         .iter()
-        .flat_map(|t| t.get_mean().into_iter().zip(t.get_std_dev()))
+        .flat_map(|t| t.get_mean().into_iter().zip(t.get_standard_deviation()))
         .collect()
 }
 

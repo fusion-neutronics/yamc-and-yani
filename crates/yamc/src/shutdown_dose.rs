@@ -84,7 +84,7 @@ pub struct Step {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DoseTally {
     pub mean: Vec<Vec<f64>>,
-    pub std_dev: Vec<Vec<f64>>,
+    pub standard_deviation: Vec<Vec<f64>>,
     /// Radionuclide -> its share of `mean`.
     pub by_nuclide: BTreeMap<String, Vec<Vec<f64>>>,
     /// The relative variance of the variance of each step's bins, as
@@ -1027,7 +1027,7 @@ fn assemble(run: DoseRun, steps: &[Step], tallies: &[Arc<Tally>]) -> ShutdownDos
             mean: (0..n_steps)
                 .map(|s| stats.mean[s * w..(s + 1) * w].to_vec())
                 .collect(),
-            std_dev: (0..n_steps)
+            standard_deviation: (0..n_steps)
                 .map(|s| std[s * w..(s + 1) * w].to_vec())
                 .collect(),
             by_nuclide,

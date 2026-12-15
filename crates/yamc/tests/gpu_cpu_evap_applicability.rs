@@ -251,7 +251,7 @@ fn run_nuclide(nuclide: &str, density: f64) -> NuclideResult {
         .unwrap_or_else(|e| panic!("CPU run for {nuclide} failed: {e}"));
     let cpu_flux = cpu_total.get_mean().iter().sum();
     let cpu_spec = cpu_spec_t.get_mean().to_vec();
-    let cpu_se = cpu_spec_t.get_std_dev().to_vec();
+    let cpu_se = cpu_spec_t.get_standard_deviation().to_vec();
 
     // GPU (rebuilt model).
     let (g2, c2) = nuclide_sphere(nuclide, density);
@@ -263,7 +263,7 @@ fn run_nuclide(nuclide: &str, density: f64) -> NuclideResult {
         .unwrap_or_else(|e| panic!("GPU run for {nuclide} failed: {e}"));
     let gpu_flux = gpu_total.get_mean().iter().sum();
     let gpu_spec = gpu_spec_t.get_mean().to_vec();
-    let gpu_se = gpu_spec_t.get_std_dev().to_vec();
+    let gpu_se = gpu_spec_t.get_standard_deviation().to_vec();
 
     NuclideResult {
         nuclide: nuclide.to_string(),

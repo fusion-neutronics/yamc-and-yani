@@ -172,7 +172,7 @@ statistical error:
 
 ```python
 volume = tokamak_blanket.calculate_volume(samples=1_000_000)
-print(f"tokamak blanket: {volume.volume / 1e6:.1f} +/- {volume.std_dev / 1e6:.1f} m3")
+print(f"tokamak blanket: {volume.volume / 1e6:.1f} +/- {volume.standard_deviation / 1e6:.1f} m3")
 print(f"plasma: {shape.volume() / 1e6:.0f} m3")
 ```
 
