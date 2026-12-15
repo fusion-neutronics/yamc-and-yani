@@ -13,7 +13,7 @@
 //!    within (physics-gap-tolerant) tolerance for the neutron and photon flux.
 //!
 //! Self-skips if the local Fe56 / Fe arrow files or an f64 GPU are absent. Run:
-//!   cargo test -p yamc --features gpu --release --test gpu_coupled_variance
+//!   cargo test -p yamc --features gpu --release --test integration gpu_coupled_variance::
 //!
 //! The launch-chunk override is a process-global env var, so the multi-chunk
 //! tests set it on a child run of themselves (`common::relaunch`) rather than in
@@ -24,7 +24,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-mod common;
+use crate::common;
 use common::relaunch::in_child_with_env;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
@@ -336,6 +336,7 @@ fn photon_source_multi_chunk_invariance() {
     let chunk = 700usize;
     let n = 3 * chunk;
     if !in_child_with_env(
+        module_path!(),
         "photon_source_multi_chunk_invariance",
         "YAMC_GPU_LAUNCH_CHUNK",
         &chunk.to_string(),
@@ -385,6 +386,7 @@ fn mixed_source_total_particles_invariance() {
     }
     let n = 3000usize;
     if !in_child_with_env(
+        module_path!(),
         "mixed_source_total_particles_invariance",
         "YAMC_GPU_LAUNCH_CHUNK",
         &n.to_string(),
@@ -461,6 +463,7 @@ fn coupled_total_particles_invariance_multi_chunk() {
     let chunk = 700usize;
     let n = 3 * chunk;
     if !in_child_with_env(
+        module_path!(),
         "coupled_total_particles_invariance_multi_chunk",
         "YAMC_GPU_LAUNCH_CHUNK",
         &chunk.to_string(),

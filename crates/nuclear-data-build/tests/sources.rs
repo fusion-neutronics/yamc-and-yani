@@ -2,7 +2,7 @@
 //! host tried on every run, and the one message for files a browser must
 //! fetch. Every case runs against a local origin.
 
-mod common;
+use crate::common;
 
 use common::*;
 use nuclear_data_build::recipe::{Recipe, Sublibrary};

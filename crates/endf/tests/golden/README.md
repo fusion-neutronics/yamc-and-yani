@@ -17,7 +17,7 @@ is checked against NJOY, not here.
 
 Regenerate every golden (unchanged ones are left alone):
 
-    cargo test -p endf --test golden -- --ignored regenerate_goldens
+    cargo test -p endf --test integration golden:: -- --ignored regenerate_goldens
 
 `every_fixture_has_a_golden` fails, naming the file, when a fixture has no
 golden or a golden has no fixture.
@@ -63,7 +63,7 @@ that the stand-in walk of `replace_missing` is exercised.
 
 1. Compress the file and drop it in `crates/endf/fixtures/`:
    `xz -9 -k file.endf`
-2. `cargo test -p endf --test golden -- --ignored regenerate_goldens`
+2. `cargo test -p endf --test integration golden:: -- --ignored regenerate_goldens`
 3. Review the new golden, then `cargo test -p endf`.
 
 Nothing in the Rust test needs changing, it discovers fixtures and goldens.

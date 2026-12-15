@@ -5,7 +5,7 @@
 //! added another vertex far from the coarse boundary, and a 2 cm plate, 100 cm
 //! square, at a 2 cm target grew from 39 thousand tets to 8 million.
 
-mod common;
+use crate::common;
 
 use common::cube;
 use std::collections::HashMap;

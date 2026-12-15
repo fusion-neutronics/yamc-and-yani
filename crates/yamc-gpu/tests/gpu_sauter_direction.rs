@@ -10,7 +10,7 @@
 //! about lab +x (as OpenMC does), or that gave the photoelectron the parent
 //! photon's direction, cannot produce this distribution.
 //!
-//!   cargo test -p yamc-gpu --release --test gpu_sauter_direction -- --nocapture
+//!   cargo test -p yamc-gpu --release --test integration gpu_sauter_direction:: -- --nocapture
 
 #![cfg(not(target_os = "macos"))]
 

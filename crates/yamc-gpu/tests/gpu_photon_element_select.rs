@@ -5,7 +5,7 @@
 //! twin bit-for-bit, and that the empirical selection fractions match the
 //! macro-XS weights (mirrors CPU `Material::sample_element`).
 //!
-//!   cargo test -p yamc-gpu --release --test gpu_photon_element_select -- --test-threads=1 --nocapture
+//!   cargo test -p yamc-gpu --release --test integration gpu_photon_element_select:: -- --test-threads=1 --nocapture
 
 #![cfg(not(target_os = "macos"))]
 

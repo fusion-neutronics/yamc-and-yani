@@ -4,7 +4,7 @@
 //! distribution matches the CPU `PhotonInteraction::sample_photoelectric_subshell`
 //! on the same table.
 //!
-//!   cargo test -p yamc-gpu --release --test gpu_pe_subshell -- --test-threads=1 --nocapture
+//!   cargo test -p yamc-gpu --release --test integration gpu_pe_subshell:: -- --test-threads=1 --nocapture
 
 #![cfg(not(target_os = "macos"))]
 

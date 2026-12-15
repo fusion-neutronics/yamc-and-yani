@@ -552,7 +552,7 @@ fn a_n1s_time_correction_without_half_lives_lists_them_as_not_perturbed() {
 /// Opt-in, since it reads a whole local library. Set
 /// `YANI_DECAY_BRANCHING_DATA` to a directory holding the published
 /// `transmutation-endf-b8.1.arrow/decay/`, then run `cargo test -p
-/// yani-transmute --test decay_branching_uncertainty -- --ignored
+/// yani-transmute --test integration decay_branching_uncertainty:: -- --ignored
 /// --nocapture`.
 #[test]
 #[ignore = "reads a whole local library; set YANI_DECAY_BRANCHING_DATA"]

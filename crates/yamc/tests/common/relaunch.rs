@@ -13,12 +13,14 @@ use std::process::Command;
 /// this test binary with `key=value` set, asserts the child passed exactly one
 /// test, and returns `false` so the caller returns without running the body.
 ///
-/// `test_name` must be the test function's name: a wrong name would run zero
-/// tests and pass, which the one-test check turns into a failure.
-pub fn in_child_with_env(test_name: &str, key: &str, value: &str) -> bool {
+/// `module` is the caller's `module_path!()` and `test_name` the test
+/// function's name: a wrong name would run zero tests and pass, which the
+/// one-test check turns into a failure.
+pub fn in_child_with_env(module: &str, test_name: &str, key: &str, value: &str) -> bool {
     if std::env::var(key).as_deref() == Ok(value) {
         return true;
     }
+    let test_name = &test_path(module, test_name);
     let output = Command::new(std::env::current_exe().expect("path of the test binary"))
         .args([test_name, "--exact", "--include-ignored", "--nocapture"])
         .env(key, value)
@@ -37,4 +39,13 @@ pub fn in_child_with_env(test_name: &str, key: &str, value: &str) -> bool {
         "the child with {key}={value} did not run {test_name}"
     );
     false
+}
+
+/// The name libtest knows a test by: its module path without the crate, so
+/// `name` in a test binary of its own and `file::name` in `tests/integration.rs`.
+pub fn test_path(module: &str, name: &str) -> String {
+    match module.split_once("::") {
+        Some((_crate, path)) => format!("{path}::{name}"),
+        None => name.to_string(),
+    }
 }

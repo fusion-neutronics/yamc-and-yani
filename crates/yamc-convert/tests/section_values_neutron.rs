@@ -39,7 +39,7 @@
 //! which is the only thing that separates them. They are not evaluation parity
 //! and nothing in them should be read as such.
 
-mod section_values;
+use crate::section_values;
 
 use std::collections::{BTreeMap, BTreeSet};
 

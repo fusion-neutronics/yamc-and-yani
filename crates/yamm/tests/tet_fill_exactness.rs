@@ -24,7 +24,7 @@
 //! Contrast `faces_failed`, which is nonzero on healthy meshes (mesh
 //! improvement subdivides boundary faces) and so cannot serve as this signal.
 
-mod common;
+use crate::common;
 
 use common::{cube, cylinder, icosphere, tube};
 use yamm::utils::{surface_enclosed_volume, tet_mesh_volume};

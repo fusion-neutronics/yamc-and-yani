@@ -38,7 +38,7 @@
 //! Those two say in their own doc comments which part of what they assert is a
 //! fact about fission and which part is a choice being held still.
 
-mod section_values;
+use crate::section_values;
 use section_values::*;
 
 use endf::fission_energy::Component;

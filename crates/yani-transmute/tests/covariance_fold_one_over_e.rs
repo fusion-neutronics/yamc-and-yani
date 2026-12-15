@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-mod common;
+use crate::common;
 use common::fe56_with_covariance;
 
 use yamc_materials::Material;

@@ -17,10 +17,10 @@
 //! `c_Graphite` and `c_H_in_H2O` (`endf-b8.1`); its tables and nuclides are
 //! downloaded on first use. Without it the tests skip. Run them:
 //!   YAMC_THERMAL_LIBRARY=endf-b8.1 cargo test -p yamc --features gpu,download-tls \
-//!       --release --test gpu_thermal_scattering -- --nocapture --test-threads=1
+//!       --release --test integration gpu_thermal_scattering:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", feature = "download", not(target_os = "macos")))]
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::sync::Arc;

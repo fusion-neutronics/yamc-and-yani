@@ -14,7 +14,7 @@
 //!
 //! Run it (single-threaded -- the shared cubecl client serialises launches):
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_photon_heating_collision_bias -- --nocapture --test-threads=1
+//!       --test integration gpu_photon_heating_collision_bias:: -- --nocapture --test-threads=1
 //! Self-skips if the Arrow data is absent or no f64 GPU adapter is present.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]

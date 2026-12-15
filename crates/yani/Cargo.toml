@@ -5,6 +5,8 @@ edition = "2024"
 rust-version.workspace = true
 description = "Yet Another Nuclide Inventory -- CRAM matrix exponential for nuclear transmutation"
 license = "MIT OR Apache-2.0"
+# Integration tests are listed below: see tests/integration.rs.
+autotests = false
 
 [lib]
 crate-type = ["rlib"]
@@ -57,3 +59,7 @@ yamc-test-cache = { path = "../yamc-test-cache" }
 [lints.rust]
 # No `unsafe` in our own code: FFI and the like belong inside dependencies.
 unsafe_code = "forbid"
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

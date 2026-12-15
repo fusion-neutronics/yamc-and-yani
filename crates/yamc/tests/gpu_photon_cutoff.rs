@@ -9,7 +9,7 @@
 //!
 //! Self-skips if the endf-b8.1 Fe cache or an f64 GPU is absent. Run it:
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_photon_cutoff -- --nocapture --test-threads=1
+//!       --test integration gpu_photon_cutoff:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use std::collections::HashMap;

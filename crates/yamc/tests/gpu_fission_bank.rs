@@ -28,7 +28,7 @@
 //!
 //! Run (single-threaded -- the shared cubecl client serialises launches):
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_fission_bank -- --nocapture --test-threads=1
+//!       --test integration gpu_fission_bank:: -- --nocapture --test-threads=1
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

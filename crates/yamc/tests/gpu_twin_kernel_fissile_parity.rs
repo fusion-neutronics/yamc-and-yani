@@ -14,7 +14,7 @@
 //!
 //! Run it (needs an f64 GPU and the endf-b8.1 U235 cache):
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_twin_kernel_fissile_parity -- --nocapture
+//!       --test integration gpu_twin_kernel_fissile_parity:: -- --nocapture
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

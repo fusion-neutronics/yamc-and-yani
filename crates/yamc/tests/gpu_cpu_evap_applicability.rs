@@ -45,7 +45,7 @@
 //!
 //! Run it:
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_cpu_evap_applicability -- --nocapture --test-threads=1
+//!       --test integration gpu_cpu_evap_applicability:: -- --nocapture --test-threads=1
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

@@ -19,7 +19,7 @@
 //! after it every bin is within 0.15%. Run it (needs an f64 GPU and the U240
 //! fixture):
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_fission_chi_channels -- --nocapture
+//!       --test integration gpu_fission_chi_channels:: -- --nocapture
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

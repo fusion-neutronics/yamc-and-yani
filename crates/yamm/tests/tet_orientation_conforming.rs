@@ -7,7 +7,7 @@
 //! binary, so the test re-runs itself as a child of the test binary with the
 //! variable set on the child's environment only.
 
-mod common;
+use crate::common;
 
 use std::process::Command;
 
@@ -16,12 +16,14 @@ use common::{assert_positively_oriented, cube, cylinder, icosphere};
 #[test]
 fn conforming_carve_tets_are_positively_oriented() {
     if std::env::var("YAMM_CONFORMING").is_err() {
+        // libtest names a test by its module path less the crate: `<file>::<name>`
+        // in `tests/integration.rs`, the bare name in a binary of its own.
+        let test_path = match module_path!().split_once("::") {
+            Some((_, m)) => format!("{m}::conforming_carve_tets_are_positively_oriented"),
+            None => "conforming_carve_tets_are_positively_oriented".to_string(),
+        };
         let output = Command::new(std::env::current_exe().expect("path of the test binary"))
-            .args([
-                "conforming_carve_tets_are_positively_oriented",
-                "--exact",
-                "--nocapture",
-            ])
+            .args([test_path.as_str(), "--exact", "--nocapture"])
             .env("YAMM_CONFORMING", "1")
             .output()
             .expect("re-run the test binary");

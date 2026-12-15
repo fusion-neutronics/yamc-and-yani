@@ -12,7 +12,7 @@
 //! `nuclear_data_generation_scripts/data` is and run
 //!
 //! ```text
-//! ENDF_TAPES=/path/to/data cargo test -p endf --release --test mf32_tapes -- --ignored
+//! ENDF_TAPES=/path/to/data cargo test -p endf --release --test integration mf32_tapes:: -- --ignored
 //! ```
 
 use std::collections::BTreeMap;

@@ -40,7 +40,7 @@
 //! cascade layout. Those eight are not evaluation parity and each says so in
 //! its own doc comment.
 
-mod section_values;
+use crate::section_values;
 use section_values::*;
 
 use std::path::PathBuf;

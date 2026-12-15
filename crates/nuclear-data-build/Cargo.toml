@@ -5,6 +5,8 @@ edition = "2024"
 rust-version.workspace = true
 description = "Build a whole nuclear data library locally from its evaluated source archives"
 license = "MIT OR Apache-2.0"
+# Integration tests are listed below: see tests/integration.rs.
+autotests = false
 
 [lib]
 name = "nuclear_data_build"
@@ -64,3 +66,7 @@ unsafe_code = "deny"
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

@@ -15,7 +15,7 @@
 //! band it must match the CPU. Needs the W186 neutron and W photon fixtures and
 //! an f64 GPU, and skips without them. Run it:
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_urr_capture_photons -- --nocapture --test-threads=1
+//!       --test integration gpu_urr_capture_photons:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use std::collections::HashMap;

@@ -16,7 +16,7 @@
 //!
 //! Self-skips without the bundled Fe/Be data or an f64 GPU. Run it:
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_photon_nested_cells -- --nocapture --test-threads=1
+//!       --test integration gpu_photon_nested_cells:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use std::collections::HashMap;

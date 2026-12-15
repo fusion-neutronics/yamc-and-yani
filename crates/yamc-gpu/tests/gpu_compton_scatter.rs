@@ -4,7 +4,7 @@
 //! exercises the helper through its public `run_compton_kahn` wrapper.
 //!
 //! Run on a GPU box single-threaded:
-//!   cargo test -p yamc-gpu --release --test gpu_compton_scatter -- --test-threads=1 --nocapture
+//!   cargo test -p yamc-gpu --release --test integration gpu_compton_scatter:: -- --test-threads=1 --nocapture
 
 #![cfg(not(target_os = "macos"))]
 

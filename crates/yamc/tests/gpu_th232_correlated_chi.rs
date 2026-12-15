@@ -24,7 +24,7 @@
 //! Run it (Th232 is a CI fixture, so the marginal check runs there; the GPU
 //! run below self-skips without an f64 adapter):
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_th232_correlated_chi -- --nocapture
+//!       --test integration gpu_th232_correlated_chi:: -- --nocapture
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

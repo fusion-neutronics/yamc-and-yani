@@ -5,7 +5,7 @@
 //! and run
 //!
 //! ```text
-//! YAMC_VALIDATION_DATA=... cargo test --release -p yamc-nuclide --test deposit_validation -- --ignored --nocapture
+//! YAMC_VALIDATION_DATA=... cargo test --release -p yamc-nuclide --test integration deposit_validation:: -- --ignored --nocapture
 //! ```
 //!
 //! `YAMC_VALIDATION_NUCLIDES` (comma-separated) picks the nuclides.

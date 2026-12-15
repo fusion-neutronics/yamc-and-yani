@@ -8,7 +8,7 @@
 //! run confirms the fission-chi migration preserves the spectrum (statistical),
 //! and (with a GPU) checks GPU-vs-CPU agreement now that both sample the fission
 //! chi through the flat path. Run:
-//!   cargo test --release -p yamc --test fission_chi_unification -- --ignored --nocapture
+//!   cargo test --release -p yamc --test integration fission_chi_unification:: -- --ignored --nocapture
 
 // Per-bin spectrum loop indexes `flux` and `edges` in lockstep; a range loop
 // reads more clearly than zipped iterators here.

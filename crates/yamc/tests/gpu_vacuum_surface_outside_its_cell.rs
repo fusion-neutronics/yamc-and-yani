@@ -15,7 +15,7 @@
 //!
 //! Self-skips if the Be9 / Be fixtures or an f64 GPU are absent. Run it:
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_vacuum_surface_outside_its_cell -- --nocapture --test-threads=1
+//!       --test integration gpu_vacuum_surface_outside_its_cell:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use std::collections::HashMap;

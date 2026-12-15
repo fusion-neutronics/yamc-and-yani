@@ -11,7 +11,7 @@
 //!
 //! Self-skips if the bundled Fe photon data or an f64 GPU is absent. Run it:
 //!   cargo test -p yamc --features gpu,mesh --release \
-//!       --test gpu_photon_mesh_tally -- --nocapture --test-threads=1
+//!       --test integration gpu_photon_mesh_tally:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", feature = "mesh", not(target_os = "macos")))]
 
 use std::collections::HashMap;

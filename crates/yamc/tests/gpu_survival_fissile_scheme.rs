@@ -18,7 +18,7 @@
 //!
 //! Run it (needs an f64 GPU and the U240 and U235 fixtures):
 //!   cargo test -p yamc --features gpu --release \
-//!       --test gpu_survival_fissile_scheme -- --nocapture
+//!       --test integration gpu_survival_fissile_scheme:: -- --nocapture
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
