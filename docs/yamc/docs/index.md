@@ -47,7 +47,7 @@ The sections below are in the same order as the menu.
     - Building a model: [materials](materials.md), [geometry](geometry.md), [sources](sources.md),
       [tallies](tallies.md), [models](models.md) and [weight windows](weight_windows.md)
     - Running it: [transport](simulate_transport.md), [transmutation](simulate_transmutation.md)
-      and [shutdown dose](simulate_shutdown_dose.md)
+      and [shutdown dose](simulate_decay_photons.md)
     - [Results](results.md): statistics, units, plotting and export
     - Galleries, each feature's variety in pictures: [nuclear data](gallery/nuclear_data.md),
       [materials](gallery/materials.md), [geometry](gallery/geometry.md),

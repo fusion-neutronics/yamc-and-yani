@@ -1,4 +1,4 @@
-"""simulate_shutdown_dose: shutdown dose of one model whose bodies move between steps.
+"""simulate_decay_photons: shutdown dose of one model whose bodies move between steps.
 
 An iron ball (the body "rod", in a void hall) is irradiated by 14 MeV neutrons
 at the origin. The dose is a photon flux in a box just above it. Later steps
@@ -60,7 +60,7 @@ def _total(dose):
 
 def _dose(steps, model=None, **kwargs):
     kwargs = {"total_particles": PARTICLES, "seed": 3, **kwargs}
-    return yamc.simulate_shutdown_dose(
+    return yamc.simulate_decay_photons(
         model or _model(), yamc.PulseSchedule(steps), tallies=[_tally()], **kwargs
     )["dose"]
 
@@ -129,7 +129,7 @@ def test_reported_error_matches_the_seed_to_seed_spread():
     tally = _tally("there", THERE)
     means, stds = [], []
     for seed in range(1, 41):
-        d = yamc.simulate_shutdown_dose(model, sched, tallies=[tally], total_particles=200,
+        d = yamc.simulate_decay_photons(model, sched, tallies=[tally], total_particles=200,
                                         seed=seed)["there"]
         means.append(np.array(d.mean)[:, 0])
         stds.append(np.array(d.std_dev)[:, 0])
@@ -174,7 +174,7 @@ def test_a_moved_body_carries_its_activation():
 
     def run(cooldown):
         sched = yamc.PulseSchedule([yamc.Pulse(rate=1e12, duration=(1, "h")), cooldown])
-        dose = yamc.simulate_shutdown_dose(model, sched, tallies=tallies,
+        dose = yamc.simulate_decay_photons(model, sched, tallies=tallies,
                                            total_particles=PARTICLES, seed=3)
         return _total(dose["dose"])[1], _total(dose["there"])[1]
 
@@ -226,7 +226,7 @@ def test_a_layout_holds_until_the_next_one():
         yamc.Cooldown(duration=(1, "h")),
     ]
     tallies = [_tally(), _tally("there", THERE)]
-    dose = yamc.simulate_shutdown_dose(_model(), yamc.PulseSchedule(steps), tallies=tallies,
+    dose = yamc.simulate_decay_photons(_model(), yamc.PulseSchedule(steps), tallies=tallies,
                                        total_particles=PARTICLES, seed=3)
     here, there = _total(dose["dose"]), _total(dose["there"])
     assert there[1] > 0.0 and there[2] > 0.0
@@ -263,10 +263,10 @@ def test_layout_shape_errors():
         yamc.Cooldown(duration=1.0, layout={3: (0, 0, 1)})
 
 
-def test_a_schedule_with_layouts_points_at_simulate_shutdown_dose():
+def test_a_schedule_with_layouts_points_at_simulate_decay_photons():
     moving = yamc.PulseSchedule([yamc.Pulse(rate=1.0, duration=1.0),
                                  yamc.Cooldown(duration=1.0, layout={"rod": None})])
-    with pytest.raises(ValueError, match="simulate_shutdown_dose"):
+    with pytest.raises(ValueError, match="simulate_decay_photons"):
         moving.time_correct_tally(None)
 
 
@@ -275,15 +275,23 @@ def test_tally_and_source_arguments_are_checked():
     sched = yamc.PulseSchedule([yamc.Pulse(rate=1.0, duration=1.0)])
     unnamed = yamc.Tally(scores=["flux"], particle="photon")
     with pytest.raises(ValueError, match="name"):
-        yamc.simulate_shutdown_dose(model, sched, tallies=[unnamed], total_particles=10)
+        yamc.simulate_decay_photons(model, sched, tallies=[unnamed], total_particles=10)
     binned = yamc.Tally(scores=["flux"], name="b", particle="photon", parent_nuclides=["Mn56"])
     with pytest.raises(ValueError, match="parent_nuclides"):
-        yamc.simulate_shutdown_dose(model, sched, tallies=[binned], total_particles=10)
+        yamc.simulate_decay_photons(model, sched, tallies=[binned], total_particles=10)
+    for not_photons in (yamc.Tally(scores=["flux"], name="n", particle="neutron"),
+                        yamc.Tally(scores=["flux"], name="all"),
+                        yamc.Tally(scores=["flux"], name="np",
+                                   dose_coefficients=("neutron_photon", "AP"))):
+        for method in ("n1s", "r2s"):
+            with pytest.raises(ValueError, match="photons only"):
+                yamc.simulate_decay_photons(model, sched, tallies=[not_photons],
+                                            total_particles=10, method=method)
     with pytest.raises(ValueError, match="positive"):
-        yamc.simulate_shutdown_dose(model, sched, tallies=[_tally()], total_particles=0)
+        yamc.simulate_decay_photons(model, sched, tallies=[_tally()], total_particles=0)
     photons = yamc.PhotonSource(position=(0, 0, 0), energy=yamc.sources.Discrete([1e6], [1.0]))
     with pytest.raises(ValueError, match="neutron sources"):
-        yamc.simulate_shutdown_dose(_model(source=photons), sched, tallies=[_tally()],
+        yamc.simulate_decay_photons(_model(source=photons), sched, tallies=[_tally()],
                                     total_particles=10)
 
 
@@ -295,7 +303,7 @@ def test_a_mesh_dose_converts_per_volume():
     flux = _tally()
     dose_rate = yamc.Tally(scores=["flux"], name="dose_rate", mesh=MESH, particle="photon",
                            dose_coefficients=("photon", "AP"))
-    results = yamc.simulate_shutdown_dose(
+    results = yamc.simulate_decay_photons(
         _model(),
         yamc.PulseSchedule([
             yamc.Pulse(rate=1e12, duration=(1, "h")),
@@ -329,7 +337,7 @@ def test_max_runtime_alone_stops_the_whole_calculation(method):
         yamc.Pulse(rate=1e12, duration=(1, "h")),
         yamc.Cooldown(duration=(1, "h")),
     ])
-    dose = yamc.simulate_shutdown_dose(_model(), schedule, tallies=[_tally()], max_runtime=2.0,
+    dose = yamc.simulate_decay_photons(_model(), schedule, tallies=[_tally()], max_runtime=2.0,
                                        method=method)["dose"]
     assert _total(dose)[1] > 0
 
@@ -337,7 +345,7 @@ def test_max_runtime_alone_stops_the_whole_calculation(method):
 def test_a_stop_condition_is_needed():
     schedule = yamc.PulseSchedule([yamc.Pulse(rate=1.0, duration=1.0)])
     with pytest.raises(ValueError, match="total_particles, max_runtime or both"):
-        yamc.simulate_shutdown_dose(_model(), schedule, tallies=[_tally()])
+        yamc.simulate_decay_photons(_model(), schedule, tallies=[_tally()])
 
 
 def test_r2s_of_iron_needs_no_fission_yields():
@@ -346,7 +354,7 @@ def test_r2s_of_iron_needs_no_fission_yields():
         yamc.Pulse(rate=1e12, duration=(1, "h")),
         yamc.Cooldown(duration=(1, "h")),
     ])
-    dose = yamc.simulate_shutdown_dose(_model(), schedule, tallies=[_tally()],
+    dose = yamc.simulate_decay_photons(_model(), schedule, tallies=[_tally()],
                                        total_particles=500, method="r2s")["dose"]
     assert _total(dose)[1] > 0
 
@@ -365,7 +373,7 @@ def test_a_cell_dose_converts_per_volume(method):
     model = yamc.Model(geometry=yamc.Geometry([hall, detector]), source=_source(), verbose=[])
     tally = yamc.Tally(scores=["flux"], name="dose", cells=[detector], particle="photon",
                        energy_bins=[0.0, 1e6, 2e7])
-    dose = yamc.simulate_shutdown_dose(
+    dose = yamc.simulate_decay_photons(
         model,
         yamc.PulseSchedule([yamc.Pulse(rate=1e12, duration=(1, "h")),
                             yamc.Cooldown(duration=(1, "h"))]),

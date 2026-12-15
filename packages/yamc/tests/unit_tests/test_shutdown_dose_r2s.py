@@ -1,4 +1,4 @@
-"""simulate_shutdown_dose(method="r2s"): cell-based rigorous two-step.
+"""simulate_decay_photons(method="r2s"): cell-based rigorous two-step.
 
 Iron (the cell or body "rod") is irradiated by 14 MeV neutrons from the origin, and the
 dose is a photon flux in a box above it. Fe56(n,p)Mn56 dominates, which N1S
@@ -49,7 +49,7 @@ MESH = yamc.RegularRectangularMesh(lower_left=[-10, -10, 10], upper_right=[10, 1
 
 def _dose(model, steps, method="r2s"):
     tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
-    return yamc.simulate_shutdown_dose(
+    return yamc.simulate_decay_photons(
         model, yamc.PulseSchedule(steps), tallies=[tally], total_particles=PARTICLES, seed=3,
         method=method,
     )["dose"]
@@ -153,7 +153,7 @@ def test_a_mass_fraction_material_activates_as_its_atom_fraction_twin(mesh):
     mesh = mesh and yamc.RegularRectangularMesh(lower_left=[-12, -12, -12],
                                                 upper_right=[12, 12, 12], shape=[1, 1, 1])
     tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
-    dose = [yamc.simulate_shutdown_dose(
+    dose = [yamc.simulate_decay_photons(
         _shell(f), yamc.PulseSchedule(steps), tallies=[tally], total_particles=1000, seed=3,
         method="r2s", mesh=mesh)["dose"] for f in ("mass", "atom")]
     assert _total(dose[0]).sum() > 0
@@ -170,7 +170,7 @@ SHELL_CYL = yamc.RegularCylindricalMesh(r_bounds=(0, 12), z_bounds=(-12, 12), sh
 def _mesh_and_cells(model, steps, mesh):
     """The dose by cell-under-mesh R2S on `mesh` and by whole-cell R2S."""
     tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
-    by_mesh = yamc.simulate_shutdown_dose(
+    by_mesh = yamc.simulate_decay_photons(
         model, yamc.PulseSchedule(steps), tallies=[tally], total_particles=PARTICLES, seed=3,
         method="r2s", mesh=mesh,
     )["dose"]
@@ -241,7 +241,7 @@ def test_mesh_r2s_puts_the_source_where_the_bar_is_activated():
     steps = [yamc.Pulse(rate=1e12, duration=(1, "h"))]
 
     def run(**kw):
-        return yamc.simulate_shutdown_dose(
+        return yamc.simulate_decay_photons(
             _bar(), yamc.PulseSchedule(steps), tallies=tallies, total_particles=PARTICLES, seed=3,
             method="r2s", **kw)
 
@@ -261,7 +261,7 @@ def test_mesh_r2s_puts_the_source_where_the_bar_is_activated():
 def test_mesh_r2s_moves_voxel_parts_with_their_body():
     mesh = yamc.RegularRectangularMesh(lower_left=[-3, -3, -3], upper_right=[3, 3, 3],
                                        shape=[2, 2, 2])
-    moved = _total(yamc.simulate_shutdown_dose(
+    moved = _total(yamc.simulate_decay_photons(
         _model(),
         yamc.PulseSchedule([
             yamc.Pulse(rate=1e12, duration=(1, "h")),
@@ -280,7 +280,7 @@ def test_mesh_is_refused_for_n1s_and_away_from_the_activated_cells():
     tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
 
     def run(method, mesh):
-        return yamc.simulate_shutdown_dose(
+        return yamc.simulate_decay_photons(
             _model(), yamc.PulseSchedule(steps), tallies=[tally], total_particles=200, method=method,
             mesh=mesh)
 
@@ -358,7 +358,7 @@ def test_a_tet_spanning_cells_or_a_wrong_mesh_is_refused(tmp_path):
     tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
 
     def run(mesh):
-        return yamc.simulate_shutdown_dose(
+        return yamc.simulate_decay_photons(
             _model(), yamc.PulseSchedule(steps), tallies=[tally], total_particles=200, method="r2s",
             mesh=mesh)
 

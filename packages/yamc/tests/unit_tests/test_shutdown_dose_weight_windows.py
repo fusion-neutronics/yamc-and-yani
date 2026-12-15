@@ -1,4 +1,4 @@
-"""generate_shutdown_dose_weight_windows and simulate_shutdown_dose(weight_windows=...).
+"""generate_decay_photon_weight_windows and simulate_decay_photons(weight_windows=...).
 
 An iron ball (the body "rod") in a void hall is irradiated by 14 MeV neutrons
 at the origin and scored in a box just above it; one step moves it 200 cm up.
@@ -48,7 +48,7 @@ def windows():
     yamc.transmutation_decay_data = CHAIN
     yamc.transmutation_reactions = CHAIN
     yamc.transmutation_fission_yields = CHAIN
-    return yamc.generate_shutdown_dose_weight_windows(
+    return yamc.generate_decay_photon_weight_windows(
         _model(), _schedule(), tallies=[_tally()], total_particles=4000, seed=5, threads=2)
 
 
@@ -107,12 +107,12 @@ def test_generation_reports_what_its_passes_transported(windows):
 def test_windows_save_and_load(windows, tmp_path):
     path = tmp_path / "sdr.arrow"
     windows.to_arrow(path)
-    back = yamc.ShutdownDoseWeightWindows.from_arrow(path)
+    back = yamc.DecayPhotonWeightWindows.from_arrow(path)
     assert back.step_weights == windows.step_weights
     assert back.generation == windows.generation
     np.testing.assert_array_equal(back.window("photon", 3).lower_bounds,
                                   windows.window("photon", 3).lower_bounds)
-    assert yamc.ShutdownDoseWeightWindows.from_arrow(windows.to_arrow()).step_weights == \
+    assert yamc.DecayPhotonWeightWindows.from_arrow(windows.to_arrow()).step_weights == \
         windows.step_weights
 
 
@@ -120,9 +120,9 @@ def test_windows_save_and_load(windows, tmp_path):
 def runs(windows):
     """The dose analog and under the windows, 50,000 histories each."""
     model, schedule, tally = _model(), _schedule(), _tally()
-    analog = yamc.simulate_shutdown_dose(model, schedule, tallies=[tally],
+    analog = yamc.simulate_decay_photons(model, schedule, tallies=[tally],
                                          total_particles=50_000, seed=11, threads=2)["dose"]
-    windowed = yamc.simulate_shutdown_dose(model, schedule, tallies=[tally],
+    windowed = yamc.simulate_decay_photons(model, schedule, tallies=[tally],
                                            total_particles=50_000, seed=12, threads=2,
                                            weight_windows=windows)["dose"]
     return analog, windowed
@@ -169,7 +169,7 @@ def test_windows_serve_only_their_schedule(windows):
         yamc.Cooldown(duration=(1, "h"), layout={"rod": (0, 0, 200)}),
     ])
     with pytest.raises(ValueError, match="made for a schedule"):
-        yamc.simulate_shutdown_dose(_model(), other, tallies=[_tally()], total_particles=10,
+        yamc.simulate_decay_photons(_model(), other, tallies=[_tally()], total_particles=10,
                                     weight_windows=windows)
 
 
@@ -177,24 +177,24 @@ def test_windows_serve_only_their_schedule(windows):
 def test_windows_serve_only_their_layouts(windows, moved, why):
     # The same steps in layouts numbered alike, but the rod put elsewhere.
     with pytest.raises(ValueError, match=f"other layouts: at step 3, body 'rod' {why}"):
-        yamc.simulate_shutdown_dose(_model(), _schedule(moved=moved), tallies=[_tally()],
+        yamc.simulate_decay_photons(_model(), _schedule(moved=moved), tallies=[_tally()],
                                     total_particles=10, weight_windows=windows)
 
 
 def test_windows_are_for_n1s_without_model_windows(windows):
     with pytest.raises(ValueError, match="n1s"):
-        yamc.simulate_shutdown_dose(_model(), _schedule(), tallies=[_tally()], total_particles=10,
+        yamc.simulate_decay_photons(_model(), _schedule(), tallies=[_tally()], total_particles=10,
                                     method="r2s", weight_windows=windows)
     model = _model()
     model.variance_reduction = [windows.window("neutron", 0)]
     with pytest.raises(ValueError, match="model carries weight windows"):
-        yamc.simulate_shutdown_dose(model, _schedule(), tallies=[_tally()], total_particles=10,
+        yamc.simulate_decay_photons(model, _schedule(), tallies=[_tally()], total_particles=10,
                                     weight_windows=windows)
     with pytest.raises(ValueError, match="model carries weight windows"):
-        yamc.generate_shutdown_dose_weight_windows(model, _schedule(), tallies=[_tally()],
+        yamc.generate_decay_photon_weight_windows(model, _schedule(), tallies=[_tally()],
                                                    total_particles=100)
 
 
 def test_generation_needs_a_budget():
     with pytest.raises(ValueError, match="total_particles, max_runtime or both"):
-        yamc.generate_shutdown_dose_weight_windows(_model(), _schedule(), tallies=[_tally()])
+        yamc.generate_decay_photon_weight_windows(_model(), _schedule(), tallies=[_tally()])

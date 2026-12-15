@@ -1,6 +1,6 @@
 # Shutdown Dose Rate
 
-After irradiation, activated materials keep emitting decay gammas. The dose rate once the neutron source is switched off is the shutdown dose rate. YAMC computes it from a single transport run with the N1S (Novel-1-Step) method, published by UKAEA ([Eade et al. 2022](https://doi.org/10.1016/j.fusengdes.2022.113213)) as an extension of D1S (Direct-1-Step, [Valenza et al. 2001](https://doi.org/10.1016/S0920-3796(01)00188-0)), as opposed to R2S (Rigorous-2-Step), which runs a separate activation step. As in D1S, decay photons are coupled directly into the neutron transport run, replacing the prompt photons. Unlike D1S, which emits only the decay gammas of the nuclide a reaction makes, N1S follows every decay path from the reaction product to a photon emitter, so the decay gammas of decay products are included. Time correction factors (TCFs) are computed automatically for every path and applied in post-processing, so the irradiation and cooling schedule can change without re-running transport. R2S is available too, through ``yamc.simulate_shutdown_dose(method="r2s")``: see [Rigorous two-step (R2S)](#rigorous-two-step-r2s).
+After irradiation, activated materials keep emitting decay gammas. The dose rate once the neutron source is switched off is the shutdown dose rate. YAMC computes it from a single transport run with the N1S (Novel-1-Step) method, published by UKAEA ([Eade et al. 2022](https://doi.org/10.1016/j.fusengdes.2022.113213)) as an extension of D1S (Direct-1-Step, [Valenza et al. 2001](https://doi.org/10.1016/S0920-3796(01)00188-0)), as opposed to R2S (Rigorous-2-Step), which runs a separate activation step. As in D1S, decay photons are coupled directly into the neutron transport run, replacing the prompt photons. Unlike D1S, which emits only the decay gammas of the nuclide a reaction makes, N1S follows every decay path from the reaction product to a photon emitter, so the decay gammas of decay products are included. Time correction factors (TCFs) are computed automatically for every path and applied in post-processing, so the irradiation and cooling schedule can change without re-running transport. R2S is available too, through ``yamc.simulate_decay_photons(method="r2s")``: see [Rigorous two-step (R2S)](#rigorous-two-step-r2s).
 
 ### Overview
 
@@ -97,7 +97,7 @@ whose cells were given a ``volume`` (or whose material has one and fills that
 cell alone). Pass the tally result as it
 comes: the schedule's pulse rates are the source strength, so a result already
 given one with ``with_source_strength`` is refused rather than scaled twice.
-``yamc.simulate_shutdown_dose`` returns the same ``DoseResult``, so
+``yamc.simulate_decay_photons`` returns the same ``DoseResult``, so
 ``dose["dose"].to("uSv/h")`` works there too.
 
 ``radionuclides()`` names an emitter a reaction makes directly as itself
@@ -195,7 +195,7 @@ dose = schedule.time_correct_tally({dt: results_dt[dose_tally],
 The workflow above activates and transports in one geometry. A real machine
 changes: it is irradiated with DD neutrons and then with DT, components are
 added between campaigns, and during shutdown, maintenance and decommissioning
-they are moved or taken out. ``yamc.simulate_shutdown_dose`` follows these
+they are moved or taken out. ``yamc.simulate_decay_photons`` follows these
 changes in one run. A complete analysis is in the example
 [How much does a shield cut the dose beside a port plug pulled out for maintenance?](examples/maintenance_dose.md).
 
@@ -300,7 +300,7 @@ schedule = yamc.PulseSchedule([
 # anyway. Each tally needs a name; results are keyed by it.
 worker = yamc.Tally(scores=["flux"], name="worker", mesh=mesh, particle="photon",
                     dose_coefficients=("photon", "AP"))
-dose = yamc.simulate_shutdown_dose(machine, schedule, tallies=[worker],
+dose = yamc.simulate_decay_photons(machine, schedule, tallies=[worker],
                                    total_particles=1_000_000)
 dose["worker"].to("uSv/h").mean   # one row per schedule step
 dose["worker"].std_dev            # the whole calculation's standard error
@@ -341,7 +341,7 @@ the single-model run, only the decay photons score, not the photons they make
 their prompt photons do. Runs on the CPU, under MPI too (N1S and R2S alike):
 the histories are split across ranks by global index, so a run on any number
 of ranks gives the serial answer. Making windows for the schedule
-(``generate_shutdown_dose_weight_windows``) still runs on one process. Where the dose is
+(``generate_decay_photon_weight_windows``) still runs on one process. Where the dose is
 deep (behind a shield, far from the activated parts), weight windows made for
 the schedule speed it up: see [Weight windows](#weight-windows).
 
@@ -352,15 +352,15 @@ layouts, since a single-model run cannot follow them.
 
 ### Weight windows
 
-``yamc.generate_shutdown_dose_weight_windows`` makes weight windows for one
+``yamc.generate_decay_photon_weight_windows`` makes weight windows for one
 model, schedule and set of tallies, and ``weight_windows=`` runs the dose
 under them:
 
 <!-- doctest: skip -->
 ```python
-windows = yamc.generate_shutdown_dose_weight_windows(
+windows = yamc.generate_decay_photon_weight_windows(
     machine, schedule, tallies=[worker], max_runtime=(5, "min"))
-dose = yamc.simulate_shutdown_dose(machine, schedule, tallies=[worker],
+dose = yamc.simulate_decay_photons(machine, schedule, tallies=[worker],
                                    max_runtime=(1, "h"), weight_windows=windows)
 windows.to_arrow("sdr_windows.arrow")  # reuse them for the same schedule
 ```
@@ -395,7 +395,7 @@ The share of bins with an importance (``known_share``) says less: most bins of
 a large mesh are rarely entered and never resolve, however well the windows
 serve the dose. How they are made, what each knob does and
 what they gained on benchmarks:
-[Shutdown dose windows](weight_windows.md#shutdown-dose-windows-simulate_shutdown_dose).
+[Shutdown dose windows](weight_windows.md#shutdown-dose-windows-simulate_decay_photons).
 
 ### Is the result to be trusted?
 
@@ -427,7 +427,7 @@ dose there is unmeasured, not zero. ``diagnose()`` also says what the windows di
 
 <!-- doctest: skip -->
 ```python
-dose = yamc.simulate_shutdown_dose(machine, schedule, tallies=[worker],
+dose = yamc.simulate_decay_photons(machine, schedule, tallies=[worker],
                                    max_runtime=(1, "h"), weight_windows=windows)
 for f in dose["worker"].diagnose():
     print(f["code"], f["values"].get("step"), f["message"], f["suggest"])
@@ -435,7 +435,7 @@ for f in dose["worker"].diagnose():
 
 ### Rigorous two-step (R2S)
 
-``yamc.simulate_shutdown_dose(model, schedule, tallies=..., method="r2s")``
+``yamc.simulate_decay_photons(model, schedule, tallies=..., method="r2s")``
 computes the dose with the rigorous two-step method
 ([Chen and Fischer 2002](method.md#references)) instead of the one-step method
 above. It takes the same model and schedule (see
@@ -497,9 +497,9 @@ def box(x):
 tallies = [yamc.Tally(scores=["flux"], name="near", mesh=box(0), particle="photon"),
            yamc.Tally(scores=["flux"], name="far", mesh=box(40), particle="photon")]
 
-cells = yamc.simulate_shutdown_dose(irradiation, schedule, tallies=tallies,
+cells = yamc.simulate_decay_photons(irradiation, schedule, tallies=tallies,
                                     total_particles=4000, method="r2s")
-voxels = yamc.simulate_shutdown_dose(
+voxels = yamc.simulate_decay_photons(
     irradiation, schedule, tallies=tallies, total_particles=4000, method="r2s",
     mesh=yamc.RegularRectangularMesh(lower_left=[0, -2, -2],
                                      upper_right=[40, 2, 2], shape=[8, 1, 1]),
@@ -544,10 +544,10 @@ early scores the histories it reached.
 
 - ``model.radionuclides()``: the decay-photon emitters reachable from a Model's materials, each named as itself or, where made through a decaying parent, by its decay path (``"Cs137>Ba137m"``); pass to ``Tally(parent_nuclides=...)``.
 - ``yamc.Pulse(rate, duration, source=None, flux_std_dev=None, flux_covariance=None, layout=None)``: an irradiation campaign. ``duration`` is seconds or a ``(value, unit)`` tuple (units: s and its prefixes such as ms, min, h, d, and a for a year, the annum; the same time units tally results take). ``source`` is the NeutronSource for transport and SDR. ``Model.simulate_transmutation`` may omit it and transports the model's source; ``Material.transmute`` needs one whose energy is a ``Histogram``, and there ``rate`` is the total flux in n/cm^2/s, and ``flux_std_dev`` or ``flux_covariance`` its uncertainty (see [Materials](materials.md)).
-  ``layout`` places the model's bodies during the pulse, for ``simulate_shutdown_dose``: ``{body or name: None, (dx, dy, dz) or a 4x4 matrix}``, relative to where each body was built; ``None`` keeps the previous step's. ``.layout`` returns it as ``{name: None or 4x4 matrix}``.
+  ``layout`` places the model's bodies during the pulse, for ``simulate_decay_photons``: ``{body or name: None, (dx, dy, dz) or a 4x4 matrix}``, relative to where each body was built; ``None`` keeps the previous step's. ``.layout`` returns it as ``{name: None or 4x4 matrix}``.
 - ``yamc.Cooldown(duration, layout=None)``: a cooling step (no source); ``layout`` as for ``Pulse``.
-- ``yamc.simulate_shutdown_dose(model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, weight_windows=None)``: the dose of ``model`` over a schedule whose steps may move or take out its bodies; returns ``{tally name: DoseResult}`` with one row per step; with N1S, each has ``.variance_of_variance`` and ``.diagnose()`` ([Is the result to be trusted?](#is-the-result-to-be-trusted)). ``method="n1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s). ``weight_windows`` (N1S only) are [Weight windows](#weight-windows) made for the schedule.
-- ``yamc.generate_shutdown_dose_weight_windows(model, schedule, tallies, total_particles=None, seed=1, threads=None, max_runtime=None)``: a ``ShutdownDoseWeightWindows`` for ``simulate_shutdown_dose(weight_windows=...)``; ``.generation``, ``.diagnose()``, ``.step_weights``, ``.window(particle, step)``, ``.to_arrow(path)``, ``ShutdownDoseWeightWindows.from_arrow(source)``.
+- ``yamc.simulate_decay_photons(model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, weight_windows=None)``: what the decay photons of ``model`` score (a dose, flux, spectrum, heating) over a schedule whose steps may move or take out its bodies, in ``tallies`` that each have ``particle="photon"``; returns ``{tally name: DoseResult}`` with one row per step; with N1S, each has ``.variance_of_variance`` and ``.diagnose()`` ([Is the result to be trusted?](#is-the-result-to-be-trusted)). ``method="n1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s). ``weight_windows`` (N1S only) are [Weight windows](#weight-windows) made for the schedule.
+- ``yamc.generate_decay_photon_weight_windows(model, schedule, tallies, total_particles=None, seed=1, threads=None, max_runtime=None)``: a ``DecayPhotonWeightWindows`` for ``simulate_decay_photons(weight_windows=...)``; ``.generation``, ``.diagnose()``, ``.step_weights``, ``.window(particle, step)``, ``.to_arrow(path)``, ``DecayPhotonWeightWindows.from_arrow(source)``.
 - ``yamc.PulseSchedule([steps...])``: the timeline; ``.sources`` lists its distinct sources, ``len(schedule)`` its step count.
 - ``schedule.time_correct_tally(results, steps=None, data_uncertainty=None)``: returns a ``DoseResult`` with ``.mean`` / ``.std_dev`` / ``.by_nuclide`` / ``.times``, and ``.data_std_dev`` / ``.total_std_dev`` / ``.data_uncertainty_info`` when ``data_uncertainty`` is given.
 

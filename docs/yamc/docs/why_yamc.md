@@ -55,7 +55,7 @@ Set a target relative error on a tally and the run ends as soon as it is met.
 See [Stopping on a precision target](results.md#stopping-on-a-precision-target).
 
 The dose at any cooling time, for any irradiation schedule, comes from a single
-transport run. See [Shutdown dose rate](simulate_shutdown_dose.md).
+transport run. See [Shutdown dose rate](simulate_decay_photons.md).
 
 ## Flexible
 

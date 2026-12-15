@@ -898,7 +898,7 @@ impl yani_transmute::RegionSplit for MeshRegions {
 /// each mesh element.
 ///
 /// Inputs and result are those of
-/// [`crate::shutdown_dose::simulate_shutdown_dose`]; `total_particles` in
+/// [`crate::shutdown_dose::simulate_decay_photons`]; `total_particles` in
 /// `settings` applies to the neutron transport and to each step's photon
 /// transport, and `max_runtime` to the whole calculation, each transport
 /// stopping on its share of the time left. See the module docs for the method.

@@ -92,7 +92,7 @@ pub struct DoseTally {
     pub variance_of_variance: Vec<Vec<f64>>,
 }
 
-/// What [`simulate_shutdown_dose`] returns.
+/// What [`simulate_decay_photons`] returns.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ShutdownDose {
     /// Elapsed time (s) at the end of each step.
@@ -790,6 +790,18 @@ pub(crate) fn binned(tally: &Tally, classes: &[String]) -> Result<Arc<Tally>, St
              bins by every radionuclide the irradiations make"
         ));
     }
+    // Only decay photons are transported to score: a tally of any other
+    // particle (or of every particle) would come back silently zero.
+    let photon_only = tally
+        .filters
+        .iter()
+        .any(|f| matches!(f, Filter::ParticleType(p) if p.particle_type == ParticleType::Photon));
+    if !photon_only {
+        return Err(format!(
+            "tally '{name}' must score photons only (particle=\"photon\"): only decay \
+             photons are transported here, so it would score nothing else"
+        ));
+    }
     if tally.covariance {
         return Err(format!(
             "tally '{name}' asks for its covariance, which the shutdown dose does not report"
@@ -899,10 +911,10 @@ pub(crate) fn check_inputs(
 /// neutron per irradiation stage), or as many as `settings.max_runtime`
 /// allows. See the module docs for the method. `model` is not modified.
 /// `windows`, made for this schedule by
-/// [`crate::shutdown_dose_windows::generate_shutdown_dose_weight_windows`],
+/// [`crate::shutdown_dose_windows::generate_decay_photon_weight_windows`],
 /// are its weight windows; the model must then carry none of its own.
 /// Without them the run uses the model's, if any.
-pub fn simulate_shutdown_dose(
+pub fn simulate_decay_photons(
     model: &Model,
     configurations: &[Layout],
     sources: &[Vec<ParticleSource>],
@@ -1086,6 +1098,22 @@ mod tests {
         }
         assert_eq!(seen.len(), 30);
         assert_eq!(*seen.last().unwrap(), 29);
+    }
+
+    #[test]
+    fn only_photon_tallies_are_binned() {
+        use yamc_tallies::ParticleTypeFilter;
+        let tally = |particle: Option<ParticleType>| {
+            let mut t = Tally::new();
+            t.name = Some("t".into());
+            t.filters
+                .extend(particle.map(|p| Filter::ParticleType(ParticleTypeFilter::new(p))));
+            t
+        };
+        assert!(binned(&tally(Some(ParticleType::Photon)), &[]).is_ok());
+        for t in [tally(Some(ParticleType::Neutron)), tally(None)] {
+            assert!(binned(&t, &[]).unwrap_err().contains("photons only"));
+        }
     }
 
     #[test]
