@@ -2,8 +2,7 @@
 
 !!! example "See it in use"
     Pictures: [Sources gallery](gallery/sources.md).
-
-    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md).
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [Can one sector stand for the whole tokamak?](examples/sector_model.md).
 
 ### Source
 
