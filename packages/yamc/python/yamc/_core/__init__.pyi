@@ -3990,7 +3990,14 @@ class Model:
                 all of them from the model.
             total_particles: Histories per generation pass, or ``None``
                 (default) for no particle cap. Must be positive when given.
-            seed: Base RNG seed (default 1).
+            seed: Base RNG seed (default 1). The windows are snapped to a
+                fine grid (2^20 steps per e-fold), so a fixed seed gives the
+                same windows on every call and on any number of threads,
+                where every pass stops on ``total_particles`` or
+                ``relative_error``. A pass that stops on time depends on the
+                machine's speed: one under ``max_runtime``, and the importance
+                pass, which runs at most as long as the passes before it took
+                for each of its energy groups.
             threads: CPU worker threads (default: all cores).
             max_runtime: Optional wall-time budget for the whole generation.
                 A float (seconds) or a ``(value, unit)`` tuple with unit

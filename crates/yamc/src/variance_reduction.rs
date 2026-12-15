@@ -497,6 +497,27 @@ impl DirectionLobe {
 /// too much of the correction to the next collision.
 pub const DEFAULT_CROSSING_FACTOR: f64 = 3.0;
 
+/// Steps per e-fold of the grid generated windows are snapped to (see
+/// [`WeightWindowBounds::snap_to_grid`]): 2^20, so a window moves by at most
+/// 5e-7 of itself, and windows a few last bits apart (about 1e-16 of
+/// themselves) land on the same step but once in billions.
+pub const WINDOW_GRID_STEPS: f64 = 1_048_576.0;
+
+/// `x` snapped to the nearest of a grid of [`WINDOW_GRID_STEPS`] steps per
+/// e-fold; a value that is not positive and finite (a "no window" sentinel)
+/// as it is.
+pub fn snapped_to_grid(x: f64) -> f64 {
+    if !(x > 0.0 && x.is_finite()) {
+        return x;
+    }
+    let snapped = ((x.ln() * WINDOW_GRID_STEPS).round() / WINDOW_GRID_STEPS).exp();
+    if snapped > 0.0 && snapped.is_finite() {
+        snapped
+    } else {
+        x
+    }
+}
+
 /// Where a weight window is checked.
 ///
 /// At collisions only, a particle that crosses several voxels in one flight
@@ -1196,6 +1217,36 @@ impl WeightWindowBounds {
             }
         }
         Some(factor)
+    }
+
+    /// Snap every bound, and each direction lobe's concentration and scale,
+    /// to the grid of [`snapped_to_grid`], and each lobe's direction to
+    /// components in steps of 1 / [`WINDOW_GRID_STEPS`], made unit again.
+    /// Generated windows come
+    /// from sums whose last bits depend on the order the threads (or MPI
+    /// ranks) added them in, which differs from call to call; on the grid,
+    /// windows a few last bits apart are the same windows, so a generation
+    /// with a fixed seed returns the same windows on every call and on any
+    /// number of threads. Sentinels stay as they are.
+    pub fn snap_to_grid(&mut self) {
+        for bound in self
+            .lower_bounds
+            .iter_mut()
+            .chain(self.upper_bounds.iter_mut())
+        {
+            *bound = snapped_to_grid(*bound);
+        }
+        for lobe in self.direction_lobes.iter_mut().flatten().flatten() {
+            lobe.concentration = snapped_to_grid(lobe.concentration);
+            lobe.scale = snapped_to_grid(lobe.scale);
+            let mean = lobe
+                .mean
+                .map(|c| (c * WINDOW_GRID_STEPS).round() / WINDOW_GRID_STEPS);
+            let norm = mean.iter().map(|c| c * c).sum::<f64>().sqrt();
+            if norm > 0.0 && norm.is_finite() {
+                lobe.mean = mean.map(|c| c / norm);
+            }
+        }
     }
 
     /// How much of `geometry` this mesh covers: the fraction, and the axes it
@@ -2426,6 +2477,60 @@ mod tests {
         let back: WeightWindowBounds = serde_json::from_str(&json).unwrap();
         assert_eq!(back, base);
         assert_eq!(back.fingerprint(), fp);
+    }
+
+    #[test]
+    fn windows_a_few_last_bits_apart_snap_to_the_same_windows() {
+        // Generated windows differ in their last bits with the order the
+        // threads summed them in; snapped, they are one set of windows.
+        let lobe = |mean: [f64; 3], concentration: f64, scale: f64| super::DirectionLobe {
+            mean,
+            concentration,
+            scale,
+        };
+        let mut a = WeightWindowBounds {
+            direction_lobes: Some(vec![
+                Some(lobe([0.48, 0.64, 0.6], 37.3, 2.71)),
+                None,
+                Some(lobe([1.0, 0.0, 0.0], 1000.0, 0.5)),
+                None,
+            ]),
+            ..wwb(
+                vec![0.37, -1.0, 2.9e-12, 1.0],
+                vec![1.85, -1.0, 1.45e-11, 5.0],
+                None,
+            )
+        };
+        let mut b = a.clone();
+        let nudge = |x: &mut f64| *x *= 1.0 + 3.0 * f64::EPSILON;
+        b.lower_bounds
+            .iter_mut()
+            .filter(|x| **x > 0.0)
+            .for_each(nudge);
+        b.upper_bounds
+            .iter_mut()
+            .filter(|x| **x > 0.0)
+            .for_each(nudge);
+        for l in b.direction_lobes.iter_mut().flatten().flatten() {
+            nudge(&mut l.concentration);
+            nudge(&mut l.scale);
+            l.mean = l.mean.map(|c| c * (1.0 - 2.0 * f64::EPSILON));
+        }
+        assert_ne!(a.fingerprint(), b.fingerprint());
+        a.snap_to_grid();
+        b.snap_to_grid();
+        assert_eq!(a.fingerprint(), b.fingerprint());
+        // The sentinel stays, and nothing moves by more than half a step.
+        assert_eq!(a.lower_bounds[1], -1.0);
+        for (snapped, raw) in a.lower_bounds.iter().zip([0.37, -1.0, 2.9e-12, 1.0]) {
+            if raw > 0.0 {
+                assert!((snapped / raw).ln().abs() <= 0.5 / super::WINDOW_GRID_STEPS + 1e-15);
+            }
+        }
+        let first = a.direction_lobes.as_ref().unwrap()[0].as_ref().unwrap();
+        let norm: f64 = first.mean.iter().map(|c| c * c).sum::<f64>().sqrt();
+        assert!((norm - 1.0).abs() < 1e-15);
+        assert!((first.mean[2] - 0.6).abs() < 1e-6);
     }
 
     #[test]

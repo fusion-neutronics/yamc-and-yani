@@ -1040,8 +1040,8 @@ impl Model {
     }
 
     /// `windows` for a generation pass to run under: scaled to the source
-    /// births like the windows generation returns, then snapped to a grid of
-    /// [`PASS_WINDOW_STEPS_PER_EFOLD`] steps per e-fold.
+    /// births like the windows generation returns, then snapped to the grid
+    /// of [`crate::variance_reduction::snapped_to_grid`].
     ///
     /// Scaled: windows scaled to a flux peak that is far from where the
     /// source is born (a plasma: a factor of 3e5 at a quarter of a tokamak's
@@ -1066,26 +1066,12 @@ impl Model {
         Self::snapped_for_a_pass(windows)
     }
 
-    /// `windows` with every bound snapped to the nearest of a grid of
-    /// [`PASS_WINDOW_STEPS_PER_EFOLD`] steps per e-fold (see
-    /// [`Self::scaled_for_a_pass`]). Sentinels stay as they are.
+    /// `windows` snapped to the grid (see [`Self::scaled_for_a_pass`] and
+    /// [`crate::variance_reduction::WeightWindowBounds::snap_to_grid`]).
     fn snapped_for_a_pass(
         mut windows: crate::variance_reduction::WeightWindowBounds,
     ) -> crate::variance_reduction::WeightWindowBounds {
-        for bound in windows
-            .lower_bounds
-            .iter_mut()
-            .chain(windows.upper_bounds.iter_mut())
-        {
-            if *bound > 0.0 && bound.is_finite() {
-                let snapped = ((bound.ln() * PASS_WINDOW_STEPS_PER_EFOLD).round()
-                    / PASS_WINDOW_STEPS_PER_EFOLD)
-                    .exp();
-                if snapped > 0.0 && snapped.is_finite() {
-                    *bound = snapped;
-                }
-            }
-        }
+        windows.snap_to_grid();
         windows
     }
 
@@ -2936,8 +2922,38 @@ impl Model {
     /// [`Self::generate_weight_windows`], with, per particle, what the
     /// importance pass credited to each window bin (see [`BinCredit`]); empty
     /// without an importance pass or when it resolved no importance.
+    ///
+    /// The windows are snapped to the grid
+    /// ([`crate::variance_reduction::WeightWindowBounds::snap_to_grid`]), so
+    /// a fixed seed gives the same windows on every call, on any number of
+    /// threads.
     #[allow(clippy::type_complexity)]
     fn generate_weight_windows_crediting(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        settings: &TransportSettings,
+        relative_error: Option<f64>,
+        plan: &ImportancePlan<'_>,
+    ) -> Result<
+        (
+            Vec<crate::variance_reduction::WeightWindowBounds>,
+            DeGVRReport,
+            Vec<BinCredit>,
+        ),
+        String,
+    > {
+        let (mut windows, report, credit) =
+            self.generate_weight_windows_unsnapped(generator, settings, relative_error, plan)?;
+        for w in &mut windows {
+            w.snap_to_grid();
+        }
+        Ok((windows, report, credit))
+    }
+
+    /// [`Self::generate_weight_windows_crediting`] before its windows are
+    /// snapped to the grid.
+    #[allow(clippy::type_complexity)]
+    fn generate_weight_windows_unsnapped(
         &self,
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
         settings: &TransportSettings,
@@ -7750,12 +7766,6 @@ pub const WINDOW_MESH_MAX_ASPECT: f64 = 8.0;
 /// Fewest voxels a default window mesh has: a thin or transparent geometry
 /// still gets windows that vary across it.
 pub const DEFAULT_WINDOW_MESH_MIN_VOXELS: usize = 1_000;
-
-/// Steps per e-fold of the grid the windows a generation pass runs under are
-/// snapped to (see `Model::scaled_for_a_pass`): 2^20, so a window moves by at
-/// most 5e-7 of itself, and windows a few last bits apart (about 1e-16 of
-/// themselves) land on the same step but once in billions.
-const PASS_WINDOW_STEPS_PER_EFOLD: f64 = 1_048_576.0;
 
 /// What a coupled local generation carries from its ramp to its importance
 /// pass, for the report.

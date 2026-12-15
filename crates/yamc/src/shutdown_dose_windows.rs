@@ -501,7 +501,13 @@ pub fn generate_shutdown_dose_weight_windows(
     let n_steps = steps.len();
     let means: Vec<Vec<f64>> = pilot.per_tally.iter().map(|t| t.mean.clone()).collect();
     let credit = credit_weights(&means);
-    let step_weights = step_weights(&means, n_steps, &plan.step_configurations());
+    // On the grid, as the windows are (see `WeightWindowBounds::snap_to_grid`):
+    // they scale a decay photon's weight against the photon windows, in the
+    // importance pass and in a run.
+    let step_weights: Vec<f64> = step_weights(&means, n_steps, &plan.step_configurations())
+        .into_iter()
+        .map(crate::variance_reduction::snapped_to_grid)
+        .collect();
     if credit.iter().all(|w| w.is_none()) {
         return Err(format!(
             "the pilot run of {pilot_histories} histories scored nothing in any tally, so \
@@ -579,7 +585,7 @@ pub fn generate_shutdown_dose_weight_windows(
     // 4. The windows.
     let births = plan.stage_births(&machine, BIRTHS);
     let stage_configurations: Vec<usize> = plan.stages.iter().map(|s| s.configuration).collect();
-    let (fields, known_share, score_share, scale) = windows_from_importance(
+    let (mut fields, known_share, score_share, scale) = windows_from_importance(
         &bins,
         &tally,
         &flux,
@@ -622,6 +628,11 @@ pub fn generate_shutdown_dose_weight_windows(
         "step_weights": step_weights,
         "seconds": timer.elapsed_secs(),
     });
+    // On the grid, so a fixed seed gives the same windows on every call and
+    // on any number of threads (see `WeightWindowBounds::snap_to_grid`).
+    for f in &mut fields {
+        f.window.snap_to_grid();
+    }
     let windows = DoseWindows {
         fields,
         step_weights,
