@@ -848,6 +848,29 @@ fn floored((p, s): (f64, f64)) -> (f64, f64) {
 }
 
 impl RmlChannel {
+    /// At `energy`, with the entrance wave number `k_wave`: the
+    /// penetrability, `(S - B) / P` where the shift is taken (0 otherwise),
+    /// and for a neutron channel its hard-sphere phase, which only elastic
+    /// needs (it cancels in `|U_cc'|^2`).
+    fn at(&self, energy: f64, k_wave: f64, mass_ratio: f64) -> (f64, f64, Option<f64>) {
+        let (pc, sc) = if self.kind == ChannelKind::Neutron {
+            floored(penetration_shift(
+                self.l,
+                k_wave * self.penetrability_radius,
+            ))
+        } else {
+            self.penetrability(energy, mass_ratio, false)
+        };
+        let delta = if self.shift && pc > 0.0 {
+            (sc - self.boundary) / pc
+        } else {
+            0.0
+        };
+        let phi = (self.kind == ChannelKind::Neutron)
+            .then(|| phase_shift(self.l, k_wave * self.phase_radius));
+        (pc, delta, phi)
+    }
+
     /// `(P, S)` at lab energy `energy` for an entrance pair of mass ratio
     /// `mass_ratio`. At a resonance's energy (`at_resonance`) the channel
     /// energy is taken in magnitude, as for a neutron at `|E_r|`; otherwise
@@ -912,6 +935,10 @@ struct RmlResonance {
     widths: Vec<f64>,
     penetrability: Vec<f64>,
     penetrability_slope: Vec<f64>,
+    /// Per explicit channel, `amplitude(width / penetrability)`: a channel's
+    /// reduced amplitude at energy `E` is this times `amplitude(P_c(E))`, so
+    /// the square root is taken once rather than at every energy.
+    roots: Vec<f64>,
 }
 
 /// One spin group: its statistical weight, mass ratio, channels and
@@ -974,6 +1001,10 @@ pub struct RMatrixRange {
     source: crate::mf::mf2::RMatrixLimited,
 }
 
+/// The most channels a spin group's cross sections are taken for in fixed
+/// arrays ([`RmlState::parts_at`]); a larger group allocates.
+const RML_FIXED: usize = 4;
+
 /// One spin group at one energy.
 struct RmlState {
     n: usize,
@@ -1016,6 +1047,86 @@ fn slot(kind: ChannelKind) -> Option<usize> {
 }
 
 impl RmlState {
+    /// `RmlState::new(group, energy).parts()`, what a cross section needs,
+    /// in fixed arrays for a spin group of up to [`RML_FIXED`] channels:
+    /// without the dozen allocations a group and energy otherwise make, or
+    /// the per-resonance amplitudes and `D_r` only the derivatives read.
+    fn parts_at(group: &RmlGroup, energy: f64) -> Gradient {
+        const N: usize = RML_FIXED;
+        let n = group.channels.len();
+        if n > N {
+            return Self::new(group, energy).parts();
+        }
+        let k_wave = WAVE_NUMBER * group.mass_ratio * energy.abs().sqrt();
+        let (mut root_p, mut k, mut omega) = ([0.0; N], [Complex::ZERO; N], [Complex::ONE; N]);
+        for (c, ch) in group.channels.iter().enumerate() {
+            let (pc, delta, phi) = ch.at(energy, k_wave, group.mass_ratio);
+            root_p[c] = amplitude(pc);
+            k[c] = Complex::new(delta, 1.0);
+            if let Some(phi) = phi {
+                omega[c] = Complex::new(phi.cos(), -phi.sin());
+            }
+        }
+        let mut r = [Complex::ZERO; N * N];
+        let mut a = [0.0; N];
+        for res in &group.resonances {
+            for c in 0..n {
+                a[c] = res.roots[c] * root_p[c];
+            }
+            let dr = Complex::new(res.energy - energy, -0.5 * res.capture)
+                .inv()
+                .scale(0.5);
+            for i in 0..n {
+                let ai = dr.scale(a[i]);
+                for j in 0..n {
+                    r[i * n + j] = r[i * n + j] + ai.scale(a[j]);
+                }
+            }
+        }
+        // M = I - R~ K
+        let mut m = [Complex::ZERO; N * N];
+        for i in 0..n {
+            for j in 0..n {
+                m[i * n + j] = -(r[i * n + j] * k[j]);
+            }
+            m[i * n + i] = m[i * n + i] + Complex::ONE;
+        }
+        let mut inv = [Complex::ZERO; N * N];
+        if n == 1 {
+            inv[0] = m[0].inv();
+        } else {
+            inv[..n * n].copy_from_slice(&invert(&m[..n * n], n));
+        }
+        let mut x = [Complex::ZERO; N * N];
+        for i in 0..n {
+            for j in 0..n {
+                x[i * n + j] =
+                    (0..n).fold(Complex::ZERO, |acc, l| acc + inv[i * n + l] * r[l * n + j]);
+            }
+        }
+        let kinds = |c: usize| group.channels[c].kind;
+        let mut out = [0.0; REACTIONS];
+        for c in (0..n).filter(|&c| kinds(c) == ChannelKind::Neutron) {
+            for cp in 0..n {
+                match slot(kinds(cp)) {
+                    None => {
+                        let delta = if c == cp { Complex::ONE } else { Complex::ZERO };
+                        let u =
+                            omega[c] * (delta + Complex::new(0.0, 2.0) * x[c * n + cp]) * omega[cp];
+                        out[0] += (delta - u).norm_sqr();
+                    }
+                    Some(s) => out[s] += 4.0 * x[c * n + cp].norm_sqr(),
+                }
+            }
+            for i in 0..n {
+                for j in 0..n {
+                    out[1] += 4.0 * r[i * n + j].im * (inv[c * n + i] * conj(inv[c * n + j])).re;
+                }
+            }
+        }
+        out
+    }
+
     fn new(group: &RmlGroup, energy: f64) -> Self {
         let n = group.channels.len();
         let k_wave = WAVE_NUMBER * group.mass_ratio * energy.abs().sqrt();
@@ -1023,21 +1134,10 @@ impl RmlState {
         let mut k = vec![Complex::ZERO; n];
         let mut omega = vec![Complex::ONE; n];
         for (c, ch) in group.channels.iter().enumerate() {
-            let (pc, sc) = if ch.kind == ChannelKind::Neutron {
-                floored(penetration_shift(ch.l, k_wave * ch.penetrability_radius))
-            } else {
-                ch.penetrability(energy, group.mass_ratio, false)
-            };
+            let (pc, delta, phi) = ch.at(energy, k_wave, group.mass_ratio);
             p[c] = pc;
-            let delta = if ch.shift && pc > 0.0 {
-                (sc - ch.boundary) / pc
-            } else {
-                0.0
-            };
             k[c] = Complex::new(delta, 1.0);
-            // Only elastic needs the phase: it cancels in |U_cc'|^2.
-            if ch.kind == ChannelKind::Neutron {
-                let phi = phase_shift(ch.l, k_wave * ch.phase_radius);
+            if let Some(phi) = phi {
                 omega[c] = Complex::new(phi.cos(), -phi.sin());
             }
         }
@@ -1045,15 +1145,14 @@ impl RmlState {
         let mut amplitudes = Vec::with_capacity(group.resonances.len());
         let mut d = Vec::with_capacity(group.resonances.len());
         for res in &group.resonances {
-            let a: Vec<f64> = (0..n)
-                .map(|c| amplitude(res.widths[c] * p[c] / res.penetrability[c]))
-                .collect();
+            let a: Vec<f64> = (0..n).map(|c| res.roots[c] * amplitude(p[c])).collect();
             let dr = Complex::new(res.energy - energy, -0.5 * res.capture)
                 .inv()
                 .scale(0.5);
             for i in 0..n {
+                let ai = dr.scale(a[i]);
                 for j in 0..n {
-                    r[i * n + j] = r[i * n + j] + dr.scale(a[i] * a[j]);
+                    r[i * n + j] = r[i * n + j] + ai.scale(a[j]);
                 }
             }
             amplitudes.push(a);
@@ -1149,10 +1248,9 @@ impl RMatrixRange {
     pub fn cross_sections(&self, energy: f64) -> CrossSections {
         let mut sum = [0.0; REACTIONS];
         for g in &self.groups {
-            let st = RmlState::new(g, energy);
             let k = WAVE_NUMBER * g.mass_ratio * energy.abs().sqrt();
             let factor = std::f64::consts::PI / (k * k) * g.g;
-            for (s, v) in sum.iter_mut().zip(st.parts()) {
+            for (s, v) in sum.iter_mut().zip(RmlState::parts_at(g, energy)) {
                 *s += factor * v;
             }
         }
@@ -1440,11 +1538,17 @@ fn rml_groups(rml: &crate::mf::mf2::RMatrixLimited) -> Result<(Vec<RmlGroup>, [O
                         }
                     })
                     .unzip();
+                let widths: Vec<f64> = channels.iter().map(|c| sg.gam[c.index][index]).collect();
                 RmlResonance {
                     index,
                     energy,
                     capture: sg.gam[photon][index],
-                    widths: channels.iter().map(|c| sg.gam[c.index][index]).collect(),
+                    roots: widths
+                        .iter()
+                        .zip(&penetrability)
+                        .map(|(w, p)| amplitude(w / p))
+                        .collect(),
+                    widths,
                     penetrability,
                     penetrability_slope,
                 }
@@ -3059,6 +3163,28 @@ mod r_matrix_tests {
         (8.295071e4, 9.381562e0, 4.940859e-3),
         (9.997417e4, 3.019871e0, 1.169127e-3),
     ];
+
+    /// The fixed-array path the cross sections take gives what the full
+    /// state the derivatives read gives, on every fixture's groups.
+    #[test]
+    fn r_matrix_fixed_arrays_match_the_full_state() {
+        for fixture in [W186, CU65, V51, CU63, CL35, CA40] {
+            let rm = range(fixture);
+            let (lo, hi) = (rm.el.max(1e-5), rm.eh);
+            for i in 0..2000 {
+                let e = lo * (hi / lo).powf((i as f64 + 0.5) / 2000.0);
+                for g in &rm.groups {
+                    let (fast, full) = (RmlState::parts_at(g, e), RmlState::new(g, e).parts());
+                    for (a, b) in fast.iter().zip(full) {
+                        assert!(
+                            (a - b).abs() <= 1e-12 * b.abs() + 1e-300,
+                            "{a} against {b} at {e} eV"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     /// The reconstruction agrees with NJOY to the seven digits it writes:
     /// W186, Cu65, V51 (whose true and effective radii differ) and Cu63
