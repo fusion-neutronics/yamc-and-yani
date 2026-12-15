@@ -1106,9 +1106,15 @@ physical sampler, cosine and energy together. Off a nuclide at rest (above
 the free-gas range, 400 kT by default, and not bound by a thermal scattering
 table) it draws one outcome heading at a tally region too, weighed as a
 coherent scatter's are: at high energy elastic scattering is sharply forward
-too. Hydrogen's scatters, whose target
-moves at every energy, keep the eight physical draws alone, and inelastic
-scatters are not aimed.
+too. Hydrogen's scatters, whose target moves at every energy, and scatters
+in the free-gas range or bound by a thermal scattering table draw nothing
+toward a region and only four physical outcomes: each is traced toward the
+regions, and with nothing drawn toward them the choice among them rarely
+matters much. On the neutron shields below, four instead of eight cut the
+CPU of a run by 2% to 21% for about the same variance. Leaving these
+scatters unaimed instead was worse: it gained up to half in water on one
+set of windows but lost 8% to 13% through concrete and 8% to 49% behind
+the offset and dogleg ducts. Inelastic scatters are not aimed.
 
 The regions aimed at are the cells of the tallies binned by cell, and the
 boxes of the tallies binned by a mesh, that score the particle: a photon
@@ -1192,7 +1198,10 @@ Down the straight duct no scatter is aimed (see above). In the dogleg ducts
 the aim about pays for its extra CPU (about 80% more for photons, 55% for
 neutrons), and where nothing streams it moves the figure of merit within
 about a tenth either way. In water, where most scatters are off hydrogen, it
-cuts the variance by a fifth for two fifths more CPU.
+cut the variance by a fifth for two fifths more CPU when each hydrogen
+scatter drew eight physical outcomes; with four, the CPU drops by 8% and 21%
+on two sets of windows for about the same variance, and the figure of merit
+rises by 2% and 25%.
 
 ## Checks before a run
 
