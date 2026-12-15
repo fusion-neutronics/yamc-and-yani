@@ -2236,8 +2236,11 @@ pub(crate) fn aim_even_emission(
 /// product emitted isotropically) are sent into their window bin's
 /// direction lobe more often: when that particle's windows have lobes. A
 /// source's particles are not: sent into the lobe of their birth bin, they
-/// lost 4x on the photon offset duct of the benchmark suite and gained
-/// nowhere.
+/// lost 4x on the photon offset duct of the benchmark suite with lobes of
+/// a fixed share and an unbounded raise, and with measured shares and the
+/// twofold bound they lost 12% on the neutron offset duct and gained 4% to
+/// 46% on the others, the windows of one generation from the next ranging
+/// from 0.6 to 2.3 (#86).
 #[inline]
 fn biases_emission(ctx: &TransportCtx, particle: yamc_particle::particle::ParticleType) -> bool {
     ctx.weight_windows

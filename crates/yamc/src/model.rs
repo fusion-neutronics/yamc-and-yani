@@ -2087,8 +2087,10 @@ impl Model {
             // With importances by direction, each resolved bin's lobe, where
             // its sums by direction rest on enough scores.
             let by_direction = tally.by_direction.as_deref();
-            let mut lobes: Option<Vec<Option<crate::variance_reduction::DirectionLobe>>> =
-                by_direction.map(|_| vec![None; merged.len() * nv]);
+            // The bins to fit a lobe in and their sums, fitted together after
+            // (each fit is a simplex search, tens of microseconds).
+            let mut to_fit: Vec<(usize, [f64; yamc_tallies::importance::DIRECTION_SUMS])> =
+                Vec::new();
             let mut credit_through = vec![0.0; merged.len() * nv];
             let mut scored_through = vec![0u64; merged.len() * nv];
             // The weight that entered each bin, where enough entries brought it.
@@ -2110,10 +2112,10 @@ impl Model {
                         resolved[m * nv + v] = true;
                     }
                     lower[m * nv + v] = l;
-                    if let (Some(l), Some(dt)) = (lobes.as_mut(), by_direction)
+                    if let Some(dt) = by_direction
                         && resolved[m * nv + v]
                     {
-                        let mut sums = [0.0; 8];
+                        let mut sums = [0.0; yamc_tallies::importance::DIRECTION_SUMS];
                         let (mut e, mut n) = (0u64, 0u64);
                         for &b in &fine {
                             for (a, x) in sums.iter_mut().zip(&dt.sums[b]) {
@@ -2123,16 +2125,22 @@ impl Model {
                             n += dt.scored[b];
                         }
                         if e >= IMPORTANCE_MIN_ENTRIES && n >= IMPORTANCE_LOBE_MIN_SCORED {
-                            l[m * nv + v] = crate::variance_reduction::DirectionLobe::fit(
-                                [sums[0], sums[1], sums[2]],
-                                sums[3],
-                                [sums[4], sums[5], sums[6]],
-                                sums[7],
-                            );
+                            to_fit.push((m * nv + v, sums));
                         }
                     }
                 }
             }
+            let lobes = by_direction.map(|_| {
+                let mut lobes = vec![None; merged.len() * nv];
+                let fitted: Vec<_> = to_fit
+                    .par_iter()
+                    .map(|(b, sums)| (*b, crate::variance_reduction::DirectionLobe::fit(sums)))
+                    .collect();
+                for (b, lobe) in fitted {
+                    lobes[b] = lobe;
+                }
+                lobes
+            });
             // The flux-based windows of the bins the pass left without an
             // importance are not on the importance windows' scale (see
             // `windows_from_entered_weight`).

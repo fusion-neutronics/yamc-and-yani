@@ -9718,7 +9718,7 @@ class WeightWindowBounds:
           ``bins``, how many window bins have a direction lobe,
           ``median_concentration`` and ``max_concentration`` (a lobe of
           concentration k falls by e at about ``sqrt(2 / k)`` radians from its
-          peak), or ``None`` for windows without lobes (see
+          peak) and ``median_share``, or ``None`` for windows without lobes (see
           ``direction_lobes``), and ``tally_estimates``, the model's tallies
           as the pass estimated them under its own windows: a dict by tally
           name of ``mean`` and ``standard_deviation`` per bin and ``n_histories``
@@ -9856,17 +9856,19 @@ class WeightWindowBounds:
     @scatter_aim.setter
     def scatter_aim(self, value: builtins.bool) -> None: ...
     @property
-    def direction_lobes(self) -> typing.Optional[builtins.list[typing.Optional[tuple[builtins.list[builtins.float], builtins.float, builtins.float]]]]:
+    def direction_lobes(self) -> typing.Optional[builtins.list[typing.Optional[tuple[builtins.list[builtins.float], builtins.float, builtins.float, builtins.float]]]]:
         r"""
         Windows that depend on where a particle heads: per bin (``group *
         num_voxels + voxel``), ``None`` or the lobe of its importance over
-        directions as ``(mean, concentration, scale)``. ``mean`` is the unit
-        direction the importance peaks in, ``concentration`` how narrow the lobe
-        is (a von Mises-Fisher concentration, at least 1), and ``scale`` the
-        importance averaged over the directions particles enter the bin with,
-        over its average over all directions. The importance toward ``u`` is
-        ``0.5 + 0.5 * g(u)`` of its average, ``g`` the lobe's density relative
-        to an even one. ``scale`` over it, at most 2 (off the directions
+        directions as ``(mean, concentration, scale, share)``. ``mean`` is the
+        unit direction the importance peaks in, ``concentration`` how narrow
+        the lobe is (a von Mises-Fisher concentration, at least 1), ``scale``
+        the importance averaged over the directions particles enter the bin
+        with, over its average over all directions, and ``share`` how much of
+        the importance the lobe carries (0.1 to 0.9, measured per bin). The
+        importance toward ``u`` is ``(1 - share) + share * g(u)`` of its
+        average, ``g`` the lobe's density relative to an even one. ``scale``
+        over it, at most 2 and at most ``1 / (1 - share)`` (off the directions
         particles entered with, the model is an extrapolation), is the factor
         on the window there. A particle heading into the lobe is worth more than
         the average there and meets a lower bound lowered by it, so it is not
@@ -9882,7 +9884,7 @@ class WeightWindowBounds:
         ``len(lower_bounds)`` lobes or ``None`` (windows that ignore direction).
         """
     @direction_lobes.setter
-    def direction_lobes(self, value: typing.Optional[typing.Sequence[typing.Optional[tuple[typing.Sequence[builtins.float], builtins.float, builtins.float]]]]) -> None: ...
+    def direction_lobes(self, value: typing.Optional[typing.Sequence[typing.Optional[tuple[typing.Sequence[builtins.float], builtins.float, builtins.float, builtins.float]]]]) -> None: ...
     @property
     def mesh(self) -> RegularRectangularMesh:
         r"""

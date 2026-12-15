@@ -195,16 +195,24 @@ pub struct ImportanceTally {
 }
 
 /// An [`ImportanceTally`]'s sums by direction, per bin: over the entries
-/// into it and the turns within it, of their score times their direction
-/// and their score, and of their weight times their direction and their
-/// weight. The first say which way the importance-weighted population
-/// heads, the second which way the population itself heads; their ratio is
-/// how the importance depends on direction.
+/// into it and the turns within it, of their score times their direction,
+/// their score and their score times their direction's outer product, and
+/// of their weight times their direction and their weight. The scores' say
+/// which way the importance-weighted population heads, and how widely; the
+/// weights' which way the population itself heads; their ratio is how the
+/// importance depends on direction.
+/// Sums a [`DirectionTally`] keeps per bin. The scores' second moment
+/// separates how much of a bin's importance its lobe carries from how
+/// narrow the lobe is, which their first moment alone cannot (see
+/// `DirectionLobe::fit` in the `yamc` crate).
+pub const DIRECTION_SUMS: usize = 14;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DirectionTally {
     /// Per bin: score times direction (3), score (summed over the slots),
-    /// weight times direction (3), weight.
-    pub sums: Vec<[f64; 8]>,
+    /// weight times direction (3), weight, score times the direction's outer
+    /// product (6: xx, yy, zz, xy, xz, yz). See [`DIRECTION_SUMS`].
+    pub sums: Vec<[f64; DIRECTION_SUMS]>,
     /// Entries and turns, per bin.
     pub entries: Vec<u64>,
     /// Entries and turns that went on to score, per bin.
@@ -214,7 +222,7 @@ pub struct DirectionTally {
 impl DirectionTally {
     fn new(n: usize) -> Self {
         Self {
-            sums: vec![[0.0; 8]; n],
+            sums: vec![[0.0; DIRECTION_SUMS]; n],
             entries: vec![0; n],
             scored: vec![0; n],
         }
@@ -277,6 +285,12 @@ impl ImportanceTally {
             e[5] += weight * y;
             e[6] += weight * z;
             e[7] += weight;
+            e[8] += s * x * x;
+            e[9] += s * y * y;
+            e[10] += s * z * z;
+            e[11] += s * x * y;
+            e[12] += s * x * z;
+            e[13] += s * y * z;
             if counted {
                 d.entries[bin] += 1;
                 if s != 0.0 {
