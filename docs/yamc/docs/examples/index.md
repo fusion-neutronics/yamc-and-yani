@@ -68,3 +68,11 @@ page that explains them, which is where every option is listed.
 - [What gamma dose gets through a steel and concrete shield, and how fast can a run say?](coupled_windows.md)
   Coupled neutron and photon weight windows with automatic energy groups,
   against one group, survival biasing, and an analog run of the same length.
+- [Can one sector stand for the whole tokamak?](sector_model.md)
+  An 18-port tokamak as a whole machine, as a 20° sector with periodic sides
+  and as a 10° half-sector between mirrors: the same TBR, port plug heating
+  and leakage, and one port's answer for a nineteenth of the particles.
+- [Which structural alloy lets the vacuum vessel become low level waste?](vessel_material.md)
+  Eurofer97, F82H, 316L(N)-IG and V-4Cr-4Ti from the fusion materials
+  collection, thirty years in a vessel's spectrum: contact dose and time to
+  low level waste, compared on equal impurities.

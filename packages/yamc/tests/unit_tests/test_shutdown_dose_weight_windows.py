@@ -131,7 +131,7 @@ def runs(windows):
 def test_the_windowed_dose_matches_the_analog(runs):
     analog, windowed = runs
     a, w = np.array(analog.mean)[:, 0], np.array(windowed.mean)[:, 0]
-    sigma = np.hypot(np.array(analog.std_dev)[:, 0], np.array(windowed.std_dev)[:, 0])
+    sigma = np.hypot(np.array(analog.standard_deviation)[:, 0], np.array(windowed.standard_deviation)[:, 0])
     assert np.all(w > 0)
     assert np.all(np.abs(w - a) < 5 * sigma), (a, w, sigma)
 

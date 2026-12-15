@@ -26,7 +26,7 @@ vessel. For a real machine the spectrum comes from a transport calculation,
 which [yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) does
 with its
 [flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra);
-its statistical uncertainty can be passed in too, as `flux_std_dev` on the
+its statistical uncertainty can be passed in too, as `flux_standard_deviation` on the
 `Pulse`.
 
 ```python
@@ -88,13 +88,13 @@ this one took about 50 minutes on four cores.
 and the standard deviation over the ensemble. When the decay photon lines are
 sampled, the gamma part of the heat has a range rather than one spread,
 because the decay data do not say how a nuclide's line intensities are
-correlated: `std_dev` takes them as independent and `std_dev_correlated` as
+correlated: `standard_deviation` takes them as independent and `standard_deviation_correlated` as
 fully correlated.
 
 ```python
 for step, label in enumerate(labels, start=2):    # step 1 is shutdown
     heat = results.get_decay_heat_uncertainty(winding_pack.id, step, units="W/m3")
-    low, high = heat.relative_std_dev, heat.relative_std_dev_correlated
+    low, high = heat.relative_standard_deviation, heat.relative_standard_deviation_correlated
     assert low is not None and high is not None
     print(f"{label:>9}: {heat.nominal:.3g} W/m3, {low:.1%} to {high:.1%}")
 ```
@@ -123,8 +123,8 @@ by_nuclide = results.get_decay_heat_uncertainty(
     winding_pack.id, 4, units="W/m3", by_nuclide=True   # one day after shutdown
 )
 for name, heat in sorted(by_nuclide.items(), key=lambda kv: -kv[1].nominal)[:5]:
-    assert heat.relative_std_dev is not None
-    print(f"{name:>8}: {heat.nominal:.3g} W/m3 +- {heat.relative_std_dev:.1%}")
+    assert heat.relative_standard_deviation is not None
+    print(f"{name:>8}: {heat.nominal:.3g} W/m3 +- {heat.relative_standard_deviation:.1%}")
 
 info = results.get_data_uncertainty_info(winding_pack.id)
 assert info is not None

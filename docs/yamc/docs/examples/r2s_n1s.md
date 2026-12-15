@@ -101,7 +101,7 @@ for name, dose in runs.items():
     rates = dose["dose"].to("uSv/h")
     for where, ring in (("front", 0), ("back", -1)):
         cells = "".join(
-            f"{rates.mean[step][ring]:>11.3g} +/-{rates.std_dev[step][ring] / rates.mean[step][ring]:5.1%}"
+            f"{rates.mean[step][ring]:>11.3g} +/-{rates.standard_deviation[step][ring] / rates.mean[step][ring]:5.1%}"
             for step in range(1, len(labels) + 1)
         )
         print(f"{name:>17} {where:>5}{cells}")
@@ -110,7 +110,7 @@ fig, axes = plt.subplots(1, 2, figsize=(12, 4.5), layout="constrained", sharey=T
 for ax, step in zip(axes, (2, 4)):
     for name, dose in runs.items():
         rates = dose["dose"].to("uSv/h")
-        ax.errorbar(along, rates.mean[step], yerr=rates.std_dev[step], label=name, capsize=2)
+        ax.errorbar(along, rates.mean[step], yerr=rates.standard_deviation[step], label=name, capsize=2)
     ax.set_yscale("log")
     ax.set_xlabel("distance along the plug from its front end [cm]")
     ax.set_title(f"{labels[step - 1]} after shutdown")

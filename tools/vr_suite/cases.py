@@ -174,7 +174,7 @@ def _n1s_dose(source):
 
     def dose(tally_result):
         d = schedule.time_correct_tally(tally_result, steps=list(range(1, 1 + len(N1S_STEPS))))
-        return [float(_first(m)) for m in d.mean], [float(_first(e)) for e in d.std_dev]
+        return [float(_first(m)) for m in d.mean], [float(_first(e)) for e in d.standard_deviation]
 
     return dose
 

@@ -182,7 +182,7 @@ fn univariate_repr(u: &Univariate) -> String {
             format!("Discrete({:?}, {:?})", d.energies(), d.probabilities())
         }
         Univariate::Uniform(u) => format!("Uniform({}, {})", u.a(), u.b()),
-        Univariate::Normal(n) => format!("Normal({}, {})", n.mean_val(), n.std_dev()),
+        Univariate::Normal(n) => format!("Normal({}, {})", n.mean_val(), n.standard_deviation()),
     }
 }
 

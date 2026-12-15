@@ -50,7 +50,7 @@ cell_void = yamc.Cell(region=s1.above & s2.below)
 geometry = yamc.Geometry(cells=[cell_iron, cell_void])
 
 # --- Tally: flux with VITAMIN-J-175 energy bins ---
-flux_tally = yamc.Tally(id=1, scores=["flux"], energy_group_structure="VITAMIN-J-175", cells=cell_iron)
+flux_tally = yamc.Tally(id=1, scores=["flux"], energy_bins="VITAMIN-J-175", cells=cell_iron)
 
 # --- Source and settings ---
 source = yamc.NeutronSource()  # 14.06 MeV DT point source at origin

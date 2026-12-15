@@ -881,7 +881,7 @@ impl WasmSimulation {
         let mut results = Vec::with_capacity(model.tallies.len());
         for tally in &model.tallies {
             let means = tally.get_mean();
-            let stds = tally.get_std_dev();
+            let stds = tally.get_standard_deviation();
             // `means.len()` == `stds.len()` == `tally.scores.len()` by
             // construction of the accumulator.
             let scores = tally

@@ -1128,7 +1128,7 @@ mod tests {
         let dose = |histories: u64| ShutdownDose {
             tallies: vec![DoseTally {
                 mean: vec![vec![1.0, 2.0], vec![1.0, 0.5], vec![0.1, 0.0]],
-                std_dev: vec![vec![0.0; 2]; 3],
+                standard_deviation: vec![vec![0.0; 2]; 3],
                 variance_of_variance: vec![vec![0.01, 0.02], vec![0.03, 0.4], vec![0.2, 0.9]],
                 ..DoseTally::default()
             }],

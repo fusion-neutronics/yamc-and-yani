@@ -376,23 +376,26 @@ pub struct Normal {
     /// Mean energy in eV
     mean_val: f64,
     /// Standard deviation in eV
-    std_dev: f64,
+    standard_deviation: f64,
 }
 
 impl Normal {
     /// Create a new normal distribution with mean and standard deviation
-    pub fn new(mean_val: f64, std_dev: f64) -> Result<Self, String> {
-        // Named as the Python constructor names them, `Normal(mean, std_dev)`.
+    pub fn new(mean_val: f64, standard_deviation: f64) -> Result<Self, String> {
+        // Named as the Python constructor names them, `Normal(mean, standard_deviation)`.
         // A NaN standard deviation would pass the check below.
         check_finite("Normal mean", mean_val)?;
-        check_finite("Normal std_dev", std_dev)?;
-        if std_dev <= 0.0 {
+        check_finite("Normal standard_deviation", standard_deviation)?;
+        if standard_deviation <= 0.0 {
             return Err(format!(
                 "Standard deviation must be positive (got {})",
-                std_dev
+                standard_deviation
             ));
         }
-        Ok(Self { mean_val, std_dev })
+        Ok(Self {
+            mean_val,
+            standard_deviation,
+        })
     }
 
     /// Sample an energy value using Marsaglia's polar method
@@ -404,7 +407,7 @@ impl Normal {
             let r2 = x * x + y * y;
             if r2 > 0.0 && r2 < 1.0 {
                 let z = (-2.0 * r2.ln() / r2).sqrt();
-                return self.mean_val + self.std_dev * z * x;
+                return self.mean_val + self.standard_deviation * z * x;
             }
         }
     }
@@ -415,22 +418,22 @@ impl Normal {
     }
 
     /// Get the standard deviation
-    pub fn std_dev(&self) -> f64 {
-        self.std_dev
+    pub fn standard_deviation(&self) -> f64 {
+        self.standard_deviation
     }
 }
 
 #[derive(Deserialize)]
 struct NormalData {
     mean_val: f64,
-    std_dev: f64,
+    standard_deviation: f64,
 }
 
 impl TryFrom<NormalData> for Normal {
     type Error = String;
 
     fn try_from(data: NormalData) -> Result<Self, String> {
-        Normal::new(data.mean_val, data.std_dev)
+        Normal::new(data.mean_val, data.standard_deviation)
     }
 }
 

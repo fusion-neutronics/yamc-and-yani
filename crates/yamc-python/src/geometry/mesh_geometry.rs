@@ -1092,7 +1092,7 @@ impl PyMeshGeometry {
 
     /// The volume of every mesh volume, exact: the divergence theorem over
     /// its bounding triangles, worked out when the mesh is loaded. Nothing
-    /// is sampled, so ``std_dev`` is 0.
+    /// is sampled, so ``standard_deviation`` is 0.
     ///
     /// Returns:
     ///     dict[int, VolumeResult]: Mapping volume_id -> VolumeResult.

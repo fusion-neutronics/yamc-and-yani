@@ -18,7 +18,7 @@ def test_overlapping_cells_are_found():
     report = yamc.Geometry([a, b]).check_overlaps(samples=200_000, seed=4)
     assert [o.cell_ids for o in report.overlaps] == [(a.id, b.id)]
     overlap = report.overlaps[0]
-    assert abs(overlap.volume - _lens(2.0, 2.0)) < 5 * overlap.std_dev
+    assert abs(overlap.volume - _lens(2.0, 2.0)) < 5 * overlap.standard_deviation
     # No vacuum boundary: nothing to call a gap.
     assert report.gap_volume is None
     assert report.stop_reason == "samples"
@@ -50,7 +50,7 @@ def test_a_gap_is_found():
     geometry = yamc.Geometry([yamc.Cell(region=s1.below), yamc.Cell(region=s2.above & outer.below)])
     report = geometry.check_overlaps(samples=400_000)
     assert report.overlaps == []
-    assert abs(report.gap_volume - 4 / 3 * math.pi * 7) < 5 * report.gap_std_dev
+    assert abs(report.gap_volume - 4 / 3 * math.pi * 7) < 5 * report.gap_standard_deviation
 
 
 def test_max_runtime_and_reproducibility():

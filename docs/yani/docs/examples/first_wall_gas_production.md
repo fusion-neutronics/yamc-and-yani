@@ -43,7 +43,7 @@ first_wall = yani.NeutronSource(
     )
 )
 
-eurofer = yani.materials.fusion["Eurofer97"]
+eurofer = yani.materials.fusion["Eurofer97-with-impurities"]
 ```
 
 ## Irradiate and read the gas

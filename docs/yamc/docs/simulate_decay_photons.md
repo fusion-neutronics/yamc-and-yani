@@ -62,7 +62,7 @@ schedule = yamc.PulseSchedule([
 dose = schedule.time_correct_tally(results[dose_tally], steps=-1)  # end of cooling
 print(dose.units)      # ['cm/s']: the tally's unit per source particle, times the pulses' rate
 print(dose.mean)       # one value per mesh cell
-print(dose.std_dev)    # matching uncertainty
+print(dose.standard_deviation)    # matching uncertainty
 print(dose.by_nuclide) # per-emitter breakdown
 ```
 
@@ -72,7 +72,7 @@ A ``DoseResult`` is per bin, in ``dose.units``: the tally's unit per source
 particle times the pulses' rate in particles per second. A photon flux tally
 gives ``"cm/s"`` (a track length), and one with dose coefficients gives
 ``"pSv·cm²·cm/s"``. ``to()`` converts, dividing each bin by its volume for a
-per-volume unit, and converts every array (``mean``, ``std_dev``,
+per-volume unit, and converts every array (``mean``, ``standard_deviation``,
 ``by_nuclide`` and the nuclear-data uncertainties):
 
 <!-- doctest: skip -->
@@ -120,7 +120,7 @@ copy.
 
 ### Nuclear-data uncertainty on the dose
 
-``dose.std_dev`` is the transport's statistical error alone. Pass
+``dose.standard_deviation`` is the transport's statistical error alone. Pass
 ``data_uncertainty`` and the time correction's nuclear-data uncertainty comes
 back beside it:
 
@@ -131,8 +131,8 @@ dose = schedule.time_correct_tally(
     steps=-1,
     data_uncertainty=yamc.DataUncertainty(),
 )
-dose.data_std_dev            # from the nuclear data, same shape as dose.mean
-dose.total_std_dev           # std_dev and data_std_dev in quadrature
+dose.data_standard_deviation            # from the nuclear data, same shape as dose.mean
+dose.total_standard_deviation           # standard_deviation and data_standard_deviation in quadrature
 dose.data_uncertainty_info   # what was sampled, what states no sigma, the
                              # replica count, the convergence target and
                              # whether every factor's sigma met it
@@ -145,8 +145,8 @@ replica draws every half-life feeding an emitter once and uses it for every
 campaign. ``"decay_photon_lines"`` acts through each photon spectrum's
 normalisation (FD for lines, FC for a continuum), which scales an emitter's whole
 spectrum and so its tally, and is applied after the fact. The draws are those a
-transmutation with the same seed makes. ``dose.data_std_dev_correlated`` and
-``dose.total_std_dev_correlated`` give the upper end of the range left by the
+transmutation with the same seed makes. ``dose.data_standard_deviation_correlated`` and
+``dose.total_standard_deviation_correlated`` give the upper end of the range left by the
 unstated correlation between an emitter's gamma and x-ray normalisations. The
 line intensities and energies change the spectrum's shape, which would need
 line-resolved tallies, and are held; ENDF/B-VIII.1 folds the normalisation's
@@ -303,7 +303,7 @@ worker = yamc.Tally(scores=["flux"], name="worker", mesh=mesh, particle="photon"
 dose = yamc.simulate_decay_photons(machine, schedule, tallies=[worker],
                                    total_particles=1_000_000)
 dose["worker"].to("uSv/h").mean   # one row per schedule step
-dose["worker"].std_dev            # the whole calculation's standard error
+dose["worker"].standard_deviation            # the whole calculation's standard error
 dose["worker"].by_nuclide       # by emitter, as for method="r2s"
 dose["worker"].times
 ```
@@ -328,7 +328,7 @@ Nothing is held between irradiation and observation, so memory does not grow
 with the run; a tally's statistics are one row per step, and its breakdown by
 radionuclide is kept once, not per thread.
 
-``std_dev`` is the standard error of the whole calculation. It is the spread of
+``standard_deviation`` is the standard error of the whole calculation. It is the spread of
 the per-history doses, so it covers the neutron transport as well as the photon
 transport, and the correlation one history carries between radionuclides,
 irradiations and layouts. For a machine that never changes, the estimate is
@@ -403,7 +403,7 @@ An N1S run checks each step of each tally, with or without windows. A step
 whose scored bins have a relative variance of the variance
 (``dose["worker"].variance_of_variance``, per step and bin) above 0.10 is
 carried by a few large scores, so its mean can sit well below the truth
-however small its ``std_dev`` looks. The run prints a warning for it, and
+however small its ``standard_deviation`` looks. The run prints a warning for it, and
 ``diagnose()`` returns it as ``step_undersampled`` with what to change:
 
 - without windows, generate some;
@@ -522,7 +522,7 @@ activated. The mesh is laid over the machine in the layout the pulses
 irradiate in, and a voxel part of a body's cell moves with its body. ``mesh``
 is for R2S only and is refused with ``method="n1s"``.
 
-With R2S, ``std_dev`` is the photon transport's statistical error given the
+With R2S, ``standard_deviation`` is the photon transport's statistical error given the
 solved inventories, and does not include the neutron transport's.
 ``total_particles`` sets the neutron histories and each step's photon
 histories, so R2S runs one neutron transport and one photon transport per step.
@@ -543,13 +543,13 @@ early scores the histories it reached.
 ### Reference
 
 - ``model.radionuclides()``: the decay-photon emitters reachable from a Model's materials, each named as itself or, where made through a decaying parent, by its decay path (``"Cs137>Ba137m"``); pass to ``Tally(parent_nuclides=...)``.
-- ``yamc.Pulse(rate, duration, source=None, flux_std_dev=None, flux_covariance=None, layout=None)``: an irradiation campaign. ``duration`` is seconds or a ``(value, unit)`` tuple (units: s and its prefixes such as ms, min, h, d, and a for a year, the annum; the same time units tally results take). ``source`` is the NeutronSource for transport and SDR. ``Model.simulate_transmutation`` may omit it and transports the model's source; ``Material.transmute`` needs one whose energy is a ``Histogram``, and there ``rate`` is the total flux in n/cm^2/s, and ``flux_std_dev`` or ``flux_covariance`` its uncertainty (see [Materials](materials.md)).
+- ``yamc.Pulse(rate, duration, source=None, flux_standard_deviation=None, flux_covariance=None, layout=None)``: an irradiation campaign. ``duration`` is seconds or a ``(value, unit)`` tuple (units: s and its prefixes such as ms, min, h, d, and a for a year, the annum; the same time units tally results take). ``source`` is the NeutronSource for transport and SDR. ``Model.simulate_transmutation`` may omit it and transports the model's source; ``Material.transmute`` needs one whose energy is a ``Histogram``, and there ``rate`` is the total flux in n/cm^2/s, and ``flux_standard_deviation`` or ``flux_covariance`` its uncertainty (see [Materials](materials.md)).
   ``layout`` places the model's bodies during the pulse, for ``simulate_decay_photons``: ``{body or name: None, (dx, dy, dz) or a 4x4 matrix}``, relative to where each body was built; ``None`` keeps the previous step's. ``.layout`` returns it as ``{name: None or 4x4 matrix}``.
 - ``yamc.Cooldown(duration, layout=None)``: a cooling step (no source); ``layout`` as for ``Pulse``.
 - ``yamc.simulate_decay_photons(model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, weight_windows=None)``: what the decay photons of ``model`` score (a dose, flux, spectrum, heating) over a schedule whose steps may move or take out its bodies, in ``tallies`` that each have ``particle="photon"``; returns ``{tally name: DoseResult}`` with one row per step; with N1S, each has ``.variance_of_variance`` and ``.diagnose()`` ([Is the result to be trusted?](#is-the-result-to-be-trusted)). ``method="n1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s). ``weight_windows`` (N1S only) are [Weight windows](#weight-windows) made for the schedule.
 - ``yamc.generate_decay_photon_weight_windows(model, schedule, tallies, total_particles=None, seed=1, threads=None, max_runtime=None)``: a ``DecayPhotonWeightWindows`` for ``simulate_decay_photons(weight_windows=...)``; ``.generation``, ``.diagnose()``, ``.step_weights``, ``.window(particle, step)``, ``.to_arrow(path)``, ``DecayPhotonWeightWindows.from_arrow(source)``.
 - ``yamc.PulseSchedule([steps...])``: the timeline; ``.sources`` lists its distinct sources, ``len(schedule)`` its step count.
-- ``schedule.time_correct_tally(results, steps=None, data_uncertainty=None)``: returns a ``DoseResult`` with ``.mean`` / ``.std_dev`` / ``.by_nuclide`` / ``.times``, and ``.data_std_dev`` / ``.total_std_dev`` / ``.data_uncertainty_info`` when ``data_uncertainty`` is given.
+- ``schedule.time_correct_tally(results, steps=None, data_uncertainty=None)``: returns a ``DoseResult`` with ``.mean`` / ``.standard_deviation`` / ``.by_nuclide`` / ``.times``, and ``.data_standard_deviation`` / ``.total_standard_deviation`` / ``.data_uncertainty_info`` when ``data_uncertainty`` is given.
 
 Parent-nuclide binning is set by the ``parent_nuclides=`` argument on
 ``Tally`` (step 1). No separate setup call is needed.

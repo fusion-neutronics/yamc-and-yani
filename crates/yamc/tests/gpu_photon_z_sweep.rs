@@ -220,8 +220,8 @@ fn total_photon_flux_across_z_matches_the_cpu() {
         cpu.simulate_transport(&cpu_settings).expect("CPU run");
         let (mut gpu, gpu_t, gpu_settings) = build_model(case, &photon_path);
         run_gpu_retry(&mut gpu, &gpu_settings).expect("GPU run");
-        let (cm, cs) = (cpu_t.get_mean()[0], cpu_t.get_std_dev()[0]);
-        let (gm, gs) = (gpu_t.get_mean()[0], gpu_t.get_std_dev()[0]);
+        let (cm, cs) = (cpu_t.get_mean()[0], cpu_t.get_standard_deviation()[0]);
+        let (gm, gs) = (gpu_t.get_mean()[0], gpu_t.get_standard_deviation()[0]);
         let sigma = (cs * cs + gs * gs).sqrt();
         let z = (gm - cm) / sigma;
         eprintln!(

@@ -145,9 +145,9 @@ fn once_scattered_bands_on_the_gpu_match_the_cpu() {
 
     let edges = band_edges();
     let cm = cpu_t.get_mean().to_vec();
-    let cs = cpu_t.get_std_dev().to_vec();
+    let cs = cpu_t.get_standard_deviation().to_vec();
     let gm = gpu_t.get_mean().to_vec();
-    let gs = gpu_t.get_std_dev().to_vec();
+    let gs = gpu_t.get_standard_deviation().to_vec();
     assert_eq!(cm.len(), 3);
     let cpu_total: f64 = cm.iter().sum();
     let gpu_total: f64 = gm.iter().sum();

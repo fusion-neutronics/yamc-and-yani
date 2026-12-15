@@ -12,16 +12,16 @@ use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 ///
 /// Attributes:
 ///     volume: The volume (cm³).
-///     std_dev: Its standard deviation. For ``stop_reason="no_hits"``, the
+///     standard_deviation: Its standard deviation. For ``stop_reason="no_hits"``, the
 ///         95% upper bound on the volume instead: ``3 / samples`` of the box
 ///         sampled.
 ///     num_hits: Samples that landed inside.
 ///     samples: Points drawn in the box this volume was sampled in.
-///     stop_reason: ``"analytical"`` for an exact volume (``std_dev`` 0,
+///     stop_reason: ``"analytical"`` for an exact volume (``standard_deviation`` 0,
 ///         nothing sampled), ``"samples"`` (the sample count was taken),
 ///         ``"relative_error"`` (the target was reached), ``"max_runtime"``
 ///         (time ran out) or ``"no_hits"`` (no sample landed inside: the
-///         volume is 0, below ``std_dev``).
+///         volume is 0, below ``standard_deviation``).
 #[gen_stub_pyclass]
 #[pyclass(module = "yamc._core", name = "VolumeResult", from_py_object)]
 #[derive(Clone)]
@@ -29,7 +29,7 @@ pub struct PyVolumeResult {
     #[pyo3(get)]
     pub volume: f64,
     #[pyo3(get)]
-    pub std_dev: f64,
+    pub standard_deviation: f64,
     #[pyo3(get)]
     pub num_hits: u64,
     #[pyo3(get)]
@@ -43,8 +43,8 @@ pub struct PyVolumeResult {
 impl PyVolumeResult {
     fn __repr__(&self) -> String {
         format!(
-            "VolumeResult(volume={}, std_dev={}, num_hits={}, samples={}, stop_reason='{}')",
-            self.volume, self.std_dev, self.num_hits, self.samples, self.stop_reason
+            "VolumeResult(volume={}, standard_deviation={}, num_hits={}, samples={}, stop_reason='{}')",
+            self.volume, self.standard_deviation, self.num_hits, self.samples, self.stop_reason
         )
     }
 }
@@ -54,7 +54,7 @@ impl PyVolumeResult {
     pub fn analytical(volume: f64) -> Self {
         Self {
             volume,
-            std_dev: 0.0,
+            standard_deviation: 0.0,
             num_hits: 0,
             samples: 0,
             stop_reason: "analytical",
@@ -65,7 +65,7 @@ impl PyVolumeResult {
     pub fn sampled(r: &yamc::stochastic_volume::VolumeResult) -> Self {
         Self {
             volume: r.volume,
-            std_dev: r.std_dev,
+            standard_deviation: r.standard_deviation,
             num_hits: r.num_hits,
             samples: r.samples,
             stop_reason: r.stop_reason.as_str(),
@@ -101,7 +101,7 @@ pub fn stop_conditions(
 }
 
 /// One pair of overlapping cells found by :meth:`Geometry.check_overlaps`:
-/// their ids, the estimated `volume` (cm³) they share, its `std_dev`, and the
+/// their ids, the estimated `volume` (cm³) they share, its `standard_deviation`, and the
 /// number of sampled points (`num_hits`) found in both.
 #[gen_stub_pyclass]
 #[pyclass(module = "yamc._core", name = "CellOverlap", from_py_object)]
@@ -112,7 +112,7 @@ pub struct PyCellOverlap {
     #[pyo3(get)]
     pub volume: f64,
     #[pyo3(get)]
-    pub std_dev: f64,
+    pub standard_deviation: f64,
     #[pyo3(get)]
     pub num_hits: u64,
 }
@@ -122,8 +122,8 @@ pub struct PyCellOverlap {
 impl PyCellOverlap {
     fn __repr__(&self) -> String {
         format!(
-            "CellOverlap(cell_ids={:?}, volume={}, std_dev={}, num_hits={})",
-            self.cell_ids, self.volume, self.std_dev, self.num_hits
+            "CellOverlap(cell_ids={:?}, volume={}, standard_deviation={}, num_hits={})",
+            self.cell_ids, self.volume, self.standard_deviation, self.num_hits
         )
     }
 }
@@ -135,7 +135,7 @@ impl PyCellOverlap {
 ///     gap_volume: Estimated volume (cm³) inside the geometry's vacuum
 ///         boundary that no cell holds, or None when the geometry has no
 ///         vacuum boundary to test against.
-///     gap_std_dev: Standard deviation of ``gap_volume``, or None.
+///     gap_standard_deviation: Standard deviation of ``gap_volume``, or None.
 ///     missed_volume: An overlap or gap smaller than this (cm³) may have
 ///         gone unseen: ``3 / samples`` of the geometry's box, the 95% bound
 ///         for no hits. 0 when exact volumes settled the check.
@@ -152,7 +152,7 @@ pub struct PyOverlapReport {
     #[pyo3(get)]
     pub gap_volume: Option<f64>,
     #[pyo3(get)]
-    pub gap_std_dev: Option<f64>,
+    pub gap_standard_deviation: Option<f64>,
     #[pyo3(get)]
     pub missed_volume: f64,
     #[pyo3(get)]
@@ -728,12 +728,12 @@ impl PyGeometry {
                 .map(|((a, b), e)| PyCellOverlap {
                     cell_ids: (id(*a), id(*b)),
                     volume: e.volume,
-                    std_dev: e.std_dev,
+                    standard_deviation: e.standard_deviation,
                     num_hits: e.hits,
                 })
                 .collect(),
             gap_volume: r.gap.map(|e| e.volume),
-            gap_std_dev: r.gap.map(|e| e.std_dev),
+            gap_standard_deviation: r.gap.map(|e| e.standard_deviation),
             missed_volume: r.missed_volume,
             samples: r.samples,
             stop_reason: r.stop_reason.as_str(),

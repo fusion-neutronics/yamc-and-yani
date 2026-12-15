@@ -64,7 +64,7 @@ channel's product moves against its target and together with the nuclides the
 product decays to, and a quantity summed over them keeps both: the spreads of
 the first pair partly cancel and those of the second add. If your spectrum
 arrives from a Monte Carlo run with an error on it, hand it to the pulse as
-`flux_std_dev`, or as a full `flux_covariance`, and that propagates too, as its
+`flux_standard_deviation`, or as a full `flux_covariance`, and that propagates too, as its
 own source, so you can see which source dominates.
 
 **Every quantity you would put in a report carries a band from the same

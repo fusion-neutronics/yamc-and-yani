@@ -406,7 +406,7 @@ class TestTallySimulation:
         model = yamc.Model(geometry=geometry, tallies=tallies, source=source)
         results = model.simulate_transport(total_particles=500)
 
-        # Both should produce nearly identical mean and std_dev
+        # Both should produce nearly identical mean and standard_deviation
         # (track-length f64 accumulation may differ at ULP level)
         import math
         str_result = results[str_tally]
@@ -441,7 +441,7 @@ class TestTallySimulation:
             # Mean should be positive
             assert absorption_result.mean[0] > 0
 
-            # Relative error should be std_dev / mean (if mean > 0)
+            # Relative error should be standard_deviation / mean (if mean > 0)
             if absorption_result.mean[0] > 0:
                 expected_rel_error = absorption_result.standard_deviation[0] / absorption_result.mean[0]
                 assert abs(absorption_result.relative_error[0] - expected_rel_error) < 1e-10

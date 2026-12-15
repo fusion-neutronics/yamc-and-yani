@@ -152,7 +152,7 @@ fn info_of(results: &yani_transmute::TransmutationResults) -> &yani_transmute::u
 }
 
 fn relative(estimate: &yani_transmute::Estimate) -> f64 {
-    estimate.std_dev.expect("a spread") / estimate.nominal
+    estimate.standard_deviation.expect("a spread") / estimate.nominal
 }
 
 #[test]
@@ -179,7 +179,7 @@ fn a_saturated_activity_is_insensitive_to_its_own_half_life() {
     // Step 1 is the end of irradiation, step 2 the end of the cooldown.
     let density = |step: usize| {
         let nominal = results.get_material(0, step).unwrap().nuclides["Mn56"];
-        let sigma = results.uncertainty[&0].std_dev_at(step - 1)["Mn56"];
+        let sigma = results.uncertainty[&0].standard_deviation_at(step - 1)["Mn56"];
         sigma / nominal
     };
     let activity = |step: usize| {
@@ -233,7 +233,7 @@ fn a_saturated_activity_is_insensitive_to_its_own_half_life() {
 
     // The initial iron is stable, so step 0 has no spread to show.
     let initial = results.activity_uncertainty(0, 0, &chain).unwrap().unwrap();
-    assert_eq!(initial.std_dev, Some(0.0));
+    assert_eq!(initial.standard_deviation, Some(0.0));
 }
 
 /// Off unless asked for: without the half-life source nothing is sampled and
@@ -266,8 +266,8 @@ fn the_draw_is_reproducible() {
         a.uncertainty[&0].half_lives(),
         b.uncertainty[&0].half_lives()
     );
-    let sa = a.uncertainty[&0].std_dev_at(1)["Mn56"];
-    let sb = b.uncertainty[&0].std_dev_at(1)["Mn56"];
+    let sa = a.uncertainty[&0].standard_deviation_at(1)["Mn56"];
+    let sb = b.uncertainty[&0].standard_deviation_at(1)["Mn56"];
     assert_eq!(sa.to_bits(), sb.to_bits());
 }
 

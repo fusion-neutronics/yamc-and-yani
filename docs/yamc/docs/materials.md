@@ -2,11 +2,7 @@
 
 !!! example "See it in use"
     Pictures: [Materials gallery](gallery/materials.md).
-    Used in: [What does five years do to a tungsten first wall?](examples/first_wall_transmutation.md), [When can activated parts leave the site?](examples/activation_waste.md), [How far can the nuclear data move an answer?](examples/data_uncertainty.md).
-
-    Used in: [How many dpa does the first wall take?](examples/first_wall_dpa.md).
-
-    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md).
+    Used in: [What does five years do to a tungsten first wall?](examples/first_wall_transmutation.md), [When can activated parts leave the site?](examples/activation_waste.md), [How far can the nuclear data move an answer?](examples/data_uncertainty.md), [How many dpa does the first wall take?](examples/first_wall_dpa.md), [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Which alloy lets the vacuum vessel become low level waste?](examples/vessel_material.md).
 
 ### Creating a material
 
@@ -269,19 +265,28 @@ yamc.materials.pnnl["Steel, Stainless 999"]
 
 `yamc.materials.fusion` holds the common fusion materials at their specified
 compositions by mass. Activation is decided by the impurities (cobalt, niobium,
-tantalum, uranium), so these are included at their specified maxima wherever a
-specification gives them. `entry(name)["source"]` says which values are targets,
-which are maxima and which a heat's analysis, and where each comes from.
+tantalum, uranium), so where a source gives them a material comes twice: `NAME`
+with its specified elements only, and `NAME-with-impurities` with the
+impurities at their specified maxima or a heat's analysis. Use the
+`-with-impurities` entries for activation, shutdown dose and waste.
+`entry(name)["source"]` says which values are targets, which are maxima and
+which a heat's analysis, and where each comes from.
 
 | Name | Density (g/cm³) | Source |
 | --- | --- | --- |
-| `Eurofer97` | 7.75 | F4E-2008-GRT-010 specification: targets, impurities at their maxima |
-| `F82H` | 7.87 | IEA heat 9741 alloying elements (no impurities) |
-| `316L(N)-IG` | 7.93 | ITER grade: mid-range alloying, Co, Nb, Ta at their maxima |
-| `V-4Cr-4Ti` | 6.05 | NIFS-HEAT-2 Cr, Ti, C, N, O (no metallic impurities) |
-| `CuCrZr-IG` | 8.90 | ITER grade: mid-range Cr and Zr, O at its maximum |
-| `Tungsten` | 19.25 | Plansee pure tungsten, impurities at their guaranteed maxima |
-| `Beryllium S-65C` | 1.85 | S-65C maxima, uranium at ITER's 30 wppm |
+| `Eurofer97` | 7.75 | F4E-2008-GRT-010 specification: alloying targets |
+| `Eurofer97-with-impurities` | 7.75 | the same, impurities at their specified maxima |
+| `F82H` | 7.87 | IEA heat 9741 alloying elements (no impurity analysis bundled) |
+| `316L(N)-IG` | 7.93 | ITER grade: mid-range alloying |
+| `316L(N)-IG-with-impurities` | 7.93 | the same, Co, Nb, Ta, Cu, Ti, P, S, B at their maxima |
+| `V-4Cr-4Ti` | 6.05 | NIFS-HEAT-2 Cr and Ti |
+| `V-4Cr-4Ti-with-impurities` | 6.05 | the same, NIFS-HEAT-2 impurity analysis (17 elements, wppm) |
+| `CuCrZr-IG` | 8.90 | ITER grade: mid-range Cr and Zr |
+| `CuCrZr-IG-with-impurities` | 8.90 | the same, O at its maximum (no other impurity is specified) |
+| `Tungsten` | 19.25 | pure tungsten at Plansee's density |
+| `Tungsten-with-impurities` | 19.25 | Plansee pure tungsten, impurities at their guaranteed maxima |
+| `Beryllium S-65C` | 1.85 | beryllium alone at S-65C's density |
+| `Beryllium S-65C-with-impurities` | 1.85 | S-65C maxima, uranium at ITER's 30 wppm |
 | `Pb-17Li` | 9.84 | eutectic, natural lithium, density at 300 °C |
 | `Li4SiO4` | 2.40 | stoichiometric, natural lithium, theoretical density |
 | `Li2TiO3` | 3.43 | stoichiometric, natural lithium, theoretical density |
@@ -855,7 +860,7 @@ xs_only = yamc.DataUncertainty(seed=42, sources=["cross_sections"])
   through the gamma decay energy, the decay heat; no photon enters the solve.
   The decay data does not state how a nuclide's photon intensities correlate
   beyond the shared normalisation, so each photon output is given at both
-  ends: ``std_dev`` takes them independent and ``std_dev_correlated`` fully
+  ends: ``standard_deviation`` takes them independent and ``standard_deviation_correlated`` fully
   correlated.
 - ``fission_yield``: each fissioning parent's independent yields (MT=454), from
   the sigma the evaluation states on each, drawn on the tape's own products and
@@ -890,7 +895,7 @@ cannot perturb raises an error instead of being ignored, so a source that is not
 implemented yet cannot look like one that contributed nothing.
 
 ``flux_spectrum`` propagates the error bar on the spectrum you supplied, which
-means the pulse has to carry one. ``Pulse(flux_std_dev=...)`` takes the per-bin
+means the pulse has to carry one. ``Pulse(flux_standard_deviation=...)`` takes the per-bin
 standard deviation, in the same units and the same order as the ``Histogram``
 values; from a yamc run that is ``results[tally].standard_deviation``, scaled by
 whatever factor the mean was. The error is taken relative to the ``Histogram``
@@ -904,7 +909,7 @@ pulse = yamc.Pulse(
     rate=total_flux,
     duration=(1, "h"),
     source=spectrum,
-    flux_std_dev=flux_sigma,   # per bin, same order as the Histogram values
+    flux_standard_deviation=flux_sigma,   # per bin, same order as the Histogram values
 )
 ```
 
@@ -991,7 +996,7 @@ nominal and listed in ``half_life_uncertainty_not_carried`` or
 ``decay_energy_uncertainty_not_carried``.
 
 A flux bin is scaled by a lognormal factor with mean one too: bin by bin from
-``flux_std_dev``, or through the same ``ln(1 + C)`` transform from
+``flux_standard_deviation``, or through the same ``ln(1 + C)`` transform from
 ``flux_covariance``, where a covariance no lognormal carries is drawn at the
 nearest one and named in ``flux_lognormal_not_carried``. No flux bin is floored.
 The tallied rates of the ``statistical`` source are drawn from a Gaussian on
@@ -1203,8 +1208,8 @@ of a sum. Each item says which way it goes, and where.
   line's intensity and energy. MT=457 can also state a covariance between a
   spectrum's lines (LCOV), and no library ships one, so the lines of a spectrum
   are drawn independently apart from their shared normalisation, and the
-  photon outputs are given at both ends of that range (``std_dev`` and
-  ``std_dev_correlated``). A continuum's shape is held, and only its
+  photon outputs are given at both ends of that range (``standard_deviation`` and
+  ``standard_deviation_correlated``). A continuum's shape is held, and only its
   normalisation is drawn. A shutdown dose draws the normalisations alone.
 - **Dose constants.** Contact dose is built from the material's photon mass
   attenuation coefficients, the air mass energy-absorption coefficients or the
@@ -1346,13 +1351,13 @@ heat = results.get_decay_heat_uncertainty(material_id=mid, step=1)     # W
 dose = results.get_contact_dose_uncertainty(material_id=mid, step=1)   # Gy/h
 
 if activity is not None:
-    print(f"{activity.nominal:.4g} +/- {activity.std_dev:.2g} Bq "
-          f"({activity.relative_std_dev:.1%}, {activity.replicas} replicas)")
+    print(f"{activity.nominal:.4g} +/- {activity.standard_deviation:.2g} Bq "
+          f"({activity.relative_standard_deviation:.1%}, {activity.replicas} replicas)")
 ```
 
 Each returns an ``Estimate``. ``nominal`` is the unperturbed run and is there
-whether or not uncertainty was asked for, while ``mean``, ``std_dev`` and
-``relative_std_dev`` are ``None`` below two replicas, because a spread over
+whether or not uncertainty was asked for, while ``mean``, ``standard_deviation`` and
+``relative_standard_deviation`` are ``None`` below two replicas, because a spread over
 fewer than two samples is unmeasured rather than zero. Comparing ``mean``
 against ``nominal`` is useful, but a gap between them needs interpreting. With the
 cross sections alone and little burnup, the inventory is close to linear in the
@@ -1455,7 +1460,7 @@ results.get_dpa(material_id=iron.id, element="Fe")  # one element's dpa
 results.get_damage_energy(material_id=iron.id)      # eV per atom, before the NRT conversion
 
 dpa = results.get_dpa_uncertainty(material_id=iron.id, step=1)
-# Estimate(nominal=6.4939e0, std_dev=1.5820e-1 +/- 6.90e-3, median=..., interval=(..., ...), replicas=256)
+# Estimate(nominal=6.4939e0, standard_deviation=1.5820e-1 +/- 6.90e-3, median=..., interval=(..., ...), replicas=256)
 results.get_damage_energy_uncertainty(material_id=iron.id, step=1)
 ```
 
@@ -1481,7 +1486,7 @@ moved by its draw:
   drawn rate (``sigma``, 2.8% for Fe56). The part they do not reproduce,
   fission's share above all, is held at nominal.
 - ``flux_spectrum``: the damage energy's own group terms under the replica's
-  flux draw, where the pulse carries a ``flux_std_dev`` or ``flux_covariance``.
+  flux draw, where the pulse carries a ``flux_standard_deviation`` or ``flux_covariance``.
 
 The damage energy of transmutation products, short-range (LB=8) covariance
 blocks and the displacement threshold energies are held at nominal. Asking for

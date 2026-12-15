@@ -41,7 +41,7 @@ def _run_decay_photons(source):
     radionuclides = yamc.Model(geometry=geom, source=source).radionuclides()
     tally = yamc.Tally(
         scores=["flux"], name="dp", cells=cell, particle="photon",
-        energy_group_structure="CCFE-24-PHOTON", parent_nuclides=radionuclides,
+        energy_bins="CCFE-24-PHOTON", parent_nuclides=radionuclides,
     )
     model = yamc.Model(
         geometry=geom, tallies=[tally], source=source,
@@ -164,7 +164,7 @@ def test_by_nuclide_breakdown(dp_result):
 
 def test_dose_values_are_float64_arrays(dp_result):
     dose = _sched(_dt_source()).time_correct_tally(dp_result)
-    for values in (dose.mean, dose.std_dev, *dose.by_nuclide.values()):
+    for values in (dose.mean, dose.standard_deviation, *dose.by_nuclide.values()):
         assert isinstance(values, np.ndarray) and values.dtype == np.float64
     assert dose.to("m/s").by_nuclide["Mn56"].shape == dose.mean.shape
 
@@ -262,9 +262,9 @@ def test_simulate_transmutation_rejects_multiple_distinct_sources():
 
 def test_no_data_uncertainty_unless_asked(dp_result):
     dose = _sched(_dt_source()).time_correct_tally(dp_result)
-    assert dose.data_std_dev is None
-    assert dose.data_std_dev_standard_error is None
-    assert dose.total_std_dev is None
+    assert dose.data_standard_deviation is None
+    assert dose.data_standard_deviation_standard_error is None
+    assert dose.total_standard_deviation is None
     assert dose.data_uncertainty_info is None
 
 
@@ -274,15 +274,15 @@ def test_the_time_correction_carries_the_half_life_uncertainty(dp_result):
         dp_result,
         data_uncertainty=yamc.DataUncertainty(seed=1, samples=64, sources=["half_life"]),
     )
-    std = np.array(dose.std_dev)
-    data = np.array(dose.data_std_dev)
-    total = np.array(dose.total_std_dev)
+    std = np.array(dose.standard_deviation)
+    data = np.array(dose.data_standard_deviation)
+    total = np.array(dose.total_standard_deviation)
     assert data.shape == std.shape == total.shape
     # Statistical and nuclear-data uncertainties are independent.
     assert np.allclose(total, np.sqrt(std**2 + data**2))
     # The standard error of each bin's data sigma, same shape, zero where the
     # sigma is.
-    se = np.array(dose.data_std_dev_standard_error)
+    se = np.array(dose.data_standard_deviation_standard_error)
     assert se.shape == data.shape
     assert np.all(se >= 0.0)
     assert np.all(se[data == 0.0] == 0.0)
@@ -303,7 +303,7 @@ def test_the_time_correction_carries_the_half_life_uncertainty(dp_result):
         "decay photon spectrum normalisation, line intensity and line energy",
     ]
     # Without a photon normalisation drawn there is no range.
-    assert np.array_equal(np.array(dose.data_std_dev_correlated), data)
+    assert np.array_equal(np.array(dose.data_standard_deviation_correlated), data)
     if info["half_lives_perturbed"]:
         # After two weeks' cooling the dose hangs on the emitters' half-lives.
         assert data[-1].max() > 0.0
@@ -324,11 +324,11 @@ def test_the_photon_normalisation_scales_the_tally_and_the_line_shape_is_held(dp
     assert isinstance(info["decay_photon_normalisations_perturbed"], list)
     assert isinstance(info["decay_photon_spectra_folded"], dict)
     assert any("line-resolved tallies" in s for s in info["not_perturbed"])
-    std = np.array(dose.std_dev)
-    low = np.array(dose.data_std_dev)
-    high = np.array(dose.data_std_dev_correlated)
+    std = np.array(dose.standard_deviation)
+    low = np.array(dose.data_standard_deviation)
+    high = np.array(dose.data_standard_deviation_correlated)
     assert low.shape == high.shape == std.shape
-    assert np.allclose(np.array(dose.total_std_dev_correlated), np.sqrt(std**2 + high**2))
+    assert np.allclose(np.array(dose.total_standard_deviation_correlated), np.sqrt(std**2 + high**2))
 
 
 # --- units -----------------------------------------------------------------
@@ -341,7 +341,7 @@ def test_dose_units_are_the_tally_per_second(dp_result):
     converted = dose.to("m/s")
     assert converted.units == ["m/s"]
     np.testing.assert_allclose(converted.mean, np.array(dose.mean) * 0.01, rtol=1e-12)
-    np.testing.assert_allclose(converted.std_dev, np.array(dose.std_dev) * 0.01, rtol=1e-12)
+    np.testing.assert_allclose(converted.standard_deviation, np.array(dose.standard_deviation) * 0.01, rtol=1e-12)
     for name, values in dose.by_nuclide.items():
         np.testing.assert_allclose(converted.by_nuclide[name], np.array(values) * 0.01, rtol=1e-12)
     assert converted.times == dose.times

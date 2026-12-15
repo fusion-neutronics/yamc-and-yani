@@ -105,7 +105,7 @@ def run_simulation(geometry, label, source_point=None):
     tally = yamc.Tally(
         scores=["flux"],
         name=f"flux_{label}",
-        energy_group_structure=ENERGY_GROUP)
+        energy_bins=ENERGY_GROUP)
 
     model = yamc.Model(geometry=geometry, tallies=[tally], source=source)
 
@@ -647,7 +647,7 @@ MODELS = [
     TwoTetrahedronsModel(length=10),
 ]
 
-_ref_tally = yamc.Tally(scores=["flux"], energy_group_structure=ENERGY_GROUP)
+_ref_tally = yamc.Tally(scores=["flux"], energy_bins=ENERGY_GROUP)
 energy_bins = np.array(_ref_tally.energy_bins)
 
 all_results = []

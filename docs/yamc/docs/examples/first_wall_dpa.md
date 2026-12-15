@@ -80,7 +80,7 @@ geometry = yamc.Geometry(
 
 damage = yamc.Tally(scores=["damage-energy"], cells=[armour, first_wall, shield], name="damage")
 wall_spectrum = yamc.Tally(
-    scores=["flux"], cells=[armour, first_wall], energy_group_structure="CCFE-709", name="spectrum"
+    scores=["flux"], cells=[armour, first_wall], energy_bins="CCFE-709", name="spectrum"
 )
 model = yamc.Model(geometry=geometry, source=yamc.NeutronSource(), tallies=[damage, wall_spectrum], verbose=[])
 results = model.simulate_transport(total_particles=1_000_000)

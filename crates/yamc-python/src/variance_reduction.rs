@@ -380,7 +380,7 @@ impl PyWeightWindowBounds {
     ///   peak), or ``None`` for windows without lobes (see
     ///   ``direction_lobes``), and ``tally_estimates``, the model's tallies
     ///   as the pass estimated them under its own windows: a dict by tally
-    ///   name of ``mean`` and ``std_dev`` per bin and ``n_histories``
+    ///   name of ``mean`` and ``standard_deviation`` per bin and ``n_histories``
     ///   (tallies of more than 100,000 bins left out). A run with these
     ///   windows compares its tallies with them
     ///   (``tally_disagrees_with_generation``), and
@@ -535,7 +535,7 @@ impl PyWeightWindowBounds {
                 for e in &g.report.tally_estimates {
                     let ed = PyDict::new(py);
                     ed.set_item("mean", e.mean.clone())?;
-                    ed.set_item("std_dev", e.std_dev.clone())?;
+                    ed.set_item("standard_deviation", e.standard_deviation.clone())?;
                     ed.set_item("n_histories", e.n_histories)?;
                     estimates.set_item(&e.tally, ed)?;
                 }
@@ -898,8 +898,9 @@ impl PyWeightWindowBounds {
 ///         single-group windows: each group
 ///         takes its own extrapolated flux's shape only where that flux
 ///         attenuates with density (not where collisions build it up, as for
-///         slowed-down neutrons), scaled to agree with the single-group
-///         windows there, and the single-group windows elsewhere.
+///         slowed-down neutrons) and is resolved (relative error below
+///         100%), scaled to agree with the single-group windows there, and
+///         the single-group windows elsewhere.
 ///         ``"auto"`` chooses the groups during generation: both passes score
 ///         each particle's flux in fine groups (two per decade), and adjacent
 ///         groups whose aligned windows agree within ``ratio`` in every voxel

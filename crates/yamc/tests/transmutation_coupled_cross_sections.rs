@@ -657,7 +657,8 @@ fn attribution_measures_the_cross_sections_beside_the_noise() {
         .attribution
         .as_ref()
         .expect("attribution");
-    let variance = |r: &TransmutationResults| r.uncertainty[&1].std_dev_at(0)["Li6"].powi(2);
+    let variance =
+        |r: &TransmutationResults| r.uncertainty[&1].standard_deviation_at(0)["Li6"].powi(2);
     let xs = attribution.by_source["cross_sections"][0]["Li6"];
     assert_eq!(xs, variance(&both) - variance(&stat));
     assert_eq!(

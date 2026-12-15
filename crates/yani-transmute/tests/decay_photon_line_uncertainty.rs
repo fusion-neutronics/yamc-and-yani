@@ -188,24 +188,29 @@ fn lines_move_by_their_stated_sigmas_and_the_inventory_does_not() {
         let l = line(energy);
         assert_eq!(l.emitting, 4096, "every replica emits it");
         assert_close(
-            l.estimate.relative_std_dev().unwrap(),
+            l.estimate.relative_standard_deviation().unwrap(),
             (fd * fd + own * own).sqrt(),
             0.05,
             "rate sigma",
         );
         assert_eq!(l.energy_estimate.nominal, energy);
         assert_close(l.energy_estimate.mean.unwrap(), energy, 1e-5, "energy mean");
-        assert_close(l.energy_estimate.std_dev.unwrap(), de, 0.05, "energy sigma");
+        assert_close(
+            l.energy_estimate.standard_deviation.unwrap(),
+            de,
+            0.05,
+            "energy sigma",
+        );
     }
     // A line with no sigma of its own moves with the spectrum's normalisation.
     let weak = line(LINE_826);
     assert_close(
-        weak.estimate.relative_std_dev().unwrap(),
+        weak.estimate.relative_standard_deviation().unwrap(),
         fd,
         0.05,
         "FD alone",
     );
-    assert_eq!(weak.energy_estimate.std_dev, Some(0.0));
+    assert_eq!(weak.energy_estimate.standard_deviation, Some(0.0));
 
     // Matched on the nominal energy, so the spectrum has exactly the nominal
     // lines, and the nominal rates are Material.decay_photon_spectrum's to the
@@ -224,7 +229,7 @@ fn lines_move_by_their_stated_sigmas_and_the_inventory_does_not() {
 
     // The inventory never saw a photon.
     let activity = results.activity_uncertainty(0, 1, &chain).unwrap().unwrap();
-    assert_eq!(activity.std_dev, Some(0.0));
+    assert_eq!(activity.standard_deviation, Some(0.0));
 }
 
 /// A contact dose is linear in the line intensities at a fixed inventory, so a
@@ -244,7 +249,12 @@ fn a_contact_dose_moves_by_the_common_normalisation() {
         )
         .unwrap()
         .expect("an ensemble");
-    assert_close(dose.relative_std_dev().unwrap(), fd, 0.05, "dose sigma");
+    assert_close(
+        dose.relative_standard_deviation().unwrap(),
+        fd,
+        0.05,
+        "dose sigma",
+    );
 }
 
 /// With the source off, nothing about the photons moves and the report says
@@ -264,7 +274,7 @@ fn switched_off_the_lines_are_held_and_reported() {
         .unwrap()
         .expect("an ensemble");
     for l in lines {
-        assert_eq!(l.energy_estimate.std_dev.unwrap_or(0.0), 0.0);
+        assert_eq!(l.energy_estimate.standard_deviation.unwrap_or(0.0), 0.0);
     }
 }
 
@@ -332,13 +342,13 @@ fn the_decay_heat_follows_the_drawn_lines() {
     }
     let want = ((fd * sum).powi(2) + own).sqrt() / co60.decay_energy;
     assert_close(
-        heat.relative_std_dev().expect("a spread"),
+        heat.relative_standard_deviation().expect("a spread"),
         want,
         0.06,
         "decay heat sigma from the lines",
     );
     // Its upper end takes FD and every dRI as one: the linear sum.
-    assert!(heat.std_dev_correlated.unwrap() > heat.std_dev.unwrap());
+    assert!(heat.standard_deviation_correlated.unwrap() > heat.standard_deviation.unwrap());
 }
 
 /// The ENDF/B-VIII.1 decay data, where it is cached, with one emitter as a
@@ -420,8 +430,8 @@ fn endf_b8_1_contact_dose_ranges_from_the_lines_alone() {
             .expect("an ensemble");
         let own = by_nuclide[emitter];
         let (low, high) = (
-            own.relative_std_dev().unwrap(),
-            own.relative_std_dev_correlated().unwrap(),
+            own.relative_standard_deviation().unwrap(),
+            own.relative_standard_deviation_correlated().unwrap(),
         );
         eprintln!(
             "{emitter}: contact dose from its lines alone {:.3}% to {:.3}% (folded spectra {:?})",
@@ -429,7 +439,7 @@ fn endf_b8_1_contact_dose_ranges_from_the_lines_alone() {
             100.0 * high,
             info.decay_photon_spectra_folded.get(emitter)
         );
-        assert!(dose.std_dev.unwrap() > 0.0);
+        assert!(dose.standard_deviation.unwrap() > 0.0);
         (low, high)
     };
 

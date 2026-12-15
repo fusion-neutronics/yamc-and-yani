@@ -2,8 +2,7 @@
 
 !!! example "See it in use"
     Pictures: [Sources gallery](gallery/sources.md).
-
-    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md).
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [Can one sector stand for the whole tokamak?](examples/sector_model.md).
 
 ### Source
 
@@ -408,6 +407,13 @@ reaction. A shell samples positions with density $S(\rho)\, R\, |\tau|$, the
 neutron source density times the volume element of the shape, and emits the
 Ballabio spectrum at its emission-weighted ion temperature. Strengths are
 normalised to sum to 1, and `fuel` works as for the tokamak source.
+
+`start_angle` and `rotation_angle` (radians, defaults 0 and $2\pi$) cut the
+plasma to a toroidal sector, as for the tokamak source. Give a sector model
+the source of its own sector: half a field period between `"stellarator"`
+boundaries takes `start_angle=0, rotation_angle=math.pi / nfp`. Each shell's
+strength is its emission over the sector, exact for any sector, so a sector
+that is not a whole number of half periods still weights the shells right.
 
 The profiles are the tokamak ones with the minor radius replaced by $\rho$, so
 `pedestal_rho` (between 0 and 1) places the pedestal. To plot them, call

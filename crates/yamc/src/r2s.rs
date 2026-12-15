@@ -1149,7 +1149,7 @@ fn r2s(
             let d = &mut out[k];
             if parents.is_empty() {
                 d.mean.push(mean.clone());
-                d.std_dev.push(std.clone());
+                d.standard_deviation.push(std.clone());
                 continue;
             }
             // A tally binned by parent is laid out as the time correction
@@ -1173,7 +1173,7 @@ fn r2s(
                 false,
             )?;
             d.mean.push(m[0].clone());
-            d.std_dev.push(s[0].clone());
+            d.standard_deviation.push(s[0].clone());
             let stride = per[0].len() / parents.len();
             for (p, name) in parents.iter().enumerate() {
                 d.by_nuclide

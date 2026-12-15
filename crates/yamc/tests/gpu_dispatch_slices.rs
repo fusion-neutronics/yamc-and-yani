@@ -121,7 +121,11 @@ fn digest(photon: bool) -> Option<u64> {
     };
     let run = yamc::gpu::run_on_gpu(&mut model, &settings).expect("GPU transport");
     let mut h = DefaultHasher::new();
-    for v in tally.get_mean().iter().chain(tally.get_std_dev().iter()) {
+    for v in tally
+        .get_mean()
+        .iter()
+        .chain(tally.get_standard_deviation().iter())
+    {
         v.to_bits().hash(&mut h);
     }
     for e in &run.final_energies {

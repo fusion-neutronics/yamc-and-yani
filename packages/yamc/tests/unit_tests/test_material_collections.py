@@ -213,7 +213,7 @@ fusion = yamc.materials.fusion
 
 
 def test_fusion_entries_are_by_mass_and_cite_their_source():
-    assert len(fusion) == 10
+    assert len(fusion) == 16
     for name in fusion:
         e = fusion.entry(name)
         assert e["fraction"] == "mass" and e["source"], name
@@ -221,11 +221,13 @@ def test_fusion_entries_are_by_mass_and_cite_their_source():
         assert fusion[name].density == pytest.approx(e["density"]), name
 
 
-def test_fusion_steels_carry_their_activating_impurities():
-    steel = fusion["316L(N)-IG"]
-    assert fusion.entry("316L(N)-IG")["composition"]["Co"] == pytest.approx(0.0005)
+def test_fusion_impurities_are_in_the_with_impurities_entries_only():
+    steel = fusion["316L(N)-IG-with-impurities"]
+    assert fusion.entry("316L(N)-IG-with-impurities")["composition"]["Co"] == pytest.approx(0.0005)
     assert {"Co59", "Nb93", "Ta181"} <= set(steel.get_nuclide_names())
-    assert "U238" in fusion["Beryllium S-65C"].get_nuclide_names()
+    assert not {"Co59", "Nb93", "Ta181"} & set(fusion["316L(N)-IG"].get_nuclide_names())
+    assert "U238" in fusion["Beryllium S-65C-with-impurities"].get_nuclide_names()
+    assert fusion["Beryllium S-65C"].get_nuclide_names() == ["Be9"]
 
 
 def test_fusion_unknown_name_suggests_the_entry():

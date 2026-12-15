@@ -190,7 +190,7 @@ fn resonance_parameter_covariance_reaches_transport() {
         );
         for (i, name) in ["flux", "elastic", "capture"].iter().enumerate() {
             let (x, sx) = replica(&weighted[i], k);
-            let (y, sy) = (rerun[i].get_mean()[0], rerun[i].get_std_dev()[0]);
+            let (y, sy) = (rerun[i].get_mean()[0], rerun[i].get_standard_deviation()[0]);
             let z = (x - y) / (sx * sx + sy * sy).sqrt();
             eprintln!(
                 "replica {k} {name}: weighted {x:e} ± {sx:e}, rerun {y:e} ± {sy:e} (z = {z:.2})"

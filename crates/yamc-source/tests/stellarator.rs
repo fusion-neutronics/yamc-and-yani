@@ -77,6 +77,8 @@ fn plasma(shape: StellaratorShape, profiles: PlasmaProfiles) -> StellaratorPlasm
         shape: Arc::new(shape),
         profiles,
         fuel: vec![(FuelIon::Deuterium, 1.0)],
+        start_angle: 0.0,
+        rotation_angle: std::f64::consts::TAU,
     }
 }
 
@@ -341,6 +343,80 @@ fn samples_fill_every_field_period() {
     }
 }
 
+/// A shape whose cross-section moves out with the toroidal angle by more on
+/// outer surfaces: `R = R0 + a rho cos(t) + d (2 rho^2 - 1) cos(N z)`, so each
+/// shell's share of the volume in a partial field period differs from its
+/// share of the whole torus.
+fn breathing(d: f64, nfp: u32) -> StellaratorShape {
+    StellaratorShape::new(
+        nfp,
+        vec![[0, 0, 0], [1, 1, 0], [2, 0, 1]],
+        vec![R0, A, d],
+        vec![[1, -1, 0]],
+        vec![A],
+    )
+    .unwrap()
+}
+
+#[test]
+fn sector_samples_stay_in_the_sector() {
+    let mut p = plasma(rotating_ellipse(50.0, 5, 1.0), flat_profiles());
+    // Crosses the seam at phi = 0 and spans part of two field periods.
+    (p.start_angle, p.rotation_angle) = (-0.2, -0.9);
+    let points = sample(&p.sources().unwrap(), 20_000, 5);
+    let phis: Vec<f64> = points.iter().map(|q| q[1].atan2(q[0])).collect();
+    assert!(phis.iter().all(|&phi| (-1.1..=-0.2).contains(&phi)));
+    assert!(phis.iter().any(|&phi| phi < -1.0) && phis.iter().any(|&phi| phi > -0.3));
+}
+
+#[test]
+fn sector_shell_strengths_are_the_sector_volumes() {
+    let shape = breathing(30.0, 5);
+    let sector = [0.0, 0.3];
+    let mut p = plasma(shape.clone(), flat_profiles());
+    (p.start_angle, p.rotation_angle) = (sector[0], sector[1] - sector[0]);
+    let strengths: Vec<f64> = p.sources().unwrap().iter().map(|s| s.strength).collect();
+    let whole: Vec<f64> = plasma(shape.clone(), flat_profiles())
+        .sources()
+        .unwrap()
+        .iter()
+        .map(|s| s.strength)
+        .collect();
+    // Midpoint rule in rho and phi, exact trapezoid rule in theta.
+    let volume = |lo: f64, hi: f64, n_rho: usize| {
+        let (n_theta, n_phi) = (32, 64);
+        let mut sum = 0.0;
+        for i in 0..n_rho {
+            let rho = lo + (hi - lo) * (i as f64 + 0.5) / n_rho as f64;
+            for j in 0..n_theta {
+                for k in 0..n_phi {
+                    let phi = sector[0] + (sector[1] - sector[0]) * (k as f64 + 0.5) / n_phi as f64;
+                    sum += shape
+                        .point(rho, TAU * j as f64 / n_theta as f64, phi)
+                        .jacobian()
+                        .abs();
+                }
+            }
+        }
+        sum * (hi - lo) / n_rho as f64 * TAU / n_theta as f64 * (sector[1] - sector[0])
+            / n_phi as f64
+    };
+    let total = volume(0.0, 1.0, 400);
+    for shell in [5, 20, 49] {
+        let (lo, hi) = (shell as f64 / 50.0, (shell + 1) as f64 / 50.0);
+        let expected = volume(lo, hi, 8) / total;
+        let got = strengths[shell];
+        assert!(
+            (got / expected - 1.0).abs() < 1.0e-3,
+            "shell {shell}: {got} vs {expected}"
+        );
+        assert!(
+            (whole[shell] / expected - 1.0).abs() > 1.0e-2,
+            "shell {shell} unchanged"
+        );
+    }
+}
+
 #[test]
 fn sources_are_shells_with_normalised_strengths() {
     let mut p = plasma(rotating_ellipse(50.0, 5, 1.0), peaked_profiles());
@@ -359,7 +435,7 @@ fn sources_are_shells_with_normalised_strengths() {
     // The core shells are the hottest: the innermost D-T shell has a higher
     // mean energy spread than the outermost.
     let width = |s: &Source| match &s.energy {
-        SourceEnergyDistribution::Normal(n) => n.std_dev(),
+        SourceEnergyDistribution::Normal(n) => n.standard_deviation(),
         _ => unreachable!(),
     };
     assert!(width(&sources[0]) > width(&sources[49]));

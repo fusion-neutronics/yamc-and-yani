@@ -1,7 +1,7 @@
 # Tallies
 
 !!! example "See it in use"
-    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md), [How many dpa does the first wall take?](examples/first_wall_dpa.md), [How much heat does the blanket make?](examples/blanket_heating.md), [How thick a shield does a neutron generator need?](examples/generator_shield.md), [How much dose does one ICF shot give?](examples/icf_shot_dose.md), [How much gets out of a shield tank, and where?](examples/shield_tank.md), [Where does a CAD blanket module make its tritium?](examples/blanket_module.md), [How many particles does an answer need?](examples/convergence.md).
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md), [How many dpa does the first wall take?](examples/first_wall_dpa.md), [How much heat does the blanket make?](examples/blanket_heating.md), [How thick a shield does a neutron generator need?](examples/generator_shield.md), [How much dose does one ICF shot give?](examples/icf_shot_dose.md), [How much gets out of a shield tank, and where?](examples/shield_tank.md), [Where does a CAD blanket module make its tritium?](examples/blanket_module.md), [How many particles does an answer need?](examples/convergence.md), [Can one sector stand for the whole tokamak?](examples/sector_model.md), [Which alloy lets the vacuum vessel become low level waste?](examples/vessel_material.md).
 
 ### Scores
 
@@ -177,7 +177,7 @@ in the mesh's order (a volume ID is accepted for a ``MeshGeometry`` too). ``Unst
 ``cell_regions=`` to name regions, and has ``cells``, ``cell_volumes``,
 ``cell_regions`` and ``to_vtkhdf``.
 
-The ``mean``/``std_dev``/``relative_error`` arrays are laid out flat. When multiple binning axes are present, the bin order from slowest to fastest varying is ``score``, ``surface``, ``cosine``, ``cell``, ``material``, ``nuclide``, ``parent_nuclide``, ``energy``, ``mesh``. The ``surface`` and ``cosine`` axes only appear on [surface current](#surface-currents) tallies.
+The ``mean``/``standard_deviation``/``relative_error`` arrays are laid out flat. When multiple binning axes are present, the bin order from slowest to fastest varying is ``score``, ``surface``, ``cosine``, ``cell``, ``material``, ``nuclide``, ``parent_nuclide``, ``energy``, ``mesh``. The ``surface`` and ``cosine`` axes only appear on [surface current](#surface-currents) tallies.
 
 ### Energy binning
 
@@ -187,7 +187,7 @@ The ``mean``/``std_dev``/``relative_error`` arrays are laid out flat. When multi
 tally = yamc.Tally(scores=["flux"], cells=cell, energy_bins=[0, 0.625, 1e5, 20e6])
 
 # Named group structure
-tally = yamc.Tally(scores=["flux"], cells=cell, energy_group_structure="VITAMIN-J-175")
+tally = yamc.Tally(scores=["flux"], cells=cell, energy_bins="VITAMIN-J-175")
 ```
 
 #### The built-in group structures
@@ -255,7 +255,7 @@ geometry = yamc.Geometry([cell])            # before the tallies: filtering need
 source = yamc.NeutronSource()
 
 names = [n for n in yamc.group_structure_names() if "PHOTON" not in n and n != "VITAMIN-J-42"]
-tallies = [yamc.Tally(scores=["flux"], cells=cell, energy_group_structure=n, name=n)
+tallies = [yamc.Tally(scores=["flux"], cells=cell, energy_bins=n, name=n)
            for n in names]
 results = yamc.Model(
     geometry=geometry, source=source, tallies=tallies, verbose=[]
@@ -360,7 +360,7 @@ import math
 leakage_spectrum = yamc.Tally(
     scores=["current-above"],
     surfaces=outer,
-    energy_group_structure="VITAMIN-J-175",
+    energy_bins="VITAMIN-J-175",
     particle="neutron",
 )
 
@@ -395,7 +395,7 @@ source = yamc.NeutronSource()
 leakage = yamc.Tally(
     scores=["current-above"],
     surfaces=outer,
-    energy_group_structure="VITAMIN-J-175",
+    energy_bins="VITAMIN-J-175",
     name="neutron_leakage",
 )
 
@@ -425,7 +425,7 @@ fig.savefig("leakage_spectrum.png", dpi=150)
 # Neutron leakage spectrum
 leak_n = yamc.Tally(
     scores=["leakage"],
-    energy_group_structure="VITAMIN-J-175",
+    energy_bins="VITAMIN-J-175",
     particle="neutron",
 )
 
@@ -529,7 +529,7 @@ covariance of the bin means, history by history:
 tally = yamc.Tally(
     scores=["flux"],
     cells=cell,
-    energy_group_structure="VITAMIN-J-175",
+    energy_bins="VITAMIN-J-175",
     covariance=True,
 )
 # after the run: results[tally].covariance, a bins x bins nested list
@@ -564,14 +564,14 @@ source = yamc.NeutronSource()
 tally_n = yamc.Tally(
     scores=["flux"],
     cells=cell,
-    energy_group_structure="VITAMIN-J-175",
+    energy_bins="VITAMIN-J-175",
     particle="neutron",
     name="neutron_spectrum",
 )
 tally_p = yamc.Tally(
     scores=["flux"],
     cells=cell,
-    energy_group_structure="CCFE-24-PHOTON",
+    energy_bins="CCFE-24-PHOTON",
     particle="photon",
     name="photon_spectrum",
 )

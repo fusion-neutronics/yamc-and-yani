@@ -304,8 +304,11 @@ fn the_replicas_monte_carlo_noise_is_removed() {
         .activity_uncertainty(1, 1, &chain)
         .expect("activity")
         .expect("uncertainty was asked for");
-    let (Some(s), Some(raw), Some(n)) = (activity.std_dev, activity.replica_spread, activity.noise)
-    else {
+    let (Some(s), Some(raw), Some(n)) = (
+        activity.standard_deviation,
+        activity.replica_spread,
+        activity.noise,
+    ) else {
         panic!("activity carries its spread and noise: {activity:?}");
     };
     assert!((s * s - (raw * raw - n * n).max(0.0)).abs() <= 1e-9 * raw * raw);

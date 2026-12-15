@@ -585,7 +585,7 @@ impl TallyResult {
     /// Standard error of the per-history total score's mean. Unlike a
     /// bin-independence assumption, this captures within-history correlation
     /// between bins. 0 when fewer than two histories.
-    pub fn aggregate_std_dev(&self) -> f64 {
+    pub fn aggregate_standard_deviation(&self) -> f64 {
         if self.agg.n < 2 {
             return 0.0;
         }
@@ -593,11 +593,11 @@ impl TallyResult {
         (self.agg.m2 / ((n - 1.0) * n)).max(0.0).sqrt()
     }
 
-    /// Relative error of the per-history total: `aggregate_std_dev / |mean|`.
+    /// Relative error of the per-history total: `aggregate_standard_deviation / |mean|`.
     pub fn aggregate_relative_error(&self) -> f64 {
         let m = self.agg.mean.abs();
         if m > 0.0 {
-            self.aggregate_std_dev() / m
+            self.aggregate_standard_deviation() / m
         } else {
             0.0
         }
@@ -786,7 +786,7 @@ impl TallyResult {
         // Aggregate std: from the per-history total when available (captures
         // within-history bin correlation), else the bin-independence fallback.
         let std = if has_agg {
-            self.aggregate_std_dev()
+            self.aggregate_standard_deviation()
         } else {
             self.mean
                 .iter()
@@ -1562,7 +1562,7 @@ mod tests {
 
         // Finalized fields should match the current getter values bit-exact.
         assert_eq!(result.mean, tally.get_mean());
-        assert_eq!(result.standard_deviation, tally.get_std_dev());
+        assert_eq!(result.standard_deviation, tally.get_standard_deviation());
         assert_eq!(result.relative_error, tally.get_rel_error());
         assert_eq!(result.total_count, tally.total_count());
         assert_eq!(result.n_histories, tally.get_n_histories());
@@ -1774,7 +1774,7 @@ mod tests {
 
     /// `variance()` returns `standard_deviation²` element-wise.
     #[test]
-    fn variance_is_std_dev_squared() {
+    fn variance_is_standard_deviation_squared() {
         let mut tally = Tally::new();
         tally.scores = vec![Score::Flux(FluxScore)];
         tally.reset_accumulation();

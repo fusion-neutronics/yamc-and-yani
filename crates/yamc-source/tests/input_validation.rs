@@ -74,12 +74,12 @@ fn uniform_and_normal_refuse_parameters_that_are_not_finite() {
     );
     assert_eq!(
         Normal::new(1.0, INF).unwrap_err(),
-        "Normal std_dev must be a finite number (got inf)"
+        "Normal standard_deviation must be a finite number (got inf)"
     );
-    // A NaN standard deviation used to pass the `std_dev <= 0.0` check.
+    // A NaN standard deviation used to pass the `standard_deviation <= 0.0` check.
     assert_eq!(
         Normal::new(1.0, NAN).unwrap_err(),
-        "Normal std_dev must be a finite number (got NaN)"
+        "Normal standard_deviation must be a finite number (got NaN)"
     );
 }
 
@@ -224,7 +224,7 @@ fn a_model_file_is_checked_as_a_constructed_source_is() {
         ),
         (
             &["Neutron", "energy"][..],
-            json!({"Normal": {"mean_val": 14e6, "std_dev": 0.0}}),
+            json!({"Normal": {"mean_val": 14e6, "standard_deviation": 0.0}}),
             "Standard deviation must be positive",
         ),
         (

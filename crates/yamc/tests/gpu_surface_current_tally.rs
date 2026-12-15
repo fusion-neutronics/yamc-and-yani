@@ -240,7 +240,7 @@ fn gpu_surface_currents_match_cpu() {
         }
         tallies
             .iter()
-            .map(|t| (t.get_mean().to_vec(), t.get_std_dev().to_vec()))
+            .map(|t| (t.get_mean().to_vec(), t.get_standard_deviation().to_vec()))
             .collect::<Vec<_>>()
     };
     let cpu = run(false);
@@ -306,7 +306,10 @@ fn gpu_photon_surface_current_matches_cpu() {
         } else {
             m.simulate_transport(&settings).expect("coupled CPU run");
         }
-        (tally.get_mean().to_vec(), tally.get_std_dev().to_vec())
+        (
+            tally.get_mean().to_vec(),
+            tally.get_standard_deviation().to_vec(),
+        )
     };
     let (cm, cs) = run(false);
     let (gm, gs) = run(true);

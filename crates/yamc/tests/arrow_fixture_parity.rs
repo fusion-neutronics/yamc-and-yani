@@ -150,7 +150,10 @@ fn run(mut model: Model, tallies: &[Arc<Tally>]) -> Vec<yamc_tallies::TallyResul
 /// quadrature sum over bins would assume independence and over-state the error
 /// of a track that crosses several tets, weakening the comparison.
 fn bin_total(result: &yamc_tallies::TallyResult) -> (f64, f64) {
-    (result.aggregate_mean(), result.aggregate_std_dev())
+    (
+        result.aggregate_mean(),
+        result.aggregate_standard_deviation(),
+    )
 }
 
 /// One bin of a result, for the structured reference mesh.

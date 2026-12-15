@@ -333,7 +333,7 @@ fn run(material: &mut Material, branch: &BranchTable, request: Option<&DataUncer
             info: Info::default(),
         };
     };
-    let sd = ensemble.std_dev_at(0);
+    let sd = ensemble.standard_deviation_at(0);
     let relative = PRODUCTS
         .iter()
         .map(|n| {
@@ -673,7 +673,7 @@ fn endf_b8_1_in115_isomers_move_by_their_mf40() {
     )
     .expect("transmute");
     let nominal = &results.get_material(0, 1).expect("step 1").nuclides;
-    let sd = results.uncertainty[&0].std_dev_at(0);
+    let sd = results.uncertainty[&0].standard_deviation_at(0);
     let info = &results.uncertainty_info[&0];
     for (reaction, product) in [("(n,2n)", "In114_m1"), ("(n,n')", "In115_m1")] {
         let key = (

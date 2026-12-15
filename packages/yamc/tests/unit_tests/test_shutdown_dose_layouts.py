@@ -88,7 +88,7 @@ def test_an_unchanged_machine_matches_time_correct_tally():
     ref = _n1s(steps, model)
 
     one_run, single = _total(dose), np.array(ref.mean).sum(axis=1)
-    sigma = np.hypot(np.array(dose.std_dev).sum(axis=1), np.array(ref.std_dev).sum(axis=1))
+    sigma = np.hypot(np.array(dose.standard_deviation).sum(axis=1), np.array(ref.standard_deviation).sum(axis=1))
     assert np.all(one_run > 0)
     assert np.all(np.abs(one_run - single) < 5 * sigma), (one_run, single, sigma)
     assert dose.times == [3600.0, 7200.0, 7200.0 + 86400.0]
@@ -109,8 +109,8 @@ def test_an_unchanged_machine_has_the_single_model_n1s_error():
     model = _model()
     steps = [yamc.Pulse(source=_source(), rate=1e12, duration=(1, "h")),
              yamc.Cooldown(duration=(1, "h"))]
-    one_run = np.array(_dose(steps, model).std_dev)[:, 0]
-    single = np.array(_n1s(steps, model).std_dev)[:, 0]
+    one_run = np.array(_dose(steps, model).standard_deviation)[:, 0]
+    single = np.array(_n1s(steps, model).standard_deviation)[:, 0]
     assert np.all(one_run > 0)
     assert np.all((one_run / single > 0.75) & (one_run / single < 1.33)), (one_run, single)
 
@@ -132,7 +132,7 @@ def test_reported_error_matches_the_seed_to_seed_spread():
         d = yamc.simulate_decay_photons(model, sched, tallies=[tally], total_particles=200,
                                         seed=seed)["there"]
         means.append(np.array(d.mean)[:, 0])
-        stds.append(np.array(d.std_dev)[:, 0])
+        stds.append(np.array(d.standard_deviation)[:, 0])
     spread = np.array(means).std(axis=0, ddof=1)
     reported = np.array(stds).mean(axis=0)
     # Step 2, the moved ball: 40 seeds pin the spread to about 12%, more with
@@ -146,7 +146,7 @@ def test_same_seed_same_answer_whatever_the_threads():
              yamc.Cooldown(duration=(1, "h"), layout={"rod": (0, 0, 200)})]
     one, two = (_dose(steps, total_particles=500, seed=4, threads=t) for t in (1, 2))
     assert np.allclose(one.mean, two.mean, rtol=1e-12, atol=0)
-    assert np.allclose(one.std_dev, two.std_dev, rtol=1e-9, atol=0)
+    assert np.allclose(one.standard_deviation, two.standard_deviation, rtol=1e-9, atol=0)
 
 
 # --- taking out, putting back and moving a body --------------------------------
