@@ -84,8 +84,8 @@ transport again at every step on the compositions the burning has reached.
 source = yamc.NeutronSource()
 tbr = yamc.Tally(scores=["H3-production"], cells=blanket, name="tbr")
 damage = yamc.Tally(scores=["damage-energy"], cells=armour, name="armour damage")
-spectrum = yamc.Tally(scores=["flux"], cells=armour, energy_group_structure="CCFE-709", name="armour spectrum")
-model = yamc.Model(geometry=geometry, source=source, tallies=[tbr, damage, spectrum], verbose=[])
+armour_spectrum = yamc.Tally(scores=["flux"], cells=armour, energy_group_structure="CCFE-709", name="armour spectrum")
+model = yamc.Model(geometry=geometry, source=source, tallies=[tbr, damage, armour_spectrum], verbose=[])
 
 neutrons_per_second = 500e6 / (17.59e6 * 1.602176634e-19)
 schedule = yamc.PulseSchedule(
@@ -116,6 +116,7 @@ def element_fractions(material_id, step):
 
 evolution = [element_fractions(tungsten.id, step) for step in range(len(years))]
 gas = results.get_gas_production(material_id=tungsten.id)
+assert gas is not None
 print(" year      Re appm     Os appm     Ta appm      H appm     He appm")
 for step, year in enumerate(years):
     row = "".join(f"{evolution[step].get(e, 0.0) * 1e6:12.4g}" for e in ("Re", "Os", "Ta"))
@@ -140,6 +141,7 @@ The TBR and the armour's damage energy, from each step's own transport:
 tbrs, tbr_errors = results.tally_evolution(tbr)
 damages, _ = results.tally_evolution(damage)
 li6 = results.get_nuclide_evolution(material_id=breeder.id, nuclide="Li6")
+assert li6 is not None
 for year, value, error, energy, lithium in zip(years[:-1], tbrs, tbr_errors, damages, li6):
     print(
         f"year {year:.0f} to {year + 1:.0f}: TBR {value[0]:.4f} +/- {error[0]:.4f}, "
@@ -167,7 +169,8 @@ length per cm³ times the source rate.
 
 ```python
 first_year = results.tally_results(1)
-armour_flux = np.array(first_year[spectrum].to("1/(cm2 s)").mean)  # per energy group
+assert first_year is not None
+armour_flux = np.array(first_year[armour_spectrum].to("1/(cm2 s)").mean)  # per energy group
 total_flux = armour_flux.sum()
 shape = yamc.NeutronSource(energy=yamc.sources.Histogram("CCFE-709", armour_flux.tolist()))
 

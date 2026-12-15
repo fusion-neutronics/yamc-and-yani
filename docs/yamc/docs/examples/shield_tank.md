@@ -213,16 +213,16 @@ fig, (left, right) = plt.subplots(1, 2, figsize=(12, 4.5), layout="constrained")
 edges = np.array(neutron_spectra.energy_bins)
 lethargy = np.diff(np.log(edges))
 spectra = np.array(per_second[neutron_spectra].to("1/(cm2 s)").mean).reshape(3, -1)
-for cell, spectrum in zip(layers, spectra):
-    left.stairs(spectrum / lethargy, edges, label=cell.name)
+for cell, values in zip(layers, spectra):
+    left.stairs(values / lethargy, edges, label=cell.name)
 left.set_xscale("log")
 left.set_yscale("log")
 left.set_xlabel("neutron energy [eV]")
 left.set_ylabel("flux per unit lethargy [1/(cm$^2$ s)]")
 left.legend()
 photons = np.array(per_second[photon_spectra].to("1/(cm2 s)").mean).reshape(3, -1)
-for cell, spectrum in zip(layers, photons):
-    right.stairs(spectrum, np.array(photon_bins) / 1e6, label=cell.name)
+for cell, values in zip(layers, photons):
+    right.stairs(values, np.array(photon_bins) / 1e6, label=cell.name)
 right.set_yscale("log")
 right.set_xlabel("photon energy [MeV]")
 right.set_ylabel("flux per 100 keV [1/(cm$^2$ s)]")

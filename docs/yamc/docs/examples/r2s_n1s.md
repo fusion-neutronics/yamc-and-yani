@@ -62,7 +62,7 @@ hour to a year:
 
 ```python
 cooling = [(1, "h"), (1, "d"), (7, "d"), (30, "d"), (365, "d")]
-steps = [yamc.Pulse(rate=1e16, duration=(365, "d"))]
+steps: list[yamc.Pulse | yamc.Cooldown] = [yamc.Pulse(rate=1e16, duration=(365, "d"))]
 elapsed = 0.0
 for value, unit in cooling:
     seconds = value * {"h": 3600, "d": 86400}[unit]

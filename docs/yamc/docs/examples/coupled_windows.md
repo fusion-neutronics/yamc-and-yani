@@ -46,7 +46,7 @@ dose = {
 }
 
 
-def model(variance_reduction=()):
+def make_model(variance_reduction=()):
     return yamc.Model(
         geometry=geometry, source=yamc.NeutronSource(), tallies=list(dose.values()),
         transport_secondary_photons=True, variance_reduction=list(variance_reduction), verbose=[],
@@ -72,7 +72,7 @@ def run(name, make_windows=None, survival=False):
     windows = make_windows() if make_windows else []
     generation = time.perf_counter() - start
     extra = [yamc.SurvivalBiasing()] if survival else []
-    results = model(windows + extra).simulate_transport(max_runtime=budget - generation, seed=1)
+    results = make_model(windows + extra).simulate_transport(max_runtime=budget - generation, seed=1)
     print(f"{name:>32}: generation {generation:5.1f} s, {results['photon dose'].n_histories:>10,} histories")
     for particle, tally in dose.items():
         result = results.with_source_strength(neutrons_per_second)[tally].to("uSv/h")
@@ -85,14 +85,14 @@ def run(name, make_windows=None, survival=False):
 
 
 run("analog")
-run("default windows", lambda: model().generate_weight_windows(max_runtime=40))
+run("default windows", lambda: make_model().generate_weight_windows(max_runtime=40))
 run(
     "one group of flux windows",
-    lambda: model().generate_weight_windows(
+    lambda: make_model().generate_weight_windows(
         yamc.WeightWindowGeneratorDeGVR(energy_bins=None), max_runtime=40
     ),
 )
-run("default windows and survival", lambda: model().generate_weight_windows(max_runtime=40), survival=True)
+run("default windows and survival", lambda: make_model().generate_weight_windows(max_runtime=40), survival=True)
 ```
 
 ```text

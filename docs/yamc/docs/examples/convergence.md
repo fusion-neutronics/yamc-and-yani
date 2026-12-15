@@ -33,14 +33,14 @@ geometry = yamc.Geometry([core, shell])
 source = yamc.NeutronSource()  # 14.06 MeV, isotropic, at the origin
 
 flux = yamc.Tally(scores=["flux"], cells=shell, name="flux")
-spectrum = yamc.Tally(
+shell_spectrum = yamc.Tally(
     scores=["flux"], cells=shell, energy_bins=np.geomspace(0.1, 15e6, 31).tolist(), name="spectrum"
 )
 grid = yamc.RegularRectangularMesh(lower_left=[-40, -40, -2], upper_right=[40, 40, 2], shape=[20, 20, 1])
 flux_map = yamc.Tally(scores=["flux"], mesh=grid, name="flux map")
 
 
-def model(tallies=(flux, spectrum, flux_map)):
+def make_model(tallies=(flux, shell_spectrum, flux_map)):
     return yamc.Model(geometry=geometry, source=source, tallies=list(tallies), verbose=[])
 ```
 
@@ -50,7 +50,7 @@ Printing a result shows its mean and error, and ten checks on whether that
 error can be believed.
 
 ```python
-short = model().simulate_transport(total_particles=2_000, seed=1)
+short = make_model().simulate_transport(total_particles=2_000, seed=1)
 print(short["flux"])
 ```
 
@@ -107,7 +107,7 @@ the variance, which catches an error held down by a few rare large scores, and
 ```python
 runs = {}
 for level in ("loose", "standard", "strict"):
-    runs[level] = model([flux]).simulate_transport(convergence=level, seed=1)
+    runs[level] = make_model([flux]).simulate_transport(convergence=level, seed=1)
     result = runs[level]["flux"]
     print(f"{level:8s} {result.n_histories:>9,} histories  {runs[level].transport_time:6.1f} s  "
           f"shell flux {result.mean[0]:.4e} +/- {result.relative_error[0]:.2%}")
@@ -158,7 +158,7 @@ targets = {
     "95% of map voxels to 5%": yamc.ConvergenceTarget("bin_relative_error", 0.05, tally="flux map"),
 }
 for label, target in targets.items():
-    run = model()
+    run = make_model()
     run.convergence_targets = [target]
     results = run.simulate_transport(seed=1)
     print(f"{label:24s} {results['flux'].n_histories:>9,} histories  {results.transport_time:5.1f} s  "
@@ -176,7 +176,7 @@ shell flux to 1%           165,176 histories    2.2 s  stopped on convergence_ta
 ends at whichever comes first, and ``stop_reason`` says which.
 
 ```python
-run = model()
+run = make_model()
 run.convergence_targets = [yamc.ConvergenceTarget("bin_relative_error", 0.01, tally="flux map")]
 results = run.simulate_transport(max_runtime=10, seed=1)
 print(results.stop_reason, f"{results['flux'].n_histories:,} histories")

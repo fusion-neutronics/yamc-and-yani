@@ -71,6 +71,8 @@ results = model.simulate_transport(
     total_particles=50_000, seed=1, data_uncertainty=yamc.DataUncertainty(seed=1, sources=["cross_sections"])
 )
 result = results["tbr"]
+assert result.nuclear_data_standard_deviation is not None
+assert result.nuclear_data_variance_by_nuclide is not None
 print(
     f"TBR {result.mean[0]:.4f}  +/- {result.standard_deviation[0]:.4f} statistical"
     f"  +/- {result.nuclear_data_standard_deviation[0]:.4f} nuclear data"
@@ -144,6 +146,7 @@ nuclide = max(
     key=lambda kv: kv[1].nominal,
 )[0]
 breakdown = run.get_uncertainty_breakdown(material_id=steel.id, nuclide=nuclide, step=3)
+assert breakdown is not None  # None unless attribution=True
 print(f"{nuclide}: share of its variance by source")
 for source, variance in sorted(breakdown["by_source"].items(), key=lambda kv: -kv[1]):
     print(f"  {source:>16}: {variance / breakdown['variance']:6.1%}")
