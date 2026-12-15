@@ -534,6 +534,11 @@ pub struct Model {
     /// not generated from importances.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub generation_tally_estimates: Vec<crate::ww_diagnose::TallyEstimate>,
+    /// Whether this model runs one of a weight window generation's passes,
+    /// whose photon scatters judge sight from their own voxel alone (see
+    /// [`crate::transport::TransportCtx::photon_sight_from_neighbours`]).
+    #[serde(skip)]
+    pub generation_pass: bool,
     #[serde(skip)]
     pub lost_particles: Vec<crate::util::lost_particle::LostParticle>,
     /// Precision-based stopping criteria. When non-empty, the transport loop
@@ -816,6 +821,7 @@ impl Model {
             last_score_origins: None,
             last_weight_window_findings: Vec::new(),
             generation_tally_estimates: Vec::new(),
+            generation_pass: false,
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         }
@@ -857,6 +863,7 @@ impl Model {
             last_score_origins: None,
             last_weight_window_findings: Vec::new(),
             generation_tally_estimates: Vec::new(),
+            generation_pass: false,
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         }
@@ -1416,6 +1423,7 @@ impl Model {
         // A generation's passes run other tallies, or other windows: they
         // are not compared with a previous generation's estimates.
         scaled.generation_tally_estimates = Vec::new();
+        scaled.generation_pass = true;
         for mat_arc in scaled.geometry.materials_mut() {
             let mut mat = (**mat_arc).clone();
             match mat.density {
@@ -5439,6 +5447,7 @@ impl Model {
                 importance: importance_request.as_ref().map(|r| &r.bins),
                 photon_aim: photon_aim.as_deref(),
                 neutron_aim: neutron_aim.as_deref(),
+                photon_sight_from_neighbours: !self.generation_pass,
             };
             let transport_ctx = &transport_ctx;
             // The same without tallies, for the walks of a shutdown dose run

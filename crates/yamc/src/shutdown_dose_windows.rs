@@ -481,6 +481,7 @@ pub fn generate_shutdown_dose_weight_windows(
         ..settings.clone()
     };
     let mut pilot_model = machine.clone();
+    pilot_model.generation_pass = true;
     let mut out = None;
     pilot_model.run_staged(
         &pilot_settings,
@@ -549,6 +550,7 @@ pub fn generate_shutdown_dose_weight_windows(
     );
     let bins = ImportanceBins::by_configuration(fields)?;
     let mut pass = machine.clone();
+    pass.generation_pass = true;
     pass.importance_estimation = Some(ImportanceRequest {
         bins: bins.clone(),
         credit: vec![None; tallies.len()],

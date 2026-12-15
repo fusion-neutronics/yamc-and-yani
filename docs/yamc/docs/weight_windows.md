@@ -1147,6 +1147,23 @@ for the prompt photons behind steel and water layers. Many points,
 because down a duct a region is seen only from inside the duct and from the
 wall within a mean free path or so of it, which at the duct's mouth can be a
 small corner of a voxel.
+
+A voxel that touches a duct only along an edge can still have no point
+that sees the region, though a photon scattered there can head down the
+duct, unaimed and far above the windows. So in a run a photon's scatter
+also aims where one of the 26 voxels around its own sees a region. Behind
+the photon offset duct, on four sets of default windows, this raised the
+figure of merit by a third to nearly double on three of them, where 9 to 56
+runs of 1,000 had held half the variance and now more than 100 did. Behind
+the coupled offset duct one set of four had half its variance in one run (a
+figure of merit of 0.9); this raised it to 8.2, and moved the others by 3%
+at most. Through the photon slabs it moved the figure of merit by -16% to
++3%. Neutron scatters judge sight from their own voxel alone: from the
+voxels around it they lost a fifth to two fifths through concrete and
+behind the neutron offset duct. So do photon scatters in a generation's
+passes, where the voxels around cost a generation on the tungsten slab
+twice the CPU in one seed of four and left the coupled duct's windows a
+fifth worse.
 Whether a voxel sees a region is worked out, for all its energy groups at
 once, the first time a particle scatters in it, and kept with the rest of
 the aim's setup for the model's later runs while its tallies, materials,

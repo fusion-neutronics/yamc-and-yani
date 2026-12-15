@@ -57,7 +57,10 @@
 //! A scatter aims only in a window bin from which an uncollided ray, at
 //! the middle energy of the bin's group, carries some target's streaming
 //! importance to at least [`SIGHT_GAIN`] times the bin's own: elsewhere the
-//! windows alone guide the particle.
+//! windows alone guide the particle. In a run, a photon's bin also aims
+//! when one of the 26 voxels around its own does, at the same group, so a
+//! voxel that touches a duct only along an edge aims (see
+//! [`ScatterAimSetup::in_sight`]).
 //!
 //! Nor is a target aimed at whose score comes mostly from the source's own
 //! particles arriving uncollided, as through a duct the source sees down
@@ -486,8 +489,12 @@ struct WindowAim {
     /// important target.
     best: Vec<f64>,
     /// Per bin (`g * voxels + voxel`): 0 not yet known, 1 no target in
-    /// sight, 2 one in sight (see [`ScatterAimSetup::in_sight`]).
+    /// sight, 2 one in sight (see [`ScatterAimSetup::sees`]).
     sight: Vec<AtomicU8>,
+    /// Per bin, for photons: 0 not yet known, 1 no target in sight of its
+    /// voxel or the 26 around it, 2 one in sight of one of them (see
+    /// [`ScatterAimSetup::in_sight`]).
+    near: Vec<AtomicU8>,
 }
 
 /// What a run's scatter aiming of one particle needs: its targets, total
@@ -503,6 +510,21 @@ pub(crate) struct ScatterAimSetup {
     /// log grid.
     sigma: Vec<Vec<f64>>,
     windows: Vec<WindowAim>,
+}
+
+/// The voxels of a mesh of `shape` (x fastest) within one step of `voxel`
+/// along each axis, `voxel` among them: 27 inside the mesh, fewer at its
+/// faces, edges and corners.
+fn around(shape: [usize; 3], voxel: usize) -> impl Iterator<Item = usize> {
+    let idx = [
+        voxel % shape[0],
+        (voxel / shape[0]) % shape[1],
+        voxel / (shape[0] * shape[1]),
+    ];
+    let span = move |a: usize| idx[a].saturating_sub(1)..=(idx[a] + 1).min(shape[a] - 1);
+    span(2).flat_map(move |k| {
+        span(1).flat_map(move |j| span(0).map(move |i| i + shape[0] * (j + shape[1] * k)))
+    })
 }
 
 /// The distances along a ray from `pos` heading `dir` at which it enters
@@ -1064,6 +1086,7 @@ impl ScatterAimSetup {
                     scale,
                     best,
                     sight: (0..nv * groups).map(|_| AtomicU8::new(0)).collect(),
+                    near: (0..nv * groups).map(|_| AtomicU8::new(0)).collect(),
                 }
             })
             .collect();
@@ -1228,14 +1251,60 @@ impl ScatterAimSetup {
         });
     }
 
-    /// Whether bin `bin` of `wa`'s window set `ww` aims: from one of
-    /// [`SIGHT_POINTS`] points in its voxel, an uncollided ray toward one of
-    /// [`SIGHT_TARGET_POINTS`] points in the targets' boxes, at the middle
-    /// energy of the bin's group, carries a target's streaming importance
-    /// (the expected uncollided length in it times its scale) to at least
-    /// [`SIGHT_GAIN`] times the bin's own. Worked out once per voxel, for
-    /// all its groups together, from points that depend only on the voxel.
+    /// Whether bin `bin` of `wa`'s window set `ww` aims: a neutron's when
+    /// its voxel [`sees`](Self::sees) a target, a photon's, with
+    /// `from_neighbours`, when its voxel or one of the 26 around it does, at
+    /// the same group.
+    ///
+    /// A voxel that touches a photon duct only along an edge can have no
+    /// point that sees the detector, so a photon scattered there into the
+    /// duct went unaimed and arrived far above the windows, one history
+    /// carrying a run; the voxel beside it, across the edge, sees down the
+    /// duct (#97). On default windows behind an offset duct in 90 cm of
+    /// concrete this raised the photon figure of merit by a third to nearly
+    /// double on three window sets of four, where 9 to 56 runs of 1,000 had
+    /// held half the variance and now more than 100 did. Behind the coupled
+    /// offset duct one set of four had half its variance in one run; this
+    /// raised its figure of merit ninefold and left the others within 3%.
+    /// Through slabs, where it only adds aiming, it moved the figure of
+    /// merit by -16% to +3%. For neutrons it cost a fifth to two fifths
+    /// through concrete and behind an offset duct, so their voxels judge
+    /// sight alone, and so do photons' in a weight window generation's
+    /// passes: there it doubled the generation's CPU on one tungsten slab
+    /// of four and left the coupled duct's windows a fifth worse.
     fn in_sight(
+        &self,
+        wa: &WindowAim,
+        ww: &WeightWindowBounds,
+        geometry: &GeometryKind,
+        bin: usize,
+        from_neighbours: bool,
+    ) -> bool {
+        if self.particle != ParticleType::Photon || !from_neighbours {
+            return self.sees(wa, ww, geometry, bin);
+        }
+        match wa.near.get(bin).map(|s| s.load(Ordering::Relaxed)) {
+            None | Some(1) => return false,
+            Some(2) => return true,
+            _ => {}
+        }
+        let nv = ww.num_voxels();
+        let (group, voxel) = (bin / nv, bin % nv);
+        let found =
+            around(ww.mesh.shape(), voxel).any(|v| self.sees(wa, ww, geometry, group * nv + v));
+        wa.near[bin].store(if found { 2 } else { 1 }, Ordering::Relaxed);
+        found
+    }
+
+    /// Whether a target is in sight of bin `bin` of `wa`'s window set `ww`:
+    /// from one of [`SIGHT_POINTS`] points in its voxel, an uncollided ray
+    /// toward one of [`SIGHT_TARGET_POINTS`] points in the targets' boxes,
+    /// at the middle energy of the bin's group, carries a target's streaming
+    /// importance (the expected uncollided length in it times its scale) to
+    /// at least [`SIGHT_GAIN`] times the bin's own. Worked out once per
+    /// voxel, for all its groups together, from points that depend only on
+    /// the voxel.
+    fn sees(
         &self,
         wa: &WindowAim,
         ww: &WeightWindowBounds,
@@ -1251,7 +1320,7 @@ impl ScatterAimSetup {
         wa.sight[bin].load(Ordering::Relaxed) == 2
     }
 
-    /// Decides [`in_sight`](Self::in_sight) for every group of `voxel`:
+    /// Decides [`sees`](Self::sees) for every group of `voxel`:
     /// one geometry walk per ray for all the groups still undecided, each
     /// with its own optical depth.
     fn decide_sight(
@@ -1385,12 +1454,14 @@ impl ScatterAimSetup {
 
     /// The aim for the scatter of `particle` (of this setup's kind) about
     /// to collide, when its window set (among `windows`) asks for one and
-    /// its bin aims.
+    /// its bin aims (see [`in_sight`](Self::in_sight), with
+    /// `from_neighbours`).
     pub(crate) fn for_collision<'a>(
         &'a self,
         windows: &[&'a WeightWindowBounds],
         geometry: &'a GeometryKind,
         particle: &Particle,
+        from_neighbours: bool,
     ) -> Option<ScatterAim<'a>> {
         let ww = *windows
             .iter()
@@ -1403,7 +1474,7 @@ impl ScatterAimSetup {
         if lower.is_nan() || lower <= 0.0 || wa.best[bin / nv] * lower < MIN_GAIN {
             return None;
         }
-        if !self.in_sight(wa, ww, geometry, bin) {
+        if !self.in_sight(wa, ww, geometry, bin, from_neighbours) {
             return None;
         }
         Some(ScatterAim {
@@ -1966,6 +2037,33 @@ mod tests {
             }
         }
         assert!(stops > 2_000 && close > 20, "{stops} stops, {close} close");
+    }
+
+    /// The voxels around one are itself and those a step away along each
+    /// axis: 27 inside a mesh, 8 at a corner, 12 on an edge, 18 on a face,
+    /// and none outside the mesh.
+    #[test]
+    fn the_voxels_around_one_are_those_a_step_away_on_each_axis() {
+        let shape = [4, 3, 5];
+        let at = |i: usize, j: usize, k: usize| i + 4 * (j + 3 * k);
+        for (voxel, count) in [
+            (at(1, 1, 2), 27),
+            (at(0, 0, 0), 8),
+            (at(3, 2, 4), 8),
+            (at(1, 0, 0), 12),
+            (at(1, 1, 0), 18),
+        ] {
+            let v: Vec<usize> = around(shape, voxel).collect();
+            assert_eq!(v.len(), count, "{voxel}");
+            assert!(v.contains(&voxel));
+            for &w in &v {
+                let (a, b) = (
+                    [w % 4, (w / 4) % 3, w / 12],
+                    [voxel % 4, (voxel / 4) % 3, voxel / 12],
+                );
+                assert!((0..3).all(|x| a[x].abs_diff(b[x]) <= 1), "{voxel} {w}");
+            }
+        }
     }
 
     #[test]
