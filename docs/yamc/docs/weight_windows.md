@@ -273,17 +273,22 @@ to their time limit.
 The groups' windows are aligned to the windows of one group, the flux summed
 over every energy. Each group takes the shape of its own extrapolated flux
 only in the voxels where that extrapolation is in its attenuation regime, the
-asymptotic flux no higher than the fiducial one, and the windows of one group
-elsewhere. Neutrons slowed down by collisions (thermal and epithermal, and in
-concrete everything below about 1 MeV) grow with density in the passes
-instead of falling, by 4 to 20 times between the two densities, and raising
-that growth to the power ``N - 1`` turns their shape into nonsense. Where it
-is used, a group's own shape is scaled to agree with the one-group windows on
-a flux-weighted log average, so a particle changing group is neither split nor
-rouletted on average. Then adjacent groups are merged, from the lowest energy
-up, while in every voxel where each takes its own shape (with a relative
-error below 30%) the merged groups' windows stay within ``ratio`` of each
-other.
+asymptotic flux no higher than the fiducial one, and resolved, with a relative
+error below 100%; it takes the windows of one group elsewhere. Neutrons slowed
+down by collisions (thermal and epithermal, and in concrete everything below
+about 1 MeV) grow with density in the passes instead of falling, by 4 to 20
+times between the two densities, and raising that growth to the power
+``N - 1`` turns their shape into nonsense. A group few histories reach is as bad:
+the same power turns a few percent of noise into windows orders of magnitude
+out. On a coupled steel and concrete shield given 40 s on 4 threads,
+neighbouring photon groups' windows sat up to 1e10 times apart, and the run
+under them split nearly every history to the budget, until such groups
+borrowed the one-group windows. Where it is used, a group's own shape is
+scaled to agree with the one-group windows on a flux-weighted log average, so
+a particle changing group is neither split nor rouletted on average. Then
+adjacent groups are merged, from the lowest energy up, while in every voxel
+where each takes its own shape (with a relative error below 30%) the merged
+groups' windows stay within ``ratio`` of each other.
 
 The same alignment applies to groups given in ``energy_bins``. Groups each
 scaled to its own flux peak, as generation did before, sat 10 to 200 times
