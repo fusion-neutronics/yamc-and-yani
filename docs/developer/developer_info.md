@@ -71,10 +71,11 @@ declares every file under `tests/` as a module (`autotests = false`): linking on
 binary per file used to take most of the test build. A new test file is a line
 there, `#[path = "my_test.rs"] mod my_test;`, and runs as
 `cargo test -p <crate> --test integration my_test::`. A file that changes
-process-wide state (`Config::global()`, `set_storage`, the cache root, the
-working directory, a panic hook, environment variables) is instead a `[[test]]`
-of its own in the crate's `Cargo.toml`, because `cargo test` runs a binary's
-tests as threads of one process. `every_test_file_is_built` fails for a file in
+process-wide state (`Config::global()`, `set_storage` or a `WasmSimulation`,
+which installs one, the cache root, the working directory, a panic hook,
+environment variables) is instead a `[[test]]` of its own in the crate's
+`Cargo.toml`, because `cargo test` runs a binary's tests as threads of one
+process. `every_test_file_is_built` fails for a file in
 neither place.
 
 yamc-plot's `browser_surface_eval` tests run the browser views' JavaScript

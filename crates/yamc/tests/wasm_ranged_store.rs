@@ -22,7 +22,8 @@
 
 #![cfg(feature = "wasm")]
 
-use crate::li6_model;
+#[path = "common/li6_model.rs"]
+mod li6_model;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

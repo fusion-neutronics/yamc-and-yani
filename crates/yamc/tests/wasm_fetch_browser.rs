@@ -20,7 +20,8 @@
 
 #![cfg(all(feature = "wasm", target_arch = "wasm32"))]
 
-use crate::li6_model;
+#[path = "common/li6_model.rs"]
+mod li6_model;
 
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;

@@ -245,3 +245,28 @@ path = "tests/transport_temperature_scope.rs"
 [[test]]
 name = "wasm_thermal_store"
 path = "tests/wasm_thermal_store.rs"
+
+[[test]]
+name = "wasm_fetch_browser"
+path = "tests/wasm_fetch_browser.rs"
+required-features = ["wasm"]
+
+[[test]]
+name = "wasm_ranged_store"
+path = "tests/wasm_ranged_store.rs"
+required-features = ["wasm"]
+
+[[test]]
+name = "wasm_sample_slice"
+path = "tests/wasm_sample_slice.rs"
+required-features = ["wasm"]
+
+[[test]]
+name = "wasm_simulation"
+path = "tests/wasm_simulation.rs"
+required-features = ["wasm"]
+
+[[test]]
+name = "wasm_simulation_natural_li"
+path = "tests/wasm_simulation_natural_li.rs"
+required-features = ["wasm"]

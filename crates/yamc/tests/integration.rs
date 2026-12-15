@@ -6,7 +6,8 @@
 //! A file that changes process-wide state (the global nuclear-data config, the
 //! storage backend, the cache root, ...) is a `[[test]]` of its own in
 //! Cargo.toml instead: `cargo test` runs a binary's tests as threads of one
-//! process. `every_test_file_is_built` below fails for a file that is neither.
+//! process. That includes every `wasm_*` file: `WasmSimulation::new()`
+//! installs its own storage backend. `every_test_file_is_built` below fails for a file that is neither.
 
 // Files written as crate roots wrap their tests in `mod <file name>`.
 #![allow(clippy::module_inception)]
@@ -15,10 +16,6 @@
 // used depends on the features and the OS, since many users are `cfg`-gated.
 #[allow(dead_code)]
 mod common;
-#[allow(dead_code)]
-#[cfg(feature = "wasm")]
-#[path = "common/li6_model.rs"]
-mod li6_model;
 
 #[path = "absorption_leakage_filters.rs"]
 mod absorption_leakage_filters;
@@ -372,16 +369,6 @@ mod urr_capture_photons;
 mod urr_fissile_capture;
 #[path = "urr_nuclide_bins_sum_to_total.rs"]
 mod urr_nuclide_bins_sum_to_total;
-#[path = "wasm_fetch_browser.rs"]
-mod wasm_fetch_browser;
-#[path = "wasm_ranged_store.rs"]
-mod wasm_ranged_store;
-#[path = "wasm_sample_slice.rs"]
-mod wasm_sample_slice;
-#[path = "wasm_simulation.rs"]
-mod wasm_simulation;
-#[path = "wasm_simulation_natural_li.rs"]
-mod wasm_simulation_natural_li;
 #[path = "weight_window_generation_reproducible.rs"]
 mod weight_window_generation_reproducible;
 #[path = "woodcock_mesh_geometry.rs"]
