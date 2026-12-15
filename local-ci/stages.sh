@@ -128,7 +128,9 @@ PY
 
     step stubs and typing; venv stubs 3.12 maturin pyright mypy pip
     (cd packages/yamc && maturin develop)
-    python scripts/build_stubs.py
+    # stub_gen links libpython, which uv's Python keeps outside the loader's path.
+    LD_LIBRARY_PATH=$(python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))') \
+        python scripts/build_stubs.py
     local stubs=(packages/yamc/python/yamc/_core/ packages/yani/python/yani/_core/)
     [ -z "$(git status --porcelain -- "${stubs[@]}")" ] ||
         { git status --short -- "${stubs[@]}"; echo "stubs are out of date: run python scripts/build_stubs.py and commit them" >&2; exit 1; }
