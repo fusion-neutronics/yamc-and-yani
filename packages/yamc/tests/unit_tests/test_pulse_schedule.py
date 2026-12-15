@@ -41,7 +41,7 @@ def _run_decay_photons(source):
     radionuclides = yamc.Model(geometry=geom, source=source).radionuclides()
     tally = yamc.Tally(
         scores=["flux"], name="dp", cells=cell, particle="photon",
-        energy_group_structure="CCFE-24-PHOTON", parent_nuclides=radionuclides,
+        energy_bins="CCFE-24-PHOTON", parent_nuclides=radionuclides,
     )
     model = yamc.Model(
         geometry=geom, tallies=[tally], source=source,

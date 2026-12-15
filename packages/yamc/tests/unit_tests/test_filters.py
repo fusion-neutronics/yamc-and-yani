@@ -183,8 +183,8 @@ def test_tally_with_energy_bins_and_cells():
 
 
 def test_tally_energy_groups_kwarg():
-    """Test creating Tally with energy_group_structure='VITAMIN-J-175'."""
-    tally = mmc.Tally(energy_group_structure='VITAMIN-J-175')
+    """Test creating Tally with energy_bins='VITAMIN-J-175'."""
+    tally = mmc.Tally(energy_bins='VITAMIN-J-175')
 
     bins = tally.energy_bins
     assert bins is not None
@@ -198,12 +198,12 @@ def test_tally_energy_groups_kwarg():
 
 
 def test_tally_energy_groups_invalid():
-    """Test that invalid energy_group_structure raises ValueError."""
+    """Test that invalid energy_bins group name raises ValueError."""
     with pytest.raises(ValueError, match="Unknown group structure"):
-        mmc.Tally(energy_group_structure='INVALID-STRUCTURE')
+        mmc.Tally(energy_bins='INVALID-STRUCTURE')
 
     try:
-        mmc.Tally(energy_group_structure='NONEXISTENT')
+        mmc.Tally(energy_bins='NONEXISTENT')
     except ValueError as e:
         error_msg = str(e)
         assert 'NONEXISTENT' in error_msg
@@ -211,21 +211,21 @@ def test_tally_energy_groups_invalid():
 
 
 def test_tally_energy_groups_case_sensitive():
-    """Test that energy_group_structure names are case-sensitive."""
+    """Test that group structure names are case-sensitive."""
     with pytest.raises(ValueError):
-        mmc.Tally(energy_group_structure='vitamin-j-175')
+        mmc.Tally(energy_bins='vitamin-j-175')
 
     with pytest.raises(ValueError):
-        mmc.Tally(energy_group_structure='VITAMIN-j-175')
+        mmc.Tally(energy_bins='VITAMIN-j-175')
 
 
 def test_tally_energy_groups_with_cells():
-    """Test using energy_group_structure in a tally with a cells kwarg."""
+    """Test using a group structure name in a tally with a cells kwarg."""
     sphere = mmc.Sphere(surface_id=1, x0=0.0, y0=0.0, z0=0.0, radius=2.0, boundary='vacuum')
     region = sphere.below
     cell = mmc.Cell(region, 42, "test_cell")
 
-    tally = mmc.Tally(cells=cell, energy_group_structure='VITAMIN-J-175', scores=['flux'])
+    tally = mmc.Tally(cells=cell, energy_bins='VITAMIN-J-175', scores=['flux'])
 
     assert tally.cells == [42]
     bins = tally.energy_bins
@@ -233,10 +233,10 @@ def test_tally_energy_groups_with_cells():
     assert len(bins) == 176
 
 
-def test_tally_energy_bins_and_groups_mutually_exclusive():
-    """Test that energy_bins and energy_group_structure cannot be used together."""
-    with pytest.raises(ValueError, match="mutually exclusive"):
-        mmc.Tally(energy_bins=[0.0, 1e6, 20e6], energy_group_structure='VITAMIN-J-175')
+def test_tally_energy_bins_wrong_type():
+    """energy_bins that is neither edges nor a name is a TypeError naming both forms."""
+    with pytest.raises(TypeError, match="built-in group structure"):
+        mmc.Tally(energy_bins=42)
 
 
 def test_tally_energy_bins_lethargy_bin_width():
@@ -254,7 +254,7 @@ def test_tally_energy_bins_lethargy_bin_width():
     for w in widths:
         assert abs(w - 1.0) < 1e-12
 
-    tally175 = mmc.Tally(energy_group_structure='VITAMIN-J-175')
+    tally175 = mmc.Tally(energy_bins='VITAMIN-J-175')
     bins175 = tally175.energy_bins
     widths175 = [math.log10(bins175[i+1] / bins175[i]) for i in range(len(bins175) - 1)]
     assert len(widths175) == 175
