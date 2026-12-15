@@ -14,7 +14,9 @@ The checkout, uncommitted work included, is copied into the container, so the
 run never writes to it and your own toolchains, venvs and cargo config play no
 part. Builds, nuclear-data fixtures and downloads persist in Docker volumes, so
 only the first run is slow; `docker volume rm yamc-ci-cache yamc-ci-cargo
-yamc-ci-cargo-git` starts from cold.
+yamc-ci-cargo-git` starts from cold. Give Docker about 80 GB of disk: the image
+is 7 GB and the cache volume passes 50 GB, most of it the debug build the Rust
+tests link (CI frees 25 GB on its runner for the same reason).
 
 | stage     | copies                                                                 |
 |-----------|------------------------------------------------------------------------|
