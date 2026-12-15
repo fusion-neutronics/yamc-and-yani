@@ -119,7 +119,7 @@ dose = yamc.simulate_shutdown_dose(reactor, schedule, tallies=[dose_tally],
 
 labels = ["end of DD", "end of DT", "1 d cooled", "plug pulled out", "shield up"] \
     + [f"maint. day {d}" for d in range(3, 8)] + ["plug taken away"]
-for label, t, mean, std in zip(labels, dose.times, dose.mean, dose.std_dev):
+for label, t, mean, std in zip(labels, dose.times, dose.mean, dose.standard_deviation):
     print(f"{label:>16}  t={t / 86400:6.1f} d   flux {mean[0]:.3e} +/- {std[0]:.1e} photon-cm/s")
 
 # The plug dominates once it is parked in the hot cell.

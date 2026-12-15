@@ -571,7 +571,11 @@ impl TransmutationResults {
             return Some(UncertaintyBreakdown::default());
         }
         let i = step - 1;
-        let sigma = ensemble.std_dev_at(i).get(nuclide).copied().unwrap_or(0.0);
+        let sigma = ensemble
+            .standard_deviation_at(i)
+            .get(nuclide)
+            .copied()
+            .unwrap_or(0.0);
         let variance = sigma * sigma;
         let by_source: std::collections::BTreeMap<String, f64> = attribution
             .by_source
@@ -1091,7 +1095,7 @@ impl TransmutationResults {
         }
         Some(
             ensemble
-                .std_dev_evolution(nuclide)
+                .standard_deviation_evolution(nuclide)
                 .get(step - 1)
                 .copied()
                 .unwrap_or(0.0),
@@ -1112,7 +1116,7 @@ impl TransmutationResults {
         if step == 0 {
             return Some(0.0);
         }
-        ensemble.std_dev_standard_error_at(step - 1, nuclide)
+        ensemble.standard_deviation_standard_error_at(step - 1, nuclide)
     }
 
     /// The parts of [`Self::get_nuclide_uncertainty`]: the replicas' spread
@@ -1149,7 +1153,7 @@ impl TransmutationResults {
     ) -> Option<Vec<f64>> {
         let ensemble = self.uncertainty.get(&material_id)?;
         let mut out = vec![0.0];
-        out.extend(ensemble.std_dev_evolution(nuclide));
+        out.extend(ensemble.standard_deviation_evolution(nuclide));
         Some(out)
     }
 

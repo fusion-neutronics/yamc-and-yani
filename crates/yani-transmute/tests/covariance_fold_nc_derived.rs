@@ -99,7 +99,7 @@ fn sigma(m: &Material, name: &str, kind: &str, lo: f64, hi: f64) -> (f64, Covera
         .iter()
         .position(|k| k == kind)
         .expect("channel folded");
-    (cov.relative_std_devs()[i], coverage)
+    (cov.relative_standard_deviations()[i], coverage)
 }
 
 /// The NC block the tape states `mt`'s covariance with, as `(c_i, MT_i)`.

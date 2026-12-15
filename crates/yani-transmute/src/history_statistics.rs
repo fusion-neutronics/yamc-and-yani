@@ -586,7 +586,7 @@ pub struct RateLabel {
 /// Every rate here is the one the tally reports: the totals of
 /// `get_reaction_rates` and the final-state partials of `get_partial_rates`,
 /// in 1/s per atom. The covariance is of those estimates, so its diagonal is
-/// each rate's variance and `std_dev` its one-sigma statistical uncertainty.
+/// each rate's variance and `standard_deviation` its one-sigma statistical uncertainty.
 /// The off-diagonal terms are why this is a matrix: rates scored by the same
 /// histories move together, and an inventory built from them inherits that.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
@@ -646,14 +646,14 @@ impl RateCovariance {
     }
 
     /// One-sigma statistical uncertainty of rate `i` [1/s].
-    pub fn std_dev(&self, i: usize) -> f64 {
+    pub fn standard_deviation(&self, i: usize) -> f64 {
         self.covariance(i, i).max(0.0).sqrt()
     }
 
     /// Correlation coefficient of rates `i` and `j`; zero when either has no
     /// spread.
     pub fn correlation(&self, i: usize, j: usize) -> f64 {
-        let d = self.std_dev(i) * self.std_dev(j);
+        let d = self.standard_deviation(i) * self.standard_deviation(j);
         if d > 0.0 {
             self.covariance(i, j) / d
         } else {

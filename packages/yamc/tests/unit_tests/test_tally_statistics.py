@@ -46,7 +46,7 @@ def _tbr_result(particles=5000):
     return model.simulate_transport(**run_kwargs)["tbr"]
 
 
-def test_variance_is_std_dev_squared():
+def test_variance_is_standard_deviation_squared():
     r = _tbr_result()
     assert len(r.variance) == len(r.standard_deviation)
     for v, s in zip(r.variance, r.standard_deviation):

@@ -126,7 +126,7 @@ impl RateCovariance {
 
     /// The relative standard deviation of each rate: the square root of the
     /// diagonal.
-    pub fn relative_std_devs(&self) -> Vec<f64> {
+    pub fn relative_standard_deviations(&self) -> Vec<f64> {
         (0..self.n())
             .map(|i| self.get(i, i).max(0.0).sqrt())
             .collect()

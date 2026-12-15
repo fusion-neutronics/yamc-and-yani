@@ -145,7 +145,7 @@ fn spectra(make: &dyn Fn() -> Material) -> ([f64; 4], [f64; 4], [f64; 4], [f64; 
     let (mut cpu_model, cpu_tally) = model(make());
     cpu_model.simulate_transport(&settings()).unwrap();
     let cpu: [f64; 4] = cpu_tally.get_mean().try_into().unwrap();
-    let sd: [f64; 4] = cpu_tally.get_std_dev().try_into().unwrap();
+    let sd: [f64; 4] = cpu_tally.get_standard_deviation().try_into().unwrap();
 
     let (mut gpu_model, gpu_tally) = model(make());
     yamc::gpu::run_on_gpu(&mut gpu_model, &settings()).expect("GPU transport");

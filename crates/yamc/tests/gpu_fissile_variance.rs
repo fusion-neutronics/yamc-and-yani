@@ -11,10 +11,10 @@
 //!
 //! Two on-hardware checks on a sub-critical fixed-source actinide sphere:
 //!
-//! 1. `fissile_gpu_cpu_per_history_std_dev_parity` -- the GPU per-source
-//!    std_dev matches the CPU per-history std_dev within Monte-Carlo tolerance
+//! 1. `fissile_gpu_cpu_per_history_standard_deviation_parity` -- the GPU per-source
+//!    standard_deviation matches the CPU per-history standard_deviation within Monte-Carlo tolerance
 //!    (fission multiplication makes the per-source variance non-trivial, so a
-//!    broken source-grouping would show up as a biased std_dev). The reported
+//!    broken source-grouping would show up as a biased standard_deviation). The reported
 //!    `n_histories` reflects SOURCE neutrons, not source + progeny.
 //! 2. `fissile_total_particles_invariance` -- the per-source stream is
 //!    invariant to `total_particles`: the source neutrons of an N run and the
@@ -174,16 +174,16 @@ fn run_gpu_retry(model: &mut Model, settings: &TransportSettings) -> Result<GpuR
 }
 
 #[test]
-fn fissile_gpu_cpu_per_history_std_dev_parity() {
+fn fissile_gpu_cpu_per_history_standard_deviation_parity() {
     if !data_present(NUCLIDE) || !gpu_available() {
-        eprintln!("skipping fissile std_dev parity: data/GPU absent");
+        eprintln!("skipping fissile standard_deviation parity: data/GPU absent");
         return;
     }
-    // Enough source neutrons that the std_dev estimate is well-resolved on both
+    // Enough source neutrons that the standard_deviation estimate is well-resolved on both
     // backends. The GPU flux MEAN matches the CPU within Monte-Carlo noise
     // ((n,xn)-multiplied progeny weight is carried; see
     // fissile_nxn_progeny_weight_carried).
-    // The per-source std_dev, however, still runs ~20% high: that is the
+    // The per-source standard_deviation, however, still runs ~20% high: that is the
     // per-source estimator itself (one variance sample = a source neutron plus
     // all its descendants, quantised then squared once per source), a
     // conservative characteristic, NOT a mean bias. The std bands below are
@@ -199,7 +199,7 @@ fn fissile_gpu_cpu_per_history_std_dev_parity() {
     let (mut cpu_model, cs) = build_model(gc, vec![Arc::clone(&cpu_t)], total);
     cpu_model.simulate_transport(&cs).expect("CPU run failed");
     let cpu_mean = cpu_t.get_mean().to_vec();
-    let cpu_sd = cpu_t.get_std_dev().to_vec();
+    let cpu_sd = cpu_t.get_standard_deviation().to_vec();
 
     // GPU (batch-free per-source sum + host square).
     let (gg, cg) = fissile_sphere();
@@ -207,7 +207,7 @@ fn fissile_gpu_cpu_per_history_std_dev_parity() {
     let (mut gpu_model, gs) = build_model(gg, vec![Arc::clone(&gpu_t)], total);
     let gpu_res = run_gpu_retry(&mut gpu_model, &gs).expect("GPU run failed");
     let gpu_mean = gpu_t.get_mean().to_vec();
-    let gpu_sd = gpu_t.get_std_dev().to_vec();
+    let gpu_sd = gpu_t.get_standard_deviation().to_vec();
 
     // n_histories must be the SOURCE-neutron count, not source + progeny.
     assert_eq!(
@@ -240,7 +240,7 @@ fn fissile_gpu_cpu_per_history_std_dev_parity() {
         );
         assert!(
             (0.4..=2.5).contains(&sd_ratio),
-            "bin {i}: fissile GPU/CPU std_dev ratio {sd_ratio:.3} out of [0.4, 2.5] \
+            "bin {i}: fissile GPU/CPU standard_deviation ratio {sd_ratio:.3} out of [0.4, 2.5] \
              (per-source grouping likely broken)"
         );
     }
@@ -252,7 +252,7 @@ fn fissile_gpu_cpu_per_history_std_dev_parity() {
     sd_ratios.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let median = sd_ratios[sd_ratios.len() / 2];
     eprintln!(
-        "fissile median GPU/CPU std_dev ratio = {median:.3} over {} bins; worst mean dev {:.1}%",
+        "fissile median GPU/CPU standard_deviation ratio = {median:.3} over {} bins; worst mean dev {:.1}%",
         sd_ratios.len(),
         100.0 * worst_mean_dev
     );
@@ -260,7 +260,7 @@ fn fissile_gpu_cpu_per_history_std_dev_parity() {
     // enough to catch a broken grouping (which lands far outside).
     assert!(
         (0.7..=1.4).contains(&median),
-        "fissile median GPU/CPU std_dev ratio {median:.3} outside [0.7, 1.4] (per-source grouping broken)"
+        "fissile median GPU/CPU standard_deviation ratio {median:.3} outside [0.7, 1.4] (per-source grouping broken)"
     );
     // The mean must match the CPU (== OpenMC) within MC noise (dropping the
     // (n,xn) progeny weight reads ~4-5% low).

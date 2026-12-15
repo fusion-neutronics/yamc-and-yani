@@ -169,11 +169,11 @@ INJECTED_METHODS: dict[str, list[tuple[str, str]]] = {
     ],
     "TallyResult": [
         ("to_xarray", _m(
-            'to_xarray(self, field: typing.Literal["mean", "std_dev", "rel_err", "variance", "count"] = "mean") -> typing.Any',
+            'to_xarray(self, field: typing.Literal["mean", "standard_deviation", "rel_err", "variance", "count"] = "mean") -> typing.Any',
             "Return one tally field as a labelled xarray.DataArray, its unit in attrs['units']. Requires xarray (pip install yamc[xarray]).")),
         ("to_dataset", _m(
             "to_dataset(self) -> typing.Any",
-            "Return mean/std_dev/rel_err as one labelled xarray.Dataset, each with attrs['units']. Requires xarray.")),
+            "Return mean/standard_deviation/rel_err as one labelled xarray.Dataset, each with attrs['units']. Requires xarray.")),
         ("to_vtkhdf", _m(
             'to_vtkhdf(self, filename: builtins.str, *, scores: typing.Optional[typing.Sequence[builtins.int | builtins.str]] = None, datasets: typing.Sequence[builtins.str] = ("mean", "standard_deviation", "relative_error"), sum_energy: builtins.bool = True, sum_nuclides: builtins.bool = True, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
             "Write this mesh tally result to a VTK-HDF file for ParaView, values in this result's units (convert with to() first, e.g. to('W/m3')), each dataset with attrs['units'].")),

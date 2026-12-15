@@ -6,7 +6,7 @@
 //! per-source direct-to-`src_acc` variance) and must reproduce the CPU mesh
 //! tally. This test runs the SAME single-nuclide sphere model on the CPU
 //! (`simulate_transport`) and the GPU (`run_on_gpu`) and compares the per-voxel
-//! flux mean and std_dev, for a full-2pi mesh and a central-hole mesh (whose
+//! flux mean and standard_deviation, for a full-2pi mesh and a central-hole mesh (whose
 //! source-at-origin tracks all enter through the inner shell, exercising the
 //! `first_entry` re-entry path).
 //!
@@ -161,7 +161,7 @@ fn assert_cyl_parity(mesh: CylindricalMesh, total: usize, label: &str, worst_dev
         .simulate_transport(&csettings)
         .expect("CPU run failed");
     let cpu_mean = cpu_t.get_mean().to_vec();
-    let cpu_sd = cpu_t.get_std_dev().to_vec();
+    let cpu_sd = cpu_t.get_standard_deviation().to_vec();
 
     // GPU.
     let gpu_t = cyl_mesh_flux_tally(mesh);
@@ -172,7 +172,7 @@ fn assert_cyl_parity(mesh: CylindricalMesh, total: usize, label: &str, worst_dev
     );
     run_gpu_retry(&mut gpu_model, &gsettings).expect("GPU run failed");
     let gpu_mean = gpu_t.get_mean().to_vec();
-    let gpu_sd = gpu_t.get_std_dev().to_vec();
+    let gpu_sd = gpu_t.get_standard_deviation().to_vec();
 
     assert_eq!(cpu_mean.len(), n_voxels, "{label}: voxel count");
     assert_eq!(
@@ -216,7 +216,7 @@ fn assert_cyl_parity(mesh: CylindricalMesh, total: usize, label: &str, worst_dev
     let median_sd = sd_ratios[sd_ratios.len() / 2];
     eprintln!(
         "[{label}] per-voxel: {n_checked} well-populated voxels, worst mean dev {:.1}%, \
-         median GPU/CPU std_dev ratio {median_sd:.3}",
+         median GPU/CPU standard_deviation ratio {median_sd:.3}",
         100.0 * worst_mean_dev
     );
     assert!(
@@ -227,7 +227,7 @@ fn assert_cyl_parity(mesh: CylindricalMesh, total: usize, label: &str, worst_dev
     );
     assert!(
         (0.85..=1.18).contains(&median_sd),
-        "{label}: median GPU/CPU std_dev ratio {median_sd:.3} not near 1"
+        "{label}: median GPU/CPU standard_deviation ratio {median_sd:.3} not near 1"
     );
 }
 

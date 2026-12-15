@@ -90,7 +90,12 @@ fn fluxes(
             ..Default::default()
         })
         .unwrap_or_else(|e| panic!("{mode:?} run failed: {e}"));
-    [0, 1].map(|i| (tallies[i].get_mean()[0], tallies[i].get_std_dev()[0]))
+    [0, 1].map(|i| {
+        (
+            tallies[i].get_mean()[0],
+            tallies[i].get_standard_deviation()[0],
+        )
+    })
 }
 
 #[test]
@@ -151,7 +156,7 @@ fn delta_tracking_reaches_a_mesh_from_a_source_outside_it() {
                 ..Default::default()
             })
             .unwrap_or_else(|e| panic!("{mode:?} run failed: {e}"));
-        (tally.get_mean()[0], tally.get_std_dev()[0])
+        (tally.get_mean()[0], tally.get_standard_deviation()[0])
     };
     let (reference, reference_sd) = flux(TrackingMode::Surface, 1);
     for (mode, seed) in [(TrackingMode::Woodcock, 2), (TrackingMode::Hybrid, 3)] {

@@ -8,7 +8,7 @@
 //! state via splitmix64 (`expand_seed`) at history start, identically on
 //! CPU and GPU, so the two backends consume the same stream. The original
 //! GPU port used a 32-bit-state PCG; its marginal rare-tail
-//! equidistribution inflated std_dev on rare tallies, which is why the
+//! equidistribution inflated standard_deviation on rare tallies, which is why the
 //! state is 64-bit now.
 //!
 //! `GpuRng::next_u32` here is the byte-for-byte reference for the

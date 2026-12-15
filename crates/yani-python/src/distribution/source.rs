@@ -184,7 +184,11 @@ fn source_repr(name: &str, src: &Source, strength: f64) -> String {
             format!("Uniform(low={}, high={})", u.a(), u.b())
         }
         SourceEnergyDistribution::Normal(n) => {
-            format!("Normal(mean={}, std_dev={})", n.mean_val(), n.std_dev())
+            format!(
+                "Normal(mean={}, standard_deviation={})",
+                n.mean_val(),
+                n.standard_deviation()
+            )
         }
     };
     let strength_str = if (strength - 1.0).abs() > f64::EPSILON {

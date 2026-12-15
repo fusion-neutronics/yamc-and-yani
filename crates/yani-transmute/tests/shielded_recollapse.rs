@@ -77,7 +77,10 @@ fn spectra(sigma: Option<f64>) -> Vec<MultigroupSpectrum> {
         boundaries: GROUPS.to_vec(),
         masses: FLUX.iter().map(|f| f / total).collect(),
         flux_error: sigma.map(|s| {
-            yani_transmute::flux_uncertainty::FluxError::RelativeStdDev(vec![s; FLUX.len()])
+            yani_transmute::flux_uncertainty::FluxError::RelativeStandardDeviation(vec![
+                s;
+                FLUX.len()
+            ])
         }),
     }]
 }

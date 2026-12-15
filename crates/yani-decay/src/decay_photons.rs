@@ -109,7 +109,7 @@ pub fn time_correction_factors(
     Ok(tcf)
 }
 
-/// Corrected `(means, std_devs)` with one flat row per requested timestep.
+/// Corrected `(means, standard_deviations)` with one flat row per requested timestep.
 pub type CorrectedSteps = (Vec<Vec<f64>>, Vec<Vec<f64>>);
 
 /// Apply time correction factors to decay-photon tally results, for the
@@ -119,21 +119,21 @@ pub type CorrectedSteps = (Vec<Vec<f64>>, Vec<Vec<f64>>);
 ///
 /// `steps` lists which TCF timestep indices to evaluate (e.g. `[0]` for the
 /// baseline, the last index for end-of-cooling, or any subset). Returns one
-/// corrected `(mean, std_dev)` row per entry in `steps`, in the same order.
+/// corrected `(mean, standard_deviation)` row per entry in `steps`, in the same order.
 /// Each row is a flat array:
 /// - `sum_nuclides == true`:  length `n_scores * n_em_bins` (summed over the
 ///   parent dimension, uncertainties propagated in quadrature).
 /// - `sum_nuclides == false`: length `n_parent_bins * n_scores * n_em_bins`,
 ///   ordered parent -> score -> em.
 ///
-/// The input `mean`/`std_dev` arrays are validated and the bin layout parsed
+/// The input `mean`/`standard_deviation` arrays are validated and the bin layout parsed
 /// once, then reused across all requested steps -- so callers get many cooling
 /// steps without re-marshalling the (potentially large) tally arrays per step.
 /// A `step` beyond a nuclide's TCF length simply contributes nothing for that
 /// nuclide.
 pub fn apply_time_correction(
     mean: &[f64],
-    std_dev: &[f64],
+    standard_deviation: &[f64],
     nuclides: &[String],
     n_scores: usize,
     tcf: &HashMap<String, Vec<f64>>,
@@ -143,8 +143,8 @@ pub fn apply_time_correction(
     let n_parent_bins = nuclides.len();
     let n_total_bins = mean.len();
 
-    if n_total_bins != std_dev.len() {
-        return Err("mean and std_dev must have the same length".to_string());
+    if n_total_bins != standard_deviation.len() {
+        return Err("mean and standard_deviation must have the same length".to_string());
     }
 
     if n_scores == 0 {
@@ -189,7 +189,7 @@ pub fn apply_time_correction(
     for &step in steps {
         let (m, s) = apply_one_step(
             mean,
-            std_dev,
+            standard_deviation,
             nuclides,
             n_scores,
             n_parent_bins,
@@ -211,7 +211,7 @@ pub fn apply_time_correction(
 #[allow(clippy::too_many_arguments)]
 fn apply_one_step(
     mean: &[f64],
-    std_dev: &[f64],
+    standard_deviation: &[f64],
     nuclides: &[String],
     n_scores: usize,
     n_parent_bins: usize,
@@ -242,7 +242,7 @@ fn apply_one_step(
 
                 for k in 0..n_em_bins {
                     let val = mean[start + k] * factor;
-                    let sd = std_dev[start + k] * factor;
+                    let sd = standard_deviation[start + k] * factor;
                     total_mean[out_start + k] += val;
                     total_std_sq[out_start + k] += sd * sd;
                 }
@@ -273,7 +273,7 @@ fn apply_one_step(
 
                 for k in 0..n_em_bins {
                     corrected_mean[out_start + k] = mean[in_start + k] * factor;
-                    corrected_std[out_start + k] = std_dev[in_start + k] * factor;
+                    corrected_std[out_start + k] = standard_deviation[in_start + k] * factor;
                 }
             }
         }
@@ -618,14 +618,22 @@ mod tests {
     fn test_apply_tcf_sum_nuclides() {
         // 1 score, 2 parent nuclides, 3 energy*mesh bins
         let mean = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-        let std_dev = vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
+        let standard_deviation = vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
         let nuclides = vec!["Mn56".to_string(), "Co60".to_string()];
         let mut tcf = HashMap::new();
         tcf.insert("Mn56".to_string(), vec![0.0, 2.0]);
         tcf.insert("Co60".to_string(), vec![0.0, 3.0]);
 
-        let (cm, cs) =
-            apply_time_correction(&mean, &std_dev, &nuclides, 1, &tcf, &[0, 1], true).unwrap();
+        let (cm, cs) = apply_time_correction(
+            &mean,
+            &standard_deviation,
+            &nuclides,
+            1,
+            &tcf,
+            &[0, 1],
+            true,
+        )
+        .unwrap();
         // One row per requested step (here 2: baseline + one step).
         assert_eq!(cm.len(), 2);
         assert_eq!(cs.len(), 2);
@@ -652,12 +660,20 @@ mod tests {
         // dimension to one bin, so the mean holds n_scores * n_em_bins entries;
         // the corrected result must be all zeros of that shape, not an error.
         let mean = vec![0.0, 0.0, 0.0]; // 1 score, collapsed parent (1), 3 em bins
-        let std_dev = vec![0.0, 0.0, 0.0];
+        let standard_deviation = vec![0.0, 0.0, 0.0];
         let nuclides: Vec<String> = vec![];
         let tcf = HashMap::new();
 
-        let (cm, cs) =
-            apply_time_correction(&mean, &std_dev, &nuclides, 1, &tcf, &[0, 1], true).unwrap();
+        let (cm, cs) = apply_time_correction(
+            &mean,
+            &standard_deviation,
+            &nuclides,
+            1,
+            &tcf,
+            &[0, 1],
+            true,
+        )
+        .unwrap();
         assert_eq!(cm.len(), 2);
         assert_eq!(cs.len(), 2);
         for row in cm.iter().chain(cs.iter()) {
@@ -667,7 +683,8 @@ mod tests {
 
         // Non-sum form has no parent slices, so each row is empty.
         let (per_nuc, _) =
-            apply_time_correction(&mean, &std_dev, &nuclides, 1, &tcf, &[1], false).unwrap();
+            apply_time_correction(&mean, &standard_deviation, &nuclides, 1, &tcf, &[1], false)
+                .unwrap();
         assert_eq!(per_nuc.len(), 1);
         assert!(per_nuc[0].is_empty());
     }
@@ -675,7 +692,7 @@ mod tests {
     #[test]
     fn test_apply_tcf_no_sum() {
         let mean = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-        let std_dev = vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
+        let standard_deviation = vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
         let nuclides = vec!["Mn56".to_string(), "Co60".to_string()];
         let mut tcf = HashMap::new();
         tcf.insert("Mn56".to_string(), vec![0.0, 2.0]);
@@ -683,7 +700,8 @@ mod tests {
 
         // Request only the single non-baseline step.
         let (cm, _cs) =
-            apply_time_correction(&mean, &std_dev, &nuclides, 1, &tcf, &[1], false).unwrap();
+            apply_time_correction(&mean, &standard_deviation, &nuclides, 1, &tcf, &[1], false)
+                .unwrap();
         assert_eq!(cm.len(), 1);
         let cm = &cm[0];
 
@@ -703,13 +721,21 @@ mod tests {
     fn test_apply_tcf_multiple_steps() {
         // One call returns one row per requested step, in the given order.
         let mean = vec![1.0, 2.0];
-        let std_dev = vec![0.1, 0.2];
+        let standard_deviation = vec![0.1, 0.2];
         let nuclides = vec!["Mn56".to_string()];
         let mut tcf = HashMap::new();
         tcf.insert("Mn56".to_string(), vec![0.0, 5.0, 10.0]);
 
-        let (cm, _) =
-            apply_time_correction(&mean, &std_dev, &nuclides, 1, &tcf, &[0, 1, 2], true).unwrap();
+        let (cm, _) = apply_time_correction(
+            &mean,
+            &standard_deviation,
+            &nuclides,
+            1,
+            &tcf,
+            &[0, 1, 2],
+            true,
+        )
+        .unwrap();
 
         // 3 steps -> 3 rows, each scaled by the matching TCF factor.
         assert_eq!(cm.len(), 3);
@@ -725,13 +751,21 @@ mod tests {
     fn test_apply_tcf_step_subset_order_preserved() {
         // A subset in a custom order returns rows in that order.
         let mean = vec![1.0, 2.0];
-        let std_dev = vec![0.1, 0.2];
+        let standard_deviation = vec![0.1, 0.2];
         let nuclides = vec!["Mn56".to_string()];
         let mut tcf = HashMap::new();
         tcf.insert("Mn56".to_string(), vec![0.0, 5.0, 10.0]);
 
-        let (cm, _) =
-            apply_time_correction(&mean, &std_dev, &nuclides, 1, &tcf, &[2, 0], true).unwrap();
+        let (cm, _) = apply_time_correction(
+            &mean,
+            &standard_deviation,
+            &nuclides,
+            1,
+            &tcf,
+            &[2, 0],
+            true,
+        )
+        .unwrap();
         assert_eq!(cm.len(), 2);
         assert!((cm[0][0] - 10.0).abs() < 1e-10); // step 2 first
         assert!((cm[1][0] - 0.0).abs() < 1e-10); // step 0 second

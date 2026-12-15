@@ -126,7 +126,7 @@ fn run_beam(mode: TrackingMode, estimator: yamc_tallies::Estimator) -> (Vec<f64>
         })
         .unwrap();
     let t = &model.tallies[0];
-    (t.get_mean(), t.get_std_dev())
+    (t.get_mean(), t.get_standard_deviation())
 }
 
 /// Bin index for the 1-cm slab containing x (mesh starts at -2).

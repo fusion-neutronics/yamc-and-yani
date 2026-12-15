@@ -147,11 +147,11 @@ tally_result = results[tally]
 
 print("\nTotal flux (all materials):")
 print(f"  mean:    {total_result.mean[0]:.6e}")
-print(f"  std_dev: {total_result.standard_deviation[0]:.6e}")
+print(f"  standard_deviation: {total_result.standard_deviation[0]:.6e}")
 
 print("\nBeryllium cube flux (material filter):")
 print(f"  mean:    {tally_result.mean[0]:.6e}")
-print(f"  std_dev: {tally_result.standard_deviation[0]:.6e}")
+print(f"  standard_deviation: {tally_result.standard_deviation[0]:.6e}")
 
 # ---------------------------------------------------------------------------
 # 8. Plot mesh tally -- interactive Plotly HTML (built-in plotter)

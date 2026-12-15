@@ -104,7 +104,7 @@ impl PyModelTransmutationResults {
     ///     tally: One of the model's tallies.
     ///
     /// Examples:
-    ///     >>> tbr_per_step, std_devs = results.tally_evolution(tbr)
+    ///     >>> tbr_per_step, standard_deviations = results.tally_evolution(tbr)
     fn tally_evolution(&self, tally: PyTally) -> PyResult<(Vec<Vec<f64>>, Vec<Vec<f64>>)> {
         self.tallies
             .evolution(&tally.inner)

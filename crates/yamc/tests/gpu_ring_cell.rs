@@ -178,7 +178,7 @@ fn gpu_accepts_ring_cell_and_matches_cpu() {
     let cpu_tally = Arc::clone(&cpu_model.tallies[0]);
     cpu_model.simulate_transport(&cs).expect("CPU run failed");
     let cpu_mean = cpu_tally.get_mean()[0];
-    let cpu_sd = cpu_tally.get_std_dev()[0];
+    let cpu_sd = cpu_tally.get_standard_deviation()[0];
 
     // GPU: previously errored with CellRegionUnsupported on the ring cell.
     let (mut gpu_model, gs) = build(total);
@@ -201,7 +201,7 @@ fn gpu_accepts_ring_cell_and_matches_cpu() {
     }
     assert!(ok, "GPU rejected the ring geometry: {last}");
     let gpu_mean = gpu_tally.get_mean()[0];
-    let gpu_sd = gpu_tally.get_std_dev()[0];
+    let gpu_sd = gpu_tally.get_standard_deviation()[0];
 
     assert!(
         cpu_mean > 0.0 && gpu_mean > 0.0,

@@ -128,8 +128,14 @@ fn photon_energy_per_capture(
     } else {
         model.simulate_transport(&settings).expect("transport");
     }
-    let (c, sc) = (tallies[0].total_mean(), tallies[0].get_std_dev()[0]);
-    let (h, sh) = (tallies[1].total_mean(), tallies[1].get_std_dev()[0]);
+    let (c, sc) = (
+        tallies[0].total_mean(),
+        tallies[0].get_standard_deviation()[0],
+    );
+    let (h, sh) = (
+        tallies[1].total_mean(),
+        tallies[1].get_standard_deviation()[0],
+    );
     let ratio = h / c;
     (ratio, ((sc / c).powi(2) + (sh / h).powi(2)).sqrt())
 }

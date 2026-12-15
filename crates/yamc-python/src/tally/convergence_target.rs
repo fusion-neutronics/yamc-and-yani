@@ -21,7 +21,7 @@ pub struct PyConvergenceTarget {
 #[gen_stub_pymethods]
 #[pymethods]
 impl PyConvergenceTarget {
-    /// ``metric`` is one of ``"relative_error"``, ``"std_dev"``,
+    /// ``metric`` is one of ``"relative_error"``, ``"standard_deviation"``,
     /// ``"variance_of_variance"`` (all on the tally's total), or
     /// ``"bin_relative_error"``: the relative error that 95% of the tally's
     /// scored bins meet, so a mesh tally converges voxel by voxel rather than
@@ -37,13 +37,13 @@ impl PyConvergenceTarget {
     ) -> PyResult<Self> {
         let metric = match metric.to_ascii_lowercase().as_str() {
             "relative_error" | "rel_err" | "rel" => ConvergenceMetric::RelativeError,
-            "std_dev" | "standard_deviation" | "std" => ConvergenceMetric::StandardDeviation,
+            "standard_deviation" => ConvergenceMetric::StandardDeviation,
             "variance_of_variance" | "vov" => ConvergenceMetric::VarianceOfVariance,
             "bin_relative_error" => ConvergenceMetric::BinRelativeError,
             other => {
                 return Err(pyo3::exceptions::PyValueError::new_err(format!(
                     "unknown convergence metric {other:?}; expected \"relative_error\", \
-                     \"std_dev\", \"variance_of_variance\", or \"bin_relative_error\""
+                     \"standard_deviation\", \"variance_of_variance\", or \"bin_relative_error\""
                 )));
             }
         };
@@ -70,7 +70,7 @@ impl PyConvergenceTarget {
     fn metric(&self) -> &'static str {
         match self.inner.metric {
             ConvergenceMetric::RelativeError => "relative_error",
-            ConvergenceMetric::StandardDeviation => "std_dev",
+            ConvergenceMetric::StandardDeviation => "standard_deviation",
             ConvergenceMetric::VarianceOfVariance => "variance_of_variance",
             ConvergenceMetric::BinRelativeError => "bin_relative_error",
         }

@@ -1136,7 +1136,7 @@ pub struct TallyEstimate {
     /// Per-bin mean.
     pub mean: Vec<f64>,
     /// Per-bin standard error of the mean.
-    pub std_dev: Vec<f64>,
+    pub standard_deviation: Vec<f64>,
     pub n_histories: u64,
 }
 
@@ -1171,16 +1171,16 @@ impl TallyEstimate {
             .zip(&b.mean)
             .map(|(&x, &y)| (na * x + nb * y) / n)
             .collect();
-        let std_dev = a
-            .std_dev
+        let standard_deviation = a
+            .standard_deviation
             .iter()
-            .zip(&b.std_dev)
+            .zip(&b.standard_deviation)
             .map(|(&x, &y)| ((na * x).powi(2) + (nb * y).powi(2)).sqrt() / n)
             .collect();
         Some(TallyEstimate {
             tally: a.tally.clone(),
             mean,
-            std_dev,
+            standard_deviation,
             n_histories: a.n_histories + b.n_histories,
         })
     }
@@ -1220,9 +1220,9 @@ pub fn check_generation_agreement(
         for (b, (((&rm, &rs), &gm), &gs)) in r
             .mean
             .iter()
-            .zip(&r.std_dev)
+            .zip(&r.standard_deviation)
             .zip(&g.mean)
-            .zip(&g.std_dev)
+            .zip(&g.standard_deviation)
             .enumerate()
         {
             // The generation's relative error, scaled from its histories to
@@ -2106,10 +2106,10 @@ mod tests {
 
     #[test]
     fn a_run_that_disagrees_with_its_generation_is_named() {
-        let est = |tally: &str, mean: Vec<f64>, std_dev: Vec<f64>| TallyEstimate {
+        let est = |tally: &str, mean: Vec<f64>, standard_deviation: Vec<f64>| TallyEstimate {
             tally: tally.to_string(),
             mean,
-            std_dev,
+            standard_deviation,
             n_histories: 10_000,
         };
         // Bin 0 agrees, bin 1 sits 10 errors below, bin 2 the generation
@@ -2146,7 +2146,9 @@ mod tests {
         b.n_histories = 300;
         let p = TallyEstimate::pooled(&a, &b).unwrap();
         assert!((p.mean[0] - 1.75).abs() < 1e-12);
-        assert!((p.std_dev[0] - (10.0f64 * 10.0 + 30.0 * 30.0).sqrt() / 400.0).abs() < 1e-12);
+        assert!(
+            (p.standard_deviation[0] - (10.0f64 * 10.0 + 30.0 * 30.0).sqrt() / 400.0).abs() < 1e-12
+        );
         assert_eq!(p.n_histories, 400);
     }
 
@@ -2158,7 +2160,7 @@ mod tests {
         let generation = [TallyEstimate {
             tally: "detector".to_string(),
             mean: vec![1.0],
-            std_dev: vec![0.01],
+            standard_deviation: vec![0.01],
             n_histories: 1_000_000,
         }];
         // In which no history scored: zero with no error.
@@ -2166,7 +2168,7 @@ mod tests {
             [TallyEstimate {
                 tally: "detector".to_string(),
                 mean: vec![0.0],
-                std_dev: vec![0.0],
+                standard_deviation: vec![0.0],
                 n_histories,
             }]
         };

@@ -475,7 +475,7 @@ one `Estimate` per gas nuclide and total at a single step:
 ```python
 gas = results.get_gas_production_uncertainty(material_id=material.id, step=1)
 if gas is not None:                  # None unless data_uncertainty was given
-    gas["He"].nominal, gas["He"].std_dev
+    gas["He"].nominal, gas["He"].standard_deviation
 ```
 
 Each replica's gas is taken from its own inventory against the one initial
@@ -538,7 +538,7 @@ results = iron.transmute(
 )
 dpa = results.get_dpa_uncertainty(material_id=iron.id, step=1)
 if dpa is not None:                 # None unless both were asked for
-    dpa.nominal, dpa.std_dev        # 6.49, 0.158: 2.4%
+    dpa.nominal, dpa.standard_deviation        # 6.49, 0.158: 2.4%
 results.get_damage_energy_uncertainty(material_id=iron.id, step=1, element="Fe")
 ```
 
@@ -1788,7 +1788,7 @@ runs exactly that many and lists what missed all the same, and a transport run
 fixes its count before the transport, 256 at the default target. The photon
 spectrum line by line and the contact dose are not judged, since their dose
 quantity and build-up are chosen when they are read; every `Estimate` carries
-its own `std_dev_standard_error`.
+its own `standard_deviation_standard_error`.
 
 Ctrl-C does not lose the replicas solved so far: the run stops at the end of
 the 64 it is solving and returns results built from those done, with
@@ -1844,7 +1844,7 @@ them:
   this moves the photon spectrum, the contact dose and, through the gamma decay
   energy, which follows each replica's drawn lines in place of a `decay_energy`
   draw, the decay heat. Each of these has a range rather than one spread,
-  `Estimate.std_dev` to `Estimate.std_dev_correlated`, because the decay data
+  `Estimate.standard_deviation` to `Estimate.standard_deviation_correlated`, because the decay data
   do not state how a nuclide's photon intensities are correlated.
 - `fission_yield`: the independent yields of each parent the run gives a
   fission rate, from the DY the evaluation states on each, drawn independently
@@ -1892,7 +1892,7 @@ pulse = yani.Pulse(
     rate=sum(multigroup_flux),
     duration=(1, "h"),
     source=spectrum,
-    flux_std_dev=flux_sigma,
+    flux_standard_deviation=flux_sigma,
 )
 ```
 
@@ -1905,7 +1905,7 @@ A per-bin sigma treats the bins as independent, and a tally's bins are not: the
 same histories score them, so they move together, and a per-bin sigma
 understates the error on any rate that sums over a band of them. Where the
 correlations are known, give the pulse the full covariance of the histogram
-values as `flux_covariance` instead of `flux_std_dev`. It has to be symmetric
+values as `flux_covariance` instead of `flux_standard_deviation`. It has to be symmetric
 and positive semi-definite, and is checked.
 
 Because a zero sigma could mean either "well known" or "nothing published", the
@@ -2094,8 +2094,8 @@ spread on it:
 ```python
 activity = results.get_activity_uncertainty(material_id=mid, step=1)
 activity.nominal                    # the unperturbed run, always present
-activity.mean, activity.std_dev     # None below two replicas
-activity.relative_std_dev
+activity.mean, activity.standard_deviation     # None below two replicas
+activity.relative_standard_deviation
 
 results.get_decay_heat_uncertainty(material_id=mid, step=1)
 results.get_contact_dose_uncertainty(material_id=mid, step=1, units="uSv/h")
@@ -2107,7 +2107,7 @@ correlations between nuclides survive. Building the same number out of the
 per-nuclide sigmas is wrong in a specific direction: evaluating from the mean
 inventory gives no spread at all, and adding sigmas in quadrature double-counts
 a variance that partly cancels, since every Mn56 atom in an irradiated iron foil
-came out of an Fe56 atom. `mean` and `std_dev` are `None` below two replicas,
+came out of an Fe56 atom. `mean` and `standard_deviation` are `None` below two replicas,
 because a spread over one sample is unmeasured rather than zero.
 
 With `displacement_damage=True`, the dpa and damage energy come with a band
@@ -2121,8 +2121,8 @@ union of the lines the unperturbed run and every replica emit:
 ```python
 lines = results.get_decay_photon_spectrum_uncertainty(material_id=mid, step=1)
 for line in lines or []:
-    line.energy, line.nominal, line.std_dev
-    line.energy_mean, line.energy_std_dev  # the energy each replica drew
+    line.energy, line.nominal, line.standard_deviation
+    line.energy_mean, line.energy_standard_deviation  # the energy each replica drew
     line.emitting              # replicas that emitted it at all
 ```
 
@@ -2174,7 +2174,7 @@ parent's decay branching (its whole split) has `None`. The total stays the resam
 On a yamc transport run with the `statistical` source,
 `get_reaction_rate_uncertainty(material_id=mid, step=step)` lists each tallied
 rate with its standard deviation, as `(nuclide, reaction, target, rate,
-std_dev)` in 1/s per atom. The rates were scored by the same histories and are
+standard_deviation)` in 1/s per atom. The rates were scored by the same histories and are
 correlated; the inventory sigmas carry those correlations, and these standard
 deviations alone do not.
 
@@ -2195,18 +2195,18 @@ replica_noise = results.get_nuclide_uncertainty_noise(
 )
 activity_estimate = results.get_activity_uncertainty(material_id=material.id, step=1)
 if activity_estimate is not None:
-  print(activity_estimate.std_dev, activity_estimate.std_dev_range)
+  print(activity_estimate.standard_deviation, activity_estimate.standard_deviation_range)
   print(activity_estimate.replica_spread, activity_estimate.noise_dominated)
 ```
 
 The evolution includes the initial state, matching `get_nuclide_evolution()`.
 Unknown IDs or unavailable uncertainty results return `None`; they do not
 establish zero uncertainty. The noise tuple holds the replica spread and the
-Monte Carlo noise removed from it. `std_dev_range` is `(std_dev,
-std_dev_correlated)`: the spread with a nuclide's decay photon intensities
+Monte Carlo noise removed from it. `standard_deviation_range` is `(standard_deviation,
+standard_deviation_correlated)`: the spread with a nuclide's decay photon intensities
 taken as independent and as fully correlated, which differ only for a quantity
 those intensities enter. How well the sigma itself is settled is
-`std_dev_standard_error`.
+`standard_deviation_standard_error`.
 
 ## Limits worth knowing
 
@@ -2233,7 +2233,7 @@ those intensities enter. How well the sigma itself is settled is
   decay branching ratios, the decay energies, the decay photon lines
   and continuum normalisations, the fission yields, the isomeric branching
   where an evaluation states MF=40, and the flux spectrum
-  when a pulse carries `flux_std_dev` or `flux_covariance`. Without one the
+  when a pulse carries `flux_standard_deviation` or `flux_covariance`. Without one the
   flux is taken as exact, since nothing is transported here. The decay
   branching ratios the draw holds, isomeric splits with no MF=40,
   resonance-parameter covariance (MF=32) neither sampled nor in

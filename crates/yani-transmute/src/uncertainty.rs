@@ -241,7 +241,7 @@ pub struct DataUncertainty {
     /// For a Gaussian output `SE(sigma) / sigma` is about `1 / sqrt(2(n-1))`,
     /// so a target `t` needs about `1 / (2 t^2) + 1` replicas: 201 at 5%, 51
     /// at 10%. A heavy-tailed output needs more (see
-    /// [`std_dev_standard_error`]), and `MAX_SAMPLES` bounds the run, so a
+    /// [`standard_deviation_standard_error`]), and `MAX_SAMPLES` bounds the run, so a
     /// target much below 2.2% (the Gaussian figure at the cap) cannot be met.
     /// What is tracked is listed on [`Ensemble::unconverged`].
     pub convergence: f64,
@@ -460,7 +460,7 @@ pub(crate) fn misses(values: &[f64], convergence: f64) -> Option<Option<f64>> {
     if sigma <= NEGLIGIBLE * mean.abs() || sigma == 0.0 {
         return None;
     }
-    match std_dev_standard_error(values) {
+    match standard_deviation_standard_error(values) {
         None => Some(None),
         Some(se) if se / sigma >= convergence => Some(Some(se / sigma)),
         Some(_) => None,
@@ -953,7 +953,7 @@ pub struct Info {
     /// and a sigma on its lines. The normalisation's sigma is folded into
     /// every dRI there, so how much of them the lines share is not stated, and
     /// these spectra are where most of the range between a photon output's
-    /// `std_dev` and `std_dev_correlated` comes from.
+    /// `standard_deviation` and `standard_deviation_correlated` comes from.
     pub decay_photon_spectra_folded: BTreeMap<String, Vec<String>>,
     /// Reachable unstable nuclides with a decay photon sigma that no draw can
     /// carry: stated on a normalisation, intensity or energy of zero, or not
@@ -1253,7 +1253,7 @@ impl Moments {
     }
 
     /// The sample standard deviation, or zero below two samples.
-    pub(crate) fn std_dev(&self) -> f64 {
+    pub(crate) fn standard_deviation(&self) -> f64 {
         if self.n < 2 {
             return 0.0;
         }
@@ -1522,7 +1522,7 @@ impl Ensemble {
     /// Monte Carlo noise of the replicas removed where it was measured
     /// ([`Self::noise_scale`]): `sqrt(spread^2 - noise^2)`, zero where the
     /// noise is the larger.
-    pub fn std_dev_at(&self, step: usize) -> HashMap<String, f64> {
+    pub fn standard_deviation_at(&self, step: usize) -> HashMap<String, f64> {
         self.moments
             .get(step)
             .map(|m| {
@@ -1534,13 +1534,13 @@ impl Ensemble {
     }
 
     fn removed(&self, step: usize, nuclide: &str, m: &Moments) -> f64 {
-        let s = m.std_dev();
+        let s = m.standard_deviation();
         (s * s - self.noise_variance(step, nuclide)).max(0.0).sqrt()
     }
 
     /// One nuclide's standard deviation across every step, as
-    /// [`Self::std_dev_at`] gives it.
-    pub fn std_dev_evolution(&self, nuclide: &str) -> Vec<f64> {
+    /// [`Self::standard_deviation_at`] gives it.
+    pub fn standard_deviation_evolution(&self, nuclide: &str) -> Vec<f64> {
         self.moments
             .iter()
             .enumerate()
@@ -1556,7 +1556,7 @@ impl Ensemble {
     pub fn replica_spread_evolution(&self, nuclide: &str) -> Vec<f64> {
         self.moments
             .iter()
-            .map(|m| m.get(nuclide).map_or(0.0, Moments::std_dev))
+            .map(|m| m.get(nuclide).map_or(0.0, Moments::standard_deviation))
             .collect()
     }
 
@@ -1569,16 +1569,16 @@ impl Ensemble {
             .collect()
     }
 
-    /// The standard error of a nuclide's [`Self::std_dev_at`] at `step`:
-    /// [`std_dev_standard_error`] of its replicas, or with the noise removed
+    /// The standard error of a nuclide's [`Self::standard_deviation_at`] at `step`:
+    /// [`standard_deviation_standard_error`] of its replicas, or with the noise removed
     /// [`noise_removed_standard_error`].
-    pub fn std_dev_standard_error_at(&self, step: usize, nuclide: &str) -> Option<f64> {
+    pub fn standard_deviation_standard_error_at(&self, step: usize, nuclide: &str) -> Option<f64> {
         let values = self.samples_at(step, nuclide);
         match self.noise_scale() {
             Some(scale) => {
                 noise_removed_standard_error(&values, &self.even_samples_at(step, nuclide), scale)
             }
-            None => std_dev_standard_error(&values),
+            None => standard_deviation_standard_error(&values),
         }
     }
 
@@ -1789,7 +1789,7 @@ impl Ensemble {
     /// `Self::track_derived`. Every step, not only the last, since a cooling
     /// step is often the one read, and an output noisy at one step only keeps
     /// the run going. The judgement is `SE(sigma) / sigma` from
-    /// [`std_dev_standard_error`], so a heavy-tailed output needs more
+    /// [`standard_deviation_standard_error`], so a heavy-tailed output needs more
     /// replicas than a Gaussian one, and with the Monte Carlo noise removed
     /// from [`noise_removed_standard_error`] on the sigma reported. An output
     /// with no spread, or a sigma under `NEGLIGIBLE` of its mean, has
@@ -1845,13 +1845,13 @@ impl Ensemble {
                     step,
                     replica_spread: spread.sqrt(),
                     noise: noise.max(0.0).sqrt(),
-                    std_dev: left.max(0.0).sqrt(),
+                    standard_deviation: left.max(0.0).sqrt(),
                 });
             }
         });
         let share = |n: &NoisyOutput| {
-            if n.std_dev > 0.0 {
-                (n.noise / n.std_dev).powi(2)
+            if n.standard_deviation > 0.0 {
+                (n.noise / n.standard_deviation).powi(2)
             } else {
                 f64::INFINITY
             }
@@ -2451,7 +2451,7 @@ pub(crate) fn set_half_life(cn: &mut yani::ChainNuclide, half_life: f64) {
 /// settled than a Gaussian one at the same count, as it is. Then
 /// `SE(s) = sqrt(Var(s^2)) / (2 s)` to first order. Identical values give
 /// exactly zero.
-pub fn std_dev_standard_error(values: &[f64]) -> Option<f64> {
+pub fn standard_deviation_standard_error(values: &[f64]) -> Option<f64> {
     let n = values.len();
     if n < 4 {
         return None;
@@ -2511,7 +2511,7 @@ pub(crate) fn spread_and_noise(values: &[f64], even: &[f64], scale: f64) -> (f64
 /// The estimate is a mean over replicas of `z_k = n/(n-1) [(y_k - ȳ)^2 -
 /// scale (d_k - d̄)^2]`, so its variance is `S^2(z) / n`, and `SE(sigma) =
 /// SE(V) / (2 sigma)` to first order. Without noise it reduces to the
-/// fourth-moment form [`std_dev_standard_error`] takes.
+/// fourth-moment form [`standard_deviation_standard_error`] takes.
 pub fn noise_removed_standard_error(values: &[f64], even: &[f64], scale: f64) -> Option<f64> {
     let n = values.len();
     if n < 4 || even.len() != n {
@@ -2549,10 +2549,10 @@ pub struct NoisyOutput {
     pub noise: f64,
     /// The standard deviation reported, `sqrt(spread^2 - noise^2)`, zero
     /// where the noise is the larger.
-    pub std_dev: f64,
+    pub standard_deviation: f64,
 }
 
-/// [`std_dev_standard_error`] from the count and the sums of the squared and
+/// [`standard_deviation_standard_error`] from the count and the sums of the squared and
 /// fourth-power deviations from the mean.
 fn standard_error_from_sums(n: f64, m2: f64, m4: f64) -> f64 {
     if m2 <= 0.0 {
@@ -2571,7 +2571,7 @@ fn standard_error_from_sums(n: f64, m2: f64, m4: f64) -> f64 {
 ///
 /// The running central moments to the fourth, updated as Pebay (Sandia
 /// SAND2008-6212, 2008) gives them, so the answer is
-/// [`std_dev_standard_error`]'s on the same values to rounding.
+/// [`standard_deviation_standard_error`]'s on the same values to rounding.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SpreadAccumulator {
     n: u64,
@@ -2599,15 +2599,15 @@ impl SpreadAccumulator {
     }
 
     /// The sample standard deviation, or zero below two values.
-    pub fn std_dev(&self) -> f64 {
+    pub fn standard_deviation(&self) -> f64 {
         if self.n < 2 {
             return 0.0;
         }
         (self.m2 / (self.n - 1) as f64).max(0.0).sqrt()
     }
 
-    /// The standard error of [`Self::std_dev`], or `None` below four values.
-    pub fn std_dev_standard_error(&self) -> Option<f64> {
+    /// The standard error of [`Self::standard_deviation`], or `None` below four values.
+    pub fn standard_deviation_standard_error(&self) -> Option<f64> {
         (self.n >= 4).then(|| standard_error_from_sums(self.n as f64, self.m2, self.m4.max(0.0)))
     }
 }
@@ -2660,12 +2660,12 @@ mod tests {
         let values: Vec<f64> = full.iter().take(2000).copied().collect();
         let halves: Vec<f64> = even.iter().take(2000).copied().collect();
         let (spread, noise) = spread_and_noise(&values, &halves, 3.0);
-        let sigma = e.std_dev_at(0)["X"];
+        let sigma = e.standard_deviation_at(0)["X"];
         assert!((sigma - (spread - noise).sqrt()).abs() < 1e-12);
         assert!((e.replica_spread_evolution("X")[0] - spread.sqrt()).abs() < 1e-12);
         assert!((e.noise_evolution("X")[0] - noise.sqrt()).abs() < 1e-12);
         assert_eq!(
-            e.std_dev_standard_error_at(0, "X"),
+            e.standard_deviation_standard_error_at(0, "X"),
             noise_removed_standard_error(&values, &halves, 3.0)
         );
         // Without the even half nothing is removed.
@@ -2675,7 +2675,7 @@ mod tests {
         }
         plain.fold_absences();
         assert_eq!(plain.noise_scale(), None);
-        assert!((plain.std_dev_at(0)["X"] - spread.sqrt()).abs() < 1e-12);
+        assert!((plain.standard_deviation_at(0)["X"] - spread.sqrt()).abs() < 1e-12);
         assert_eq!(plain.noise_evolution("X"), vec![0.0]);
     }
 
@@ -2700,13 +2700,13 @@ mod tests {
         assert_eq!(noisy[0].output, Output::Density("X".to_string()));
         assert_eq!(noisy[0].step, 1);
         assert!(noisy[0].noise > noisy[0].replica_spread);
-        assert_eq!(noisy[0].std_dev, 0.0);
+        assert_eq!(noisy[0].standard_deviation, 0.0);
     }
 
     #[test]
     fn a_standard_error_needs_four_values_and_is_zero_without_spread() {
-        assert_eq!(std_dev_standard_error(&[1.0, 2.0, 3.0]), None);
-        assert_eq!(std_dev_standard_error(&[2.0; 8]), Some(0.0));
+        assert_eq!(standard_deviation_standard_error(&[1.0, 2.0, 3.0]), None);
+        assert_eq!(standard_deviation_standard_error(&[2.0; 8]), Some(0.0));
     }
 
     #[test]
@@ -2715,7 +2715,7 @@ mod tests {
         // s / sqrt(2(n-1)).
         let mut state = yamc_rng::expand_seed(7);
         let z = crate::covariance_sample::standard_normals(&mut state, 20_000);
-        let se = std_dev_standard_error(&z).unwrap();
+        let se = standard_deviation_standard_error(&z).unwrap();
         let want = 1.0 / (2.0 * 19_999.0_f64).sqrt();
         assert!((se / want - 1.0).abs() < 0.05, "{se} against {want}");
     }
@@ -2729,7 +2729,7 @@ mod tests {
             let m = v.iter().sum::<f64>() / v.len() as f64;
             (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len() - 1) as f64).sqrt()
         };
-        let relative = |v: &[f64]| std_dev_standard_error(v).unwrap() / s(v);
+        let relative = |v: &[f64]| standard_deviation_standard_error(v).unwrap() / s(v);
         assert!(relative(&lognormal) > 1.5 * relative(&z));
     }
     use super::*;
@@ -3053,14 +3053,14 @@ mod tests {
         }
         assert_eq!(m.mean, 5.0);
         // Sample (n-1) standard deviation of that set is sqrt(32/7).
-        assert!((m.std_dev() - (32.0f64 / 7.0).sqrt()).abs() < 1e-12);
+        assert!((m.standard_deviation() - (32.0f64 / 7.0).sqrt()).abs() < 1e-12);
     }
 
     #[test]
     fn a_single_sample_has_no_spread() {
         let mut m = Moments::default();
         m.update(3.0);
-        assert_eq!(m.std_dev(), 0.0);
+        assert_eq!(m.standard_deviation(), 0.0);
     }
 
     /// A nuclide that appears in only some replicas is zero in the others, so
@@ -3074,7 +3074,7 @@ mod tests {
         e.push(vec![HashMap::from([("Mn56".to_string(), 4.0)])]);
         e.fold_absences();
 
-        let sd = e.std_dev_at(0);
+        let sd = e.standard_deviation_at(0);
         // Over {2, 0, 4}: mean 2, sample sd = 2.
         assert!((sd["Mn56"] - 2.0).abs() < 1e-12, "{sd:?}");
         assert_eq!(e.samples_at(0, "Mn56"), vec![2.0, 0.0, 4.0]);
@@ -3211,10 +3211,13 @@ mod tests {
         for &v in &values {
             acc.update(v);
         }
-        let want = std_dev_standard_error(&values).unwrap();
-        let got = acc.std_dev_standard_error().unwrap();
+        let want = standard_deviation_standard_error(&values).unwrap();
+        let got = acc.standard_deviation_standard_error().unwrap();
         assert!((got / want - 1.0).abs() < 1e-9, "{got} against {want}");
-        assert_eq!(SpreadAccumulator::default().std_dev_standard_error(), None);
+        assert_eq!(
+            SpreadAccumulator::default().standard_deviation_standard_error(),
+            None
+        );
     }
 
     /// A nuclide whose every sigma is the 0.0 MT=457 writes for "not stated",

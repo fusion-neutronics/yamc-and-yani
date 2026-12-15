@@ -132,7 +132,7 @@ fn flatten(dose: &ShutdownDose) -> Vec<f64> {
     out.push(dose.histories as f64);
     for t in &dose.tallies {
         out.extend(t.mean.iter().flatten());
-        out.extend(t.std_dev.iter().flatten());
+        out.extend(t.standard_deviation.iter().flatten());
         for v in t.by_nuclide.values() {
             out.extend(v.iter().flatten());
         }

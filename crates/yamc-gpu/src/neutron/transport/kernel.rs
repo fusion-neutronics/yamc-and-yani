@@ -5010,7 +5010,7 @@ pub(crate) fn multi_cell_transport_kernel(
                         // independent secondaries from this same slot and
                         // queues them for in-thread transport. The CPU banks
                         // real secondaries the same way, so the per-history
-                        // score distribution (and thus std_dev) matches;
+                        // score distribution (and thus standard_deviation) matches;
                         // weight multiplication gave the correct mean but
                         // Var(2t) = 4 Var(t) instead of ~2 Var(t). Fractional
                         // yields keep the legacy weight multiplication (the

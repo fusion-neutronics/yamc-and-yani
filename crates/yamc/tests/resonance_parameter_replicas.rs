@@ -308,7 +308,7 @@ fn each_replica_matches_its_rerun_through_a_thick_sphere() {
         );
         for (i, name) in SCORES.iter().enumerate() {
             let (x, sx) = replica(&weighted[i], k);
-            let (y, sy) = (rerun[i].get_mean()[0], rerun[i].get_std_dev()[0]);
+            let (y, sy) = (rerun[i].get_mean()[0], rerun[i].get_standard_deviation()[0]);
             let nominal = weighted[i].get_mean()[0];
             moved = moved.max((x / nominal - 1.0).abs());
             let z = (x - y) / (sx * sx + sy * sy).sqrt();

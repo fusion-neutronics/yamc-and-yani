@@ -223,26 +223,26 @@ class Normal:
             float: Mean energy in eV.
         """
     @property
-    def std_dev(self) -> builtins.float:
+    def standard_deviation(self) -> builtins.float:
         r"""
         Get the standard deviation.
         
         Returns:
             float: Standard deviation in eV.
         """
-    def __new__(cls, mean: builtins.float, std_dev: builtins.float) -> Normal:
+    def __new__(cls, mean: builtins.float, standard_deviation: builtins.float) -> Normal:
         r"""
         Create a normal (Gaussian) energy distribution.
         
         Args:
             mean: Mean energy in eV.
-            std_dev: Standard deviation in eV (must be positive).
+            standard_deviation: Standard deviation in eV (must be positive).
         
         Returns:
             Normal: A normal energy distribution.
         
         Raises:
-            ValueError: If mean or std_dev is NaN or infinite, or if std_dev is
+            ValueError: If mean or standard_deviation is NaN or infinite, or if standard_deviation is
                 not positive.
         
         Examples:

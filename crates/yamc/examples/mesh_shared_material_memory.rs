@@ -194,7 +194,7 @@ fn main() {
     println!(
         "flux in steel {:.6} +/- {:.6}, {} lost particles",
         flux.get_mean()[0],
-        flux.get_std_dev()[0],
+        flux.get_standard_deviation()[0],
         model.lost_particles.len()
     );
     match peak_rss_mib() {

@@ -458,7 +458,7 @@ fn run(
     let mut out = Vec::new();
     for t in &tallies {
         let mean = t.get_mean();
-        let sd = t.get_std_dev();
+        let sd = t.get_standard_deviation();
         let sums = t.get_replica_sums();
         let h = t.finalize().n_histories as f64;
         for b in 0..mean.len() {

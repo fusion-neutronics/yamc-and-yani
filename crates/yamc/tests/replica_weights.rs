@@ -249,7 +249,11 @@ fn the_nominal_tally_is_unchanged_by_the_replicas() {
     );
     for (a, b) in plain.iter().zip(&with) {
         assert_eq!(a.get_mean(), b.get_mean(), "the nominal mean moved");
-        assert_eq!(a.get_std_dev(), b.get_std_dev(), "the nominal error moved");
+        assert_eq!(
+            a.get_standard_deviation(),
+            b.get_standard_deviation(),
+            "the nominal error moved"
+        );
         assert!(a.get_replica_sums().is_none());
         assert!(b.get_replica_sums().is_some());
     }
@@ -290,7 +294,10 @@ fn collision_estimator_nominal_scores_are_unchanged_by_replicas() {
     );
     for (plain, with_replicas) in nominal.iter().zip(&weighted) {
         assert_eq!(plain.get_mean(), with_replicas.get_mean());
-        assert_eq!(plain.get_std_dev(), with_replicas.get_std_dev());
+        assert_eq!(
+            plain.get_standard_deviation(),
+            with_replicas.get_standard_deviation()
+        );
         assert!(with_replicas.get_replica_sums().is_some());
     }
 }
@@ -337,7 +344,7 @@ fn collision_estimator_replicas_match_independent_reruns() {
             for (score_index, score) in scores.iter().enumerate() {
                 let (mean, error) = replica(&weighted[score_index], replica_index);
                 let reference = rerun[score_index].get_mean()[0];
-                let reference_error = rerun[score_index].get_std_dev()[0];
+                let reference_error = rerun[score_index].get_standard_deviation()[0];
                 let combined = error.hypot(reference_error);
                 assert!(reference > 0.0 && mean > 0.0);
                 assert!(
@@ -506,7 +513,7 @@ fn each_replica_matches_its_rerun_through_a_thick_sphere() {
         for (i, name) in ["flux", "capture"].iter().enumerate() {
             let (x, sx) = replica(&weighted[i], k);
             let y = rerun[i].get_mean()[0];
-            let sy = rerun[i].get_std_dev()[0];
+            let sy = rerun[i].get_standard_deviation()[0];
             let z = (x - y) / (sx * sx + sy * sy).sqrt();
             assert!(
                 z.abs() < 4.0,
@@ -714,7 +721,7 @@ fn tritium_production_matches_its_rerun_through_a_thick_lithium_sphere() {
             &["H3-production"],
         );
         let (x, sx) = replica(&weighted[0], k);
-        let (y, sy) = (rerun[0].get_mean()[0], rerun[0].get_std_dev()[0]);
+        let (y, sy) = (rerun[0].get_mean()[0], rerun[0].get_standard_deviation()[0]);
         let z = (x - y) / (sx * sx + sy * sy).sqrt();
         assert!(
             z.abs() < 4.0,
@@ -813,7 +820,7 @@ fn urr_replicas_match_their_reruns(m: Material) {
         );
         for (i, name) in SCORES.iter().enumerate() {
             let (x, sx) = replica(&weighted[i], k);
-            let (y, sy) = (rerun[i].get_mean()[0], rerun[i].get_std_dev()[0]);
+            let (y, sy) = (rerun[i].get_mean()[0], rerun[i].get_standard_deviation()[0]);
             let nominal = weighted[i].get_mean()[0];
             let z = (x - y) / (sx * sx + sy * sy).sqrt();
             eprintln!(
@@ -920,7 +927,7 @@ fn urr_transmission_matches_its_rerun(m: Material) {
             None,
         );
         let (x, sx) = replica(&weighted, k);
-        let (y, sy) = (rerun.get_mean()[0], rerun.get_std_dev()[0]);
+        let (y, sy) = (rerun.get_mean()[0], rerun.get_standard_deviation()[0]);
         let z = (x - y) / (sx * sx + sy * sy).sqrt();
         eprintln!(
             "replica {k} transmitted flux: weighted {x:e} ± {sx:e}, rerun {y:e} ± {sy:e}, \

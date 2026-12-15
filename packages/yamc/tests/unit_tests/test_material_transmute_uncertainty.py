@@ -419,12 +419,12 @@ def test_the_report_says_which_sources_were_on():
 
 # --- flux spectrum uncertainty ------------------------------------------------
 
-def _pulse(flux_std_dev=None):
+def _pulse(flux_standard_deviation=None):
     spectrum = yamc.NeutronSource(
         energy=yamc.sources.Histogram(ENERGY_GROUPS, MULTIGROUP_FLUX)
     )
     return yamc.Pulse(
-        rate=RATE, duration=DAY, source=spectrum, flux_std_dev=flux_std_dev
+        rate=RATE, duration=DAY, source=spectrum, flux_standard_deviation=flux_standard_deviation
     )
 
 
@@ -435,16 +435,16 @@ def test_flux_spectrum_is_an_available_source():
 def test_a_pulse_carries_an_optional_flux_error():
     # The common case: a spectrum from a published reference set has no stated
     # error, so the argument is omitted entirely.
-    assert _pulse().flux_std_dev is None
+    assert _pulse().flux_standard_deviation is None
 
     # From a yamc run it is results[tally].standard_deviation.
     sigma = [1e11, 5e11, 1e13]
-    assert _pulse(sigma).flux_std_dev == sigma
+    assert _pulse(sigma).flux_standard_deviation == sigma
 
 
 def test_a_flux_error_needs_a_source_to_be_the_error_of():
     with pytest.raises(ValueError, match="needs a source"):
-        yamc.Pulse(rate=RATE, duration=DAY, flux_std_dev=[1.0, 2.0, 3.0])
+        yamc.Pulse(rate=RATE, duration=DAY, flux_standard_deviation=[1.0, 2.0, 3.0])
 
 
 def test_a_negative_flux_error_is_rejected():
@@ -579,10 +579,10 @@ def test_no_covariance_gives_an_absent_spread_rather_than_a_confident_zero():
 
     estimate = results.get_activity_uncertainty(mid, 1)
     assert estimate.replicas == 0
-    assert estimate.std_dev is None
+    assert estimate.standard_deviation is None
     assert estimate.mean is None
-    assert estimate.relative_std_dev is None
-    assert estimate.std_dev_standard_error is None
+    assert estimate.relative_standard_deviation is None
+    assert estimate.standard_deviation_standard_error is None
     assert estimate.nominal > 0.0, "the unperturbed run still has an answer"
 
     # The neighbouring accessor's answer to the same question, for contrast.
@@ -764,7 +764,7 @@ def _cov_pulse(correlation):
 
 def test_a_pulse_carries_an_optional_flux_covariance():
     pulse = _cov_pulse(0.5)
-    assert pulse.flux_std_dev is None
+    assert pulse.flux_standard_deviation is None
     assert len(pulse.flux_covariance) == len(MULTIGROUP_FLUX)
 
 
@@ -777,7 +777,7 @@ def test_a_flux_error_is_one_or_the_other():
             rate=RATE,
             duration=DAY,
             source=spectrum,
-            flux_std_dev=[1.0, 1.0, 1.0],
+            flux_standard_deviation=[1.0, 1.0, 1.0],
             flux_covariance=[[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]],
         )
 
@@ -915,23 +915,23 @@ def test_drawn_photon_lines_keep_the_nominal_spectrum_and_report_an_energy_sprea
     assert [line.energy for line in lines] == energies
     assert [line.nominal for line in lines] == rates
     for line in lines:
-        assert line.energy_std_dev is None or line.energy_std_dev >= 0.0
-        if line.energy_std_dev == 0.0:
+        assert line.energy_standard_deviation is None or line.energy_standard_deviation >= 0.0
+        if line.energy_standard_deviation == 0.0:
             assert line.energy_mean == line.energy
         # Eight replicas are too few to order the two ends; the Rust tests pin
         # them. Here: the range is the pair.
-        assert line.std_dev_range == (line.std_dev, line.std_dev_correlated)
+        assert line.standard_deviation_range == (line.standard_deviation, line.standard_deviation_correlated)
 
     # The activity reads no photon intensity, so its range is empty; the decay
     # heat and contact dose read them, the heat through E_EM.
     activity = results.get_activity_uncertainty(mid, 1)
-    assert activity.std_dev_correlated == activity.std_dev
+    assert activity.standard_deviation_correlated == activity.standard_deviation
     for estimate in (
         results.get_decay_heat_uncertainty(mid, 1),
         results.get_contact_dose_uncertainty(mid, 1),
     ):
-        assert estimate.std_dev_range == (estimate.std_dev, estimate.std_dev_correlated)
-        assert estimate.relative_std_dev_correlated is not None
+        assert estimate.standard_deviation_range == (estimate.standard_deviation, estimate.standard_deviation_correlated)
+        assert estimate.relative_standard_deviation_correlated is not None
 
 
 # --- fission yields -----------------------------------------------------------
@@ -1003,7 +1003,7 @@ def test_the_uncertainty_accessors_take_units_as_the_material_does():
     bq = results.get_activity_uncertainty(mid, 1)
     per_kg = results.get_activity_uncertainty(mid, 1, units="Bq/kg")
     assert per_kg.nominal == pytest.approx(material.activity(units="Bq/kg"), rel=1e-12)
-    _assert_scaled(per_kg.std_dev, bq.std_dev, per_kg.nominal / bq.nominal)
+    _assert_scaled(per_kg.standard_deviation, bq.standard_deviation, per_kg.nominal / bq.nominal)
 
     heat = results.get_decay_heat_uncertainty(mid, 1, units="W/cm3")
     assert heat.nominal == pytest.approx(material.decay_heat(units="W/cm3"), rel=1e-12)
@@ -1011,7 +1011,7 @@ def test_the_uncertainty_accessors_take_units_as_the_material_does():
     dose = results.get_contact_dose_uncertainty(mid, 1, units="uGy/h")
     gy_h = results.get_contact_dose_uncertainty(mid, 1)
     assert dose.nominal == pytest.approx(1e6 * gy_h.nominal, rel=1e-12)
-    _assert_scaled(dose.std_dev, gy_h.std_dev, 1e6)
+    _assert_scaled(dose.standard_deviation, gy_h.standard_deviation, 1e6)
 
     lines = results.get_decay_photon_spectrum_uncertainty(mid, 1, units="1/(s cm3)")
     totals = results.get_decay_photon_spectrum_uncertainty(mid, 1)

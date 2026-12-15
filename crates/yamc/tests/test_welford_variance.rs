@@ -4,7 +4,7 @@
 //! through the *production* Welford path
 //! (`WelfordWorkerState::add_contribution` -> `finish_history` ->
 //! `combine` -> `finalize` -> `Tally::install_finalized`) and then
-//! checks the tally read accessors (`get_mean`, `get_std_dev`,
+//! checks the tally read accessors (`get_mean`, `get_standard_deviation`,
 //! `total_std`) against a genuinely independent two-pass computation
 //! over the same samples:
 //!
@@ -122,13 +122,13 @@ fn welford_getters_match_two_pass_reference() {
     }
 
     // --- Per-bin standard error of the mean ---
-    let std_dev = tally.get_std_dev();
-    assert_eq!(std_dev.len(), NUM_BINS);
+    let standard_deviation = tally.get_standard_deviation();
+    assert_eq!(standard_deviation.len(), NUM_BINS);
     for bin in 0..NUM_BINS {
         assert_close(
-            std_dev[bin],
+            standard_deviation[bin],
             two_pass_std_err(&samples[bin]),
-            &format!("std_dev[{bin}]"),
+            &format!("standard_deviation[{bin}]"),
         );
     }
 

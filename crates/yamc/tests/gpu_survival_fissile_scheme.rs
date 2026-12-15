@@ -150,14 +150,14 @@ fn build_model(case: &Case, survival: bool) -> (Model, TransportSettings) {
     (model, settings)
 }
 
-/// `(mean, std_dev)` per tally: flux first, then the fission rate.
+/// `(mean, standard_deviation)` per tally: flux first, then the fission rate.
 type Stats = [(f64, f64); 2];
 
-/// `(mean, std_dev)` of tally `index`'s single bin.
+/// `(mean, standard_deviation)` of tally `index`'s single bin.
 fn stats(model: &Model, index: usize) -> (f64, f64) {
     let t = &model.tallies[index];
     let mean = t.get_mean();
-    let sd = t.get_std_dev();
+    let sd = t.get_standard_deviation();
     assert_eq!(mean.len(), 1);
     (mean[0], sd[0])
 }
@@ -178,7 +178,7 @@ fn check(label: &str, cpu: Stats, gpu: Stats) {
         let mean_ratio = g.0 / c.0;
         let sd_ratio = g.1 / c.1;
         eprintln!(
-            "{label} {name:7}: mean cpu {:.6e} gpu {:.6e} ratio {mean_ratio:.5} | std_dev cpu \
+            "{label} {name:7}: mean cpu {:.6e} gpu {:.6e} ratio {mean_ratio:.5} | standard_deviation cpu \
              {:.4e} gpu {:.4e} ratio {sd_ratio:.4}",
             c.0, g.0, c.1, g.1
         );
@@ -198,7 +198,7 @@ fn check(label: &str, cpu: Stats, gpu: Stats) {
         // scheme and the relaunch without asserting noise.
         assert!(
             (sd_ratio - 1.0).abs() < 0.03,
-            "{label} {name}: GPU/CPU per-history std_dev ratio {sd_ratio:.4}; the two \
+            "{label} {name}: GPU/CPU per-history standard_deviation ratio {sd_ratio:.4}; the two \
              backends are not running the same implicit-capture scheme"
         );
     }

@@ -235,7 +235,7 @@ fn relative_sigmas(
     )
     .expect("transmute");
     let nominal = &results.get_material(0, 1).expect("step 1").nuclides;
-    let sd = results.uncertainty[&0].std_dev_at(0);
+    let sd = results.uncertainty[&0].standard_deviation_at(0);
     let rel = ["In115_m1", "In114", "In114_m1"]
         .iter()
         .map(|n| {
@@ -277,7 +277,7 @@ fn an_inelastic_isomer_moves_with_a_correlated_flux_error() {
 /// share, 5%.
 #[test]
 fn an_isomer_split_moves_with_the_bins_its_state_is_produced_in() {
-    let (rel, info) = relative_sigmas(FluxError::RelativeStdDev(vec![0.0, 0.10]));
+    let (rel, info) = relative_sigmas(FluxError::RelativeStandardDeviation(vec![0.0, 0.10]));
     assert!(
         (rel["In114_m1"] - 0.10).abs() < 0.01,
         "In114_m1 is made only in the uncertain group: relative sigma {}",
@@ -314,11 +314,11 @@ fn the_nominal_and_an_unperturbed_replica_are_unchanged() {
     let plain = run(None, None);
     let request = flux_only(8);
     let with_flux = run(
-        Some(FluxError::RelativeStdDev(vec![0.05, 0.10])),
+        Some(FluxError::RelativeStandardDeviation(vec![0.05, 0.10])),
         Some(&request),
     );
     let exact = run(
-        Some(FluxError::RelativeStdDev(vec![0.0, 0.0])),
+        Some(FluxError::RelativeStandardDeviation(vec![0.0, 0.0])),
         Some(&request),
     );
 

@@ -948,8 +948,8 @@ fn validate_case(
                 )
                 .into());
             }
-            if let crate::flux_uncertainty::FluxError::RelativeStdDev(sigma) = error {
-                crate::flux_uncertainty::check_std_dev(sigma)
+            if let crate::flux_uncertainty::FluxError::RelativeStandardDeviation(sigma) = error {
+                crate::flux_uncertainty::check_standard_deviation(sigma)
                     .map_err(|e| format!("spectrum {i}: {e}"))?;
             }
         }
@@ -4140,7 +4140,7 @@ pub(crate) fn variances_of(ensemble: &Ensemble, n_steps: usize) -> Vec<HashMap<S
     (0..n_steps)
         .map(|step| {
             ensemble
-                .std_dev_at(step)
+                .standard_deviation_at(step)
                 .into_iter()
                 .filter(|(_, s)| *s > 0.0)
                 .map(|(n, s)| (n, s * s))
@@ -4646,7 +4646,7 @@ fn linearity_of(
     let outputs: Vec<Vec<String>> = (0..n_steps)
         .map(|step| {
             let mut v: Vec<String> = ensemble
-                .std_dev_at(step)
+                .standard_deviation_at(step)
                 .into_iter()
                 .filter(|(_, s)| *s > 0.0)
                 .map(|(n, _)| n)
@@ -7343,7 +7343,7 @@ mod tests {
 
         let po = ensemble.samples_at(0, "Po212");
         let tl = ensemble.samples_at(0, "Tl208");
-        let std_dev = |x: &[f64]| {
+        let standard_deviation = |x: &[f64]| {
             let m = x.iter().sum::<f64>() / x.len() as f64;
             (x.iter().map(|v| (v - m).powi(2)).sum::<f64>() / (x.len() - 1) as f64).sqrt()
         };
@@ -7351,7 +7351,7 @@ mod tests {
         // sigma from 256 replicas is about 4.5%.
         let want = SIGMA * N0 / 2.0;
         for (name, x) in [("Po212", &po), ("Tl208", &tl)] {
-            let got = std_dev(x);
+            let got = standard_deviation(x);
             assert!(
                 (got / want - 1.0).abs() < 0.15,
                 "{name} spreads by {got:e}, the stated sigma gives {want:e}"

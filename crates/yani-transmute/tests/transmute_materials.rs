@@ -273,9 +273,13 @@ fn uncertainty_matches_each_materials_own_solve() {
         return;
     };
     let with_sigma = |masses: &[f64], sigma: f64| MultigroupSpectrum {
-        flux_error: Some(yani_transmute::flux_uncertainty::FluxError::RelativeStdDev(
-            vec![sigma; masses.len()],
-        )),
+        flux_error: Some(
+            yani_transmute::flux_uncertainty::FluxError::RelativeStandardDeviation(vec![
+                sigma;
+                masses
+                    .len()
+            ]),
+        ),
         ..spectrum(masses)
     };
     let fast = with_sigma(&[0.0, 0.1, 0.3, 0.6], 0.05);
@@ -329,8 +333,8 @@ fn uncertainty_matches_each_materials_own_solve() {
     .expect("transmute together");
 
     for (id, single) in [1u32, 2].into_iter().zip(&expected) {
-        let got = plural.uncertainty[&id].std_dev_at(0);
-        let want = single.uncertainty[&id].std_dev_at(0);
+        let got = plural.uncertainty[&id].standard_deviation_at(0);
+        let want = single.uncertainty[&id].standard_deviation_at(0);
         assert!(!want.is_empty());
         for (name, sigma) in &want {
             assert_eq!(got[name].to_bits(), sigma.to_bits(), "material {id} {name}");

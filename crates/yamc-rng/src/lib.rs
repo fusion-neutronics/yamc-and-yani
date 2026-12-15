@@ -13,7 +13,7 @@
 //!
 //! A 32-bit state (period `2^32`) has limited equidistribution, which
 //! over-disperses the rare tail that dominates an absorbing /
-//! deep-penetration tally's variance, inflating the reported std_dev (means
+//! deep-penetration tally's variance, inflating the reported standard_deviation (means
 //! stay unbiased) versus the CPU's 64-bit `FastRng` outer loop. A 64-bit
 //! state (PCG-XSH-RR 64->32, period `2^64`, the same LCG constants as
 //! `FastRng`) removes that gap while keeping the shared CPU/GPU stream

@@ -849,7 +849,7 @@ def test_a_run_compares_its_tallies_with_the_generations_estimate(tmp_path):
     estimates = windows.generation["importance"]["tally_estimates"]
     assert list(estimates) == ["flux"]
     assert len(estimates["flux"]["mean"]) == 5
-    assert len(estimates["flux"]["std_dev"]) == 5
+    assert len(estimates["flux"]["standard_deviation"]) == 5
     assert estimates["flux"]["n_histories"] > 0
     model.variance_reduction = [windows]
     same = model.simulate_transport(total_particles=20_000, seed=2)

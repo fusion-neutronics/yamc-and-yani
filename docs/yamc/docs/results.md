@@ -114,7 +114,7 @@ Tally-level reliability scalars, computed from the per-history *total* score:
 
 | Attribute | Meaning |
 |-----------|---------|
-| ``aggregate_mean`` / ``aggregate_std_dev`` / ``aggregate_relative_error`` | statistics of the integrated tally total |
+| ``aggregate_mean`` / ``aggregate_standard_deviation`` / ``aggregate_relative_error`` | statistics of the integrated tally total |
 | ``aggregate_variance_of_variance`` | relative variance of the variance; large values flag an unreliable error estimate (rare large contributions are undersampled) |
 | ``aggregate_skewness`` / ``aggregate_kurtosis`` | shape of the history-score distribution |
 | ``aggregate_tail_slope`` | slope of the large-score PDF tail; the variance is well-defined only when this exceeds 3 |
@@ -155,7 +155,7 @@ model.convergence_targets = [yamc.ConvergenceTarget("relative_error", 0.02, tall
 # the run stops once flux relative error <= 2% (or total_particles / max_runtime is reached)
 ```
 
-The metric is one of ``"relative_error"``, ``"std_dev"``, or ``"variance_of_variance"``, all on the tally's total, or ``"bin_relative_error"``, the relative error that 95% of the tally's scored bins meet (CPU only). Use ``"bin_relative_error"`` for a mesh tally, whose total converges long before its deep voxels do. Omit ``tally=`` to require the threshold for every tally.
+The metric is one of ``"relative_error"``, ``"standard_deviation"``, or ``"variance_of_variance"``, all on the tally's total, or ``"bin_relative_error"``, the relative error that 95% of the tally's scored bins meet (CPU only). Use ``"bin_relative_error"`` for a mesh tally, whose total converges long before its deep voxels do. Omit ``tally=`` to require the threshold for every tally.
 
 ### Nuclear-data uncertainty diagnostics
 
@@ -204,7 +204,7 @@ retain the tally's dimensions and coordinates:
 ```python
 result = results[tally]
 da = result.to_xarray(field="mean")
-std_dev = result.to_xarray(field="std_dev")
+standard_deviation = result.to_xarray(field="standard_deviation")
 dataset = result.to_dataset()
 
 # Select a single energy bin

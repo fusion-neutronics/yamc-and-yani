@@ -35,7 +35,7 @@ def test_half_a_field_period_matches_the_whole_shells():
         source = yamc.NeutronSource(position=[5.0, 1.0, 0.5], energy=yamc.sources.Discrete([14.06e6], [1.0]))
         model = yamc.Model(geometry=yamc.Geometry(cells), tallies=tallies, source=source)
         results = model.simulate_transport(total_particles=N_PARTICLES, seed=7)
-        return {t.name: (float(results[t].aggregate_mean), float(results[t].aggregate_std_dev)) for t in tallies}
+        return {t.name: (float(results[t].aggregate_mean), float(results[t].aggregate_standard_deviation)) for t in tallies}
 
     half = run(floor.above & side.above)
     whole = run(outer.below)

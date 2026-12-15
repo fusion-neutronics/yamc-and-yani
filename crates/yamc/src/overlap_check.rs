@@ -29,7 +29,7 @@ const OVERLAP_STREAM: u32 = 0x0E71_A9C4;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Estimate {
     pub volume: f64,
-    pub std_dev: f64,
+    pub standard_deviation: f64,
     pub hits: u64,
 }
 
@@ -39,7 +39,7 @@ impl Estimate {
         let p = hits as f64 / n;
         Estimate {
             volume: p * box_volume,
-            std_dev: (p * (1.0 - p) / n).sqrt() * box_volume,
+            standard_deviation: (p * (1.0 - p) / n).sqrt() * box_volume,
             hits,
         }
     }
@@ -170,7 +170,7 @@ pub fn check_overlaps(
                 overlaps: Vec::new(),
                 gap: Some(Estimate {
                     volume: 0.0,
-                    std_dev: 0.0,
+                    standard_deviation: 0.0,
                     hits: 0,
                 }),
                 missed_volume: 0.0,
@@ -331,7 +331,7 @@ mod tests {
     }
     fn within(e: &Estimate, expect: f64) {
         assert!(
-            (e.volume - expect).abs() <= 5.0 * e.std_dev + 1e-12,
+            (e.volume - expect).abs() <= 5.0 * e.standard_deviation + 1e-12,
             "{e:?} vs {expect}"
         );
     }
@@ -388,7 +388,7 @@ mod tests {
         assert_eq!(r.overlaps.len(), 1);
         let e = r.overlaps[0].1;
         within(&e, 4.0 / 3.0 * PI * 0.008);
-        assert!(e.std_dev < 0.01 * e.volume);
+        assert!(e.standard_deviation < 0.01 * e.volume);
     }
 
     #[test]

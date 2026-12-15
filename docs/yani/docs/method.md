@@ -688,9 +688,9 @@ stated mean or covariance; either would make the answer depend on a choice
 the evaluation never made. What changes at large sigma is how the ensemble
 should be read. The multiplier's median is $1/\sqrt{1 + \sigma^2}$, about 0.01
 at $\sigma = 100$, so its mean and variance come from a few very large draws,
-and so do an output's `mean` and `std_dev`. Every `Estimate` therefore also
+and so do an output's `mean` and `standard_deviation`. Every `Estimate` therefore also
 carries the replicas' `median` and `interval`, their 15.87th and 84.13th
-percentiles. For a normal output these match `mean` and `mean -/+ std_dev`;
+percentiles. For a normal output these match `mean` and `mean -/+ standard_deviation`;
 for one driven by heavy-tailed channels they converge where the moments do
 not, and an interval off-centre on the median shows the skew a sigma cannot.
 
@@ -857,7 +857,7 @@ capture's sigma is 1.2315% either way.
 
 The other sources are sampled using their own stated sigma:
 
-- **Flux.** Drawn once per replica and group, from the pulse's `flux_std_dev`
+- **Flux.** Drawn once per replica and group, from the pulse's `flux_standard_deviation`
   or through the factor of its `flux_covariance`, and shared by every rate
   collapsed against that spectrum, the isomeric splits and the `(n,n')` rates
   the branching overlay folds from it included. A rate is linear in the flux,
@@ -963,7 +963,7 @@ per decay use its nominal branching.
 The flux draw is a lognormal too, by the cross sections' transform: each bin's
 flux is scaled by $\exp(y_g - \Sigma_{gg}/2)$ with $y \sim N(0, \Sigma)$ and
 $\Sigma = \ln(1 + C)$ element by element, $C$ the relative covariance of the
-pulse's `flux_std_dev` or `flux_covariance`. No sampled flux is negative, even
+pulse's `flux_standard_deviation` or `flux_covariance`. No sampled flux is negative, even
 for a bin whose relative error exceeds 100%, and nothing is floored; a
 `flux_covariance` no lognormal carries is drawn at the nearest one and listed
 in `flux_lognormal_not_carried`. The tallied-rate draw stays normal, because it
@@ -1149,7 +1149,7 @@ raises it when the term is negative.
   whether a normalisation and its lines are correlated, and whether a nuclide's
   gamma and x-ray spectra are. None of these is assumed: every photon output,
   and the gamma part of decay heat, is evaluated with all of them taken as zero
-  (`Estimate.std_dev`) and as one (`Estimate.std_dev_correlated`), which bounds
+  (`Estimate.standard_deviation`) and as one (`Estimate.standard_deviation_correlated`), which bounds
   every non-negative correlation, and `decay_photon_spectra_folded` names the
   spectra written the ENDF/B way, where most of that range comes from. The
   decay data give a sigma on 99.6% of ENDF/B-VIII.1 gamma lines, and for one

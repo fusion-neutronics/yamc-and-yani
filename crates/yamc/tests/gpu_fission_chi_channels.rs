@@ -151,9 +151,9 @@ fn u240_spectrum_on_the_gpu_matches_the_cpu_bin_by_bin() {
 
     let edges = spectrum_edges();
     let cm = cpu_t.get_mean().to_vec();
-    let cs = cpu_t.get_std_dev().to_vec();
+    let cs = cpu_t.get_standard_deviation().to_vec();
     let gm = gpu_t.get_mean().to_vec();
-    let gs = gpu_t.get_std_dev().to_vec();
+    let gs = gpu_t.get_standard_deviation().to_vec();
     assert_eq!(cm.len(), edges.len() - 1);
     assert_eq!(gm.len(), cm.len());
     let cpu_total: f64 = cm.iter().sum();

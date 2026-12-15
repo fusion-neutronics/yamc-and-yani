@@ -139,14 +139,14 @@ fn decay_energy_moves_the_heat_and_nothing_else() {
         .unwrap()
         .unwrap();
     let expected = (BETA.1 * BETA.1 + GAMMA.1 * GAMMA.1).sqrt() / (BETA.0 + GAMMA.0);
-    let got = heat.relative_std_dev().expect("a spread");
+    let got = heat.relative_standard_deviation().expect("a spread");
     assert!(
         (got / expected - 1.0).abs() < 0.05,
         "decay heat moves by the components' quadrature: {got:.4} against {expected:.4}"
     );
     // The inventory never saw a decay energy.
     let activity = results.activity_uncertainty(0, 1, &chain).unwrap().unwrap();
-    assert_eq!(activity.std_dev, Some(0.0));
+    assert_eq!(activity.standard_deviation, Some(0.0));
 }
 
 /// A sigma the data states but no draw can carry is reported as a gap of its
@@ -214,7 +214,10 @@ fn a_sigma_no_draw_can_carry_is_reported_as_a_gap() {
         .decay_heat_uncertainty(0, 1, &chain)
         .unwrap()
         .unwrap();
-    assert!(heat.std_dev.is_none_or(|s| s == 0.0), "{heat:?}");
+    assert!(heat.standard_deviation.is_none_or(|s| s == 0.0), "{heat:?}");
     let activity = results.activity_uncertainty(0, 1, &chain).unwrap().unwrap();
-    assert!(activity.std_dev.is_none_or(|s| s == 0.0), "{activity:?}");
+    assert!(
+        activity.standard_deviation.is_none_or(|s| s == 0.0),
+        "{activity:?}"
+    );
 }

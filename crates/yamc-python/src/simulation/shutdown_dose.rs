@@ -39,7 +39,7 @@ use crate::variance_reduction::PyWeightWindowBounds;
 /// each irradiation's own pulses. Nothing is held between the irradiation and
 /// the observation, so memory does not grow with the run.
 ///
-/// ``std_dev`` is the standard error of the whole calculation: the spread of
+/// ``standard_deviation`` is the standard error of the whole calculation: the spread of
 /// those per-history doses, so it covers the neutron and the photon transport
 /// and the correlation between radionuclides, irradiations and layouts that
 /// one history carries. For a machine that never changes the estimate is
@@ -69,7 +69,7 @@ use crate::variance_reduction::PyWeightWindowBounds;
 /// parts' volumes are estimated by sampling each voxel. Voxels no neutron
 /// reaches are not activated.
 ///
-/// With R2S, ``std_dev`` is the photon transport's statistical error given
+/// With R2S, ``standard_deviation`` is the photon transport's statistical error given
 /// the solved inventories; the neutron transport's is not included.
 ///
 /// Args:
@@ -105,11 +105,11 @@ use crate::variance_reduction::PyWeightWindowBounds;
 ///
 /// Returns:
 ///     ``{tally name: DoseResult}``, each with one row per schedule step:
-///     ``.mean`` / ``.std_dev`` / ``.by_nuclide`` / ``.times``, in
+///     ``.mean`` / ``.standard_deviation`` / ``.by_nuclide`` / ``.times``, in
 ///     ``.units`` (the tally's unit times the pulses' rate, per second);
 ///     ``.to("uSv/h")`` converts a mesh dose tally to a dose rate. With
 ///     N1S, ``.variance_of_variance`` says per step and bin whether
-///     ``std_dev`` can be trusted, and ``.diagnose()`` returns what the run
+///     ``standard_deviation`` can be trusted, and ``.diagnose()`` returns what the run
 ///     found: what the weight windows did, and the steps a few histories
 ///     carry (``step_undersampled``), with what to change. The run prints
 ///     the warnings.
@@ -230,7 +230,7 @@ pub fn simulate_shutdown_dose(
             PyDoseResult::from_rows(
                 py,
                 d.mean,
-                d.std_dev,
+                d.standard_deviation,
                 d.by_nuclide,
                 dose.times.clone(),
                 yamc_tallies::units::result_units(&tally.inner, Some(per_second)),

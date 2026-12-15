@@ -1044,7 +1044,7 @@ function _sampleNormal(nrm, r) {
     const r2 = x * x + y * y;
     if (r2 > 0 && r2 < 1) {
       const z = Math.sqrt(-2 * Math.log(r2) / r2);
-      return nrm.mean_val + nrm.std_dev * z * x;
+      return nrm.mean_val + nrm.standard_deviation * z * x;
     }
   }
 }

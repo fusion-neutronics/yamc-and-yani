@@ -103,7 +103,7 @@ def test_the_plasma_cell_holds_the_plasma_volume():
     shape = _shape()
     inside = yamc.FluxSurface(shape).below
     result = inside.calculate_volume(samples=200_000, seed=7)
-    assert abs(result.volume - shape.volume()) < 4.0 * result.std_dev
+    assert abs(result.volume - shape.volume()) < 4.0 * result.standard_deviation
 
 
 def test_a_tokamak_flux_surface_is_an_ordinary_surface():
@@ -159,7 +159,7 @@ def test_the_tokamak_plasma_cell_holds_the_plasma_volume():
     shape = _tokamak()
     inside = yamc.FluxSurface(shape).below
     result = inside.calculate_volume(samples=200_000, seed=7)
-    assert abs(result.volume - shape.volume()) < 4.0 * result.std_dev
+    assert abs(result.volume - shape.volume()) < 4.0 * result.standard_deviation
 
 
 def test_the_tokamak_source_lies_inside_the_plasma_surface():

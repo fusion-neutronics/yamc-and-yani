@@ -77,12 +77,12 @@ score_names = [
 ]
 xs_result = results[tally_xs]
 means = xs_result.mean
-std_devs = xs_result.standard_deviation
+standard_deviations = xs_result.standard_deviation
 
 print("\nPhoton interaction scores:")
 for i, name in enumerate(score_names):
     m = means[i]
-    s = std_devs[i]
+    s = standard_deviations[i]
     rel = s / m if m > 0 else 0.0
     print(f"  {name}:")
     print(f"    Mean:      {m:.6e}")

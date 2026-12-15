@@ -64,7 +64,7 @@ def run_verification_simulation(output_file):
             'elapsed_time': sim_results.elapsed,
             'particles_per_second': sim_results.particles_per_second,
             'tally_mean': list(tally_result.mean),
-            'tally_std_dev': list(tally_result.standard_deviation),
+            'tally_standard_deviation': list(tally_result.standard_deviation),
             'tally_rel_error': list(tally_result.relative_error),
         }
 
@@ -73,7 +73,7 @@ def run_verification_simulation(output_file):
 
         print(f"✓ Results saved to {output_file}")
         print(f"  Flux mean: {tally_result.mean}")
-        print(f"  Flux std_dev: {tally_result.standard_deviation}")
+        print(f"  Flux standard_deviation: {tally_result.standard_deviation}")
 
 
 def compare_results(files):
@@ -98,7 +98,7 @@ def compare_results(files):
     # Use first result as reference
     reference = results[0]
     ref_mean = reference['tally_mean']
-    ref_std = reference['tally_std_dev']
+    ref_std = reference['tally_standard_deviation']
 
     print(f"\nReference: {reference['ranks']} rank(s)")
     print(f"  Mean: {ref_mean}")
@@ -109,7 +109,7 @@ def compare_results(files):
     for i, result in enumerate(results[1:], start=1):
         ranks = result['ranks']
         mean = result['tally_mean']
-        std = result['tally_std_dev']
+        std = result['tally_standard_deviation']
 
         # Check if means are within 3 standard deviations
         # Combined uncertainty: sqrt(sigma1^2 + sigma2^2)

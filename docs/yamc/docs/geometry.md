@@ -673,7 +673,7 @@ print(pipe.volume)  # pi (3^2 - 2^2) 5 = 78.54 cm^3
 
 Any other cell is left without a volume, and ``calculate_volume`` estimates
 it by sampling random points and checking which cell contains each one. For a
-cell with an exact volume it returns that, with ``std_dev`` 0 and
+cell with an exact volume it returns that, with ``standard_deviation`` 0 and
 ``stop_reason`` ``"analytical"``; ``Geometry.calculate_volume`` samples only the
 cells without one, and nothing when every cell is exact.
 
@@ -681,7 +681,7 @@ cells without one, and nothing when every cell is exact.
 ```python
 # Single cell
 result = cell.calculate_volume(samples=1_000_000)
-print(f"Volume: {result.volume:.2f} +/- {result.std_dev:.2f} cm^3")
+print(f"Volume: {result.volume:.2f} +/- {result.standard_deviation:.2f} cm^3")
 
 # All cells in geometry
 volumes = geometry.calculate_volume(samples_per_cell=1_000_000)
@@ -699,7 +699,7 @@ stopped (``stop_reason``) and how many points it took (``samples``). A
 geometry samples each cell either in the whole box, where one point serves
 every cell, or in the cell's own bounding box, where a small cell is hit far
 more often; the split is chosen from the box volumes. A cell no sample lands
-in reports a volume of 0 with ``stop_reason="no_hits"`` and, as ``std_dev``,
+in reports a volume of 0 with ``stop_reason="no_hits"`` and, as ``standard_deviation``,
 the 95% upper bound on its volume (3 / samples of its box); with only a
 ``relative_error``, such a cell stops after 100,000 samples. The result does
 not depend on the number of threads, so a run stopped by a count or a
@@ -739,7 +739,7 @@ for name, vol in zip(mesh_geom.volume_names, mesh_geom.volume_measures):
 
 ``MeshGeometry.calculate_volume()`` takes no arguments and returns the same
 dict-of-VolumeResult shape as ``Geometry.calculate_volume()``, with the exact
-values (``std_dev=0``).
+values (``standard_deviation=0``).
 
 <!-- doctest: skip -->
 ```python

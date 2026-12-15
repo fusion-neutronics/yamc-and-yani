@@ -113,7 +113,7 @@ fn test_mesh_tally_bin_count_matches_dimensions() {
     let tally_result = &model.tallies[0];
 
     let mean_flux = tally_result.get_mean();
-    let std_dev = tally_result.get_std_dev();
+    let standard_deviation = tally_result.get_standard_deviation();
 
     // CRITICAL: All result vectors must have exactly 60 elements
     assert_eq!(
@@ -123,10 +123,10 @@ fn test_mesh_tally_bin_count_matches_dimensions() {
         mean_flux.len()
     );
     assert_eq!(
-        std_dev.len(),
+        standard_deviation.len(),
         60,
         "Std dev vector should have 60 elements (3*4*5), got {}",
-        std_dev.len()
+        standard_deviation.len()
     );
 
     // All values should be reasonable (not garbage)
@@ -228,7 +228,7 @@ fn test_mesh_tally_with_energy_filter() {
     let tally_result = &model.tallies[0];
 
     let mean_flux = tally_result.get_mean();
-    let std_dev = tally_result.get_std_dev();
+    let standard_deviation = tally_result.get_standard_deviation();
 
     // CRITICAL: All result vectors must have exactly 24 elements
     assert_eq!(
@@ -238,10 +238,10 @@ fn test_mesh_tally_with_energy_filter() {
         mean_flux.len()
     );
     assert_eq!(
-        std_dev.len(),
+        standard_deviation.len(),
         24,
         "Std dev vector should have 24 elements (3 energy * 8 mesh), got {}",
-        std_dev.len()
+        standard_deviation.len()
     );
 
     // All values should be reasonable

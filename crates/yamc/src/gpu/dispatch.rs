@@ -2728,7 +2728,7 @@ fn run_neutron_per_history(
         // A history spilled part of itself to the bank, so it will finish in a
         // later launch. `PerHistory` flushes one variance sample per THREAD when
         // that thread's history ends, which would split such a history across
-        // two samples: the mean would stay right and `std_dev` would not. Redo
+        // two samples: the mean would stay right and `standard_deviation` would not. Redo
         // the launch under `PerSource`, where the sample is keyed on the source
         // neutron and therefore survives across launches, and drain into the
         // same accumulator below. A launch is a pure function of its seeds, so
@@ -3275,7 +3275,7 @@ struct BankedNeutrons {
 /// neutron it descends from, and every generation folds into
 /// `per_source_total` under that index. A source neutron therefore contributes
 /// ONE variance sample no matter how many launches its cascade took, which is
-/// what keeps `std_dev` right when part of a history is transported in a later
+/// what keeps `standard_deviation` right when part of a history is transported in a later
 /// pass than the rest of it.
 #[cfg(not(target_os = "macos"))]
 #[allow(clippy::too_many_arguments)]

@@ -188,7 +188,12 @@ fn run_mesh_flux(
         })
         .unwrap();
     let t = &model.tallies[0];
-    (t.get_mean(), t.get_std_dev(), t.total_mean(), t.total_std())
+    (
+        t.get_mean(),
+        t.get_standard_deviation(),
+        t.total_mean(),
+        t.total_std(),
+    )
 }
 
 /// Surface and `mode` must agree on the mesh's TOTAL flux.
@@ -321,7 +326,7 @@ fn woodcock_energy_binned_mesh_flux_matches_surface() {
             })
             .unwrap();
         let t = &model.tallies[0];
-        (t.get_mean(), t.get_std_dev())
+        (t.get_mean(), t.get_standard_deviation())
     };
     let (mean_s, std_s) = run(TrackingMode::Surface);
     let (mean_w, std_w) = run(TrackingMode::Woodcock);
@@ -391,7 +396,7 @@ fn woodcock_cylindrical_mesh_flux_matches_surface() {
             })
             .unwrap();
         let t = &model.tallies[0];
-        (t.get_mean(), t.get_std_dev(), t.total_mean())
+        (t.get_mean(), t.get_standard_deviation(), t.total_mean())
     };
     let (mean_s, std_s, total_s) = run(TrackingMode::Surface);
     let (mean_w, std_w, total_w) = run(TrackingMode::Woodcock);
@@ -451,7 +456,7 @@ fn woodcock_track_length_variance_beats_collision_estimator() {
         })
         .unwrap();
 
-    let var_sum = |t: &Tally| -> f64 { t.get_std_dev().iter().map(|s| s * s).sum() };
+    let var_sum = |t: &Tally| -> f64 { t.get_standard_deviation().iter().map(|s| s * s).sum() };
     let var_tl = var_sum(&model.tallies[0]);
     let var_coll = var_sum(&model.tallies[1]);
     assert!(
@@ -615,7 +620,7 @@ fn print_analog_woodcock_repr() {
     println!(
         "repr {:?} {:?}",
         model.tallies[0].get_mean(),
-        model.tallies[0].get_std_dev()
+        model.tallies[0].get_standard_deviation()
     );
 }
 
@@ -678,7 +683,7 @@ fn print_mesh_variance_ab_numbers() {
 
     let t = &model.tallies[0];
     let mean = t.get_mean();
-    let std = t.get_std_dev();
+    let std = t.get_standard_deviation();
     let var_sum: f64 = std.iter().map(|s| s * s).sum();
     let mut rel_errs: Vec<f64> = mean
         .iter()

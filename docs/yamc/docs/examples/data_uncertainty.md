@@ -118,12 +118,12 @@ run = steel.transmute(schedule=schedule, data_uncertainty=yamc.DataUncertainty(s
 
 for step, when in ((2, "a day after shutdown"), (3, "ten years after")):
     activity = run.get_activity_uncertainty(material_id=steel.id, step=step)
-    print(f"{when:>22}: {activity.nominal:.3g} Bq/cm3 +/- {activity.relative_std_dev:.1%} ({activity.replicas} replicas)")
+    print(f"{when:>22}: {activity.nominal:.3g} Bq/cm3 +/- {activity.relative_standard_deviation:.1%} ({activity.replicas} replicas)")
     for nuclide, estimate in sorted(
         run.get_activity_uncertainty(material_id=steel.id, step=step, by_nuclide=True).items(),
         key=lambda kv: -kv[1].nominal,
     )[:3]:
-        print(f"{nuclide:>30}: {estimate.nominal / activity.nominal:5.1%} of it, +/- {estimate.relative_std_dev:.1%}")
+        print(f"{nuclide:>30}: {estimate.nominal / activity.nominal:5.1%} of it, +/- {estimate.relative_standard_deviation:.1%}")
 ```
 
 ```text
