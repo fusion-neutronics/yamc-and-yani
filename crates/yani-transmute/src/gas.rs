@@ -428,8 +428,8 @@ mod tests {
         );
         assert_eq!(got["He4"], estimate(2.0e-6 / total * 1e6, &he4, None, None));
         assert_eq!(got["H1"].replicas, 4);
-        assert!(got["H1"].std_dev.unwrap() > 0.0);
-        assert!(got["H1"].std_dev_standard_error.is_some());
+        assert!(got["H1"].standard_deviation.unwrap() > 0.0);
+        assert!(got["H1"].standard_deviation_standard_error.is_some());
         // H1 and He4 trade one-for-one in every replica here, so the sum H + He
         // does not move: a total is summed inside each replica, not in
         // quadrature.
@@ -443,6 +443,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(start["H1"].nominal, 0.0);
-        assert_eq!(start["H1"].std_dev, Some(0.0));
+        assert_eq!(start["H1"].standard_deviation, Some(0.0));
     }
 }

@@ -91,7 +91,7 @@ fn mn56_relative_sigma(error: FluxError) -> Option<f64> {
     )
     .expect("transmute");
     let nominal = results.get_material(0, 1).unwrap().nuclides["Mn56"];
-    Some(results.uncertainty[&0].std_dev_at(0)["Mn56"] / nominal)
+    Some(results.uncertainty[&0].standard_deviation_at(0)["Mn56"] / nominal)
 }
 
 fn covariance(correlation: f64) -> FluxError {
@@ -107,7 +107,8 @@ fn correlated_bins_move_a_rate_by_their_full_error() {
         return;
     };
     let independent = mn56_relative_sigma(covariance(0.0)).unwrap();
-    let per_bin = mn56_relative_sigma(FluxError::RelativeStdDev(vec![RELATIVE; 2])).unwrap();
+    let per_bin =
+        mn56_relative_sigma(FluxError::RelativeStandardDeviation(vec![RELATIVE; 2])).unwrap();
 
     // Sampling error on a sigma from 1024 replicas is about 2%.
     assert!(

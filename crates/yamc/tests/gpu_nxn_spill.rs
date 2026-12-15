@@ -9,7 +9,7 @@
 //! The later pass is what these tests are about. A spilled secondary finishes
 //! in a different launch from the rest of its history, so its contributions
 //! have to fold back into the ORIGINATING history's variance sample or the mean
-//! stays right while `std_dev` goes wrong. The non-fissile dispatch normally
+//! stays right while `standard_deviation` goes wrong. The non-fissile dispatch normally
 //! runs `PerHistory` (one sample per thread, flushed when that thread's history
 //! ends), which cannot express that; on detecting a spill it redoes the launch
 //! under `PerSource` (one sample per source neutron, keyed by `bank_source_idx`
@@ -73,7 +73,7 @@ const BE_DENSITY: f64 = 1.85;
 const SOURCE_E: f64 = 19.9e6;
 const MAX_STEPS: u32 = 10_000;
 /// Enough histories that the ~1-in-4000 spill rate fires many times over, and
-/// enough that the per-history std_dev comparison has something to say.
+/// enough that the per-history standard_deviation comparison has something to say.
 const N_HISTORIES: usize = 200_000;
 
 fn data_path(nuclide: &str) -> String {
@@ -213,8 +213,8 @@ fn build_coupled_model(
     (model, settings)
 }
 
-/// Run the same model on both backends and return `((cpu_mean, cpu_std_dev),
-/// (gpu_mean, gpu_std_dev), spilled)` for the flux bin. `spilled` is how many
+/// Run the same model on both backends and return `((cpu_mean, cpu_standard_deviation),
+/// (gpu_mean, gpu_standard_deviation), spilled)` for the flux bin. `spilled` is how many
 /// (n,xn) secondaries the GPU handed to the device bank, so a test can state
 /// whether it exercised the spill path instead of assuming it did.
 fn both_backends(n: usize, energy_ev: f64, radius: f64) -> ((f64, f64), (f64, f64), u64) {
@@ -227,16 +227,16 @@ fn both_backends(n: usize, energy_ev: f64, radius: f64) -> ((f64, f64), (f64, f6
     (flux_stats(&cpu_model), flux_stats(&gpu_model), spilled)
 }
 
-/// `(mean, std_dev)` of the single flux bin.
+/// `(mean, standard_deviation)` of the single flux bin.
 fn flux_stats(model: &Model) -> (f64, f64) {
     tally_stats(model, 0)
 }
 
-/// `(mean, std_dev)` of the single bin of tally `index`.
+/// `(mean, standard_deviation)` of the single bin of tally `index`.
 fn tally_stats(model: &Model, index: usize) -> (f64, f64) {
     let t = &model.tallies[index];
     let mean = t.get_mean();
-    let sd = t.get_std_dev();
+    let sd = t.get_standard_deviation();
     assert_eq!(mean.len(), 1, "expected a single-bin flux tally");
     (mean[0], sd[0])
 }
@@ -271,12 +271,12 @@ fn run_gpu_retry_counts(
 }
 
 /// The headline: on a model that actually spills, the GPU's flux MEAN and
-/// per-history STD_DEV both agree with the CPU's.
+/// per-history STANDARD_DEVIATION both agree with the CPU's.
 ///
 /// The mean says no secondary was dropped (a dropped one is missing track
-/// length, biased low). The std_dev is the part the spill machinery could get
+/// length, biased low). The standard_deviation is the part the spill machinery could get
 /// wrong on its own: the spilling launch is redone under `PerSource`, so if the
-/// per-source fold were broken the std_dev of the WHOLE launch -- all 200000
+/// per-source fold were broken the standard_deviation of the WHOLE launch -- all 200000
 /// histories, not just the handful that spilled -- would move, which is what
 /// makes this a discriminating check despite the spill being rare.
 ///
@@ -285,7 +285,7 @@ fn run_gpu_retry_counts(
 /// the CPU keeps everything in one in-history stack), so this is a statistical
 /// comparison of two correct estimators, and the CPU is the reference.
 #[test]
-fn spilled_secondaries_keep_mean_and_std_dev() {
+fn spilled_secondaries_keep_mean_and_standard_deviation() {
     if !data_present("Be9") || !gpu_available() {
         eprintln!("skipping gpu_nxn_spill: Be9 data or f64 GPU absent");
         return;
@@ -295,7 +295,7 @@ fn spilled_secondaries_keep_mean_and_std_dev() {
     eprintln!(
         "Be9 r={RADIUS} @ {:.1} MeV, {N_HISTORIES} histories, {spilled} spilled:\n  \
          mean    cpu {cpu_mean:.6e}  gpu {gpu_mean:.6e}  ratio {:.5}\n  \
-         std_dev cpu {cpu_sd:.6e}  gpu {gpu_sd:.6e}  ratio {:.5}",
+         standard_deviation cpu {cpu_sd:.6e}  gpu {gpu_sd:.6e}  ratio {:.5}",
         SOURCE_E / 1e6,
         gpu_mean / cpu_mean,
         gpu_sd / cpu_sd,
@@ -328,7 +328,7 @@ fn spilled_secondaries_keep_mean_and_std_dev() {
     let sd_ratio = gpu_sd / cpu_sd;
     assert!(
         (sd_ratio - 1.0).abs() < 0.05,
-        "GPU flux std_dev {gpu_sd:.6e} vs CPU {cpu_sd:.6e} (ratio {sd_ratio:.5}): \
+        "GPU flux standard_deviation {gpu_sd:.6e} vs CPU {cpu_sd:.6e} (ratio {sd_ratio:.5}): \
          the spilled secondaries' contributions are not folding into their \
          originating history's variance sample"
     );
@@ -348,7 +348,7 @@ fn non_spilling_model_is_unaffected() {
     let ((cpu_mean, cpu_sd), (gpu_mean, gpu_sd), spilled) = both_backends(n, 14.06e6, THIN_RADIUS);
     eprintln!(
         "control Be9 r={THIN_RADIUS} @ 14.06 MeV, {n} histories, {spilled} spilled: \
-         mean ratio {:.5}, std_dev ratio {:.5}",
+         mean ratio {:.5}, standard_deviation ratio {:.5}",
         gpu_mean / cpu_mean,
         gpu_sd / cpu_sd,
     );
@@ -362,7 +362,7 @@ fn non_spilling_model_is_unaffected() {
 
 /// The coupled pass drains spilled (n,xn) secondaries too.
 ///
-/// Same spilling fixture as `spilled_secondaries_keep_mean_and_std_dev`, with
+/// Same spilling fixture as `spilled_secondaries_keep_mean_and_standard_deviation`, with
 /// secondary-photon transport on so the dispatch takes the coupled path. That
 /// path used to refuse the moment a launch spilled, because its bank drain was
 /// photon-only. It now relaunches the banked neutrons under their originating
@@ -377,9 +377,9 @@ fn non_spilling_model_is_unaffected() {
 /// re-launched, and on this non-fissile, unit-weight fixture that must equal
 /// the spill count exactly: a drain that only counted spills, or dropped some,
 /// fails that equality whatever the tallies say. Second, the whole-population
-/// mean and std_dev comparisons hold the relaunch to the same agreement as
+/// mean and standard_deviation comparisons hold the relaunch to the same agreement as
 /// the neutron-only path, which catches a relaunch that scored wrongly
-/// (double-counting or mis-attributed samples move the std_dev of every
+/// (double-counting or mis-attributed samples move the standard_deviation of every
 /// history, not just the spilled ones). The photon flux from beryllium is
 /// small and its statistics wide at this history count, so it is held to a
 /// z-score against the two backends' own standard deviations; it is a sanity
@@ -406,9 +406,9 @@ fn spilled_secondaries_drain_on_the_coupled_pass() {
         "coupled Be9 r={RADIUS} @ {:.1} MeV, {N_HISTORIES} histories, {spilled} spilled, \
          {relaunched} relaunched:\n  \
          neutron mean    cpu {cpu_n_mean:.6e}  gpu {gpu_n_mean:.6e}  ratio {:.5}\n  \
-         neutron std_dev cpu {cpu_n_sd:.6e}  gpu {gpu_n_sd:.6e}  ratio {:.5}\n  \
+         neutron standard_deviation cpu {cpu_n_sd:.6e}  gpu {gpu_n_sd:.6e}  ratio {:.5}\n  \
          photon  mean    cpu {cpu_p_mean:.6e}  gpu {gpu_p_mean:.6e}  ratio {:.5}\n  \
-         photon  std_dev cpu {cpu_p_sd:.6e}  gpu {gpu_p_sd:.6e}",
+         photon  standard_deviation cpu {cpu_p_sd:.6e}  gpu {gpu_p_sd:.6e}",
         SOURCE_E / 1e6,
         gpu_n_mean / cpu_n_mean,
         gpu_n_sd / cpu_n_sd,
@@ -435,7 +435,7 @@ fn spilled_secondaries_drain_on_the_coupled_pass() {
     let sd_ratio = gpu_n_sd / cpu_n_sd;
     assert!(
         (sd_ratio - 1.0).abs() < 0.05,
-        "coupled GPU neutron std_dev {gpu_n_sd:.6e} vs CPU {cpu_n_sd:.6e} (ratio \
+        "coupled GPU neutron standard_deviation {gpu_n_sd:.6e} vs CPU {cpu_n_sd:.6e} (ratio \
          {sd_ratio:.5}): the relaunched secondaries are not folding into their \
          originating source's variance sample"
     );

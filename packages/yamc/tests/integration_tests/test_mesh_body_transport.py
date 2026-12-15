@@ -63,7 +63,7 @@ def _run(geometry, tallies):
     model = yamc.Model(geometry=geometry, tallies=tallies, source=_source())
     results = model.simulate_transport(total_particles=N_PARTICLES, seed=42)
     return {
-        t: (float(results[t].aggregate_mean), float(results[t].aggregate_std_dev))
+        t: (float(results[t].aggregate_mean), float(results[t].aggregate_standard_deviation))
         for t in tallies
     }
 

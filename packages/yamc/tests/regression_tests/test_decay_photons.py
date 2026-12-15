@@ -116,7 +116,7 @@ def run_yamc_decay_photons(nuclide):
 
         return {
             "spectra": [list(row) for row in dose.mean],
-            "spectra_std": [list(row) for row in dose.std_dev],
+            "spectra_std": [list(row) for row in dose.standard_deviation],
         }
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)

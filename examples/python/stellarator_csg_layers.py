@@ -47,7 +47,7 @@ cells = [
 geometry = yamc.Geometry(cells)
 
 volume = cells[0].calculate_volume(samples=200_000, seed=1)
-print(f"plasma cell volume {volume.volume / 1e6:.1f} +/- {volume.std_dev / 1e6:.1f} m^3, "
+print(f"plasma cell volume {volume.volume / 1e6:.1f} +/- {volume.standard_deviation / 1e6:.1f} m^3, "
       f"shape volume {shape.volume() / 1e6:.1f} m^3")
 
 sources = yamc.sources.stellarator_source(

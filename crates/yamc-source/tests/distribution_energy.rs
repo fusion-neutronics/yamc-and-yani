@@ -235,18 +235,18 @@ mod tests {
     fn test_normal_construction() {
         let dist = Normal::new(14.06e6, 0.1e6).unwrap();
         assert_eq!(dist.mean_val(), 14.06e6);
-        assert_eq!(dist.std_dev(), 0.1e6);
+        assert_eq!(dist.standard_deviation(), 0.1e6);
     }
 
     #[test]
-    fn test_normal_validation_zero_std_dev() {
+    fn test_normal_validation_zero_standard_deviation() {
         let result = Normal::new(14.06e6, 0.0);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("positive"));
     }
 
     #[test]
-    fn test_normal_validation_negative_std_dev() {
+    fn test_normal_validation_negative_standard_deviation() {
         let result = Normal::new(14.06e6, -1.0);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("positive"));
@@ -256,8 +256,8 @@ mod tests {
     fn test_normal_sampling_mean() {
         let mut rng = StdRng::seed_from_u64(42);
         let mean = 14.06e6;
-        let std_dev = 0.1e6;
-        let dist = Normal::new(mean, std_dev).unwrap();
+        let standard_deviation = 0.1e6;
+        let dist = Normal::new(mean, standard_deviation).unwrap();
 
         let n_samples = 100_000;
         let mut sum = 0.0;
@@ -278,11 +278,11 @@ mod tests {
     }
 
     #[test]
-    fn test_normal_sampling_std_dev() {
+    fn test_normal_sampling_standard_deviation() {
         let mut rng = StdRng::seed_from_u64(42);
         let mean = 14.06e6;
-        let std_dev = 0.1e6;
-        let dist = Normal::new(mean, std_dev).unwrap();
+        let standard_deviation = 0.1e6;
+        let dist = Normal::new(mean, standard_deviation).unwrap();
 
         let n_samples = 100_000;
         let mut samples = Vec::with_capacity(n_samples);
@@ -298,12 +298,12 @@ mod tests {
         let sample_std = variance.sqrt();
 
         // Std dev should be close to 0.1 MeV (within 2%)
-        let rel_err = (sample_std - std_dev).abs() / std_dev;
+        let rel_err = (sample_std - standard_deviation).abs() / standard_deviation;
         assert!(
             rel_err < 0.02,
-            "Sample std_dev {} differs from expected {} by {:.4}%",
+            "Sample standard_deviation {} differs from expected {} by {:.4}%",
             sample_std,
-            std_dev,
+            standard_deviation,
             rel_err * 100.0
         );
     }
@@ -331,8 +331,8 @@ mod tests {
         assert!(dist.mean_val() < 14.2e6);
 
         // Standard deviation should be on order of ~200-400 keV at 10 keV
-        assert!(dist.std_dev() > 100e3);
-        assert!(dist.std_dev() < 500e3);
+        assert!(dist.standard_deviation() > 100e3);
+        assert!(dist.standard_deviation() < 500e3);
     }
 
     #[test]
@@ -344,8 +344,8 @@ mod tests {
         assert!(dist.mean_val() < 2.6e6);
 
         // Standard deviation should be ~50-100 keV
-        assert!(dist.std_dev() > 30e3);
-        assert!(dist.std_dev() < 200e3);
+        assert!(dist.standard_deviation() > 30e3);
+        assert!(dist.standard_deviation() < 200e3);
     }
 
     #[test]
@@ -356,7 +356,8 @@ mod tests {
         let d_hi = fusion_neutron_spectrum(40_010.0, FusionReactants::DT).unwrap();
 
         let mean_rel = (d_lo.mean_val() - d_hi.mean_val()).abs() / d_lo.mean_val();
-        let std_rel = (d_lo.std_dev() - d_hi.std_dev()).abs() / d_lo.std_dev();
+        let std_rel = (d_lo.standard_deviation() - d_hi.standard_deviation()).abs()
+            / d_lo.standard_deviation();
         assert!(
             mean_rel < 1e-3,
             "Mean discontinuity at 40 keV: {}",
@@ -373,7 +374,8 @@ mod tests {
         let d_hi = fusion_neutron_spectrum(40_010.0, FusionReactants::DD).unwrap();
 
         let mean_rel = (d_lo.mean_val() - d_hi.mean_val()).abs() / d_lo.mean_val();
-        let std_rel = (d_lo.std_dev() - d_hi.std_dev()).abs() / d_lo.std_dev();
+        let std_rel = (d_lo.standard_deviation() - d_hi.standard_deviation()).abs()
+            / d_lo.standard_deviation();
         assert!(
             mean_rel < 1e-3,
             "DD mean discontinuity at 40 keV: {}",
@@ -391,16 +393,16 @@ mod tests {
         // At T_i = 80 keV (high-T regime), ensure reasonable results
         let d_dt = fusion_neutron_spectrum(80_000.0, FusionReactants::DT).unwrap();
         assert!(d_dt.mean_val() > 0.0);
-        assert!(d_dt.std_dev() > 0.0);
+        assert!(d_dt.standard_deviation() > 0.0);
 
         let d_dd = fusion_neutron_spectrum(80_000.0, FusionReactants::DD).unwrap();
         assert!(d_dd.mean_val() > 0.0);
-        assert!(d_dd.std_dev() > 0.0);
+        assert!(d_dd.standard_deviation() > 0.0);
 
         // DT mean at 80 keV should be higher than at 10 keV
         let d_10 = fusion_neutron_spectrum(10_000.0, FusionReactants::DT).unwrap();
         assert!(d_dt.mean_val() > d_10.mean_val());
-        assert!(d_dt.std_dev() > d_10.std_dev());
+        assert!(d_dt.standard_deviation() > d_10.standard_deviation());
     }
 
     #[test]
@@ -420,7 +422,7 @@ mod tests {
                 dist.mean_val()
             );
             // Width approaches zero at low temperature
-            assert!(dist.std_dev() < 5e3);
+            assert!(dist.standard_deviation() < 5e3);
         }
     }
 

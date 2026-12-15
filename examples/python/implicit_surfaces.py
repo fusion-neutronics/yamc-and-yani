@@ -50,7 +50,7 @@ cells = [
 geometry = yamc.Geometry(cells)
 
 steel_volume = structure.calculate_volume(samples=200_000, seed=1)
-print(f"steel {steel_volume.volume:.0f} +/- {steel_volume.std_dev:.0f} cm^3")
+print(f"steel {steel_volume.volume:.0f} +/- {steel_volume.standard_deviation:.0f} cm^3")
 
 source = yamc.NeutronSource(
     position=(-20.0, 0.0, 0.0), energy=yamc.sources.Discrete([14.06e6], [1.0])

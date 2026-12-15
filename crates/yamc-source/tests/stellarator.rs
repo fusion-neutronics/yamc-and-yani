@@ -359,7 +359,7 @@ fn sources_are_shells_with_normalised_strengths() {
     // The core shells are the hottest: the innermost D-T shell has a higher
     // mean energy spread than the outermost.
     let width = |s: &Source| match &s.energy {
-        SourceEnergyDistribution::Normal(n) => n.std_dev(),
+        SourceEnergyDistribution::Normal(n) => n.standard_deviation(),
         _ => unreachable!(),
     };
     assert!(width(&sources[0]) > width(&sources[49]));

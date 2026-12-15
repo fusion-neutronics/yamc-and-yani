@@ -375,8 +375,8 @@ fn on_one_pulse_the_replicas_agree_with_the_per_history_covariance() {
         "and the B10 it burns more is Li7"
     );
     for nuclide in ["B10", "Li7"] {
-        let a = coupled.uncertainty[&1].std_dev_at(0)[nuclide];
-        let b = independent.uncertainty[&1].std_dev_at(0)[nuclide];
+        let a = coupled.uncertainty[&1].standard_deviation_at(0)[nuclide];
+        let b = independent.uncertainty[&1].standard_deviation_at(0)[nuclide];
         eprintln!("{nuclide}: sigma {a:e} from coupled replicas, {b:e} from the covariance");
         assert!(
             (a / b - 1.0).abs() < 0.3,
@@ -431,7 +431,7 @@ fn attribution_is_each_source_alone() {
         let by_step = &attribution.by_source[source.name()][..steps];
         for (step, attributed) in by_step.iter().enumerate() {
             let variances: HashMap<String, f64> = alone.uncertainty[&1]
-                .std_dev_at(step)
+                .standard_deviation_at(step)
                 .into_iter()
                 .filter(|(_, s)| *s > 0.0)
                 .map(|(n, s)| (n, s * s))

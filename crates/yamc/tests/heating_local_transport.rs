@@ -127,7 +127,7 @@ fn w184_heating_local_matches_the_coupled_photons() {
         })
         .unwrap();
     let mean = |t: &Tally| t.get_mean()[0];
-    let sd = |t: &Tally| t.get_std_dev()[0];
+    let sd = |t: &Tally| t.get_standard_deviation()[0];
     let (local, heating, photons, absorbed) = (
         mean(&tallies[0]),
         mean(&tallies[1]),

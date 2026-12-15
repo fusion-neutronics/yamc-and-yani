@@ -2296,7 +2296,7 @@ impl Tally {
     /// Install the finalized per-history Welford global stats for this
     /// tally. Called once by the simulation loop after the rayon
     /// fold/reduce completes and the worker state has been finalized. The
-    /// read accessors (`get_mean`, `get_std_dev`, `total_mean`,
+    /// read accessors (`get_mean`, `get_standard_deviation`, `total_mean`,
     /// `total_std`) route through this state.
     pub fn install_finalized(&self, stats: crate::welford::WelfordTallyStats) {
         // n_realizations is the variance estimator's sample count;
@@ -2355,7 +2355,7 @@ impl Tally {
 
     /// Per-bin standard error of the mean.
     /// `sqrt(m2 / ((n-1) × n))` from the per-history Welford state.
-    pub fn get_std_dev(&self) -> Vec<f64> {
+    pub fn get_standard_deviation(&self) -> Vec<f64> {
         if let Some(stats) = self
             .accumulator
             .welford_finalized
@@ -2416,7 +2416,7 @@ impl Tally {
     /// Raw per-bin Welford sum of squared deviations from the finalized
     /// state. Empty if no Welford state was installed (e.g. GPU runs).
     /// This is the exact merge state `combine_results` consumes;
-    /// `get_std_dev` is derived from it.
+    /// `get_standard_deviation` is derived from it.
     /// Raw per-history products of the bin scores, packed upper triangle,
     /// when the tally asked for its covariance and a run installed them.
     /// The nuclear-data replica sums from the last run, when it carried
@@ -2528,11 +2528,11 @@ impl Tally {
     /// Get relative error for each bin
     pub fn get_rel_error(&self) -> Vec<f64> {
         let means = self.get_mean();
-        let std_devs = self.get_std_dev();
+        let standard_deviations = self.get_standard_deviation();
 
         means
             .iter()
-            .zip(std_devs.iter())
+            .zip(standard_deviations.iter())
             .map(|(&m, &s)| if m > 0.0 { s / m } else { 0.0 })
             .collect()
     }
@@ -2569,7 +2569,7 @@ impl Tally {
         crate::TallyResult {
             tally: Arc::clone(self),
             mean: self.get_mean(),
-            standard_deviation: self.get_std_dev(),
+            standard_deviation: self.get_standard_deviation(),
             relative_error: self.get_rel_error(),
             m2: self.get_m2(),
             m3: self.get_higher(|s| &s.m3),
@@ -3085,7 +3085,7 @@ impl fmt::Display for Tally {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "Tally name: {}", self.display_name())?;
         let means = self.get_mean();
-        let std_devs = self.get_std_dev();
+        let standard_deviations = self.get_standard_deviation();
         let rel_errors = self.get_rel_error();
         let total_counts = self.total_count();
         let units = self.derive_units();
@@ -3107,13 +3107,13 @@ impl fmt::Display for Tally {
             };
             writeln!(f, "  Score {score_name}:")?;
             let mean = means.get(i).copied().unwrap_or(0.0);
-            let std_dev = std_devs.get(i).copied().unwrap_or(0.0);
+            let standard_deviation = standard_deviations.get(i).copied().unwrap_or(0.0);
             let rel_error = rel_errors.get(i).copied().unwrap_or(0.0);
             let total = total_counts.get(i).copied().unwrap_or(0);
             let unit = units.get(i).map(|u| u.as_str()).unwrap_or("per particle");
 
             writeln!(f, "    Mean: {mean:.6e} [{unit}]")?;
-            writeln!(f, "    Std Dev: {std_dev:.6e} [{unit}]")?;
+            writeln!(f, "    Std Dev: {standard_deviation:.6e} [{unit}]")?;
             writeln!(
                 f,
                 "    Rel Error: {:.4} ({:.2}%)",

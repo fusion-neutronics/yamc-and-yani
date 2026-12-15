@@ -85,7 +85,7 @@ fn run(data: &str, shielding: Option<&Shielding>, with_sigma: bool) -> Transmuta
         boundaries: GROUPS.to_vec(),
         masses: FLUX.iter().map(|f| f / total).collect(),
         flux_error: with_sigma.then(|| {
-            yani_transmute::flux_uncertainty::FluxError::RelativeStdDev(vec![
+            yani_transmute::flux_uncertainty::FluxError::RelativeStandardDeviation(vec![
                 RELATIVE_SIGMA;
                 FLUX.len()
             ])
@@ -244,9 +244,12 @@ fn an_unperturbed_shielded_replica_is_the_nominal_run() {
         masses: FLUX.iter().map(|f| f / total).collect(),
         // A flux the caller states is exact still requests the source, so the
         // per-group terms are built and used, with every deviate zero.
-        flux_error: Some(yani_transmute::flux_uncertainty::FluxError::RelativeStdDev(
-            vec![0.0; FLUX.len()],
-        )),
+        flux_error: Some(
+            yani_transmute::flux_uncertainty::FluxError::RelativeStandardDeviation(vec![
+                0.0;
+                FLUX.len()
+            ]),
+        ),
     }];
     let steps = vec![TransmuteStep {
         dt: 86400.0,

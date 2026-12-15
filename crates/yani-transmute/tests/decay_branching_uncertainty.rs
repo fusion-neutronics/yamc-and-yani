@@ -216,7 +216,7 @@ fn mean(x: &[f64]) -> f64 {
     x.iter().sum::<f64>() / x.len() as f64
 }
 
-fn std_dev(x: &[f64]) -> f64 {
+fn standard_deviation(x: &[f64]) -> f64 {
     let m = mean(x);
     (x.iter().map(|v| (v - m).powi(2)).sum::<f64>() / (x.len() - 1) as f64).sqrt()
 }
@@ -229,7 +229,7 @@ fn correlation(a: &[f64], b: &[f64]) -> f64 {
         .map(|(x, y)| (x - ma) * (y - mb))
         .sum::<f64>()
         / (a.len() - 1) as f64;
-    cov / (std_dev(a) * std_dev(b))
+    cov / (standard_deviation(a) * standard_deviation(b))
 }
 
 /// Both of a pair's daughters spread by the stated sigma, in opposite
@@ -246,7 +246,7 @@ fn assert_pair_realises(
     let want = sigma * N0 / 2.0;
     // Sampling error on a sigma from 512 replicas is about 3%.
     for (name, x) in [(first, &a), (second, &b)] {
-        let got = std_dev(x);
+        let got = standard_deviation(x);
         assert!(
             (got / want - 1.0).abs() < 0.12,
             "{name} spreads by {got:e}, the stated sigma gives {want:e}"
@@ -298,7 +298,7 @@ fn a_branch_one_sigma_from_zero_is_drawn_skewed_and_non_negative() {
     let small = replicas(&results, "Sc49");
     let large = replicas(&results, "Sc50");
     let nominal = &results.get_material(0, 1).unwrap().nuclides;
-    let (got, want) = (std_dev(&small), 0.0035 * N0 / 2.0);
+    let (got, want) = (standard_deviation(&small), 0.0035 * N0 / 2.0);
     // A sigma as large as its mean is a heavy tail: 512 replicas pin it to
     // about a fifth.
     assert!((got / want - 1.0).abs() < 0.25, "{got:e} against {want:e}");
@@ -317,7 +317,7 @@ fn three_modes_each_realise_their_sigma_and_keep_the_total() {
     let results = cool(chain(), Some(&request(vec![Source::DecayBranching], false)));
     let daughters: Vec<Vec<f64>> = RB98.iter().map(|(d, _, _)| replicas(&results, d)).collect();
     for ((name, _, sigma), x) in RB98.iter().zip(&daughters) {
-        let (got, want) = (std_dev(x), sigma * N0 / 2.0);
+        let (got, want) = (standard_deviation(x), sigma * N0 / 2.0);
         assert!(
             (got / want - 1.0).abs() < 0.12,
             "{name} spreads by {got:e}, the stated sigma gives {want:e}"
@@ -604,7 +604,7 @@ fn endf_b8_1_pa230_spreads_its_daughters_by_their_ratios() {
         ("Th230", 0.921984, 0.007),
     ] {
         let x = replicas(&results, daughter);
-        let (got, want) = (std_dev(&x) / mean(&x), sigma / ratio);
+        let (got, want) = (standard_deviation(&x) / mean(&x), sigma / ratio);
         println!("{daughter}: relative spread {got:.5}, its ratio's {want:.5}");
         assert!(
             (got / want - 1.0).abs() < 0.12,
@@ -616,7 +616,7 @@ fn endf_b8_1_pa230_spreads_its_daughters_by_their_ratios() {
         ("decay heat", results.decay_heat_uncertainty(0, 1, &chain)),
     ] {
         let e = estimate.expect("evaluated").expect("uncertainty asked");
-        let rel = e.std_dev.expect("replicas") / e.nominal;
+        let rel = e.standard_deviation.expect("replicas") / e.nominal;
         println!("{name}: {:e} with relative spread {rel:.2e}", e.nominal);
         assert!(rel > 0.0);
     }
@@ -708,7 +708,7 @@ fn endf_b8_1_small_branches_are_drawn_whole() {
         );
         let x = replicas(&results, daughter);
         let nominal = results.get_material(0, 1).unwrap().nuclides[daughter];
-        let (m, sd) = (mean(&x), std_dev(&x));
+        let (m, sd) = (mean(&x), standard_deviation(&x));
         let skew = x.iter().map(|v| ((v - m) / sd).powi(3)).sum::<f64>() / x.len() as f64;
         let low = x.iter().copied().fold(f64::INFINITY, f64::min);
         println!(
@@ -726,7 +726,7 @@ fn endf_b8_1_small_branches_are_drawn_whole() {
             ("decay heat", results.decay_heat_uncertainty(0, 1, &chain)),
         ] {
             let e = estimate.expect("evaluated").expect("uncertainty asked");
-            let rel = e.std_dev.expect("replicas") / e.nominal;
+            let rel = e.standard_deviation.expect("replicas") / e.nominal;
             println!("  {name}: {:e} with relative spread {rel:.3e}", e.nominal);
         }
         let attribution = results.uncertainty[&0]

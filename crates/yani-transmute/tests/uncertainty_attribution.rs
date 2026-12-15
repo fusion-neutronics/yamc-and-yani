@@ -68,7 +68,7 @@ fn run_with(
     let spectrum = MultigroupSpectrum {
         boundaries: vec![5.0e6, 1.0e7, 2.0e7],
         masses: vec![0.5, 0.5],
-        flux_error: Some(FluxError::RelativeStdDev(vec![0.10, 0.10])),
+        flux_error: Some(FluxError::RelativeStandardDeviation(vec![0.10, 0.10])),
     };
     let steps = vec![
         TransmuteStep {
@@ -175,8 +175,8 @@ fn attribution_is_off_unless_asked_and_changes_no_total() {
         return;
     };
     assert!(without.uncertainty_breakdown(0, "Mn56", 2).is_none());
-    let a = with.uncertainty[&0].std_dev_at(1)["Mn56"];
-    let b = without.uncertainty[&0].std_dev_at(1)["Mn56"];
+    let a = with.uncertainty[&0].standard_deviation_at(1)["Mn56"];
+    let b = without.uncertainty[&0].standard_deviation_at(1)["Mn56"];
     assert_eq!(a.to_bits(), b.to_bits());
 }
 

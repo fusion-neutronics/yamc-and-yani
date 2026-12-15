@@ -88,8 +88,8 @@ def test_a_discrete_entry_that_is_not_finite_or_is_negative_raises(energies, pro
         (lambda: yamc.sources.Uniform(NAN, 1.0), r"Uniform low must be a finite number \(got NaN\)"),
         (lambda: yamc.sources.Uniform(0.0, INF), r"Uniform high must be a finite number \(got inf\)"),
         (lambda: yamc.sources.Normal(NAN, 1.0), r"Normal mean must be a finite number \(got NaN\)"),
-        (lambda: yamc.sources.Normal(1.0, INF), r"Normal std_dev must be a finite number \(got inf\)"),
-        (lambda: yamc.sources.Normal(1.0, NAN), r"Normal std_dev must be a finite number \(got NaN\)"),
+        (lambda: yamc.sources.Normal(1.0, INF), r"Normal standard_deviation must be a finite number \(got inf\)"),
+        (lambda: yamc.sources.Normal(1.0, NAN), r"Normal standard_deviation must be a finite number \(got NaN\)"),
         (lambda: yamc.sources.Histogram([0.0, NAN], [1.0]), r"Histogram boundary 1 is NaN"),
     ],
 )

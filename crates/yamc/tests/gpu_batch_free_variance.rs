@@ -10,12 +10,12 @@
 //!    (`final_energies` / `n_steps` / `alive`): the first `N` of a `2N` run
 //!    equal the `N` run.
 //!
-//! 2. `gpu_cpu_per_history_std_dev_parity` -- the GPU per-history `std_dev`
-//!    matches the CPU per-history `std_dev` within Monte-Carlo tolerance, on a
+//! 2. `gpu_cpu_per_history_standard_deviation_parity` -- the GPU per-history `standard_deviation`
+//!    matches the CPU per-history `standard_deviation` within Monte-Carlo tolerance, on a
 //!    fine (64-bin) energy spectrum. A 14 MeV neutron slowing in a dense C12
 //!    sphere sweeps far more than `PERHIST_K = 32` distinct `(cell, energy)`
 //!    bins per history, so this exercises the exact-variance SPILL path (a
-//!    broken spill would drop bins from `sum_sq` and bias `std_dev` low). The
+//!    broken spill would drop bins from `sum_sq` and bias `standard_deviation` low). The
 //!    CPU (unbounded per-history hashmap) is the exact reference.
 //!
 //! Entirely in Rust (`Model::simulate_transport` vs `yamc::gpu::run_on_gpu`);
@@ -288,14 +288,14 @@ fn total_particles_invariance_multi_chunk() {
 }
 
 #[test]
-fn gpu_cpu_per_history_std_dev_parity() {
+fn gpu_cpu_per_history_standard_deviation_parity() {
     let nuclide = "C12";
     if !data_present(nuclide) || !gpu_available() {
-        eprintln!("skipping gpu_cpu_per_history_std_dev_parity: data/GPU absent");
+        eprintln!("skipping gpu_cpu_per_history_standard_deviation_parity: data/GPU absent");
         return;
     }
     // Dense C12 => many collisions => a history sweeps >32 distinct energy bins
-    // (exercises the exact-variance spill). Enough histories that the std_dev
+    // (exercises the exact-variance spill). Enough histories that the standard_deviation
     // ESTIMATE itself is well-resolved on both backends.
     let density = 3.0;
     let total: usize = 200_000;
@@ -312,9 +312,9 @@ fn gpu_cpu_per_history_std_dev_parity() {
         .simulate_transport(&csettings)
         .expect("CPU run failed");
     let cpu_mean = cpu_t.get_mean().to_vec();
-    let cpu_sd = cpu_t.get_std_dev().to_vec();
+    let cpu_sd = cpu_t.get_standard_deviation().to_vec();
     let cpu_heat_mean: f64 = cpu_h.get_mean().iter().sum();
-    let cpu_heat_sd: f64 = cpu_h.get_std_dev().iter().sum();
+    let cpu_heat_sd: f64 = cpu_h.get_standard_deviation().iter().sum();
 
     // GPU (batch-free per-history sum + sum_sq).
     let (gg, cg) = nuclide_sphere(nuclide, density);
@@ -324,16 +324,16 @@ fn gpu_cpu_per_history_std_dev_parity() {
         build_model(gg, vec![Arc::clone(&gpu_t), Arc::clone(&gpu_h)], total);
     run_gpu_retry(&mut gpu_model, &gsettings).expect("GPU run failed");
     let gpu_mean = gpu_t.get_mean().to_vec();
-    let gpu_sd = gpu_t.get_std_dev().to_vec();
+    let gpu_sd = gpu_t.get_standard_deviation().to_vec();
     let gpu_heat_mean: f64 = gpu_h.get_mean().iter().sum();
-    let gpu_heat_sd: f64 = gpu_h.get_std_dev().iter().sum();
+    let gpu_heat_sd: f64 = gpu_h.get_standard_deviation().iter().sum();
 
     assert_eq!(cpu_mean.len(), gpu_mean.len());
     let max_mean = cpu_mean.iter().cloned().fold(0.0f64, f64::max);
     assert!(max_mean > 0.0, "no flux scored");
 
     // Compare only well-populated bins (>=5% of the peak bin): sparse bins have
-    // an ill-resolved std_dev estimate on either backend.
+    // an ill-resolved standard_deviation estimate on either backend.
     let mut sd_ratios = Vec::new();
     let mut worst_mean_dev = 0.0f64;
     for i in 0..cpu_mean.len() {
@@ -353,11 +353,11 @@ fn gpu_cpu_per_history_std_dev_parity() {
             gpu_sd[i],
             sd_ratio,
         );
-        // Per-bin std_dev must be sane: neither collapsed (broken spill would
+        // Per-bin standard_deviation must be sane: neither collapsed (broken spill would
         // drop sum_sq contributions -> ratio << 1) nor doubled.
         assert!(
             (0.5..=2.0).contains(&sd_ratio),
-            "bin {i}: GPU/CPU std_dev ratio {sd_ratio:.3} out of [0.5, 2.0] \
+            "bin {i}: GPU/CPU standard_deviation ratio {sd_ratio:.3} out of [0.5, 2.0] \
              (exact-variance spill likely broken)"
         );
     }
@@ -367,18 +367,18 @@ fn gpu_cpu_per_history_std_dev_parity() {
         sd_ratios.len()
     );
 
-    // The MEDIAN std_dev ratio must sit near 1 -- a systematic bias (e.g. spill
+    // The MEDIAN standard_deviation ratio must sit near 1 -- a systematic bias (e.g. spill
     // dropping bins) would pull the whole distribution off 1.
     sd_ratios.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let median = sd_ratios[sd_ratios.len() / 2];
     eprintln!(
-        "median GPU/CPU std_dev ratio = {median:.3} over {} bins; worst mean dev {:.1}%",
+        "median GPU/CPU standard_deviation ratio = {median:.3} over {} bins; worst mean dev {:.1}%",
         sd_ratios.len(),
         100.0 * worst_mean_dev
     );
     assert!(
         (0.85..=1.18).contains(&median),
-        "median GPU/CPU std_dev ratio {median:.3} not near 1 (per-history variance biased)"
+        "median GPU/CPU standard_deviation ratio {median:.3} not near 1 (per-history variance biased)"
     );
     // Means must also agree closely (both estimate the same true flux).
     assert!(
@@ -389,8 +389,8 @@ fn gpu_cpu_per_history_std_dev_parity() {
 
     // KERMA/heating tally (linear scale 1.0): the dedicated KERMA sum_sq scale
     // must resolve the per-history eV-magnitude squares. A broken (generic
-    // 2^-40) scale underflows them and collapses the heating std_dev to ~0,
-    // giving a heat_sd ratio far below 1. Both mean and std_dev must track CPU.
+    // 2^-40) scale underflows them and collapses the heating standard_deviation to ~0,
+    // giving a heat_sd ratio far below 1. Both mean and standard_deviation must track CPU.
     let heat_mean_ratio = gpu_heat_mean / cpu_heat_mean;
     let heat_sd_ratio = gpu_heat_sd / cpu_heat_sd;
     eprintln!(
@@ -408,7 +408,7 @@ fn gpu_cpu_per_history_std_dev_parity() {
     );
     assert!(
         (0.80..=1.25).contains(&heat_sd_ratio),
-        "heating std_dev GPU/CPU ratio {heat_sd_ratio:.3} outside [0.80, 1.25] \
+        "heating standard_deviation GPU/CPU ratio {heat_sd_ratio:.3} outside [0.80, 1.25] \
          (KERMA sum_sq scale likely underflowing the per-history variance)"
     );
 }

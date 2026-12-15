@@ -177,7 +177,7 @@ in the mesh's order (a volume ID is accepted for a ``MeshGeometry`` too). ``Unst
 ``cell_regions=`` to name regions, and has ``cells``, ``cell_volumes``,
 ``cell_regions`` and ``to_vtkhdf``.
 
-The ``mean``/``std_dev``/``relative_error`` arrays are laid out flat. When multiple binning axes are present, the bin order from slowest to fastest varying is ``score``, ``surface``, ``cosine``, ``cell``, ``material``, ``nuclide``, ``parent_nuclide``, ``energy``, ``mesh``. The ``surface`` and ``cosine`` axes only appear on [surface current](#surface-currents) tallies.
+The ``mean``/``standard_deviation``/``relative_error`` arrays are laid out flat. When multiple binning axes are present, the bin order from slowest to fastest varying is ``score``, ``surface``, ``cosine``, ``cell``, ``material``, ``nuclide``, ``parent_nuclide``, ``energy``, ``mesh``. The ``surface`` and ``cosine`` axes only appear on [surface current](#surface-currents) tallies.
 
 ### Energy binning
 

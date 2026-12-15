@@ -1483,7 +1483,7 @@ impl WelfordWorkerState {
 }
 
 /// Final global Welford stats per tally, after lazy zero-fold.
-/// Consumed by the tally's `get_mean` / `get_std_dev` / etc. when
+/// Consumed by the tally's `get_mean` / `get_standard_deviation` / etc. when
 /// `welford` is enabled.
 #[derive(Debug, Clone)]
 pub struct WelfordGlobalStats {

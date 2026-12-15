@@ -223,7 +223,7 @@ class TestInteractiveTallyPlotParameters:
         plot = tally.plot(value="mean")
         assert len(plot.html) > 0
 
-    def test_value_std_dev(self):
+    def test_value_standard_deviation(self):
         tally = _make_mesh_tally()
         plot = tally.plot(value="standard_deviation")
         assert len(plot.html) > 0

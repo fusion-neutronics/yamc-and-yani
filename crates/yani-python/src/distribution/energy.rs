@@ -316,13 +316,13 @@ impl PyNormal {
     ///
     /// Args:
     ///     mean: Mean energy in eV.
-    ///     std_dev: Standard deviation in eV (must be positive).
+    ///     standard_deviation: Standard deviation in eV (must be positive).
     ///
     /// Returns:
     ///     Normal: A normal energy distribution.
     ///
     /// Raises:
-    ///     ValueError: If mean or std_dev is NaN or infinite, or if std_dev is
+    ///     ValueError: If mean or standard_deviation is NaN or infinite, or if standard_deviation is
     ///         not positive.
     ///
     /// Examples:
@@ -330,8 +330,8 @@ impl PyNormal {
     ///     >>> # Normal distribution centered at 14.06 MeV
     ///     >>> energy_dist = yamc.Normal(14.06e6, 0.1e6)
     #[new]
-    pub fn new(mean: f64, std_dev: f64) -> PyResult<Self> {
-        match Normal::new(mean, std_dev) {
+    pub fn new(mean: f64, standard_deviation: f64) -> PyResult<Self> {
+        match Normal::new(mean, standard_deviation) {
             Ok(dist) => Ok(PyNormal { inner: dist }),
             Err(e) => Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(e)),
         }
@@ -360,8 +360,8 @@ impl PyNormal {
     /// Returns:
     ///     float: Standard deviation in eV.
     #[getter]
-    pub fn std_dev(&self) -> f64 {
-        self.inner.std_dev()
+    pub fn standard_deviation(&self) -> f64 {
+        self.inner.standard_deviation()
     }
 
     /// Rich Jupyter display: the mean and standard deviation.
@@ -369,16 +369,16 @@ impl PyNormal {
         use crate::html_repr::{card, kv, num};
         let body = kv(&[
             ("mean", num(self.inner.mean_val())),
-            ("std_dev", num(self.inner.std_dev())),
+            ("standard_deviation", num(self.inner.standard_deviation())),
         ]);
         card("Normal", "", &body)
     }
 
     pub fn __repr__(&self) -> String {
         format!(
-            "Normal(mean={}, std_dev={})",
+            "Normal(mean={}, standard_deviation={})",
             self.inner.mean_val(),
-            self.inner.std_dev()
+            self.inner.standard_deviation()
         )
     }
 }

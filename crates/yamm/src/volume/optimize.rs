@@ -201,7 +201,7 @@ pub struct MeshStats {
     pub avg_quality: f64,
     pub min_dihedral_deg: f64,
     pub avg_dihedral_deg: f64,
-    pub vol_std_dev: f64,
+    pub vol_standard_deviation: f64,
 }
 
 /// Aggregate quality statistics (volumes, edge-ratio extremes, mean
@@ -215,7 +215,7 @@ pub fn compute_stats(vertices: &[[f64; 3]], tets: &[[usize; 4]]) -> MeshStats {
             avg_quality: 0.0,
             min_dihedral_deg: 0.0,
             avg_dihedral_deg: 0.0,
-            vol_std_dev: 0.0,
+            vol_standard_deviation: 0.0,
         };
     }
 
@@ -252,7 +252,7 @@ pub fn compute_stats(vertices: &[[f64; 3]], tets: &[[usize; 4]]) -> MeshStats {
         avg_quality: sum_q / n,
         min_dihedral_deg: min_dh.to_degrees(),
         avg_dihedral_deg: (sum_dh / n).to_degrees(),
-        vol_std_dev: vol_var.sqrt(),
+        vol_standard_deviation: vol_var.sqrt(),
     }
 }
 

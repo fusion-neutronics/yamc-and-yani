@@ -251,7 +251,7 @@ impl PyTally {
     ///     binning over both cells and materials is not supported (use separate
     ///     tallies).
     ///
-    ///     When multiple cells or materials are provided, the ``mean``/``std_dev``
+    ///     When multiple cells or materials are provided, the ``mean``/``standard_deviation``
     ///     arrays grow to hold one bin per cell/material, in the order given.
     ///     Flat bin layout (slowest → fastest varying) is:
     ///     ``score → cell → material → nuclide → parent_nuclide → energy → mesh``.
@@ -1281,7 +1281,7 @@ impl PyTally {
     ///         before a simulation has run.
     #[getter]
     pub fn standard_deviation(&self) -> Vec<f64> {
-        self.inner.get_std_dev()
+        self.inner.get_standard_deviation()
     }
 
     /// Covariance of the bin means, a ``num_bins x num_bins`` nested list in the

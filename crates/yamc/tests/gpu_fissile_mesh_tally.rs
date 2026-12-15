@@ -181,9 +181,9 @@ fn run_gpu_retry(model: &mut Model, settings: &TransportSettings) -> Result<GpuR
 
 fn compare(label: &str, cpu: &Tally, gpu: &Tally, well_populated: f64) {
     let cpu_mean = cpu.get_mean().to_vec();
-    let cpu_sd = cpu.get_std_dev().to_vec();
+    let cpu_sd = cpu.get_standard_deviation().to_vec();
     let gpu_mean = gpu.get_mean().to_vec();
-    let gpu_sd = gpu.get_std_dev().to_vec();
+    let gpu_sd = gpu.get_standard_deviation().to_vec();
     assert_eq!(cpu_mean.len(), gpu_mean.len(), "{label}: bin counts differ");
     let cpu_total: f64 = cpu_mean.iter().sum();
     let gpu_total: f64 = gpu_mean.iter().sum();
@@ -210,7 +210,7 @@ fn compare(label: &str, cpu: &Tally, gpu: &Tally, well_populated: f64) {
     let median_sd = sd_ratios[sd_ratios.len() / 2];
     eprintln!(
         "{label}: total GPU/CPU {total_ratio:.4}; {} well-populated bins, worst mean dev {:.1}%, \
-         median GPU/CPU std_dev ratio {median_sd:.3} (min {:.3}, max {:.3})",
+         median GPU/CPU standard_deviation ratio {median_sd:.3} (min {:.3}, max {:.3})",
         sd_ratios.len(),
         100.0 * worst_mean_dev,
         sd_ratios[0],
@@ -219,7 +219,7 @@ fn compare(label: &str, cpu: &Tally, gpu: &Tally, well_populated: f64) {
     // Same bounds as the non-fissile `gpu_mesh_tally`: independent MC estimates
     // of the same per-voxel flux a few percent apart, and a per-source fold
     // that mis-attributed a descendant's contributions would move the median
-    // std_dev ratio well outside this band while leaving the means alone.
+    // standard_deviation ratio well outside this band while leaving the means alone.
     assert!(
         (0.98..=1.02).contains(&total_ratio),
         "{label}: GPU/CPU total ratio {total_ratio:.4} outside [0.98, 1.02]"
@@ -231,7 +231,7 @@ fn compare(label: &str, cpu: &Tally, gpu: &Tally, well_populated: f64) {
     );
     assert!(
         (0.85..=1.18).contains(&median_sd),
-        "{label}: median GPU/CPU std_dev ratio {median_sd:.3} not near 1 (per-source mesh \
+        "{label}: median GPU/CPU standard_deviation ratio {median_sd:.3} not near 1 (per-source mesh \
          variance across fission generations is biased)"
     );
 }

@@ -146,7 +146,7 @@ fn collision_trace(model: &mut Model, seed: u64) -> Vec<Vec<Col>> {
     trace
 }
 
-/// `(mean, std_dev)` of the (n,gamma) rate for one seed, from a fresh model.
+/// `(mean, standard_deviation)` of the (n,gamma) rate for one seed, from a fresh model.
 ///
 /// Single-threaded so the comparison can be bit-exact. The per-history Welford
 /// accumulators are private per rayon worker and merged in completion order, so
@@ -164,7 +164,7 @@ fn capture_rate(seed: u64, histories: usize, threads: Option<usize>) -> (f64, f6
         })
         .unwrap();
     let tally = &model.tallies[0];
-    (tally.get_mean()[0], tally.get_std_dev()[0])
+    (tally.get_mean()[0], tally.get_standard_deviation()[0])
 }
 
 /// REPRODUCIBILITY: the seed still fully determines the run. Same seed twice
@@ -190,7 +190,7 @@ fn same_seed_reproduces_the_run_exactly() {
     assert_eq!(
         std_a.to_bits(),
         std_b.to_bits(),
-        "same seed must reproduce the tally std_dev bit-for-bit ({std_a} vs {std_b})"
+        "same seed must reproduce the tally standard_deviation bit-for-bit ({std_a} vs {std_b})"
     );
 
     // Multi-threaded: the same seed transports the same histories, but the

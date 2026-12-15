@@ -191,7 +191,12 @@ fn delta_tracking_leaks_as_surface_tracking_does() {
     for mode in [TrackingMode::Woodcock, TrackingMode::Hybrid] {
         let delta = run(iron_spheres(), vec![by_cell()], mode);
         let (a, b) = (&surface.tallies[0], &delta.tallies[0]);
-        let (ma, mb, sa, sb) = (a.get_mean(), b.get_mean(), a.get_std_dev(), b.get_std_dev());
+        let (ma, mb, sa, sb) = (
+            a.get_mean(),
+            b.get_mean(),
+            a.get_standard_deviation(),
+            b.get_standard_deviation(),
+        );
         let bins = EDGES.len() - 1;
         assert!(mb[..bins].iter().all(|&v| v == 0.0), "{mode:?}: {mb:?}");
         for i in bins..ma.len() {

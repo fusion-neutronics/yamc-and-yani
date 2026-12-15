@@ -58,7 +58,7 @@ def test_region_volume():
     r, h = 4.0, 2.0
     expected = 4.0 / 3.0 * math.pi * r**3 - math.pi * h**2 * (3 * r - h) / 3
     assert abs(result.volume - expected) / expected < 0.02
-    assert result.std_dev > 0
+    assert result.standard_deviation > 0
     assert result.num_hits > 0
     assert result.stop_reason == "samples"
 
@@ -157,7 +157,7 @@ def test_exact_volumes():
     sphere = yamc.Sphere(radius=5.0)
     result = sphere.below.calculate_volume()
     assert result.volume == pytest.approx(4.0 / 3.0 * math.pi * 125.0, rel=1e-12)
-    assert (result.std_dev, result.num_hits, result.stop_reason) == (0.0, 0, "analytical")
+    assert (result.standard_deviation, result.num_hits, result.stop_reason) == (0.0, 0, "analytical")
     # A pipe: between two coaxial cylinders, closed by planes across the axis.
     outer = yamc.Cylinder(axis="z", radius=3.0)
     inner = yamc.Cylinder(axis="z", radius=2.0)
@@ -215,7 +215,7 @@ def test_stop_reasons_and_sample_counts():
     assert (by_default.samples, by_default.stop_reason) == (100_000, "samples")
     precise = region.calculate_volume(relative_error=0.003, seed=1)
     assert precise.stop_reason == "relative_error"
-    assert precise.std_dev / precise.volume <= 0.003
+    assert precise.standard_deviation / precise.volume <= 0.003
     assert region.calculate_volume(relative_error=0.003, seed=1).samples == precise.samples
     timed = region.calculate_volume(max_runtime=0.05, seed=1)
     assert timed.stop_reason == "max_runtime" and timed.samples > 0
@@ -228,7 +228,7 @@ def test_a_region_never_hit_reports_an_upper_bound():
     away = yamc.BoundingBox([20.0] * 3, [21.0] * 3)
     r = _capped_sphere(3.0).calculate_volume(samples=30_000, bounding_box=away)
     assert (r.volume, r.num_hits, r.stop_reason) == (0.0, 0, "no_hits")
-    assert r.std_dev == pytest.approx(3.0 / 30_000)
+    assert r.standard_deviation == pytest.approx(3.0 / 30_000)
     alone = _capped_sphere(3.0).calculate_volume(relative_error=0.01, bounding_box=away)
     assert alone.stop_reason == "no_hits" and alone.samples >= 100_000
 
@@ -243,7 +243,7 @@ def test_a_small_cell_reaches_a_precision_target_in_its_own_box():
     assert all(v.stop_reason == "relative_error" for v in volumes.values())
     r = volumes[small.id]
     exact = 4.0 / 3.0 * math.pi - math.pi * 0.5**2 * (3 - 0.5) / 3
-    assert r.volume == pytest.approx(exact, abs=4 * r.std_dev)
+    assert r.volume == pytest.approx(exact, abs=4 * r.standard_deviation)
     other = yamc.Cell(region=_capped_sphere(40.0))
     again = yamc.Geometry([other, small]).calculate_volume(relative_error=0.01, seed=5)[small.id]
     assert (again.num_hits, again.samples) == (r.num_hits, r.samples)

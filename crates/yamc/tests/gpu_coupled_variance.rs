@@ -9,7 +9,7 @@
 //! 1. `coupled_total_particles_invariance` -- the per-source stream is invariant
 //!    to `total_particles`: the source neutrons of an N run and the first N of a
 //!    2N run are bit-identical.
-//! 2. `coupled_gpu_cpu_std_dev_parity` -- GPU per-history std_dev matches CPU
+//! 2. `coupled_gpu_cpu_standard_deviation_parity` -- GPU per-history standard_deviation matches CPU
 //!    within (physics-gap-tolerant) tolerance for the neutron and photon flux.
 //!
 //! Self-skips if the local Fe56 / Fe arrow files or an f64 GPU are absent. Run:
@@ -246,9 +246,9 @@ fn coupled_total_particles_invariance() {
 }
 
 #[test]
-fn coupled_gpu_cpu_std_dev_parity() {
+fn coupled_gpu_cpu_standard_deviation_parity() {
     if !data_present() || !gpu_available() {
-        eprintln!("skipping coupled std_dev parity: data/GPU absent");
+        eprintln!("skipping coupled standard_deviation parity: data/GPU absent");
         return;
     }
     let total = 120_000usize;
@@ -260,16 +260,28 @@ fn coupled_gpu_cpu_std_dev_parity() {
     let cpu_p = flux_tally(cid, ParticleType::Photon, Some(bins.clone()));
     let (mut cpu_m, cs) = build_coupled(Arc::clone(&cpu_n), Arc::clone(&cpu_p), total);
     cpu_m.simulate_transport(&cs).expect("CPU run");
-    let (cn_mean, cn_sd) = (cpu_n.get_mean().to_vec(), cpu_n.get_std_dev().to_vec());
-    let (cp_mean, cp_sd) = (cpu_p.get_mean().to_vec(), cpu_p.get_std_dev().to_vec());
+    let (cn_mean, cn_sd) = (
+        cpu_n.get_mean().to_vec(),
+        cpu_n.get_standard_deviation().to_vec(),
+    );
+    let (cp_mean, cp_sd) = (
+        cpu_p.get_mean().to_vec(),
+        cpu_p.get_standard_deviation().to_vec(),
+    );
 
     // GPU (batch-free per-source).
     let gpu_n = flux_tally(cid, ParticleType::Neutron, Some(bins.clone()));
     let gpu_p = flux_tally(cid, ParticleType::Photon, Some(bins.clone()));
     let (mut gpu_m, gs) = build_coupled(Arc::clone(&gpu_n), Arc::clone(&gpu_p), total);
     run_gpu_retry(&mut gpu_m, &gs).expect("GPU run");
-    let (gn_mean, gn_sd) = (gpu_n.get_mean().to_vec(), gpu_n.get_std_dev().to_vec());
-    let (gp_mean, gp_sd) = (gpu_p.get_mean().to_vec(), gpu_p.get_std_dev().to_vec());
+    let (gn_mean, gn_sd) = (
+        gpu_n.get_mean().to_vec(),
+        gpu_n.get_standard_deviation().to_vec(),
+    );
+    let (gp_mean, gp_sd) = (
+        gpu_p.get_mean().to_vec(),
+        gpu_p.get_standard_deviation().to_vec(),
+    );
 
     check_parity("neutron", &cn_mean, &cn_sd, &gn_mean, &gn_sd);
     check_parity("photon", &cp_mean, &cp_sd, &gp_mean, &gp_sd);
@@ -356,9 +368,9 @@ fn photon_source_multi_chunk_invariance() {
 }
 
 #[test]
-fn photon_source_gpu_cpu_std_dev_parity() {
+fn photon_source_gpu_cpu_standard_deviation_parity() {
     if !data_present() || !gpu_available() {
-        eprintln!("skipping photon-source std_dev parity: data/GPU absent");
+        eprintln!("skipping photon-source standard_deviation parity: data/GPU absent");
         return;
     }
     let total = 120_000usize;
@@ -366,11 +378,17 @@ fn photon_source_gpu_cpu_std_dev_parity() {
     let cpu = flux_tally(1, ParticleType::Photon, Some(bins.clone()));
     let (mut cpu_m, cs) = build_photon(Arc::clone(&cpu), total);
     cpu_m.simulate_transport(&cs).expect("CPU run");
-    let (cmean, csd) = (cpu.get_mean().to_vec(), cpu.get_std_dev().to_vec());
+    let (cmean, csd) = (
+        cpu.get_mean().to_vec(),
+        cpu.get_standard_deviation().to_vec(),
+    );
     let gpu = flux_tally(1, ParticleType::Photon, Some(bins.clone()));
     let (mut gpu_m, gs) = build_photon(Arc::clone(&gpu), total);
     run_gpu_retry(&mut gpu_m, &gs).expect("GPU run");
-    let (gmean, gsd) = (gpu.get_mean().to_vec(), gpu.get_std_dev().to_vec());
+    let (gmean, gsd) = (
+        gpu.get_mean().to_vec(),
+        gpu.get_standard_deviation().to_vec(),
+    );
     check_parity("photon-source", &cmean, &csd, &gmean, &gsd);
 }
 
@@ -417,9 +435,9 @@ fn mixed_source_total_particles_invariance() {
 }
 
 #[test]
-fn mixed_source_gpu_cpu_std_dev_parity() {
+fn mixed_source_gpu_cpu_standard_deviation_parity() {
     if !data_present() || !gpu_available() {
-        eprintln!("skipping mixed-source std_dev parity: data/GPU absent");
+        eprintln!("skipping mixed-source standard_deviation parity: data/GPU absent");
         return;
     }
     let total = 120_000usize;
@@ -428,8 +446,14 @@ fn mixed_source_gpu_cpu_std_dev_parity() {
     let cpu_p = flux_tally(1, ParticleType::Photon, Some(bins.clone()));
     let (mut cpu_m, cs) = build_mixed(Arc::clone(&cpu_n), Arc::clone(&cpu_p), total);
     cpu_m.simulate_transport(&cs).expect("CPU run");
-    let (cn_mean, cn_sd) = (cpu_n.get_mean().to_vec(), cpu_n.get_std_dev().to_vec());
-    let (cp_mean, cp_sd) = (cpu_p.get_mean().to_vec(), cpu_p.get_std_dev().to_vec());
+    let (cn_mean, cn_sd) = (
+        cpu_n.get_mean().to_vec(),
+        cpu_n.get_standard_deviation().to_vec(),
+    );
+    let (cp_mean, cp_sd) = (
+        cpu_p.get_mean().to_vec(),
+        cpu_p.get_standard_deviation().to_vec(),
+    );
     let gpu_n = flux_tally(1, ParticleType::Neutron, Some(bins.clone()));
     let gpu_p = flux_tally(1, ParticleType::Photon, Some(bins.clone()));
     let (mut gpu_m, gs) = build_mixed(Arc::clone(&gpu_n), Arc::clone(&gpu_p), total);
@@ -439,14 +463,14 @@ fn mixed_source_gpu_cpu_std_dev_parity() {
         &cn_mean,
         &cn_sd,
         &gpu_n.get_mean(),
-        &gpu_n.get_std_dev(),
+        &gpu_n.get_standard_deviation(),
     );
     check_parity(
         "mixed photon",
         &cp_mean,
         &cp_sd,
         &gpu_p.get_mean(),
-        &gpu_p.get_std_dev(),
+        &gpu_p.get_standard_deviation(),
     );
 }
 
@@ -490,7 +514,7 @@ fn coupled_total_particles_invariance_multi_chunk() {
     );
 }
 
-/// Per-bin GPU/CPU std_dev parity over well-populated bins. Bands are wide
+/// Per-bin GPU/CPU standard_deviation parity over well-populated bins. Bands are wide
 /// enough to clear the known GPU-vs-CPU photon-physics gap (a few %) while still
 /// catching a broken per-source grouping (which would move the ratio far off 1).
 fn check_parity(label: &str, cmean: &[f64], csd: &[f64], gmean: &[f64], gsd: &[f64]) {
@@ -519,7 +543,7 @@ fn check_parity(label: &str, cmean: &[f64], csd: &[f64], gmean: &[f64], gsd: &[f
         );
         assert!(
             (0.4..=2.5).contains(&r),
-            "{label} bin {i}: GPU/CPU std_dev ratio {r:.3} out of [0.4, 2.5] (grouping broken)"
+            "{label} bin {i}: GPU/CPU standard_deviation ratio {r:.3} out of [0.4, 2.5] (grouping broken)"
         );
     }
     assert!(
@@ -530,13 +554,13 @@ fn check_parity(label: &str, cmean: &[f64], csd: &[f64], gmean: &[f64], gsd: &[f
     ratios.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let med = ratios[ratios.len() / 2];
     eprintln!(
-        "{label}: median std_dev ratio {med:.3} over {} bins; worst mean dev {:.1}%",
+        "{label}: median standard_deviation ratio {med:.3} over {} bins; worst mean dev {:.1}%",
         ratios.len(),
         100.0 * worst_mean
     );
     assert!(
         (0.7..=1.4).contains(&med),
-        "{label}: median GPU/CPU std_dev ratio {med:.3} outside [0.7, 1.4] (per-history variance biased)"
+        "{label}: median GPU/CPU standard_deviation ratio {med:.3} outside [0.7, 1.4] (per-history variance biased)"
     );
     assert!(
         worst_mean < 0.10,

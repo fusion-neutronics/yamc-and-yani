@@ -136,7 +136,7 @@ impl PyRegion {
     /// 100,000 samples.
     ///
     /// Returns:
-    ///     VolumeResult with volume, std_dev, num_hits, samples and stop_reason
+    ///     VolumeResult with volume, standard_deviation, num_hits, samples and stop_reason
     #[pyo3(signature = (samples=None, max_runtime=None, relative_error=None, bounding_box=None, seed=None))]
     pub fn calculate_volume(
         &self,

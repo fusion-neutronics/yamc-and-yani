@@ -2224,7 +2224,7 @@ impl Model {
             .map(|(i, t)| crate::ww_diagnose::TallyEstimate {
                 tally: Self::tally_label(i, t),
                 mean: t.get_mean(),
-                std_dev: t.get_std_dev(),
+                standard_deviation: t.get_standard_deviation(),
                 n_histories: t.get_n_histories(),
             })
             .collect()
@@ -6581,7 +6581,7 @@ impl Model {
         // actually requested WelfordPerHistory. Combine all per-thread
         // worker states, run the lazy zero-fold, and install per-tally
         // global stats onto each WelfordPerHistory tally so its
-        // `get_mean` / `get_std_dev` / `total_mean` / `total_std` route
+        // `get_mean` / `get_standard_deviation` / `total_mean` / `total_std` route
         // through the per-history Welford state. Tallies using BatchedSumSq
         // or Welford are left alone -- their sum / sum_sq /
         // mean / m2 have already been populated by accumulate_batch in
@@ -6746,7 +6746,7 @@ impl Model {
                 .map(|(label, t)| crate::ww_diagnose::TallyEstimate {
                     tally: label,
                     mean: t.get_mean(),
-                    std_dev: t.get_std_dev(),
+                    standard_deviation: t.get_standard_deviation(),
                     n_histories: t.get_n_histories(),
                 })
                 .collect();
@@ -6933,7 +6933,7 @@ impl Model {
                     }
                 } else {
                     let mean = result.aggregate_mean();
-                    let std = result.aggregate_std_dev();
+                    let std = result.aggregate_standard_deviation();
                     let rel = result.aggregate_relative_error() * 100.0;
                     println!(
                         "  {name}: mean={mean:.4e} +/- {std:.2e} ({rel:.1}% r.e.)  FOM={agg:.3e}  VOV={:.2e}  checks={verdict}",
@@ -8187,7 +8187,7 @@ impl DeGVRPass {
                 let mean = t.get_mean();
                 let errors = mean
                     .iter()
-                    .zip(t.get_std_dev())
+                    .zip(t.get_standard_deviation())
                     .filter(|(m, _)| **m != 0.0)
                     .map(|(m, s)| s / m.abs())
                     .collect();

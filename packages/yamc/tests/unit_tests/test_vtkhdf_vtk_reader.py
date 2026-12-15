@@ -65,10 +65,10 @@ class _Tally:
     parent_nuclides = None
     n_parent_bins = 1
 
-    def __init__(self, mean, std_dev, mesh=None, energy_bins=None, vertices=None, tets=None):
+    def __init__(self, mean, standard_deviation, mesh=None, energy_bins=None, vertices=None, tets=None):
         self.scores = ["flux"]
         self.mean = mean
-        self.standard_deviation = std_dev
+        self.standard_deviation = standard_deviation
         self.mesh = mesh
         self.energy_bins = energy_bins
         self.has_unstructured_mesh = vertices is not None

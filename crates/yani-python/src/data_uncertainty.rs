@@ -37,7 +37,7 @@ use yani_transmute::uncertainty::{
 ///   dip. A nuclide whose parameters cannot be sampled keeps the first-order
 ///   MF=32 rows of ``covariance.arrow``, and the report says which and why;
 /// - ``"flux_spectrum"``: the spectrum itself, from the per-bin
-///   ``flux_std_dev`` given on a ``Pulse``;
+///   ``flux_standard_deviation`` given on a ``Pulse``;
 /// - ``"half_life"``: every reachable nuclide's half-life, from the decay
 ///   data's own standard deviation. A replica's half-lives are used in its
 ///   solve AND in the activity, decay heat and dose evaluated from it, so a
@@ -78,8 +78,8 @@ use yani_transmute::uncertainty::{
 ///   a nuclide's photon intensities are correlated beyond the normalisation
 ///   (between the lines' dRI, between a normalisation and its lines, between
 ///   gamma and x-ray spectra), so each output is evaluated at both ends:
-///   ``Estimate.std_dev`` takes them independent and
-///   ``Estimate.std_dev_correlated`` fully correlated. A N1S dose
+///   ``Estimate.standard_deviation`` takes them independent and
+///   ``Estimate.standard_deviation_correlated`` fully correlated. A N1S dose
 ///   (``PulseSchedule.time_correct_tally``) draws the normalisations alone;
 /// - ``"fission_yield"``: each fissioning parent's independent yields (MT=454),
 ///   from the DY the evaluation states on each, drawn on the tape's own
@@ -179,7 +179,7 @@ use yani_transmute::uncertainty::{
 /// - the material's composition, density, natural isotopic abundances and the
 ///   AME2020 atomic masses used to convert mass fractions;
 /// - any source switched off with ``sources``, or with nothing to act on (a
-///   spectrum given without ``flux_std_dev``). When only some of a material's
+///   spectrum given without ``flux_standard_deviation``). When only some of a material's
 ///   spectra have one, the entry is ``"flux spectrum (spectra without a sigma
 ///   only)"`` and ``spectra_without_flux_sigma`` gives the count. A rate
 ///   under a spectrum with a sigma that the flux draw cannot move is named
@@ -432,7 +432,7 @@ pub fn info_to_dict<'py>(py: Python<'py>, info: &Info) -> PyResult<Bound<'py, Py
         e.set_item("step", n.step)?;
         e.set_item("replica_spread", n.replica_spread)?;
         e.set_item("noise", n.noise)?;
-        e.set_item("std_dev", n.std_dev)?;
+        e.set_item("standard_deviation", n.standard_deviation)?;
         noisy.append(e)?;
     }
     d.set_item("noisy", noisy)?;

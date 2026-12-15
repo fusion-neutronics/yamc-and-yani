@@ -68,7 +68,7 @@ fn run(sources: Vec<Source>, flux_error: Option<Vec<f64>>) -> TransmutationResul
             spectra: vec![MultigroupSpectrum {
                 boundaries: BOUNDARIES.to_vec(),
                 masses: MASSES.to_vec(),
-                flux_error: flux_error.map(FluxError::RelativeStdDev),
+                flux_error: flux_error.map(FluxError::RelativeStandardDeviation),
             }],
             steps: vec![
                 TransmuteStep {
@@ -144,7 +144,7 @@ fn damage_energy_moves_with_the_cross_sections_and_the_flux() {
         energy.nominal,
         r.get_displacement_damage(0).unwrap().damage_energy[1]
     );
-    let (mean, sd) = (energy.mean.unwrap(), energy.std_dev.unwrap());
+    let (mean, sd) = (energy.mean.unwrap(), energy.standard_deviation.unwrap());
     // 400 replicas: the spread is known to about 3.5%.
     let relative = sd / energy.nominal;
     assert!(
@@ -158,11 +158,17 @@ fn damage_energy_moves_with_the_cross_sections_and_the_flux() {
         energy.nominal
     );
     let dpa = r.dpa_uncertainty(0, 1, Some("Fe")).unwrap().unwrap();
-    assert!((dpa.std_dev.unwrap() / dpa.nominal - relative).abs() < 1e-6 * relative);
+    assert!((dpa.standard_deviation.unwrap() / dpa.nominal - relative).abs() < 1e-6 * relative);
     // Cooling adds nothing, so the spread carries over unchanged.
     assert_eq!(
-        r.dpa_uncertainty(0, 2, None).unwrap().unwrap().std_dev,
-        r.dpa_uncertainty(0, 1, None).unwrap().unwrap().std_dev
+        r.dpa_uncertainty(0, 2, None)
+            .unwrap()
+            .unwrap()
+            .standard_deviation,
+        r.dpa_uncertainty(0, 1, None)
+            .unwrap()
+            .unwrap()
+            .standard_deviation
     );
     assert!(r.dpa_uncertainty(0, 1, Some("W")).is_err());
 
@@ -190,7 +196,7 @@ fn damage_energy_moves_with_the_cross_sections_and_the_flux() {
             .sum::<f64>()
             .sqrt();
     let e = r.damage_energy_uncertainty(0, 1, None).unwrap().unwrap();
-    let relative = e.std_dev.unwrap() / e.nominal;
+    let relative = e.standard_deviation.unwrap() / e.nominal;
     assert!(
         (relative / expected - 1.0).abs() < 0.15,
         "{relative} vs {expected}"

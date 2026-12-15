@@ -5,7 +5,7 @@
 //! Amanatides-Woo voxel walk in the kernel (per-source direct-to-`src_acc`
 //! variance) and must reproduce the CPU mesh tally. This test runs
 //! the SAME single-nuclide sphere model on the CPU (`simulate_transport`) and
-//! the GPU (`run_on_gpu`) and compares the per-voxel flux mean and std_dev.
+//! the GPU (`run_on_gpu`) and compares the per-voxel flux mean and standard_deviation.
 //!
 //! Self-skips if the endf-b8.1 C12 cache or an f64 GPU is absent. Run it:
 //!   cargo test -p yamc --features gpu --release \
@@ -165,7 +165,7 @@ fn gpu_cpu_mesh_flux_parity() {
         .simulate_transport(&csettings)
         .expect("CPU run failed");
     let cpu_mean = cpu_t.get_mean().to_vec();
-    let cpu_sd = cpu_t.get_std_dev().to_vec();
+    let cpu_sd = cpu_t.get_standard_deviation().to_vec();
 
     // GPU.
     let gpu_t = mesh_flux_tally(shape);
@@ -176,7 +176,7 @@ fn gpu_cpu_mesh_flux_parity() {
     );
     run_gpu_retry(&mut gpu_model, &gsettings).expect("GPU run failed");
     let gpu_mean = gpu_t.get_mean().to_vec();
-    let gpu_sd = gpu_t.get_std_dev().to_vec();
+    let gpu_sd = gpu_t.get_standard_deviation().to_vec();
 
     assert_eq!(cpu_mean.len(), shape * shape * shape, "voxel count");
     assert_eq!(
@@ -218,7 +218,7 @@ fn gpu_cpu_mesh_flux_parity() {
     let median_sd = sd_ratios[sd_ratios.len() / 2];
     eprintln!(
         "mesh per-voxel: {n_checked} well-populated voxels, worst mean dev {:.1}%, \
-         median GPU/CPU std_dev ratio {median_sd:.3}",
+         median GPU/CPU standard_deviation ratio {median_sd:.3}",
         100.0 * worst_mean_dev
     );
     // Independent MC estimates of the same per-voxel flux; a few % apart.
@@ -229,6 +229,6 @@ fn gpu_cpu_mesh_flux_parity() {
     );
     assert!(
         (0.85..=1.18).contains(&median_sd),
-        "median GPU/CPU std_dev ratio {median_sd:.3} not near 1 (per-source mesh variance biased)"
+        "median GPU/CPU standard_deviation ratio {median_sd:.3} not near 1 (per-source mesh variance biased)"
     );
 }

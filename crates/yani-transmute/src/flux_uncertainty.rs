@@ -114,30 +114,36 @@ impl FluxCoverage {
 /// or non-finite entry too. A NaN in particular would otherwise read as an
 /// exact bin, since every comparison against it is false, and the replicas
 /// would understate the spread with nothing to say so.
-pub fn relative_std_dev(flux: &[f64], std_dev: &[f64]) -> Result<Vec<f64>, String> {
-    if flux.len() != std_dev.len() {
+pub fn relative_standard_deviation(
+    flux: &[f64],
+    standard_deviation: &[f64],
+) -> Result<Vec<f64>, String> {
+    if flux.len() != standard_deviation.len() {
         return Err(format!(
-            "flux_std_dev has {} entries but the spectrum has {} bins; they must line up, \
+            "flux_standard_deviation has {} entries but the spectrum has {} bins; they must line up, \
              since each entry is the error on the bin beside it",
-            std_dev.len(),
+            standard_deviation.len(),
             flux.len()
         ));
     }
-    check_std_dev(std_dev)?;
+    check_standard_deviation(standard_deviation)?;
     Ok(flux
         .iter()
-        .zip(std_dev)
+        .zip(standard_deviation)
         .map(|(f, s)| if *f > 0.0 { s / f } else { 0.0 })
         .collect())
 }
 
 /// Refuse a standard deviation entry that is negative or not finite.
-pub(crate) fn check_std_dev(std_dev: &[f64]) -> Result<(), String> {
-    match std_dev.iter().position(|s| !s.is_finite() || *s < 0.0) {
+pub(crate) fn check_standard_deviation(standard_deviation: &[f64]) -> Result<(), String> {
+    match standard_deviation
+        .iter()
+        .position(|s| !s.is_finite() || *s < 0.0)
+    {
         Some(bad) => Err(format!(
             "flux standard deviation entry {bad} is {}; a standard deviation is finite and \
              non-negative",
-            std_dev[bad]
+            standard_deviation[bad]
         )),
         None => Ok(()),
     }
@@ -153,7 +159,7 @@ pub(crate) fn check_std_dev(std_dev: &[f64]) -> Result<(), String> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum FluxError {
     /// Per-bin relative standard deviation, bins independent.
-    RelativeStdDev(Vec<f64>),
+    RelativeStandardDeviation(Vec<f64>),
     /// Full relative covariance, `C_ij / (phi_i phi_j)`, carried as the
     /// lognormal that matches it.
     RelativeCovariance(RelativeFluxCovariance),
@@ -163,7 +169,7 @@ impl FluxError {
     /// Number of bins it describes.
     pub fn len(&self) -> usize {
         match self {
-            FluxError::RelativeStdDev(v) => v.len(),
+            FluxError::RelativeStandardDeviation(v) => v.len(),
             FluxError::RelativeCovariance(c) => c.n,
         }
     }
@@ -176,7 +182,7 @@ impl FluxError {
     /// An exact identity for keying a shared collapse.
     pub(crate) fn key_bits(&self) -> Vec<u64> {
         match self {
-            FluxError::RelativeStdDev(v) => std::iter::once(0u64)
+            FluxError::RelativeStandardDeviation(v) => std::iter::once(0u64)
                 .chain(v.iter().map(|x| x.to_bits()))
                 .collect(),
             FluxError::RelativeCovariance(c) => std::iter::once(1u64)
@@ -243,7 +249,7 @@ impl RelativeFluxCovariance {
     /// sample nonsense without complaint: it must be square with one row per
     /// bin, symmetric, and positive semi-definite. A bin with no flux has no
     /// relative error to state and is taken as exact, as in
-    /// [`relative_std_dev`].
+    /// [`relative_standard_deviation`].
     pub fn from_absolute(flux: &[f64], covariance: &[Vec<f64>]) -> Result<Self, String> {
         let n = flux.len();
         if covariance.len() != n || covariance.iter().any(|row| row.len() != n) {
@@ -347,7 +353,7 @@ pub fn flux_deviates(
     let z = crate::covariance_sample::standard_normals(&mut state, n);
     coverage.bins_sampled += n;
     match error {
-        FluxError::RelativeStdDev(relative) => relative
+        FluxError::RelativeStandardDeviation(relative) => relative
             .iter()
             .zip(&z)
             .map(|(sigma, z)| {
@@ -533,21 +539,21 @@ mod tests {
 
     #[test]
     fn a_relative_sigma_is_the_absolute_one_over_the_flux() {
-        let r = relative_std_dev(&[100.0, 50.0], &[5.0, 10.0]).expect("valid sigma");
+        let r = relative_standard_deviation(&[100.0, 50.0], &[5.0, 10.0]).expect("valid sigma");
         assert_eq!(r, vec![0.05, 0.2]);
     }
 
     /// A bin with no flux has no relative error to state.
     #[test]
     fn a_zero_flux_bin_gets_no_relative_error() {
-        let r = relative_std_dev(&[0.0, 50.0], &[5.0, 10.0]).expect("valid sigma");
+        let r = relative_standard_deviation(&[0.0, 50.0], &[5.0, 10.0]).expect("valid sigma");
         assert_eq!(r, vec![0.0, 0.2]);
     }
 
     /// A sigma that does not line up with the flux is not a sigma for it.
     #[test]
     fn a_length_mismatch_is_refused_rather_than_truncated() {
-        let err = relative_std_dev(&[1.0, 2.0], &[0.1]).expect_err("length mismatch");
+        let err = relative_standard_deviation(&[1.0, 2.0], &[0.1]).expect_err("length mismatch");
         assert!(err.contains("must line up"), "got {err:?}");
     }
 
@@ -555,19 +561,22 @@ mod tests {
     /// bin: no deviate drawn and no gap reported.
     #[test]
     fn a_nan_sigma_is_refused_rather_than_taken_as_exact() {
-        let err = relative_std_dev(&[1.0, 1.0], &[f64::NAN, 0.1]).expect_err("NaN sigma");
+        let err =
+            relative_standard_deviation(&[1.0, 1.0], &[f64::NAN, 0.1]).expect_err("NaN sigma");
         assert!(err.contains("entry 0 is NaN"), "got {err:?}");
     }
 
     #[test]
     fn an_infinite_sigma_is_refused() {
-        let err = relative_std_dev(&[1.0, 1.0], &[0.1, f64::INFINITY]).expect_err("inf sigma");
+        let err =
+            relative_standard_deviation(&[1.0, 1.0], &[0.1, f64::INFINITY]).expect_err("inf sigma");
         assert!(err.contains("entry 1 is inf"), "got {err:?}");
     }
 
     #[test]
     fn a_negative_sigma_is_refused() {
-        let err = relative_std_dev(&[1.0, 1.0], &[0.1, -0.1]).expect_err("negative sigma");
+        let err =
+            relative_standard_deviation(&[1.0, 1.0], &[0.1, -0.1]).expect_err("negative sigma");
         assert!(err.contains("finite and non-negative"), "got {err:?}");
     }
 
@@ -632,7 +641,7 @@ mod tests {
     #[test]
     fn deviates_are_a_pure_function_of_seed_replica_and_spectrum() {
         let mut c = FluxCoverage::default();
-        let rel = FluxError::RelativeStdDev(vec![0.05, 0.10, 0.20]);
+        let rel = FluxError::RelativeStandardDeviation(vec![0.05, 0.10, 0.20]);
         let a = flux_deviates(&rel, 42, 7, 0, &mut c);
         let b = flux_deviates(&rel, 42, 7, 0, &mut c);
         assert_eq!(a, b, "same inputs, same answer");
@@ -646,7 +655,13 @@ mod tests {
     #[test]
     fn a_zero_sigma_bin_does_not_move() {
         let mut c = FluxCoverage::default();
-        let d = flux_deviates(&FluxError::RelativeStdDev(vec![0.0, 0.1]), 1, 0, 0, &mut c);
+        let d = flux_deviates(
+            &FluxError::RelativeStandardDeviation(vec![0.0, 0.1]),
+            1,
+            0,
+            0,
+            &mut c,
+        );
         assert_eq!(d[0], 0.0);
     }
 
@@ -660,7 +675,13 @@ mod tests {
         let mut sum = 0.0;
         for k in 0..draws {
             // 300% relative.
-            let d = flux_deviates(&FluxError::RelativeStdDev(vec![3.0]), 9, k, 0, &mut c);
+            let d = flux_deviates(
+                &FluxError::RelativeStandardDeviation(vec![3.0]),
+                9,
+                k,
+                0,
+                &mut c,
+            );
             assert!(d[0] > -1.0, "a flux bin cannot go negative");
             sum += 1.0 + d[0];
         }
@@ -702,7 +723,7 @@ mod tests {
     fn the_sampled_spread_matches_the_stated_flux_error() {
         let mut c = FluxCoverage::default();
         let stated = vec![0.05, 0.10];
-        let rel = FluxError::RelativeStdDev(stated.clone());
+        let rel = FluxError::RelativeStandardDeviation(stated.clone());
         let n = 20_000;
         let (mut s, mut sq) = ([0.0; 2], [0.0; 2]);
         for k in 0..n {
@@ -737,7 +758,8 @@ mod tests {
         let as_cov = FluxError::RelativeCovariance(
             RelativeFluxCovariance::from_absolute(&flux, &cov).unwrap(),
         );
-        let as_sd = FluxError::RelativeStdDev(relative_std_dev(&flux, &sd).unwrap());
+        let as_sd =
+            FluxError::RelativeStandardDeviation(relative_standard_deviation(&flux, &sd).unwrap());
         let mut c = FluxCoverage::default();
         for k in 0..20 {
             let a = flux_deviates(&as_cov, 5, k, 0, &mut c);

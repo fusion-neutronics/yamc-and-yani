@@ -351,7 +351,10 @@ fn collision_photon_flux_and_heating_match_replica_reruns() {
             );
             for (plain, with_replicas) in nominal.iter().zip(&weighted) {
                 assert_eq!(plain.get_mean(), with_replicas.get_mean());
-                assert_eq!(plain.get_std_dev(), with_replicas.get_std_dev());
+                assert_eq!(
+                    plain.get_standard_deviation(),
+                    with_replicas.get_standard_deviation()
+                );
             }
         }
         let photon = &weighted[1];
@@ -388,7 +391,7 @@ fn collision_photon_flux_and_heating_match_replica_reruns() {
                     / (count - 1.0);
                 let error = (variance.max(0.0) / count).sqrt();
                 let reference = rerun[1].get_mean()[score_index];
-                let reference_error = rerun[1].get_std_dev()[score_index];
+                let reference_error = rerun[1].get_standard_deviation()[score_index];
                 assert!(mean > 0.0 && reference > 0.0);
                 assert!(
                     (mean - reference).abs() <= 5.0 * error.hypot(reference_error) + 1e-12 * reference.abs(),
@@ -582,7 +585,11 @@ fn the_nominal_tallies_are_unchanged_by_the_replicas() {
                 b.get_mean(),
                 "{mode:?}: the nominal mean moved"
             );
-            assert_eq!(a.get_std_dev(), b.get_std_dev(), "{mode:?}");
+            assert_eq!(
+                a.get_standard_deviation(),
+                b.get_standard_deviation(),
+                "{mode:?}"
+            );
         }
     }
 }
@@ -624,7 +631,12 @@ fn photons_match_their_reruns(mode: Mode) {
         for (t, (w, r)) in weighted.iter().zip(&rerun).enumerate() {
             let sums = w.get_replica_sums().expect("replica sums");
             let width = sums.sums.len() / w.get_mean().len();
-            for (b, (y, sy)) in r.get_mean().iter().zip(r.get_std_dev()).enumerate() {
+            for (b, (y, sy)) in r
+                .get_mean()
+                .iter()
+                .zip(r.get_standard_deviation())
+                .enumerate()
+            {
                 let row = &sums.sums[b * width..];
                 let (s1, s2) = (row[k], row[REPLICAS + k]);
                 let x = s1 / h;
