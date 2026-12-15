@@ -6592,7 +6592,7 @@ class Tally:
         Returns:
             list[float]: Relative error per bin.
         """
-    def __new__(cls, scores: typing.Sequence[builtins.str | builtins.int] | None = None, name: typing.Optional[builtins.str] = None, id: typing.Optional[builtins.int] = None, nuclides: typing.Optional[typing.Sequence[builtins.str]] = None, response: str | typing.Sequence[str] | Material | None = None, cells: Cell | typing.Sequence[Cell] | None = None, materials: Material | typing.Sequence[Material] | None = None, surfaces: Surface | typing.Sequence[Surface] | None = None, cosine_bins: typing.Optional[typing.Sequence[builtins.float]] = None, mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | UnstructuredMesh | tuple[MeshGeometry | UnstructuredMesh, builtins.str] | tuple[MeshGeometry, builtins.int] | None = None, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, energy_group_structure: typing.Optional[builtins.str] = None, energy_function: tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float]] | tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float], builtins.str] | tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float], builtins.str, builtins.str] | None = None, interpolation: typing.Optional[builtins.str] = None, dose_coefficients: tuple[builtins.str, builtins.str] | tuple[builtins.str, builtins.str, builtins.str] | None = None, particle: typing.Optional[builtins.str] = None, parent_nuclides: typing.Optional[typing.Sequence[builtins.str]] = None, estimator: typing.Optional[builtins.str] = None, covariance: builtins.bool = False) -> Tally:
+    def __new__(cls, scores: typing.Sequence[builtins.str | builtins.int] | None = None, name: typing.Optional[builtins.str] = None, id: typing.Optional[builtins.int] = None, nuclides: typing.Optional[typing.Sequence[builtins.str]] = None, response: str | typing.Sequence[str] | Material | None = None, cells: Cell | typing.Sequence[Cell] | None = None, materials: Material | typing.Sequence[Material] | None = None, surfaces: Surface | typing.Sequence[Surface] | None = None, cosine_bins: typing.Optional[typing.Sequence[builtins.float]] = None, mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | UnstructuredMesh | tuple[MeshGeometry | UnstructuredMesh, builtins.str] | tuple[MeshGeometry, builtins.int] | None = None, energy_bins: typing.Sequence[builtins.float] | builtins.str | None = None, energy_function: tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float]] | tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float], builtins.str] | tuple[typing.Sequence[builtins.float], typing.Sequence[builtins.float], builtins.str, builtins.str] | None = None, interpolation: typing.Optional[builtins.str] = None, dose_coefficients: tuple[builtins.str, builtins.str] | tuple[builtins.str, builtins.str, builtins.str] | None = None, particle: typing.Optional[builtins.str] = None, parent_nuclides: typing.Optional[typing.Sequence[builtins.str]] = None, estimator: typing.Optional[builtins.str] = None, covariance: builtins.bool = False) -> Tally:
         r"""
         Create a new Tally.
         
@@ -6668,8 +6668,10 @@ class Tally:
                 gives a bin per cell, in the order of ``tetrahedra`` or
                 ``cells``; with a region name, ``(geometry, "breeder")``, only
                 that volume's cells score.
-            energy_bins (list[float], optional): Energy bin boundaries in eV
-            energy_group_structure (str, optional): Named group structure (e.g. "VITAMIN-J-175")
+            energy_bins (list[float] | str, optional): Energy bin boundaries in
+                eV, ascending, or the name of a built-in group structure such as
+                ``"VITAMIN-J-175"`` or ``"CCFE-709"`` (all names are in
+                ``group_structure_names()``).
             energy_function (tuple, optional): ``(energy, y[, units[, interpolation]])``
                 for energy-dependent weighting. The optional fourth item names the
                 interpolation, as ``as_energy_function()`` returns it.

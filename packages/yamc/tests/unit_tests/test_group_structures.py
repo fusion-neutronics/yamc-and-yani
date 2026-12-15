@@ -61,7 +61,7 @@ def test_edges_match_what_the_histogram_bins_on(name):
 def test_edges_match_what_the_tally_bins_on(name):
     """Same data again on the tally side, where a spectrum is actually scored."""
     edges = yamc.group_structure(name)
-    tally = yamc.Tally(scores=["flux"], energy_group_structure=name)
+    tally = yamc.Tally(scores=["flux"], energy_bins=name)
     assert tally.energy_bins == edges
     assert tally.n_energy_bins == len(edges) - 1
 

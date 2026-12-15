@@ -112,7 +112,7 @@ for element, isotope, neutron_path, photon_path in tqdm.tqdm(elements):
         name="photon_spectrum",
         cells=cell2,
         particle="photon",
-        energy_group_structure='CCFE-24-PHOTON',
+        energy_bins='CCFE-24-PHOTON',
         scores=["flux"],
     )
     energy_bins = np.array(tally.energy_bins)

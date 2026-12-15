@@ -65,7 +65,7 @@ for isotope in tqdm.tqdm(isotopes):
         tally1 = yamc.Tally(cells=cell2, scores=['flux'], name="flux")
         tally2 = yamc.Tally(
             cells=cell2,
-            energy_group_structure='VITAMIN-J-175',
+            energy_bins='VITAMIN-J-175',
             scores=['flux'],
             name="flux_energy_binned",
         )

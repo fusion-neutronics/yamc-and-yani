@@ -595,7 +595,7 @@ def production(tok: tm.Tokamak, sources, ww, histories: int, threads: int, cache
         return (yamc.SimulationResults.from_arrow(str(path)),
                 json.loads(sidecar.read_text()) if sidecar.exists() else {}, True)
     cells = [tok.cells[tm.LOCATIONS[loc]] for loc in tm.LOCATIONS]
-    tallies = [yamc.Tally(cells=cells, scores=["flux"], particle="neutron", energy_group_structure=s, name=s)
+    tallies = [yamc.Tally(cells=cells, scores=["flux"], particle="neutron", energy_bins=s, name=s)
                for s in STRUCTURES]
     tallies += [yamc.Tally(cells=[tok.cells[cell]], scores=["flux"], particle="neutron", name=f"total {loc}")
                 for loc, cell in tm.LOCATIONS.items()]

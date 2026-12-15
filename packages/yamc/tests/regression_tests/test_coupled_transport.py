@@ -80,7 +80,7 @@ def run_yamc_coupled(nuclide):
         name="neutron_spectrum",
         cells=cell,
         particle="neutron",
-        energy_group_structure=NEUTRON_GROUP_STRUCTURE)
+        energy_bins=NEUTRON_GROUP_STRUCTURE)
     tallies.append(t_n_spec)
 
     t_p_spec = yamc.Tally(
@@ -88,7 +88,7 @@ def run_yamc_coupled(nuclide):
         name="photon_spectrum",
         cells=cell,
         particle="photon",
-        energy_group_structure=PHOTON_GROUP_STRUCTURE)
+        energy_bins=PHOTON_GROUP_STRUCTURE)
     tallies.append(t_p_spec)
 
     model = yamc.Model(geometry=geometry, tallies=tallies, source=source,

@@ -101,7 +101,7 @@ layers = [liner, tank_water, wall]
 flux_cells = yamc.Tally(scores=["flux"], cells=layers + [lids], particle="neutron", name="flux by cell")
 flux_materials = yamc.Tally(scores=["flux"], materials=[steel, water], particle="neutron", name="flux by material")
 neutron_spectra = yamc.Tally(
-    scores=["flux"], cells=layers, energy_group_structure="VITAMIN-J-175", particle="neutron",
+    scores=["flux"], cells=layers, energy_bins="VITAMIN-J-175", particle="neutron",
     name="neutron spectra",
 )
 photon_spectra = yamc.Tally(scores=["flux"], cells=layers, energy_bins=photon_bins, particle="photon", name="photon spectra")
@@ -130,7 +130,7 @@ directions = {
 }
 leakage = {
     "neutron": yamc.Tally(
-        scores=["leakage"], cells=[wall, lids], energy_group_structure="VITAMIN-J-175",
+        scores=["leakage"], cells=[wall, lids], energy_bins="VITAMIN-J-175",
         particle="neutron", name="leakage neutron",
     ),
     "photon": yamc.Tally(

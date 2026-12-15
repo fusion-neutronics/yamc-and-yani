@@ -64,7 +64,7 @@ def run_yamc_neutron(nuclide):
         name="neutron_spectrum",
         cells=cell,
         particle="neutron",
-        energy_group_structure=NEUTRON_GROUP_STRUCTURE)
+        energy_bins=NEUTRON_GROUP_STRUCTURE)
     tallies.append(t_spectrum)
 
     model = yamc.Model(geometry=geometry, tallies=tallies, source=source)
