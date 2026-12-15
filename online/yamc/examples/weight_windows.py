@@ -41,8 +41,11 @@ biased_flux = yamc.Tally(mesh=layers, particle="photon", scores=["flux"], name="
 biased_map = yamc.Tally(mesh=grid, particle="photon", scores=["flux"], name="weight windows map")
 biased = yamc.Model(geometry=geometry, tallies=[biased_flux, biased_map], source=source, variance_reduction=[windows])
 
-analog_result = analog.simulate_transport(total_particles=50_000, seed=1)[analog_flux]
-biased_result = biased.simulate_transport(total_particles=50_000, seed=1)[biased_flux]
+analog_results = analog.simulate_transport(total_particles=50_000, seed=1)
+biased_results = biased.simulate_transport(total_particles=50_000, seed=1)
+show(analog_results, title="analog")
+show(biased_results, title="weight windows")
+analog_result, biased_result = analog_results[analog_flux], biased_results[biased_flux]
 
 print("depth (cm)   analog                   weight windows")
 for i in range(4, 30, 5):

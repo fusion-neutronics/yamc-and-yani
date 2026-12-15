@@ -54,5 +54,7 @@ for nuclide, mean, std in zip(["Li6", "Li7", "total"], results[tbr].mean, result
 heat = results[heating]
 print(f"Blanket heating: {heat.mean[0] / 1e6:.2f} +/- {heat.standard_deviation[0] / 1e6:.2f} MeV per source neutron")
 
+show(results)
+
 # A vertical slice, through the column, shows the tokamak's profile.
 model.plot(basis="xz")
