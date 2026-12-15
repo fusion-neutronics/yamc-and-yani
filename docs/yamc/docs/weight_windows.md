@@ -253,12 +253,30 @@ time on the quick cases (water 18 s to 3 minutes, the neutron ducts 30 to 40
 s to 2 to 6 minutes) and save it on the slow ones (the steel and water layers
 9.5 minutes to 4.5, tungsten 14 to 10), within the same ``max_runtime``.
 
-Without windows from importances (``energy_bins=None``, or ``targets``), and
-when the probe resolves no importance, the voxels are instead cubes about one
-mean free path of the source particle wide, at the source energy, in its most
-attenuating material (about 10 cm for 14 MeV neutrons in concrete), within the
-same limits; photons made in the run follow the neutrons that make them, so a
-coupled generation's cubes are the neutrons'.
+Without windows from importances (``energy_bins=None``, or ``targets``), the
+voxels are instead cubes about one mean free path of the source particle
+wide, at the source energy, in its most attenuating material (about 10 cm for
+14 MeV neutrons in concrete), within the same limits; photons made in the run
+follow the neutrons that make them, so a coupled generation's cubes are the
+neutrons'.
+
+A probe that resolves no gradient, with no importance at all
+(``generation["mesh"]["gradient"]`` None) or none between neighbouring voxels
+on any axis, met a problem too deep for a fifth of the time on its 8,000
+voxels. The rest of the generation then gets the coarsest mesh, about 1,000
+near cubes, so its passes spread their histories over the fewest bins. On the
+quarter-density tokamak of the [benchmark suite](weight_window_benchmarks.md),
+with a ``max_runtime`` of 900 s on 16 threads, one probe in five resolved
+nothing. Mean-free-path cubes, which the generation took there before, come
+to the 50,000-voxel limit (43 x 43 x 27), and the importance pass on them
+reached neither detector; two earlier generations on that mesh gave runs that
+scored once in six. Generated for 720 s (about what a probe leaves of 900) on
+12 x 12 x 7 voxels, both of two generations reached both detectors, and their
+runs were as good as those on the meshes the probe chose when it resolved a
+gradient (13 x 13 x 7 to 14 x 14 x 8): a photon dose figure of merit of 0.01
+to 0.5 per CPU second over three 60 s runs, against 0.005 to 0.6. On the
+probe's own 8,000 voxels the same 720 s also reached both detectors, but its
+runs reached only 0.001 to 0.02.
 
 Whether windows should depend on energy, and where the group edges should go,
 depends on the source, materials and geometry, so it is hard to pick before a
