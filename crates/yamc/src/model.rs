@@ -1772,9 +1772,9 @@ impl Model {
             }
         }
         let request = ImportanceRequest {
+            direction_bins: bins.n_bins(),
             bins: bins.clone(),
             credit,
-            by_direction: true,
         };
         // The credited tallies' convergence, which a refining stage stops on:
         // one target over every tally when all are credited, else one per
@@ -3765,7 +3765,7 @@ impl Model {
         pass.importance_estimation = Some(ImportanceRequest {
             bins: ImportanceBins::new(vec![neutron.clone(), photon.clone()])?,
             credit: vec![Some((0, vec![1.0; n_cells])), Some((1, vec![1.0; n_cells]))],
-            by_direction: false,
+            direction_bins: 0,
         });
         pass.simulate_transport(settings)?;
         let report = DeGVRPass::of(&pass)?;
@@ -5127,8 +5127,8 @@ impl Model {
                             request.bins.n_bins(),
                             request.credit.clone(),
                         );
-                        let importance = if request.by_direction {
-                            importance.with_directions()
+                        let importance = if request.direction_bins > 0 {
+                            importance.with_directions(request.direction_bins)
                         } else {
                             importance
                         };

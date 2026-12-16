@@ -21,6 +21,8 @@
 
 use std::sync::Arc;
 
+use rayon::prelude::*;
+
 use yamc_particle::particle::{Particle, ParticleType};
 use yamc_source::source::ParticleSource;
 use yamc_tallies::importance::ImportanceTally;
@@ -406,7 +408,12 @@ fn with_counts(
 ///    where few go on to score are rouletted rather than transported at
 ///    full weight; one it barely entered gets none. Both are raised to the
 ///    lowest resolved window of their group. Every field shares one scale,
-///    set so the source neutrons start at their survival weight.
+///    set so the source neutrons start at their survival weight. A photon
+///    bin whose sums by direction rest on enough scores gets a direction
+///    lobe ([`DirectionLobe::fit`]), which a run sends the copies of the
+///    decay photons born in it into.
+///
+/// [`DirectionLobe::fit`]: crate::variance_reduction::DirectionLobe::fit
 ///
 /// `settings.max_runtime` bounds the whole generation; with only
 /// `settings.total_particles`, the pilot runs a quarter of them and the
@@ -542,27 +549,25 @@ pub fn generate_decay_photon_weight_windows(
             ..flux.clone()
         }
     };
-    let mut fields: Vec<(WeightWindowBounds, Option<u16>)> = plan
-        .stage_configurations()
-        .into_iter()
-        .map(|c| {
-            (
-                field(ParticleType::Neutron, &neutron_groups),
-                Some(c as u16),
-            )
-        })
-        .collect();
+    // The photon fields first: only their bins keep sums by direction (see
+    // `windows_from_importance`).
     let mut views: Vec<usize> = Vec::new();
     for c in plan.step_configurations() {
         if !views.contains(&c) {
             views.push(c);
         }
     }
-    fields.extend(
-        views
-            .iter()
-            .map(|&c| (field(ParticleType::Photon, &photon_groups), Some(c as u16))),
-    );
+    let mut fields: Vec<(WeightWindowBounds, Option<u16>)> = views
+        .iter()
+        .map(|&c| (field(ParticleType::Photon, &photon_groups), Some(c as u16)))
+        .collect();
+    let direction_bins: usize = fields.iter().map(|(f, _)| f.lower_bounds.len()).sum();
+    fields.extend(plan.stage_configurations().into_iter().map(|c| {
+        (
+            field(ParticleType::Neutron, &neutron_groups),
+            Some(c as u16),
+        )
+    }));
     let bins = ImportanceBins::by_configuration(fields)?;
     // One part of the pass under `windows`: its importances and its report
     // entry (histories, time and what the windows did).
@@ -574,7 +579,7 @@ pub fn generate_decay_photon_weight_windows(
         pass.importance_estimation = Some(ImportanceRequest {
             bins: bins.clone(),
             credit: vec![None; tallies.len()],
-            by_direction: false,
+            direction_bins,
         });
         let mut out = None;
         pass.run_staged(
@@ -689,6 +694,11 @@ pub fn generate_decay_photon_weight_windows(
                     ParticleType::Photon => "photon",
                 },
                 "layout": f.configuration,
+                "lobes": f
+                    .window
+                    .direction_lobes
+                    .as_ref()
+                    .map_or(0, |l| l.iter().filter(|x| x.is_some()).count()),
             }))
             .collect::<Vec<_>>(),
         "source_scale": scale,
@@ -906,9 +916,43 @@ fn windows_from_importance(
             .iter()
             .map(|&l| if l >= 0.0 { ratio * l } else { -1.0 })
             .collect();
+        // A photon window's lobes: each resolved bin's, where its sums by
+        // direction rest on enough scores (as in
+        // `Model::generate_weight_windows`). Decay photons are emitted
+        // evenly over directions, so a run sends their copies into them.
+        // Neutron windows get none: with them as well, the figure of merit
+        // was 0.96 to 1.00 of the photon lobes' alone (#87).
+        let direction_lobes = tally
+            .by_direction
+            .as_deref()
+            .filter(|_| f.particle == ParticleType::Photon)
+            .and_then(|dt| {
+                let to_fit: Vec<usize> = (0..n)
+                    .filter(|&b| {
+                        resolved[b]
+                            && dt.entries[offset + b] >= crate::model::IMPORTANCE_MIN_ENTRIES
+                            && dt.scored[offset + b] >= crate::model::IMPORTANCE_LOBE_MIN_SCORED
+                    })
+                    .collect();
+                let fitted: Vec<(usize, Option<crate::variance_reduction::DirectionLobe>)> = to_fit
+                    .par_iter()
+                    .map(|&b| {
+                        (
+                            b,
+                            crate::variance_reduction::DirectionLobe::fit(&dt.sums[offset + b]),
+                        )
+                    })
+                    .collect();
+                let mut lobes = vec![None; n];
+                for (b, lobe) in fitted {
+                    lobes[b] = lobe;
+                }
+                lobes.iter().any(Option::is_some).then_some(lobes)
+            });
         let mut window = WeightWindowBounds {
             lower_bounds: lower,
             upper_bounds: upper,
+            direction_lobes,
             ..f.clone()
         };
         let own_births: Vec<Particle> = if f.particle == ParticleType::Neutron {
