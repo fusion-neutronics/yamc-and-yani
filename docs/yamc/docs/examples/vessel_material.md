@@ -102,7 +102,7 @@ cells = [
 ]
 geometry = yamc.Geometry([yamc.Cell(region=spheres[0].below, name="plasma"), *cells])
 assessed = [cells[1], cells[4]]
-spectra = yamc.Tally(scores=["flux"], cells=assessed, energy_group_structure="CCFE-709", name="spectra")
+spectra = yamc.Tally(scores=["flux"], cells=assessed, energy_bins="CCFE-709", name="spectra")
 model = yamc.Model(geometry=geometry, source=yamc.NeutronSource(), tallies=[spectra], verbose=[])
 neutrons_per_second = 500e6 / (17.59e6 * 1.602176634e-19)
 result = model.simulate_transport(total_particles=1_000_000, seed=1).with_source_strength(neutrons_per_second)
