@@ -178,11 +178,13 @@ dose.data_uncertainty_info     # samples, sources, not_perturbed, half_lives_per
   the neutrons through the transport, and on each decay photon from the
   reaction that made its emitter. Each replica's dose is time corrected with
   that replica's half-lives and photon normalisations, as above.
-- **R2S** (cells, not yet a ``mesh``) solves each cell's inventory per replica
-  as ``Model.transmute`` does, so it draws what that draws (cross sections,
-  flux spectrum, half-lives, branching, yields), and each decay photon carries
-  its emission rate in every replica over the nominal one through the photon
-  transport. The decay photon spectra are held at nominal.
+- **R2S** solves each region's inventory per replica as ``Model.transmute``
+  does, so it draws what that draws (cross sections, flux spectrum,
+  half-lives, branching, yields), and each decay photon carries its emission
+  rate in every replica over the nominal one through the photon transport.
+  With a ``mesh`` each part of a cell in an element takes the replica rates
+  the transport tallied inside it. The decay photon spectra are held at
+  nominal.
 
 Either way the dose itself is the one a run without ``data_uncertainty``
 gives, the replicas' spread is taken with the Monte Carlo noise in it

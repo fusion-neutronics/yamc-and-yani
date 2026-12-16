@@ -1201,13 +1201,14 @@ impl MeshGeometry {
         )
     }
 
-    /// Compute segments from start to end through the tet mesh of a volume.
+    /// The segments from start to end through the tet mesh of a volume: each
+    /// tet, the distance from `start` it is entered at, and the length in it.
     pub fn segments(
         &self,
         volume: VolumeId,
         start: [f64; 3],
         end: [f64; 3],
-    ) -> Vec<(TetrahedronId, f64)> {
+    ) -> Vec<(TetrahedronId, f64, f64)> {
         if (volume as usize) >= self.element_bvhs.len() {
             return Vec::new();
         }

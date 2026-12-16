@@ -154,7 +154,7 @@ impl UnstructuredMeshFilter {
         r1: [f64; 3],
         _direction: [f64; 3],
     ) -> Vec<MeshCrossing> {
-        let segments: Vec<(yamt::TetrahedronId, f64)> = self
+        let segments: Vec<(yamt::TetrahedronId, f64, f64)> = self
             .volumes
             .iter()
             .flat_map(|&v| self.mesh.segments(v, r0, r1))
@@ -176,9 +176,10 @@ impl UnstructuredMeshFilter {
 
         segments
             .into_iter()
-            .map(|(tet_id, segment_length)| MeshCrossing {
+            .map(|(tet_id, start, segment_length)| MeshCrossing {
                 bin: self.bin_of(tet_id),
                 length_fraction: segment_length / total_length,
+                start_fraction: start / total_length,
             })
             .collect()
     }

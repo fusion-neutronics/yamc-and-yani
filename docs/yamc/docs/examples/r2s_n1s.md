@@ -224,8 +224,8 @@ Both are small next to what the choice of method and of R2S regions moves
 it by above. Sixteen replicas give each nuclear-data sigma to about a fifth
 of itself, which is enough to say it is a few per cent. The decay branching
 ratios are held at their evaluated values (``data_uncertainty_info`` lists
-what was not drawn). R2S takes ``data_uncertainty`` on cells but not yet on
-a mesh, so the run is N1S.
+what was not drawn). R2S takes ``data_uncertainty`` the same way, on cells
+or on a mesh.
 
 ## What it shows
 

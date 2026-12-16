@@ -40,8 +40,9 @@
 //! Standard deviations are the photon transport's; the neutron transport's
 //! noise, carried into the inventories, is not propagated.
 //!
-//! With nuclear-data uncertainty (cells only), the activation is solved per
-//! replica as `Model::transmute` solves it, and each decay photon is born
+//! With nuclear-data uncertainty, the activation is solved per replica as
+//! `Model::transmute` solves it, a mesh's regions each from the replica rates
+//! the transport tallied in them, and each decay photon is born
 //! carrying, per replica, its (region, emitter)'s emission rate in that
 //! replica over the nominal one (its atoms, and its decay constant where the
 //! half-life was drawn): a likelihood ratio, so one photon transport per step
@@ -49,7 +50,7 @@
 //! uncertainty, correlated across regions and emitters as the inventories
 //! are. The decay photon spectra are held at nominal.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use rand::RngExt;
@@ -588,6 +589,7 @@ fn activate_mesh(
     steps: &[yani_transmute::ScheduleStep],
     loaded: yani::LoadedChain,
     settings: &TransportSettings,
+    data: Option<(&crate::model::TransportDataUncertainty, &DataUncertainty)>,
 ) -> Result<Vec<Activated>, String> {
     let groups = yamc_nuclide::group_structures::get_group_structure(GROUPS)?.to_vec();
     // The (element, material-filled cell) parts, found before transport so
@@ -756,6 +758,27 @@ fn activate_mesh(
         model.geometry.materials_mut()[slot as usize] = Arc::new(m);
     }
 
+    // The replicas' draws are tabulated per transport material and read per
+    // region through the id of the material the region was cut from.
+    if data.is_some() {
+        let slots: BTreeSet<u32> = regions
+            .iter()
+            .map(|&(_, _, c, _)| {
+                model.geometry.cells()[c]
+                    .material_idx
+                    .expect("material-filled")
+            })
+            .collect();
+        for slot in slots {
+            let m = &mut model.geometry.materials_mut()[slot as usize];
+            if m.get_material_id().is_none() {
+                let mut owned = (**m).clone();
+                owned.assign_material_id(None)?;
+                *m = Arc::new(owned);
+            }
+        }
+    }
+
     // Each region's rates, scored during a second transport as `sigma(E) *
     // TL` of the flights inside it, at the energies they flew at: no group
     // structure, and the flux dips at resonances and the thermal Maxwellian
@@ -788,16 +811,28 @@ fn activate_mesh(
             regions.iter().map(|&(_, v, c, _)| (v as u32, cell_id(c))),
         ),
     };
-    let tallies = Arc::new(
-        yani_transmute::TransmutationTallies::new(
-            &region_cells,
-            &region_materials,
-            &loaded.chain,
-            &loaded.branch,
-            &carried,
-        )?
-        .with_region_split(Arc::new(split)),
-    );
+    let mut tallies = yani_transmute::TransmutationTallies::new(
+        &region_cells,
+        &region_materials,
+        &loaded.chain,
+        &loaded.branch,
+        &carried,
+    )?;
+    // What each source of the data uncertainty resamples, in the order the
+    // cell path's `Model::transmute` configures it.
+    if let Some((weights, request)) = data {
+        use yani_transmute::uncertainty::Source;
+        if request.wants(Source::Statistical) {
+            tallies = tallies.with_history_statistics();
+        }
+        if request.wants(Source::IsomerBranching) {
+            tallies = tallies.with_isomer_intervals(&loaded.chain, &loaded.branch)?;
+        }
+        if request.wants(Source::CrossSections) {
+            tallies = tallies.with_replicas(weights.replicas, weights.seed);
+        }
+    }
+    let tallies = Arc::new(tallies.with_region_split(Arc::new(split)));
     let cell_materials: HashMap<usize, Arc<yamc_materials::material::Material>> = regions
         .iter()
         .map(|&(_, _, c, _)| {
@@ -808,7 +843,44 @@ fn activate_mesh(
         })
         .collect();
     model.tallies = Vec::new();
-    model.run_internal::<NoOpTracker>(settings, None, Some(Arc::clone(&tallies)), false)?;
+    let run = TransportSettings {
+        data_uncertainty: data
+            .filter(|(_, r)| r.wants(yani_transmute::uncertainty::Source::CrossSections))
+            .map(|(w, _)| *w),
+        ..settings.clone()
+    };
+    model.run_internal::<NoOpTracker>(&run, None, Some(Arc::clone(&tallies)), false)?;
+
+    // With data uncertainty, each region's replicas, solved from its cell's
+    // composition with the nuclear data they resample, the cross-material
+    // covariance read across the cells' materials in slot order.
+    let replica_data = match data {
+        Some((_, request)) => {
+            let mut initial: BTreeMap<u32, yamc_materials::material::Material> = BTreeMap::new();
+            for &(_, _, c, _) in &regions {
+                let slot = model.geometry.cells()[c]
+                    .material_idx
+                    .expect("material-filled");
+                if let std::collections::btree_map::Entry::Vacant(e) = initial.entry(slot) {
+                    let mut m = initial_state(&templates[&c])?;
+                    yani_transmute::load_replica_data(&mut m, &loaded.chain, request)
+                        .map_err(|e| e.to_string())?;
+                    e.insert(m);
+                }
+            }
+            let materials: Vec<&yamc_materials::material::Material> = initial.values().collect();
+            let cross =
+                yani_transmute::transport_cross_material(&materials, &loaded.chain, request)
+                    .map_err(|e| e.to_string())?;
+            Some((request, initial, cross))
+        }
+        None => None,
+    };
+    let timesteps: Vec<f64> = steps.iter().map(|s| s.dt).collect();
+    let source_rates: Vec<f64> = steps
+        .iter()
+        .map(|s| if s.is_pulse { s.rate } else { 0.0 })
+        .collect();
 
     // In batches: a region's branching is folded into its own copy of the
     // chain at each pulse, so the whole mesh at once would hold one per
@@ -830,11 +902,45 @@ fn activate_mesh(
                     &loaded,
                 )
                 .map_err(|e| format!("cell-under-mesh inventories: {e}"))?;
+                // A region the second transport left unscored has no rates
+                // to resample: its photons keep the nominal emission.
+                let tallied = replica_data.as_ref().and_then(|(request, ..)| {
+                    region_tallied(
+                        &tallies,
+                        region,
+                        &cell_materials[&c],
+                        volume,
+                        request,
+                        &loaded.branch,
+                    )
+                });
+                let replicas = match (&replica_data, tallied) {
+                    (Some((request, initial, cross)), Some(tallied)) => {
+                        let slot = model.geometry.cells()[c]
+                            .material_idx
+                            .expect("material-filled");
+                        let mut state = initial[&slot].clone();
+                        state.volume = Some(volume);
+                        let (ensemble, _) = yani_transmute::transport_replicas(
+                            &state,
+                            &tallied,
+                            &timesteps,
+                            &source_rates,
+                            &loaded.chain,
+                            loaded.parts,
+                            request,
+                            cross,
+                        )
+                        .map_err(|e| format!("cell-under-mesh replicas: {e}"))?;
+                        Some((ensemble, BARN_PER_CM_SQ * volume))
+                    }
+                    _ => None,
+                };
                 Ok(Activated {
                     cell: c,
                     element: Some(mesh.element(v)),
                     atoms,
-                    replicas: None,
+                    replicas,
                 })
             })
             .collect();
@@ -877,11 +983,7 @@ fn region_inventories(
 ) -> Result<Vec<HashMap<String, f64>>, String> {
     use yani_transmute::TransmutationStepper;
     let (chain, branch) = (&loaded.chain, &loaded.branch);
-    let mut state = template.clone();
-    state.nuclides = template.get_atoms_per_barn_cm()?;
-    state.density_units = yamc_materials::material::DensityUnits::Sum;
-    state.fraction_type = yamc_materials::material::FractionType::Atom;
-    state.density = None;
+    let mut state = initial_state(template)?;
     state.volume = Some(volume);
     let micro = tallies.get_reaction_rates(region, volume, 1.0);
     let yields = tallies.get_fission_yield_weights(region);
@@ -932,6 +1034,58 @@ fn region_inventories(
     Ok(atoms)
 }
 
+/// `template`'s composition as an inventory solve starts from: atoms per
+/// barn-cm, in sum mode.
+fn initial_state(
+    template: &yamc_materials::material::Material,
+) -> Result<yamc_materials::material::Material, String> {
+    let mut state = template.clone();
+    state.nuclides = template.get_atoms_per_barn_cm()?;
+    state.density_units = yamc_materials::material::DensityUnits::Sum;
+    state.fraction_type = yamc_materials::material::FractionType::Atom;
+    state.density = None;
+    Ok(state)
+}
+
+/// What `tallies` scored for region `region` (of `volume` cm^3, cut from a
+/// cell of transport material `material`) that `request`'s replicas
+/// resample, per source neutron, as `Model::transmute` gathers it for a
+/// cell; `None` for a region no neutron reached.
+fn region_tallied(
+    tallies: &yani_transmute::TransmutationTallies,
+    region: u32,
+    material: &yamc_materials::material::Material,
+    volume: f64,
+    request: &DataUncertainty,
+    branch: &Arc<yani::BranchTable>,
+) -> Option<yani_transmute::TransportTallied> {
+    use yani_transmute::uncertainty::Source;
+    Some(yani_transmute::TransportTallied {
+        spectrum: tallies.flux_spectrum(region, volume)?,
+        rates: tallies.get_reaction_rates(region, volume, 1.0),
+        partials: if branch.curves().is_empty() {
+            HashMap::new()
+        } else {
+            tallies.get_partial_rates(region, volume, 1.0)
+        },
+        fy_weights: tallies.get_fission_yield_weights(region),
+        statistics: request
+            .wants(Source::Statistical)
+            .then(|| tallies.get_reaction_rate_covariance(region, volume, 1.0))
+            .flatten(),
+        diagnostics: tallies
+            .get_branching_diagnostics(region, volume, 1.0)
+            .with_material(material),
+        isomer: tallies.get_isomer_productions(region, volume, 1.0),
+        replicas: tallies.replica_tallied(region, volume).map(|mut t| {
+            t.resonance_parameters = crate::transmute::resonance_methods(material);
+            t
+        }),
+        branch: Arc::clone(branch),
+        draw_key: region,
+    })
+}
+
 /// The cell-under-mesh regions, as [`yani_transmute::RegionSplit`] sees them:
 /// a flight is split between the mesh's elements, and each element's piece
 /// goes to the region of that element in the flight's cell.
@@ -947,25 +1101,22 @@ impl yani_transmute::RegionSplit for MeshRegions {
         start: [f64; 3],
         end: [f64; 3],
         direction: [f64; 3],
-        each: &mut dyn FnMut(u32, f64),
+        each: &mut dyn FnMut(u32, f64, f64),
     ) {
-        let mut piece = |bin: usize, fraction: f64| {
-            if let Some(region) = self.parts.bin(bin, cell_id) {
-                each(region as u32, fraction);
+        let piece = |c: yamc_tallies::mesh::MeshCrossing| {
+            if let Some(region) = self.parts.bin(c.bin, cell_id) {
+                each(region as u32, c.start_fraction, c.length_fraction);
             }
         };
         match &self.filter {
-            Filter::Mesh(m) => {
-                for crossing in m.get_bins_crossed_iter(start, end, direction) {
-                    piece(crossing.bin, crossing.length_fraction);
-                }
-            }
+            Filter::Mesh(m) => m
+                .get_bins_crossed_iter(start, end, direction)
+                .for_each(piece),
             #[cfg(feature = "mesh")]
-            Filter::UnstructuredMesh(m) => {
-                for crossing in m.get_bins_crossed(start, end, direction) {
-                    piece(crossing.bin, crossing.length_fraction);
-                }
-            }
+            Filter::UnstructuredMesh(m) => m
+                .get_bins_crossed(start, end, direction)
+                .into_iter()
+                .for_each(piece),
             _ => unreachable!("R2sMesh::filter makes a mesh filter"),
         }
     }
@@ -1038,12 +1189,7 @@ fn r2s(
     data: Option<&DataUncertainty>,
 ) -> Result<ShutdownDose, String> {
     check_inputs(configurations.len(), steps, tallies, settings)?;
-    if data.is_some() && mesh.is_some() {
-        return Err(
-            "data_uncertainty with R2S is for cells; it does not yet run with a mesh".into(),
-        );
-    }
-    let data = data.map(dose_data_uncertainty).transpose()?.map(|(_, d)| d);
+    let (weights, data) = data.map(dose_data_uncertainty).transpose()?.unzip();
     let pulses: BTreeSet<(usize, Option<usize>)> = steps
         .iter()
         .filter(|s| s.rate > 0.0)
@@ -1124,7 +1270,14 @@ fn r2s(
             &activation_settings,
             data.as_ref(),
         )?,
-        Some(mesh) => activate_mesh(&mut model, mesh, &timed, loaded, &activation_settings)?,
+        Some(mesh) => activate_mesh(
+            &mut model,
+            mesh,
+            &timed,
+            loaded,
+            &activation_settings,
+            weights.as_ref().zip(data.as_ref()),
+        )?,
     };
 
     // The emitters among the regions' nuclides.
@@ -1476,8 +1629,8 @@ mod tests {
             [16.0; 3],
             [2, 2, 2],
         ));
-        let by_mesh =
-            activate_mesh(&mut model.clone(), &mesh, &steps, loaded, &settings).expect("mesh");
+        let by_mesh = activate_mesh(&mut model.clone(), &mesh, &steps, loaded, &settings, None)
+            .expect("mesh");
         assert_eq!(by_mesh.len(), 8, "one region per element");
         for nuclide in ["Fe59", "Mn56", "Mn54"] {
             let (a, b) = (total(&by_mesh, nuclide), total(&cells, nuclide));
@@ -1490,5 +1643,148 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A copy of the cached W186 directory with the converter's covariance
+    /// and resonance parameters, or `None` without the fixtures.
+    fn w186(tmp: &std::path::Path) -> Option<std::path::PathBuf> {
+        const ENDF: &[u8] = include_bytes!("../../endf/fixtures/n-074_W_186_mf2_mf32.endf.xz");
+        let cached = std::path::PathBuf::from(yamc_test_cache::nuclide("W186")?);
+        let dir = tmp.join("W186.arrow");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        for entry in std::fs::read_dir(&cached).expect("read cached W186") {
+            let entry = entry.expect("dir entry");
+            if entry.path().is_file() {
+                std::fs::copy(entry.path(), dir.join(entry.file_name())).expect("copy");
+            }
+        }
+        let mut raw = Vec::new();
+        lzma_rs::xz_decompress(&mut &ENDF[..], &mut raw).expect("decompress");
+        let evaluation =
+            endf::Material::from_str(&String::from_utf8(raw).expect("text")).expect("W186");
+        assert!(yamc_convert::covariance::write_covariance(&evaluation, &dir).expect("cov"));
+        assert!(
+            yamc_convert::resonance_parameters::write_resonance_parameters(&evaluation, &dir)
+                .expect("resonance parameters")
+        );
+        Some(dir)
+    }
+
+    /// Each mesh piece of a flight scores the replica ratio integrated over
+    /// that piece alone, so the replicas of the regions of a cell the mesh
+    /// covers make, replica by replica, what the whole cell's replicas make on
+    /// the same histories. A W186 sphere around a 1 keV source, whose capture
+    /// sits in the sampled resonances.
+    #[test]
+    fn mesh_region_replicas_sum_to_their_cells() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let (Some(dir), Some(loaded)) = (w186(tmp.path()), chain()) else {
+            eprintln!("skipping: W186 or chain fixture missing");
+            return;
+        };
+        let radius = 5.0;
+        let mut m = Material::new(
+            HashMap::from([("W186".to_string(), 1.0)]),
+            "atom",
+            "g/cm3",
+            Some(19.3),
+        )
+        .expect("material");
+        m.set_material_id(1);
+        m.set_temperature("294");
+        m.read_nuclear_data(
+            &HashMap::from([("W186".to_string(), dir.to_string_lossy().into_owned())]),
+            None,
+        )
+        .expect("read W186");
+        let sphere = Arc::new(Surface {
+            surface_id: Some(1),
+            kind: SurfaceKind::Sphere {
+                x0: 0.0,
+                y0: 0.0,
+                z0: 0.0,
+                radius,
+            },
+            boundary: BoundaryType::Vacuum,
+            name: None,
+        });
+        let mut cell = Cell::new(
+            Some(1),
+            Region::new_from_halfspace(HalfspaceType::Below(sphere)),
+            Some("ball".into()),
+            Some(0),
+        );
+        cell.volume = Some(4.0 / 3.0 * std::f64::consts::PI * radius.powi(3));
+        let geometry = Geometry::new(vec![cell], vec![Arc::new(m)]).expect("geometry");
+        let source = ParticleSource::Neutron(Source {
+            space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
+            angle: AngularDistribution::Isotropic,
+            energy: SourceEnergyDistribution::Discrete(
+                Discrete::new(vec![1.0e3], vec![1.0]).unwrap(),
+            ),
+            strength: 1.0,
+        });
+        let mut model = Model::new(geometry, vec![source], vec![]);
+        model.verbose = Verbose::silent();
+        let steps = vec![yani_transmute::ScheduleStep {
+            rate: 1.0e10,
+            dt: 1.0,
+            is_pulse: true,
+        }];
+        let settings = TransportSettings {
+            total_particles: Some(3000),
+            seed: 5,
+            threads: Some(1),
+            ..Default::default()
+        };
+        let request = DataUncertainty {
+            seed: 31,
+            samples: Some(8),
+            sources: vec![yani_transmute::uncertainty::Source::CrossSections],
+            ..Default::default()
+        };
+        let (weights, request) = dose_data_uncertainty(&request).expect("request");
+        let cells = activate_cells(
+            &mut model.clone(),
+            &yani_transmute::Schedule::new(steps.clone()).unwrap(),
+            loaded.clone(),
+            &settings,
+            Some(&request),
+        )
+        .expect("cells");
+        let mesh =
+            R2sMesh::Rectangular(RegularRectangularMesh::new([-6.0; 3], [6.0; 3], [3, 3, 3]));
+        let by_mesh = activate_mesh(
+            &mut model,
+            &mesh,
+            &steps,
+            loaded,
+            &settings,
+            Some((&weights, &request)),
+        )
+        .expect("mesh");
+        assert!(by_mesh.len() > 1, "the mesh splits the ball");
+        // Per replica, the W187 atoms made, summed over the regions.
+        let made = |activated: &[Activated]| -> Vec<f64> {
+            let mut sum = vec![0.0; 8];
+            for a in activated {
+                let (ensemble, scale) = a.replicas.as_ref().expect("replicas");
+                for (k, inventory) in ensemble.inventories_at(0).iter().enumerate() {
+                    sum[k] += inventory.get("W187").copied().unwrap_or(0.0) * scale;
+                }
+            }
+            sum
+        };
+        let (a, b) = (made(&by_mesh), made(&cells));
+        for (k, (a, b)) in a.iter().zip(&b).enumerate() {
+            assert!(
+                (a / b - 1.0).abs() < 1e-6,
+                "replica {k}: the regions make {a:e} W187 atoms, the cell {b:e}"
+            );
+        }
+        let (lo, hi) = b
+            .iter()
+            .fold((f64::MAX, 0.0_f64), |(l, h), &x| (l.min(x), h.max(x)));
+        assert!(hi / lo - 1.0 > 1e-3, "the replicas move capture: {b:?}");
     }
 }

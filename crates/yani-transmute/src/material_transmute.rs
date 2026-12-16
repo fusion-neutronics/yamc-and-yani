@@ -2235,11 +2235,7 @@ pub fn transport_replicas(
     cross: &CrossMaterial,
 ) -> Result<(Ensemble, Info), Box<dyn std::error::Error>> {
     let mut initial = initial.clone();
-    if request.wants(crate::uncertainty::Source::CrossSections) {
-        initial.ensure_covariance_loaded()?;
-        ensure_resonance_parameters_loaded(&mut initial)?;
-        ensure_derivations_loaded(&mut initial, chain)?;
-    }
+    load_replica_data(&mut initial, chain, request)?;
     // The nominal the replicas scatter around: the same branching fold the
     // step loop applies, at unit source rate, since fractions do not depend on
     // the magnitude.
@@ -2326,6 +2322,24 @@ pub fn transport_replicas(
         // Unshielded: the transport is the flux, shape and all.
         &crate::covariance_fold::WholeNuclides::new(),
     )
+}
+
+/// Load into `material` what [`transport_replicas`] reads of it beyond its
+/// cross sections: with the cross-section source on, its covariance, its
+/// resonance parameters and the reactions its derivations name. Nothing is
+/// re-read once loaded, so loading a material once and handing
+/// `transport_replicas` copies of it saves each copy the reading.
+pub fn load_replica_data(
+    material: &mut Material,
+    chain: &HashMap<String, ChainNuclide>,
+    request: &DataUncertainty,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if request.wants(crate::uncertainty::Source::CrossSections) {
+        material.ensure_covariance_loaded()?;
+        ensure_resonance_parameters_loaded(material)?;
+        ensure_derivations_loaded(material, chain)?;
+    }
+    Ok(())
 }
 
 /// The cross-material covariance a set of [`transport_replicas`] runs shares,
