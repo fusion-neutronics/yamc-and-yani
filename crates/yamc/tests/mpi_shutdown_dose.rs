@@ -22,7 +22,7 @@ use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
-use yamc::shutdown_dose::{simulate_shutdown_dose, Layout, ShutdownDose, Step};
+use yamc::shutdown_dose::{simulate_decay_photons, Layout, ShutdownDose, Step};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
 use yamc_source::distribution::angular::AngularDistribution;
@@ -163,7 +163,7 @@ fn results() -> Vec<f64> {
     };
     let model = model();
     let layouts = [Layout::new()];
-    let n1s = simulate_shutdown_dose(
+    let n1s = simulate_decay_photons(
         &model,
         &layouts,
         &[],

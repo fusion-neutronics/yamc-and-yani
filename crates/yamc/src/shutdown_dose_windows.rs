@@ -194,7 +194,7 @@ impl DoseWindows {
 
 /// The schema metadata key of saved shutdown dose windows.
 #[cfg(feature = "arrow")]
-const SAVED_DOSE_WINDOWS_KEY: &str = "yamc.shutdown_dose_weight_windows";
+const SAVED_DOSE_WINDOWS_KEY: &str = "yamc.decay_photon_weight_windows";
 
 /// Everything about saved shutdown dose windows but the windows.
 #[cfg(feature = "arrow")]
@@ -396,7 +396,7 @@ fn with_counts(
 /// `settings.max_runtime` bounds the whole generation; with only
 /// `settings.total_particles`, the pilot runs a quarter of them and the
 /// importance pass the rest.
-pub fn generate_shutdown_dose_weight_windows(
+pub fn generate_decay_photon_weight_windows(
     model: &Model,
     configurations: &[Layout],
     sources: &[Vec<ParticleSource>],
@@ -1153,7 +1153,7 @@ mod tests {
         assert_eq!(found[1].bins, vec![0]);
         assert!(found[0]
             .suggest
-            .contains("generate_shutdown_dose_weight_windows"));
+            .contains("generate_decay_photon_weight_windows"));
         // Under windows made for the schedule, what to do follows from their
         // generation: step 1 rests on layout 0's photon windows and the
         // neutron windows, well resolved; step 2 on layout 1's, which are not.

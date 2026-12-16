@@ -174,7 +174,7 @@ nav:
     - Weight-window benchmarks: weight_window_benchmarks.md
     - Simulate transport: simulate_transport.md
     - Simulate transmutation: simulate_transmutation.md
-    - Simulate shutdown dose: simulate_shutdown_dose.md
+    - Simulate decay photons: simulate_decay_photons.md
     - Results: results.md
     - Galleries:
       - Nuclear data: gallery/nuclear_data.md

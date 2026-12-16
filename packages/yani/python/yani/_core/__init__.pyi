@@ -275,7 +275,7 @@ class Cooldown:
                 ``(7, "d")``. Units: s (and ms, us, ns), min, h, d, and a for a
                 year (annum, 365.25 days).
             layout: Where the bodies of the model (``yamc.Body``) sit while it
-                cools, for ``yamc.simulate_shutdown_dose``, as ``{body or body
+                cools, for ``yamc.simulate_decay_photons``, as ``{body or body
                 name: move}``. A move is a translation ``(dx, dy, dz)`` in cm
                 or a 4x4 rigid transformation matrix, applied to the body where
                 it was built, or ``None`` for a body taken out. A body not
@@ -736,13 +736,13 @@ class DoseResult:
     def data_standard_deviation(self) -> typing.Optional[typing.Any]:
         r"""
         The nuclear-data uncertainty on `mean`, same shape, when
-        ``time_correct_tally`` or ``yamc.simulate_shutdown_dose`` was given
+        ``time_correct_tally`` or ``yamc.simulate_decay_photons`` was given
         ``data_uncertainty``; ``None`` otherwise. From ``time_correct_tally``,
         the half-lives behind the time-correction factors and the decay photon
         spectrum normalisations that scale each emitter's tally, with an
         emitter's gamma and x-ray normalisations drawn independently: the
         lower end of the range ``data_standard_deviation_correlated`` closes.
-        From ``simulate_shutdown_dose``, the cross sections as well (see
+        From ``simulate_decay_photons``, the cross sections as well (see
         there).
         """
     @property
@@ -806,14 +806,14 @@ class DoseResult:
         r"""
         Per step and bin, the relative variance of the variance of the
         transport's estimate, ``M4 / M2^2 - 1/n``, the shape of ``mean``,
-        from ``yamc.simulate_shutdown_dose`` (N1S); ``None`` otherwise. Above
+        from ``yamc.simulate_decay_photons`` (N1S); ``None`` otherwise. Above
         0.10 a bin's ``standard_deviation`` is itself unreliable: a few large scores
         carry it. Unitless, so ``to()`` leaves it as it is.
         """
     @property
     def weight_window_stats(self) -> typing.Optional[typing.Any]:
         r"""
-        What the weight windows did in the ``yamc.simulate_shutdown_dose``
+        What the weight windows did in the ``yamc.simulate_decay_photons``
         (N1S) run behind this result, as a dict of counts with the keys of
         ``TransportResults.weight_window_stats`` (``histories``,
         ``particles``, ``max_particles_per_history``, ``split_events``,
@@ -831,7 +831,7 @@ class DoseResult:
         """
     def diagnose(self) -> list:
         r"""
-        What the ``yamc.simulate_shutdown_dose`` (N1S) run behind this result
+        What the ``yamc.simulate_decay_photons`` (N1S) run behind this result
         found, as dicts with ``code``, ``severity``, ``particle``, ``tally``,
         ``message``, ``suggest``, ``values`` and ``bins`` (as
         ``TransportResults.diagnose()`` gives them). First what the weight
@@ -3043,7 +3043,7 @@ class Pulse:
                 is checked. Each replica's flux perturbation is drawn through
                 its factor, so correlated bins move together.
             layout: Where the bodies of the model sit during this pulse, for
-                ``yamc.simulate_shutdown_dose``; see ``Cooldown``. ``None``
+                ``yamc.simulate_decay_photons``; see ``Cooldown``. ``None``
                 keeps the previous step's layout (the bodies where they were
                 built, for the first step).
         """

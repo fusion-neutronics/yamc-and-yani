@@ -12,7 +12,7 @@ away to storage. yamc follows all of this in one model and one run: the plug
 and the shield are bodies, and each step of the schedule says where they are.
 
 **Uses:** [bodies](../geometry.md#bodies) ([Geometry](../geometry.md)), layouts
-on a pulse schedule ([Simulate shutdown dose](../simulate_shutdown_dose.md#a-machine-that-changes-between-steps)),
+on a pulse schedule ([Simulate decay photons](../simulate_decay_photons.md#a-machine-that-changes-between-steps)),
 dose coefficients on a mesh [tally](../tallies.md) and unit conversion of the
 [results](../results.md).
 
@@ -171,7 +171,7 @@ hall_map = yamc.Tally(
     mesh=hall_mesh,
 )
 
-dose = yamc.simulate_shutdown_dose(machine, schedule, tallies=[worker, hall_map],
+dose = yamc.simulate_decay_photons(machine, schedule, tallies=[worker, hall_map],
                                    total_particles=2_000_000)
 at_worker = dose["worker"].to("Sv/h")
 hall_dose = dose["hall map"].to("Sv/h")

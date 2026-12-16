@@ -870,7 +870,7 @@ by its time correction factor, the Bateman activity along that path over the
 irradiation and cooling schedule, which carries the time dependence alone. One
 transport run therefore gives the dose at any number of cooling times.
 
-When the machine changes between steps (`simulate_shutdown_dose`), it is one
+When the machine changes between steps (`simulate_decay_photons`), it is one
 geometry whose bodies have a placement in each configuration the schedule
 uses. A history is one source neutron per irradiation stage $c$ (a distinct
 pair of configuration and source among the pulses), each transported in its
