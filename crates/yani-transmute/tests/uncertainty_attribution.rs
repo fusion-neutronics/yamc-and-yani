@@ -132,6 +132,8 @@ fn the_breakdown_accounts_for_the_total() {
         b.unattributed,
         b.variance
     );
+    // Ranked by what each gives Mn56, not by its reach over the inventory.
+    assert!(b.contributors.windows(2).all(|w| w[0].3 >= w[1].3));
     // The only half-life that moves Mn56 is its own, so its first-order
     // contribution is the whole half-life source.
     let own = b

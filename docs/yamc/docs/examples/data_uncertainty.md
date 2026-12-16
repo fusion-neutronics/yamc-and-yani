@@ -166,16 +166,18 @@ Fe55: share of its variance by source
      flux_spectrum:   0.0%
   isomer_branching:   0.0%
 largest single contributors:
+    cross_sections: Fe54 (whole evaluation): 119.9%
+    cross_sections: Fe54 (n,gamma): 119.9%
+         half_life: Fe55 (whole evaluation):   0.6%
     cross_sections: Fe56 (whole evaluation):   0.5%
-    cross_sections: Fe56 (n,gamma):   0.0%
-    cross_sections: Ni58 (whole evaluation):   0.0%
-    cross_sections: Ni58 (n,gamma):   0.0%
 ```
 
-The cross sections carry almost all of it. The contributors list, first
-order in each evaluation's covariance, does not yet name the part that comes
-from resonance parameters drawn directly, so here it leaves Fe55's spread
-unassigned to an evaluation.
+The cross sections carry almost all of it, and the contributors, first order
+in each evaluation's covariance and ranked by what they give Fe55, name the
+one evaluation: Fe54's capture, which makes Fe55. Its first-order share comes
+out above the whole, as sixteen replicas measure the total to about a third
+of itself; the contributors say which evaluation to look at, and the total is
+the resampled one. Fe56's (n,2n), the other way to Fe55, gives half a per cent.
 
 ## Conclusion
 
@@ -187,8 +189,8 @@ unassigned to an evaluation.
 - **The shield's activity a day after shutdown is known to 3%, ten years
   after to 11%.** A day after, Cr51 and the Mo99 and Tc99m pair share it, each
   known to a few per cent. Ten years after, nine tenths of it is Fe55, whose
-  production is uncertain by 12%; that is the number a waste classification
-  of this steel rests on.
+  production is uncertain by 12%, nearly all of it Fe54's capture cross
+  section; that is the number a waste classification of this steel rests on.
 - **Sixteen replicas say how large and where from, not to the last digit.**
   Each standard deviation above is itself uncertain by about a fifth. A run
   left to its default adds replicas until each is known to 5%.
