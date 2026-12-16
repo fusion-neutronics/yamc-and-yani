@@ -1104,12 +1104,16 @@ class DecayPhotonWeightWindows:
     def generation(self) -> typing.Optional[typing.Any]:
         r"""
         How the windows were made: ``mesh_shape``; ``flux`` (the DeGVR
-        pass's ``density_reduction`` and histories); ``pilot`` and
-        ``importance`` (their ``histories`` and ``transport_time``; the
+        pass's ``density_reduction`` and histories); ``pilot``,
+        ``importance`` (the importance run's first part, under the flux
+        windows alone) and ``importance_rest`` (the rest, under windows from
+        the first part, with ``under_interim_windows`` false where the first
+        part resolved no neutron importance and the rest ran under the flux
+        windows too) (their ``histories`` and ``transport_time``; the
         ``particles`` they transported, sources, decay photons, copies and
         split copies, with ``particles_per_history`` and
         ``max_particles_per_history``; ``split_copies`` and
-        ``histories_at_split_budget``; and for the importance run the
+        ``histories_at_split_budget``; and in ``importance`` the
         ``photon_copies`` each decay photon was
         followed as and, per window, the ``known_share`` of its bins that
         rest on a resolved importance and the ``resolved_score_share`` of the
@@ -11102,11 +11106,15 @@ def generate_decay_photon_weight_windows(model: Model, schedule: PulseSchedule, 
     The generation runs, within the budget: neutron flux windows (DeGVR, in
     the first irradiated layout, a fifth of the time); a pilot run of the
     schedule for each step's dose in every tally bin (a quarter of what is
-    left); and an importance run of the schedule under the flux windows that
-    credits every score with what it adds to each step's dose over that dose.
-    The windows are the inverse importances; a neutron window bin without a
-    resolved importance keeps its flux window, and a photon one the pass
-    entered gets one from the weight that entered it.
+    left); and an importance run of the schedule that credits every score
+    with what it adds to each step's dose over that dose. Its first quarter
+    runs under the flux windows alone, every decay photon transported to the
+    end; the rest runs under windows from that quarter, which roulette most
+    decay photons as they are born, and so runs many more histories in its
+    time. The windows are the inverse importances, from both parts; a
+    neutron window bin without a resolved importance keeps its flux window,
+    and a photon one the pass entered gets one from the weight that entered
+    it.
     The window mesh is that of ``Model.generate_weight_windows`` without a
     ``mesh``: mean free path cubes over the model.
     
@@ -11119,9 +11127,10 @@ def generate_decay_photon_weight_windows(model: Model, schedule: PulseSchedule, 
         tallies: The dose tallies, as given to ``simulate_decay_photons``.
         total_particles: Histories, instead of or as well as
             ``max_runtime``: a quarter for the pilot, the rest for the
-            importance run (the flux windows take what DeGVR needs).
-        seed: Base random seed. The pilot and the importance run each
-            derive a seed of their own from it.
+            importance run, a quarter of that for its first part (the flux
+            windows take what DeGVR needs).
+        seed: Base random seed. The pilot and the importance run's two
+            parts each derive a seed of their own from it.
         threads: Worker threads; ``None`` uses all cores.
         max_runtime: Wall-time budget for the whole generation: seconds or a
             ``(value, unit)`` tuple. A few minutes, more for a large model:

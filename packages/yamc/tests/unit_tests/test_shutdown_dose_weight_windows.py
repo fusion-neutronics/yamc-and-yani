@@ -94,7 +94,7 @@ def test_generation_reports_what_its_passes_transported(windows):
     # Each pass says what a history cost it: the decay photons and their
     # copies, transported without windows, are most of it.
     g = windows.generation
-    for name in ("pilot", "importance"):
+    for name in ("pilot", "importance", "importance_rest"):
         p = g[name]
         assert p["particles"] >= p["histories"] > 0
         assert p["particles_per_history"] == pytest.approx(p["particles"] / p["histories"])
@@ -102,6 +102,11 @@ def test_generation_reports_what_its_passes_transported(windows):
         assert p["split_copies"] >= 0 and p["histories_at_split_budget"] >= 0
     # Every decay photon goes as several copies in the importance pass.
     assert g["importance"]["particles_per_history"] > g["pilot"]["particles_per_history"]
+    # Its rest runs under windows from its first quarter, which roulette
+    # most decay photons as they are born.
+    rest = g["importance_rest"]
+    assert rest["under_interim_windows"]
+    assert rest["particles_per_history"] < g["importance"]["particles_per_history"]
 
 
 def test_windows_save_and_load(windows, tmp_path):
