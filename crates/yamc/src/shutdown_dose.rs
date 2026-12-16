@@ -61,6 +61,7 @@ use crate::geometry::body::{Motion, Placement};
 use crate::model::{Model, TransportSettings};
 use crate::shutdown_dose_windows::DoseWindows;
 use crate::variance_reduction::WeightWindowBounds;
+use yani_transmute::uncertainty::DataUncertainty;
 
 /// Where the named bodies sit in one configuration, each relative to where
 /// it was built (its placement in the model's configuration 0): a rigid
@@ -90,6 +91,9 @@ pub struct DoseTally {
     /// The relative variance of the variance of each step's bins, as
     /// `mean` (empty when the run kept no per-bin moments, and for R2S).
     pub variance_of_variance: Vec<Vec<f64>>,
+    /// The nuclear-data standard deviation of `mean`, as `mean`, when the
+    /// run drew the data.
+    pub data_standard_deviation: Option<Vec<Vec<f64>>>,
 }
 
 /// What [`simulate_decay_photons`] returns.
@@ -110,6 +114,21 @@ pub struct ShutdownDose {
     /// What the run found (see [`crate::ww_diagnose::check_dose_run`]): what
     /// the windows did, and per tally the steps a few histories carry.
     pub findings: Vec<crate::ww_diagnose::Finding>,
+    /// What the nuclear-data draws covered, when the run drew them.
+    pub data_uncertainty: Option<DoseDataUncertainty>,
+}
+
+/// What a shutdown dose's nuclear-data draws covered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DoseDataUncertainty {
+    /// Replicas drawn.
+    pub samples: usize,
+    /// The sources drawn (`cross_sections`, `half_life`, ...).
+    pub sources: Vec<String>,
+    /// What is held at nominal, and why.
+    pub not_perturbed: Vec<String>,
+    /// Half-lives drawn.
+    pub half_lives_perturbed: Vec<String>,
 }
 
 /// `model` with its geometry's configurations set from `layouts`, in order
@@ -265,6 +284,11 @@ pub(crate) struct DoseRunOptions<'a> {
     /// Only the first counts towards a window bin's entries, so a bin is
     /// judged by the decay photons that entered it.
     pub photon_copies: u32,
+    /// The nuclear-data draws, with their fixed sample count: each replica's
+    /// half-lives and photon normalisations fold its classes with time
+    /// correction factors of its own (the run's replica weights carry its
+    /// cross sections).
+    pub data: Option<yani_transmute::uncertainty::DataUncertainty>,
     /// A pass of a generation: what `windows` did is counted
     /// ([`Model::last_weight_window_counts`], for the generation's report)
     /// but not checked (they are the generation's stand-ins, not its
@@ -387,17 +411,44 @@ impl DosePlan {
     /// The classes over `parents`: each stage's time correction factors,
     /// from its own pulses, on the steps of each view.
     fn classes(&self, parents: &[String]) -> Result<DoseClasses, String> {
+        let tcfs = self
+            .stage_rates()
+            .iter()
+            .map(|rates| {
+                yani_decay::time_correction_factors(parents, &self.durations, rates, &self.chain)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(DoseClasses {
+            n_views: self.views.len(),
+            n_parents: parents.len().max(1),
+            coeffs: Arc::new(self.coeffs(parents, &tcfs)),
+        })
+    }
+
+    /// Per irradiation stage, the source rate of each step: its own pulses'
+    /// rates, 0 elsewhere.
+    fn stage_rates(&self) -> Vec<Vec<f64>> {
+        (0..self.stages.len())
+            .map(|c| {
+                self.rates
+                    .iter()
+                    .zip(&self.stage_of_step)
+                    .map(|(&r, &st)| if st == Some(c) { r } else { 0.0 })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The classes' coefficients over `parents` from each stage's time
+    /// correction factors, on the steps of each view.
+    fn coeffs(
+        &self,
+        parents: &[String],
+        tcfs: &[std::collections::HashMap<String, Vec<f64>>],
+    ) -> Vec<Vec<(u32, f64)>> {
         let (n_views, n_parents) = (self.views.len(), parents.len().max(1));
         let mut coeffs = vec![Vec::new(); self.stages.len() * n_views * n_parents];
-        for c in 0..self.stages.len() {
-            let rates: Vec<f64> = self
-                .rates
-                .iter()
-                .zip(&self.stage_of_step)
-                .map(|(&r, &st)| if st == Some(c) { r } else { 0.0 })
-                .collect();
-            let tcf =
-                yani_decay::time_correction_factors(parents, &self.durations, &rates, &self.chain)?;
+        for (c, tcf) in tcfs.iter().enumerate() {
             for (p, name) in parents.iter().enumerate() {
                 let f = &tcf[name];
                 for (s, &v) in self.view_of_step.iter().enumerate() {
@@ -407,11 +458,7 @@ impl DosePlan {
                 }
             }
         }
-        Ok(DoseClasses {
-            n_views,
-            n_parents,
-            coeffs: Arc::new(coeffs),
-        })
+        coeffs
     }
 
     /// Everything the transport loop needs. The parents are the decay-photon
@@ -441,11 +488,49 @@ impl DosePlan {
             })
             .collect();
         let classes = self.classes(&parents)?;
+        // Each replica's classes folded with its own drawn decay data.
+        let (replica_coeffs, data_uncertainty) = match &options.data {
+            Some(data) => {
+                let ensemble = yani_transmute::n1s_uncertainty::time_correction_factor_ensemble(
+                    &parents,
+                    &self.durations,
+                    &self.stage_rates(),
+                    &self.chain,
+                    data,
+                )?;
+                // No decay data drawn: every replica folds with the nominal
+                // factors.
+                let coeffs = (!ensemble.replicas.is_empty()).then(|| {
+                    Arc::new(
+                        ensemble
+                            .replicas
+                            .iter()
+                            .map(|tcfs| self.coeffs(&parents, tcfs))
+                            .collect::<Vec<_>>(),
+                    )
+                });
+                let mut sources = ensemble.sources.clone();
+                sources.insert(0, "cross_sections".into());
+                let info = DoseDataUncertainty {
+                    samples: data.samples.unwrap_or_default(),
+                    sources,
+                    not_perturbed: ensemble.not_perturbed.clone(),
+                    half_lives_perturbed: ensemble.half_lives_perturbed.iter().cloned().collect(),
+                };
+                (coeffs, Some(info))
+            }
+            None => (None, None),
+        };
         let folds = tallies
             .iter()
             .map(|t| {
-                ClassFold::new(t.num_bins(), self.rates.len(), Arc::clone(&classes.coeffs))
-                    .map(Arc::new)
+                let fold =
+                    ClassFold::new(t.num_bins(), self.rates.len(), Arc::clone(&classes.coeffs))?;
+                match &replica_coeffs {
+                    Some(c) => fold.with_replica_coeffs(Arc::clone(c)),
+                    None => Ok(fold),
+                }
+                .map(Arc::new)
             })
             .collect::<Result<_, _>>()?;
         // Each class's factor: what its copies' weight counts for against
@@ -491,6 +576,7 @@ impl DosePlan {
             class_credit,
             windows: options.windows,
             photon_copies: options.photon_copies.max(1),
+            data_uncertainty,
         })
     }
 }
@@ -535,6 +621,8 @@ pub(crate) struct DoseSetup<'a> {
     windows: Option<&'a DoseWindows>,
     /// Copies of each decay photon per view (see [`DoseRunOptions`]).
     photon_copies: u32,
+    /// What the nuclear-data draws covered, when the run draws them.
+    data_uncertainty: Option<DoseDataUncertainty>,
 }
 
 impl DoseSetup<'_> {
@@ -753,6 +841,7 @@ pub(crate) struct DoseRun {
     pub per_tally: Vec<WelfordTallyStats>,
     /// Per tally: each scoring class's raw per-bin sums.
     pub class_sums: Vec<Vec<(u32, Vec<f64>)>>,
+    pub data_uncertainty: Option<DoseDataUncertainty>,
 }
 
 impl DoseSetup<'_> {
@@ -764,6 +853,7 @@ impl DoseSetup<'_> {
             n_parents: self.classes.n_parents,
             per_tally,
             class_sums: self.folds.iter().map(|f| f.take_sums()).collect(),
+            data_uncertainty: self.data_uncertainty.clone(),
         }
     }
 }
@@ -776,8 +866,12 @@ pub(crate) enum StagedRun<'a> {
         options: DoseRunOptions<'a>,
         out: &'a mut Option<DoseRun>,
     },
-    /// Draw the source particles from activated regions' decay photons (R2S).
-    Cells(&'a crate::r2s::CellDecaySource<'a>),
+    /// Draw the source particles from activated regions' decay photons (R2S),
+    /// each tally folded by emitter onto one row, handed back in `out`.
+    Cells {
+        source: &'a crate::r2s::CellDecaySource<'a>,
+        out: &'a mut Option<DoseRun>,
+    },
 }
 
 /// `tally` with a parent-nuclide filter over `classes` appended (the bin
@@ -914,6 +1008,7 @@ pub(crate) fn check_inputs(
 /// [`crate::shutdown_dose_windows::generate_decay_photon_weight_windows`],
 /// are its weight windows; the model must then carry none of its own.
 /// Without them the run uses the model's, if any.
+#[allow(clippy::too_many_arguments)]
 pub fn simulate_decay_photons(
     model: &Model,
     configurations: &[Layout],
@@ -922,8 +1017,23 @@ pub fn simulate_decay_photons(
     tallies: &[Arc<Tally>],
     settings: &TransportSettings,
     windows: Option<&DoseWindows>,
+    data: Option<&DataUncertainty>,
 ) -> Result<ShutdownDose, String> {
     check_inputs(configurations.len(), steps, tallies, settings)?;
+    // The cross sections ride on the run's replica weights, the decay data on
+    // each replica's own time correction factors: one fixed sample count.
+    let (settings, data) = match data {
+        Some(d) => {
+            let (transport, d) = dose_data_uncertainty(d)?;
+            let settings = TransportSettings {
+                data_uncertainty: Some(transport),
+                ..settings.clone()
+            };
+            (settings, Some(d))
+        }
+        None => (settings.clone(), None),
+    };
+    let settings = &settings;
     if let Some(w) = windows {
         w.check_schedule(configurations, steps)?;
         if !model.weight_windows().is_empty() {
@@ -942,6 +1052,7 @@ pub fn simulate_decay_photons(
             plan: &plan,
             options: DoseRunOptions {
                 windows,
+                data,
                 ..Default::default()
             },
             out: &mut out,
@@ -968,6 +1079,40 @@ pub fn simulate_decay_photons(
     dose.weight_window_counts = model.last_weight_window_counts;
     dose.findings.extend(step_findings);
     Ok(dose)
+}
+
+/// Replicas a shutdown dose draws when `samples` is not set.
+const DOSE_REPLICAS: usize = 32;
+
+/// A shutdown dose's nuclear-data request checked, as the run's replica
+/// weights (the cross sections) and the request the decay data are drawn
+/// with, both with the one sample count.
+pub(crate) fn dose_data_uncertainty(
+    d: &DataUncertainty,
+) -> Result<(crate::model::TransportDataUncertainty, DataUncertainty), String> {
+    use yani_transmute::uncertainty::Source;
+    if d.attribution {
+        return Err("data_uncertainty: a shutdown dose does not attribute its uncertainty".into());
+    }
+    if !d.wants(Source::CrossSections) {
+        return Err(
+            "data_uncertainty: a shutdown dose always draws the cross sections; \
+                    include \"cross_sections\" in sources (schedule.time_correct_tally \
+                    draws the decay data alone)"
+                .into(),
+        );
+    }
+    let replicas = d.samples.unwrap_or(DOSE_REPLICAS);
+    Ok((
+        crate::model::TransportDataUncertainty {
+            seed: d.seed,
+            replicas,
+        },
+        DataUncertainty {
+            samples: Some(replicas),
+            ..d.clone()
+        },
+    ))
 }
 
 /// `model` laid out for a shutdown dose run over `steps`: configured, with
@@ -1035,21 +1180,29 @@ fn assemble(run: DoseRun, steps: &[Step], tallies: &[Arc<Tally>]) -> ShutdownDos
             }
         }
         let vov = stats.variance_of_variance();
+        let rows = |v: &[f64]| {
+            (0..n_steps)
+                .map(|s| v[s * w..(s + 1) * w].to_vec())
+                .collect()
+        };
+        let data = stats.replicas.as_ref().map(|r| {
+            let sd: Vec<f64> = r
+                .nuclear_data_variance(stats.n_histories)
+                .iter()
+                .map(|(v, _)| v.max(0.0).sqrt())
+                .collect();
+            rows(&sd)
+        });
         out.push(DoseTally {
-            mean: (0..n_steps)
-                .map(|s| stats.mean[s * w..(s + 1) * w].to_vec())
-                .collect(),
-            standard_deviation: (0..n_steps)
-                .map(|s| std[s * w..(s + 1) * w].to_vec())
-                .collect(),
+            mean: rows(&stats.mean),
+            standard_deviation: rows(&std),
             by_nuclide,
             variance_of_variance: if vov.is_empty() {
                 Vec::new()
             } else {
-                (0..n_steps)
-                    .map(|s| vov[s * w..(s + 1) * w].to_vec())
-                    .collect()
+                rows(&vov)
             },
+            data_standard_deviation: data,
         });
     }
     let mut radionuclides: Vec<String> = scored
@@ -1065,6 +1218,7 @@ fn assemble(run: DoseRun, steps: &[Step], tallies: &[Arc<Tally>]) -> ShutdownDos
         histories: run.per_tally.first().map_or(0, |t| t.n_histories),
         weight_window_counts: None,
         findings: Vec::new(),
+        data_uncertainty: run.data_uncertainty,
     }
 }
 

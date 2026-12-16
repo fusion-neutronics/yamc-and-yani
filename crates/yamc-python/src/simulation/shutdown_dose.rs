@@ -72,6 +72,21 @@ use crate::variance_reduction::PyWeightWindowBounds;
 /// With R2S, ``standard_deviation`` is the photon transport's statistical error given
 /// the solved inventories; the neutron transport's is not included.
 ///
+/// With ``data_uncertainty``, the dose's nuclear-data uncertainty is drawn
+/// too, ``samples`` replicas (32 when not set) in the one run, and reported
+/// as ``.data_standard_deviation`` and ``.total_standard_deviation``.
+/// With N1S each history carries a likelihood-ratio weight per replica from
+/// the neutron cross sections (transport and the reactions that make each
+/// emitter), and each replica's dose is time corrected with that replica's
+/// half-lives and decay photon normalisations. With R2S each region's
+/// inventory is solved per replica as ``Model.transmute`` solves it (cross
+/// sections, flux spectrum, half-lives, branching, yields), and each decay
+/// photon carries its emission rate in every replica over the nominal one
+/// through the photon transport; the decay photon spectra are held at
+/// nominal, and a ``mesh`` is not yet supported. Either way the replicas'
+/// spread is taken with the Monte Carlo noise in it removed, and the
+/// correlation between radionuclides and steps is kept.
+///
 /// Args:
 ///     model: The machine: geometry (with bodies to move), materials, and
 ///         the neutron source of pulses that give none. Its tallies are not
@@ -104,6 +119,9 @@ use crate::variance_reduction::PyWeightWindowBounds;
 ///         model, schedule and tallies; the model must then carry no weight
 ///         windows of its own. ``None`` runs with the model's weight windows,
 ///         if it carries any, else analog.
+///     data_uncertainty: A ``DataUncertainty`` to draw the nuclear data
+///         with; it must include ``cross_sections`` in its ``sources`` (the
+///         default, every source). ``None`` draws nothing.
 ///
 /// Returns:
 ///     ``{tally name: DoseResult}``, each with one row per schedule step:
@@ -114,7 +132,10 @@ use crate::variance_reduction::PyWeightWindowBounds;
 ///     ``standard_deviation`` can be trusted, and ``.diagnose()`` returns what the run
 ///     found: what the weight windows did, and the steps a few histories
 ///     carry (``step_undersampled``), with what to change. The run prints
-///     the warnings.
+///     the warnings. With ``data_uncertainty``, ``.data_standard_deviation``,
+///     ``.total_standard_deviation`` (the two in quadrature) and
+///     ``.data_uncertainty_info`` (``samples``, ``sources``,
+///     ``not_perturbed``, ``half_lives_perturbed``).
 ///
 /// Examples:
 ///     >>> plug = yamc.Body(name="plug", cells=plug_cells)
@@ -130,7 +151,7 @@ use crate::variance_reduction::PyWeightWindowBounds;
 ///     >>> dose["dose"].to("uSv/h").mean[-1]
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, weight_windows=None))]
+#[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, weight_windows=None, data_uncertainty=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn simulate_decay_photons(
     py: Python<'_>,
@@ -149,7 +170,18 @@ pub fn simulate_decay_photons(
         &Bound<'_, PyAny>,
     >,
     weight_windows: Option<PyRef<'_, PyDecayPhotonWeightWindows>>,
+    data_uncertainty: Option<yani_python::data_uncertainty::PyDataUncertainty>,
 ) -> PyResult<BTreeMap<String, PyDoseResult>> {
+    if data_uncertainty
+        .as_ref()
+        .is_some_and(|d| d.convergence_given)
+    {
+        return Err(PyValueError::new_err(
+            "data_uncertainty: simulate_decay_photons draws a fixed number of replicas \
+             (samples, 32 when not set) and does not stop on convergence; remove convergence",
+        ));
+    }
+    let data = data_uncertainty.as_ref().map(|d| &d.inner);
     let mesh = mesh.map(r2s_mesh).transpose()?;
     if method == "r2s" && weight_windows.is_some() {
         return Err(PyValueError::new_err(
@@ -197,6 +229,7 @@ pub fn simulate_decay_photons(
                 &tallies,
                 &settings,
                 windows,
+                data,
             ),
             _ => yamc::r2s::simulate_r2s(
                 model,
@@ -206,6 +239,7 @@ pub fn simulate_decay_photons(
                 &tallies,
                 &settings,
                 mesh.as_ref(),
+                data,
             ),
         })
         .map_err(PyValueError::new_err)?;
@@ -229,6 +263,9 @@ pub fn simulate_decay_photons(
         .zip(&py_tallies)
         .zip(dose.tallies)
         .map(|((name, tally), d)| {
+            let data = d
+                .data_standard_deviation
+                .map(|rows| (rows, d.standard_deviation.clone()));
             PyDoseResult::from_rows(
                 py,
                 d.mean,
@@ -252,9 +289,28 @@ pub fn simulate_decay_photons(
                     })
                     .transpose()?,
             )
+            .and_then(|r| match (data, &dose.data_uncertainty) {
+                (Some((rows, standard_deviation)), Some(info)) => {
+                    r.with_data_uncertainty(py, rows, &standard_deviation, data_info(py, info)?)
+                }
+                _ => Ok(r),
+            })
             .map(|r| (name, r))
         })
         .collect()
+}
+
+/// What a shutdown dose's nuclear-data draws covered, as a dict.
+fn data_info(
+    py: Python<'_>,
+    info: &yamc::shutdown_dose::DoseDataUncertainty,
+) -> PyResult<Py<PyAny>> {
+    let d = PyDict::new(py);
+    d.set_item("samples", info.samples)?;
+    d.set_item("sources", info.sources.clone())?;
+    d.set_item("not_perturbed", info.not_perturbed.clone())?;
+    d.set_item("half_lives_perturbed", info.half_lives_perturbed.clone())?;
+    Ok(d.into_any().unbind())
 }
 
 /// The volume of each of one score's bins of a cell-filtered `tally`, from

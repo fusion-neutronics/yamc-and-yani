@@ -736,12 +736,14 @@ class DoseResult:
     def data_standard_deviation(self) -> typing.Optional[typing.Any]:
         r"""
         The nuclear-data uncertainty on `mean`, same shape, when
-        ``time_correct_tally`` was given ``data_uncertainty``; ``None``
-        otherwise. From the half-lives behind the time-correction factors and
-        the decay photon spectrum normalisations that scale each emitter's
-        tally, with an emitter's gamma and x-ray normalisations drawn
-        independently: the lower end of the range ``data_standard_deviation_correlated``
-        closes.
+        ``time_correct_tally`` or ``yamc.simulate_decay_photons`` was given
+        ``data_uncertainty``; ``None`` otherwise. From ``time_correct_tally``,
+        the half-lives behind the time-correction factors and the decay photon
+        spectrum normalisations that scale each emitter's tally, with an
+        emitter's gamma and x-ray normalisations drawn independently: the
+        lower end of the range ``data_standard_deviation_correlated`` closes.
+        From ``simulate_decay_photons``, the cross sections as well (see
+        there).
         """
     @property
     def data_standard_deviation_standard_error(self) -> typing.Optional[typing.Any]:

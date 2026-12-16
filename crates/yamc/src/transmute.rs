@@ -404,7 +404,7 @@ impl Model {
         if let Some(data) = &replica_weights {
             // Refused before anything runs rather than after the scouting
             // transport.
-            self.validate_data_uncertainty(data, true)?;
+            self.validate_data_uncertainty(data, true, false)?;
         }
 
         // Expand the schedule into per-step timesteps / source rates. The

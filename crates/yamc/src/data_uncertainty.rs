@@ -420,11 +420,14 @@ impl Model {
     ///
     /// With `transmutation` the weights are carried for the transmutation
     /// tally alone and the model's own tallies are scored at nominal, so what
-    /// they are does not matter.
+    /// they are does not matter. With `photons_scoring` only photons score
+    /// (a shutdown dose), and a photon keeps the ratios it was born with along
+    /// its flight, so a mesh splits nothing a replica moves.
     pub(crate) fn validate_data_uncertainty(
         &self,
         data: &crate::model::TransportDataUncertainty,
         transmutation: bool,
+        photons_scoring: bool,
     ) -> Result<(), String> {
         let refuse = |what: &str| {
             Err(format!(
@@ -453,10 +456,12 @@ impl Model {
             // A mesh splits one flight across voxels, and each voxel's replica
             // factor is the likelihood ratio integrated over its own part of
             // the flight, which the per-segment factor does not resolve.
-            if tally.filters.iter().any(|f| {
-                matches!(f, yamc_tallies::filter::Filter::Mesh(_))
-                    || f.type_name().to_lowercase().contains("mesh")
-            }) {
+            if !photons_scoring
+                && tally.filters.iter().any(|f| {
+                    matches!(f, yamc_tallies::filter::Filter::Mesh(_))
+                        || f.type_name().to_lowercase().contains("mesh")
+                })
+            {
                 return refuse(&format!("mesh tallies (tally '{name}')"));
             }
         }

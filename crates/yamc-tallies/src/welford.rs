@@ -821,6 +821,10 @@ fn fold_replicas(row: &mut [f64], scores: &[f64]) {
 /// per class, say) can be taken from them afterwards. Only the classes that
 /// score get them.
 ///
+/// Nuclear-data replica scores are folded the same way, each replica with
+/// coefficients of its own when it has them ([`Self::with_replica_coeffs`]),
+/// and the control variate's mode derivatives with the nominal ones.
+///
 /// Used by the shutdown dose, whose classes are (irradiation, observed
 /// configuration, parent radionuclide), whose rows are schedule steps and
 /// whose coefficients are time correction factors.
@@ -830,6 +834,9 @@ pub struct ClassFold {
     rows: usize,
     /// Per class, its nonzero `(row, coefficient)` pairs.
     coeffs: std::sync::Arc<Vec<Vec<(u32, f64)>>>,
+    /// Per replica, per class, its `(row, coefficient)` pairs, when the
+    /// replicas fold with coefficients of their own.
+    replica_coeffs: Option<std::sync::Arc<ReplicaCoeffs>>,
     /// Class -> its raw per-bin sums over every worker's histories so far.
     sums: std::sync::Mutex<rustc_hash::FxHashMap<u32, Vec<f64>>>,
     /// The folded bins' Welford state (`rows x width`), shared by every
@@ -847,6 +854,9 @@ const FOLD_STRIPE: usize = 1024;
 /// Raw class sums a worker holds before handing them to the shared ones: a
 /// bound on that memory, and on how often a worker takes the lock.
 const CLASS_SUMS_PENDING: usize = 1 << 16;
+
+/// Per replica, per class, its nonzero `(row, coefficient)` pairs.
+pub type ReplicaCoeffs = Vec<Vec<Vec<(u32, f64)>>>;
 
 impl ClassFold {
     /// A fold of a tally of `width` bins onto `rows` rows, `coeffs[k]` being
@@ -890,6 +900,7 @@ impl ClassFold {
             width,
             rows,
             coeffs,
+            replica_coeffs: None,
             sums: Default::default(),
             bins: (0..out.div_ceil(FOLD_STRIPE))
                 .map(|i| {
@@ -898,6 +909,23 @@ impl ClassFold {
                 })
                 .collect(),
         })
+    }
+
+    /// Fold replica `r`'s scores with `coeffs[r]` (laid out as the nominal
+    /// coefficients) rather than the nominal ones.
+    pub fn with_replica_coeffs(
+        mut self,
+        coeffs: std::sync::Arc<ReplicaCoeffs>,
+    ) -> Result<Self, String> {
+        if let Some(c) = coeffs.iter().find(|c| c.len() != self.coeffs.len()) {
+            return Err(format!(
+                "replica coefficients for {} classes, the fold has {}",
+                c.len(),
+                self.coeffs.len()
+            ));
+        }
+        self.replica_coeffs = Some(coeffs);
+        Ok(self)
     }
 
     /// Apply one history's folded scores, `(bin, score)` sorted by bin, to
@@ -969,6 +997,8 @@ pub struct FoldState {
     pub fold: std::sync::Arc<ClassFold>,
     /// The current history's raw scores, keyed `class * width + bin`.
     scratch: rustc_hash::FxHashMap<u64, f64>,
+    /// The current history's raw replica scores, keyed as `scratch`.
+    replica_scratch: rustc_hash::FxHashMap<u64, Vec<f64>>,
     /// Raw sums of this worker's histories not yet handed to the fold.
     pending: rustc_hash::FxHashMap<u64, f64>,
     /// The current history's folded scores, sorted by bin for
@@ -1148,7 +1178,8 @@ impl WelfordWorkerState {
 
     /// Fold each history's scores of the tallies given a fold, by class,
     /// before taking their statistics (see [`ClassFold`]); `welford` then
-    /// holds the folded bins. Not combinable with covariance or replica sums.
+    /// holds the folded bins, and replica sums are kept over them. Not
+    /// combinable with covariance.
     pub fn with_class_folds(
         mut self,
         folds: &[Option<std::sync::Arc<ClassFold>>],
@@ -1162,14 +1193,35 @@ impl WelfordWorkerState {
                     t.welford.len()
                 ));
             }
-            if t.comoment.is_some() || t.replicas.is_some() {
-                return Err("a folded tally keeps no covariance or replica sums".into());
+            if t.comoment.is_some() {
+                return Err("a folded tally keeps no covariance".into());
+            }
+            if let Some((sums, _)) = t.replicas.as_mut() {
+                if let Some(c) = fold
+                    .replica_coeffs
+                    .as_ref()
+                    .filter(|c| c.len() != sums.replicas)
+                {
+                    return Err(format!(
+                        "a class fold with coefficients for {} replicas was given to a tally \
+                         of {}",
+                        c.len(),
+                        sums.replicas
+                    ));
+                }
+                *sums = ReplicaSums::new(
+                    sums.replicas,
+                    sums.seed,
+                    sums.modes.clone(),
+                    fold.out_bins(),
+                );
             }
             // The folded bins live in the fold, shared by every worker.
             t.welford = Vec::new();
             t.fold = Some(FoldState {
                 fold: fold.clone(),
                 scratch: Default::default(),
+                replica_scratch: Default::default(),
                 pending: Default::default(),
                 folded: Vec::new(),
             });
@@ -1218,13 +1270,24 @@ impl WelfordWorkerState {
         value: f64,
         factors: &[f64],
     ) {
-        if let Some((sums, scratch)) = self.tallies[tally_idx].replicas.as_mut() {
-            let slot = scratch
+        let class = self.class;
+        let t = &mut self.tallies[tally_idx];
+        let Some((sums, scratch)) = t.replicas.as_mut() else {
+            return;
+        };
+        let n = sums.replicas + sums.n_modes();
+        let slot = match t.fold.as_mut() {
+            None => scratch
                 .entry(bin_idx as u32)
-                .or_insert_with(|| vec![0.0; sums.replicas + sums.n_modes()]);
-            for (s, f) in slot.iter_mut().zip(factors) {
-                *s += value * f;
-            }
+                .or_insert_with(|| vec![0.0; n]),
+            Some(_) if class == NO_CLASS => return,
+            Some(f) => f
+                .replica_scratch
+                .entry(class as u64 * f.fold.width as u64 + bin_idx as u64)
+                .or_insert_with(|| vec![0.0; n]),
+        };
+        for (s, f) in slot.iter_mut().zip(factors) {
+            *s += value * f;
         }
     }
 
@@ -1292,6 +1355,26 @@ impl WelfordWorkerState {
                     *f.pending.entry(key).or_insert(0.0) += x;
                 }
                 f.scratch.clear();
+                // Each replica with its own coefficients, the mode
+                // derivatives with the nominal ones.
+                if let Some((sums, out)) = t.replicas.as_mut() {
+                    let (r, n) = (sums.replicas, sums.replicas + sums.n_modes());
+                    for (&key, xs) in f.replica_scratch.iter() {
+                        let (k, u) = ((key / w) as usize, (key % w) as usize);
+                        let nominal = &f.fold.coeffs[k];
+                        for j in 0..n {
+                            let coeffs = match &f.fold.replica_coeffs {
+                                Some(c) if j < r => &c[j][k],
+                                _ => nominal,
+                            };
+                            for &(row, c) in coeffs {
+                                let bin = (row as usize * f.fold.width + u) as u32;
+                                out.entry(bin).or_insert_with(|| vec![0.0; n])[j] += c * xs[j];
+                            }
+                        }
+                    }
+                    f.replica_scratch.clear();
+                }
                 if f.pending.len() >= CLASS_SUMS_PENDING {
                     f.fold.absorb(&mut f.pending);
                 }
@@ -1810,6 +1893,68 @@ mod tests {
         assert_eq!(f.agg.mean.to_bits(), p.agg.mean.to_bits());
         // Taken out: the fold is left at zero for its next run.
         assert!(fold.take_bins().iter().all(|w| w.n_touched == 0));
+    }
+
+    /// Replica scores fold as the nominal ones do, each replica with its own
+    /// coefficients, and keep their sums over the folded bins; a replica
+    /// score without a class is dropped.
+    #[test]
+    fn class_fold_folds_each_replica_with_its_own_coefficients() {
+        // row 0 = 1*class0 + 3*class1, row 1 = 2*class0; replica 1 doubles
+        // class 0's coefficients.
+        let nominal = vec![vec![(0, 1.0), (1, 2.0)], vec![(0, 3.0)]];
+        let doubled = vec![vec![(0, 2.0), (1, 4.0)], vec![(0, 3.0)]];
+        let fold = std::sync::Arc::new(
+            ClassFold::new(1, 2, std::sync::Arc::new(nominal.clone()))
+                .unwrap()
+                .with_replica_coeffs(std::sync::Arc::new(vec![nominal, doubled]))
+                .unwrap(),
+        );
+        let mut w = WelfordWorkerState::new(&[1])
+            .with_replicas(&[true], 2, 7, None)
+            .with_class_folds(&[Some(fold)])
+            .unwrap();
+        // Per history: class 0 scores a with replica factors (1, f), class 1
+        // scores b with (1, g).
+        let hist = [
+            (1.0, 2.0, 1.5, 0.5),
+            (2.0, 1.0, 0.8, 1.2),
+            (0.5, 3.0, 1.1, 0.9),
+        ];
+        for &(a, b, f, g) in &hist {
+            w.class = 0;
+            w.add_contribution(0, 0, a);
+            w.add_replica_contribution(0, 0, a, &[1.0, f]);
+            w.class = 1;
+            w.add_contribution(0, 0, b);
+            w.add_replica_contribution(0, 0, b, &[1.0, g]);
+            w.class = NO_CLASS;
+            w.add_replica_contribution(0, 0, 100.0, &[1.0, 1.0]);
+            w.finish_history();
+        }
+        let t = &w.finalize().per_tally[0];
+        let r = t.replicas.as_ref().expect("replica sums kept");
+        assert_eq!(r.bins(), 2);
+        type History = (f64, f64, f64, f64);
+        let sum = |h: &dyn Fn(&History) -> f64| hist.iter().map(h).sum::<f64>();
+        let expected = [
+            // row 0: replica 0 nominal, replica 1 doubled class 0
+            [
+                sum(&|h| h.0 + 3.0 * h.1),
+                sum(&|h| 2.0 * h.0 * h.2 + 3.0 * h.1 * h.3),
+            ],
+            // row 1
+            [sum(&|h| 2.0 * h.0), sum(&|h| 4.0 * h.0 * h.2)],
+        ];
+        for (b, e) in expected.iter().enumerate() {
+            for (k, v) in e.iter().enumerate() {
+                assert!((r.row(b)[k] - v).abs() < 1e-12, "row {b} replica {k}");
+            }
+        }
+        // Replica 0 folds as the nominal does.
+        for (b, m) in t.mean.iter().enumerate() {
+            assert!((r.row(b)[0] / 3.0 - m).abs() < 1e-12);
+        }
     }
 
     #[test]

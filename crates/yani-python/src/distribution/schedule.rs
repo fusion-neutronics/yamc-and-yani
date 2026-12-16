@@ -621,6 +621,27 @@ impl PyDoseResult {
         Ok(self)
     }
 
+    /// This result with its nuclear-data standard deviation (rows as
+    /// `mean`), `total_standard_deviation` from it and the transport's, and
+    /// `info`, what the draws covered.
+    pub fn with_data_uncertainty(
+        mut self,
+        py: Python<'_>,
+        data: Vec<Vec<f64>>,
+        standard_deviation: &[Vec<f64>],
+        info: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let total = data
+            .iter()
+            .zip(standard_deviation)
+            .map(|(d, s)| d.iter().zip(s).map(|(d, s)| d.hypot(*s)).collect())
+            .collect();
+        self.data_standard_deviation = Some(shape_rows(py, data, false)?);
+        self.total_standard_deviation = Some(shape_rows(py, total, false)?);
+        self.data_uncertainty_info = Some(info);
+        Ok(self)
+    }
+
     /// The number of values in a row.
     fn row_len(&self, py: Python<'_>) -> PyResult<usize> {
         let shape: Vec<usize> = self.mean.bind(py).getattr("shape")?.extract()?;
@@ -645,12 +666,14 @@ impl PyDoseResult {
     }
 
     /// The nuclear-data uncertainty on `mean`, same shape, when
-    /// ``time_correct_tally`` was given ``data_uncertainty``; ``None``
-    /// otherwise. From the half-lives behind the time-correction factors and
-    /// the decay photon spectrum normalisations that scale each emitter's
-    /// tally, with an emitter's gamma and x-ray normalisations drawn
-    /// independently: the lower end of the range ``data_standard_deviation_correlated``
-    /// closes.
+    /// ``time_correct_tally`` or ``yamc.simulate_decay_photons`` was given
+    /// ``data_uncertainty``; ``None`` otherwise. From ``time_correct_tally``,
+    /// the half-lives behind the time-correction factors and the decay photon
+    /// spectrum normalisations that scale each emitter's tally, with an
+    /// emitter's gamma and x-ray normalisations drawn independently: the
+    /// lower end of the range ``data_standard_deviation_correlated`` closes.
+    /// From ``simulate_decay_photons``, the cross sections as well (see
+    /// there).
     #[getter]
     fn data_standard_deviation(&self, py: Python<'_>) -> Option<Py<PyAny>> {
         self.data_standard_deviation

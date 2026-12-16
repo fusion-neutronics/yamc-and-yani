@@ -573,6 +573,7 @@ pub fn generate_decay_photon_weight_windows(
                 credit: Some(credit),
                 photon_copies: IMPORTANCE_PHOTON_COPIES,
                 generation: true,
+                data: None,
             },
             out: &mut out,
         },
