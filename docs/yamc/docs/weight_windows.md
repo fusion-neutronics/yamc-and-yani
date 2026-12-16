@@ -1662,7 +1662,13 @@ Generation runs, within the budget:
    per layout, sharing its weight, for more photon paths per neutron
    history (fewer histories in the budget, but more of the paths that reach
    a distant tally). Only the first copy counts towards a bin's entries
-   below, so a bin is judged by the decay photons that entered it.
+   below, so a bin is judged by the decay photons that entered it. The
+   first quarter of the run is under the flux windows alone, so every decay
+   photon is transported to the end; the rest is under windows made from
+   that quarter (as in step 4), which roulette most decay photons as they
+   are born, as a run's windows do, and the windows come from both parts.
+   Where the first quarter resolved no neutron importance, the rest runs
+   under the flux windows too.
 4. The windows: the inverse importance in every bin entered 20 times by
    tracks of which 10 went on to score. A neutron bin without one keeps its
    flux window; a photon bin entered 20 times without one gets a window from
@@ -1681,15 +1687,15 @@ The arguments:
   moved or taken out alike (its rates and durations may change; the windows
   then aim less well, never wrongly).
 - ``total_particles``: histories in place of, or as well as, ``max_runtime``:
-  a quarter for the pilot, the rest for the importance run (the flux windows
-  take what DeGVR needs).
+  a quarter for the pilot, the rest for the importance run, a quarter of
+  that for its first part (the flux windows take what DeGVR needs).
 - ``seed``: the flux windows' passes take it, and the pilot and the
-  importance run each a seed derived from it, so no run replays another's
-  histories.
+  importance run's two parts each a seed derived from it, so no run replays
+  another's histories.
 - ``threads``: as for a run.
 - ``max_runtime``: the whole generation's wall time, seconds or a
   ``(value, unit)`` tuple. Four minutes on 8 threads served the benchmarks
-  below; one minute gave 40% (steel) to 90% (copper) of their figure of
+  below; one minute gave 85% (steel) to 94% (copper) of their figure of
   merit. A large model needs more, and
   ``windows.generation["importance"]["resolved_score_share"]`` says whether
   it got it: per window, the share of the score the importance pass credited
@@ -1715,9 +1721,10 @@ What comes back:
 <!-- doctest: skip -->
 ```python
 windows.generation            # how they were made: mesh_shape, the flux pass,
-                              # pilot and importance histories, times and
-                              # particles per history, the share of each
-                              # window resting on an importance
+                              # pilot, importance and importance_rest
+                              # histories, times and particles per history,
+                              # the share of each window resting on an
+                              # importance
 windows.diagnose()            # windows resting on an importance along under
                               # half of the dose's paths
 windows.step_weights          # u_s per step
@@ -1798,6 +1805,30 @@ importance). Rerun on the slabs after them (one generation, two seeds each),
 the windows gained 22 and 76 times on steel and 117 and 55 times on copper,
 against 26 to 28, 73 to 96, 125 to 134 and 56 to 63 times for the three
 earlier generations on the same seeds.
+
+The importance run in two parts (step 3) came later. Run whole under the
+flux windows, it transported every decay photon and its copies to the end:
+5,900 to 18,700 particles a history on the slabs and the maintenance
+example, against 72 to 254 in its second part now, which ran 43 to 199 times
+the histories a second of the first, and the whole run 30 to 146 times the
+histories of the whole run before in the same time. Figures of merit against
+the run whole under the flux windows, on the same slabs (shutdown and a day
+later; three generations each on 8 threads, four seeds of 90 s each) and
+the maintenance example (steps 0 to 4; three four-minute generations, 12
+seeds each), every mean within 0.7% and 1.7 standard errors of the
+other's:
+
+| | generation | figure of merit, two parts over one |
+|---|---|---|
+| copper | 1 min | 0.97, 1.00 |
+| copper | 4 min | 1.04, 1.06 |
+| steel | 1 min | 1.26, 1.30 |
+| steel | 4 min | 1.13, 1.12 |
+| maintenance | 4 min | 4.2, 2.6, 0.92, 1.5, 1.3 |
+
+On steel the windows of a one-minute generation now do nearly as well as
+those of a four-minute one did (79 and 30 against 82 and 31, per CPU
+second); on copper the generation's length hardly matters either way.
 
 ## Notes
 
