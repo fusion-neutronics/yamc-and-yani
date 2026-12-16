@@ -182,6 +182,10 @@ pub(crate) struct TransportCtx<'a> {
     pub(crate) photon_aim: Option<&'a scatter_aim::ScatterAimSetup>,
     /// The same for the neutron windows: their elastic scatters.
     pub(crate) neutron_aim: Option<&'a scatter_aim::ScatterAimSetup>,
+    /// Whether a photon's window bin aims when a voxel around its own sees
+    /// a target (see [`scatter_aim`]): in a run, not in a weight window
+    /// generation's passes.
+    pub(crate) photon_sight_from_neighbours: bool,
 }
 
 /// Sample the distance the particle will travel before its next
@@ -1069,7 +1073,12 @@ pub(crate) fn transport_particle<T: Tracker>(
                         let incoming_weight = particle.weight;
                         let banked = particle_bank.len();
                         let aim = ctx.photon_aim.and_then(|a| {
-                            a.for_collision(ctx.weight_windows, ctx.geometry, particle)
+                            a.for_collision(
+                                ctx.weight_windows,
+                                ctx.geometry,
+                                particle,
+                                ctx.photon_sight_from_neighbours,
+                            )
                         });
                         let photon::PhotonCollision {
                             mt: tally_mt,
@@ -2255,10 +2264,14 @@ fn emit_aimed(
     photon: &mut yamc_particle::particle::Particle,
     rng: &mut FastRng,
 ) -> bool {
-    let Some(aim) = ctx
-        .photon_aim
-        .and_then(|a| a.for_collision(ctx.weight_windows, ctx.geometry, photon))
-    else {
+    let Some(aim) = ctx.photon_aim.and_then(|a| {
+        a.for_collision(
+            ctx.weight_windows,
+            ctx.geometry,
+            photon,
+            ctx.photon_sight_from_neighbours,
+        )
+    }) else {
         return false;
     };
     let energy = photon.energy;
@@ -2304,10 +2317,14 @@ fn aim_annihilation(
         photon.energy == other.energy && (0..3).all(|a| photon.direction[a] == -other.direction[a]),
         "the last two photons a pair production banks are its annihilation pair"
     );
-    let Some(aim) = ctx
-        .photon_aim
-        .and_then(|a| a.for_collision(ctx.weight_windows, ctx.geometry, photon))
-    else {
+    let Some(aim) = ctx.photon_aim.and_then(|a| {
+        a.for_collision(
+            ctx.weight_windows,
+            ctx.geometry,
+            photon,
+            ctx.photon_sight_from_neighbours,
+        )
+    }) else {
         return;
     };
     let aimed = aim.resample_pair(photon, rng);
@@ -2346,10 +2363,14 @@ fn scatter_elastic_aimed(
 ) -> bool {
     let free_gas_threshold = ctx.free_gas_threshold;
     let e0 = particle.energy;
-    let Some(aim) = ctx
-        .neutron_aim
-        .and_then(|a| a.for_collision(ctx.weight_windows, ctx.geometry, particle))
-    else {
+    let Some(aim) = ctx.neutron_aim.and_then(|a| {
+        a.for_collision(
+            ctx.weight_windows,
+            ctx.geometry,
+            particle,
+            ctx.photon_sight_from_neighbours,
+        )
+    }) else {
         let mu_cm = scatter_elastic(
             particle,
             nuclide,
