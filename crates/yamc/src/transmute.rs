@@ -135,7 +135,7 @@ fn peak_cross_section(material: &Material, name: &str) -> f64 {
 
 /// How the transport took each of `material`'s nuclides' resolved resonance
 /// range: sampled per replica, or the first-order MF=32 rows and why.
-fn resonance_methods(
+pub(crate) fn resonance_methods(
     material: &Material,
 ) -> std::collections::BTreeMap<String, yani_transmute::resonance_rates::ResonanceMethod> {
     yani_transmute::xs_perturbation::resonance_sampling(material)

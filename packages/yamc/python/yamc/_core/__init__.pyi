@@ -11875,10 +11875,10 @@ def simulate_decay_photons(model: Model, schedule: PulseSchedule, tallies: typin
     inventory is solved per replica as ``Model.transmute`` solves it (cross
     sections, flux spectrum, half-lives, branching, yields), and each decay
     photon carries its emission rate in every replica over the nominal one
-    through the photon transport; the decay photon spectra are held at
-    nominal, and a ``mesh`` is not yet supported. Either way the replicas'
-    spread is taken with the Monte Carlo noise in it removed, and the
-    correlation between radionuclides and steps is kept.
+    through the photon transport, a ``mesh``'s regions each from the replica
+    rates tallied inside it; the decay photon spectra are held at nominal.
+    Either way the replicas' spread is taken with the Monte Carlo noise in it
+    removed, and the correlation between radionuclides and steps is kept.
     
     Args:
         model: The machine: geometry (with bodies to move), materials, and

@@ -455,6 +455,8 @@ pub struct MeshCrossing {
     pub bin: usize,
     /// Fraction of total track length spent in this bin
     pub length_fraction: f64,
+    /// Fraction of the total track length flown before entering this bin
+    pub start_fraction: f64,
 }
 
 /// Helper struct for tracking distance to mesh boundaries
@@ -529,6 +531,7 @@ impl<'a> Iterator for BinsCrossedIter<'a> {
                 Some(MeshCrossing {
                     bin: self.mesh.get_bin_from_indices(self.indices),
                     length_fraction: length_in_voxel / self.total_length,
+                    start_fraction: self.traveled / self.total_length,
                 })
             } else {
                 None
@@ -875,6 +878,7 @@ impl CylindricalMesh {
                 out.push(MeshCrossing {
                     bin,
                     length_fraction: 1.0,
+                    start_fraction: 0.0,
                 });
             }
             return out;
@@ -936,6 +940,7 @@ impl CylindricalMesh {
                         out.push(MeshCrossing {
                             bin: self.bin_from_indices(ir, iphi, iz),
                             length_fraction: seg / total,
+                            start_fraction: l / total,
                         });
                     }
                     if dmin >= total {
@@ -1136,6 +1141,24 @@ fn bracket(grid: &[f64], v: f64) -> Option<usize> {
 mod tests {
     use super::*;
 
+    /// Each crossing starts where the track reaches its voxel: past the gap
+    /// before the mesh, then where the previous voxel ends.
+    #[test]
+    fn crossings_start_where_the_track_enters_them() {
+        let mesh = RegularRectangularMesh::new([0.0; 3], [4.0; 3], [4, 4, 4]);
+        let crossings: Vec<MeshCrossing> = mesh
+            .bins_crossed_iter([-2.0, 0.5, 0.5], [6.0, 0.5, 0.5], [1.0, 0.0, 0.0])
+            .collect();
+        assert_eq!(crossings.len(), 4);
+        for (i, c) in crossings.iter().enumerate() {
+            assert!(
+                (c.start_fraction - (2.0 + i as f64) / 8.0).abs() < 1e-8,
+                "{c:?}"
+            );
+            assert!((c.length_fraction - 1.0 / 8.0).abs() < 1e-8, "{c:?}");
+        }
+    }
+
     #[test]
     fn try_new_rectangular_rejects_bad_bounds() {
         // upper_right <= lower_left on an axis is an error, not a panic.
@@ -1267,6 +1290,30 @@ mod cylindrical_tests {
             vec![0.0, TWO_PI],
             vec![0.0, 10.0],
         )
+    }
+
+    /// A chord across both rings and the hole between: each crossing starts
+    /// where the chord reaches it, the hole's span untallied.
+    #[test]
+    fn crossings_start_where_the_chord_enters_them() {
+        let m = CylindricalMesh::new(
+            [0.0, 0.0, 0.0],
+            vec![1.0, 2.0],
+            vec![0.0, TWO_PI],
+            vec![0.0, 10.0],
+        );
+        let y: f64 = 0.5;
+        let crossings = m.bins_crossed([-3.0, y, 5.0], [3.0, y, 5.0], [1.0, 0.0, 0.0]);
+        let (outer, inner) = ((4.0 - y * y).sqrt(), (1.0 - y * y).sqrt());
+        let starts = [3.0 - outer, 3.0 + inner];
+        assert_eq!(crossings.len(), 2, "{crossings:?}");
+        for (c, s) in crossings.iter().zip(starts) {
+            assert!((c.start_fraction - s / 6.0).abs() < 1e-8, "{c:?}: {s}");
+            assert!(
+                (c.length_fraction - (outer - inner) / 6.0).abs() < 1e-8,
+                "{c:?}"
+            );
+        }
     }
 
     #[test]

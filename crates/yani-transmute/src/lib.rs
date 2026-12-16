@@ -90,10 +90,10 @@ pub use branching_rule::{
 };
 pub use isomer_branching_uncertainty::IsomerIntervalProductions;
 pub use material_transmute::{
-    activation_mts, apply_coupled_branching, data_releases_read, preload_activation_data,
-    screen_activation_products, transmute_material, transmute_material_shielded,
-    transmute_materials, transport_cross_material, transport_replicas, CoupledDiagnostics,
-    MultigroupSpectrum, TransmuteCase, TransmuteStep, TransportTallied,
+    activation_mts, apply_coupled_branching, data_releases_read, load_replica_data,
+    preload_activation_data, screen_activation_products, transmute_material,
+    transmute_material_shielded, transmute_materials, transport_cross_material, transport_replicas,
+    CoupledDiagnostics, MultigroupSpectrum, TransmuteCase, TransmuteStep, TransportTallied,
 };
 
 /// Load the transmutation chain a calculation of `chain_use` reads, from the

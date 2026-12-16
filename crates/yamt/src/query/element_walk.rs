@@ -286,7 +286,9 @@ pub fn find_element(
         .map(|bvh_idx| element_bvh_tet_ids[bvh_idx as usize])
 }
 
-/// Compute all (element, distance) segments along a line from start to end.
+/// Compute all (element, start, length) segments along a line from start to
+/// end: each tet crossed, the distance from `start` it is entered at, and the
+/// length inside it.
 ///
 /// `start` does not have to be inside the mesh: the track is ray-cast onto the
 /// first tetrahedron it enters and walked from there, and the walk is resumed
@@ -304,7 +306,7 @@ pub fn segments(
     volume: VolumeId,
     start: [f64; 3],
     end: [f64; 3],
-) -> Vec<(TetrahedronId, f64)> {
+) -> Vec<(TetrahedronId, f64, f64)> {
     // A track may leave the meshed region and come back (concave or
     // multi-part volumes); each pass costs one BVH ray query, so cap the
     // number of re-entries rather than let a grazing track spin.
@@ -325,7 +327,8 @@ pub fn segments(
         return Vec::new();
     }
 
-    let mut out: Vec<(TetrahedronId, f64)> = Vec::new();
+    let mut out: Vec<(TetrahedronId, f64, f64)> = Vec::new();
+    let mut walk: Vec<(TetrahedronId, f64)> = Vec::new();
     let mut travelled = 0.0_f64;
 
     for _ in 0..MAX_ENTRIES {
@@ -358,6 +361,7 @@ pub fn segments(
             break;
         }
         let origin = intersect::add(start, intersect::scale(direction, travelled));
+        walk.clear();
         let consumed = walk_into(
             topo,
             tet,
@@ -365,8 +369,15 @@ pub fn segments(
             direction,
             total_dist - travelled,
             Some(volume),
-            &mut out,
+            &mut walk,
         );
+        // The walk's pieces are consecutive from `travelled`, one face bump
+        // apart.
+        let mut at = travelled;
+        for &(t, length) in &walk {
+            out.push((t, at, length));
+            at += length + intersect::SURFACE_BUMP;
+        }
         // `walk_into` advances at least one SURFACE_BUMP per step, so this
         // makes progress and the loop terminates.
         travelled += consumed.max(intersect::SURFACE_BUMP);
@@ -532,7 +543,7 @@ mod tests {
             checked += 1;
 
             let segs = segments(&topo, &bvh, &tet_ids, 0, start, end);
-            let walked: f64 = segs.iter().map(|&(_, l)| l).sum();
+            let walked: f64 = segs.iter().map(|&(_, _, l)| l).sum();
             assert!(
                 (walked - chord).abs() < 1e-6,
                 "segment {start:?} -> {end:?}: walked {walked}, analytic chord {chord}"
@@ -570,12 +581,21 @@ mod tests {
                 [-0.5, 0.4, 0.3],
                 [1.5, 0.4, 0.3],
             );
-            let total: f64 = segs.iter().map(|&(_, l)| l).sum();
+            let total: f64 = segs.iter().map(|&(_, _, l)| l).sum();
             assert!(
                 (total - 0.5).abs() < 1e-6,
                 "volume {volume} should see only its own 0.5 cm half, got {total}"
             );
-            for &(tet, _) in &segs {
+            // The pieces follow on from where the track reaches the volume.
+            let mut at = 0.5 + 0.5 * f64::from(volume);
+            for &(_, start, length) in &segs {
+                assert!(
+                    (start - at).abs() < 1e-6,
+                    "volume {volume}: {start} after {at}"
+                );
+                at = start + length;
+            }
+            for &(tet, _, _) in &segs {
                 assert_eq!(
                     topo.tet_volume_ids[tet as usize],
                     Some(volume),

@@ -376,15 +376,15 @@ impl BandFactors {
 pub trait RegionSplit: Send + Sync {
     /// Each region the straight segment from `start` to `end`, flown along
     /// `direction` inside cell `cell_id`, crosses, with the fraction of the
-    /// segment's length inside it. A part of the segment in no region scores
-    /// nothing.
+    /// segment's length flown before entering it and the fraction inside it.
+    /// A part of the segment in no region scores nothing.
     fn segment(
         &self,
         cell_id: Option<u32>,
         start: [f64; 3],
         end: [f64; 3],
         direction: [f64; 3],
-        each: &mut dyn FnMut(u32, f64),
+        each: &mut dyn FnMut(u32, f64, f64),
     );
 
     /// The region holding `point` of cell `cell_id`, for an estimator scored
@@ -403,6 +403,10 @@ pub trait RegionSplit: Send + Sync {
 pub struct TransmutationTallies {
     /// Per-material accumulation data
     materials: HashMap<u32, MaterialTransmutationData>,
+    /// Per tally id, the id of the material it was built from: the id itself
+    /// for a whole material, the material of its cell for a region of a
+    /// [`RegionSplit`].
+    sources: HashMap<u32, u32>,
     /// Union grid [eV] of a base log-spaced spectrum grid and every moment
     /// curve's breakpoints, sorted and deduplicated. Between consecutive edges
     /// every curve is linear, so two flux moments per bin reconstruct each
@@ -701,6 +705,7 @@ impl TransmutationTallies {
         carried: &HashMap<u32, std::collections::HashSet<String>>,
     ) -> Result<Self, String> {
         let mut mat_data = HashMap::new();
+        let mut sources = HashMap::new();
         let moment_curves = build_moment_curves(chain, branch);
         let union_grid = build_union_grid(&moment_curves);
         let n_moment_bins = union_grid.len();
@@ -810,6 +815,9 @@ impl TransmutationTallies {
                 })
                 .collect();
 
+            if let Some(source) = material.get_material_id() {
+                sources.insert(mat_id, source);
+            }
             mat_data.insert(
                 mat_id,
                 MaterialTransmutationData {
@@ -852,6 +860,7 @@ impl TransmutationTallies {
 
         Ok(TransmutationTallies {
             materials: mat_data,
+            sources,
             union_grid,
             moment_curves,
             statistics: None,
@@ -864,11 +873,26 @@ impl TransmutationTallies {
 
     /// Key each scored flight by the regions `split` puts it in rather than by
     /// its cell's material: the tally's ids are then the regions', each built
-    /// from the material of the cell it is part of. Not with replicas, which
-    /// are scored per material.
+    /// from the material of the cell it is part of. With replicas, each
+    /// region's are scored under the draws of that material
+    /// ([`Self::ids_from`]).
     pub fn with_region_split(mut self, split: Arc<dyn RegionSplit>) -> Self {
         self.split = Some(split);
         self
+    }
+
+    /// The tally ids built from the material with id `material_id`,
+    /// ascending: that id alone for a tally of whole materials, every region
+    /// of its cells under a [`RegionSplit`].
+    pub fn ids_from(&self, material_id: u32) -> Vec<u32> {
+        let mut ids: Vec<u32> = self
+            .sources
+            .iter()
+            .filter(|&(_, &m)| m == material_id)
+            .map(|(&id, _)| id)
+            .collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// The regions a flight is split between, if the tally has them.
@@ -2488,6 +2512,7 @@ mod tests {
         );
         TransmutationTallies {
             materials,
+            sources: HashMap::new(),
             union_grid,
             moment_curves,
             statistics: None,

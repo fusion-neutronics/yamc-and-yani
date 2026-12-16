@@ -568,12 +568,7 @@ pub(crate) struct ReplicaMaterial {
     /// holds no density of, the products, as the replicas read them: their
     /// cross sections move with the draw, and nothing they do moves the flux.
     products: Vec<ReplicaNuclide>,
-    /// Per nuclide of the transmutation tally's layout for this material, in
-    /// its order, where its tables are: `(false, i)` for `nuclides[i]`,
-    /// `(true, i)` for `products[i]`, `None` for one with nothing to read.
-    transmutation: Vec<Option<(bool, usize)>>,
-    /// The transmutation tally's MTs for this material, in its order.
-    transmutation_mts: Vec<i32>,
+    product_by_name: HashMap<String, usize>,
     /// Per fissionable nuclide whose evaluation carries MF=31, its ν̄ draws.
     nubar: HashMap<String, NubarDraw>,
     /// Per nuclide whose evaluation carries MF=34 for elastic scattering, its
@@ -817,13 +812,26 @@ fn cells_at(cells: &[Cell], e: f64) -> impl Iterator<Item = (usize, i32)> + '_ {
     })
 }
 
+/// Where one id of a transmutation tally reads its replicas' changes.
+struct TransmutationView {
+    /// The material slot whose tables it reads.
+    slot: usize,
+    /// Per nuclide of the tally's layout for the id, in its order, where its
+    /// tables are: `(false, i)` for `nuclides[i]`, `(true, i)` for
+    /// `products[i]`, `None` for one with nothing to read.
+    nuclides: Vec<Option<(bool, usize)>>,
+    /// The tally's MTs for the id, in its order.
+    mts: Vec<i32>,
+}
+
 /// The replica weights of one run: the draws, tabulated per material slot.
 pub(crate) struct ReplicaContext {
     pub(crate) replicas: usize,
     /// By material slot (`Cell::material_idx`).
     materials: Vec<Option<ReplicaMaterial>>,
-    /// The slot whose tables a transmutation tally's material id reads.
-    transmutation_slots: HashMap<u32, usize>,
+    /// Per id of the transmutation tally, a material or a region of one, the
+    /// tables it reads.
+    transmutation: HashMap<u32, TransmutationView>,
     /// The principal modes the control variate is built on, `None` where no
     /// nuclide has any.
     pub(crate) modes: Option<Arc<ReplicaModes>>,
@@ -1065,23 +1073,52 @@ impl ReplicaContext {
             .flat_map(|m| sampled_names(&resonance_sampling(m)))
             .collect();
         let partners = cross.transport_fields(&sampled);
-        let mut transmutation_slots = HashMap::new();
+        let mut views = HashMap::new();
         for (slot, material) in materials.iter().enumerate() {
-            let layout = transmutation
+            // The tally ids this material is scored under: its own, or each
+            // region of its cells. Its tables cover every nuclide and MT any
+            // of them scores.
+            let ids = transmutation
                 .zip(material.get_material_id())
-                .and_then(|(t, id)| t.layout(id));
+                .map_or_else(Vec::new, |(t, id)| t.ids_from(id));
+            let layouts: Vec<_> = ids
+                .iter()
+                .filter_map(|&id| Some((id, transmutation?.layout(id)?)))
+                .collect();
+            let union = (!layouts.is_empty()).then(|| {
+                let names: BTreeSet<&String> = layouts.iter().flat_map(|(_, l)| l.0).collect();
+                let mts: BTreeSet<i32> = layouts.iter().flat_map(|(_, l)| l.1).copied().collect();
+                (
+                    names.into_iter().cloned().collect::<Vec<String>>(),
+                    mts.into_iter().collect::<Vec<i32>>(),
+                )
+            });
             let tables = Self::material(
                 material,
                 &score_mts,
-                layout,
+                union.as_ref().map(|(n, m)| (&n[..], &m[..])),
                 replicas,
                 seed,
                 &mut registry,
                 &cross,
                 &partners,
             )?;
-            if let (Some(id), Some(_)) = (material.get_material_id(), tables.as_ref().and(layout)) {
-                transmutation_slots.entry(id).or_insert(slot);
+            if let Some(t) = &tables {
+                for (id, (names, mts)) in layouts {
+                    views.entry(id).or_insert_with(|| TransmutationView {
+                        slot,
+                        nuclides: names
+                            .iter()
+                            .map(|n| {
+                                t.by_name
+                                    .get(n)
+                                    .map(|&i| (false, i))
+                                    .or_else(|| t.product_by_name.get(n).map(|&i| (true, i)))
+                            })
+                            .collect(),
+                        mts: mts.to_vec(),
+                    });
+                }
             }
             out.push(tables);
         }
@@ -1102,7 +1139,7 @@ impl ReplicaContext {
         Ok(ReplicaContext {
             replicas,
             materials: out,
-            transmutation_slots,
+            transmutation: views,
             modes: registry.finish(),
         })
     }
@@ -1113,7 +1150,7 @@ impl ReplicaContext {
         ReplicaContext {
             replicas,
             materials: Vec::new(),
-            transmutation_slots: HashMap::new(),
+            transmutation: HashMap::new(),
             modes: None,
         }
     }
@@ -1266,27 +1303,11 @@ impl ReplicaContext {
         let nubar = NubarDraw::of(material, replicas, seed);
         let angular = AngularDraw::of(material, replicas, seed);
         any_covered |= !nubar.is_empty() || !angular.is_empty();
-        let (transmutation, transmutation_mts) = match layout {
-            Some((tallied, mts)) => (
-                tallied
-                    .iter()
-                    .map(|n| {
-                        by_name
-                            .get(n)
-                            .map(|&i| (false, i))
-                            .or_else(|| product_by_name.get(n).map(|&i| (true, i)))
-                    })
-                    .collect(),
-                mts.to_vec(),
-            ),
-            None => (Vec::new(), Vec::new()),
-        };
         Ok(any_covered.then_some(ReplicaMaterial {
             nuclides,
             by_name,
             products,
-            transmutation,
-            transmutation_mts,
+            product_by_name,
             nubar,
             angular,
         }))
@@ -2011,14 +2032,14 @@ impl ReplicaChanges for ReplicaContext {
     /// sampled resonance parameters move them by. The smooth cross sections,
     /// as the transmutation tally scores them.
     fn add_changes(&self, material_id: u32, nuclide: usize, energy: f64, out: &mut [f64]) -> bool {
-        let Some(m) = self
-            .transmutation_slots
+        let Some((view, m)) = self
+            .transmutation
             .get(&material_id)
-            .and_then(|&slot| self.materials[slot].as_ref())
+            .and_then(|v| Some((v, self.materials[v.slot].as_ref()?)))
         else {
             return false;
         };
-        let Some(&Some((product, i))) = m.transmutation.get(nuclide) else {
+        let Some(&Some((product, i))) = view.nuclides.get(nuclide) else {
             return false;
         };
         let nuc = if product {
@@ -2035,7 +2056,7 @@ impl ReplicaChanges for ReplicaContext {
             .as_ref()
             .and_then(|res| Some((res, res.local(at)?)));
         let mut moved = false;
-        for (k, x) in m.transmutation_mts.iter().enumerate() {
+        for (k, x) in view.mts.iter().enumerate() {
             let out = &mut out[k * r..(k + 1) * r];
             if let Some((by_source, _)) = nuc.scores.get(x) {
                 for (s, xs) in by_source {
@@ -2104,6 +2125,12 @@ pub(crate) fn mean_survival(x: f64) -> f64 {
     }
 }
 
+/// `r e^{-ΔΣ a} φ(ΔΣ l)`: a ratio `r` at a flight's start, falling as
+/// `e^{-ΔΣ s}` along it, averaged over the piece from `a` to `a + l`.
+fn piece_factor(r: f64, delta: f64, a: f64, l: f64) -> f64 {
+    r * (-delta * a).exp() * mean_survival(delta * l)
+}
+
 /// One flight segment's replica state: what it scores with and what it does
 /// to the particle's ratios and derivatives.
 pub(crate) struct ReplicaSegment<'a> {
@@ -2115,6 +2142,10 @@ pub(crate) struct ReplicaSegment<'a> {
     /// `r_k φ(ΔΣ_k d)`: the ratio integrated along the segment, per unit
     /// length, which a track-length score is multiplied by.
     factors: Vec<f64>,
+    /// `r_k` and `ΔΣ_k`: the ratios at the segment's start and how fast
+    /// each falls along it.
+    ratios: Vec<f64>,
+    delta: Vec<f64>,
     /// `exp(-ΔΣ_k d)`: the survival ratio to the segment's end.
     survival: Vec<f64>,
     /// Per mode, the derivative of a track-length score's logarithm along
@@ -2157,6 +2188,7 @@ impl<'a> ReplicaSegment<'a> {
             .map(|(r, d)| r * mean_survival(d * dist))
             .collect();
         let survival = delta.iter().map(|d| (-d * dist).exp()).collect();
+        let ratios = ratios.to_vec();
         let slope = sensitivity
             .iter()
             .zip(&grad)
@@ -2167,6 +2199,8 @@ impl<'a> ReplicaSegment<'a> {
             slot,
             urr_random,
             factors,
+            ratios,
+            delta,
             survival,
             slope,
             grad,
@@ -2192,6 +2226,8 @@ impl<'a> ReplicaSegment<'a> {
             slot,
             urr_random: yamc_particle::particle::urr_to_option(particle.urr_random),
             factors: ratios.to_vec(),
+            ratios: ratios.to_vec(),
+            delta: vec![0.0; ratios.len()],
             survival: vec![1.0; ratios.len()],
             slope: sensitivity.to_vec(),
             grad: vec![0.0; sensitivity.len()],
@@ -2223,6 +2259,19 @@ impl<'a> ReplicaSegment<'a> {
     /// replica `k` is the nominal one times.
     pub(crate) fn track_factors(&self) -> &[f64] {
         &self.factors
+    }
+
+    /// [`Self::track_factors`] for the piece of the segment from fraction
+    /// `start` of its length to `start + fraction`: `r_k e^{-ΔΣ_k a}
+    /// φ(ΔΣ_k l)`, the ratio integrated over that piece alone, per unit of
+    /// its length.
+    pub(crate) fn piece_factors(&self, start: f64, fraction: f64) -> Vec<f64> {
+        let (a, l) = (start * self.dist, fraction * self.dist);
+        self.ratios
+            .iter()
+            .zip(&self.delta)
+            .map(|(&r, &d)| piece_factor(r, d, a, l))
+            .collect()
     }
 
     /// The draws the segment's factors are of.
@@ -2906,5 +2955,42 @@ mod angular_tests {
         let mut r = [1.0];
         draw.apply(5.0e7, 0.3, &mut r);
         assert_eq!(r, [1.0]);
+    }
+}
+
+#[cfg(test)]
+mod piece_tests {
+    use super::*;
+
+    /// A piece's factor is the ratio's average over the piece, by quadrature,
+    /// and the pieces of a flight, weighted by their lengths, make the whole
+    /// flight's factor: what lets a mesh split a flight between regions.
+    #[test]
+    fn pieces_average_the_ratio_and_make_the_flight() {
+        let (r, dist) = (1.3, 2.5);
+        let cuts = [0.0, 0.4, 1.1, 1.15, 2.5];
+        for delta in [-0.8, -1e-10, 0.0, 0.05, 2.0] {
+            let mut whole = 0.0;
+            for w in cuts.windows(2) {
+                let (a, l) = (w[0], w[1] - w[0]);
+                let factor = piece_factor(r, delta, a, l);
+                let n = 2000;
+                let quadrature = (0..n)
+                    .map(|i| r * (-delta * (a + (i as f64 + 0.5) * l / n as f64)).exp())
+                    .sum::<f64>()
+                    / n as f64;
+                assert!(
+                    (factor / quadrature - 1.0).abs() < 1e-6,
+                    "delta {delta}, piece [{a}, {}]: {factor} against {quadrature}",
+                    a + l
+                );
+                whole += l * factor;
+            }
+            let flight = dist * r * mean_survival(delta * dist);
+            assert!(
+                (whole / flight - 1.0).abs() < 1e-12,
+                "delta {delta}: {whole} {flight}"
+            );
+        }
     }
 }

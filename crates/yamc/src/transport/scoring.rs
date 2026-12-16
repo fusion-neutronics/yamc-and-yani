@@ -101,14 +101,21 @@ pub(crate) fn score_track_length_segment(
             particle.position,
             end_position,
             particle.direction,
-            &mut |region, fraction| {
-                dep_tallies.score(
-                    region,
-                    particle.energy,
-                    dist * particle.weight * fraction,
-                    mat_ref,
-                    urr_random,
-                );
+            &mut |region, start, fraction| {
+                let score = dist * particle.weight * fraction;
+                match replica.filter(|_| dep_tallies.replicas().is_some()) {
+                    // The ratio integrated over this piece of the flight alone.
+                    Some(seg) => dep_tallies.score_with_replicas(
+                        region,
+                        particle.energy,
+                        score,
+                        mat_ref,
+                        urr_random,
+                        &seg.piece_factors(start, fraction),
+                        seg.context(),
+                    ),
+                    None => dep_tallies.score(region, particle.energy, score, mat_ref, urr_random),
+                }
             },
         );
     } else if let (
@@ -472,13 +479,19 @@ pub(crate) fn score_woodcock_flight_estimator(
         // Regions that are parts of cells: the region the collision is in.
         if let Some(region) = split.point(cell.cell_id, particle.position) {
             let urr_random = yamc_particle::particle::urr_to_option(particle.urr_random);
-            dep.score(
-                region,
-                particle.energy,
-                particle.weight / sigma_maj,
-                mref,
-                urr_random,
-            );
+            let weighted = particle.weight / sigma_maj;
+            match replica.filter(|_| dep.replicas().is_some()) {
+                Some(point) => dep.score_with_replicas(
+                    region,
+                    particle.energy,
+                    weighted,
+                    mref,
+                    urr_random,
+                    point.track_factors(),
+                    point.context(),
+                ),
+                None => dep.score(region, particle.energy, weighted, mref, urr_random),
+            }
         }
     } else if let (Some(dep), Some(mid), Some(mref), yamc_particle::ParticleType::Neutron) = (
         transmutation_tallies,
