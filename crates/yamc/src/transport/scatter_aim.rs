@@ -9,7 +9,8 @@
 //! Scatter aiming draws several outcomes (cosine, azimuth, energy) of a
 //! photon's coherent or incoherent scatter, or of a neutron's elastic
 //! scatter, from the physical sampler ([`CANDIDATES`], or
-//! [`CANDIDATES_WITH_TOWARD`] beside the draws toward the targets below),
+//! [`CANDIDATES_WITH_TOWARD`] beside the draws toward the targets below, or
+//! [`CANDIDATES_WITHOUT_TOWARD`] for a neutron scatter with no such draw),
 //! keeps one with a probability that grows with its importance, and
 //! multiplies the weight by the candidates' mean importance over the kept
 //! one's (defensively mixed, see [`pick`]). For any importance this leaves
@@ -76,9 +77,7 @@ use yamc_tallies::tally::Tally;
 /// Outcomes drawn from the physical sampler per aimed scatter whose
 /// outcomes are weighed by the balance heuristic (see [`Toward::balanced`]):
 /// a coherent scatter, a neutron's elastic scatter off a nuclide at rest,
-/// beside its [`TOWARD`] the targets. A neutron scatter with no draw toward
-/// the targets (off hydrogen, or in the free-gas range) draws as many.
-/// Sixteen and thirty-two did worse than eight on the photon benchmark
+/// beside its [`TOWARD`] the targets. Sixteen and thirty-two did worse than eight on the photon benchmark
 /// cases: more draws find a rare streaming direction more often, but cost
 /// more everywhere. With two, too few coherent scatters down a duct were
 /// found before the draw toward the targets was added, and runs behind the
@@ -95,6 +94,18 @@ pub(crate) const CANDIDATES: usize = 8;
 /// [`CANDIDATES`].
 pub(crate) const CANDIDATES_WITH_TOWARD: usize = 2;
 const _: () = assert!(CANDIDATES_WITH_TOWARD <= CANDIDATES);
+/// Outcomes drawn from the physical sampler per aimed neutron scatter with
+/// no draw toward the targets: off hydrogen, whose target moves, or in the
+/// free-gas range, or bound by a thermal scattering table. Each is traced
+/// toward the targets, and with nothing drawn toward them the choice among
+/// them rarely matters much, so fewer draws cost less for about the same
+/// variance (#100). Against eight, four cut the CPU of a run by 2% to 21%
+/// on the neutron benchmark cases (water, concrete, offset and dogleg
+/// ducts), the most in water, where most scatters are off hydrogen, and
+/// moved the figure of merit by +25% to -4%. Two cut the CPU by 3% to 31%
+/// but lost up to a quarter of the figure of merit behind the offset duct.
+pub(crate) const CANDIDATES_WITHOUT_TOWARD: usize = 4;
+const _: () = assert!(CANDIDATES_WITHOUT_TOWARD <= CANDIDATES);
 /// Outcomes drawn toward the targets per aimed scatter whose angular
 /// density is known (see [`ScatterAim::resample`]).
 pub(crate) const TOWARD: usize = 1;
@@ -300,7 +311,7 @@ fn choose<R: rand::Rng + ?Sized>(
     let c = match toward {
         Some(t) if t.balanced => CANDIDATES,
         Some(_) => CANDIDATES_WITH_TOWARD,
-        None => CANDIDATES,
+        None => CANDIDATES_WITHOUT_TOWARD,
     };
     let [ux, uy, uz] = u;
     // Toward the targets only from outside every box.
@@ -1499,8 +1510,9 @@ impl ScatterAim<'_> {
     }
 
     /// Draws (cosine, outgoing energy, trial count) triples from the
-    /// physical sampler `draw`, [`CANDIDATES_WITH_TOWARD`] of them or, if
-    /// `toward` is balanced or `None`, [`CANDIDATES`], each with an even
+    /// physical sampler `draw`, [`CANDIDATES_WITH_TOWARD`] of them, or
+    /// [`CANDIDATES`] if `toward` is balanced, or
+    /// [`CANDIDATES_WITHOUT_TOWARD`] if it is `None`, each with an even
     /// azimuth (the particle heading at azimuth + `offset`), and keeps one
     /// (see [`pick`]).
     ///
@@ -1826,6 +1838,57 @@ mod tests {
             );
             // The box's cone is kept far more often than physically.
             assert!(kept_in_box > samples / 2, "{name}: {kept_in_box}");
+        }
+    }
+
+    /// A scatter draws [`CANDIDATES_WITH_TOWARD`] physical outcomes beside
+    /// one toward the targets, [`CANDIDATES`] when the two are balanced,
+    /// and [`CANDIDATES_WITHOUT_TOWARD`] with none toward the targets.
+    #[test]
+    fn a_scatter_draws_as_many_physical_outcomes_as_its_kind_needs() {
+        use rand::SeedableRng;
+        let target = Target {
+            cell: None,
+            lo: [2.0, -1.0, 8.0],
+            hi: [4.0, 1.0, 10.0],
+            point: [3.0, 0.0, 9.0],
+            chord: 1.0,
+        };
+        let density = |_mu: f64| (0.5, 0.0);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(5);
+        for (toward, expected) in [
+            (
+                Some(Toward {
+                    trial_density: &density,
+                    balanced: false,
+                }),
+                CANDIDATES_WITH_TOWARD,
+            ),
+            (
+                Some(Toward {
+                    trial_density: &density,
+                    balanced: true,
+                }),
+                CANDIDATES,
+            ),
+            (None, CANDIDATES_WITHOUT_TOWARD),
+        ] {
+            let mut drawn = 0;
+            choose(
+                std::slice::from_ref(&target),
+                [0.0; 3],
+                [0.0, 0.0, 1.0],
+                0.0,
+                false,
+                &mut rng,
+                |rng: &mut rand::rngs::StdRng| {
+                    drawn += 1;
+                    (rng.random_range(-1.0..1.0), 0.0, 1)
+                },
+                toward.as_ref(),
+                |_, _| (1.0, 0),
+            );
+            assert_eq!(drawn, expected);
         }
     }
 
