@@ -39,6 +39,7 @@ schedule = yamc.PulseSchedule([
     yamc.Cooldown(duration=(10, "a")),
 ])
 results = model.simulate_transmutation(method="independent", schedule=schedule, total_particles=10_000, seed=1)
+show(results)
 
 material_id = results.material_ids[0]
 tritium = results.get_nuclide_evolution(material_id, "H3")

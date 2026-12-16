@@ -32,6 +32,7 @@ schedule = yamc.PulseSchedule([
     yamc.Cooldown(duration=(1, "a")),
 ])
 results = lithium.transmute(schedule=schedule)
+show(results)
 
 material_id = lithium.id
 gas = results.get_gas_production(material_id)

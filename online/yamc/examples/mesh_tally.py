@@ -26,4 +26,5 @@ results = model.simulate_transport(total_particles=20_000, seed=1)
 mean = results[flux_map].mean
 print(f"{len(mean)} mesh voxels, peak flux {max(mean):.3e} cm/cm3 per source neutron")
 
+show(results)
 flux_map.plot(geometry=geometry, basis="xz")
