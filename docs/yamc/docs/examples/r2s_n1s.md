@@ -12,7 +12,8 @@ what does a D-D campaign before the D-T one add?
 **Uses:** ``simulate_decay_photons()`` with ``method="n1s"`` and
 ``method="r2s"``, R2S on cells and on a mesh,
 ``generate_decay_photon_weight_windows``, a schedule with D-D and D-T
-pulses, and the dose split by radionuclide
+pulses, the dose split by radionuclide, and its nuclear-data uncertainty
+(``data_uncertainty``)
 ([Shutdown dose](../simulate_decay_photons.md)).
 
 ## The plug
@@ -181,6 +182,51 @@ front: with D-D first / D-T alone = 1 hour 1.019, 1 day 1.030, 1 week 1.030, 1 m
  back: with D-D first / D-T alone = 1 hour 0.963, 1 day 0.936, 1 week 1.016, 1 month 1.039, 1 year 0.961
 ```
 
+## How far can the nuclear data move the dose?
+
+The errors above are the transport's alone. The activation cross sections
+that make the emitters, their half-lives and their photon yields are
+uncertain too. ``data_uncertainty`` draws them, sixteen replicas here, in the
+same N1S run under the same windows:
+
+```python
+uncertain = yamc.simulate_decay_photons(
+    model, schedule, tallies=tallies, total_particles=1_000_000, weight_windows=windows,
+    data_uncertainty=yamc.DataUncertainty(seed=1, samples=16),
+)["dose"].to("uSv/h")
+data_standard_deviation, info = uncertain.data_standard_deviation, uncertain.data_uncertainty_info
+assert data_standard_deviation is not None and info is not None  # None without data_uncertainty
+print(f"{'':>6}" + "".join(f"{label:>26}" for label in labels))
+for where, ring in (("front", 0), ("back", -1)):
+    row = ""
+    for step in range(1, len(labels) + 1):
+        mean = uncertain.mean[step][ring]
+        statistical = uncertain.standard_deviation[step][ring] / mean
+        data = data_standard_deviation[step][ring] / mean
+        row += f"{mean:>10.3g} ±{statistical:5.1%} ±{data:5.1%}"
+    print(f"{where:>6}{row}")
+print("drawn:", ", ".join(info["sources"]))
+```
+
+```text
+                          1 hour                     1 day                    1 week                   1 month                    1 year
+ front  1.06e+07 ± 1.5% ± 2.3%   3.8e+06 ± 2.4% ± 2.1%  3.46e+06 ± 2.4% ± 2.1%  2.92e+06 ± 2.3% ± 2.1%  6.36e+05 ± 2.5% ± 2.2%
+  back  9.82e+04 ± 9.4% ± 3.5%  3.07e+04 ±17.9% ± 2.9%   2.9e+04 ±17.9% ± 2.9%  2.46e+04 ±17.3% ± 3.0%  5.67e+03 ±15.4% ± 3.7%
+drawn: cross_sections, half_life, decay_photon_lines
+```
+
+Each dose carries its statistical error first and its nuclear-data one
+second. The cross sections, half-lives and photon yields move the dose by 2 to 4%,
+from an hour to a year after shutdown. Beside the front end that is as much
+as the transport's own error after a million histories; beside the back end,
+behind a metre of steel, the transport's error is still four times larger.
+Both are small next to what the choice of method and of R2S regions moves
+it by above. Sixteen replicas give each nuclear-data sigma to about a fifth
+of itself, which is enough to say it is a few per cent. The decay branching
+ratios are held at their evaluated values (``data_uncertainty_info`` lists
+what was not drawn). R2S takes ``data_uncertainty`` on cells but not yet on
+a mesh, so the run is N1S.
+
 ## What it shows
 
 - **R2S is only as good as its regions.** With the plug as one region, its
@@ -214,5 +260,7 @@ about 15% at the front, while coarser regions are off by 40% to a factor of
 the dose is scored. When the dose is wanted near a part whose activation
 varies steeply, N1S gives it without choosing a mesh; R2S is the choice where
 the activated inventory itself is wanted, or the decay photons must be
-transported in a different geometry from the one that was irradiated.
+transported in a different geometry from the one that was irradiated. The
+nuclear data move the dose by a few per cent here, less than the methods and
+meshes can; it is the activation geometry, not the data, that needs care.
 

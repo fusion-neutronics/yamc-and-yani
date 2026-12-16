@@ -2,7 +2,7 @@
 
 !!! example "See it in use"
     Pictures: [Geometry gallery](gallery/geometry.md), [Visualisation gallery](gallery/visualise.md).
-    Used in: [How much gets out of a shield tank, and where?](examples/shield_tank.md), [Where does a CAD blanket module make its tritium?](examples/blanket_module.md), [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Can one sector stand for the whole tokamak?](examples/sector_model.md).
+    Used in: [How much gets out of a shield tank, and where?](examples/shield_tank.md), [Where does a CAD blanket module make its tritium?](examples/blanket_module.md), [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Can one sector stand for the whole machine?](examples/sector_model.md).
 
 ## Units
 

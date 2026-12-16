@@ -205,7 +205,7 @@ nav:
     - How many particles does an answer need?: examples/convergence.md
     - How far can the nuclear data move an answer?: examples/data_uncertainty.md
     - How fast do coupled weight windows get a gamma dose?: examples/coupled_windows.md
-    - Can one sector stand for the whole tokamak?: examples/sector_model.md
+    - Can one sector stand for the whole machine?: examples/sector_model.md
     - Which alloy lets the vessel become low level waste?: examples/vessel_material.md
   - Method: method.md
   - Python API: api.md

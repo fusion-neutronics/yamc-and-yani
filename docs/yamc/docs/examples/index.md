@@ -56,8 +56,8 @@ page that explains them, which is where every option is listed.
   nuclides behind them, and how long each part takes to reach the UK waste
   and clearance limits.
 - [Do the one-step and two-step shutdown dose methods agree?](r2s_n1s.md)
-  N1S against R2S for a port plug, and how fine the R2S activation mesh
-  must be before the two agree.
+  N1S against R2S for a port plug, how fine the R2S activation mesh
+  must be before the two agree, and how far the nuclear data move the dose.
 - [How many particles does a shielding answer need?](convergence.md)
   The statistical checks, ``worst_bin``, running until converged at each
   level, precision targets on a tally and a mesh, and a time budget.
@@ -68,10 +68,12 @@ page that explains them, which is where every option is listed.
 - [What gamma dose gets through a steel and concrete shield, and how fast can a run say?](coupled_windows.md)
   Coupled neutron and photon weight windows with automatic energy groups,
   against one group, survival biasing, and an analog run of the same length.
-- [Can one sector stand for the whole tokamak?](sector_model.md)
+- [Can one sector stand for the whole machine?](sector_model.md)
   An 18-port tokamak as a whole machine, as a 20° sector with periodic sides
   and as a 10° half-sector between mirrors: the same TBR, port plug heating
-  and leakage, and one port's answer for a nineteenth of the particles.
+  and leakage, and one port's answer for a nineteenth of the particles. Then
+  half a field period of a stellarator between stellarator planes against
+  the whole machine, a field period and mirrors.
 - [Which structural alloy lets the vacuum vessel become low level waste?](vessel_material.md)
   Eurofer97, F82H, 316L(N)-IG and V-4Cr-4Ti from the fusion materials
   collection, thirty years in a vessel's spectrum: contact dose and time to
