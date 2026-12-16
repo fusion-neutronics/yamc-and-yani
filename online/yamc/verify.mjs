@@ -295,7 +295,7 @@ try {
   await reload.close();
   out = await runCode(examples["Mesh tally"]);
   check(out.includes("3600 mesh voxels, peak flux 3.876e-01"), "mesh tally matches native", out);
-  check((await app(() => window.yamcOnline.plots)) === 1, "mesh tally drew its map");
+  check((await app(() => window.yamcOnline.plots)) === 2, "mesh tally drew its results and map");
 
   // -- Photons ---------------------------------------------------------------
   // Values taken from the page with the wheel in vendor/, against the fixtures.
@@ -315,7 +315,7 @@ try {
   // which changed the random stream; 200,000 histories give 3.086 +/- 0.008.
   check(out.includes("Photon heating:  3.026 MeV per source neutron"), "coupled: photon heating", out);
   check(out.includes("Captures on H1: 0.7613 per source neutron"), "coupled: hydrogen captures");
-  check((await app(() => window.yamcOnline.plots)) === 1, "coupled drew the photon flux map");
+  check((await app(() => window.yamcOnline.plots)) === 2, "coupled drew its results and the photon flux map");
 
   // The windowed column is the page's: the analog column matches the native
   // wheel to the digit, but the generated windows do not, so the windowed
@@ -332,7 +332,7 @@ try {
   out = await runCode(examples["Weight windows"]);
   check(out.includes("      295    0.000e+00 +/-   0%    1.272e-05 +/-  13%"), "weight windows: only the windows reach the back", out);
   check(out.includes("Layers with a score: analog 26 of 30, weight windows 30 of 30"), "weight windows: layers reached");
-  check((await app(() => window.yamcOnline.plots)) === 2, "weight windows drew both flux maps");
+  check((await app(() => window.yamcOnline.plots)) === 4, "weight windows drew both results and both flux maps");
 
   // -- Transmutation ---------------------------------------------------------
   // Values from the native wheel, which gives the same to the printed digit.
@@ -347,11 +347,14 @@ try {
   check(chain === "decay,fission_yields,reactions", "lithium activation fetched the transmutation chain", chain);
   const reached = fetched.filter((f) => f.kind === "neutron").map((f) => f.name).sort().join(",");
   check(reached === "H2,H3,He3", "lithium's chain reaches only H, He and Li", reached);
+  check((await app(() => window.yamcOnline.plots)) === 1, "lithium activation drew its results");
 
   out = await runCode(examples["Activated sphere"]);
   check(out.includes("Tritium bred in a year: 6.83 g"), "activated sphere: tritium bred", out);
   check(out.includes("1 year of operation          3.1120e+15     2.0615e+02"), "activated sphere: activity and decay heat at shutdown");
   check(out.includes("10 years more                1.3842e+15     1.2619e+00"), "activated sphere: activity and decay heat after cooling");
+  const shown = await app(() => [...document.querySelectorAll("#plots figcaption span")].map((s) => s.textContent));
+  check(shown.join(",") === "ModelTransmutationResults", "activated sphere drew its results", shown.join(", "));
 
   // -- A rich line anywhere in the script is drawn ---------------------------
   // `model.plot()` above `show(result)` is drawn where it stands, before the

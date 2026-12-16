@@ -39,6 +39,15 @@
 //!
 //! Standard deviations are the photon transport's; the neutron transport's
 //! noise, carried into the inventories, is not propagated.
+//!
+//! With nuclear-data uncertainty (cells only), the activation is solved per
+//! replica as `Model::transmute` solves it, and each decay photon is born
+//! carrying, per replica, its (region, emitter)'s emission rate in that
+//! replica over the nominal one (its atoms, and its decay constant where the
+//! half-life was drawn): a likelihood ratio, so one photon transport per step
+//! scores every replica, and the replicas' spread is the dose's data
+//! uncertainty, correlated across regions and emitters as the inventories
+//! are. The decay photon spectra are held at nominal.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -60,12 +69,13 @@ use crate::geometry::backend::GeometryKind;
 use crate::geometry::body::Motion;
 use crate::model::{Model, TransportSettings};
 use crate::shutdown_dose::{
-    binned, check_inputs, configure, decay_site, step_times, Budget, DoseTally, Emitter, Layout,
-    ShutdownDose, StagedRun, Step,
+    binned, check_inputs, configure, decay_site, dose_data_uncertainty, step_times, Budget,
+    DoseDataUncertainty, DoseRun, DoseTally, Emitter, Layout, ShutdownDose, StagedRun, Step,
 };
 use crate::track::NoOpTracker;
 use crate::util::fast_rng::FastRng;
 use yamc_source::source::ParticleSource;
+use yani_transmute::uncertainty::{DataUncertainty, Source};
 
 /// atoms per (atom/b-cm x cm^3).
 const BARN_PER_CM_SQ: f64 = 1.0e24;
@@ -203,6 +213,11 @@ pub(crate) struct CellDecaySource<'a> {
     sites: Vec<Site>,
     /// (index into `sites`, emitter index, cumulative rate).
     entries: Vec<(u32, u16, f64)>,
+    /// Per entry, each replica's rate over the nominal one, when the
+    /// activation was solved per replica.
+    ratios: Vec<Box<[f64]>>,
+    /// Replicas each photon carries, when it carries any.
+    replicas: Option<usize>,
     parents: Vec<String>,
 }
 
@@ -221,11 +236,38 @@ impl<'a> CellDecaySource<'a> {
         &self.parents
     }
 
+    /// Replicas each photon carries, when it carries any.
+    pub(crate) fn replicas(&self) -> Option<usize> {
+        self.replicas
+    }
+
+    /// The fold of the tallies onto one row: a photon's class is its emitter.
+    pub(crate) fn classes(&self) -> Arc<Vec<Vec<(u32, f64)>>> {
+        Arc::new(vec![vec![(0, 1.0)]; self.parents.len()])
+    }
+
+    /// The run's result from its folded statistics and `folds`.
+    pub(crate) fn finish(
+        &self,
+        per_tally: Vec<yamc_tallies::welford::WelfordTallyStats>,
+        folds: &[Arc<yamc_tallies::welford::ClassFold>],
+    ) -> DoseRun {
+        DoseRun {
+            parents: self.parents.clone(),
+            coeffs: self.classes(),
+            n_parents: self.parents.len().max(1),
+            per_tally,
+            class_sums: folds.iter().map(|f| f.take_sums()).collect(),
+            data_uncertainty: None,
+        }
+    }
+
     /// One decay photon; `ids` maps `parents` to the run's nuclide ids.
     pub(crate) fn sample<R: rand::Rng>(&self, rng: &mut R, ids: &[NuclideId]) -> Particle {
         let t = rng.random::<f64>() * self.total();
         let i = self.entries.partition_point(|e| e.2 <= t);
-        let (s, em, _) = self.entries[i.min(self.entries.len() - 1)];
+        let i = i.min(self.entries.len() - 1);
+        let (s, em, _) = self.entries[i];
         let energy = self.emitters[em as usize].sample(rng);
         let site = &self.sites[s as usize];
         let point = point_in(self.geometry, site.cell, &site.within, rng).unwrap_or_else(|| {
@@ -252,6 +294,8 @@ impl<'a> CellDecaySource<'a> {
         p.particle_type = ParticleType::Photon;
         p.weight = 1.0;
         p.parent_nuclide = Some(ids[em as usize]);
+        p.decay_class = u32::from(em);
+        p.replica = self.ratios.get(i).cloned();
         p
     }
 }
@@ -262,6 +306,44 @@ struct Activated {
     cell: usize,
     element: Option<Element>,
     atoms: Vec<HashMap<String, f64>>,
+    /// The replicas' inventories, and the atoms per unit of their density.
+    replicas: Option<(yani_transmute::uncertainty::Ensemble, f64)>,
+}
+
+impl Activated {
+    /// Per replica, the emission rate of `emitter` (of the activated
+    /// nuclides, `nominal` atoms) at composition `k` over the nominal one:
+    /// its atoms and its decay constant. `None` without replicas, or at the
+    /// initial composition, which every replica shares.
+    fn ratios(
+        &self,
+        k: usize,
+        chain: &HashMap<String, yani::ChainNuclide>,
+    ) -> Option<Vec<HashMap<String, f64>>> {
+        let (ensemble, scale) = self.replicas.as_ref().filter(|_| k > 0)?;
+        let nominal = &self.atoms[k];
+        Some(
+            ensemble
+                .inventories_at(k - 1)
+                .into_iter()
+                .zip(ensemble.half_lives())
+                .map(|(inventory, half_lives)| {
+                    nominal
+                        .iter()
+                        .filter(|(_, n)| **n > 0.0)
+                        .map(|(name, &n)| {
+                            let atoms = inventory.get(name).copied().unwrap_or(0.0) * scale;
+                            let decay = match (half_lives.get(name), chain.get(name)) {
+                                (Some(t), Some(c)) => c.half_life.map_or(1.0, |t0| t0 / t),
+                                _ => 1.0,
+                            };
+                            (name.clone(), atoms / n * decay)
+                        })
+                        .collect()
+                })
+                .collect(),
+        )
+    }
 }
 
 /// Atoms of `m` in `volume` cm^3.
@@ -283,6 +365,7 @@ fn activate_cells(
     schedule: &yani_transmute::Schedule,
     loaded: yani::LoadedChain,
     settings: &TransportSettings,
+    data: Option<&DataUncertainty>,
 ) -> Result<Vec<Activated>, String> {
     let mut cells = Vec::new();
     for cell in 0..model.geometry.num_cells() {
@@ -325,7 +408,7 @@ fn activate_cells(
     if cells.is_empty() {
         return Err("the irradiation model has no material-filled cell to activate".into());
     }
-    let results = model
+    let mut results = model
         .transmute(
             "independent",
             schedule,
@@ -333,7 +416,7 @@ fn activate_cells(
             loaded.branch,
             loaded.parts,
             settings,
-            None,
+            data,
             yani_transmute::DEFAULT_PRODUCT_THRESHOLD,
             None,
         )
@@ -348,6 +431,10 @@ fn activate_cells(
                     .iter()
                     .map(|m| atoms_in(m, volume))
                     .collect::<Result<_, String>>()?,
+                replicas: results
+                    .uncertainty
+                    .remove(&id)
+                    .map(|e| (e, BARN_PER_CM_SQ * volume)),
             })
         })
         .collect()
@@ -747,6 +834,7 @@ fn activate_mesh(
                     cell: c,
                     element: Some(mesh.element(v)),
                     atoms,
+                    replicas: None,
                 })
             })
             .collect();
@@ -898,13 +986,14 @@ impl yani_transmute::RegionSplit for MeshRegions {
 /// each mesh element.
 ///
 /// Inputs and result are those of
-/// [`crate::shutdown_dose::simulate_shutdown_dose`]; `total_particles` in
+/// [`crate::shutdown_dose::simulate_decay_photons`]; `total_particles` in
 /// `settings` applies to the neutron transport and to each step's photon
 /// transport, and `max_runtime` to the whole calculation, each transport
 /// stopping on its share of the time left. See the module docs for the method.
 ///
 /// With `threads` set, the volume sampling, screening and inventory solves run
 /// in a pool of that many workers, as the transports do, not on every core.
+#[allow(clippy::too_many_arguments)]
 pub fn simulate_r2s(
     model: &Model,
     configurations: &[Layout],
@@ -913,6 +1002,7 @@ pub fn simulate_r2s(
     tallies: &[Arc<Tally>],
     settings: &TransportSettings,
     mesh: Option<&R2sMesh>,
+    data: Option<&DataUncertainty>,
 ) -> Result<ShutdownDose, String> {
     let run = || {
         r2s(
@@ -923,6 +1013,7 @@ pub fn simulate_r2s(
             tallies,
             settings,
             mesh,
+            data,
         )
     };
     match settings.threads {
@@ -935,6 +1026,7 @@ pub fn simulate_r2s(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn r2s(
     model: &Model,
     configurations: &[Layout],
@@ -943,8 +1035,15 @@ fn r2s(
     tallies: &[Arc<Tally>],
     settings: &TransportSettings,
     mesh: Option<&R2sMesh>,
+    data: Option<&DataUncertainty>,
 ) -> Result<ShutdownDose, String> {
     check_inputs(configurations.len(), steps, tallies, settings)?;
+    if data.is_some() && mesh.is_some() {
+        return Err(
+            "data_uncertainty with R2S is for cells; it does not yet run with a mesh".into(),
+        );
+    }
+    let data = data.map(dose_data_uncertainty).transpose()?.map(|(_, d)| d);
     let pulses: BTreeSet<(usize, Option<usize>)> = steps
         .iter()
         .filter(|s| s.rate > 0.0)
@@ -1023,6 +1122,7 @@ fn r2s(
             &yani_transmute::Schedule::new(timed)?,
             loaded,
             &activation_settings,
+            data.as_ref(),
         )?,
         Some(mesh) => activate_mesh(&mut model, mesh, &timed, loaded, &activation_settings)?,
     };
@@ -1047,15 +1147,21 @@ fn r2s(
         .collect();
     let parents: Vec<String> = emitters.iter().map(|e| e.name.clone()).collect();
 
-    // 2. One photon transport per step, in its configuration.
-    let fresh = |parents: &[String]| -> Result<Vec<Arc<Tally>>, String> {
-        tallies.iter().map(|t| binned(t, parents)).collect()
-    };
-    let n_scores: Vec<usize> = tallies.iter().map(|t| t.scores.len()).collect();
-    let ones: HashMap<String, Vec<f64>> =
-        parents.iter().map(|p| (p.clone(), vec![1.0; 2])).collect();
+    // 2. One photon transport per step, in its configuration, each tally
+    // folded by emitter onto one row.
+    let replicas = data.as_ref().and_then(|d| d.samples);
     let mut boxes: HashMap<usize, BoundingBox> = HashMap::new();
-    let mut out: Vec<DoseTally> = vec![DoseTally::default(); tallies.len()];
+    let mut out: Vec<DoseTally> = tallies
+        .iter()
+        .map(|t| DoseTally {
+            by_nuclide: parents
+                .iter()
+                .map(|p| (p.clone(), vec![vec![0.0; t.num_bins()]; steps.len()]))
+                .collect(),
+            data_standard_deviation: replicas.map(|_| Vec::new()),
+            ..DoseTally::default()
+        })
+        .collect();
     for (i, step) in steps.iter().enumerate() {
         let to = config_of(step.configuration);
         let mut src = CellDecaySource {
@@ -1064,6 +1170,8 @@ fn r2s(
             emitters: &emitters,
             sites: Vec::new(),
             entries: Vec::new(),
+            ratios: Vec::new(),
+            replicas,
             parents: parents.clone(),
         };
         let mut total = 0.0;
@@ -1074,12 +1182,12 @@ fn r2s(
             }
             let mut inv: Vec<(&String, &f64)> = a.atoms[at_end[i]].iter().collect();
             inv.sort_unstable_by(|a, b| a.0.cmp(b.0));
-            let rates: Vec<(u16, f64)> = inv
+            let rates: Vec<(&String, u16, f64)> = inv
                 .into_iter()
                 .filter_map(|(n, &atoms)| {
                     let &em = index.get(n.as_str())?;
                     let r = atoms * emitters[em as usize].per_atom;
-                    (r > 0.0).then_some((em, r))
+                    (r > 0.0).then_some((n, em, r))
                 })
                 .collect();
             if rates.is_empty() {
@@ -1108,13 +1216,24 @@ fn r2s(
                 cell: a.cell,
                 within,
             });
-            for (em, r) in rates {
+            let ratios = a.ratios(at_end[i], &chain);
+            for (name, em, r) in rates {
                 total += r;
                 src.entries.push((s, em, total));
+                if let Some(n) = replicas {
+                    src.ratios.push(match &ratios {
+                        Some(per) => per.iter().map(|m| m[name]).collect(),
+                        None => vec![1.0; n].into_boxed_slice(),
+                    });
+                }
             }
         }
-        let fresh = fresh(&parents)?;
-        let rows: Vec<(Vec<f64>, Vec<f64>)> = if total > 0.0 {
+        let fresh: Vec<Arc<Tally>> = tallies
+            .iter()
+            .map(|t| binned(t, &[]))
+            .collect::<Result<_, _>>()?;
+        let mut run = None;
+        if total > 0.0 {
             let mut m = model.clone();
             m.sources = Vec::new();
             m.use_decay_photons = false;
@@ -1123,63 +1242,49 @@ fn r2s(
             m.convergence_targets = Vec::new();
             m.run_staged(
                 &budget.share(settings, steps.len() - i),
-                StagedRun::Cells(&src),
+                StagedRun::Cells {
+                    source: &src,
+                    out: &mut run,
+                },
             )?;
-            // Per source photon, so per second times the photons emitted
-            // per second. Carried at the step's rate instead, ~1e10 on a
-            // steel slab, the photons met windows made for a source of unit
-            // weight split up to the history's budget, and photon windows
-            // left R2S at 1% to 2% of its analog figure of merit.
-            let rate = src.rate();
-            fresh
-                .iter()
-                .map(|t| {
-                    let r = t.finalize();
-                    let per_second = |v: Vec<f64>| v.into_iter().map(|x| x * rate).collect();
-                    (per_second(r.mean), per_second(r.standard_deviation))
-                })
-                .collect()
-        } else {
-            fresh
-                .iter()
-                .map(|t| (vec![0.0; t.num_bins()], vec![0.0; t.num_bins()]))
-                .collect()
-        };
-        for (k, (mean, std)) in rows.iter().enumerate() {
-            let d = &mut out[k];
-            if parents.is_empty() {
-                d.mean.push(mean.clone());
-                d.standard_deviation.push(std.clone());
+        }
+        // Per source photon, so per second times the photons emitted per
+        // second. Carried at the step's rate instead, ~1e10 on a steel slab,
+        // the photons met windows made for a source of unit weight split up
+        // to the history's budget, and photon windows left R2S at 1% to 2%
+        // of its analog figure of merit.
+        let rate = src.rate();
+        for (k, (d, t)) in out.iter_mut().zip(&fresh).enumerate() {
+            let w = t.num_bins();
+            let Some(run) = run.as_ref() else {
+                d.mean.push(vec![0.0; w]);
+                d.standard_deviation.push(vec![0.0; w]);
+                if let Some(data) = d.data_standard_deviation.as_mut() {
+                    data.push(vec![0.0; w]);
+                }
                 continue;
+            };
+            let stats = &run.per_tally[k];
+            let scaled = |v: &[f64]| v.iter().map(|x| x * rate).collect::<Vec<f64>>();
+            d.mean.push(scaled(&stats.mean));
+            d.standard_deviation.push(scaled(&stats.std_err()));
+            if let (Some(data), Some(r)) = (d.data_standard_deviation.as_mut(), &stats.replicas) {
+                let sd: Vec<f64> = r
+                    .nuclear_data_variance(stats.n_histories)
+                    .iter()
+                    .map(|(v, _)| v.max(0.0).sqrt())
+                    .collect();
+                data.push(scaled(&sd));
             }
-            // A tally binned by parent is laid out as the time correction
-            // reads it; correcting by one sums or splits the parents.
-            let (m, s) = yani_decay::apply_time_correction(
-                mean,
-                std,
-                &parents,
-                n_scores[k],
-                &ones,
-                &[1],
-                true,
-            )?;
-            let (per, _) = yani_decay::apply_time_correction(
-                mean,
-                std,
-                &parents,
-                n_scores[k],
-                &ones,
-                &[1],
-                false,
-            )?;
-            d.mean.push(m[0].clone());
-            d.standard_deviation.push(s[0].clone());
-            let stride = per[0].len() / parents.len();
-            for (p, name) in parents.iter().enumerate() {
-                d.by_nuclide
-                    .entry(name.clone())
-                    .or_insert_with(|| vec![Vec::new(); steps.len()])[i] =
-                    per[0][p * stride..(p + 1) * stride].to_vec();
+            let n = stats.n_histories.max(1) as f64;
+            for (em, sums) in &run.class_sums[k] {
+                let row = &mut d
+                    .by_nuclide
+                    .get_mut(&parents[*em as usize])
+                    .expect("an emitter")[i];
+                for (v, x) in row.iter_mut().zip(sums) {
+                    *v = x / n * rate;
+                }
             }
         }
     }
@@ -1190,6 +1295,27 @@ fn r2s(
         histories: 0,
         weight_window_counts: None,
         findings: Vec::new(),
+        data_uncertainty: data.map(|d| DoseDataUncertainty {
+            samples: replicas.unwrap_or_default(),
+            // What the inventories carry; the photons' spectra are nominal.
+            sources: Source::IMPLEMENTED
+                .iter()
+                .filter(|&&s| {
+                    d.wants(s) && !matches!(s, Source::DecayPhotonLines | Source::DecayEnergy)
+                })
+                .map(|s| s.name().to_string())
+                .collect(),
+            not_perturbed: vec![
+                "decay photon spectra (line intensities, energies and normalisations)".into(),
+            ],
+            half_lives_perturbed: activated
+                .iter()
+                .filter_map(|a| a.replicas.as_ref())
+                .flat_map(|(e, _)| e.half_lives().iter().flat_map(|h| h.keys().cloned()))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+        }),
     })
 }
 
@@ -1342,6 +1468,7 @@ mod tests {
             &yani_transmute::Schedule::new(steps.clone()).unwrap(),
             loaded.clone(),
             &settings,
+            None,
         )
         .expect("cells");
         let mesh = R2sMesh::Rectangular(RegularRectangularMesh::new(

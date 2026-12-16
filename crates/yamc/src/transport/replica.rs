@@ -1107,6 +1107,17 @@ impl ReplicaContext {
         })
     }
 
+    /// `replicas` without draws, for a run whose particles are photons born
+    /// with their replicas' ratios: photon data moves nothing.
+    pub(crate) fn photons(replicas: usize) -> Self {
+        ReplicaContext {
+            replicas,
+            materials: Vec::new(),
+            transmutation_slots: HashMap::new(),
+            modes: None,
+        }
+    }
+
     /// Modes the particles carry derivatives along.
     pub(crate) fn n_modes(&self) -> usize {
         self.modes.as_ref().map_or(0, |m| m.len())

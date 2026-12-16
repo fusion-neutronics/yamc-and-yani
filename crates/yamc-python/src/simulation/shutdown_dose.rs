@@ -1,4 +1,4 @@
-//! `yamc.simulate_shutdown_dose`: the shutdown dose rate of one model over a
+//! `yamc.simulate_decay_photons`: the shutdown dose rate of one model over a
 //! schedule whose steps may move or take out its bodies. A thin wrapper:
 //! grouping the steps' layouts into configurations and their sources into
 //! sets here, the methods in `yamc::shutdown_dose` (N1S) and `yamc::r2s`.
@@ -72,14 +72,31 @@ use crate::variance_reduction::PyWeightWindowBounds;
 /// With R2S, ``standard_deviation`` is the photon transport's statistical error given
 /// the solved inventories; the neutron transport's is not included.
 ///
+/// With ``data_uncertainty``, the dose's nuclear-data uncertainty is drawn
+/// too, ``samples`` replicas (32 when not set) in the one run, and reported
+/// as ``.data_standard_deviation`` and ``.total_standard_deviation``.
+/// With N1S each history carries a likelihood-ratio weight per replica from
+/// the neutron cross sections (transport and the reactions that make each
+/// emitter), and each replica's dose is time corrected with that replica's
+/// half-lives and decay photon normalisations. With R2S each region's
+/// inventory is solved per replica as ``Model.transmute`` solves it (cross
+/// sections, flux spectrum, half-lives, branching, yields), and each decay
+/// photon carries its emission rate in every replica over the nominal one
+/// through the photon transport; the decay photon spectra are held at
+/// nominal, and a ``mesh`` is not yet supported. Either way the replicas'
+/// spread is taken with the Monte Carlo noise in it removed, and the
+/// correlation between radionuclides and steps is kept.
+///
 /// Args:
 ///     model: The machine: geometry (with bodies to move), materials, and
 ///         the neutron source of pulses that give none. Its tallies are not
 ///         used; it is not modified.
 ///     schedule: A ``PulseSchedule`` of ``Pulse`` and ``Cooldown`` steps.
-///     tallies: Photon tallies to score the dose in, without
-///         ``parent_nuclides`` (the dose is split by radionuclide anyway).
-///         Each needs a unique ``name``.
+///     tallies: Tallies of the decay photons, each with
+///         ``particle="photon"`` (or photon ``dose_coefficients``) and without
+///         ``parent_nuclides`` (the result is split by radionuclide anyway).
+///         Any score works: a dose, a flux, a spectrum, heating. Each needs a
+///         unique ``name``.
 ///     total_particles: Histories (each one source neutron per irradiation),
 ///         or ``None`` for no cap. With R2S, the neutron histories and each
 ///         step's photon histories.
@@ -97,11 +114,14 @@ use crate::variance_reduction::PyWeightWindowBounds;
 ///         ``MeshGeometry`` (every tet, each inside one cell, as the model's
 ///         own tet mesh is). ``None`` activates whole cells.
 ///     weight_windows: With ``method="n1s"``, the
-///         ``ShutdownDoseWeightWindows`` that
-///         ``yamc.generate_shutdown_dose_weight_windows`` made for this
+///         ``DecayPhotonWeightWindows`` that
+///         ``yamc.generate_decay_photon_weight_windows`` made for this
 ///         model, schedule and tallies; the model must then carry no weight
 ///         windows of its own. ``None`` runs with the model's weight windows,
 ///         if it carries any, else analog.
+///     data_uncertainty: A ``DataUncertainty`` to draw the nuclear data
+///         with; it must include ``cross_sections`` in its ``sources`` (the
+///         default, every source). ``None`` draws nothing.
 ///
 /// Returns:
 ///     ``{tally name: DoseResult}``, each with one row per schedule step:
@@ -112,7 +132,10 @@ use crate::variance_reduction::PyWeightWindowBounds;
 ///     ``standard_deviation`` can be trusted, and ``.diagnose()`` returns what the run
 ///     found: what the weight windows did, and the steps a few histories
 ///     carry (``step_undersampled``), with what to change. The run prints
-///     the warnings.
+///     the warnings. With ``data_uncertainty``, ``.data_standard_deviation``,
+///     ``.total_standard_deviation`` (the two in quadrature) and
+///     ``.data_uncertainty_info`` (``samples``, ``sources``,
+///     ``not_perturbed``, ``half_lives_perturbed``).
 ///
 /// Examples:
 ///     >>> plug = yamc.Body(name="plug", cells=plug_cells)
@@ -123,14 +146,14 @@ use crate::variance_reduction::PyWeightWindowBounds;
 ///     ...     yamc.Cooldown(duration=(1, "d"), layout={"plug": (0, 0, 300)}),
 ///     ...     yamc.Cooldown(duration=(7, "d"), layout={"plug": None}),
 ///     ... ])
-///     >>> dose = yamc.simulate_shutdown_dose(model, schedule, tallies=[dose_tally],
+///     >>> dose = yamc.simulate_decay_photons(model, schedule, tallies=[dose_tally],
 ///     ...                                    total_particles=100_000)
 ///     >>> dose["dose"].to("uSv/h").mean[-1]
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, weight_windows=None))]
+#[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, weight_windows=None, data_uncertainty=None))]
 #[allow(clippy::too_many_arguments)]
-pub fn simulate_shutdown_dose(
+pub fn simulate_decay_photons(
     py: Python<'_>,
     model: &PyModel,
     schedule: &PyPulseSchedule,
@@ -146,8 +169,19 @@ pub fn simulate_shutdown_dose(
     #[gen_stub(override_type(type_repr = "float | tuple[float, str] | None"))] max_runtime: Option<
         &Bound<'_, PyAny>,
     >,
-    weight_windows: Option<PyRef<'_, PyShutdownDoseWeightWindows>>,
+    weight_windows: Option<PyRef<'_, PyDecayPhotonWeightWindows>>,
+    data_uncertainty: Option<yani_python::data_uncertainty::PyDataUncertainty>,
 ) -> PyResult<BTreeMap<String, PyDoseResult>> {
+    if data_uncertainty
+        .as_ref()
+        .is_some_and(|d| d.convergence_given)
+    {
+        return Err(PyValueError::new_err(
+            "data_uncertainty: simulate_decay_photons draws a fixed number of replicas \
+             (samples, 32 when not set) and does not stop on convergence; remove convergence",
+        ));
+    }
+    let data = data_uncertainty.as_ref().map(|d| &d.inner);
     let mesh = mesh.map(r2s_mesh).transpose()?;
     if method == "r2s" && weight_windows.is_some() {
         return Err(PyValueError::new_err(
@@ -169,7 +203,7 @@ pub fn simulate_shutdown_dose(
         }
     }
     let (total_particles, max_runtime) =
-        run_limits(total_particles, max_runtime, "simulate_shutdown_dose")?;
+        run_limits(total_particles, max_runtime, "simulate_decay_photons")?;
     let py_tallies = tallies;
     let (names, tallies) = named_tallies(&py_tallies)?;
     let (configurations, sources, steps) = schedule_parts(py, schedule)?;
@@ -187,7 +221,7 @@ pub fn simulate_shutdown_dose(
     let windows = weight_windows.as_ref().map(|w| &w.inner);
     let dose = py
         .detach(|| match method {
-            "n1s" => yamc::shutdown_dose::simulate_shutdown_dose(
+            "n1s" => yamc::shutdown_dose::simulate_decay_photons(
                 model,
                 &configurations,
                 &sources,
@@ -195,6 +229,7 @@ pub fn simulate_shutdown_dose(
                 &tallies,
                 &settings,
                 windows,
+                data,
             ),
             _ => yamc::r2s::simulate_r2s(
                 model,
@@ -204,6 +239,7 @@ pub fn simulate_shutdown_dose(
                 &tallies,
                 &settings,
                 mesh.as_ref(),
+                data,
             ),
         })
         .map_err(PyValueError::new_err)?;
@@ -227,6 +263,9 @@ pub fn simulate_shutdown_dose(
         .zip(&py_tallies)
         .zip(dose.tallies)
         .map(|((name, tally), d)| {
+            let data = d
+                .data_standard_deviation
+                .map(|rows| (rows, d.standard_deviation.clone()));
             PyDoseResult::from_rows(
                 py,
                 d.mean,
@@ -250,9 +289,28 @@ pub fn simulate_shutdown_dose(
                     })
                     .transpose()?,
             )
+            .and_then(|r| match (data, &dose.data_uncertainty) {
+                (Some((rows, standard_deviation)), Some(info)) => {
+                    r.with_data_uncertainty(py, rows, &standard_deviation, data_info(py, info)?)
+                }
+                _ => Ok(r),
+            })
             .map(|r| (name, r))
         })
         .collect()
+}
+
+/// What a shutdown dose's nuclear-data draws covered, as a dict.
+fn data_info(
+    py: Python<'_>,
+    info: &yamc::shutdown_dose::DoseDataUncertainty,
+) -> PyResult<Py<PyAny>> {
+    let d = PyDict::new(py);
+    d.set_item("samples", info.samples)?;
+    d.set_item("sources", info.sources.clone())?;
+    d.set_item("not_perturbed", info.not_perturbed.clone())?;
+    d.set_item("half_lives_perturbed", info.half_lives_perturbed.clone())?;
+    Ok(d.into_any().unbind())
 }
 
 /// The volume of each of one score's bins of a cell-filtered `tally`, from
@@ -377,7 +435,7 @@ fn schedule_parts(
     Ok((configurations, sources, steps))
 }
 
-/// Generate weight windows for ``yamc.simulate_shutdown_dose`` (N1S) of
+/// Generate weight windows for ``yamc.simulate_decay_photons`` (N1S) of
 /// ``model`` over ``schedule``, aimed at the dose in ``tallies`` at every
 /// step.
 ///
@@ -403,12 +461,12 @@ fn schedule_parts(
 /// ``mesh``: mean free path cubes over the model.
 ///
 /// Args:
-///     model: The machine, as given to ``simulate_shutdown_dose``. It must
+///     model: The machine, as given to ``simulate_decay_photons``. It must
 ///         carry no weight windows.
 ///     schedule: The ``PulseSchedule`` the dose will be run over. The
 ///         windows serve only schedules whose steps sit in the same layouts
 ///         (every body placed, moved or taken out alike).
-///     tallies: The dose tallies, as given to ``simulate_shutdown_dose``.
+///     tallies: The dose tallies, as given to ``simulate_decay_photons``.
 ///     total_particles: Histories, instead of or as well as
 ///         ``max_runtime``: a quarter for the pilot, the rest for the
 ///         importance run (the flux windows take what DeGVR needs).
@@ -423,19 +481,19 @@ fn schedule_parts(
 ///         that is under half.
 ///
 /// Returns:
-///     ShutdownDoseWeightWindows: Give them to
-///     ``simulate_shutdown_dose(..., weight_windows=...)``; save them with
+///     DecayPhotonWeightWindows: Give them to
+///     ``simulate_decay_photons(..., weight_windows=...)``; save them with
 ///     ``to_arrow``.
 ///
 /// Examples:
-///     >>> ww = yamc.generate_shutdown_dose_weight_windows(
+///     >>> ww = yamc.generate_decay_photon_weight_windows(
 ///     ...     model, schedule, tallies=[dose_tally], max_runtime=(5, "min"))
-///     >>> dose = yamc.simulate_shutdown_dose(model, schedule, tallies=[dose_tally],
+///     >>> dose = yamc.simulate_decay_photons(model, schedule, tallies=[dose_tally],
 ///     ...     max_runtime=(1, "h"), weight_windows=ww)
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, max_runtime=None))]
-pub fn generate_shutdown_dose_weight_windows(
+pub fn generate_decay_photon_weight_windows(
     py: Python<'_>,
     model: &PyModel,
     schedule: &PyPulseSchedule,
@@ -446,11 +504,11 @@ pub fn generate_shutdown_dose_weight_windows(
     #[gen_stub(override_type(type_repr = "float | tuple[float, str] | None"))] max_runtime: Option<
         &Bound<'_, PyAny>,
     >,
-) -> PyResult<PyShutdownDoseWeightWindows> {
+) -> PyResult<PyDecayPhotonWeightWindows> {
     let (total_particles, max_runtime) = run_limits(
         total_particles,
         max_runtime,
-        "generate_shutdown_dose_weight_windows",
+        "generate_decay_photon_weight_windows",
     )?;
     let (_, tallies) = named_tallies(&tallies)?;
     let (configurations, sources, steps) = schedule_parts(py, schedule)?;
@@ -466,7 +524,7 @@ pub fn generate_shutdown_dose_weight_windows(
     let model = &model.inner;
     let inner = py
         .detach(|| {
-            yamc::shutdown_dose_windows::generate_shutdown_dose_weight_windows(
+            yamc::shutdown_dose_windows::generate_decay_photon_weight_windows(
                 model,
                 &configurations,
                 &sources,
@@ -476,28 +534,28 @@ pub fn generate_shutdown_dose_weight_windows(
             )
         })
         .map_err(PyValueError::new_err)?;
-    Ok(PyShutdownDoseWeightWindows { inner })
+    Ok(PyDecayPhotonWeightWindows { inner })
 }
 
 /// Weight windows for a shutdown dose run, from
-/// ``yamc.generate_shutdown_dose_weight_windows``: a neutron window for each
+/// ``yamc.generate_decay_photon_weight_windows``: a neutron window for each
 /// irradiated layout of the schedule, a photon window for each observed one,
 /// and the per-step weights a decay photon's weight is scaled by against
-/// them. Give them to ``simulate_shutdown_dose(..., weight_windows=...)``.
+/// them. Give them to ``simulate_decay_photons(..., weight_windows=...)``.
 #[gen_stub_pyclass]
 #[pyclass(
     module = "yamc._core",
-    name = "ShutdownDoseWeightWindows",
+    name = "DecayPhotonWeightWindows",
     from_py_object
 )]
 #[derive(Clone)]
-pub struct PyShutdownDoseWeightWindows {
+pub struct PyDecayPhotonWeightWindows {
     pub inner: yamc::shutdown_dose_windows::DoseWindows,
 }
 
 #[gen_stub_pymethods]
 #[pymethods]
-impl PyShutdownDoseWeightWindows {
+impl PyDecayPhotonWeightWindows {
     /// The window for ``particle`` (``"neutron"`` or ``"photon"``) in the
     /// layout of schedule step ``step``, as a ``WeightWindowBounds`` (to
     /// plot or inspect); ``None`` where there is none (no neutron window in
@@ -611,7 +669,7 @@ impl PyShutdownDoseWeightWindows {
                 .count()
         };
         format!(
-            "ShutdownDoseWeightWindows(steps={}, neutron_windows={}, photon_windows={})",
+            "DecayPhotonWeightWindows(steps={}, neutron_windows={}, photon_windows={})",
             self.inner.step_configurations.len(),
             count(yamc_particle::particle::ParticleType::Neutron),
             count(yamc_particle::particle::ParticleType::Photon),

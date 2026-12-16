@@ -43,4 +43,5 @@ print(f"Photon share of the heating: {p_heat / (n_heat + p_heat):.1%}")
 for nuclide, mean in zip(["H1", "O16"], results[capture].mean):
     print(f"Captures on {nuclide}: {mean:.4f} per source neutron")
 
+show(results)
 photon_flux.plot(geometry=geometry, basis="xz")

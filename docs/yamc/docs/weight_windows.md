@@ -1124,9 +1124,15 @@ physical sampler, cosine and energy together. Off a nuclide at rest (above
 the free-gas range, 400 kT by default, and not bound by a thermal scattering
 table) it draws one outcome heading at a tally region too, weighed as a
 coherent scatter's are: at high energy elastic scattering is sharply forward
-too. Hydrogen's scatters, whose target
-moves at every energy, keep the eight physical draws alone, and inelastic
-scatters are not aimed.
+too. Hydrogen's scatters, whose target moves at every energy, and scatters
+in the free-gas range or bound by a thermal scattering table draw nothing
+toward a region and only four physical outcomes: each is traced toward the
+regions, and with nothing drawn toward them the choice among them rarely
+matters much. On the neutron shields below, four instead of eight cut the
+CPU of a run by 2% to 21% for about the same variance. Leaving these
+scatters unaimed instead was worse: it gained up to half in water on one
+set of windows but lost 8% to 13% through concrete and 8% to 49% behind
+the offset and dogleg ducts. Inelastic scatters are not aimed.
 
 The regions aimed at are the cells of the tallies binned by cell, and the
 boxes of the tallies binned by a mesh, that score the particle: a photon
@@ -1227,7 +1233,10 @@ Down the straight duct no scatter is aimed (see above). In the dogleg ducts
 the aim about pays for its extra CPU (about 80% more for photons, 55% for
 neutrons), and where nothing streams it moves the figure of merit within
 about a tenth either way. In water, where most scatters are off hydrogen, it
-cuts the variance by a fifth for two fifths more CPU.
+cut the variance by a fifth for two fifths more CPU when each hydrogen
+scatter drew eight physical outcomes; with four, the CPU drops by 8% and 21%
+on two sets of windows for about the same variance, and the figure of merit
+rises by 2% and 25%.
 
 ## Checks before a run
 
@@ -1537,9 +1546,9 @@ per collision. On a 40 cm steel slab such windows ran at 25x analog at
 shutdown and 39x a year after it, against 35x and 195x for windows made for
 the schedule, which weigh each emitter by its time correction, and
 ``windows.diagnose()`` notes this (``decay_photons_not_time_corrected``).
-For ``yamc.simulate_shutdown_dose`` (a schedule over one model, its bodies
+For ``yamc.simulate_decay_photons`` (a schedule over one model, its bodies
 moved between steps) the windows are made for the schedule instead: see
-[Shutdown dose windows](#shutdown-dose-windows-simulate_shutdown_dose).
+[Shutdown dose windows](#shutdown-dose-windows-simulate_decay_photons).
 
 One caveat: reducing material density for the DeGVR passes lowers the activation
 rate as well as the attenuation, so the decay-photon source scales with density
@@ -1548,11 +1557,11 @@ attenuation. The window stays unbiased regardless (windows are unbiased for any
 bounds); only its efficiency is affected. Use a modest generation budget (the N1S
 activation path runs twice at reduced density).
 
-### Shutdown dose windows (``simulate_shutdown_dose``)
+### Shutdown dose windows (``simulate_decay_photons``)
 
 The windows above are for one model in one geometry. A shutdown dose over a
-schedule (``yamc.simulate_shutdown_dose``, see
-[A machine that changes between steps](simulate_shutdown_dose.md#a-machine-that-changes-between-steps))
+schedule (``yamc.simulate_decay_photons``, see
+[A machine that changes between steps](simulate_decay_photons.md#a-machine-that-changes-between-steps))
 moves neutrons in each irradiated layout and copies of their decay photons in
 each observed one, and a copy's score counts towards each step's dose times
 its radionuclide's time correction factor. Its windows are generated for the
@@ -1560,9 +1569,9 @@ schedule:
 
 <!-- doctest: skip -->
 ```python
-windows = yamc.generate_shutdown_dose_weight_windows(
+windows = yamc.generate_decay_photon_weight_windows(
     machine, schedule, tallies=[worker], max_runtime=(5, "min"))
-dose = yamc.simulate_shutdown_dose(machine, schedule, tallies=[worker],
+dose = yamc.simulate_decay_photons(machine, schedule, tallies=[worker],
                                    max_runtime=(1, "h"), weight_windows=windows)
 ```
 
@@ -1618,7 +1627,7 @@ Generation runs, within the budget:
 
 The arguments:
 
-- ``model``, ``schedule``, ``tallies``: as given to ``simulate_shutdown_dose``.
+- ``model``, ``schedule``, ``tallies``: as given to ``simulate_decay_photons``.
   The model must carry no weight windows of its own, and the windows serve
   only a schedule whose steps sit in the same layouts, every body placed,
   moved or taken out alike (its rates and durations may change; the windows
@@ -1667,7 +1676,7 @@ windows.step_weights          # u_s per step
 windows.window("photon", 3)   # the photon WeightWindowBounds in step 3's layout
 windows.window("neutron", 0)  # None in a layout no pulse irradiates
 windows.to_arrow("sdr_windows.arrow")
-windows = yamc.ShutdownDoseWeightWindows.from_arrow("sdr_windows.arrow")
+windows = yamc.DecayPhotonWeightWindows.from_arrow("sdr_windows.arrow")
 ```
 
 The dose run refuses windows made for another schedule (other steps, or a
@@ -1675,7 +1684,7 @@ body placed, moved or taken out otherwise in a step), a model that carries
 windows of its own, and ``method="r2s"``. Each tally's result says what the
 windows did in the run and which steps a few histories carry, with what to
 change (``dose["worker"].diagnose()``; see
-[Is the result to be trusted?](simulate_shutdown_dose.md#is-the-result-to-be-trusted)).
+[Is the result to be trusted?](simulate_decay_photons.md#is-the-result-to-be-trusted)).
 
 On the slabs of #124 (a 14.1 MeV point source 20 cm in front of 40 cm of 316
 steel or 30 cm of copper, a year at 1e14 n/s, the dose in a 20 cm cube 10 cm

@@ -62,7 +62,7 @@ pub fn parse_duration(obj: &Bound<'_, PyAny>) -> PyResult<f64> {
 /// rigid by yamc.
 pub type Layout = Vec<(String, Option<[[f64; 4]; 4]>)>;
 
-/// One step of a schedule for `yamc.simulate_shutdown_dose`, its layout
+/// One step of a schedule for `yamc.simulate_decay_photons`, its layout
 /// resolved (a step that gives none keeps the previous step's).
 pub struct DoseStep {
     pub rate: f64,
@@ -148,7 +148,7 @@ pub struct PyPulse {
     /// It also sits beside `rate`, which is the other half of the flux.
     flux_error: Option<FluxErrorInput>,
     /// Where the model's bodies sit during this pulse, for
-    /// `yamc.simulate_shutdown_dose`; `None` keeps the previous step's.
+    /// `yamc.simulate_decay_photons`; `None` keeps the previous step's.
     layout: Option<Layout>,
 }
 
@@ -202,7 +202,7 @@ impl PyPulse {
     ///         is checked. Each replica's flux perturbation is drawn through
     ///         its factor, so correlated bins move together.
     ///     layout: Where the bodies of the model sit during this pulse, for
-    ///         ``yamc.simulate_shutdown_dose``; see ``Cooldown``. ``None``
+    ///         ``yamc.simulate_decay_photons``; see ``Cooldown``. ``None``
     ///         keeps the previous step's layout (the bodies where they were
     ///         built, for the first step).
     #[new]
@@ -319,7 +319,7 @@ impl PyPulse {
 pub struct PyCooldown {
     duration_seconds: f64,
     /// Where the model's bodies sit while it cools, for
-    /// `yamc.simulate_shutdown_dose`; `None` keeps the previous step's.
+    /// `yamc.simulate_decay_photons`; `None` keeps the previous step's.
     layout: Option<Layout>,
 }
 
@@ -333,7 +333,7 @@ impl PyCooldown {
     ///         ``(7, "d")``. Units: s (and ms, us, ns), min, h, d, and a for a
     ///         year (annum, 365.25 days).
     ///     layout: Where the bodies of the model (``yamc.Body``) sit while it
-    ///         cools, for ``yamc.simulate_shutdown_dose``, as ``{body or body
+    ///         cools, for ``yamc.simulate_decay_photons``, as ``{body or body
     ///         name: move}``. A move is a translation ``(dx, dy, dz)`` in cm
     ///         or a 4x4 rigid transformation matrix, applied to the body where
     ///         it was built, or ``None`` for a body taken out. A body not
@@ -567,7 +567,7 @@ pub struct PyDoseResult {
 
 impl PyDoseResult {
     /// A result with one row per step and no nuclear-data uncertainty, as
-    /// `yamc.simulate_shutdown_dose` returns. `units` is one per score and
+    /// `yamc.simulate_decay_photons` returns. `units` is one per score and
     /// `volumes` the bin volumes of one score's bins, when known.
     pub fn from_rows(
         py: Python<'_>,
@@ -621,6 +621,27 @@ impl PyDoseResult {
         Ok(self)
     }
 
+    /// This result with its nuclear-data standard deviation (rows as
+    /// `mean`), `total_standard_deviation` from it and the transport's, and
+    /// `info`, what the draws covered.
+    pub fn with_data_uncertainty(
+        mut self,
+        py: Python<'_>,
+        data: Vec<Vec<f64>>,
+        standard_deviation: &[Vec<f64>],
+        info: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let total = data
+            .iter()
+            .zip(standard_deviation)
+            .map(|(d, s)| d.iter().zip(s).map(|(d, s)| d.hypot(*s)).collect())
+            .collect();
+        self.data_standard_deviation = Some(shape_rows(py, data, false)?);
+        self.total_standard_deviation = Some(shape_rows(py, total, false)?);
+        self.data_uncertainty_info = Some(info);
+        Ok(self)
+    }
+
     /// The number of values in a row.
     fn row_len(&self, py: Python<'_>) -> PyResult<usize> {
         let shape: Vec<usize> = self.mean.bind(py).getattr("shape")?.extract()?;
@@ -645,12 +666,14 @@ impl PyDoseResult {
     }
 
     /// The nuclear-data uncertainty on `mean`, same shape, when
-    /// ``time_correct_tally`` was given ``data_uncertainty``; ``None``
-    /// otherwise. From the half-lives behind the time-correction factors and
-    /// the decay photon spectrum normalisations that scale each emitter's
-    /// tally, with an emitter's gamma and x-ray normalisations drawn
-    /// independently: the lower end of the range ``data_standard_deviation_correlated``
-    /// closes.
+    /// ``time_correct_tally`` or ``yamc.simulate_decay_photons`` was given
+    /// ``data_uncertainty``; ``None`` otherwise. From ``time_correct_tally``,
+    /// the half-lives behind the time-correction factors and the decay photon
+    /// spectrum normalisations that scale each emitter's tally, with an
+    /// emitter's gamma and x-ray normalisations drawn independently: the
+    /// lower end of the range ``data_standard_deviation_correlated`` closes.
+    /// From ``simulate_decay_photons``, the cross sections as well (see
+    /// there).
     #[getter]
     fn data_standard_deviation(&self, py: Python<'_>) -> Option<Py<PyAny>> {
         self.data_standard_deviation
@@ -736,7 +759,7 @@ impl PyDoseResult {
 
     /// Per step and bin, the relative variance of the variance of the
     /// transport's estimate, ``M4 / M2^2 - 1/n``, the shape of ``mean``,
-    /// from ``yamc.simulate_shutdown_dose`` (N1S); ``None`` otherwise. Above
+    /// from ``yamc.simulate_decay_photons`` (N1S); ``None`` otherwise. Above
     /// 0.10 a bin's ``standard_deviation`` is itself unreliable: a few large scores
     /// carry it. Unitless, so ``to()`` leaves it as it is.
     #[getter]
@@ -744,7 +767,7 @@ impl PyDoseResult {
         self.variance_of_variance.as_ref().map(|v| v.clone_ref(py))
     }
 
-    /// What the weight windows did in the ``yamc.simulate_shutdown_dose``
+    /// What the weight windows did in the ``yamc.simulate_decay_photons``
     /// (N1S) run behind this result, as a dict of counts with the keys of
     /// ``TransportResults.weight_window_stats`` (``histories``,
     /// ``particles``, ``max_particles_per_history``, ``split_events``,
@@ -756,7 +779,7 @@ impl PyDoseResult {
         self.weight_window_stats.as_ref().map(|v| v.clone_ref(py))
     }
 
-    /// What the ``yamc.simulate_shutdown_dose`` (N1S) run behind this result
+    /// What the ``yamc.simulate_decay_photons`` (N1S) run behind this result
     /// found, as dicts with ``code``, ``severity``, ``particle``, ``tally``,
     /// ``message``, ``suggest``, ``values`` and ``bins`` (as
     /// ``TransportResults.diagnose()`` gives them). First what the weight
@@ -1030,7 +1053,7 @@ impl PyPulseSchedule {
         if self.has_layouts() {
             return Err(PyValueError::new_err(
                 "this schedule moves bodies between steps (its steps have layouts); \
-                 use yamc.simulate_shutdown_dose(model, schedule, tallies=...) instead",
+                 use yamc.simulate_decay_photons(model, schedule, tallies=...) instead",
             ));
         }
         let distinct = self.distinct_sources(py);
@@ -1432,7 +1455,7 @@ impl PyPulseSchedule {
     }
 
     /// True when a step gives a layout (a schedule that moves bodies, for
-    /// `yamc.simulate_shutdown_dose`).
+    /// `yamc.simulate_decay_photons`).
     pub fn has_layouts(&self) -> bool {
         self.layouts.iter().any(Option::is_some)
     }

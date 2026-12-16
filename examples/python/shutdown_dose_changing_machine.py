@@ -114,7 +114,7 @@ hot_cell = yamc.RegularRectangularMesh(lower_left=[345, -25, -25], upper_right=[
                                        shape=[1, 1, 1])
 dose_tally = yamc.Tally(scores=["flux"], name="hot cell", mesh=hot_cell, particle="photon")
 
-dose = yamc.simulate_shutdown_dose(reactor, schedule, tallies=[dose_tally],
+dose = yamc.simulate_decay_photons(reactor, schedule, tallies=[dose_tally],
                                    total_particles=100_000)["hot cell"]
 
 labels = ["end of DD", "end of DT", "1 d cooled", "plug pulled out", "shield up"] \
