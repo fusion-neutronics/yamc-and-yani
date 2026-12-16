@@ -159,6 +159,40 @@ independent (one comes from transport sampling, the other from the evaluated
 half-lives), so they add in quadrature. Without ``data_uncertainty``
 the three attributes are ``None``.
 
+The time correction leaves out the activation cross sections, which make the
+emitters and usually dominate. ``yamc.simulate_shutdown_dose`` takes
+``data_uncertainty`` too and draws them as well, ``samples`` replicas (32
+when not set) in the one run:
+
+<!-- doctest: skip -->
+```python
+dose = yamc.simulate_shutdown_dose(
+    model, schedule, tallies=[dose_tally], total_particles=100_000,
+    data_uncertainty=yamc.DataUncertainty(seed=1),
+)["dose"]
+dose.data_standard_deviation   # per step and bin, the cross sections included
+dose.data_uncertainty_info     # samples, sources, not_perturbed, half_lives_perturbed
+```
+
+- **N1S** carries a likelihood-ratio weight per replica on every history: on
+  the neutrons through the transport, and on each decay photon from the
+  reaction that made its emitter. Each replica's dose is time corrected with
+  that replica's half-lives and photon normalisations, as above.
+- **R2S** (cells, not yet a ``mesh``) solves each cell's inventory per replica
+  as ``Model.transmute`` does, so it draws what that draws (cross sections,
+  flux spectrum, half-lives, branching, yields), and each decay photon carries
+  its emission rate in every replica over the nominal one through the photon
+  transport. The decay photon spectra are held at nominal.
+
+Either way the dose itself is the one a run without ``data_uncertainty``
+gives, the replicas' spread is taken with the Monte Carlo noise in it
+removed, and the correlation between radionuclides, cells and steps is kept.
+On a steel shell irradiated for 30 days the two methods agree: 2.4% and 2.5%
+at shutdown, 1.5% and 1.4% after 30 days. A sigma the run's histories cannot
+resolve from their own noise comes out as zero: run more histories, or
+weight windows, until ``standard_deviation`` is well below it. A
+``convergence`` target is refused: the sample count is fixed.
+
 ### Mixed-spectrum (DD + DT) campaigns
 
 A schedule can mix sources, for example a DT pulse, cooling, then a DD pulse. Each
@@ -546,7 +580,7 @@ early scores the histories it reached.
 - ``yamc.Pulse(rate, duration, source=None, flux_standard_deviation=None, flux_covariance=None, layout=None)``: an irradiation campaign. ``duration`` is seconds or a ``(value, unit)`` tuple (units: s and its prefixes such as ms, min, h, d, and a for a year, the annum; the same time units tally results take). ``source`` is the NeutronSource for transport and SDR. ``Model.simulate_transmutation`` may omit it and transports the model's source; ``Material.transmute`` needs one whose energy is a ``Histogram``, and there ``rate`` is the total flux in n/cm^2/s, and ``flux_standard_deviation`` or ``flux_covariance`` its uncertainty (see [Materials](materials.md)).
   ``layout`` places the model's bodies during the pulse, for ``simulate_shutdown_dose``: ``{body or name: None, (dx, dy, dz) or a 4x4 matrix}``, relative to where each body was built; ``None`` keeps the previous step's. ``.layout`` returns it as ``{name: None or 4x4 matrix}``.
 - ``yamc.Cooldown(duration, layout=None)``: a cooling step (no source); ``layout`` as for ``Pulse``.
-- ``yamc.simulate_shutdown_dose(model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, weight_windows=None)``: the dose of ``model`` over a schedule whose steps may move or take out its bodies; returns ``{tally name: DoseResult}`` with one row per step; with N1S, each has ``.variance_of_variance`` and ``.diagnose()`` ([Is the result to be trusted?](#is-the-result-to-be-trusted)). ``method="n1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s). ``weight_windows`` (N1S only) are [Weight windows](#weight-windows) made for the schedule.
+- ``yamc.simulate_shutdown_dose(model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, weight_windows=None, data_uncertainty=None)``: the dose of ``model`` over a schedule whose steps may move or take out its bodies; returns ``{tally name: DoseResult}`` with one row per step; with N1S, each has ``.variance_of_variance`` and ``.diagnose()`` ([Is the result to be trusted?](#is-the-result-to-be-trusted)). ``method="n1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s). ``weight_windows`` (N1S only) are [Weight windows](#weight-windows) made for the schedule. ``data_uncertainty`` adds ``.data_standard_deviation`` / ``.total_standard_deviation`` / ``.data_uncertainty_info`` ([Nuclear-data uncertainty on the dose](#nuclear-data-uncertainty-on-the-dose)).
 - ``yamc.generate_shutdown_dose_weight_windows(model, schedule, tallies, total_particles=None, seed=1, threads=None, max_runtime=None)``: a ``ShutdownDoseWeightWindows`` for ``simulate_shutdown_dose(weight_windows=...)``; ``.generation``, ``.diagnose()``, ``.step_weights``, ``.window(particle, step)``, ``.to_arrow(path)``, ``ShutdownDoseWeightWindows.from_arrow(source)``.
 - ``yamc.PulseSchedule([steps...])``: the timeline; ``.sources`` lists its distinct sources, ``len(schedule)`` its step count.
 - ``schedule.time_correct_tally(results, steps=None, data_uncertainty=None)``: returns a ``DoseResult`` with ``.mean`` / ``.standard_deviation`` / ``.by_nuclide`` / ``.times``, and ``.data_standard_deviation`` / ``.total_standard_deviation`` / ``.data_uncertainty_info`` when ``data_uncertainty`` is given.
