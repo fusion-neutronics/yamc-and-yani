@@ -9,7 +9,8 @@
 //! Scatter aiming draws several outcomes (cosine, azimuth, energy) of a
 //! photon's coherent or incoherent scatter, or of a neutron's elastic
 //! scatter, from the physical sampler ([`CANDIDATES`], or
-//! [`CANDIDATES_WITH_TOWARD`] beside the draws toward the targets below),
+//! [`CANDIDATES_WITH_TOWARD`] beside the draws toward the targets below, or
+//! [`CANDIDATES_WITHOUT_TOWARD`] for a neutron scatter with no such draw),
 //! keeps one with a probability that grows with its importance, and
 //! multiplies the weight by the candidates' mean importance over the kept
 //! one's (defensively mixed, see [`pick`]). For any importance this leaves
@@ -57,7 +58,10 @@
 //! A scatter aims only in a window bin from which an uncollided ray, at
 //! the middle energy of the bin's group, carries some target's streaming
 //! importance to at least [`SIGHT_GAIN`] times the bin's own: elsewhere the
-//! windows alone guide the particle.
+//! windows alone guide the particle. In a run, a photon's bin also aims
+//! when one of the 26 voxels around its own does, at the same group, so a
+//! voxel that touches a duct only along an edge aims (see
+//! [`ScatterAimSetup::in_sight`]).
 //!
 //! Nor is a target aimed at whose score comes mostly from the source's own
 //! particles arriving uncollided, as through a duct the source sees down
@@ -76,9 +80,7 @@ use yamc_tallies::tally::Tally;
 /// Outcomes drawn from the physical sampler per aimed scatter whose
 /// outcomes are weighed by the balance heuristic (see [`Toward::balanced`]):
 /// a coherent scatter, a neutron's elastic scatter off a nuclide at rest,
-/// beside its [`TOWARD`] the targets. A neutron scatter with no draw toward
-/// the targets (off hydrogen, or in the free-gas range) draws as many.
-/// Sixteen and thirty-two did worse than eight on the photon benchmark
+/// beside its [`TOWARD`] the targets. Sixteen and thirty-two did worse than eight on the photon benchmark
 /// cases: more draws find a rare streaming direction more often, but cost
 /// more everywhere. With two, too few coherent scatters down a duct were
 /// found before the draw toward the targets was added, and runs behind the
@@ -95,6 +97,18 @@ pub(crate) const CANDIDATES: usize = 8;
 /// [`CANDIDATES`].
 pub(crate) const CANDIDATES_WITH_TOWARD: usize = 2;
 const _: () = assert!(CANDIDATES_WITH_TOWARD <= CANDIDATES);
+/// Outcomes drawn from the physical sampler per aimed neutron scatter with
+/// no draw toward the targets: off hydrogen, whose target moves, or in the
+/// free-gas range, or bound by a thermal scattering table. Each is traced
+/// toward the targets, and with nothing drawn toward them the choice among
+/// them rarely matters much, so fewer draws cost less for about the same
+/// variance (#100). Against eight, four cut the CPU of a run by 2% to 21%
+/// on the neutron benchmark cases (water, concrete, offset and dogleg
+/// ducts), the most in water, where most scatters are off hydrogen, and
+/// moved the figure of merit by +25% to -4%. Two cut the CPU by 3% to 31%
+/// but lost up to a quarter of the figure of merit behind the offset duct.
+pub(crate) const CANDIDATES_WITHOUT_TOWARD: usize = 4;
+const _: () = assert!(CANDIDATES_WITHOUT_TOWARD <= CANDIDATES);
 /// Outcomes drawn toward the targets per aimed scatter whose angular
 /// density is known (see [`ScatterAim::resample`]).
 pub(crate) const TOWARD: usize = 1;
@@ -300,7 +314,7 @@ fn choose<R: rand::Rng + ?Sized>(
     let c = match toward {
         Some(t) if t.balanced => CANDIDATES,
         Some(_) => CANDIDATES_WITH_TOWARD,
-        None => CANDIDATES,
+        None => CANDIDATES_WITHOUT_TOWARD,
     };
     let [ux, uy, uz] = u;
     // Toward the targets only from outside every box.
@@ -486,8 +500,12 @@ struct WindowAim {
     /// important target.
     best: Vec<f64>,
     /// Per bin (`g * voxels + voxel`): 0 not yet known, 1 no target in
-    /// sight, 2 one in sight (see [`ScatterAimSetup::in_sight`]).
+    /// sight, 2 one in sight (see [`ScatterAimSetup::sees`]).
     sight: Vec<AtomicU8>,
+    /// Per bin, for photons: 0 not yet known, 1 no target in sight of its
+    /// voxel or the 26 around it, 2 one in sight of one of them (see
+    /// [`ScatterAimSetup::in_sight`]).
+    near: Vec<AtomicU8>,
 }
 
 /// What a run's scatter aiming of one particle needs: its targets, total
@@ -503,6 +521,21 @@ pub(crate) struct ScatterAimSetup {
     /// log grid.
     sigma: Vec<Vec<f64>>,
     windows: Vec<WindowAim>,
+}
+
+/// The voxels of a mesh of `shape` (x fastest) within one step of `voxel`
+/// along each axis, `voxel` among them: 27 inside the mesh, fewer at its
+/// faces, edges and corners.
+fn around(shape: [usize; 3], voxel: usize) -> impl Iterator<Item = usize> {
+    let idx = [
+        voxel % shape[0],
+        (voxel / shape[0]) % shape[1],
+        voxel / (shape[0] * shape[1]),
+    ];
+    let span = move |a: usize| idx[a].saturating_sub(1)..=(idx[a] + 1).min(shape[a] - 1);
+    span(2).flat_map(move |k| {
+        span(1).flat_map(move |j| span(0).map(move |i| i + shape[0] * (j + shape[1] * k)))
+    })
 }
 
 /// The distances along a ray from `pos` heading `dir` at which it enters
@@ -1064,6 +1097,7 @@ impl ScatterAimSetup {
                     scale,
                     best,
                     sight: (0..nv * groups).map(|_| AtomicU8::new(0)).collect(),
+                    near: (0..nv * groups).map(|_| AtomicU8::new(0)).collect(),
                 }
             })
             .collect();
@@ -1228,14 +1262,60 @@ impl ScatterAimSetup {
         });
     }
 
-    /// Whether bin `bin` of `wa`'s window set `ww` aims: from one of
-    /// [`SIGHT_POINTS`] points in its voxel, an uncollided ray toward one of
-    /// [`SIGHT_TARGET_POINTS`] points in the targets' boxes, at the middle
-    /// energy of the bin's group, carries a target's streaming importance
-    /// (the expected uncollided length in it times its scale) to at least
-    /// [`SIGHT_GAIN`] times the bin's own. Worked out once per voxel, for
-    /// all its groups together, from points that depend only on the voxel.
+    /// Whether bin `bin` of `wa`'s window set `ww` aims: a neutron's when
+    /// its voxel [`sees`](Self::sees) a target, a photon's, with
+    /// `from_neighbours`, when its voxel or one of the 26 around it does, at
+    /// the same group.
+    ///
+    /// A voxel that touches a photon duct only along an edge can have no
+    /// point that sees the detector, so a photon scattered there into the
+    /// duct went unaimed and arrived far above the windows, one history
+    /// carrying a run; the voxel beside it, across the edge, sees down the
+    /// duct (#97). On default windows behind an offset duct in 90 cm of
+    /// concrete this raised the photon figure of merit by a third to nearly
+    /// double on three window sets of four, where 9 to 56 runs of 1,000 had
+    /// held half the variance and now more than 100 did. Behind the coupled
+    /// offset duct one set of four had half its variance in one run; this
+    /// raised its figure of merit ninefold and left the others within 3%.
+    /// Through slabs, where it only adds aiming, it moved the figure of
+    /// merit by -16% to +3%. For neutrons it cost a fifth to two fifths
+    /// through concrete and behind an offset duct, so their voxels judge
+    /// sight alone, and so do photons' in a weight window generation's
+    /// passes: there it doubled the generation's CPU on one tungsten slab
+    /// of four and left the coupled duct's windows a fifth worse.
     fn in_sight(
+        &self,
+        wa: &WindowAim,
+        ww: &WeightWindowBounds,
+        geometry: &GeometryKind,
+        bin: usize,
+        from_neighbours: bool,
+    ) -> bool {
+        if self.particle != ParticleType::Photon || !from_neighbours {
+            return self.sees(wa, ww, geometry, bin);
+        }
+        match wa.near.get(bin).map(|s| s.load(Ordering::Relaxed)) {
+            None | Some(1) => return false,
+            Some(2) => return true,
+            _ => {}
+        }
+        let nv = ww.num_voxels();
+        let (group, voxel) = (bin / nv, bin % nv);
+        let found =
+            around(ww.mesh.shape(), voxel).any(|v| self.sees(wa, ww, geometry, group * nv + v));
+        wa.near[bin].store(if found { 2 } else { 1 }, Ordering::Relaxed);
+        found
+    }
+
+    /// Whether a target is in sight of bin `bin` of `wa`'s window set `ww`:
+    /// from one of [`SIGHT_POINTS`] points in its voxel, an uncollided ray
+    /// toward one of [`SIGHT_TARGET_POINTS`] points in the targets' boxes,
+    /// at the middle energy of the bin's group, carries a target's streaming
+    /// importance (the expected uncollided length in it times its scale) to
+    /// at least [`SIGHT_GAIN`] times the bin's own. Worked out once per
+    /// voxel, for all its groups together, from points that depend only on
+    /// the voxel.
+    fn sees(
         &self,
         wa: &WindowAim,
         ww: &WeightWindowBounds,
@@ -1251,7 +1331,7 @@ impl ScatterAimSetup {
         wa.sight[bin].load(Ordering::Relaxed) == 2
     }
 
-    /// Decides [`in_sight`](Self::in_sight) for every group of `voxel`:
+    /// Decides [`sees`](Self::sees) for every group of `voxel`:
     /// one geometry walk per ray for all the groups still undecided, each
     /// with its own optical depth.
     fn decide_sight(
@@ -1385,12 +1465,14 @@ impl ScatterAimSetup {
 
     /// The aim for the scatter of `particle` (of this setup's kind) about
     /// to collide, when its window set (among `windows`) asks for one and
-    /// its bin aims.
+    /// its bin aims (see [`in_sight`](Self::in_sight), with
+    /// `from_neighbours`).
     pub(crate) fn for_collision<'a>(
         &'a self,
         windows: &[&'a WeightWindowBounds],
         geometry: &'a GeometryKind,
         particle: &Particle,
+        from_neighbours: bool,
     ) -> Option<ScatterAim<'a>> {
         let ww = *windows
             .iter()
@@ -1403,7 +1485,7 @@ impl ScatterAimSetup {
         if lower.is_nan() || lower <= 0.0 || wa.best[bin / nv] * lower < MIN_GAIN {
             return None;
         }
-        if !self.in_sight(wa, ww, geometry, bin) {
+        if !self.in_sight(wa, ww, geometry, bin, from_neighbours) {
             return None;
         }
         Some(ScatterAim {
@@ -1499,8 +1581,9 @@ impl ScatterAim<'_> {
     }
 
     /// Draws (cosine, outgoing energy, trial count) triples from the
-    /// physical sampler `draw`, [`CANDIDATES_WITH_TOWARD`] of them or, if
-    /// `toward` is balanced or `None`, [`CANDIDATES`], each with an even
+    /// physical sampler `draw`, [`CANDIDATES_WITH_TOWARD`] of them, or
+    /// [`CANDIDATES`] if `toward` is balanced, or
+    /// [`CANDIDATES_WITHOUT_TOWARD`] if it is `None`, each with an even
     /// azimuth (the particle heading at azimuth + `offset`), and keeps one
     /// (see [`pick`]).
     ///
@@ -1829,6 +1912,57 @@ mod tests {
         }
     }
 
+    /// A scatter draws [`CANDIDATES_WITH_TOWARD`] physical outcomes beside
+    /// one toward the targets, [`CANDIDATES`] when the two are balanced,
+    /// and [`CANDIDATES_WITHOUT_TOWARD`] with none toward the targets.
+    #[test]
+    fn a_scatter_draws_as_many_physical_outcomes_as_its_kind_needs() {
+        use rand::SeedableRng;
+        let target = Target {
+            cell: None,
+            lo: [2.0, -1.0, 8.0],
+            hi: [4.0, 1.0, 10.0],
+            point: [3.0, 0.0, 9.0],
+            chord: 1.0,
+        };
+        let density = |_mu: f64| (0.5, 0.0);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(5);
+        for (toward, expected) in [
+            (
+                Some(Toward {
+                    trial_density: &density,
+                    balanced: false,
+                }),
+                CANDIDATES_WITH_TOWARD,
+            ),
+            (
+                Some(Toward {
+                    trial_density: &density,
+                    balanced: true,
+                }),
+                CANDIDATES,
+            ),
+            (None, CANDIDATES_WITHOUT_TOWARD),
+        ] {
+            let mut drawn = 0;
+            choose(
+                std::slice::from_ref(&target),
+                [0.0; 3],
+                [0.0, 0.0, 1.0],
+                0.0,
+                false,
+                &mut rng,
+                |rng: &mut rand::rngs::StdRng| {
+                    drawn += 1;
+                    (rng.random_range(-1.0..1.0), 0.0, 1)
+                },
+                toward.as_ref(),
+                |_, _| (1.0, 0),
+            );
+            assert_eq!(drawn, expected);
+        }
+    }
+
     /// An aimed annihilation pair leaves the expectation of its score
     /// unchanged: the score of two photons heading back to back along an
     /// axis, each scoring much more in a box's narrow cone, against even
@@ -1966,6 +2100,33 @@ mod tests {
             }
         }
         assert!(stops > 2_000 && close > 20, "{stops} stops, {close} close");
+    }
+
+    /// The voxels around one are itself and those a step away along each
+    /// axis: 27 inside a mesh, 8 at a corner, 12 on an edge, 18 on a face,
+    /// and none outside the mesh.
+    #[test]
+    fn the_voxels_around_one_are_those_a_step_away_on_each_axis() {
+        let shape = [4, 3, 5];
+        let at = |i: usize, j: usize, k: usize| i + 4 * (j + 3 * k);
+        for (voxel, count) in [
+            (at(1, 1, 2), 27),
+            (at(0, 0, 0), 8),
+            (at(3, 2, 4), 8),
+            (at(1, 0, 0), 12),
+            (at(1, 1, 0), 18),
+        ] {
+            let v: Vec<usize> = around(shape, voxel).collect();
+            assert_eq!(v.len(), count, "{voxel}");
+            assert!(v.contains(&voxel));
+            for &w in &v {
+                let (a, b) = (
+                    [w % 4, (w / 4) % 3, w / 12],
+                    [voxel % 4, (voxel / 4) % 3, voxel / 12],
+                );
+                assert!((0..3).all(|x| a[x].abs_diff(b[x]) <= 1), "{voxel} {w}");
+            }
+        }
     }
 
     #[test]

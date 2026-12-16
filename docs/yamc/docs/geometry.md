@@ -415,7 +415,7 @@ geometry = yamc.Geometry([hall])
 | ``mesh`` | A ``MeshGeometry`` instead of ``cells``. Its volumes keep their materials; it must not set an implicit complement material (the host's material is the complement). |
 | ``translation`` | ``(x, y, z)`` placement in the host's frame, cm. Default ``(0, 0, 0)``. |
 | ``rotation`` | ``(rx, ry, rz)`` degrees about the x, then y, then z axes, applied before the translation. Default none. |
-| ``allow_clipping`` | Let the body protrude past its host; the host's surfaces clip it. Default ``False``, which refuses a protruding body. A clipped body's cells, and materials held only by them, have no volume until ``Geometry.calculate_volume`` estimates the clipped one (``simulate_shutdown_dose`` estimates it itself). |
+| ``allow_clipping`` | Let the body protrude past its host; the host's surfaces clip it. Default ``False``, which refuses a protruding body. A clipped body's cells, and materials held only by them, have no volume until ``Geometry.calculate_volume`` estimates the clipped one (``simulate_decay_photons`` estimates it itself). |
 
 A host may hold several bodies (``Cell(bodies=[a, b])``). The geometry
 checks, when it is built:
@@ -441,8 +441,8 @@ saved as a fingerprint only.
 A body can move or be taken out between the steps of an irradiation and
 cooling schedule, with its activation going with it: ``Pulse(layout=...)``
 and ``Cooldown(layout=...)`` place it by name for
-``yamc.simulate_shutdown_dose``. See
-[A machine that changes between steps](simulate_shutdown_dose.md#a-machine-that-changes-between-steps).
+``yamc.simulate_decay_photons``. See
+[A machine that changes between steps](simulate_decay_photons.md#a-machine-that-changes-between-steps).
 
 #### Bodies and universes
 
@@ -477,7 +477,7 @@ exactly what a body is for:
 - maintenance is modelled directly. A port plug pulled out, or a cask moved
   into the hall, is a body moved between the steps of a schedule, so one
   model gives the dose rate before and after
-  (see [A machine that changes between steps](simulate_shutdown_dose.md#a-machine-that-changes-between-steps)).
+  (see [A machine that changes between steps](simulate_decay_photons.md#a-machine-that-changes-between-steps)).
 
 What bodies leave out is what fusion models seldom need: deep nesting and
 lattices of identical parts.

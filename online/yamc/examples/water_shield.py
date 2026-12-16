@@ -41,4 +41,5 @@ for i, (mean, std) in enumerate(zip(result.mean, result.standard_deviation)):
     print(f"{depth:9.1f}    {mean:.4e} +/- {std:.1e}")
 print(f"Front to back attenuation: {result.mean[0] / result.mean[-1]:.1f}x")
 
+show(result)
 model.plot(basis="xy")

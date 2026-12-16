@@ -2766,6 +2766,92 @@ impl PyTransmutationResults {
             self.inner.materials.len()
         )
     }
+
+    /// Rich display (Jupyter, and ``show()`` in yamc-online): per material,
+    /// each state's time, activity, decay heat and the nuclide with the most
+    /// activity. Totals when the material has a ``volume``, per cm³ when not.
+    /// Without decay data configured, only the times and nuclide counts.
+    fn _repr_html_(&self) -> String {
+        use crate::html_repr::{card, esc, num, table};
+        let chain = crate::distribution::resolve_chain(ChainUse::Decay)
+            .ok()
+            .map(|c| c.chain);
+        let mut ids: Vec<u32> = self.inner.materials.keys().copied().collect();
+        ids.sort_unstable();
+        let body: String = ids
+            .iter()
+            .map(|&id| {
+                let states = self.inner.materials(id);
+                let name = states[0].name.clone().unwrap_or_else(|| format!("material {id}"));
+                let per_cm3 = if states[0].volume.is_some() { "" } else { "/cm3" };
+                let rows: Vec<Vec<String>> = states
+                    .iter()
+                    .zip(self.inner.times_of(id))
+                    .enumerate()
+                    .map(|(i, (m, &t))| {
+                        let atoms = m.get_atoms_per_barn_cm().unwrap_or_default();
+                        let mut row = vec![i.to_string(), esc(&duration(t)), atoms.len().to_string()];
+                        if let Some(chain) = &chain {
+                            let volume = m.volume.unwrap_or(1.0);
+                            let act = yani_decay::activity_by_nuclide(&atoms, volume, chain);
+                            let heat = yani_decay::decay_heat_by_nuclide(&atoms, volume, chain);
+                            let top = act
+                                .iter()
+                                .filter(|(_, a)| **a > 0.0)
+                                .max_by(|a, b| a.1.total_cmp(b.1))
+                                .map(|(n, a)| format!("{} {:.0}%", esc(n), 100.0 * a / yani_decay::total(&act)))
+                                .unwrap_or_default();
+                            row.extend([num(yani_decay::total(&act)), num(yani_decay::total(&heat)), top]);
+                        }
+                        row
+                    })
+                    .collect();
+                let (bq, w) = (format!("activity (Bq{per_cm3})"), format!("decay heat (W{per_cm3})"));
+                let mut headers = vec!["state", "time", "nuclides"];
+                if chain.is_some() {
+                    headers.extend([bq.as_str(), w.as_str(), "most activity"]);
+                }
+                format!(
+                    "<div style=\"margin:4px 0 8px;\"><div style=\"font-weight:600;margin-bottom:2px;\">{}</div>{}</div>",
+                    esc(&name),
+                    table(&headers, &rows, 2)
+                )
+            })
+            .collect();
+        card(
+            "TransmutationResults",
+            &format!(
+                "{} material(s); state 0 is the initial composition",
+                ids.len()
+            ),
+            &body,
+        )
+    }
+}
+
+/// A time in seconds in the largest unit it fills at least once, to four
+/// significant figures.
+fn duration(seconds: f64) -> String {
+    const UNITS: [(&str, f64); 5] = [
+        ("y", 365.25 * 86400.0),
+        ("d", 86400.0),
+        ("h", 3600.0),
+        ("min", 60.0),
+        ("s", 1.0),
+    ];
+    let (unit, size) = UNITS
+        .into_iter()
+        .find(|(_, size)| seconds >= *size)
+        .unwrap_or(("s", 1.0));
+    let v = seconds / size;
+    let decimals = (3 - v.abs().log10().floor() as i32).clamp(0, 3) as usize;
+    let text = format!("{v:.decimals$}");
+    let text = if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &text
+    };
+    format!("{text} {unit}")
 }
 
 impl PyTransmutationResults {

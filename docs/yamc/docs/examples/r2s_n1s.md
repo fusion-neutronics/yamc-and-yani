@@ -9,11 +9,11 @@ two-step method (R2S), which solves each region's inventory and then
 transports its photons. Do they agree, how fine must the R2S regions be, and
 what does a D-D campaign before the D-T one add?
 
-**Uses:** ``simulate_shutdown_dose()`` with ``method="n1s"`` and
+**Uses:** ``simulate_decay_photons()`` with ``method="n1s"`` and
 ``method="r2s"``, R2S on cells and on a mesh,
-``generate_shutdown_dose_weight_windows``, a schedule with D-D and D-T
+``generate_decay_photon_weight_windows``, a schedule with D-D and D-T
 pulses, and the dose split by radionuclide
-([Shutdown dose](../simulate_shutdown_dose.md)).
+([Shutdown dose](../simulate_decay_photons.md)).
 
 ## The plug
 
@@ -81,18 +81,18 @@ schedule, which send more of its histories there:
 ```python
 slices = yamc.RegularRectangularMesh(lower_left=[-30, -30, 0], upper_right=[30, 30, 100], shape=[1, 1, 10])
 voxels = yamc.RegularRectangularMesh(lower_left=[-30, -30, 0], upper_right=[30, 30, 100], shape=[6, 6, 20])
-windows = yamc.generate_shutdown_dose_weight_windows(model, schedule, tallies, max_runtime=(3, "min"))
+windows = yamc.generate_decay_photon_weight_windows(model, schedule, tallies, max_runtime=(3, "min"))
 runs = {
-    "N1S": yamc.simulate_shutdown_dose(
+    "N1S": yamc.simulate_decay_photons(
         model, schedule, tallies=tallies, total_particles=2_000_000, weight_windows=windows
     ),
-    "R2S, whole plug": yamc.simulate_shutdown_dose(
+    "R2S, whole plug": yamc.simulate_decay_photons(
         model, schedule, tallies=tallies, total_particles=2_000_000, method="r2s"
     ),
-    "R2S, 10 slices": yamc.simulate_shutdown_dose(
+    "R2S, 10 slices": yamc.simulate_decay_photons(
         model, schedule, tallies=tallies, total_particles=2_000_000, method="r2s", mesh=slices
     ),
-    "R2S, 720 voxels": yamc.simulate_shutdown_dose(
+    "R2S, 720 voxels": yamc.simulate_decay_photons(
         model, schedule, tallies=tallies, total_particles=2_000_000, method="r2s", mesh=voxels
     ),
 }
@@ -165,8 +165,8 @@ dd = yamc.NeutronSource(
 both = yamc.PulseSchedule(
     [yamc.Pulse(source=dd, rate=1e14, duration=(182, "d")), yamc.Cooldown(duration=(30, "d"))] + steps
 )
-dd_windows = yamc.generate_shutdown_dose_weight_windows(model, both, tallies, max_runtime=(3, "min"))
-with_dd = yamc.simulate_shutdown_dose(model, both, tallies=tallies, total_particles=2_000_000, weight_windows=dd_windows)
+dd_windows = yamc.generate_decay_photon_weight_windows(model, both, tallies, max_runtime=(3, "min"))
+with_dd = yamc.simulate_decay_photons(model, both, tallies=tallies, total_particles=2_000_000, weight_windows=dd_windows)
 after = with_dd["dose"].to("uSv/h").mean
 before = runs["N1S"]["dose"].to("uSv/h").mean
 for where, ring in (("front", 0), ("back", -1)):

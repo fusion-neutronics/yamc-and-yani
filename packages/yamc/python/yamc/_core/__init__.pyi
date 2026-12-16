@@ -25,6 +25,7 @@ __all__ = [
     "Cooldown",
     "Cylinder",
     "DataUncertainty",
+    "DecayPhotonWeightWindows",
     "DoseCoefficients",
     "DoseResult",
     "Element",
@@ -67,7 +68,6 @@ __all__ = [
     "RegularRectangularMesh",
     "SceneFaceOutput",
     "ScorePdf",
-    "ShutdownDoseWeightWindows",
     "Sphere",
     "StatisticalChecks",
     "Surface",
@@ -105,8 +105,8 @@ __all__ = [
     "create_test_reaction_product",
     "download_library",
     "enriched",
+    "generate_decay_photon_weight_windows",
     "generate_library",
-    "generate_shutdown_dose_weight_windows",
     "get_neutron_cross_section_data",
     "get_photon_cross_section_data",
     "get_transmutation_branch_ratios",
@@ -140,7 +140,7 @@ __all__ = [
     "set_transmutation_fission_yields",
     "set_transmutation_reactions",
     "set_verbose",
-    "simulate_shutdown_dose",
+    "simulate_decay_photons",
     "solid_contact_samples",
     "solid_open_edges",
     "solid_overlaps",
@@ -814,7 +814,7 @@ class Cooldown:
                 ``(7, "d")``. Units: s (and ms, us, ns), min, h, d, and a for a
                 year (annum, 365.25 days).
             layout: Where the bodies of the model (``yamc.Body``) sit while it
-                cools, for ``yamc.simulate_shutdown_dose``, as ``{body or body
+                cools, for ``yamc.simulate_decay_photons``, as ``{body or body
                 name: move}``. A move is a translation ``(dx, dy, dz)`` in cm
                 or a 4x4 rigid transformation matrix, applied to the body where
                 it was built, or ``None`` for a body taken out. A body not
@@ -1086,6 +1086,83 @@ class DataUncertainty:
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
+class DecayPhotonWeightWindows:
+    r"""
+    Weight windows for a shutdown dose run, from
+    ``yamc.generate_decay_photon_weight_windows``: a neutron window for each
+    irradiated layout of the schedule, a photon window for each observed one,
+    and the per-step weights a decay photon's weight is scaled by against
+    them. Give them to ``simulate_decay_photons(..., weight_windows=...)``.
+    """
+    @property
+    def step_weights(self) -> builtins.list[builtins.float]:
+        r"""
+        Per schedule step, the weight ``u_s`` of its dose in a decay photon's
+        class factor ``sum_s TCF(s) u_s`` (relative within a layout).
+        """
+    @property
+    def generation(self) -> typing.Optional[typing.Any]:
+        r"""
+        How the windows were made: ``mesh_shape``; ``flux`` (the DeGVR
+        pass's ``density_reduction`` and histories); ``pilot`` and
+        ``importance`` (their ``histories`` and ``transport_time``; the
+        ``particles`` they transported, sources, decay photons, copies and
+        split copies, with ``particles_per_history`` and
+        ``max_particles_per_history``; ``split_copies`` and
+        ``histories_at_split_budget``; and for the importance run the
+        ``photon_copies`` each decay photon was
+        followed as and, per window, the ``known_share`` of its bins that
+        rest on a resolved importance and the ``resolved_score_share`` of the
+        score it credited that passed through those bins); ``fields``, the
+        ``particle`` and ``layout`` of each window, in the order of those
+        lists; ``source_scale``; ``step_weights``; ``seconds``. ``None`` for
+        windows not generated.
+        
+        ``resolved_score_share`` is the one to watch: most bins of a large
+        mesh are rarely entered and never resolve however well the windows
+        serve the dose, but where the paths that score cross bins without an
+        importance, runs of those steps can be carried by a few heavy
+        histories.
+        """
+    def window(self, particle: builtins.str, step: builtins.int) -> typing.Optional[WeightWindowBounds]:
+        r"""
+        The window for ``particle`` (``"neutron"`` or ``"photon"``) in the
+        layout of schedule step ``step``, as a ``WeightWindowBounds`` (to
+        plot or inspect); ``None`` where there is none (no neutron window in
+        a layout that is never irradiated).
+        """
+    def diagnose(self) -> builtins.list[dict]:
+        r"""
+        Check how the windows were generated: a window (a particle in one
+        layout) resting on an importance along less than half of the paths
+        that scored in the importance pass (``importance_paths_unresolved``,
+        a warning the generation also prints). Returns findings, the dicts
+        ``TransportResults.diagnose()`` describes; none for windows not
+        generated.
+        """
+    def to_arrow(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None) -> typing.Optional[bytes]:
+        r"""
+        Save the windows to an Arrow IPC file, for ``from_arrow`` to load in
+        another session.
+        
+        Args:
+            path (str | os.PathLike | None): Where to write.
+        
+        Returns:
+            bytes | None: The file's bytes when ``path`` is None.
+        """
+    @classmethod
+    def from_arrow(cls, source: typing.Any) -> DecayPhotonWeightWindows:
+        r"""
+        Load windows that ``to_arrow`` saved.
+        
+        Args:
+            source (str | os.PathLike | bytes): A file path, or the bytes
+                ``to_arrow()`` returned.
+        """
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
 class DoseCoefficients:
     r"""
     Fluence-to-dose conversion coefficients (effective dose or ambient dose
@@ -1149,13 +1226,13 @@ class DoseResult:
     def data_standard_deviation(self) -> typing.Optional[typing.Any]:
         r"""
         The nuclear-data uncertainty on `mean`, same shape, when
-        ``time_correct_tally`` or ``yamc.simulate_shutdown_dose`` was given
+        ``time_correct_tally`` or ``yamc.simulate_decay_photons`` was given
         ``data_uncertainty``; ``None`` otherwise. From ``time_correct_tally``,
         the half-lives behind the time-correction factors and the decay photon
         spectrum normalisations that scale each emitter's tally, with an
         emitter's gamma and x-ray normalisations drawn independently: the
         lower end of the range ``data_standard_deviation_correlated`` closes.
-        From ``simulate_shutdown_dose``, the cross sections as well (see
+        From ``simulate_decay_photons``, the cross sections as well (see
         there).
         """
     @property
@@ -1219,14 +1296,14 @@ class DoseResult:
         r"""
         Per step and bin, the relative variance of the variance of the
         transport's estimate, ``M4 / M2^2 - 1/n``, the shape of ``mean``,
-        from ``yamc.simulate_shutdown_dose`` (N1S); ``None`` otherwise. Above
+        from ``yamc.simulate_decay_photons`` (N1S); ``None`` otherwise. Above
         0.10 a bin's ``standard_deviation`` is itself unreliable: a few large scores
         carry it. Unitless, so ``to()`` leaves it as it is.
         """
     @property
     def weight_window_stats(self) -> typing.Optional[typing.Any]:
         r"""
-        What the weight windows did in the ``yamc.simulate_shutdown_dose``
+        What the weight windows did in the ``yamc.simulate_decay_photons``
         (N1S) run behind this result, as a dict of counts with the keys of
         ``TransportResults.weight_window_stats`` (``histories``,
         ``particles``, ``max_particles_per_history``, ``split_events``,
@@ -1244,7 +1321,7 @@ class DoseResult:
         """
     def diagnose(self) -> list:
         r"""
-        What the ``yamc.simulate_shutdown_dose`` (N1S) run behind this result
+        What the ``yamc.simulate_decay_photons`` (N1S) run behind this result
         found, as dicts with ``code``, ``severity``, ``particle``, ``tally``,
         ``message``, ``suggest``, ``values`` and ``bins`` (as
         ``TransportResults.diagnose()`` gives them). First what the weight
@@ -5475,7 +5552,7 @@ class Pulse:
                 is checked. Each replica's flux perturbation is drawn through
                 its factor, so correlated bins move together.
             layout: Where the bodies of the model sit during this pulse, for
-                ``yamc.simulate_shutdown_dose``; see ``Cooldown``. ``None``
+                ``yamc.simulate_decay_photons``; see ``Cooldown``. ``None``
                 keeps the previous step's layout (the bodies where they were
                 built, for the first step).
         """
@@ -5999,83 +6076,6 @@ class ScorePdf:
         r"""
         Slope of the large-score tail (variance exists when > 3); 0 if not
         estimable.
-        """
-    def __repr__(self) -> builtins.str: ...
-
-@typing.final
-class ShutdownDoseWeightWindows:
-    r"""
-    Weight windows for a shutdown dose run, from
-    ``yamc.generate_shutdown_dose_weight_windows``: a neutron window for each
-    irradiated layout of the schedule, a photon window for each observed one,
-    and the per-step weights a decay photon's weight is scaled by against
-    them. Give them to ``simulate_shutdown_dose(..., weight_windows=...)``.
-    """
-    @property
-    def step_weights(self) -> builtins.list[builtins.float]:
-        r"""
-        Per schedule step, the weight ``u_s`` of its dose in a decay photon's
-        class factor ``sum_s TCF(s) u_s`` (relative within a layout).
-        """
-    @property
-    def generation(self) -> typing.Optional[typing.Any]:
-        r"""
-        How the windows were made: ``mesh_shape``; ``flux`` (the DeGVR
-        pass's ``density_reduction`` and histories); ``pilot`` and
-        ``importance`` (their ``histories`` and ``transport_time``; the
-        ``particles`` they transported, sources, decay photons, copies and
-        split copies, with ``particles_per_history`` and
-        ``max_particles_per_history``; ``split_copies`` and
-        ``histories_at_split_budget``; and for the importance run the
-        ``photon_copies`` each decay photon was
-        followed as and, per window, the ``known_share`` of its bins that
-        rest on a resolved importance and the ``resolved_score_share`` of the
-        score it credited that passed through those bins); ``fields``, the
-        ``particle`` and ``layout`` of each window, in the order of those
-        lists; ``source_scale``; ``step_weights``; ``seconds``. ``None`` for
-        windows not generated.
-        
-        ``resolved_score_share`` is the one to watch: most bins of a large
-        mesh are rarely entered and never resolve however well the windows
-        serve the dose, but where the paths that score cross bins without an
-        importance, runs of those steps can be carried by a few heavy
-        histories.
-        """
-    def window(self, particle: builtins.str, step: builtins.int) -> typing.Optional[WeightWindowBounds]:
-        r"""
-        The window for ``particle`` (``"neutron"`` or ``"photon"``) in the
-        layout of schedule step ``step``, as a ``WeightWindowBounds`` (to
-        plot or inspect); ``None`` where there is none (no neutron window in
-        a layout that is never irradiated).
-        """
-    def diagnose(self) -> builtins.list[dict]:
-        r"""
-        Check how the windows were generated: a window (a particle in one
-        layout) resting on an importance along less than half of the paths
-        that scored in the importance pass (``importance_paths_unresolved``,
-        a warning the generation also prints). Returns findings, the dicts
-        ``TransportResults.diagnose()`` describes; none for windows not
-        generated.
-        """
-    def to_arrow(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None) -> typing.Optional[bytes]:
-        r"""
-        Save the windows to an Arrow IPC file, for ``from_arrow`` to load in
-        another session.
-        
-        Args:
-            path (str | os.PathLike | None): Where to write.
-        
-        Returns:
-            bytes | None: The file's bytes when ``path`` is None.
-        """
-    @classmethod
-    def from_arrow(cls, source: typing.Any) -> ShutdownDoseWeightWindows:
-        r"""
-        Load windows that ``to_arrow`` saved.
-        
-        Args:
-            source (str | os.PathLike | bytes): A file path, or the bytes
-                ``to_arrow()`` returned.
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -9101,6 +9101,13 @@ class TransmutationResults:
             >>> results = yani.TransmutationResults.from_arrow("part_1.arrow")
         """
     def __repr__(self) -> builtins.str: ...
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Rich display (Jupyter, and ``show()`` in yamc-online): per material,
+        each state's time, activity, decay heat and the nuclide with the most
+        activity. Totals when the material has a ``volume``, per cm³ when not.
+        Without decay data configured, only the times and nuclide counts.
+        """
 
 @typing.final
 class TransportResults:
@@ -11078,6 +11085,65 @@ def enriched(fraction: builtins.float, *, target: builtins.str, percent: builtin
         Enriched: An enrichment specification.
     """
 
+def generate_decay_photon_weight_windows(model: Model, schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, max_runtime: float | tuple[float, str] | None = None) -> DecayPhotonWeightWindows:
+    r"""
+    Generate weight windows for ``yamc.simulate_decay_photons`` (N1S) of
+    ``model`` over ``schedule``, aimed at the dose in ``tallies`` at every
+    step.
+    
+    A shutdown dose history moves neutrons in each irradiation's layout and
+    copies of their decay photons in each observed layout, and a copy counts
+    towards each step's dose with its radionuclide's time correction factor.
+    The windows follow that: there is a neutron window for each irradiated
+    layout and a photon window for each observed one, and a decay photon's
+    weight counts against its photon window times what its radionuclide adds
+    to the steps' doses (each over that dose), so a photon from a nuclide
+    that has decayed away by the steps observed is rouletted as it is born
+    and one from a nuclide that dominates is split.
+    
+    The generation runs, within the budget: neutron flux windows (DeGVR, in
+    the first irradiated layout, a fifth of the time); a pilot run of the
+    schedule for each step's dose in every tally bin (a quarter of what is
+    left); and an importance run of the schedule under the flux windows that
+    credits every score with what it adds to each step's dose over that dose.
+    The windows are the inverse importances; a neutron window bin without a
+    resolved importance keeps its flux window, and a photon one the pass
+    entered gets one from the weight that entered it.
+    The window mesh is that of ``Model.generate_weight_windows`` without a
+    ``mesh``: mean free path cubes over the model.
+    
+    Args:
+        model: The machine, as given to ``simulate_decay_photons``. It must
+            carry no weight windows.
+        schedule: The ``PulseSchedule`` the dose will be run over. The
+            windows serve only schedules whose steps sit in the same layouts
+            (every body placed, moved or taken out alike).
+        tallies: The dose tallies, as given to ``simulate_decay_photons``.
+        total_particles: Histories, instead of or as well as
+            ``max_runtime``: a quarter for the pilot, the rest for the
+            importance run (the flux windows take what DeGVR needs).
+        seed: Base random seed. The pilot and the importance run each
+            derive a seed of their own from it.
+        threads: Worker threads; ``None`` uses all cores.
+        max_runtime: Wall-time budget for the whole generation: seconds or a
+            ``(value, unit)`` tuple. A few minutes, more for a large model:
+            ``generation["importance"]["resolved_score_share"]`` says, per
+            window, how much of the dose's paths the windows rest on an
+            importance along, and the generation warns (``diagnose()``) where
+            that is under half.
+    
+    Returns:
+        DecayPhotonWeightWindows: Give them to
+        ``simulate_decay_photons(..., weight_windows=...)``; save them with
+        ``to_arrow``.
+    
+    Examples:
+        >>> ww = yamc.generate_decay_photon_weight_windows(
+        ...     model, schedule, tallies=[dose_tally], max_runtime=(5, "min"))
+        >>> dose = yamc.simulate_decay_photons(model, schedule, tallies=[dose_tally],
+        ...     max_runtime=(1, "h"), weight_windows=ww)
+    """
+
 def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing.Optional[typing.Sequence[builtins.str]] = None, nuclides: typing.Optional[typing.Sequence[builtins.str]] = None, temperatures: typing.Optional[typing.Sequence[builtins.float]] = None, njoy_exec: typing.Optional[builtins.str] = None, downloads: typing.Optional[builtins.str] = None, carry: typing.Optional[builtins.str] = None) -> dict:
     r"""
     Build a whole nuclear-data library from its evaluated sources into a folder.
@@ -11193,65 +11259,6 @@ def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing
         failed, or Ctrl-C. Nothing finished is lost, and running again retries
         only what is left. Each failed evaluation's reason is in
         ``<path>/.build/failed/``.
-    """
-
-def generate_shutdown_dose_weight_windows(model: Model, schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, max_runtime: float | tuple[float, str] | None = None) -> ShutdownDoseWeightWindows:
-    r"""
-    Generate weight windows for ``yamc.simulate_shutdown_dose`` (N1S) of
-    ``model`` over ``schedule``, aimed at the dose in ``tallies`` at every
-    step.
-    
-    A shutdown dose history moves neutrons in each irradiation's layout and
-    copies of their decay photons in each observed layout, and a copy counts
-    towards each step's dose with its radionuclide's time correction factor.
-    The windows follow that: there is a neutron window for each irradiated
-    layout and a photon window for each observed one, and a decay photon's
-    weight counts against its photon window times what its radionuclide adds
-    to the steps' doses (each over that dose), so a photon from a nuclide
-    that has decayed away by the steps observed is rouletted as it is born
-    and one from a nuclide that dominates is split.
-    
-    The generation runs, within the budget: neutron flux windows (DeGVR, in
-    the first irradiated layout, a fifth of the time); a pilot run of the
-    schedule for each step's dose in every tally bin (a quarter of what is
-    left); and an importance run of the schedule under the flux windows that
-    credits every score with what it adds to each step's dose over that dose.
-    The windows are the inverse importances; a neutron window bin without a
-    resolved importance keeps its flux window, and a photon one the pass
-    entered gets one from the weight that entered it.
-    The window mesh is that of ``Model.generate_weight_windows`` without a
-    ``mesh``: mean free path cubes over the model.
-    
-    Args:
-        model: The machine, as given to ``simulate_shutdown_dose``. It must
-            carry no weight windows.
-        schedule: The ``PulseSchedule`` the dose will be run over. The
-            windows serve only schedules whose steps sit in the same layouts
-            (every body placed, moved or taken out alike).
-        tallies: The dose tallies, as given to ``simulate_shutdown_dose``.
-        total_particles: Histories, instead of or as well as
-            ``max_runtime``: a quarter for the pilot, the rest for the
-            importance run (the flux windows take what DeGVR needs).
-        seed: Base random seed. The pilot and the importance run each
-            derive a seed of their own from it.
-        threads: Worker threads; ``None`` uses all cores.
-        max_runtime: Wall-time budget for the whole generation: seconds or a
-            ``(value, unit)`` tuple. A few minutes, more for a large model:
-            ``generation["importance"]["resolved_score_share"]`` says, per
-            window, how much of the dose's paths the windows rest on an
-            importance along, and the generation warns (``diagnose()``) where
-            that is under half.
-    
-    Returns:
-        ShutdownDoseWeightWindows: Give them to
-        ``simulate_shutdown_dose(..., weight_windows=...)``; save them with
-        ``to_arrow``.
-    
-    Examples:
-        >>> ww = yamc.generate_shutdown_dose_weight_windows(
-        ...     model, schedule, tallies=[dose_tally], max_runtime=(5, "min"))
-        >>> dose = yamc.simulate_shutdown_dose(model, schedule, tallies=[dose_tally],
-        ...     max_runtime=(1, "h"), weight_windows=ww)
     """
 
 def get_neutron_cross_section_data() -> typing.Any:
@@ -11792,7 +11799,7 @@ def set_verbose(value: typing.Sequence[builtins.str]) -> None:
     warns whatever this is.
     """
 
-def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, method: builtins.str = 'n1s', mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | None = None, max_runtime: float | tuple[float, str] | None = None, weight_windows: typing.Optional[ShutdownDoseWeightWindows] = None, data_uncertainty: typing.Optional[DataUncertainty] = None) -> builtins.dict[builtins.str, DoseResult]:
+def simulate_decay_photons(model: Model, schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, method: builtins.str = 'n1s', mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | None = None, max_runtime: float | tuple[float, str] | None = None, weight_windows: typing.Optional[DecayPhotonWeightWindows] = None, data_uncertainty: typing.Optional[DataUncertainty] = None) -> builtins.dict[builtins.str, DoseResult]:
     r"""
     Simulate the shutdown dose rate of a machine over its irradiation and
     cooling schedule, in one transport run.
@@ -11866,9 +11873,11 @@ def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typin
             the neutron source of pulses that give none. Its tallies are not
             used; it is not modified.
         schedule: A ``PulseSchedule`` of ``Pulse`` and ``Cooldown`` steps.
-        tallies: Photon tallies to score the dose in, without
-            ``parent_nuclides`` (the dose is split by radionuclide anyway).
-            Each needs a unique ``name``.
+        tallies: Tallies of the decay photons, each with
+            ``particle="photon"`` (or photon ``dose_coefficients``) and without
+            ``parent_nuclides`` (the result is split by radionuclide anyway).
+            Any score works: a dose, a flux, a spectrum, heating. Each needs a
+            unique ``name``.
         total_particles: Histories (each one source neutron per irradiation),
             or ``None`` for no cap. With R2S, the neutron histories and each
             step's photon histories.
@@ -11886,8 +11895,8 @@ def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typin
             ``MeshGeometry`` (every tet, each inside one cell, as the model's
             own tet mesh is). ``None`` activates whole cells.
         weight_windows: With ``method="n1s"``, the
-            ``ShutdownDoseWeightWindows`` that
-            ``yamc.generate_shutdown_dose_weight_windows`` made for this
+            ``DecayPhotonWeightWindows`` that
+            ``yamc.generate_decay_photon_weight_windows`` made for this
             model, schedule and tallies; the model must then carry no weight
             windows of its own. ``None`` runs with the model's weight windows,
             if it carries any, else analog.
@@ -11918,7 +11927,7 @@ def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typin
         ...     yamc.Cooldown(duration=(1, "d"), layout={"plug": (0, 0, 300)}),
         ...     yamc.Cooldown(duration=(7, "d"), layout={"plug": None}),
         ... ])
-        >>> dose = yamc.simulate_shutdown_dose(model, schedule, tallies=[dose_tally],
+        >>> dose = yamc.simulate_decay_photons(model, schedule, tallies=[dose_tally],
         ...                                    total_particles=100_000)
         >>> dose["dose"].to("uSv/h").mean[-1]
     """

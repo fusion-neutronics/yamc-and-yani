@@ -653,8 +653,8 @@ pub fn check_generation(
                      windows made for the schedule at 35x and 195x.",
                 )
                 .suggest(
-                    "For a dose over a schedule, run yamc.simulate_shutdown_dose with windows from \
-                     yamc.generate_shutdown_dose_weight_windows. With these windows, compare a short run \
+                    "For a dose over a schedule, run yamc.simulate_decay_photons with windows from \
+                     yamc.generate_decay_photon_weight_windows. With these windows, compare a short run \
                      against one with the neutron windows alone \
                      (variance_reduction=[w for w in windows if w.particle == \"neutron\"]).",
                 ),
@@ -720,7 +720,7 @@ pub fn check_generation(
 pub const DOSE_PATHS_RESOLVED_SHARE: f64 = 0.5;
 
 /// Findings from how shutdown dose windows were generated
-/// ([`crate::shutdown_dose_windows::generate_shutdown_dose_weight_windows`]):
+/// ([`crate::shutdown_dose_windows::generate_decay_photon_weight_windows`]):
 /// a field (a particle in one layout) whose windows rest on an importance
 /// along less than [`DOSE_PATHS_RESOLVED_SHARE`] of the paths that scored in
 /// the importance pass (`importance_paths_unresolved`). The share of the
@@ -863,7 +863,7 @@ pub fn check_dose_run(
                     DoseRunWindows::None => (
                         "too few histories reach it",
                         "Run longer, or with windows made for the schedule \
-                         (yamc.generate_shutdown_dose_weight_windows), which aim at every \
+                         (yamc.generate_decay_photon_weight_windows), which aim at every \
                          step's dose.",
                     ),
                     _ => (
@@ -937,11 +937,11 @@ pub fn check_dose_run(
                 },
                 DoseRunWindows::Model => "The model's own windows are one set for every step \
                      and layout: windows made for the schedule \
-                     (yamc.generate_shutdown_dose_weight_windows) aim at each step's dose. Do \
+                     (yamc.generate_decay_photon_weight_windows) aim at each step's dose. Do \
                      not trust this step's error until the check passes."
                     .to_string(),
                 DoseRunWindows::None => "Too few histories reach it: windows made for the \
-                     schedule (yamc.generate_shutdown_dose_weight_windows) send more there. Do \
+                     schedule (yamc.generate_decay_photon_weight_windows) send more there. Do \
                      not trust this step's error until the check passes."
                     .to_string(),
             };
