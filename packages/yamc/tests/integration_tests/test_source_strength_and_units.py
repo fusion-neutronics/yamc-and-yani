@@ -145,8 +145,8 @@ def test_to_numpy_uses_the_export_field_names(results):
     assert r.to_numpy("standard_deviation").tolist() == r.standard_deviation
     assert r.to_numpy("rel_err").tolist() == r.relative_error
     assert r.to_numpy("count").tolist() == r.total_count
-    with pytest.raises(ValueError, match="standard_deviation"):
-        r.to_numpy("standard_deviation")
+    with pytest.raises(ValueError, match="rel_err"):
+        r.to_numpy("relative_error")
 
 
 def test_heating_per_mass_and_as_a_dose_rate(results):
