@@ -1119,7 +1119,8 @@ class DecayPhotonWeightWindows:
         rest on a resolved importance and the ``resolved_score_share`` of the
         score it credited that passed through those bins); ``fields``, the
         ``particle`` and ``layout`` of each window, in the order of those
-        lists; ``source_scale``; ``step_weights``; ``seconds``. ``None`` for
+        lists, and its bins with a direction lobe (``lobes``);
+        ``source_scale``; ``step_weights``; ``seconds``. ``None`` for
         windows not generated.
         
         ``resolved_score_share`` is the one to watch: most bins of a large
@@ -11116,7 +11117,9 @@ def generate_decay_photon_weight_windows(model: Model, schedule: PulseSchedule, 
     time. The windows are the inverse importances, from both parts; a
     neutron window bin without a resolved importance keeps its flux window,
     and a photon one the pass entered gets one from the weight that entered
-    it.
+    it. A photon window bin whose importance depends on direction gets a
+    direction lobe, and a run sends the copies of a decay photon born there
+    into it more often, their weight adjusted to match.
     The window mesh is that of ``Model.generate_weight_windows`` without a
     ``mesh``: mean free path cubes over the model.
     

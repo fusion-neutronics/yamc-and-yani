@@ -117,8 +117,25 @@ def test_windows_save_and_load(windows, tmp_path):
     assert back.generation == windows.generation
     np.testing.assert_array_equal(back.window("photon", 3).lower_bounds,
                                   windows.window("photon", 3).lower_bounds)
+    assert back.window("photon", 0).direction_lobes == windows.window("photon", 0).direction_lobes
     assert yamc.DecayPhotonWeightWindows.from_arrow(windows.to_arrow()).step_weights == \
         windows.step_weights
+
+
+def test_photon_windows_carry_direction_lobes(windows):
+    # Decay photons are emitted evenly over directions, so a photon window
+    # bin whose importance depends on direction gets a lobe that a run sends
+    # their copies into; the neutron windows get none.
+    fields = windows.generation["fields"]
+    assert all(f["lobes"] == 0 for f in fields if f["particle"] == "neutron")
+    assert windows.window("neutron", 0).direction_lobes is None
+    here = next(f for f in fields if f["particle"] == "photon" and f["layout"] == 0)
+    assert here["lobes"] > 0
+    lobes = [lobe for lobe in windows.window("photon", 0).direction_lobes if lobe is not None]
+    assert len(lobes) == here["lobes"]
+    for mean, concentration, scale, share in lobes:
+        assert np.linalg.norm(mean) == pytest.approx(1.0)
+        assert concentration > 0 and scale > 0 and 0 < share < 1
 
 
 @pytest.fixture(scope="module")

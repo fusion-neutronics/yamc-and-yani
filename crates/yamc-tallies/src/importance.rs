@@ -255,9 +255,11 @@ impl ImportanceTally {
         }
     }
 
-    /// Also keep the sums by direction (see [`DirectionTally`]).
-    pub fn with_directions(mut self) -> Self {
-        self.by_direction = Some(Box::new(DirectionTally::new(self.weight.len())));
+    /// Also keep the sums by direction (see [`DirectionTally`]) for the
+    /// first `n` bins: a pass that fits lobes in some of its fields puts
+    /// those first, and the rest cost neither memory nor time.
+    pub fn with_directions(mut self, n: usize) -> Self {
+        self.by_direction = Some(Box::new(DirectionTally::new(n.min(self.weight.len()))));
         self
     }
 
@@ -414,8 +416,9 @@ pub struct ImportanceState {
     /// How a classed score is credited instead, on a pass over class-folded
     /// tallies; to slot 0.
     class_credit: Option<std::sync::Arc<ClassCredit>>,
-    /// Whether the pass estimates importances by direction too.
-    directions: bool,
+    /// How many bins, from the first, the pass estimates importances of by
+    /// direction too (0 for none).
+    directions: usize,
 }
 
 impl ImportanceState {
@@ -428,22 +431,22 @@ impl ImportanceState {
             current: NO_ENTRY,
             credit,
             class_credit: None,
-            directions: false,
+            directions: 0,
         }
     }
 
-    /// Estimate importances by direction too (see
+    /// Estimate importances by direction too in the first `n` bins (see
     /// [`ImportanceTally::by_direction`]).
-    pub fn with_directions(mut self) -> Self {
-        self.tally = std::mem::take(&mut self.tally).with_directions();
-        self.directions = true;
+    pub fn with_directions(mut self, n: usize) -> Self {
+        self.tally = std::mem::take(&mut self.tally).with_directions(n);
+        self.directions = self.tally.by_direction.as_ref().map_or(0, |d| d.sums.len());
         self
     }
 
     /// Whether the pass estimates importances by direction.
     #[inline]
     pub fn by_direction(&self) -> bool {
-        self.directions
+        self.directions > 0
     }
 
     /// Credit the scores made under a class by `credit` (see
@@ -495,12 +498,14 @@ impl ImportanceState {
 
     /// The current track, heading in `direction`, is in `bin` with
     /// `weight`: a new entry when it entered `bin`, or turned to another
-    /// direction within it, on a pass estimating importances by direction
-    /// (otherwise as [`Self::enter`]); returns its latest entry, which
-    /// becomes the current one.
+    /// direction within it, in a bin whose importance is estimated by
+    /// direction (otherwise as [`Self::enter`]); returns its latest entry,
+    /// which becomes the current one.
     #[inline]
     pub fn enter_toward(&mut self, latest: u32, bin: u32, direction: [f64; 3], weight: f64) -> u32 {
-        if !self.directions {
+        // A bin without sums by direction is entered once, whichever way
+        // the track turns in it.
+        if bin as usize >= self.directions {
             return self.enter(latest, bin, weight);
         }
         let direction = direction.map(|c| c as f32);

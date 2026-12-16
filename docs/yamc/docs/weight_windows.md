@@ -1677,7 +1677,13 @@ Generation runs, within the budget:
    on to score are rouletted rather than transported at full weight; both
    are raised to the lowest resolved window of their group. A photon bin the
    pass barely entered gets no window. One scale for all of them puts the
-   source neutrons at their survival weight.
+   source neutrons at their survival weight. A photon bin whose importance
+   depends on direction gets a direction lobe, fitted as
+   [for ``Model.generate_weight_windows``](#windows-by-direction) from sums
+   the importance run keeps by direction, and a run sends the copies of a
+   decay photon born there into it more often, their weight adjusted to
+   match: a decay photon born by a duct wall heading down the duct is worth
+   far more than one heading into the wall. Neutron windows get no lobes.
 
 The arguments:
 
@@ -1829,6 +1835,34 @@ other's:
 On steel the windows of a one-minute generation now do nearly as well as
 those of a four-minute one did (79 and 30 against 82 and 31, per CPU
 second); on copper the generation's length hardly matters either way.
+
+The photon windows' direction lobes (step 4) came later still. On the steel
+slab with a 5 cm radius duct through it, straight along the source's axis or
+a dogleg whose second half is 25 cm off it, the dose cube behind the duct's
+exit (three four-minute generations on 8 threads each, four seeds of 90 s;
+figures of merit per CPU second, shutdown and a day later):
+
+| | straight duct | dogleg duct |
+|---|---|---|
+| analog | 6.3, 1.0 | 2.6, 0.38 |
+| no lobes | 149, 68 | 140, 67 |
+| photon lobes | 183, 94 | 179, 82 |
+
+Every generation gained over its no-lobe counterpart. Against the same
+windows run without their lobes (the straight duct, 12 seeds a generation),
+the lobes gained 1.18 to 1.25 times at shutdown and 1.35 to 1.41 times a day
+later; over 48 runs with lobes and 48 without, the means differed by 0.03%
+and 0.10% (0.4 and 1.1 standard errors). On the maintenance example (five
+generations, four seeds each) the lobes gave 1.06, 1.05, 1.12, 0.94 and
+1.00 times the figure of merit without them at steps 0 to 4, every mean
+within 1.1 standard errors; its photon windows have lobes in 17 to 660 of
+253,265 bins a layout.
+
+The importance run keeps sums by direction for the photon bins only.
+Neutron lobes as well gave 0.96 to 1.00 times the figure of merit of the
+photon lobes alone on the ducted slabs, and the sums cost memory: on the
+maintenance example on 16 threads the pass took 3.7 GB with the photon
+bins' sums, 4.2 GB with every bin's and 2.3 GB without any.
 
 ## Notes
 
