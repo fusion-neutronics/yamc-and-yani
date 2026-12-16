@@ -5324,6 +5324,13 @@ class TransmutationResults:
             >>> results = yani.TransmutationResults.from_arrow("part_1.arrow")
         """
     def __repr__(self) -> builtins.str: ...
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Rich display (Jupyter, and ``show()`` in yani-online): per material,
+        each state's time, activity, decay heat and the nuclide with the most
+        activity. Totals when the material has a ``volume``, per cm³ when not.
+        Without decay data configured, only the times and nuclide counts.
+        """
 
 @typing.final
 class Uniform:
