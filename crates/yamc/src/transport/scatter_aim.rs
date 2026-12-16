@@ -150,6 +150,21 @@ const SIGHT_GAIN: f64 = 10.0;
 const SIGHT_POINTS: usize = 64;
 /// Points tried in the targets' boxes for each point in a voxel.
 const SIGHT_TARGET_POINTS: usize = 16;
+/// The rays (point in the voxel, point in a target) first tried from every
+/// voxel whose sight is wanted; the rest of the [`SIGHT_POINTS`] times
+/// [`SIGHT_TARGET_POINTS`] are tried only from a voxel next to one that saw
+/// a target along its first rays. Most voxels see nothing, and tracing all
+/// their rays was most of what aiming cost to set up: on the
+/// quarter-density tokamak behind a bioshield (`tools/vr_suite`), 86% of
+/// the photon voxels' rays and 99% of the neutron voxels' went to voxels
+/// that saw nothing. A voxel that sees only through a corner (the mouth of
+/// a duct, a gap) needs many rays to find it, but lies next to one that
+/// sees along most of its rays. On the voxels judged in runs on that
+/// tokamak and behind the photon offset and dogleg ducts, this left 0.1%
+/// of the voxels that see behind the ducts and 1.3% of the tokamak's
+/// photon voxels unseen, and one of 15 of its neutron voxels.
+const SIGHT_FIRST_RAYS: usize = 128;
+const _: () = assert!(SIGHT_FIRST_RAYS <= SIGHT_POINTS * SIGHT_TARGET_POINTS);
 /// Energy (eV) at which sight is judged for window sets without energy
 /// groups: photons, neutrons.
 const SIGHT_ENERGY: [f64; 2] = [1.0e5, 1.0e6];
@@ -490,6 +505,17 @@ struct Target {
     chord: f64,
 }
 
+/// A bin's sight not yet looked for.
+const UNKNOWN: u8 = 0;
+/// No target in sight of the bin.
+const UNSEEN: u8 = 1;
+/// A target in sight along one of the bin's first [`SIGHT_FIRST_RAYS`].
+const SEEN_FIRST: u8 = 2;
+/// None in sight along the bin's first rays; the rest not yet tried.
+const UNSEEN_FIRST: u8 = 3;
+/// A target in sight along one of the bin's later rays.
+const SEEN_LATER: u8 = 4;
+
 /// The aim's view of one window set.
 struct WindowAim {
     /// The window set's address, to find it from the transport context.
@@ -500,8 +526,9 @@ struct WindowAim {
     /// Per group, the importance (inverse lower bound) of the most
     /// important target.
     best: Vec<f64>,
-    /// Per bin (`g * voxels + voxel`): 0 not yet known, 1 no target in
-    /// sight, 2 one in sight (see [`ScatterAimSetup::sees`]).
+    /// Per bin (`g * voxels + voxel`), as [`ScatterAimSetup::sees`] works
+    /// it out: [`UNKNOWN`], [`UNSEEN`], [`SEEN_FIRST`], [`UNSEEN_FIRST`] or
+    /// [`SEEN_LATER`].
     sight: Vec<AtomicU8>,
     /// Per bin, for photons: 0 not yet known, 1 no target in sight of its
     /// voxel or the 26 around it, 2 one in sight of one of them (see
@@ -1457,7 +1484,10 @@ impl ScatterAimSetup {
     /// importance (the expected uncollided length in it times its scale) to
     /// at least [`SIGHT_GAIN`] times the bin's own. Worked out once per
     /// voxel, for all its groups together, from points that depend only on
-    /// the voxel.
+    /// the voxel. The first [`SIGHT_FIRST_RAYS`] are tried from every voxel
+    /// asked about; the rest only from one next to a voxel that saw a
+    /// target, at the same group, along its first. Each answer depends only
+    /// on the voxel and those around it, never on which thread asked first.
     fn sees(
         &self,
         wa: &WindowAim,
@@ -1465,27 +1495,91 @@ impl ScatterAimSetup {
         geometry: &GeometryKind,
         bin: usize,
     ) -> bool {
-        match wa.sight.get(bin).map(|s| s.load(Ordering::Relaxed)) {
-            None | Some(1) => return false,
-            Some(2) => return true,
+        let state = |b: usize| wa.sight.get(b).map(|s| s.load(Ordering::Relaxed));
+        let nv = ww.num_voxels();
+        let first = |voxel: usize| {
+            if (0..wa.best.len()).any(|g| state(g * nv + voxel) == Some(UNKNOWN)) {
+                let all = vec![true; wa.best.len()];
+                self.decide_sight(wa, ww, geometry, voxel, 0, SIGHT_FIRST_RAYS, &all);
+            }
+        };
+        if state(bin) == Some(UNKNOWN) {
+            first(bin % nv);
+        }
+        match state(bin) {
+            None | Some(UNSEEN) | Some(UNKNOWN) => return false,
+            Some(SEEN_FIRST) | Some(SEEN_LATER) => return true,
             _ => {}
         }
-        self.decide_sight(wa, ww, geometry, bin % ww.num_voxels());
-        wa.sight[bin].load(Ordering::Relaxed) == 2
+        // Unseen along the first rays: try the rest for each group whose
+        // voxel lies next to one that saw a target along its first.
+        let voxel = bin % nv;
+        let shape = ww.mesh.shape();
+        let groups = wa.best.len();
+        let mut later = vec![false; groups];
+        for (g, wanted) in later.iter_mut().enumerate() {
+            if state(g * nv + voxel) != Some(UNSEEN_FIRST) {
+                continue;
+            }
+            *wanted = around(shape, voxel).filter(|&v| v != voxel).any(|v| {
+                first(v);
+                state(g * nv + v) == Some(SEEN_FIRST)
+            });
+            if !*wanted {
+                let _ = wa.sight[g * nv + voxel].compare_exchange(
+                    UNSEEN_FIRST,
+                    UNSEEN,
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                );
+            }
+        }
+        if later.contains(&true) {
+            self.decide_sight(
+                wa,
+                ww,
+                geometry,
+                voxel,
+                SIGHT_FIRST_RAYS,
+                SIGHT_POINTS * SIGHT_TARGET_POINTS,
+                &later,
+            );
+        }
+        matches!(state(bin), Some(SEEN_FIRST) | Some(SEEN_LATER))
     }
 
-    /// Decides [`sees`](Self::sees) for every group of `voxel`:
-    /// one geometry walk per ray for all the groups still undecided, each
-    /// with its own optical depth.
+    /// Works out [`sees`](Self::sees) along rays `from..to` of `voxel`
+    /// (numbered point by point in the voxel, then target point by target
+    /// point) for its `wanted` groups that are [`UNKNOWN`] (with `from` 0)
+    /// or [`UNSEEN_FIRST`] (otherwise): one geometry walk per ray for all
+    /// the groups still open, each with its own optical depth. A group
+    /// whose window cannot gain from a target is [`UNSEEN`].
+    #[allow(clippy::too_many_arguments)]
     fn decide_sight(
         &self,
         wa: &WindowAim,
         ww: &WeightWindowBounds,
         geometry: &GeometryKind,
         voxel: usize,
+        from: usize,
+        to: usize,
+        wanted: &[bool],
     ) {
         let nv = ww.num_voxels();
         let groups = wa.best.len();
+        let (before, hit, miss) = if from == 0 {
+            (UNKNOWN, SEEN_FIRST, UNSEEN_FIRST)
+        } else {
+            (UNSEEN_FIRST, SEEN_LATER, UNSEEN)
+        };
+        let set = |g: usize, to: u8| {
+            let _ = wa.sight[g * nv + voxel].compare_exchange(
+                before,
+                to,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+        };
         // Per group: undecided, seen, the energy judged at, the streaming
         // importance to reach.
         let mut open = vec![false; groups];
@@ -1493,8 +1587,12 @@ impl ScatterAimSetup {
         let mut energy = vec![0.0f64; groups];
         let mut need = vec![0.0f64; groups];
         for g in 0..groups {
+            if !wanted[g] || wa.sight[g * nv + voxel].load(Ordering::Relaxed) != before {
+                continue;
+            }
             let lower = ww.bounds_at(g * nv + voxel).map_or(-1.0, |b| b.0);
             if lower.is_nan() || lower <= 0.0 || wa.best[g] * lower < MIN_GAIN {
+                set(g, UNSEEN);
                 continue;
             }
             open[g] = true;
@@ -1519,15 +1617,21 @@ impl ScatterAimSetup {
         let mut act = vec![false; groups];
         let mut tau = vec![0.0f64; groups];
         let mut len = vec![0.0f64; groups];
-        'search: for _ in 0..SIGHT_POINTS {
+        'search: for i in 0..SIGHT_POINTS {
             let p = [0, 1, 2].map(|a| ll[a] + (idx[a] as f64 + next()) * w[a]);
             for k in 0..SIGHT_TARGET_POINTS {
-                if !open.contains(&true) {
+                let ray = i * SIGHT_TARGET_POINTS + k;
+                if ray >= to || !open.contains(&true) {
                     break 'search;
                 }
                 let t = k % self.targets.len();
                 let target = &self.targets[t];
+                // Every ray draws its target point, so ray `from` is the
+                // same whichever rays were tried before it.
                 let q = [0, 1, 2].map(|a| target.lo[a] + next() * (target.hi[a] - target.lo[a]));
+                if ray < from {
+                    continue;
+                }
                 let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
                 let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
                 if n <= 0.0 {
@@ -1581,8 +1685,12 @@ impl ScatterAimSetup {
                 }
             }
         }
-        for (g, &found) in seen.iter().enumerate() {
-            wa.sight[g * nv + voxel].store(if found { 2 } else { 1 }, Ordering::Relaxed);
+        for g in 0..groups {
+            if seen[g] {
+                set(g, hit);
+            } else if open[g] {
+                set(g, miss);
+            }
         }
     }
 

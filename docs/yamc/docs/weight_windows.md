@@ -1223,6 +1223,24 @@ once, the first time a particle scatters in it, and kept with the rest of
 the aim's setup for the model's later runs while its tallies, materials,
 windows and source stay the same.
 
+Most voxels see no region, and tracing all their rays was most of what
+aiming cost to set up. So a voxel first tries 128 of its 1,024 rays (points
+in the voxel paired with points in the regions), and the rest only when it
+lies next to a voxel that saw a region along its own first 128: a voxel
+that sees only through a corner (a duct's mouth, a gap) lies next to one
+that sees along most of its rays. A ray also stops looking for the next
+boundary where its optical depth already rules it out, which saves most on
+free-form surfaces, searched in proportion to the distance. On the
+quarter-density tokamak behind its bioshield (`tools/vr_suite`), the first
+run of 200 histories under default windows took 38 s instead of 105 s (86 s
+with the shorter boundary searches alone), and on a 1 m window mesh 401 s,
+against 1,023 s before. Behind the photon offset and dogleg ducts, on four
+sets of default windows scored by 1,000 runs each, the tallies were
+unchanged and the figure of merit rose 1% to 3%. Of the voxels judged in
+those runs that see a region along some of their 1,024 rays, this leaves
+unseen 0.1% behind the ducts, 1.3% of the tokamak's photon voxels and one of
+its 15 neutron voxels.
+
 Nor is a region aimed at whose score comes mostly from the source's own
 particles arriving uncollided. Down a straight duct the source sees, nine
 tenths of the detector's neutron flux, and nearly all its variance, came
