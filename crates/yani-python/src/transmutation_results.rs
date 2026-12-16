@@ -563,7 +563,7 @@ impl PyTransmutationResults {
     /// - ``unattributed``: what that sum leaves, interaction and sampling
     ///   noise, small when the attribution holds;
     /// - ``contributors``: first order, a list of ``(source, nuclide,
-    ///   reaction, variance)``, largest reach first. Within the cross sections
+    ///   reaction, variance)``, the largest for this nuclide first. Within the cross sections
     ///   a nuclide's whole evaluation has ``reaction`` of ``None`` and each
     ///   channel alone names it; a half-life has ``None``. A decay branching
     ///   contributor is a two-mode parent's one degree of freedom, with
