@@ -78,7 +78,7 @@ fn f64s_or_digest<S: serde::Serializer>(values: &[f64], s: S) -> Result<S::Ok, S
 
 /// Serializes direction lobes as they are, or as their digest inside
 /// [`digesting_arrays`]: per bin a 0 without a lobe, else a 1 and the lobe's
-/// mean, concentration and scale, after the number of bins.
+/// mean, concentration, scale and share, after the number of bins.
 fn lobes_or_digest<S: serde::Serializer>(
     lobes: &Option<Vec<Option<DirectionLobe>>>,
     s: S,
@@ -86,11 +86,11 @@ fn lobes_or_digest<S: serde::Serializer>(
     match lobes {
         Some(lobes) if DIGEST_ARRAYS.with(std::cell::Cell::get) => {
             let values = std::iter::once(lobes.len() as f64).chain(lobes.iter().flat_map(|l| {
-                let (tag, [x, y, z], k, scale) = match l {
-                    Some(l) => (1.0, l.mean, l.concentration, l.scale),
-                    None => (0.0, [0.0; 3], 0.0, 0.0),
+                let (tag, [x, y, z], k, scale, share) = match l {
+                    Some(l) => (1.0, l.mean, l.concentration, l.scale, l.share),
+                    None => (0.0, [0.0; 3], 0.0, 0.0, 0.0),
                 };
-                [tag, x, y, z, k, scale]
+                [tag, x, y, z, k, scale, share]
             }));
             s.serialize_str(&digest_f64s(values))
         }
@@ -331,36 +331,37 @@ pub struct WeightWindowBounds {
     pub direction_lobes: Option<Vec<Option<DirectionLobe>>>,
 }
 
-/// The share of a bin's importance that its direction lobe carries: an
-/// importance modelled as `(1 - LOBE_SHARE) + LOBE_SHARE * g(direction)` of
-/// its average over directions, `g` the lobe's density over the unit sphere
-/// relative to an even one. The rest, spread evenly, bounds how far a
-/// direction outside the lobe can raise a window, or a photon's weight when
-/// its emission is biased into the lobe: `1 / (1 - LOBE_SHARE)`.
-pub const LOBE_SHARE: f64 = 0.5;
+/// The least share of a bin's importance a direction lobe may carry (see
+/// [`DirectionLobe::share`]): below it the lobe would change the windows by
+/// less than a fifth either way, and the bin gets none.
+pub const LOBE_MIN_SHARE: f64 = 0.1;
 
-/// The most a lobe raises its bin's window, for a particle heading away
-/// from it: `1 / (1 - LOBE_SHARE)`. The importance model alone would raise
-/// it by up to `2 * scale`, and where the particles entering a bin all head
-/// one way (near a point source, along a duct) the scale is large and the
-/// model's importance in the other directions an extrapolation. On the
-/// neutron offset duct of the benchmark suite, a bin by the source with a
-/// scale of 6.5 raised the window 13-fold for the neutrons scattering out
-/// of its lobe, and the few of them roulette kept carried 87% of the
-/// detector's second moment.
-pub const LOBE_MAX_RAISE: f64 = 1.0 / (1.0 - LOBE_SHARE);
+/// The most share of a bin's importance a direction lobe may carry (see
+/// [`DirectionLobe::share`]). The rest, spread evenly over directions,
+/// bounds a photon's weight when its emission is biased into the lobe:
+/// `1 / (1 - share)`, at most tenfold.
+pub const LOBE_MAX_SHARE: f64 = 0.9;
+
+/// The most a direction lobe raises a window (see
+/// [`DirectionLobe::window_factor`]). With the share fitted per bin (#88),
+/// raises bounded only by `1 / (1 - share)`, up to tenfold, gained at most
+/// 4% of the figure of merit on two of seven benchmark figures and lost 2%
+/// to 14% on the other five, against the same lobes raising at most
+/// twofold, and their figures of merit varied more from one generation of
+/// windows to the next.
+pub const LOBE_MAX_RAISE: f64 = 2.0;
 
 /// The most concentrated a lobe may be.
 pub const LOBE_MAX_CONCENTRATION: f64 = 1000.0;
 
 /// Lobes less concentrated than this are no lobe: nearly even over
 /// directions, they would change the windows by less than a factor of
-/// about `1 + LOBE_SHARE`.
+/// about `1 + share`.
 pub const LOBE_MIN_CONCENTRATION: f64 = 1.0;
 
 /// How a window bin's importance depends on direction: a von Mises-Fisher
-/// lobe about `mean` with concentration `concentration`, mixed with an even
-/// share (see [`LOBE_SHARE`]).
+/// lobe about `mean` with concentration `concentration`, carrying `share`
+/// of the importance, the rest even over directions.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DirectionLobe {
     /// The direction the importance peaks in, a unit vector.
@@ -373,6 +374,12 @@ pub struct DirectionLobe {
     /// directions is the first's, so a direction's window is it times
     /// `scale / importance(direction)`.
     pub scale: f64,
+    /// The share of the bin's importance, averaged over all directions,
+    /// that the lobe carries, between [`LOBE_MIN_SHARE`] and
+    /// [`LOBE_MAX_SHARE`]: the importance toward `u` is
+    /// `(1 - share) + share * g(u)` of that average, `g` the lobe's density
+    /// relative to an even one.
+    pub share: f64,
 }
 
 impl DirectionLobe {
@@ -387,26 +394,33 @@ impl DirectionLobe {
     }
 
     /// The importance toward unit `direction` over its average over all
-    /// directions: `(1 - LOBE_SHARE) + LOBE_SHARE * density`.
+    /// directions: `(1 - share) + share * density`.
     #[inline]
     pub fn importance(&self, direction: [f64; 3]) -> f64 {
-        (1.0 - LOBE_SHARE) + LOBE_SHARE * self.density(direction)
+        (1.0 - self.share) + self.share * self.density(direction)
     }
 
     /// The factor on the bin's window for a particle heading in unit
-    /// `direction`: `scale / importance`, at most [`LOBE_MAX_RAISE`].
+    /// `direction`: `scale / importance`, at most `1 / (1 - share)`, the
+    /// importance behind the lobe over its average over all directions,
+    /// and at most [`LOBE_MAX_RAISE`]. The model alone would raise it by up
+    /// to `scale / (1 - share)`, and where the particles entering a bin all
+    /// head one way (near a point source, along a duct) the scale is large
+    /// and the model's importance in the other directions an extrapolation
+    /// from the few particles heading there.
     #[inline]
     pub fn window_factor(&self, direction: [f64; 3]) -> f64 {
-        (self.scale / self.importance(direction)).min(LOBE_MAX_RAISE)
+        (self.scale / self.importance(direction))
+            .min((1.0 / (1.0 - self.share)).min(LOBE_MAX_RAISE))
     }
 
     /// A direction drawn in proportion to [`Self::importance`]: from the
-    /// lobe with probability [`LOBE_SHARE`], else evenly. An evenly emitted
+    /// lobe with probability `share`, else evenly. An evenly emitted
     /// particle given it has its weight divided by the importance there.
     pub fn sample<R: rand::Rng + ?Sized>(&self, rng: &mut R) -> [f64; 3] {
         use rand::RngExt;
         let phi = rng.random::<f64>() * std::f64::consts::TAU;
-        let cosine = if rng.random::<f64>() < LOBE_SHARE {
+        let cosine = if rng.random::<f64>() < self.share {
             let k = self.concentration;
             let xi: f64 = rng.random();
             (1.0 + (xi + (1.0 - xi) * (-2.0 * k).exp()).ln() / k).clamp(-1.0, 1.0)
@@ -417,76 +431,255 @@ impl DirectionLobe {
         yamc_physics::neutron::interaction::rotate_direction_fast(x, y, z, cosine, phi)
     }
 
-    /// The lobe of an importance estimated over a bin's entries: from the
-    /// sums over the entries of their score times their direction and their
-    /// score, and of their weight times their direction and their weight
-    /// (see `yamc_tallies::importance::DirectionTally`). The importance's
-    /// shape over directions is the scores' over the weights': each fitted
-    /// with a von Mises-Fisher distribution, the ratio is one too. `None`
-    /// where the importance is nearly even over directions.
-    pub fn fit(score_dir: [f64; 3], score: f64, weight_dir: [f64; 3], weight: f64) -> Option<Self> {
+    /// The lobe of an importance estimated over a bin's entries, from the
+    /// sums over them (see `yamc_tallies::importance::DirectionTally`) of
+    /// their score times their direction, their score, their weight times
+    /// their direction, their weight, and their score times their
+    /// direction's outer product (xx, yy, zz, xy, xz, yz). `None` where the
+    /// importance is nearly even over directions.
+    ///
+    /// The scores' directions are the weights' weighted by the importance.
+    /// The weights' are taken as a von Mises-Fisher distribution, fitted to
+    /// their mean; with the importance `(1 - a) + a g`, `g` a lobe of
+    /// concentration `k` about `mu`, the scores' are then a mixture of the
+    /// weights' and a von Mises-Fisher distribution whose natural parameter
+    /// is the weights' plus `k mu`. Its first and second moments are fitted
+    /// to the scores'. The first alone cannot tell the share `a` from the
+    /// concentration (a wide lobe carrying all of the importance and a
+    /// narrow one carrying part of it move the mean alike); the second
+    /// can (#88).
+    pub fn fit(sums: &[f64; yamc_tallies::importance::DIRECTION_SUMS]) -> Option<Self> {
+        let (score, weight) = (sums[3], sums[7]);
         if !(score > 0.0 && weight > 0.0) {
             return None;
         }
-        // Mean direction and concentration of a von Mises-Fisher distribution
-        // from its mean resultant length r, which in 3D is
-        // coth(k) - 1/k: from Banerjee et al.'s (2005) approximation, by
-        // Newton's method.
-        let fit = |v: [f64; 3], total: f64| -> [f64; 3] {
-            let r = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() / total;
-            if r <= 1e-12 {
-                return [0.0; 3];
-            }
-            let rr = r.min(0.999);
-            let mut k = rr * (3.0 - rr * rr) / (1.0 - rr * rr);
-            if k > 1e-3 {
-                for _ in 0..4 {
-                    let a = 1.0 / k.tanh() - 1.0 / k;
-                    let slope = 1.0 / (k * k) - 1.0 / k.sinh().powi(2);
-                    if slope <= 0.0 {
-                        break;
-                    }
-                    k = (k - (a - rr) / slope).max(1e-3);
-                }
-            }
-            let n = r * total;
-            [k * v[0] / n, k * v[1] / n, k * v[2] / n]
+        let eta_w = vmf_natural(scaled([sums[4], sums[5], sums[6]], 1.0 / weight));
+        let m_s = scaled([sums[0], sums[1], sums[2]], 1.0 / score);
+        let mm_s = [8, 9, 10, 11, 12, 13].map(|i| sums[i] / score);
+        // The importance as the ratio of two von Mises-Fisher distributions,
+        // all lobe: its concentration and mean start the fit.
+        let ratio = sub(vmf_natural(m_s), eta_w);
+        let k0 = norm(ratio);
+        if k0 < LOBE_MIN_CONCENTRATION {
+            return None;
+        }
+        let (m_w, mm_w) = vmf_moments(eta_w);
+        // For a lobe of concentration k about mu, the scores' share from it
+        // that best fits their moments, and what is left over (moments
+        // weighted as the entries of the full matrices).
+        let weights = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0];
+        let stack = |m: [f64; 3], mm: [f64; 6]| {
+            [m[0], m[1], m[2], mm[0], mm[1], mm[2], mm[3], mm[4], mm[5]]
         };
-        let s = fit(score_dir, score);
-        let w = fit(weight_dir, weight);
-        let eta = [s[0] - w[0], s[1] - w[1], s[2] - w[2]];
-        let k = (eta[0] * eta[0] + eta[1] * eta[1] + eta[2] * eta[2]).sqrt();
+        let observed = stack(m_s, mm_s);
+        let even = stack(m_w, mm_w);
+        let mixture = |k: f64, mu: [f64; 3]| -> (f64, f64) {
+            let (m3, mm3) = vmf_moments(add(eta_w, scaled(mu, k)));
+            let lobe = stack(m3, mm3);
+            let (mut rd, mut dd) = (0.0, 0.0);
+            for i in 0..9 {
+                let d = lobe[i] - even[i];
+                rd += weights[i] * (observed[i] - even[i]) * d;
+                dd += weights[i] * d * d;
+            }
+            let b = if dd > 0.0 {
+                (rd / dd).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let loss = (0..9)
+                .map(|i| {
+                    let r = observed[i] - even[i] - b * (lobe[i] - even[i]);
+                    weights[i] * r * r
+                })
+                .sum();
+            (b, loss)
+        };
+        let unit = |x: &[f64; 3]| -> (f64, [f64; 3]) {
+            let k = x[0].exp().clamp(1e-3, LOBE_MAX_CONCENTRATION);
+            let (st, ct) = x[1].sin_cos();
+            let (sp, cp) = x[2].sin_cos();
+            (k, [st * cp, st * sp, ct])
+        };
+        let mu0 = scaled(ratio, 1.0 / k0);
+        let start = |k: f64| [k.ln(), mu0[2].clamp(-1.0, 1.0).acos(), mu0[1].atan2(mu0[0])];
+        let best = [k0, 3.0 * k0, 10.0 * k0]
+            .into_iter()
+            .filter_map(|k| nelder_mead(start(k), 0.5, 300, |x| mixture(unit(x).0, unit(x).1).1))
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let (k, mean) = unit(&best.0);
+        let (b, _) = mixture(k, mean);
         if k < LOBE_MIN_CONCENTRATION {
             return None;
         }
         let kappa = k.min(LOBE_MAX_CONCENTRATION);
-        let mean = [eta[0] / k, eta[1] / k, eta[2] / k];
-        // The lobe's density averaged over the entering directions, taken
-        // as the weights' von Mises-Fisher distribution:
-        // 4 pi C(k_w) C(k) / C(|k_w mu_w + k mu|), C(k) = k / (4 pi sinh k).
-        let ln_c = |k: f64| -> f64 {
-            let four_pi = 4.0 * std::f64::consts::PI;
-            if k < 1e-9 {
-                -four_pi.ln()
-            } else {
-                k.ln() - four_pi.ln() - (k + (-(-2.0 * k).exp()).ln_1p() - std::f64::consts::LN_2)
-            }
-        };
-        let kw = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
-        let sum = [
-            w[0] + kappa * mean[0],
-            w[1] + kappa * mean[1],
-            w[2] + kappa * mean[2],
-        ];
-        let k3 = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+        // The lobe's density averaged over the entering directions:
+        // 4 pi C(k_w) C(k) / C(|eta_w + k mu|), C(k) = k / (4 pi sinh k).
         let entering =
-            ((4.0 * std::f64::consts::PI).ln() + ln_c(kw) + ln_c(kappa) - ln_c(k3)).exp();
+            ((4.0 * std::f64::consts::PI).ln() + vmf_ln_c(norm(eta_w)) + vmf_ln_c(kappa)
+                - vmf_ln_c(norm(add(eta_w, scaled(mean, kappa)))))
+            .exp();
+        // The scores' share b from the lobe is the importance's share a
+        // weighted by the lobe's density over the entering directions:
+        // b = a E / ((1 - a) + a E).
+        let share = b / (b + entering * (1.0 - b));
+        if share.is_nan() || share < LOBE_MIN_SHARE {
+            return None;
+        }
+        let share = share.min(LOBE_MAX_SHARE);
         Some(Self {
             mean,
             concentration: kappa,
-            scale: (1.0 - LOBE_SHARE) + LOBE_SHARE * entering,
+            scale: (1.0 - share) + share * entering,
+            share,
         })
     }
+}
+
+fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn scaled(a: [f64; 3], f: f64) -> [f64; 3] {
+    [a[0] * f, a[1] * f, a[2] * f]
+}
+
+fn norm(a: [f64; 3]) -> f64 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+
+/// `coth(k) - 1/k`: a von Mises-Fisher distribution's mean resultant length
+/// in 3D at concentration `k`.
+fn vmf_mean_length(k: f64) -> f64 {
+    if k < 1e-4 {
+        k / 3.0
+    } else {
+        1.0 / k.tanh() - 1.0 / k
+    }
+}
+
+/// The natural parameter (concentration times mean direction) of the von
+/// Mises-Fisher distribution in 3D whose mean direction vector is `m`: from
+/// Banerjee et al.'s (2005) approximation, refined by Newton's method.
+fn vmf_natural(m: [f64; 3]) -> [f64; 3] {
+    let r = norm(m);
+    if r <= 1e-12 {
+        return [0.0; 3];
+    }
+    let rr = r.min(0.999);
+    let mut k = rr * (3.0 - rr * rr) / (1.0 - rr * rr);
+    if k > 1e-3 {
+        for _ in 0..4 {
+            let slope = 1.0 / (k * k) - 1.0 / k.sinh().powi(2);
+            if slope <= 0.0 {
+                break;
+            }
+            k = (k - (vmf_mean_length(k) - rr) / slope).max(1e-3);
+        }
+    }
+    scaled(m, k / r)
+}
+
+/// The mean direction and the mean outer product of the direction (xx, yy,
+/// zz, xy, xz, yz) of the von Mises-Fisher distribution in 3D with natural
+/// parameter `eta`: `A n` and `(A / k) I + (1 - 3 A / k) n n^T`, with
+/// `k = |eta|`, `n = eta / k` and `A` its mean resultant length.
+fn vmf_moments(eta: [f64; 3]) -> ([f64; 3], [f64; 6]) {
+    let k = norm(eta);
+    if k < 1e-6 {
+        let third = 1.0 / 3.0;
+        return ([0.0; 3], [third, third, third, 0.0, 0.0, 0.0]);
+    }
+    let n = scaled(eta, 1.0 / k);
+    let a = vmf_mean_length(k);
+    let (c, d) = (a / k, 1.0 - 3.0 * a / k);
+    (
+        scaled(n, a),
+        [
+            c + d * n[0] * n[0],
+            c + d * n[1] * n[1],
+            c + d * n[2] * n[2],
+            d * n[0] * n[1],
+            d * n[0] * n[2],
+            d * n[1] * n[2],
+        ],
+    )
+}
+
+/// The log of a von Mises-Fisher distribution's normalisation in 3D,
+/// `C(k) = k / (4 pi sinh k)`.
+fn vmf_ln_c(k: f64) -> f64 {
+    let four_pi = 4.0 * std::f64::consts::PI;
+    if k < 1e-9 {
+        -four_pi.ln()
+    } else {
+        k.ln() - four_pi.ln() - (k + (-(-2.0 * k).exp()).ln_1p() - std::f64::consts::LN_2)
+    }
+}
+
+/// The minimum of `f` near `x0` by Nelder and Mead's simplex search, from a
+/// simplex of side `step`, over at most `iterations` steps: the point and
+/// `f` there.
+fn nelder_mead<const N: usize>(
+    x0: [f64; N],
+    step: f64,
+    iterations: usize,
+    f: impl Fn(&[f64; N]) -> f64,
+) -> Option<([f64; N], f64)> {
+    let mut points: Vec<([f64; N], f64)> = (0..=N)
+        .map(|i| {
+            let mut p = x0;
+            if i > 0 {
+                p[i - 1] += step;
+            }
+            (p, f(&p))
+        })
+        .collect();
+    let toward = |a: &[f64; N], b: &[f64; N], t: f64| -> [f64; N] {
+        std::array::from_fn(|j| a[j] + t * (b[j] - a[j]))
+    };
+    for _ in 0..iterations {
+        points.sort_by(|a, b| a.1.total_cmp(&b.1));
+        if (points[N].1 - points[0].1).abs() <= 1e-15 * points[0].1.abs().max(1e-300) {
+            break;
+        }
+        let centroid: [f64; N] =
+            std::array::from_fn(|j| points[..N].iter().map(|p| p.0[j]).sum::<f64>() / N as f64);
+        let worst = points[N];
+        let reflected = toward(&centroid, &worst.0, -1.0);
+        let fr = f(&reflected);
+        if fr < points[0].1 {
+            let expanded = toward(&centroid, &worst.0, -2.0);
+            let fe = f(&expanded);
+            points[N] = if fe < fr {
+                (expanded, fe)
+            } else {
+                (reflected, fr)
+            };
+        } else if fr < points[N - 1].1 {
+            points[N] = (reflected, fr);
+        } else {
+            let contracted = toward(&centroid, &worst.0, 0.5);
+            let fc = f(&contracted);
+            if fc < worst.1 {
+                points[N] = (contracted, fc);
+            } else {
+                let best = points[0].0;
+                for p in points.iter_mut().skip(1) {
+                    p.0 = toward(&best, &p.0, 0.5);
+                    p.1 = f(&p.0);
+                }
+            }
+        }
+    }
+    points
+        .into_iter()
+        .filter(|p| p.1.is_finite())
+        .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
 /// The default [`WeightWindowBounds::crossing_factor`]. Over the benchmark
@@ -1239,6 +1432,7 @@ impl WeightWindowBounds {
         for lobe in self.direction_lobes.iter_mut().flatten().flatten() {
             lobe.concentration = snapped_to_grid(lobe.concentration);
             lobe.scale = snapped_to_grid(lobe.scale);
+            lobe.share = snapped_to_grid(lobe.share);
             let mean = lobe
                 .mean
                 .map(|c| (c * WINDOW_GRID_STEPS).round() / WINDOW_GRID_STEPS);
@@ -1324,10 +1518,12 @@ impl WeightWindowBounds {
                     && lobe.concentration > 0.0
                     && lobe.concentration.is_finite()
                     && lobe.scale > 0.0
-                    && lobe.scale.is_finite())
+                    && lobe.scale.is_finite()
+                    && lobe.share > 0.0
+                    && lobe.share < 1.0)
                 {
                     return Err(format!(
-                        "a direction lobe needs a unit mean and a finite, positive concentration and scale, got {lobe:?}"
+                        "a direction lobe needs a unit mean, a finite, positive concentration and scale, and a share between 0 and 1, got {lobe:?}"
                     ));
                 }
             }
@@ -2227,12 +2423,13 @@ struct SavedWindows {
 /// [`WeightWindowBounds::direction_lobes`]): a bin without one has a
 /// concentration of 0.
 #[cfg(feature = "arrow")]
-const LOBE_COLUMNS: [&str; 5] = [
+const LOBE_COLUMNS: [&str; 6] = [
     "lobe_mean_x",
     "lobe_mean_y",
     "lobe_mean_z",
     "lobe_concentration",
     "lobe_scale",
+    "lobe_share",
 ];
 
 #[cfg(feature = "arrow")]
@@ -2285,6 +2482,7 @@ impl WeightWindowBounds {
                 column(&|l| l.mean[2]),
                 column(&|l| l.concentration),
                 column(&|l| l.scale),
+                column(&|l| l.share),
             ];
             for (name, v) in LOBE_COLUMNS.iter().zip(values) {
                 fields.push(Field::new(*name, DataType::Float64, false));
@@ -2320,7 +2518,8 @@ impl WeightWindowBounds {
             serde_json::from_str(&json).map_err(|e| format!("unreadable weight windows: {e}"))?;
         let (mut lower_bounds, mut upper_bounds) = (Vec::new(), Vec::new());
         let mut window_error: Option<Vec<f64>> = None;
-        let mut lobe_columns: Option<[Vec<f64>; 5]> = None;
+        let mut lobe_columns: Option<[Vec<f64>; 6]> = None;
+        let mut lobe_found = [false; LOBE_COLUMNS.len()];
         for batch in reader {
             let batch = batch.map_err(|e| e.to_string())?;
             for (d, name) in LOBE_COLUMNS.iter().enumerate() {
@@ -2328,6 +2527,7 @@ impl WeightWindowBounds {
                     .column_by_name(name)
                     .and_then(|c| c.as_any().downcast_ref::<Float64Array>())
                 {
+                    lobe_found[d] = true;
                     lobe_columns.get_or_insert_with(Default::default)[d]
                         .extend(column.values().iter().take(column.len()));
                 }
@@ -2351,6 +2551,13 @@ impl WeightWindowBounds {
                 out.extend(column.values().iter().take(column.len()));
             }
         }
+        if let (Some(_), Some(d)) = (&lobe_columns, lobe_found.iter().position(|&f| !f)) {
+            return Err(format!(
+                "the weight windows' direction lobes have no {} column: they were written before \
+                 lobes carried their share of the importance; generate the windows again",
+                LOBE_COLUMNS[d]
+            ));
+        }
         let windows = Self {
             mesh: saved.mesh,
             particle: saved.particle,
@@ -2372,6 +2579,7 @@ impl WeightWindowBounds {
                             mean: [c[0][b], c[1][b], c[2][b]],
                             concentration: c[3][b],
                             scale: c[4][b],
+                            share: c[5][b],
                         })
                     })
                     .collect()
@@ -2392,7 +2600,7 @@ impl WeightWindowBounds {
 mod tests {
     use super::{
         DirectionLobe, WeightWindowBounds, WeightWindowGeneratorDeGVR, AUTO_GROUPS_PER_DECADE,
-        GROUP_WINDOW_MAX_RELATIVE_ERROR, LOBE_MAX_RAISE, LOBE_SHARE,
+        GROUP_WINDOW_MAX_RELATIVE_ERROR, LOBE_MAX_RAISE, LOBE_MAX_SHARE,
     };
     use yamc_particle::ParticleType;
     use yamc_tallies::RegularRectangularMesh;
@@ -2439,6 +2647,7 @@ mod tests {
                 mean: [0.0, 0.0, 1.0],
                 concentration: 10.0,
                 scale: 2.0,
+                share: 0.5,
             }),
             None,
             None,
@@ -2465,6 +2674,7 @@ mod tests {
                             mean: [0.0, 0.0, 1.0],
                             concentration: 4.0,
                             scale: 1.5,
+                            share: 0.7,
                         })
                     })
                     .collect(),
@@ -2501,6 +2711,7 @@ mod tests {
             mean,
             concentration,
             scale,
+            share: 0.5,
         };
         let mut a = WeightWindowBounds {
             direction_lobes: Some(vec![
@@ -3339,14 +3550,18 @@ mod tests {
     /// Sums over entries for [`DirectionLobe::fit`]: `n` directions even
     /// over the sphere, each entering with weight `entering(d)` and scoring
     /// that times `importance(d)`.
+    /// The sums a bin's entries leave in a direction tally (see
+    /// [`DirectionLobe::fit`]), for `n` directions drawn evenly, each
+    /// entering with weight `entering(d)` and scoring that times
+    /// `importance(d)`.
     fn lobe_sums(
         n: usize,
         entering: impl Fn([f64; 3]) -> f64,
         importance: impl Fn([f64; 3]) -> f64,
-    ) -> ([f64; 3], f64, [f64; 3], f64) {
+    ) -> [f64; yamc_tallies::importance::DIRECTION_SUMS] {
         use rand::{RngExt, SeedableRng};
         let mut rng = rand::rngs::StdRng::seed_from_u64(7);
-        let (mut sd, mut s, mut wd, mut w) = ([0.0; 3], 0.0, [0.0; 3], 0.0);
+        let mut sums = [0.0; yamc_tallies::importance::DIRECTION_SUMS];
         for _ in 0..n {
             let mu: f64 = 2.0 * rng.random::<f64>() - 1.0;
             let phi = std::f64::consts::TAU * rng.random::<f64>();
@@ -3355,13 +3570,28 @@ mod tests {
             let weight = entering(d);
             let score = weight * importance(d);
             for a in 0..3 {
-                sd[a] += score * d[a];
-                wd[a] += weight * d[a];
+                sums[a] += score * d[a];
+                sums[4 + a] += weight * d[a];
             }
-            s += score;
-            w += weight;
+            sums[3] += score;
+            sums[7] += weight;
+            for (i, (a, b)) in [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)]
+                .into_iter()
+                .enumerate()
+            {
+                sums[8 + i] += score * d[a] * d[b];
+            }
         }
-        (sd, s, wd, w)
+        sums
+    }
+
+    /// An importance of `share` lobe of concentration `k` about `peak`, the
+    /// rest even, over its average over directions.
+    fn lobed(share: f64, k: f64, peak: [f64; 3]) -> impl Fn([f64; 3]) -> f64 {
+        move |d| {
+            let g = 2.0 * k * (k * (dot(peak, d) - 1.0)).exp() / (1.0 - (-2.0 * k).exp());
+            (1.0 - share) + share * g
+        }
     }
 
     fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -3371,37 +3601,110 @@ mod tests {
     #[test]
     fn a_lobe_points_where_the_importance_peaks_whichever_way_particles_enter() {
         let peak = [1.0 / 2f64.sqrt(), 1.0 / 2f64.sqrt(), 0.0];
-        let importance = |d: [f64; 3]| (5.0 * (dot(peak, d) - 1.0)).exp();
+        let importance = lobed(0.6, 5.0, peak);
         // Entering evenly.
-        let (sd, s, wd, w) = lobe_sums(400_000, |_| 1.0, importance);
-        let lobe = DirectionLobe::fit(sd, s, wd, w).expect("a lobe");
+        let lobe = DirectionLobe::fit(&lobe_sums(400_000, |_| 1.0, &importance)).expect("a lobe");
         assert!(dot(lobe.mean, peak) > 0.999, "{lobe:?}");
         assert!((lobe.concentration / 5.0 - 1.0).abs() < 0.05, "{lobe:?}");
-        // Averaged over even entries, the lobe's density is 1.
+        assert!((lobe.share - 0.6).abs() < 0.03, "{lobe:?}");
+        // Averaged over even entries, the importance is its average.
         assert!((lobe.scale - 1.0).abs() < 0.02, "{lobe:?}");
         // Entering mostly along +z: the lobe is the importance's, not the
         // entries', and its average over the entries is below its average
         // over all directions, since they head away from it.
-        let (sd, s, wd, w) = lobe_sums(400_000, |d| (3.0 * (d[2] - 1.0)).exp(), importance);
-        let lobe = DirectionLobe::fit(sd, s, wd, w).expect("a lobe");
+        let lobe = DirectionLobe::fit(&lobe_sums(
+            400_000,
+            |d| (3.0 * (d[2] - 1.0)).exp(),
+            &importance,
+        ))
+        .expect("a lobe");
         assert!(dot(lobe.mean, peak) > 0.995, "{lobe:?}");
         assert!((lobe.concentration / 5.0 - 1.0).abs() < 0.1, "{lobe:?}");
+        assert!((lobe.share - 0.6).abs() < 0.05, "{lobe:?}");
         // 1 - a + a 4 pi C(3) C(5) / C(|3 z + 5 peak|), C(k) = k / (4 pi sinh k).
         let k3 = 34f64.sqrt();
         let entering = 15.0 / k3 * k3.sinh() / (3f64.sinh() * 5f64.sinh());
-        let expected = 1.0 - LOBE_SHARE + LOBE_SHARE * entering;
+        let expected = 1.0 - 0.6 + 0.6 * entering;
         assert!(expected < 0.8);
         assert!(
-            (lobe.scale / expected - 1.0).abs() < 0.03,
+            (lobe.scale / expected - 1.0).abs() < 0.05,
             "{lobe:?} {expected}"
         );
     }
 
+    /// Importances whose scores head about the same way on average, a wide
+    /// lobe carrying nearly all of it and a narrow one carrying under half,
+    /// are told apart by the scores' second moment (#88).
+    #[test]
+    fn a_lobe_share_is_told_apart_from_its_concentration() {
+        let z = [0.0, 0.0, 1.0];
+        for (share, k) in [(0.9, 3.0), (0.4, 15.0), (0.5, 8.0)] {
+            let lobe = DirectionLobe::fit(&lobe_sums(400_000, |_| 1.0, lobed(share, k, z)))
+                .expect("a lobe");
+            assert!(dot(lobe.mean, z) > 0.999, "{share} {k}: {lobe:?}");
+            assert!((lobe.share - share).abs() < 0.04, "{share} {k}: {lobe:?}");
+            assert!(
+                (lobe.concentration / k - 1.0).abs() < 0.1,
+                "{share} {k}: {lobe:?}"
+            );
+        }
+        // All lobe: the share stops at its most.
+        let lobe =
+            DirectionLobe::fit(&lobe_sums(400_000, |_| 1.0, lobed(1.0, 6.0, z))).expect("a lobe");
+        assert_eq!(lobe.share, LOBE_MAX_SHARE);
+    }
+
+    /// Windows saved with lobes before they carried a share are refused,
+    /// naming the missing column, not read with lobes it would have to make
+    /// up.
+    #[cfg(feature = "arrow")]
+    #[test]
+    fn lobes_saved_without_a_share_are_refused() {
+        use arrow_array::RecordBatch;
+        let mut w = wwb(vec![0.1; 4], vec![0.5; 4], None);
+        w.direction_lobes = Some(vec![
+            Some(DirectionLobe {
+                mean: [0.0, 0.0, 1.0],
+                concentration: 10.0,
+                scale: 2.0,
+                share: 0.5,
+            }),
+            None,
+            None,
+            None,
+        ]);
+        let bytes = w.to_arrow_bytes(None).unwrap();
+        assert!(WeightWindowBounds::from_arrow_bytes(&bytes).is_ok());
+        // The same file without the lobe_share column.
+        let reader =
+            arrow_ipc::reader::FileReader::try_new(std::io::Cursor::new(&bytes), None).unwrap();
+        let schema = reader.schema();
+        let keep: Vec<usize> = (0..schema.fields().len())
+            .filter(|&i| schema.field(i).name() != "lobe_share")
+            .collect();
+        let schema = std::sync::Arc::new(schema.project(&keep).unwrap());
+        let mut old = Vec::new();
+        let mut writer = arrow_ipc::writer::FileWriter::try_new(&mut old, &schema).unwrap();
+        for batch in reader {
+            let batch: RecordBatch = batch.unwrap().project(&keep).unwrap();
+            writer.write(&batch).unwrap();
+        }
+        writer.finish().unwrap();
+        drop(writer);
+        let err = WeightWindowBounds::from_arrow_bytes(&old).unwrap_err();
+        assert!(err.contains("no lobe_share column"), "{err}");
+    }
+
     #[test]
     fn an_importance_even_over_directions_gets_no_lobe() {
-        let (sd, s, wd, w) = lobe_sums(100_000, |d| 1.0 + 0.5 * d[0], |_| 2.0);
-        assert_eq!(DirectionLobe::fit(sd, s, wd, w), None);
-        assert_eq!(DirectionLobe::fit([0.0; 3], 0.0, [0.0; 3], 1.0), None);
+        let sums = lobe_sums(100_000, |d| 1.0 + 0.5 * d[0], |_| 2.0);
+        assert_eq!(DirectionLobe::fit(&sums), None);
+        let mut sums = [0.0; yamc_tallies::importance::DIRECTION_SUMS];
+        sums[7] = 1.0;
+        assert_eq!(DirectionLobe::fit(&sums), None);
+        // A lobe carrying a twentieth of the importance is none.
+        let sums = lobe_sums(400_000, |_| 1.0, lobed(0.05, 10.0, [0.0, 0.0, 1.0]));
+        assert_eq!(DirectionLobe::fit(&sums), None);
     }
 
     #[test]
@@ -3411,6 +3714,7 @@ mod tests {
             mean: [0.0, 0.6, 0.8],
             concentration: 20.0,
             scale: 1.0,
+            share: 0.7,
         };
         let mut rng = rand::rngs::StdRng::seed_from_u64(11);
         let n = 400_000;
@@ -3419,7 +3723,7 @@ mod tests {
             let d = lobe.sample(&mut rng);
             assert!((dot(d, d) - 1.0).abs() < 1e-9);
             let w = 1.0 / lobe.importance(d);
-            assert!(w <= 1.0 / (1.0 - LOBE_SHARE) + 1e-12);
+            assert!(w <= 1.0 / (1.0 - lobe.share) + 1e-12);
             weight += w;
             if dot(d, lobe.mean) > 0.9 {
                 cone += w;
@@ -3430,16 +3734,17 @@ mod tests {
         // over the sphere's, (1 - 0.9) / 2.
         assert!((weight / n as f64 - 1.0).abs() < 0.01);
         assert!((cone / n as f64 / 0.05 - 1.0).abs() < 0.02);
-        // The draws in the cone: half from the lobe, of which 1 - e^(-k (1 -
-        // 0.9)) over 1 - e^(-2k) fall in it, and half even, of which 0.05.
+        // The draws in the cone: the share from the lobe, of which
+        // 1 - e^(-k (1 - 0.9)) over 1 - e^(-2k) fall in it, and the rest
+        // even, of which 0.05.
         let k = lobe.concentration;
-        let expected = LOBE_SHARE * (1.0 - (-k * 0.1).exp()) / (1.0 - (-2.0 * k).exp())
-            + (1.0 - LOBE_SHARE) * 0.05;
+        let expected = lobe.share * (1.0 - (-k * 0.1).exp()) / (1.0 - (-2.0 * k).exp())
+            + (1.0 - lobe.share) * 0.05;
         assert!((in_lobe as f64 / n as f64 - expected).abs() < 0.005);
         // A window toward the lobe is lower, away from it higher, bounded.
         assert!(lobe.window_factor(lobe.mean) < 0.1);
         let away = lobe.window_factor([0.0, -0.6, -0.8]);
-        assert!(away > 1.0 && away <= 1.0 / (1.0 - LOBE_SHARE) + 1e-12);
+        assert!(away > 1.0 && away <= LOBE_MAX_RAISE);
     }
 
     #[test]
@@ -3451,6 +3756,7 @@ mod tests {
             mean: [0.0, 0.0, 1.0],
             concentration: 50.0,
             scale: 3.0,
+            share: 0.5,
         };
         let mut w = wwb(vec![0.1; 4], vec![0.5; 4], None);
         w.direction_lobes = Some(vec![Some(lobe), None, None, None]);
@@ -3476,14 +3782,25 @@ mod tests {
     }
 
     #[test]
-    fn a_lobe_raises_a_window_at_most_twofold() {
+    fn a_lobe_raises_a_window_at_most_twofold_and_as_its_even_share_allows() {
+        // A lobe carrying under half the importance raises a window no
+        // further than the importance behind it over its average,
+        // 1 / (1 - share).
+        let weak = DirectionLobe {
+            mean: [0.0, 0.0, 1.0],
+            concentration: 15.0,
+            scale: 6.5,
+            share: 0.2,
+        };
+        assert_eq!(weak.window_factor([0.0, 0.0, -1.0]), 1.25);
         // A bin whose entering particles head along its lobe (the bin by a
-        // point source): the model's importance off the lobe is a sixth of
+        // point source): the model's importance off the lobe is a 26th of
         // their average, and the window there rises only twofold.
         let lobe = DirectionLobe {
             mean: [0.0, 0.0, 1.0],
             concentration: 15.0,
             scale: 6.5,
+            share: 0.75,
         };
         assert_eq!(lobe.window_factor([1.0, 0.0, 0.0]), LOBE_MAX_RAISE);
         assert_eq!(lobe.window_factor([0.0, 0.0, -1.0]), LOBE_MAX_RAISE);

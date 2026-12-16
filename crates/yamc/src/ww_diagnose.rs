@@ -1924,6 +1924,7 @@ mod tests {
             mean: [1.0, 0.0, 0.0],
             concentration: 40.0,
             scale: 1.5,
+            share: 0.5,
         });
         photon.direction_lobes = Some(lobes);
         let f = check_score_origins(&origins, &[&neutron, &photon], &labels);

@@ -815,6 +815,7 @@ def test_chosen_mesh_refines_under_the_probe_windows():
     assert lobes["bins"] == sum(lobe is not None for lobe in windows.direction_lobes)
     if lobes["bins"]:
         assert 1 <= lobes["median_concentration"] <= lobes["max_concentration"] <= 1000
+        assert 0.1 <= lobes["median_share"] <= 0.9
 
 
 @requires_data
@@ -2220,17 +2221,19 @@ def test_direction_lobes_round_trip_and_are_checked(tmp_path):
     mesh = yamc.RegularRectangularMesh(lower_left=[0, 0, 0], upper_right=[2, 1, 1], shape=[2, 1, 1])
     windows = yamc.WeightWindowBounds(mesh=mesh, lower_bounds=[0.5, 0.1], energy_bins=None)
     assert windows.direction_lobes is None
-    windows.direction_lobes = [((0.0, 0.6, 0.8), 12.0, 1.5), None]
+    windows.direction_lobes = [((0.0, 0.6, 0.8), 12.0, 1.5, 0.7), None]
     path = tmp_path / "lobes.arrow"
     windows.to_arrow(str(path))
     back = yamc.WeightWindowBounds.from_arrow(str(path)).direction_lobes
     assert back[1] is None
-    mean, concentration, scale = back[0]
+    mean, concentration, scale, share = back[0]
     assert mean == pytest.approx((0.0, 0.6, 0.8))
-    assert (concentration, scale) == pytest.approx((12.0, 1.5))
-    windows.direction_lobes = [((1.0, 0.0, 0.0), 20.0, 1.0), None]
+    assert (concentration, scale, share) == pytest.approx((12.0, 1.5, 0.7))
+    windows.direction_lobes = [((1.0, 0.0, 0.0), 20.0, 1.0, 0.5), None]
     with pytest.raises(ValueError, match="unit mean"):
-        windows.direction_lobes = [((0.0, 0.0, 2.0), 5.0, 1.0), None]
+        windows.direction_lobes = [((0.0, 0.0, 2.0), 5.0, 1.0, 0.5), None]
+    with pytest.raises(ValueError, match="share between 0 and 1"):
+        windows.direction_lobes = [((0.0, 0.0, 1.0), 5.0, 1.0, 1.0), None]
     with pytest.raises(ValueError, match="one per bin"):
         windows.direction_lobes = [None]
     # A failed set keeps the lobes it had.
@@ -2272,7 +2275,7 @@ def test_a_source_is_not_sent_into_its_lobe():
         return model.simulate_transport(total_particles=20_000, seed=3)["detector"]
 
     even = run(None)
-    aimed = run(((1.0, 0.0, 0.0), 50.0, 1.0))
+    aimed = run(((1.0, 0.0, 0.0), 50.0, 1.0, 0.5))
     assert even.mean[0] > 0
     assert aimed.mean[0] == pytest.approx(even.mean[0], rel=1e-9)
     assert aimed.standard_deviation[0] == pytest.approx(even.standard_deviation[0], rel=1e-6)
@@ -2306,7 +2309,7 @@ def test_photons_a_neutron_makes_are_sent_into_their_lobe_unbiased():
         return model.simulate_transport(total_particles=20_000, seed=5)["photons"]
 
     even = run(None)
-    aimed = run(((0.0, 0.0, 1.0), 10.0, 1.0))
+    aimed = run(((0.0, 0.0, 1.0), 10.0, 1.0, 0.5))
     for b in range(2):
         sigma = math.hypot(even.standard_deviation[b], aimed.standard_deviation[b])
         assert abs(even.mean[b] - aimed.mean[b]) < 4 * sigma, (b, even.mean[b], aimed.mean[b])

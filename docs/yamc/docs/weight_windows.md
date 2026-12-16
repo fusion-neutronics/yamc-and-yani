@@ -964,19 +964,29 @@ Windows from importances (the default) therefore learn each bin's importance
 by direction too. Over the entries into a bin and the turns within it (a
 collision that changes a particle's direction), the importance pass sums the
 score each went on to make times its direction, and the weight it entered
-with times its direction. Each sum is fitted with a von Mises-Fisher
-distribution, a mean direction and a concentration, and their ratio gives a
-lobe: the importance toward a direction ``u`` is ``0.5 + 0.5 g(u)`` of the
-bin's average over directions, ``g`` the lobe's density relative to an even
-one. A bin whose importance is nearly even over directions, or which fewer
-than 30 scores credited, gets no lobe.
+with times its direction. The importance is modelled as a lobe: toward a
+direction ``u`` it is ``(1 - a) + a g(u)`` of the bin's average over
+directions, ``g`` a von Mises-Fisher density (a mean direction and a
+concentration) relative to an even one, and ``a`` the lobe's share. The
+entering weights' directions are fitted with a von Mises-Fisher distribution;
+weighting them by the importance gives the scores' directions, and the lobe
+is fitted so that their mean and the mean of their outer product (a third
+sum, of the score times the direction's outer product) match the scores'.
+The mean alone cannot tell the share from the concentration: a wide lobe
+carrying all the importance and a narrow one carrying part of it move the
+scores' mean alike, and the spread about it tells them apart. The share is
+measured per bin, between 0.1 and 0.9. A bin whose lobe would carry less
+than a tenth of its importance, whose importance is nearly even over
+directions, or which fewer than 30 scores credited, gets no lobe.
 
 A lobe acts in two ways.
 
 - **The window depends on the direction.** A particle heading into the lobe
   meets a lower bound lowered by the importance there, so it is not rouletted
   up to a weight far above what its path is worth; one heading away meets a
-  window raised, at most twofold. Toward the lobe the upper bound stays: copies
+  window raised, at most twofold and at most by ``1 / (1 - a)``, the
+  importance behind the lobe over its average. Toward the lobe the upper
+  bound stays: copies
   split from a particle head the same way until their next collision, and
   along a duct, where the lobe points, they reach the tally together, the time
   of many particles for the variance of one.
@@ -990,26 +1000,29 @@ A lobe acts in two ways.
 ```python
 windows = model.generate_weight_windows()
 for w in windows:
-    print(w.particle, w.generation["importance"]["lobes"])  # bins with a lobe, concentrations
-    w.to_vtkhdf(f"{w.particle}.vtkhdf")  # lobe_direction, lobe_concentration, lobe_scale
+    print(w.particle, w.generation["importance"]["lobes"])  # bins with a lobe, concentrations, shares
+    w.to_vtkhdf(f"{w.particle}.vtkhdf")  # lobe_direction, lobe_concentration, lobe_scale, lobe_share
 # One window for every direction instead:
 for w in windows:
     w.direction_lobes = None
 ```
 
 ``direction_lobes`` holds, per bin, ``None`` or ``(mean, concentration,
-scale)``: the unit direction the importance peaks in, how narrow the lobe is
-(it falls by e at about ``sqrt(2 / concentration)`` radians from the peak),
-and the importance averaged over the directions particles entered the bin
-with, over its average over all directions. ``to_vtkhdf`` writes the lobes'
-directions as a vector field (arrows in ParaView's Glyph filter), with their
-concentrations and scales. When ``scores_from_roulette_survivors`` still
+scale, share)``: the unit direction the importance peaks in, how narrow the
+lobe is (it falls by e at about ``sqrt(2 / concentration)`` radians from the
+peak), the importance averaged over the directions particles entered the bin
+with, over its average over all directions, and the share of the importance
+the lobe carries. ``to_vtkhdf`` writes the lobes' directions as a vector
+field (arrows in ParaView's Glyph filter), with their concentrations, scales
+and shares. When ``scores_from_roulette_survivors`` still
 fires, its suggestion says whether the worst bin has a lobe: with one, a
 longer generation sharpens it; without, the bin had too few scores.
 
 Over the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md)
 (default windows, three runs of 30 s on 16 threads, figures of merit per CPU
-second, pooled), the same windows with their lobes and without
+second, pooled), with lobes that carried a fixed half of the importance (the
+first version, before the share was measured), the same windows with their
+lobes and without
 (``direction_lobes = None``), so the two columns differ only in what the
 lobes do in transport:
 
@@ -1068,16 +1081,51 @@ case where the windows gain least (see
 [the benchmarks](weight_window_benchmarks.md)), and the offset ducts' runs
 turned heavy-tailed (the coupled duct's photon runs spread from 0.18 to 2.0).
 
+The share was first fixed at one half. Measured per bin it is mostly
+higher: in the median bin the lobe carries 0.7 to 0.9 of the importance,
+depending on the case, and in a tenth of the bins less than 0.3 to 0.6. On
+default windows from three generations per
+case (seeds 1 to 3, 120 s on 16 threads), each run 1,000 times for 20,000
+histories on one thread, the same windows with lobes fitted with a measured
+share, with the fixed half, and without lobes (figures of merit per CPU
+second, the three generations' runs pooled):
+
+| Case | Measured share | Fixed half | No lobes |
+|---|---|---|---|
+| Coupled offset duct, photon detector | 7.3 | 4.2 | 4.7 |
+| Coupled offset duct, neutron detector | 4.2 | 3.3 | 3.6 |
+| Photon offset duct | 196 | 126 | 124 |
+| Neutron offset duct | 8.3 | 7.7 | 7.6 |
+| Photon dogleg | 103 | 105 | 92 |
+| Steel and water, coupled, neutron detector | 41 | 40 | 39 |
+| Steel and water, coupled, photon detector | 15.3 | 14.2 | 14.4 |
+
+The measured shares lower the windows further toward a lobe and send more
+of the particles heading away from it to roulette: 3% to 9% less CPU per
+history than the fixed half. The means agree within two standard errors.
+
 A lobe raises a window at most twofold. Unbounded, a bin by the neutron
 offset duct's source with a narrow lobe raised the window of the neutrons
 heading away from it 13-fold, and that generation lost (3.1 against 5.0);
 with the bound it gains (5.9). The bound costs the coupled duct about half
 its photon gain in the generation that gained most (2.0 against 3.95), as
-there a strong raise toward the walls is right.
+there a strong raise toward the walls is right. With the share measured, the
+importance behind a lobe bounds the raise too, at ``1 / (1 - a)``. Bounded by
+that alone (up to tenfold), the windows above gained at most 4% (on the
+neutron and photon offset ducts) and lost 2% to 14% on the other five
+figures, the most on the coupled duct's photons, so the twofold bound
+stays.
 
 A source's particles are not sent into their birth bin's lobe. Tried on the
-unbounded windows, it lost 4x on the photon offset duct (1.1 against 4.3), a
-quarter on the coupled duct's photons, and gained nowhere.
+unbounded windows with a fixed share, it lost 4x on the photon offset duct
+(1.1 against 4.3), a quarter on the coupled duct's photons, and gained
+nowhere. With measured shares and the twofold bound, on six generations per
+case (each window set run 1,000 times as above, pooled), it no longer loses
+4x but does not pay reliably either: the neutron offset duct lost 12%, the
+coupled duct's photons gained 4%, its neutrons 46% and the photon offset
+duct 20%, and from one generation to the next it ranged from 0.6 to 2.3 of
+the windows without it, the coupled duct's neutron mean sitting 0.9% (two
+standard errors) lower.
 
 ### Aimed scatters
 
