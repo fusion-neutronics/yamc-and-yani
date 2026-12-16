@@ -351,6 +351,8 @@ fn fe56_contribution(data: &Path, n: usize, spectra: [usize; 2]) -> f64 {
     let b = results
         .uncertainty_breakdown(id, "Mn56", 2)
         .expect("asked for");
+    // Ranked by what each gives Mn56, not by its reach over the inventory.
+    assert!(b.contributors.windows(2).all(|w| w[0].3 >= w[1].3));
     b.contributors
         .iter()
         .find(|(s, n, r, _)| s == "cross_sections" && n == "Fe56" && r.is_none())

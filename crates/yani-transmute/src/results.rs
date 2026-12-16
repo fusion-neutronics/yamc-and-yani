@@ -227,7 +227,7 @@ pub struct CollapseInputs {
 /// resampled, and `unattributed` what their sum leaves: interaction between
 /// sources and sampling noise, small when the attribution is sound.
 /// `contributors` is first order, `(source, nuclide, reaction, variance)`,
-/// largest reach first; see [`crate::uncertainty::Attribution`].
+/// the largest for this nuclide first; see [`crate::uncertainty::Attribution`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UncertaintyBreakdown {
     pub variance: f64,
@@ -590,7 +590,9 @@ impl TransmutationResults {
             })
             .collect();
         let unattributed = variance - by_source.values().sum::<f64>();
-        let contributors = attribution
+        // The run keeps its contributors in order of their reach over every
+        // nuclide; a breakdown ranks them by what they give this one.
+        let mut contributors: Vec<_> = attribution
             .contributors
             .iter()
             .filter_map(|c| {
@@ -598,6 +600,7 @@ impl TransmutationResults {
                 Some((c.source.clone(), c.nuclide.clone(), c.reaction.clone(), v))
             })
             .collect();
+        contributors.sort_by(|a, b| b.3.total_cmp(&a.3));
         let linearity = attribution
             .linearity
             .iter()
