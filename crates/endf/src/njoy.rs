@@ -304,9 +304,9 @@ acer / %%%%%%%%%%%%%%%%%%%%%%%% Write out in ACE format %%%%%%%%%%%%%%%%%%%%%%%%
 
 /// What runs the decks, as a release's provenance records it: rustjoy, a
 /// Rust port of NJOY2016 that writes the same tapes as NJOY2016 2016.80 (LANL
-/// commit ab27c64) byte for byte, at the commit the workspace locks. A test
-/// keeps this in step with `Cargo.lock`.
-pub const ENGINE: &str = "rustjoy 0.5.0 (404f98c), NJOY2016 2016.80";
+/// commit ab27c64) byte for byte, at the commit the workspace locks. Tests
+/// keep this in step with `Cargo.lock` and with rustjoy's version constants.
+pub const ENGINE: &str = "rustjoy 0.5.0 (5fc0b11), NJOY2016 2016.80";
 
 /// How many threads a deck runs with unless told otherwise: one per CPU.
 fn all_cpus() -> usize {
@@ -1287,6 +1287,17 @@ mod tests {
         assert_eq!(library_name(2), "JEFF");
         assert_eq!(library_name(17), "TENDL");
         assert_eq!(library_name(99), "Unknown");
+    }
+
+    #[cfg(feature = "njoy")]
+    #[test]
+    fn the_engine_has_rustjoys_versions() {
+        let prefix = format!("rustjoy {} (", rustjoy::VERSION);
+        let suffix = format!("), NJOY2016 {}", rustjoy::NJOY_VERSION);
+        assert!(
+            ENGINE.starts_with(&prefix) && ENGINE.ends_with(&suffix),
+            "ENGINE says {ENGINE:?}, but rustjoy says {prefix}...{suffix}"
+        );
     }
 
     #[test]

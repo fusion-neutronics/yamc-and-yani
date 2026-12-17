@@ -4949,7 +4949,7 @@ dependencies = [
 [[package]]
 name = "rustjoy"
 version = "0.5.0"
-source = "git+https://github.com/nuclidahq/rustjoy?rev=404f98c386be12286ebc3843eecf16add6b1d392#404f98c386be12286ebc3843eecf16add6b1d392"
+source = "git+https://github.com/nuclidahq/rustjoy?rev=5fc0b11c8c4df87c37bd2ca3e9dbfb98ff5c4986#5fc0b11c8c4df87c37bd2ca3e9dbfb98ff5c4986"
 
 [[package]]
 name = "rustls"
