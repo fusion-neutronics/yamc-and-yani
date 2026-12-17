@@ -58,7 +58,8 @@ pub struct ThermalSource<'a> {
     pub ace_name: &'a str,
     /// ACER's number of atom types in a mixed moderator.
     pub nmix: u32,
-    pub njoy_exec: &'a str,
+    /// Threads each NJOY run may use. The table does not depend on it.
+    pub threads: usize,
     /// The most NJOY runs to have going at once. The temperatures are split
     /// into this many runs when there are enough of them (see
     /// [`njoy_runs`]); the merged table is the one a single run makes.
@@ -807,8 +808,9 @@ fn run_njoy(
     temperatures: &[f64],
 ) -> Result<RunOutput, String> {
     let run = || -> Result<RunOutput, Box<dyn Error>> {
-        // NJOY works in a directory of its own inside the output directory,
-        // removed when `work` drops (see `entry::read` for why not /tmp).
+        // NJOY's tapes go to a directory of their own inside the output
+        // directory, removed when `work` drops (see `entry::read` for why
+        // not /tmp).
         let work = endf::njoy::Scratch::new_in(output_dir, source.name)?;
         let options = endf::njoy::ThermalAceOptions {
             temperatures: temperatures.to_vec(),
@@ -816,7 +818,7 @@ fn run_njoy(
             zaids: source.zaids.to_vec(),
             nmix: source.nmix,
             output_dir: work.path().to_path_buf(),
-            njoy_exec: source.njoy_exec.to_string(),
+            threads: source.threads,
             pendf: Some(work.path().join("pendf")),
             ..Default::default()
         };

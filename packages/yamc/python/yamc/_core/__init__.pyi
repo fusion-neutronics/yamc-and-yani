@@ -10974,7 +10974,7 @@ def convert_branching(neutron_files: typing.Sequence[builtins.str], decay_files:
         earlier conversion left there.
     """
 
-def convert_neutron_transport(input_path: builtins.str, output_dir: builtins.str, njoy_exec: builtins.str = 'njoy', temperatures: typing.Optional[typing.Sequence[builtins.float]] = None, library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, covariance: builtins.bool = False) -> builtins.str:
+def convert_neutron_transport(input_path: builtins.str, output_dir: builtins.str, temperatures: typing.Optional[typing.Sequence[builtins.float]] = None, library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, covariance: builtins.bool = False) -> builtins.str:
     r"""
     Convert an ENDF evaluation into the full neutron transport data set.
     
@@ -10992,13 +10992,10 @@ def convert_neutron_transport(input_path: builtins.str, output_dir: builtins.str
     input_path : str
         Path to the ENDF evaluation.
     output_dir : str
-        Directory to write ``{Nuclide}.arrow/`` into. NJOY also works in a
-        hidden directory here, so this disk needs room for its tapes; the
-        directory is removed when the conversion ends.
-    njoy_exec : str
-        The NJOY executable. FENDL needs the IAEA-NDS fork; upstream NJOY does
-        not reproduce the official release, and both builds succeed, so the
-        wrong choice is quiet.
+        Directory to write ``{Nuclide}.arrow/`` into. NJOY's tapes go in a
+        hidden directory here, so this disk needs room for them; the directory
+        is removed when the conversion ends. NJOY is built in (rustjoy), so
+        there is nothing to install.
     temperatures : list[float], optional
         Temperatures in Kelvin. Defaults to NJOY's own default.
     library, data_version, created_utc
@@ -11019,7 +11016,7 @@ def convert_neutron_transport(input_path: builtins.str, output_dir: builtins.str
         Path to the directory written.
     """
 
-def convert_neutron_xs(input_path: builtins.str, output_dir: builtins.str, source_format: builtins.str = 'endf', njoy_exec: builtins.str = 'njoy', temperatures: typing.Optional[typing.Sequence[builtins.float]] = None, library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, covariance: builtins.bool = False) -> builtins.str:
+def convert_neutron_xs(input_path: builtins.str, output_dir: builtins.str, source_format: builtins.str = 'endf', temperatures: typing.Optional[typing.Sequence[builtins.float]] = None, library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, covariance: builtins.bool = False) -> builtins.str:
     r"""
     Convert an evaluation into the cross-section data an activation
     calculation reads.
@@ -11037,19 +11034,16 @@ def convert_neutron_xs(input_path: builtins.str, output_dir: builtins.str, sourc
         An ENDF evaluation, or an ACE table when ``source_format="ace"``.
     output_dir : str
         Directory to write ``{nuclide}.arrow/`` into. With
-        ``source_format="endf"``, NJOY also works in a hidden directory here,
-        so this disk needs room for its tapes; the directory is removed when
-        the conversion ends.
+        ``source_format="endf"``, NJOY's tapes go in a hidden directory here,
+        so this disk needs room for them; the directory is removed when the
+        conversion ends.
     source_format : {"endf", "ace"}
         ``"endf"`` runs NJOY to reconstruct resonances and Doppler broaden,
         which is the documented route and the only one that can reach an
-        arbitrary temperature. ``"ace"`` reads a table you already have and
-        needs no NJOY, at the cost of being stuck with the temperature it was
-        processed at.
-    njoy_exec : str, optional
-        The NJOY executable, for ``source_format="endf"``. Note that FENDL is
-        processed with the IAEA-NDS fork and upstream NJOY does not reproduce
-        the official release; both builds succeed, so the wrong choice is quiet.
+        arbitrary temperature. NJOY is built in (rustjoy, a Rust port of
+        NJOY2016 that writes the same tapes), so there is nothing to install.
+        ``"ace"`` reads a table you already have, at the cost of being stuck
+        with the temperature it was processed at.
     temperatures : list[float], optional
         Temperatures in Kelvin. Defaults to NJOY's own default. Ignored for
         ``source_format="ace"``.
@@ -11322,7 +11316,7 @@ def enriched(fraction: builtins.float, *, target: builtins.str, percent: builtin
         Enriched: An enrichment specification.
     """
 
-def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing.Optional[typing.Sequence[builtins.str]] = None, nuclides: typing.Optional[typing.Sequence[builtins.str]] = None, temperatures: typing.Optional[typing.Sequence[builtins.float]] = None, njoy_exec: typing.Optional[builtins.str] = None, downloads: typing.Optional[builtins.str] = None, carry: typing.Optional[builtins.str] = None) -> dict:
+def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing.Optional[typing.Sequence[builtins.str]] = None, nuclides: typing.Optional[typing.Sequence[builtins.str]] = None, temperatures: typing.Optional[typing.Sequence[builtins.float]] = None, downloads: typing.Optional[builtins.str] = None, carry: typing.Optional[builtins.str] = None) -> dict:
     r"""
     Build a whole nuclear-data library from its evaluated sources into a folder.
     
@@ -11399,10 +11393,6 @@ def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing
     temperatures : list of float, optional
         Neutron temperatures in Kelvin. The default is 250, 293.6, 600, 900, 1200
         and 2500 K. The 0 K grid is always kept.
-    njoy_exec : str, optional
-        The NJOY executable. The default is the ``njoy`` installed beside this
-        Python (``pip install njoy2016``), then the one on PATH. FENDL needs the
-        IAEA-NDS fork of NJOY, and a refusal says how to build it.
     downloads : str, optional
         A folder of source archives fetched by hand, searched first.
     carry : str, optional
@@ -11422,7 +11412,8 @@ def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing
         ``"<particle>/<Name>"`` keys), ``not_converted`` (the evaluations the
         library's recipe declares NJOY cannot process, with the reason each
         failed), ``stale_declarations`` (declared ones that converted after all),
-        ``njoy`` (the NJOY version used, or ``None``), ``chain_nuclides``,
+        ``njoy`` (what processed the neutron and thermal data, or ``None``:
+        NJOY is built in, as rustjoy), ``chain_nuclides``,
         ``manifest_sha256``, ``file_count`` and ``total_bytes``.
     
     Raises
@@ -11431,8 +11422,8 @@ def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing
         An unknown keyword or part, or bad temperatures.
     RuntimeError
         The build cannot start (an extension compiled from uncommitted changes
-        asked for a whole library, the folder or another build in it, the NJOY,
-        the disk space, or source files that need a browser), or did not
+        asked for a whole library, the folder or another build in it, the disk
+        space, or source files that need a browser), or did not
         finish: evaluations that failed and are not declared, a gate that
         failed, or Ctrl-C. Nothing finished is lost, and running again retries
         only what is left. Each failed evaluation's reason is in

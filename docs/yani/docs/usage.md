@@ -1717,10 +1717,6 @@ yani.generate_library("endf-b8.1", "/data/endf-b8.1-few",
   built whole.
 - `temperatures`: in Kelvin, by default 250, 293.6, 600, 900, 1200 and 2500 K.
   The 0 K grid is always kept.
-- `njoy_exec`: the NJOY to run. The default is the `njoy` the
-  [njoy2016](https://shimwell.github.io/wheels) wheel installs beside this
-  Python, then the one on PATH. Only the neutron and thermal parts need NJOY;
-  FENDL needs the IAEA-NDS fork, and the builder refuses any other for it.
 - `downloads`: a folder of source archives fetched by hand, searched first.
 
 Running it again resumes: a folder finished for this release is kept and only the
@@ -1771,7 +1767,8 @@ The returned dict says what the build did:
 - `converted` and `reused`: `"<particle>/<Name>"` keys;
 - `not_converted`: the declared failures, with NJOY's reason for each;
 - `stale_declarations`: declared failures that converted after all;
-- `njoy`: the NJOY version used, or `None`;
+- `njoy`: what processed the neutron and thermal data (NJOY is built in, as
+  rustjoy), or `None` when the build made neither;
 - `chain_nuclides`, `manifest_sha256`, `file_count` and `total_bytes`.
 
 `verify_library` re-hashes the finished folder against its manifest, as for any
@@ -1791,7 +1788,7 @@ time:
 # Cross sections for the rate collapse, from ENDF (needs NJOY) or from ACE.
 yani.convert_neutron_xs(
     input_path="n-026_Fe_056.endf",
-    output_dir="out/", njoy_exec="njoy")
+    output_dir="out/")
 
 # The transmutation network, from decay, fission-yield and neutron evaluations.
 yani.convert_transmutation(

@@ -32,7 +32,7 @@ test-group = 'nuclear-data-cache'
 # every OS. Each took over a minute on windows-latest, together over an hour of
 # runner time; Linux runs them on every pull request and a release runs them
 # everywhere. What does depend on the OS stays in, however slow: the
-# filesystem, the cache, NJOY as a subprocess, cfg-gated code, and the
+# filesystem, the cache, cfg-gated code, and the
 # bit-for-bit `*_reproducibility` checks, whose answer rides on each OS's libm.
 #
 # Exact names, so a renamed test runs again rather than dropping out unseen.

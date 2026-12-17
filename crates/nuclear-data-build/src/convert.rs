@@ -95,8 +95,6 @@ pub struct Options<'a> {
     /// The `converter` stamp every folder records: what built it, from
     /// [`nuclear_data_schema::BuildIdentity::stamp`].
     pub converter: &'a str,
-    /// The NJOY to run for neutron evaluations.
-    pub njoy_exec: &'a str,
     /// Temperatures in Kelvin for the neutron data.
     pub temperatures: &'a [f64],
     /// The particle folders to convert.
@@ -631,8 +629,10 @@ fn convert_one(job: &Job, path: &Path, options: &Options) -> Result<(), String> 
         Particle::Neutron => {
             let source = entry::Source::Endf {
                 path: &job.input,
-                njoy_exec: options.njoy_exec,
                 temperatures: options.temperatures.to_vec(),
+                // One thread: the pool already keeps every CPU busy with
+                // evaluations, and the tapes do not depend on it.
+                threads: 1,
             };
             // Covariance always: downloads are per section, so a reader that
             // never asks for uncertainty never fetches it, and one that does
@@ -669,7 +669,8 @@ fn convert_one(job: &Job, path: &Path, options: &Options) -> Result<(), String> 
                 zaids: &t.zaids,
                 ace_name: t.binding.ace,
                 nmix: t.binding.nmix,
-                njoy_exec: options.njoy_exec,
+                // One thread per run: the table's runs take `slots` workers.
+                threads: 1,
                 runs: job.slots,
             };
             vec![
@@ -714,13 +715,20 @@ fn convert_one(job: &Job, path: &Path, options: &Options) -> Result<(), String> 
 }
 
 // What a conversion is assumed to hold at its peak, from the size of its
-// input file. Fitted by nuclear_data_generation_scripts to two measured
-// points: about 0.7 GB resident on TENDL-2017's typical 4.4 MB files, and
-// about 4 GB at the peak of an ENDF/B-VIII.1 build whose largest file is
-// 40.5 MB. The constant is what a worker holds before it reads anything; the
-// slope is the evaluation and NJOY's work on it.
+// input file. The constant is what a worker holds before it reads anything;
+// the slope is the evaluation and NJOY's work on it, which runs in the same
+// process and keeps every tape in memory (rustjoy), so a conversion holds
+// NJOY's tapes as well as the converter's own data.
+//
+// Size is a poor predictor: it is the resolved resonance region, not the
+// file, that makes the tapes large. Measured on ENDF/B-VIII.1 at the six
+// default temperatures, one thread: U235 (36.6 MB) peaks at 5.7 GB, Ta181
+// (23.2 MB) at 2.2 GB in NJOY alone, and O16, the largest file (42.5 MB),
+// at 0.48 GB. So the slope covers the worst measured, U235, with 8% to
+// spare, and overestimates most others. Refit it from the per-evaluation
+// peaks of a full build.
 pub(crate) const BASE_BYTES: u64 = 200 * 1024 * 1024;
-const BYTES_PER_SOURCE_BYTE: f64 = 0.115 * 1024.0;
+const BYTES_PER_SOURCE_BYTE: f64 = 0.16 * 1024.0;
 
 /// Of the free memory, the share the pool reserves. The rest is headroom for
 /// the estimate being low, which is the direction that kills a build.
@@ -731,7 +739,8 @@ pub(crate) const SAFETY_PERCENT: u64 = 80;
 /// own per run (about 0.4 GB, measured on the largest), and the ACE tables the
 /// converter reads back, which run to about 30 times the evaluation (2.6 GB of
 /// ACE text for H in H2O's 87 MB at 94 temperatures) and are held together
-/// with what is read from them, however the runs split them.
+/// with what is read from them, however the runs split them. H in H2O in 8
+/// runs, NJOY in process, peaks at 9.8 GB, against 10.5 GB estimated.
 fn thermal_cost(source_bytes: u64, runs: usize) -> u64 {
     BASE_BYTES
         + 400 * 1024 * 1024 * runs as u64

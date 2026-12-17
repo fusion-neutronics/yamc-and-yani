@@ -1704,6 +1704,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "lzma-rust2",
+ "rustjoy",
 ]
 
 [[package]]
@@ -4944,6 +4945,11 @@ dependencies = [
  "linux-raw-sys 0.12.1",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "rustjoy"
+version = "0.5.0"
+source = "git+https://github.com/nuclidahq/rustjoy?rev=09c18ddb41ff845749a17186cca7cbd70992fdb0#09c18ddb41ff845749a17186cca7cbd70992fdb0"
 
 [[package]]
 name = "rustls"

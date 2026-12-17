@@ -45,13 +45,16 @@ pub enum Source<'a> {
     /// An ENDF evaluation, reconstructed and broadened by NJOY first. This is
     /// the documented route: it is the only one that can reach an arbitrary
     /// temperature, and the only one a transport conversion could ever use.
-    /// NJOY works in a hidden directory inside the output directory, which is
+    /// NJOY runs in this process (rustjoy, see `endf::njoy::run`), and its
+    /// tapes go to a hidden directory inside the output directory, which is
     /// removed when the conversion returns.
     Endf {
         path: &'a Path,
-        njoy_exec: &'a str,
         /// Temperatures in Kelvin. Empty means NJOY's own default.
         temperatures: Vec<f64>,
+        /// Threads NJOY may use. The output does not depend on it: a library
+        /// build, which converts many evaluations at once, gives each one.
+        threads: usize,
     },
     /// An ACE table that already exists. No NJOY needed, at the cost of being
     /// stuck with whatever temperature it was processed at.
@@ -117,22 +120,20 @@ fn read(source: &Source, output_dir: &Path) -> Result<Read, Box<dyn Error>> {
         }
         Source::Endf {
             path,
-            njoy_exec,
             temperatures,
+            threads,
         } => {
             let material =
                 Material::from_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
 
-            // NJOY writes into a directory of its own so a failed run leaves
-            // nothing behind to be mistaken for output. It is removed when
-            // `work` drops, on an error or a panic too.
+            // NJOY's tapes go into a directory of their own so a failed run
+            // leaves nothing behind to be mistaken for output. It is removed
+            // when `work` drops, on an error or a panic too.
             //
             // It sits inside the output directory, not the system temporary
-            // directory, and NJOY's scratch units follow it there (see
-            // `endf::njoy::run`). One evaluation's tapes can run to hundreds
-            // of MB, and /tmp is often a small tmpfs or under a per-user quota
-            // on the machines that build libraries. Filling it showed up as
-            // NJOY failing on the largest evaluations, not as a full disk.
+            // directory: one evaluation's tapes can run to hundreds of MB, and
+            // /tmp is often a small tmpfs or under a per-user quota on the
+            // machines that build libraries.
             //
             // Every conversion gets its own directory, even two of the SAME
             // evaluation in one process. Keying on the process id and the file
@@ -160,19 +161,13 @@ fn read(source: &Source, output_dir: &Path) -> Result<Read, Box<dyn Error>> {
             let options = endf::njoy::AceOptions {
                 temperatures: temperatures.clone(),
                 output_dir: work.path().to_path_buf(),
-                njoy_exec: (*njoy_exec).to_string(),
+                threads: *threads,
                 heatr: Some(Some(heatr.clone())),
                 pendf: Some(Some(pendf.clone())),
                 ..Default::default()
             };
-            endf::njoy::make_ace(path, &material, &options).map_err(|e| {
-                format!(
-                    "NJOY failed on {}: {e}. The executable was {njoy_exec:?}; \
-                     note that FENDL needs the IAEA-NDS build rather than the \
-                     LANL one and the wrong choice is quiet",
-                    path.display()
-                )
-            })?;
+            endf::njoy::make_ace(path, &material, &options)
+                .map_err(|e| format!("NJOY failed on {}: {e}", path.display()))?;
 
             let ace = work.path().join("ace");
             let text = std::fs::read_to_string(&ace)

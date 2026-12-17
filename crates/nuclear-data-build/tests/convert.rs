@@ -1,9 +1,7 @@
 //! The conversion stage on real evaluations: what it writes, what a rerun
 //! keeps, and what it does with an evaluation that fails.
 //!
-//! The photon tests need no NJOY. The neutron test runs NJOY when one the
-//! builder accepts (2016.80 or later) is on PATH, and skips otherwise, as
-//! the converter's own NJOY tests do.
+//! The neutron tests run NJOY, which the converter carries (rustjoy).
 
 use crate::common;
 
@@ -56,16 +54,11 @@ fn tabulation_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../yamc-convert/data")
 }
 
-fn options<'a>(
-    particles: &'a [Particle],
-    tabulations: &'a Path,
-    njoy_exec: &'a str,
-) -> Options<'a> {
+fn options<'a>(particles: &'a [Particle], tabulations: &'a Path) -> Options<'a> {
     Options {
         library: "endf-b8.1",
         release: "2026-11-06",
         converter: "yani-python 0.0.0.dev0 (core 0123abc)",
-        njoy_exec,
         temperatures: TEMPERATURES,
         particles,
         nuclides: None,
@@ -96,8 +89,7 @@ fn a_photon_element_is_converted_with_its_relaxation_and_tabulations() {
     let found = photon_h(&scratch);
     let root = scratch.dir("lib");
     let tabs = tabulation_dir();
-    let got =
-        convert::convert(&found, &root, &options(&[Particle::Photon], &tabs, "njoy")).unwrap();
+    let got = convert::convert(&found, &root, &options(&[Particle::Photon], &tabs)).unwrap();
 
     assert_eq!(got.converted, keys(&["photon/H"]));
     assert!(got.failed.is_empty() && got.reused.is_empty());
@@ -124,14 +116,14 @@ fn a_rerun_keeps_finished_folders_and_reconverts_any_other() {
     let root = scratch.dir("lib");
     let tabs = tabulation_dir();
     let particles = [Particle::Photon];
-    convert::convert(&found, &root, &options(&particles, &tabs, "njoy")).unwrap();
+    convert::convert(&found, &root, &options(&particles, &tabs)).unwrap();
 
-    let again = convert::convert(&found, &root, &options(&particles, &tabs, "njoy")).unwrap();
+    let again = convert::convert(&found, &root, &options(&particles, &tabs)).unwrap();
     assert_eq!(again.reused, keys(&["photon/H"]));
     assert!(again.converted.is_empty());
 
     // Another release's folder is not this release's, so it is redone.
-    let mut other = options(&particles, &tabs, "njoy");
+    let mut other = options(&particles, &tabs);
     other.release = "2026-12-01";
     let redone = convert::convert(&found, &root, &other).unwrap();
     assert_eq!(redone.converted, keys(&["photon/H"]));
@@ -156,15 +148,26 @@ fn a_failed_evaluation_is_recorded_and_the_rest_still_convert() {
         &scratch,
         &[(Sublibrary::Neutron, "n-003_Li_006.endf", LI6)],
     ));
+    // Then the Li6 file is cut short three lines into its total cross section
+    // (MF=3 MT=1): identified as any evaluation is, from its header, but it
+    // cannot be read whole, let alone processed.
+    let li6 = String::from_utf8(unxz(LI6)).unwrap();
+    let mut seen = 0;
+    let broken: String = li6
+        .lines()
+        .take_while(|l| {
+            seen += usize::from(l.get(70..75) == Some(" 3  1"));
+            seen <= 3
+        })
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_eq!(seen, 4, "the fixture has MF=3 MT=1 data");
+    let neutron_dir = scratch.dir(&format!("sources/{}", Sublibrary::Neutron.dir()));
+    std::fs::write(neutron_dir.join("n-003_Li_006.endf"), broken).unwrap();
     let root = scratch.dir("lib");
     let tabs = tabulation_dir();
     let particles = [Particle::Neutron, Particle::Photon];
-    let got = convert::convert(
-        &found,
-        &root,
-        &options(&particles, &tabs, "no-such-njoy-anywhere"),
-    )
-    .unwrap();
+    let got = convert::convert(&found, &root, &options(&particles, &tabs)).unwrap();
 
     assert_eq!(got.converted, keys(&["photon/H"]));
     assert_eq!(
@@ -172,7 +175,7 @@ fn a_failed_evaluation_is_recorded_and_the_rest_still_convert() {
         ["neutron/Li6"]
     );
     let reason = &got.failed["neutron/Li6"];
-    assert!(reason.contains("no-such-njoy-anywhere"), "{reason}");
+    assert!(reason.contains("n-003_Li_006.endf"), "{reason}");
     let record = std::fs::read_to_string(root.join(".build/failed/neutron-Li6.txt")).unwrap();
     assert!(record.contains("n-003_Li_006.endf") && record.contains(reason.as_str()));
     assert!(!root.join("neutron/Li6.arrow").exists());
@@ -192,14 +195,14 @@ fn a_nuclide_list_converts_only_what_it_names_and_refuses_a_name_it_cannot_find(
 
     // "H" is an element, so it selects the photon H and no neutron.
     let wanted = vec!["H".to_string()];
-    let mut only_h = options(&particles, &tabs, "no-such-njoy-anywhere");
+    let mut only_h = options(&particles, &tabs);
     only_h.nuclides = Some(&wanted);
     let got = convert::convert(&found, &root, &only_h).unwrap();
     assert_eq!(got.converted, keys(&["photon/H"]));
     assert!(got.failed.is_empty());
 
     let typo = vec!["Li66".to_string(), "H".to_string()];
-    let mut wrong = options(&particles, &tabs, "njoy");
+    let mut wrong = options(&particles, &tabs);
     wrong.nuclides = Some(&typo);
     let err = convert::convert(&found, &root, &wrong).unwrap_err();
     assert!(err.contains("Li66") && !err.contains(", H"), "{err}");
@@ -211,7 +214,7 @@ fn photons_without_tabulations_given_use_the_bundled_ones() {
     let found = photon_h(&scratch);
     let root = scratch.dir("lib");
     let tabs = tabulation_dir();
-    let mut opts = options(&[Particle::Photon], &tabs, "njoy");
+    let mut opts = options(&[Particle::Photon], &tabs);
     opts.tabulations = None;
     let got = convert::convert(&found, &root, &opts).unwrap();
     assert_eq!(got.converted, keys(&["photon/H"]));
@@ -227,27 +230,21 @@ fn a_stopped_run_starts_nothing() {
     let root = scratch.dir("lib");
     let tabs = tabulation_dir();
     let stop = std::sync::atomic::AtomicBool::new(true);
-    let mut opts = options(&[Particle::Photon], &tabs, "njoy");
+    let mut opts = options(&[Particle::Photon], &tabs);
     opts.stop = Some(&stop);
     let got = convert::convert(&found, &root, &opts).unwrap();
     assert_eq!(got.not_started, keys(&["photon/H"]));
     assert!(got.converted.is_empty() && got.failed.is_empty());
 }
 
-/// The whole neutron route, through NJOY. Skips without an NJOY the builder
-/// accepts, so CI (which has none) passes it by.
+/// The whole neutron route, through NJOY.
 #[test]
 fn a_neutron_evaluation_is_converted_through_njoy_with_its_range_indexes() {
-    if let Err(e) = endf::njoy::require("njoy", endf::njoy::Flavour::Upstream) {
-        eprintln!("skip: {e}");
-        return;
-    }
     let scratch = Scratch::new("convert-neutron");
     let found = materials(&scratch, &[(Sublibrary::Neutron, "n-003_Li_006.endf", LI6)]);
     let root = scratch.dir("lib");
     let tabs = tabulation_dir();
-    let got =
-        convert::convert(&found, &root, &options(&[Particle::Neutron], &tabs, "njoy")).unwrap();
+    let got = convert::convert(&found, &root, &options(&[Particle::Neutron], &tabs)).unwrap();
     assert_eq!(got.converted, keys(&["neutron/Li6"]), "{:?}", got.failed);
     let marker: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(root.join("neutron/Li6.arrow/version.json")).unwrap(),

@@ -83,17 +83,15 @@ under [Node.js](https://nodejs.org), so they need `node` on PATH. Without it
 they fail rather than skip, since a skip would pass having checked nothing; the
 GitHub-hosted runners CI uses ship Node.
 
-The converter's NJOY tests (in `crates/yamc-convert/tests` and `crates/endf`)
-run the real NJOY, so they need `njoy` on PATH. The NJOY2016 wheel puts it
-there:
-
-```bash
-python -m pip install --extra-index-url https://shimwell.github.io/wheels njoy2016
-```
-
-Without it they skip, loudly. `YAMC_REQUIRE_NJOY=1`, which CI sets after
-installing the wheel, turns that skip into a failure. The evaluations they
-convert are committed in `crates/yamc-convert/tests/fixtures`.
+The converter's NJOY tests (in `crates/yamc-convert/tests`,
+`crates/nuclear-data-build/tests` and `crates/endf`) run NJOY in process, with
+[rustjoy](https://github.com/nuclidahq/rustjoy), a Rust port of NJOY2016 that
+writes the same tapes. It is a dependency of the `endf` crate (its `njoy`
+feature), pinned to a commit, so there is nothing to install and these tests
+always run. The evaluations they convert are committed in
+`crates/yamc-convert/tests/fixtures`. A debug build compiles rustjoy at
+`opt-level = 2` (see the workspace `Cargo.toml`): unoptimised, it is about six
+times slower.
 
 ### GPU tests - run single-threaded
 
@@ -362,8 +360,7 @@ release's `manifest.json` written last. The logic is the native-only
 
 * `recipe.rs`: per keyword, the source archives with their size and sha256
   pins (the library's own, never another's), the parts the release carries,
-  the NJOY flavour, the evaluations NJOY cannot process, and the disk a full
-  build needs.
+  the evaluations NJOY cannot process, and the disk a full build needs.
 * `sources.rs`, `extract.rs`, `identify.rs`: fetch (with the browser route for
   hosts that refuse scripts), unpack per sublibrary, and name every material
   from its MF=1 MT=451 header.
@@ -394,8 +391,9 @@ embeds (`yani.__commit__`, `yani.__commit_dirty__`). Both are null for an
 extension built outside a git checkout. It is written to:
 
 * `manifest.json`, in `provenance`: `builder` (the package and version),
-  `builder_commit`, `builder_dirty`, `njoy` (the NJOY version, such as
-  `2016.80`), `sources` (each archive with its size and sha256) and `built`
+  `builder_commit`, `builder_dirty`, `njoy` (what ran NJOY:
+  `endf::njoy::ENGINE`, such as `rustjoy 0.5.0 (09c18dd), NJOY2016 2016.80`),
+  `sources` (each archive with its size and sha256) and `built`
   (per part: the `release` and `converter` that built it, and `njoy` for the
   neutron and thermal parts).
 * every `version.json` and `provenance.json` (and the chain's own
@@ -415,8 +413,10 @@ extension built outside a git checkout. It is written to:
 uncommitted changes (commit known, dirty), since no commit describes what it
 would write. A partial build (`parts`, `nuclides` or `temperatures` given),
 whose manifest records those keys and which the publishing scripts refuse to
-publish, is allowed. NJOY2016 prints its version and source date but no
-commit, so NJOY is recorded by version alone.
+publish, is allowed. NJOY is built in, so the commit already pins it, and
+`njoy` names it for a reader: rustjoy's version and commit, and the NJOY2016
+version it ports. A test checks the name against the commit `Cargo.lock`
+pins.
 
 ### Carried releases
 

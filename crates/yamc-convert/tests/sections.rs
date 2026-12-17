@@ -546,22 +546,17 @@ fn an_ace_conversion_loads_through_yamcs_own_reader() {
 /// The ENDF route writes MT 301 and no MT 901: heating-local is built from
 /// MT 301 and the photon products when the nuclide is loaded, so there is
 /// nothing for the converter to write.
-///
-/// Needs NJOY, so it announces a loud skip rather than passing without it.
 #[test]
 fn the_endf_route_writes_heating_but_not_heating_local() {
     use arrow_ipc::reader::FileReader;
 
-    if !yamc_test_cache::njoy_on_path() {
-        return;
-    }
     let (_evaluation_dir, evaluation) = whole_evaluation("n-003_Li_006.endf");
 
     let dir = scratch("heating");
     let out = yamc_convert::entry::convert_neutron_xs(
         &yamc_convert::entry::Source::Endf {
             path: &evaluation,
-            njoy_exec: "njoy",
+            threads: 1,
             temperatures: vec![294.0],
         },
         &dir,
@@ -695,20 +690,15 @@ fn a_fissile_correction_reads_its_energy_release_from_the_evaluation() {
 /// distributions by `(mt, product_idx, dist_idx)`, and refuses any discriminant
 /// it does not know. A ravel written in the wrong order, an offset off by one,
 /// or a type string that is nearly right all fail here and nowhere else.
-///
-/// Needs NJOY, so it announces a loud skip rather than passing without it.
 #[test]
 fn a_transport_conversion_loads_under_a_full_scope() {
-    if !yamc_test_cache::njoy_on_path() {
-        return;
-    }
     let (_evaluation_dir, evaluation) = whole_evaluation("n-003_Li_006.endf");
 
     let dir = scratch("transport");
     let out = yamc_convert::entry::convert_neutron_transport(
         &yamc_convert::entry::Source::Endf {
             path: &evaluation,
-            njoy_exec: "njoy",
+            threads: 1,
             temperatures: vec![293.6],
         },
         &dir,
@@ -856,20 +846,15 @@ fn every_label_written_resolves_back_to_its_mt() {
 ///
 /// That is a several-percent undercount of fission neutrons with nothing on
 /// disk or in a log to say so, one nuclide at a time.
-///
-/// Needs NJOY, so it announces a loud skip without it.
 #[test]
 fn a_nuclide_with_fission_partials_still_gets_its_total_nu() {
-    if !yamc_test_cache::njoy_on_path() {
-        return;
-    }
     let (_evaluation_dir, evaluation) = whole_evaluation("n-092_U_240.endf");
 
     let dir = scratch("totalnu");
     let out = yamc_convert::entry::convert_neutron_transport(
         &yamc_convert::entry::Source::Endf {
             path: &evaluation,
-            njoy_exec: "njoy",
+            threads: 1,
             temperatures: vec![293.6],
         },
         &dir,
