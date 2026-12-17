@@ -306,7 +306,7 @@ acer / %%%%%%%%%%%%%%%%%%%%%%%% Write out in ACE format %%%%%%%%%%%%%%%%%%%%%%%%
 /// Rust port of NJOY2016 that writes the same tapes as NJOY2016 2016.80 (LANL
 /// commit ab27c64) byte for byte, at the commit the workspace locks. A test
 /// keeps this in step with `Cargo.lock`.
-pub const ENGINE: &str = "rustjoy 0.5.0 (09c18dd), NJOY2016 2016.80";
+pub const ENGINE: &str = "rustjoy 0.5.0 (404f98c), NJOY2016 2016.80";
 
 /// How many threads a deck runs with unless told otherwise: one per CPU.
 fn all_cpus() -> usize {
