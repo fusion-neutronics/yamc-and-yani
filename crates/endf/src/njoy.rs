@@ -306,7 +306,7 @@ acer / %%%%%%%%%%%%%%%%%%%%%%%% Write out in ACE format %%%%%%%%%%%%%%%%%%%%%%%%
 /// Rust port of NJOY2016 that writes the same tapes as NJOY2016 2016.80 (LANL
 /// commit ab27c64) byte for byte, at the commit the workspace locks. Tests
 /// keep this in step with `Cargo.lock` and with rustjoy's version constants.
-pub const ENGINE: &str = "rustjoy 0.5.0 (5fc0b11), NJOY2016 2016.80";
+pub const ENGINE: &str = "rustjoy 0.5.0 (298cd65), NJOY2016 2016.80";
 
 /// How many threads a deck runs with unless told otherwise: one per CPU.
 fn all_cpus() -> usize {
@@ -328,73 +328,39 @@ fn all_cpus() -> usize {
 /// is a bug there and goes on to the caller.
 #[cfg(feature = "njoy")]
 pub fn run(deck: &Deck, threads: usize, input_filename: Option<&Path>) -> Result<String> {
-    use rustjoy::deck::{DeckState, Options};
-    use rustjoy::fio::{Exit, Io, Kind};
-    use rustjoy::tape::{Mode, Tape, TapeStore};
-    use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+    use rustjoy::deck::{run_deck, Options};
+    use rustjoy::tape::{Mode, Tape};
 
     if let Some(path) = input_filename {
         std::fs::write(path, &deck.commands)?;
     }
-    let mut store = TapeStore::new();
+    let mut tapes = Vec::new();
     for (unit, filename) in &deck.tapein {
-        let bytes = std::fs::read(filename)?;
-        store.insert(&format!("tape{unit}"), Tape::from_bytes(Mode::Text, &bytes));
+        tapes.push((
+            format!("tape{unit}"),
+            Tape::from_file(filename, Mode::Text)?,
+        ));
     }
-    let mut io = Io::new(deck.commands.as_bytes().to_vec(), store);
-    io.term = Some(Vec::new());
-    let mut state = DeckState::new(
-        io,
-        &Options {
-            threads: threads.max(1),
-        },
-    );
-
-    // The modules share one DeckState up to `stop`, as they share NJOY2016's
-    // memory: some keep state from one call to the next. Reading past the end
-    // of the deck, or an error in a module, unwinds with an Exit.
-    let ran = catch_unwind(AssertUnwindSafe(|| -> std::result::Result<(), Exit> {
-        loop {
-            let card = state.ctx.io.input.read(&[Kind::Char(6)]);
-            let module = card[0].as_ref().map_or_else(String::new, |v| v.chars());
-            match module.trim_end() {
-                "stop" => return Ok(()),
-                name => state.run_module(name)?,
-            }
-        }
-    }));
-    let ran = match ran {
-        Ok(ran) => ran,
-        Err(panic) => match panic.downcast::<Exit>() {
-            Ok(exit) => Err(*exit),
-            Err(panic) => resume_unwind(panic),
-        },
+    let options = Options {
+        threads: threads.max(1),
     };
-    state.ctx.io.flush_all();
-    let log =
-        String::from_utf8_lossy(state.ctx.io.term.as_deref().unwrap_or_default()).into_owned();
-    if let Err(exit) = ran {
-        return Err(Error::Njoy {
-            what: format!("{} (status {})\n{log}", exit.reason.trim(), exit.code),
-        });
-    }
-
-    let written: BTreeMap<&str, &Tape> = state
-        .ctx
-        .io
-        .tapes
-        .changes()
-        .filter_map(|(name, tape)| tape.map(|tape| (name, tape)))
-        .collect();
+    let out = run_deck(&deck.commands, tapes, &options).map_err(|e| Error::Njoy {
+        what: format!(
+            "{} (status {})\n{}",
+            e.message.trim(),
+            e.exit_code,
+            String::from_utf8_lossy(&e.terminal)
+        ),
+    })?;
     for (unit, filename) in &deck.tapeout {
-        if let Some(tape) = written.get(format!("tape{unit}").as_str()) {
+        if let Some(tape) = out.tapes.get(&format!("tape{unit}")) {
             if let Some(parent) = filename.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(filename, tape.to_bytes())?;
+            tape.to_file(filename)?;
         }
     }
-    Ok(log)
+    Ok(String::from_utf8_lossy(&out.terminal).into_owned())
 }
 
 /// Generate an ACE file from an evaluation, running NJOY to do it.

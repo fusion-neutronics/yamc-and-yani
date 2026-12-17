@@ -27,7 +27,7 @@ categories = ["science", "parser-implementations"]
 [dependencies]
 # `erfc` for the free-gas Doppler kernel: `f64::erfc` is not stable.
 libm = "0.2.16"
-rustjoy = { git = "https://github.com/nuclidahq/rustjoy", rev = "5fc0b11c8c4df87c37bd2ca3e9dbfb98ff5c4986", optional = true }
+rustjoy = { git = "https://github.com/nuclidahq/rustjoy", rev = "298cd6508a6cd3127d973841c9a6c7f0c7852131", optional = true }
 
 [features]
 njoy = ["dep:rustjoy"]
