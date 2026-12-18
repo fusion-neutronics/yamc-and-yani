@@ -22,6 +22,8 @@ pub mod poly_solve;
 #[cfg(not(target_os = "macos"))]
 pub mod polyfills;
 #[cfg(not(target_os = "macos"))]
+pub mod sum_sq;
+#[cfg(not(target_os = "macos"))]
 pub mod urr;
 
 #[cfg(not(target_os = "macos"))]

@@ -214,7 +214,7 @@ pub fn run_multi_cell_transport(
     free_gas_threshold: f64,
     // Tally variance accumulation mode. `PerStep` is the mean-only path;
     // `PerHistory` (non-fissile) flushes per-history sum + sum_sq into a
-    // doubled `tally_out`; `PerSource` (fissile) flushes per-history sums into
+    // tripled `tally_out` (sum, then sum_sq in two words); `PerSource` (fissile) flushes per-history sums into
     // the per-source `src_acc` for cross-launch fission-progeny grouping.
     variance: TallyVarianceMode,
 ) -> MultiCellResult {
@@ -1384,7 +1384,7 @@ pub fn run_multi_cell_transport(
         per_history_spill_cap(total_out_len, max_steps, tallies.n_tallies() as usize)
     };
     let alloc_out_len = match variance {
-        TallyVarianceMode::PerHistory => total_out_len * 2,
+        TallyVarianceMode::PerHistory => total_out_len * crate::common::tallies::PER_HISTORY_WORDS,
         TallyVarianceMode::PerSource { .. } | TallyVarianceMode::PerSourceDirect { .. } => 1,
         TallyVarianceMode::PerStep => total_out_len,
     };
@@ -1729,7 +1729,8 @@ pub fn run_multi_cell_transport(
     let final_energies: Vec<f64> =
         bytemuck::cast_slice(&client.read_one(out_e_h).unwrap()).to_vec();
     // Tally results. `PerStep` / `PerHistory` read `tally_out`
-    // (first `total_out_len` words = sum; second half = sum_sq for PerHistory).
+    // (first `total_out_len` words = sum; the next two blocks = sum_sq in two
+    // words for PerHistory).
     // `PerSource` (fissile) and `PerSourceDirect` (mesh) write no
     // `tally_out`; the dispatch reconstructs the tally from the per-source
     // accumulator (`src_acc`) instead.
@@ -1744,7 +1745,11 @@ pub fn run_multi_cell_transport(
         let sum_len = total_out_len.max(1);
         let outputs = unpack_tally_outputs(&tally_out_bits[..sum_len], tallies);
         let sum_sq = if per_history {
-            unpack_tally_sum_sq(&tally_out_bits[total_out_len..total_out_len * 2], tallies)
+            crate::common::tallies::unpack_sum_sq(
+                &tally_out_bits[total_out_len..total_out_len * 2],
+                &tally_out_bits[total_out_len * 2..total_out_len * 3],
+                tallies,
+            )
         } else {
             Vec::new()
         };
