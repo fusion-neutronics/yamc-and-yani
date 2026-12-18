@@ -877,8 +877,10 @@ pair of configuration and source among the pulses), each transported in its
 configuration with decay photons on. A decay photon is not tracked where it is
 born. For every configuration $o$ some step is observed in, its emitter is
 carried by its body's rigid motion $T_o T_c^{-1}$ (the direction by the
-rotation alone; an emitter in a fixed cell stays put, and one whose body is
-absent in $o$ is dropped), and a copy of the photon is transported from there
+rotation alone; an emitter in a fixed cell stays put, one whose body is
+absent in $o$ is dropped, and one in a host cell's material that a body
+covers in $o$ is displaced to a uniform point of the host free of bodies in
+$o$, which keeps the activity of a well-mixed gas or liquid), and a copy of the photon is transported from there
 in configuration $o$, tagged with its class $(c, o, p)$, $p$ the decay path.
 The history's dose at the end of each step $s$, observed in configuration
 $o(s)$, is formed at the end of the history,

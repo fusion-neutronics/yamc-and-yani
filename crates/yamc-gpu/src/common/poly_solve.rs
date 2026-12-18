@@ -20,9 +20,11 @@
 //! repeated square roots refined by Newton. The three-real-root case is
 //! Newton from a bound on both sides, as in `yamc-geo`. The paper's own
 //! Newton polish of `phi0` follows, so the two solvers agree to
-//! round-off. Each `#[cube]` function has a plain Rust `_cpu` twin with
-//! identical arithmetic, which the rayon CPU transport path uses and
-//! the parity tests compare against the GPU.
+//! round-off. Both count `d2` as zero within the same window,
+//! [`D2_ZERO_WINDOW`], wider than the paper's. Each `#[cube]` function
+//! has a plain Rust `_cpu` twin with identical arithmetic, which the
+//! rayon CPU transport path uses and the parity tests compare against
+//! the GPU.
 //!
 //! cubecl keeps an f64 `let mut` seeded from a bare literal at compile
 //! time, which then cannot take a runtime value; such variables are
@@ -42,6 +44,13 @@ const CUBIC_RESCALE: f64 = 3.488_062_137_979_395_6e102;
 /// "No real root": the largest f64, which no root of a finite quartic
 /// reaches.
 pub const NO_ROOT: f64 = f64::MAX;
+/// Where `d2` counts as zero, relative to the largest term it is
+/// computed from: 64 epsilons, as in `yamc-geo`, which explains why the
+/// paper's one epsilon is too narrow. This solver's round-off is the
+/// larger of the two (Vulkan does not require f64 division and square
+/// root to be correctly rounded): up to 4 epsilons on the `d2` of a
+/// ray perpendicular to a torus's axis, which is exactly zero.
+const D2_ZERO_WINDOW: f64 = 64.0 * f64::EPSILON;
 
 /// Real factorisation `(x^2 + alpha1 x + beta1)(x^2 + alpha2 x + beta2)`
 /// of the quartic rescaled by `x -> x / scale`. `real == 0` when the
@@ -542,7 +551,7 @@ pub fn quartic_factors(a_in: f64, b_in: f64, c_in: f64, d_in: f64) -> QuarticFac
         zbi = gamma * l2;
     }
 
-    // d2 zero to machine precision: also try d2 = 0.
+    // d2 zero to round-off: also try d2 = 0.
     let mut tiny = fabs(2.0 * b / 3.0);
     if fabs(phi0) > tiny {
         tiny = fabs(phi0);
@@ -550,7 +559,7 @@ pub fn quartic_factors(a_in: f64, b_in: f64, c_in: f64, d_in: f64) -> QuarticFac
     if l1 * l1 > tiny {
         tiny = l1 * l1;
     }
-    tiny *= 2.220_446_049_250_313e-16;
+    tiny *= D2_ZERO_WINDOW;
     if kind == 0u32 || fabs(d2) <= tiny {
         let d3 = d - l3 * l3;
         let mut err0 = rt_zero;
@@ -931,7 +940,7 @@ pub fn quartic_factors_cpu(a_in: f64, b_in: f64, c_in: f64, d_in: f64) -> Quarti
         z = [l1, gamma, l3, gamma * l2];
     }
 
-    let tiny = f64::EPSILON * (2.0 * b / 3.0).abs().max(phi0.abs()).max(l1 * l1);
+    let tiny = D2_ZERO_WINDOW * (2.0 * b / 3.0).abs().max(phi0.abs()).max(l1 * l1);
     if kind == 0 || d2.abs() <= tiny {
         let d3 = d - l3 * l3;
         let err0 = match kind {

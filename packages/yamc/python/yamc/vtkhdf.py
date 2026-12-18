@@ -912,11 +912,11 @@ def model_to_vtkhdf(
 
     # The collection layout also needs creation-order tracking on the VTKHDF
     # group, the blocks and an Assembly group, plus a soft link from Assembly to
-    # each block. Opening the file with ``blocks`` adds those, by a workaround:
-    # the hdf5-pure crate that writes the file cannot yet create either
-    # (https://github.com/CramBL/hdf5-pure/issues/1540 and
-    # https://github.com/CramBL/hdf5-pure/issues/1541). When both are resolved
-    # the Assembly group and its links can be described here like the rest, and
+    # each block. Opening the file with ``blocks`` adds those. The Assembly group
+    # is copied from a skeleton, as the hdf5-pure crate that writes the file
+    # cannot yet create a soft link
+    # (https://github.com/CramBL/hdf5-pure/issues/1541). Once it can, the
+    # Assembly group and its links can be described here like the rest, and
     # ``blocks`` can go.
     with _Hdf5File(filename, blocks=list(include)) as f:
         root = _root(f, length_units)

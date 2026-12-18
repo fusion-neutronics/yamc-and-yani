@@ -28,6 +28,7 @@ from pyodide_smoke_test import (
     ORIGIN,
     RELEASE,
     check_release_requests,
+    fresh_cache,
     origin,
     publish,
 )
@@ -46,8 +47,9 @@ def main(fixtures):
             `<library>-<name>.arrow/<section>`, with the chain fixture beside
             them.
     """
-    # The cache is in Pyodide's own filesystem, empty at start, so every
-    # file the run needs goes through the fetcher.
+    # The cache starts empty, so every file the run needs goes through the
+    # fetcher.
+    fresh_cache()
     import yani
     from yani import _core
 

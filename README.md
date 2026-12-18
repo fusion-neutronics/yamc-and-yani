@@ -52,6 +52,13 @@ builds, the wasm blobs and the release procedure, are in
 | [`warm-caches.yml`](.github/workflows/warm-caches.yml) | on main only: builds what the Rust tests build, so pull requests start from a warm cache |
 | [`commit-authors.yml`](.github/workflows/commit-authors.yml) | commit authorship on every pull request |
 
+## Getting help
+
+- **Questions** about installing or using yamc or yani, or about a result: ask on
+  [GitHub Discussions](https://github.com/fusion-neutronics/yamc-and-yani/discussions).
+- **Bugs and feature requests**: [raise an issue](https://github.com/fusion-neutronics/yamc-and-yani/issues).
+  For a bug, include a short script that reproduces it and the version you ran.
+
 ## Licence
 
 Dual-licensed under either of

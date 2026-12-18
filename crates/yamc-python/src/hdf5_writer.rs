@@ -7,69 +7,52 @@
 //!
 //! # When the file is written
 //!
-//! A small file is recorded in memory and written in one go when it is closed.
-//! `hdf5-pure` copies each array while it stages a file, so doing that for a
-//! large file would hold every array twice at the peak. To avoid it, once the
-//! datasets waiting to be written reach [`FLUSH_BYTES`] they are written and
-//! their arrays released, and the same happens each time that much has
-//! gathered again. The first of those writes creates the file from what has
-//! been described so far, and the later ones add to it in place. The peak is
-//! then about `FLUSH_BYTES` plus twice the largest dataset, whatever the size
-//! of the file.
+//! A file is described in memory, each dataset as the numpy array it holds,
+//! and written in one go when it is closed. `hdf5-pure` reads each array while
+//! it writes the file, [`BLOCK_BYTES`] at a time
+//! (`DatasetBuilder::with_data_producer`), so no array is copied whole and the
+//! memory the write adds is about one block, whatever the size of the file.
 //!
-//! The file stays open for editing between those writes and is synchronized
-//! to disk once, when it is closed. Synchronizing at every write would cost
-//! about as much again in time and protect nothing: a file whose writer
-//! stopped part way is incomplete whichever of its parts are durable.
-//!
-//! The remaining copy of each dataset is `hdf5-pure`'s: its public API takes a
-//! slice and copies it. It has an input that produces a dataset's bytes while
-//! the file is written, but that is not public in 0.48.
-//!
-//! So this staging is a stopgap. From 0.49 that input is public
-//! (`DatasetBuilder::with_data_producer`), and with it a file of any size can
-//! be written in one go with no copy. Moving to it and removing the staging is
-//! the follow-up once 0.49 is released.
+//! The arrays are held until the file is closed. An array the caller keeps
+//! anyway costs nothing extra, but a temporary handed over (`points * scale`)
+//! stays alive until then too.
 //!
 //! # The multi-block workaround
 //!
 //! A VTK-HDF `PartitionedDataSetCollection` (the two-block `Model.to_vtkhdf`
-//! file) needs two HDF5 features that `hdf5-pure` 0.48 cannot produce when it
-//! creates a file:
+//! file) needs groups that track link creation order, and an `Assembly` group
+//! with a soft link to each block. `hdf5-pure` creates the first
+//! ([`CreationOrder`]) but not yet the second
+//! (<https://github.com/CramBL/hdf5-pure/issues/1541>). It can copy a group
+//! holding soft links from another file, though. So a collection is written
+//! like any other file, with creation-order tracking on `VTKHDF` and on each
+//! block, and its `Assembly` group is then copied in from a skeleton made once
+//! with h5py and embedded below.
 //!
-//! - groups that track link creation order
-//!   (<https://github.com/CramBL/hdf5-pure/issues/1540>)
-//! - soft links (<https://github.com/CramBL/hdf5-pure/issues/1541>)
-//!
-//! It can add to a file that already has them. So a file opened with `blocks`
-//! starts from a skeleton made once with h5py and embedded below, which holds
-//! only those parts, and everything else is added in place.
-//!
-//! Once both issues are resolved, a collection can be created through
-//! `FileBuilder` like any other file, and `blocks`, the skeletons in
-//! `vtkhdf_templates/` and `scripts/make_vtkhdf_collection_templates.py` can go.
+//! Once soft links can be created, `Assembly` can be written with the rest of
+//! the file, and the skeletons in `vtkhdf_templates/`,
+//! `scripts/make_vtkhdf_collection_templates.py` and the limit to the blocks
+//! they were made for can go.
 
-use std::path::PathBuf;
+use std::num::NonZeroU64;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use hdf5_pure::{
-    AttrValue, DatasetBuilder, File, FileAccessProperties, FileBuilder, FileLocking, Group,
-    GroupBuilder, SyncPolicy,
+    AttrValue, CreationOrder, DatasetBlock, DatasetBuilder, DatasetDataProducer, Datatype, File,
+    FileAccessProperties, FileBuilder, FileLocking, FormatError, GroupBuilder, SyncPolicy,
 };
-use numpy::{PyArray1, PyArrayDyn, PyArrayMethods, PyUntypedArray, PyUntypedArrayMethods};
-use pyo3::exceptions::{PyOSError, PyRuntimeError, PyTypeError, PyValueError};
+use numpy::{Element, PyArray1, PyArrayDyn, PyArrayMethods, PyUntypedArray, PyUntypedArrayMethods};
+use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyString};
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
-/// How many bytes of datasets may wait in memory before they are written.
-///
-/// Files smaller than this are written in one go, exactly as they would be
-/// with no limit. It is also about how much memory a write adds on top of the
-/// largest dataset, so it trades memory for fewer, larger writes.
-const FLUSH_BYTES: u64 = 32 * 1024 * 1024;
+/// How many bytes of an array are read at a time while the file is written.
+const BLOCK_BYTES: usize = 1 << 20;
 
-/// The block names a collection may hold, and the skeleton for each order.
+/// The block names a collection may hold, and for each order the skeleton its
+/// `Assembly` group is copied from.
 const COLLECTION_SKELETONS: [(&[&str], &[u8]); 2] = [
     (
         &["geometry", "source"],
@@ -81,9 +64,55 @@ const COLLECTION_SKELETONS: [(&[&str], &[u8]); 2] = [
     ),
 ];
 
+/// Hands a numpy array's elements to the file, a block at a time, while it is
+/// written.
+struct ArrayProducer<T: Element> {
+    array: Py<PyArrayDyn<T>>,
+}
+
+impl<T: Element + bytemuck::Pod> DatasetDataProducer for ArrayProducer<T> {
+    fn block_bytes(&self, block: DatasetBlock, out: &mut Vec<u8>) -> Result<(), FormatError> {
+        Python::attach(|py| {
+            let array = self.array.bind(py);
+            let view = array.try_readonly().map_err(|e| {
+                FormatError::Internal(format!(
+                    "a dataset's array is being modified while it is written: {e}"
+                ))
+            })?;
+            let elements = view.as_slice().map_err(|e| {
+                FormatError::Internal(format!("a dataset's array is no longer contiguous: {e}"))
+            })?;
+            let start = usize::try_from(block.first_element()).ok();
+            let count = usize::try_from(block.element_count()).ok();
+            let wanted = start
+                .zip(count)
+                .and_then(|(start, count)| elements.get(start..start.checked_add(count)?))
+                .ok_or_else(|| {
+                    FormatError::Internal(
+                        "a dataset's array changed size before it was written".to_string(),
+                    )
+                })?;
+            extend_le(out, wanted);
+            Ok(())
+        })
+    }
+}
+
+/// Appends `elements` to `out` in little-endian byte order, the order every
+/// dataset is declared with.
+fn extend_le<T: bytemuck::Pod>(out: &mut Vec<u8>, elements: &[T]) {
+    if cfg!(target_endian = "little") {
+        out.extend_from_slice(bytemuck::cast_slice(elements));
+    } else {
+        for element in elements {
+            out.extend(bytemuck::bytes_of(element).iter().rev());
+        }
+    }
+}
+
 /// Generates [`ArrayData`], one variant per element type a dataset can have.
 macro_rules! array_data {
-    ($($variant:ident: $ty:ty => $stage:ident,)*) => {
+    ($($variant:ident: $ty:ty => $datatype:ident,)*) => {
         /// A C-contiguous numpy array kept alive until it is written.
         enum ArrayData {
             $($variant(Py<PyArrayDyn<$ty>>),)*
@@ -100,31 +129,23 @@ macro_rules! array_data {
                 None
             }
 
-            /// The size of the array's elements in bytes.
-            fn nbytes(&self, py: Python<'_>) -> u64 {
+            /// Has `builder` read the array while the file is written.
+            fn stage(self, py: Python<'_>, builder: &mut DatasetBuilder) -> Result<(), FormatError> {
                 match self {
                     $(
                         Self::$variant(array) => {
-                            (array.bind(py).len() * std::mem::size_of::<$ty>()) as u64
-                        }
-                    )*
-                }
-            }
-
-            /// Hands the array's elements and shape to `builder`.
-            fn stage(&self, py: Python<'_>, builder: &mut DatasetBuilder) -> PyResult<()> {
-                match self {
-                    $(
-                        Self::$variant(array) => {
-                            let array = array.bind(py);
                             let shape: Vec<u64> =
-                                array.shape().iter().map(|&n| n as u64).collect();
-                            let view = array.try_readonly().map_err(|e| {
-                                PyRuntimeError::new_err(format!(
-                                    "a dataset's array is being modified while it is written: {e}"
-                                ))
-                            })?;
-                            builder.$stage(view.as_slice()?).with_shape(&shape);
+                                array.bind(py).shape().iter().map(|&n| n as u64).collect();
+                            let block = NonZeroU64::new(
+                                (BLOCK_BYTES / std::mem::size_of::<$ty>()) as u64,
+                            )
+                            .expect("an element is smaller than a block");
+                            builder.with_data_producer(
+                                Datatype::$datatype(),
+                                &shape,
+                                block,
+                                Box::new(ArrayProducer { array }),
+                            )?;
                         }
                     )*
                 }
@@ -135,16 +156,16 @@ macro_rules! array_data {
 }
 
 array_data! {
-    F64: f64 => with_f64_data,
-    F32: f32 => with_f32_data,
-    I64: i64 => with_i64_data,
-    I32: i32 => with_i32_data,
-    I16: i16 => with_i16_data,
-    I8: i8 => with_i8_data,
-    U64: u64 => with_u64_data,
-    U32: u32 => with_u32_data,
-    U16: u16 => with_u16_data,
-    U8: u8 => with_u8_data,
+    F64: f64 => f64,
+    F32: f32 => f32,
+    I64: i64 => i64,
+    I32: i32 => i32,
+    I16: i16 => i16,
+    I8: i8 => i8,
+    U64: u64 => u64,
+    U32: u32 => u32,
+    U16: u16 => u16,
+    U8: u8 => u8,
 }
 
 /// A dataset waiting to be written.
@@ -156,28 +177,17 @@ struct DatasetNode {
 enum Child {
     /// A group, by its index in [`Writer::groups`].
     Group(usize),
-    /// A dataset that is still in memory.
     Dataset(DatasetNode),
-    /// A dataset already in the file. Its array has been released, and the
-    /// entry stays so the name cannot be used twice.
-    WrittenDataset,
-}
-
-struct Attr {
-    name: String,
-    value: AttrValue,
-    /// Whether the file already holds this value.
-    on_disk: bool,
 }
 
 /// A group of the file. Attributes and children keep the order they were added
 /// in.
 #[derive(Default)]
 struct GroupNode {
-    attrs: Vec<Attr>,
+    attrs: Vec<(String, AttrValue)>,
     children: Vec<(String, Child)>,
-    /// Whether the group exists in the file.
-    on_disk: bool,
+    /// Whether the group tracks and indexes the creation order of its members.
+    track_order: bool,
 }
 
 fn check_name(name: &str) -> PyResult<()> {
@@ -202,16 +212,9 @@ impl GroupNode {
 
     fn set_attr(&mut self, name: &str, value: AttrValue) -> PyResult<()> {
         check_name(name)?;
-        match self.attrs.iter_mut().find(|attr| attr.name == name) {
-            Some(attr) => {
-                attr.value = value;
-                attr.on_disk = false;
-            }
-            None => self.attrs.push(Attr {
-                name: name.to_string(),
-                value,
-                on_disk: false,
-            }),
+        match self.attrs.iter_mut().find(|(existing, _)| existing == name) {
+            Some((_, existing)) => *existing = value,
+            None => self.attrs.push((name.to_string(), value)),
         }
         Ok(())
     }
@@ -281,18 +284,6 @@ fn dataset_attrs(attrs: Option<&Bound<'_, PyDict>>) -> PyResult<Vec<(String, Att
     Ok(out)
 }
 
-fn stage_dataset(
-    py: Python<'_>,
-    dataset: &DatasetNode,
-    builder: &mut DatasetBuilder,
-) -> PyResult<()> {
-    dataset.data.stage(py, builder)?;
-    for (name, value) in &dataset.attrs {
-        builder.set_attr(name, value.clone());
-    }
-    Ok(())
-}
-
 /// An I/O failure keeps its own Python exception (`FileNotFoundError`,
 /// `PermissionError`, ...); anything else is a file `hdf5-pure` refused to
 /// build.
@@ -318,23 +309,12 @@ enum Stage {
     Abandoned,
 }
 
-/// A file being written: the tree of what it holds, and how much of that has
-/// reached the disk.
+/// A file being described, to be written when it is closed.
 struct Writer {
     path: PathBuf,
     /// Every group, the root first. Groups refer to each other by index.
     groups: Vec<GroupNode>,
     collection: Option<Collection>,
-    flush_bytes: u64,
-    /// Bytes of datasets still in memory.
-    pending_bytes: u64,
-    /// Whether anything has been added since the last write.
-    dirty: bool,
-    /// Whether this writer has put a file at `path`.
-    file_exists: bool,
-    /// The file, open for editing, from the first time something is added in
-    /// place until it is closed.
-    session: Option<File>,
     stage: Stage,
 }
 
@@ -349,6 +329,99 @@ fn lock(writer: &SharedWriter) -> MutexGuard<'_, Writer> {
 }
 
 const ROOT: usize = 0;
+
+/// Checks that a collection holds its blocks and nothing else, and marks the
+/// groups VTK's reader walks in creation order: `VTKHDF` and each block.
+fn check_collection(groups: &mut [GroupNode], blocks: &[&str]) -> PyResult<()> {
+    let vtkhdf = match groups[ROOT].children.as_slice() {
+        [(name, Child::Group(index))] if name == "VTKHDF" => *index,
+        _ => {
+            return Err(PyValueError::new_err(
+                "a block collection needs exactly one top-level group, 'VTKHDF'",
+            ));
+        }
+    };
+    let mut present = Vec::with_capacity(blocks.len());
+    for (name, child) in &groups[vtkhdf].children {
+        match child {
+            Child::Group(index) => present.push((name.as_str(), *index)),
+            Child::Dataset(_) => {
+                return Err(PyValueError::new_err(format!(
+                    "a block collection's 'VTKHDF' group may hold only block groups, \
+                     but {name:?} is a dataset"
+                )));
+            }
+        }
+    }
+    let names: Vec<&str> = present.iter().map(|(name, _)| *name).collect();
+    if names != blocks {
+        return Err(PyValueError::new_err(format!(
+            "this block collection was opened for the blocks {blocks:?}, in that order, \
+             but holds {names:?}"
+        )));
+    }
+    let indices: Vec<usize> = present.iter().map(|(_, index)| *index).collect();
+    groups[vtkhdf].track_order = true;
+    for index in indices {
+        groups[index].track_order = true;
+    }
+    Ok(())
+}
+
+/// Moves group `index` of `groups`, and everything below it, into `builder`.
+fn build_group(
+    py: Python<'_>,
+    groups: &mut [GroupNode],
+    index: usize,
+    builder: &mut GroupBuilder,
+) -> PyResult<()> {
+    let node = std::mem::take(&mut groups[index]);
+    if node.track_order {
+        // Tracked and indexed, as h5py's `track_order=True` makes a group.
+        builder.with_link_creation_order(CreationOrder::Indexed);
+    }
+    for (name, value) in node.attrs {
+        builder.set_attr(&name, value);
+    }
+    for (name, child) in node.children {
+        match child {
+            Child::Dataset(dataset) => {
+                let target = builder.create_dataset(&name);
+                dataset
+                    .data
+                    .stage(py, target)
+                    .map_err(|error| hdf5_error(hdf5_pure::Error::Format(error)))?;
+                for (attr, value) in dataset.attrs {
+                    target.set_attr(&attr, value);
+                }
+            }
+            Child::Group(group) => {
+                let mut sub = builder.create_group(&name);
+                build_group(py, groups, group, &mut sub)?;
+                builder.add_group(sub.finish());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Copies a collection's `Assembly` group, soft links and all, from
+/// `skeleton` into the file at `path`.
+fn add_assembly(path: &Path, skeleton: &[u8]) -> Result<(), hdf5_pure::Error> {
+    let source = File::from_bytes(skeleton.to_vec())?;
+    // This writer has just created the file and nothing else knows it yet, so
+    // there is no one to lock it against. Skipping the lock also keeps this
+    // working on filesystems that have none.
+    let access = FileAccessProperties::new()
+        .with_locking(FileLocking::Disabled)
+        .with_sync_policy(SyncPolicy::OnClose);
+    let file = File::open_rw_with_options(path, access)?;
+    file.copy_from(&source, "/VTKHDF/Assembly", "/VTKHDF/Assembly")?;
+    file.commit()?;
+    // Closing synchronizes the file to disk, so a write the system had only
+    // buffered can still fail here.
+    file.close()
+}
 
 impl Writer {
     fn check_open(&self) -> PyResult<()> {
@@ -367,271 +440,61 @@ impl Writer {
         self.groups[parent]
             .children
             .push((name.to_string(), Child::Group(index)));
-        self.dirty = true;
         Ok(index)
     }
 
     fn set_attr(&mut self, group: usize, name: &str, value: AttrValue) -> PyResult<()> {
         self.check_open()?;
-        self.groups[group].set_attr(name, value)?;
-        self.dirty = true;
-        Ok(())
+        self.groups[group].set_attr(name, value)
     }
 
-    fn create_dataset(
-        &mut self,
-        py: Python<'_>,
-        group: usize,
-        name: &str,
-        dataset: DatasetNode,
-    ) -> PyResult<()> {
+    fn create_dataset(&mut self, group: usize, name: &str, dataset: DatasetNode) -> PyResult<()> {
         self.check_open()?;
         self.groups[group].check_free(name)?;
-        self.pending_bytes += dataset.data.nbytes(py);
         self.groups[group]
             .children
             .push((name.to_string(), Child::Dataset(dataset)));
-        self.dirty = true;
-        if self.pending_bytes >= self.flush_bytes {
-            self.flush(py, false)?;
-        }
         Ok(())
     }
 
-    /// Writes everything not yet in the file. `closing` says the description
-    /// is complete, which a collection needs to know to check its blocks.
+    /// Writes the file described by `groups`.
     ///
-    /// A failure abandons the file: what is on disk may be incomplete, so it
-    /// is removed if this writer is known to have put it there.
-    fn flush(&mut self, py: Python<'_>, closing: bool) -> PyResult<()> {
-        let written = self.write_pending(py, closing);
-        match written {
-            Ok(()) => self.mark_written(),
-            Err(_) => self.abandon(),
-        }
-        written
-    }
-
-    fn write_pending(&mut self, py: Python<'_>, closing: bool) -> PyResult<()> {
-        if self.collection.is_some() {
-            self.prepare_collection(closing)?;
-        }
-        if !self.file_exists {
-            // Nothing is on disk yet, so this is the whole file so far.
-            self.create_file(py)
-        } else if self.dirty {
-            self.add_to_file(py)
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Checks that a collection holds its blocks and nothing else, and marks
-    /// the groups its skeleton already has as being in the file.
-    fn prepare_collection(&mut self, closing: bool) -> PyResult<()> {
-        let Some(collection) = &self.collection else {
-            return Ok(());
-        };
-        let blocks = collection.blocks;
-        let vtkhdf = match self.groups[ROOT].children.as_slice() {
-            [] if !closing => return Ok(()),
-            [(name, Child::Group(index))] if name == "VTKHDF" => *index,
-            _ => {
-                return Err(PyValueError::new_err(
-                    "a block collection needs exactly one top-level group, 'VTKHDF'",
-                ));
-            }
-        };
-        let mut present = Vec::with_capacity(blocks.len());
-        for (name, child) in &self.groups[vtkhdf].children {
-            match child {
-                Child::Group(index) => present.push((name.as_str(), *index)),
-                Child::Dataset(_) | Child::WrittenDataset => {
-                    return Err(PyValueError::new_err(format!(
-                        "a block collection's 'VTKHDF' group may hold only block groups, \
-                         but {name:?} is a dataset"
-                    )));
-                }
-            }
-        }
-        let names: Vec<&str> = present.iter().map(|(name, _)| *name).collect();
-        let expected = if closing {
-            blocks
-        } else {
-            &blocks[..names.len().min(blocks.len())]
-        };
-        if names != expected {
-            return Err(PyValueError::new_err(format!(
-                "this block collection was opened for the blocks {blocks:?}, in that order, \
-                 but holds {names:?}"
-            )));
-        }
-        let indices: Vec<usize> = present.iter().map(|(_, index)| *index).collect();
-        self.groups[vtkhdf].on_disk = true;
-        for index in indices {
-            self.groups[index].on_disk = true;
-        }
-        Ok(())
-    }
-
-    /// Creates the file from everything described so far.
-    ///
-    /// `file_exists` becomes true only once a file of this writer's is known
-    /// to be at `path`. If creating it fails before that, whatever is there is
-    /// left alone: it may be a file this writer was not able to replace.
-    fn create_file(&mut self, py: Python<'_>) -> PyResult<()> {
+    /// If the write itself fails, whatever is at `path` is left alone: it may
+    /// be a file this writer was not able to replace. If a collection's
+    /// `Assembly` cannot be added afterwards, the file is this writer's but
+    /// incomplete, so it is removed rather than left looking like a finished
+    /// one.
+    fn write(&self, py: Python<'_>, mut groups: Vec<GroupNode>) -> PyResult<()> {
         if let Some(collection) = &self.collection {
-            std::fs::write(&self.path, collection.skeleton)?;
-            self.file_exists = true;
-            return self.add_to_file(py);
+            check_collection(&mut groups, collection.blocks)?;
         }
         let mut builder = FileBuilder::new();
-        for (name, child) in &self.groups[ROOT].children {
+        for (name, child) in std::mem::take(&mut groups[ROOT].children) {
             // `create_group` is the only way to add to the root, so every
             // member is a group.
             if let Child::Group(index) = child {
-                let mut top = builder.create_group(name);
-                self.build_group(py, *index, &mut top)?;
+                let mut top = builder.create_group(&name);
+                build_group(py, &mut groups, index, &mut top)?;
                 builder.add_group(top.finish());
             }
         }
         builder.write(&self.path).map_err(hdf5_error)?;
-        self.file_exists = true;
-        Ok(())
-    }
-
-    /// Copies group `index` into `builder`, depth first.
-    fn build_group(
-        &self,
-        py: Python<'_>,
-        index: usize,
-        builder: &mut GroupBuilder,
-    ) -> PyResult<()> {
-        let node = &self.groups[index];
-        for attr in &node.attrs {
-            builder.set_attr(&attr.name, attr.value.clone());
-        }
-        for (name, child) in &node.children {
-            match child {
-                Child::Dataset(dataset) => {
-                    stage_dataset(py, dataset, builder.create_dataset(name))?
-                }
-                Child::Group(group) => {
-                    let mut sub = builder.create_group(name);
-                    self.build_group(py, *group, &mut sub)?;
-                    builder.add_group(sub.finish());
-                }
-                Child::WrittenDataset => {}
-            }
+        if let Some(collection) = &self.collection
+            && let Err(error) = add_assembly(&self.path, collection.skeleton)
+        {
+            let _ = std::fs::remove_file(&self.path);
+            return Err(hdf5_error(error));
         }
         Ok(())
     }
 
-    /// Adds everything not yet in the file to it, in place.
-    fn add_to_file(&mut self, py: Python<'_>) -> PyResult<()> {
-        let file = match self.session.take() {
-            Some(file) => file,
-            None => {
-                // This writer created the file and nothing else knows it yet,
-                // so there is no one to lock it against. Skipping the lock
-                // also keeps this working on filesystems that have none.
-                let access = FileAccessProperties::new()
-                    .with_locking(FileLocking::Disabled)
-                    .with_sync_policy(SyncPolicy::OnClose);
-                File::open_rw_with_options(&self.path, access).map_err(hdf5_error)?
-            }
-        };
-        let root = file.root();
-        for (name, child) in &self.groups[ROOT].children {
-            if let Child::Group(index) = child {
-                self.add_group(py, *index, name, &root)?;
-            }
-        }
-        file.commit().map_err(hdf5_error)?;
-        self.session = Some(file);
-        Ok(())
-    }
-
-    /// Whether group `index` or anything below it is not yet in the file.
-    fn has_pending(&self, index: usize) -> bool {
-        let node = &self.groups[index];
-        !node.on_disk
-            || node.attrs.iter().any(|attr| !attr.on_disk)
-            || node.children.iter().any(|(_, child)| match child {
-                Child::Dataset(_) => true,
-                Child::Group(group) => self.has_pending(*group),
-                Child::WrittenDataset => false,
-            })
-    }
-
-    /// Brings group `index`, the member `name` of `parent`, up to date in a
-    /// file open for editing.
-    fn add_group(&self, py: Python<'_>, index: usize, name: &str, parent: &Group) -> PyResult<()> {
-        if !self.has_pending(index) {
-            return Ok(());
-        }
-        let node = &self.groups[index];
-        let target = if node.on_disk {
-            parent.group(name)
-        } else {
-            parent.create_group(name)
-        }
-        .map_err(hdf5_error)?;
-        for attr in node.attrs.iter().filter(|attr| !attr.on_disk) {
-            target
-                .set_attr(&attr.name, attr.value.clone())
-                .map_err(hdf5_error)?;
-        }
-        for (child_name, child) in &node.children {
-            match child {
-                Child::Dataset(dataset) => {
-                    let mut staged = Ok(());
-                    target
-                        .create_dataset(child_name, |builder| {
-                            staged = stage_dataset(py, dataset, builder)
-                        })
-                        .map_err(hdf5_error)?;
-                    staged?;
-                }
-                Child::Group(group) => self.add_group(py, *group, child_name, &target)?,
-                Child::WrittenDataset => {}
-            }
-        }
-        Ok(())
-    }
-
-    /// Records that everything described so far is in the file, and releases
-    /// the arrays.
-    fn mark_written(&mut self) {
-        for node in &mut self.groups[1..] {
-            node.on_disk = true;
-            for attr in &mut node.attrs {
-                attr.on_disk = true;
-            }
-            for (_, child) in &mut node.children {
-                if matches!(child, Child::Dataset(_)) {
-                    *child = Child::WrittenDataset;
-                }
-            }
-        }
-        self.pending_bytes = 0;
-        self.dirty = false;
-    }
-
-    /// Gives the file up, removing what this writer put on disk so that an
-    /// incomplete file is not left looking like a finished one.
+    /// Gives the file up. Nothing is on disk yet, as nothing is written
+    /// before the file is closed.
     fn abandon(&mut self) {
         if self.stage == Stage::Open {
-            // Let go of the file before removing it: Windows does not remove
-            // an open file.
-            self.session = None;
-            if self.file_exists {
-                let _ = std::fs::remove_file(&self.path);
-            }
             self.stage = Stage::Abandoned;
             // Release the arrays; nothing will read them now.
-            self.groups.truncate(1);
-            self.groups[ROOT].children.clear();
+            self.groups = vec![GroupNode::default()];
         }
     }
 
@@ -641,30 +504,24 @@ impl Writer {
             Stage::Closed => return Ok(()),
             Stage::Abandoned => return self.check_open(),
         }
-        // A file that was never written is written now even if it is empty,
-        // and a collection is always checked for its blocks.
-        if self.dirty || !self.file_exists || self.collection.is_some() {
-            self.flush(py, true)?;
-        }
-        if let Some(file) = self.session.take() {
-            // This is where the file is synchronized, so where a write the
-            // system had only buffered can still fail.
-            if let Err(error) = file.close() {
-                self.abandon();
-                return Err(hdf5_error(error));
-            }
-        }
-        self.stage = Stage::Closed;
-        Ok(())
+        // Whatever happens, this is the one write, and the arrays are
+        // released once it is done.
+        let groups = std::mem::replace(&mut self.groups, vec![GroupNode::default()]);
+        let written = self.write(py, groups);
+        self.stage = if written.is_ok() {
+            Stage::Closed
+        } else {
+            Stage::Abandoned
+        };
+        written
     }
 }
 
 /// An HDF5 file being written to `filename`, replacing any file already there.
 ///
 /// Use it as a context manager: leaving the block closes the file, and
-/// leaving it on an exception removes a partly written one instead. Nothing
-/// is on disk for certain until then. A small file is written when it is
-/// closed, and a large one in stages as its datasets are added.
+/// leaving it on an exception gives it up instead. Nothing is written until
+/// the file is closed, and then all of it at once.
 ///
 /// With `blocks`, the file is a VTK-HDF PartitionedDataSetCollection. It must
 /// then hold one top-level group, `VTKHDF`, whose member groups are exactly
@@ -672,11 +529,9 @@ impl Writer {
 /// needs around them: link creation-order tracking on `VTKHDF` and on each
 /// block, and an `Assembly` group with a soft link to each block. Only
 /// `geometry` and `source`, one of each in either order, are supported,
-/// because the file starts from a skeleton made for those two. The comment at
-/// the top of `hdf5_writer.rs` explains why, and when that limit can go.
-///
-/// `flush_bytes` is how many bytes of datasets may wait in memory before they
-/// are written. It is for tests; leave it out otherwise.
+/// because `Assembly` is copied from a skeleton made for those two. The
+/// comment at the top of `hdf5_writer.rs` explains why, and when that limit
+/// can go.
 ///
 /// Private to yamc: the VTK-HDF exporters are its only users, and it covers
 /// only what they need.
@@ -690,12 +545,8 @@ pub struct PyHdf5File {
 #[pymethods]
 impl PyHdf5File {
     #[new]
-    #[pyo3(signature = (filename, blocks=None, flush_bytes=None))]
-    fn new(
-        filename: PathBuf,
-        blocks: Option<Vec<String>>,
-        flush_bytes: Option<u64>,
-    ) -> PyResult<Self> {
+    #[pyo3(signature = (filename, blocks=None))]
+    fn new(filename: PathBuf, blocks: Option<Vec<String>>) -> PyResult<Self> {
         let collection = match blocks {
             None => None,
             Some(blocks) => {
@@ -719,11 +570,6 @@ impl PyHdf5File {
                 path: filename,
                 groups: vec![GroupNode::default()],
                 collection,
-                flush_bytes: flush_bytes.unwrap_or(FLUSH_BYTES),
-                pending_bytes: 0,
-                dirty: false,
-                file_exists: false,
-                session: None,
                 stage: Stage::Open,
             })),
         })
@@ -738,14 +584,14 @@ impl PyHdf5File {
         })
     }
 
-    /// Write whatever is not yet in the file and finish it.
+    /// Write the file and finish it.
     ///
     /// Closing a closed file does nothing. Nothing can be added afterwards.
     fn close(&self, py: Python<'_>) -> PyResult<()> {
         lock(&self.writer).close(py)
     }
 
-    /// Give the file up: remove what has been written of it and write no more.
+    /// Give the file up: write nothing, and release its arrays.
     fn abort(&self) {
         lock(&self.writer).abandon();
     }
@@ -800,10 +646,9 @@ impl PyHdf5Group {
     /// float64, float32 and the 8, 16, 32 and 64-bit signed and unsigned
     /// integers.
     ///
-    /// The array is read at some point between this call and the file being
-    /// closed, so it must not be modified until then. `attrs` maps attribute
-    /// names to values, with the types `set_attr` accepts. A dataset's
-    /// attributes can only be given here.
+    /// The array is held, and read when the file is closed, so it must not be
+    /// modified until then. `attrs` maps attribute names to values, with the
+    /// types `set_attr` accepts. A dataset's attributes can only be given here.
     #[pyo3(signature = (name, data, dtype=None, attrs=None))]
     fn create_dataset(
         &self,
@@ -826,7 +671,7 @@ impl PyHdf5Group {
             )));
         };
         let attrs = dataset_attrs(attrs)?;
-        lock(&self.writer).create_dataset(py, self.index, name, DatasetNode { data, attrs })
+        lock(&self.writer).create_dataset(self.index, name, DatasetNode { data, attrs })
     }
 
     /// Set an attribute on this group, replacing one of the same name.

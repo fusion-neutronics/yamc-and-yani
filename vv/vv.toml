@@ -1,0 +1,2 @@
+# The project `python vv plan` and `python vv run` use: yamc on the benchmark specs.
+project = "project:PROJECT"
