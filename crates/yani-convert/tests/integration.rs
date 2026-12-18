@@ -25,6 +25,8 @@ mod decay_fill;
 mod decay_inconsistencies;
 #[path = "decay_line_uncertainty.rs"]
 mod decay_line_uncertainty;
+#[path = "even_split.rs"]
+mod even_split;
 #[path = "mt5_conservation.rs"]
 mod mt5_conservation;
 #[path = "mt5_products.rs"]

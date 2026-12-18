@@ -217,7 +217,13 @@ pub fn convert_transmutation(
 ///     excited level that ends up at ground is listed), ``partial_sum_mismatches``
 ///     (one line per reaction whose MF=10 partial cross sections do not sum to
 ///     its MF=3 total, or whose MF=9 yields do not sum to one, within two
-///     percent below 20 MeV), and ``skipped_states`` (one line per production
+///     percent below 20 MeV), ``even_split_placeholders`` (one line per MF=9
+///     list that gives every listed state the same yield, 1/n, from the bottom
+///     of its grid up to a point where the evaluation's own split differs by
+///     more than a factor of two, as JEFF-4.0 does for Ta181 (n,gamma) below
+///     1 keV; the rows hold that split flat below it, the one value the
+///     conversion changes, and the lines are also written to
+///     ``branching/provenance.json``), and ``skipped_states`` (one line per production
 ///     state that names no single product nuclide, and so gives no row:
 ///     fission, an IZAP of zero that no single MF=8 subsection resolves, or
 ///     any other ZAP whose Z or A is not positive), ``list_facts`` (one line
@@ -322,6 +328,7 @@ pub fn convert_branching(
     out.set_item("level_routes", stats.level_routes)?;
     out.set_item("flagged_levels", stats.flagged_levels)?;
     out.set_item("partial_sum_mismatches", stats.partial_sum_mismatches)?;
+    out.set_item("even_split_placeholders", stats.even_split_placeholders)?;
     out.set_item("skipped_states", stats.skipped_states)?;
     out.set_item("list_facts", stats.list_facts)?;
     out.set_item("list_counts", stats.list_counts)?;

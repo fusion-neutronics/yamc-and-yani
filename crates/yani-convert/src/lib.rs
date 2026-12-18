@@ -1242,12 +1242,14 @@ pub fn convert_branching_files(
     let dir = out.join("branching");
     branching::write_branching(&rows, &dir)?;
     branching::write_branching_covariance(&covariance, &dir)?;
-    // What of MF=40 the covariance file does not show, beside the data rather
-    // than only in the returned statistics: the parts that hold no block and
-    // so have no row, the keys the converter left null with the reason, and
-    // the targets it gave by excitation where the two files' LFS disagree.
-    let mut mf40_gaps = serde_json::Map::new();
+    // What the files do not show, beside the data rather than only in the
+    // returned statistics: the MF=9 values the rows hold in place of an even
+    // split, and of MF=40 the parts that hold no block and so have no row, the
+    // keys the converter left null with the reason, and the targets it gave by
+    // excitation where the two files' LFS disagree.
+    let mut record = serde_json::Map::new();
     for (key, lines) in [
+        ("even_split_placeholders", &stats.even_split_placeholders),
         ("mf40_without_blocks", &stats.mf40_without_blocks),
         ("mf40_unmatched_states", &stats.mf40_unmatched_states),
         ("mf40_partner_unresolved", &stats.mf40_partner_unresolved),
@@ -1256,9 +1258,9 @@ pub fn convert_branching_files(
             &stats.mf40_states_placed_by_excitation,
         ),
     ] {
-        mf40_gaps.insert(key.to_string(), serde_json::json!(lines));
+        record.insert(key.to_string(), serde_json::json!(lines));
     }
-    write_provenance(&dir, "branching", provenance, Some(&mf40_gaps))?;
+    write_provenance(&dir, "branching", provenance, Some(&record))?;
     let parents: Vec<String> = rows
         .iter()
         .map(|r| r.nuclide.clone())

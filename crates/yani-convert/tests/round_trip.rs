@@ -768,12 +768,14 @@ fn branching_is_written_and_joins_the_manifest() {
         out.join("branching/provenance.json").is_file(),
         "branching has no provenance"
     );
-    // What of MF=40 the covariance file cannot show is recorded beside it.
+    // What the files cannot show is recorded beside them: the MF=9 values held
+    // in place of an even split, and what of MF=40 has no row.
     let record: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(out.join("branching/provenance.json")).expect("provenance"),
     )
     .expect("json");
     for key in [
+        "even_split_placeholders",
         "mf40_without_blocks",
         "mf40_unmatched_states",
         "mf40_partner_unresolved",

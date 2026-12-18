@@ -1667,9 +1667,10 @@ returning the starting composition unchanged.
 
 ### What the converters report about the library
 
-Neither converter corrects its input. What they do is say what the input claims
-that cannot be right, so that a number carrying your decay heat can be looked up
-before it is believed.
+The converters correct one thing in their input, an isomeric split the
+evaluation itself contradicts (`even_split_placeholders` below). Otherwise they
+say what the input claims that cannot be right, so that a number carrying your
+decay heat can be looked up before it is believed.
 
 The `decay` subsection's `provenance.json` carries two records:
 
@@ -1703,6 +1704,17 @@ is what decides whether to publish:
   it moves a code that folds the partials as they stand, and it points at the
   evaluation. TENDL-2017's Ir191 (n,2n) partials sum to 95% of MF=3 at 14 MeV
   because the file lists two of Ir190's three states.
+* `even_split_placeholders` is one line per MF=9 list that gives each of its
+  states the same yield, 1/n, from the bottom of its grid up to a point where
+  the evaluation's own split moves some share by more than a factor of two.
+  That even split is a stand-in for a value the evaluation does not have, and
+  the rows hold the evaluation's split at that point flat below it, as TENDL
+  does wherever it has no thermal value. JEFF-4.0 splits Ta181 (n,gamma) 0.5/0.5
+  between Ta182 and its 16-minute isomer up to thermal and gives the isomer
+  2.4e-5 from 1 keV: read as written, the half carries across the resonances
+  and an FNS tantalum foil comes out at three times its measured decay heat.
+  W182, W184, Lu177 and Tc98 (n,gamma) are the same in JEFF-4.0. The lines are
+  also written to `branching/provenance.json`.
 
 ### Filling placeholder decay energies
 

@@ -24,7 +24,8 @@
 //! of every section as the tape gives it, keyed to the `branching.arrow` row
 //! it is the covariance of where there is one.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::path::Path;
 use std::sync::Arc;
@@ -62,6 +63,65 @@ pub const PARTIAL_SUM_TOLERANCE: f64 = 0.02;
 /// TENDL evaluates to 200 MeV and its partials up there routinely stop short
 /// of the total, and nothing a fission or fusion device makes gets there.
 const PARTIAL_SUM_TOP_EV: f64 = 2.0e7;
+
+/// Relative tolerance on a yield for it to count as an even split: the seven
+/// figures an ENDF float carries.
+const EVEN_SPLIT_TOLERANCE: f64 = 1e-5;
+
+/// The factor, either way, by which some share of the evaluation's own split
+/// must differ from an even one for the even split below it to be taken as a
+/// stand-in (see [`even_split_end`]).
+const EVEN_SPLIT_DEPARTURE: f64 = 2.0;
+
+/// Where an MF=9 list splits its reaction evenly from the bottom of its grid as
+/// a stand-in for a value the evaluation does not have: the index of the first
+/// point the evaluation splits otherwise, whose split is then held below it.
+///
+/// JEFF-4.0 gives Ta181 (n,gamma) 0.5 to Ta182 and 0.5 to its 520 keV,
+/// 16-minute isomer at 1e-5 and 0.0253 eV, and the isomer 2.4e-5 from 1 keV,
+/// where TALYS takes over. Lin-lin between them carries the half across the
+/// resonances that make most of a capture rate: an FNS tantalum foil sent 37%
+/// of its captures to the isomer and came out at three times the measured
+/// decay heat. TENDL-2017 gives the isomer 4.9e-5 at thermal, and TENDL holds
+/// its first computed split flat below it wherever it has no thermal value,
+/// which is what is done here. JEFF-4.0 does the same to W182, W184, Lu177 and
+/// Tc98 (n,gamma).
+///
+/// Every listed state's yield must be 1/n from the first point, the states
+/// must share a grid and number two or more, and the split at the first point
+/// that is not even must move some share by more than [`EVEN_SPLIT_DEPARTURE`]
+/// from 1/n. A list that is even throughout, or whose own split lies near
+/// even, is left as it is, and so is one that is even only in yield values
+/// whose split stays even (JEFF-4.0 Pu239 (n,na), 1e-10 each at 1 keV, below
+/// its threshold).
+fn even_split_end(yields: &[&Tabulated1D]) -> Option<usize> {
+    let n = yields.len() as f64;
+    let grid = &yields.first()?.x;
+    if yields.len() < 2 || yields.iter().any(|t| &t.x != grid) {
+        return None;
+    }
+    let even = |j: usize| {
+        yields
+            .iter()
+            .all(|t| (t.y[j] * n - 1.0).abs() <= EVEN_SPLIT_TOLERANCE)
+    };
+    let k = (0..grid.len()).find(|&j| !even(j))?;
+    let sum: f64 = yields.iter().map(|t| t.y[k]).sum();
+    let departs = sum > 0.0
+        && yields.iter().any(|t| {
+            let share = t.y[k] / sum * n;
+            share <= 1.0 / EVEN_SPLIT_DEPARTURE || share >= EVEN_SPLIT_DEPARTURE
+        });
+    (k > 0 && departs).then_some(k)
+}
+
+/// `t` with its values below point `k` set to the value at `k`.
+fn held_below(t: &Tabulated1D, k: usize) -> Tabulated1D {
+    let mut held = t.clone();
+    let value = held.y[k];
+    held.y[..k].fill(value);
+    held
+}
 
 /// One row of `branching/branching.arrow`.
 #[derive(Debug, Clone, PartialEq)]
@@ -561,6 +621,12 @@ pub struct BranchingStats {
     /// partials sum to 95% of MF=3 at 14 MeV and 84% at 20 MeV, is the case
     /// that prompted the check.
     pub partial_sum_mismatches: Vec<String>,
+    /// The MF=9 lists whose even split at the bottom of the grid stands in for
+    /// a value the evaluation does not have (see [`even_split_end`]), one line
+    /// each with the states, the energies split evenly and the evaluation's
+    /// own split above them, which the rows written hold below it. The one
+    /// place the converter changes a value the evaluation gives.
+    pub even_split_placeholders: Vec<String>,
     /// The production states of a transmutation reaction that name no single
     /// product nuclide, one line each, and so give no row. Fission (IZAP =
     /// -1) is one kind; another is a subsection with IZAP = 0 whose level no
@@ -914,6 +980,43 @@ impl BranchingExtractor {
                         sum.partials, sum.ratio, sum.total, sum.energy, 100.0 * sum.share
                     ));
             }
+            // Per product, the point below which an even MF=9 split stands in
+            // for a value the evaluation does not have.
+            let mut held: BTreeMap<i64, usize> = BTreeMap::new();
+            let products: BTreeSet<i64> = states
+                .iter()
+                .filter(|s| s.yields.is_some() && s.nuclide().is_some())
+                .map(|s| s.zap)
+                .collect();
+            for zap in products {
+                let list: Vec<(i64, &Tabulated1D)> = states
+                    .iter()
+                    .filter(|s| s.zap == zap)
+                    .filter_map(|s| s.yields.as_ref().map(|t| (s.lfs, t)))
+                    .collect();
+                let curves: Vec<&Tabulated1D> = list.iter().map(|&(_, t)| t).collect();
+                let Some(k) = even_split_end(&curves) else {
+                    continue;
+                };
+                held.insert(zap, k);
+                let grid = &curves[0].x;
+                let levels: Vec<String> = list.iter().map(|(lfs, _)| lfs.to_string()).collect();
+                let split: Vec<String> = list
+                    .iter()
+                    .map(|(lfs, t)| format!("LFS {lfs} {:.4e}", t.y[k]))
+                    .collect();
+                stats.even_split_placeholders.push(format!(
+                    "{parent} MT{mt} {rtype} MF=9 -> {}: LFS {} each 1/{} from {:.4e} to {:.4e} eV, \
+                     held at the evaluation's own split at {:.4e} eV ({})",
+                    endf::gnds_name((zap / 1000) as u32, (zap % 1000) as u32, 0),
+                    levels.join(", "),
+                    list.len(),
+                    grid[0],
+                    grid[k - 1],
+                    grid[k],
+                    split.join(", ")
+                ));
+            }
             for s in states {
                 let Some((z, a)) = s.nuclide() else {
                     let why = match s.zap {
@@ -1036,10 +1139,14 @@ impl BranchingExtractor {
                         .enumerate()
                 {
                     let Some(tab) = tab else { continue };
-                    if !is_linear(tab) {
+                    let tab = match held.get(&s.zap) {
+                        Some(&k) if quantity == "yield" => Cow::Owned(held_below(tab, k)),
+                        _ => Cow::Borrowed(tab),
+                    };
+                    if !is_linear(&tab) {
                         stats.linearized_curves += 1;
                     }
-                    let (energy, values) = linearize(tab, linearize_tol);
+                    let (energy, values) = linearize(&tab, linearize_tol);
                     let list_complete = states.iter().any(|g| {
                         g.zap == s.zap
                             && g.lfs == 0
@@ -1381,6 +1488,9 @@ impl BranchingExtractor {
         self.stats
             .partial_sum_mismatches
             .extend(stats.partial_sum_mismatches);
+        self.stats
+            .even_split_placeholders
+            .extend(stats.even_split_placeholders);
         self.stats.skipped_states.extend(stats.skipped_states);
         self.stats.list_facts.extend(stats.list_facts);
         for (kind, n) in stats.list_counts {
@@ -1856,6 +1966,74 @@ mod tests {
             interpolation: vec![law],
             ..Default::default()
         }
+    }
+
+    /// The first points of JEFF-4.0's Ta181 (n,gamma) MF=9 list as the file
+    /// gives them: Ta182 and its 520 keV isomer at 0.5 each up to thermal,
+    /// then TALYS's own split from 1 keV.
+    fn ta181_jeff40() -> [Tabulated1D; 2] {
+        let e = vec![1.0e-5, 0.0253, 1000.0, 2000.0];
+        [
+            tab(e.clone(), vec![0.5, 0.5, 0.9999762, 0.9999736], 2),
+            tab(e, vec![0.5, 0.5, 2.361595e-5, 2.578456e-5], 2),
+        ]
+    }
+
+    /// The even split under JEFF-4.0's Ta181 (n,gamma) is held at the
+    /// evaluation's own split at 1 keV, so the isomer takes 2.4e-5 of the
+    /// thermal and resonance captures rather than half of them. Lu177's own
+    /// split, 0.077 to the isomer at 1 eV, is 6.5 times from even.
+    #[test]
+    fn an_even_split_under_a_computed_one_is_held_at_it() {
+        let [ground, isomer] = ta181_jeff40();
+        assert_eq!(even_split_end(&[&ground, &isomer]), Some(2));
+        assert_eq!(
+            held_below(&isomer, 2).y,
+            [2.361595e-5, 2.361595e-5, 2.361595e-5, 2.578456e-5]
+        );
+        assert_eq!(
+            held_below(&ground, 2).y,
+            [0.9999762, 0.9999762, 0.9999762, 0.9999736]
+        );
+        assert_eq!(held_below(&isomer, 2).x, isomer.x);
+
+        let e = vec![1.0e-5, 0.0253, 0.2982, 1.0];
+        let lu177 = [
+            tab(e.clone(), vec![0.5, 0.5, 0.5, 0.9233], 2),
+            tab(e, vec![0.5, 0.5, 0.5, 0.07671], 2),
+        ];
+        assert_eq!(even_split_end(&[&lu177[0], &lu177[1]]), Some(3));
+    }
+
+    /// An even split is kept where nothing in the list contradicts it: its own
+    /// split above lies near even, it is even throughout, its values leave
+    /// even while its split does not (JEFF-4.0's Pu239 (n,na), 1e-10 each
+    /// below threshold), it is uneven from the first point (TENDL-2017's
+    /// Ta181), it has one state, or its states do not share a grid.
+    #[test]
+    fn an_even_split_nothing_contradicts_is_kept() {
+        let e = vec![1.0e-5, 0.0253, 1000.0];
+        let pair = |a: f64, b: f64| {
+            [
+                tab(e.clone(), vec![0.5, 0.5, a], 2),
+                tab(e.clone(), vec![0.5, 0.5, b], 2),
+            ]
+        };
+        for (a, b) in [(0.6, 0.4), (0.5, 0.5), (1e-10, 1e-10)] {
+            let [g, m] = pair(a, b);
+            assert_eq!(even_split_end(&[&g, &m]), None, "{a} and {b}");
+        }
+        let tendl = [
+            tab(e.clone(), vec![0.6321571, 0.6321579, 0.6321552], 2),
+            tab(e.clone(), vec![0.3677965, 0.3677959, 0.3677953], 2),
+            tab(e, vec![4.892836e-5, 4.892826e-5, 4.892827e-5], 2),
+        ];
+        assert_eq!(even_split_end(&[&tendl[0], &tendl[1], &tendl[2]]), None);
+
+        let [ground, isomer] = ta181_jeff40();
+        assert_eq!(even_split_end(&[&isomer]), None);
+        let regridded = tab(vec![1.0e-5, 0.0253, 950.0, 2000.0], isomer.y.clone(), 2);
+        assert_eq!(even_split_end(&[&ground, &regridded]), None);
     }
 
     /// A lin-lin function must come back with its exact points, not resampled.
