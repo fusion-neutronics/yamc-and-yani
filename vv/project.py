@@ -1,19 +1,22 @@
-"""yamc's verification: ``python vv plan`` and ``python vv run`` from the repository root.
+"""yamc's and yani's verification: ``python vv plan`` and ``python vv run`` from the repository root.
 
-Runs the benchmark specs with named yamc builds, each in its own environment,
-and files the records in ``vv/records/`` (not committed)::
+Runs the benchmark specs with named builds, each in its own environment, and
+files the records in ``vv/records/`` (not committed): yamc the transport
+models (:data:`PROJECT`), yani the inventory case models (:data:`YANI`)::
 
     python vv plan --models neutron/sphere --libraries endf-b8.1 --codes yamc-cpu==0.28.0
     VV_ITEMS=Fe56,Fe57 python vv run --models neutron/sphere --libraries endf-b8.1 --codes yamc-cpu@main
+    python vv plan --models inventory/fns_decay_heat --libraries tendl-2017+ukdd-2012 --codes yani
 
-A code is ``yamc-cpu`` or ``yamc-gpu`` (the backend) with an exact release,
-``==<version>`` from PyPI, or a commit of this repository, ``@<ref>``, built
-the way CI builds the wheel. Alone, it is the yamc installed where ``vv`` runs,
-a working build say, whose records are told apart by its build id. Both backends of one build share its environment.
-A build runs in the environment ``vv`` runs in when that has it (a clean
-install of that release or commit), and otherwise in a cached one made for it.
-The items, libraries and records are :mod:`vv.specproject`'s, so yamc runs the
-same items on the same problems as the OpenMC references.
+A code is ``yamc-cpu`` or ``yamc-gpu`` (the backend), or ``yani``, with an
+exact release, ``==<version>`` from PyPI, or a commit of this repository,
+``@<ref>``, built the way CI builds the wheel. Alone, it is the build installed
+where ``vv`` runs, a working build say, whose records are told apart by its
+build id. Both yamc backends of one build share its environment. A build runs
+in the environment ``vv`` runs in when that has it (a clean install of that
+release or commit), and otherwise in a cached one made for it. The items,
+libraries and records are :mod:`vv.specproject`'s, so every code runs the same
+items on the same problems as the references.
 """
 
 from __future__ import annotations
@@ -37,11 +40,7 @@ from vv.specproject import SpecProject  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-BACKENDS = ("yamc-cpu", "yamc-gpu")
 REQUIREMENTS = ["numpy", "tomli; python_version < '3.11'"]
-WHEEL_FEATURES = "mesh,cad,gpu"
-"""The features CI builds the yamc wheel with."""
-_CODE = re.compile(r"\s*(yamc-cpu|yamc-gpu)\s*(?:(==|@)\s*([A-Za-z0-9._/+-]+))?\s*")
 
 
 def _git(*args: str) -> str:
@@ -63,22 +62,25 @@ def resolve_commit(ref: str) -> str:
     raise ValueError(f"{ref!r} is not a commit of {REPO}")
 
 
-def _installed() -> dict | None:
-    """The yamc in the environment ``vv`` runs in: its version, commit and whether it is clean."""
+def _installed(package: str) -> dict | None:
+    """``package`` in the environment ``vv`` runs in: its version, commit and whether it is clean."""
     try:
-        import yamc
+        m = __import__(package)
     except ImportError:
         return None
     return {
-        "version": yamc.__version__,
-        "commit": yamc.__commit__,
-        "dirty": yamc.__commit_dirty__,
+        "version": m.__version__,
+        "commit": m.__commit__,
+        "dirty": m.__commit_dirty__,
     }
 
 
-def _check(want: dict, python: Path) -> dict:
-    """Refuse an environment whose yamc is not the release or commit asked for."""
-    probe = "import json, yamc; print(json.dumps([yamc.__version__, yamc.__commit__, yamc.__commit_dirty__]))"
+def _check(package: str, want: dict, python: Path) -> dict:
+    """Refuse an environment whose ``package`` is not the release or commit asked for."""
+    probe = (
+        f"import json, {package} as m; "
+        "print(json.dumps([m.__version__, m.__commit__, m.__commit_dirty__]))"
+    )
     out = subprocess.run(
         [str(python), "-c", probe], capture_output=True, text=True, check=True
     ).stdout
@@ -87,21 +89,31 @@ def _check(want: dict, python: Path) -> dict:
         "commit" in want and (commit != want["commit"] or dirty)
     ):
         raise RuntimeError(
-            f"the environment has yamc {version} at {commit} (dirty: {dirty}), not {want}"
+            f"the environment has {package} {version} at {commit} (dirty: {dirty}), not {want}"
         )
     return {"version": version, "commit": commit}
 
 
-def build_wheel(commit: str, out: Path) -> Path:
-    """yamc's wheel at ``commit`` of this repository, built in a throwaway worktree as CI builds it."""
-    with tempfile.TemporaryDirectory(prefix="yamc-build-") as work:
+def build_wheel(
+    package: str,
+    commit: str,
+    out: Path,
+    wasm: bool = False,
+    features: str | None = None,
+) -> Path:
+    """``package``'s wheel at ``commit`` of this repository, built in a throwaway worktree as CI builds it."""
+    with tempfile.TemporaryDirectory(prefix=f"{package}-build-") as work:
         src = Path(work) / "src"
         _git("worktree", "add", "--detach", "--force", str(src), commit)
         try:
             env = {**os.environ, "CARGO_TARGET_DIR": str(Path(work) / "target")}
-            subprocess.run(
-                ["bash", "scripts/build_wasm_blobs.sh"], cwd=src, env=env, check=True
-            )
+            if wasm:
+                subprocess.run(
+                    ["bash", "scripts/build_wasm_blobs.sh"],
+                    cwd=src,
+                    env=env,
+                    check=True,
+                )
             subprocess.run(
                 [
                     sys.executable,
@@ -109,66 +121,79 @@ def build_wheel(commit: str, out: Path) -> Path:
                     "maturin",
                     "build",
                     "--release",
-                    "--features",
-                    WHEEL_FEATURES,
+                    *(["--features", features] if features else []),
                     "-o",
                     str(out),
                     "-i",
                     sys.executable,
                 ],
-                cwd=src / "packages" / "yamc",
+                cwd=src / "packages" / package,
                 env=env,
                 check=True,
             )
         finally:
             _git("worktree", "remove", "--force", str(src))
-    wheels = sorted(out.glob("yamc-*.whl"))
+    wheels = sorted(out.glob(f"{package}-*.whl"))
     if len(wheels) != 1:
-        raise RuntimeError(f"expected one yamc wheel from the build, found {wheels}")
+        raise RuntimeError(
+            f"expected one {package} wheel from the build, found {wheels}"
+        )
     return wheels[0]
 
 
-def _commit_environment(key: str, commit: str) -> Path:
-    if environments.is_ready(key):
-        return environments.python(key)
-    out = environments.ROOT / f"{key}-wheel"
-    shutil.rmtree(out, ignore_errors=True)
-    wheel = build_wheel(commit, out)
-    return environments.ensure(
-        key,
-        [str(wheel), *REQUIREMENTS],
-        check=functools.partial(_check, {"commit": commit}),
-    )
-
-
-def _check_buildable(spec: str) -> None:
-    missing = [t for t in ("wasm-pack", "cargo") if shutil.which(t) is None]
+def _check_buildable(spec: str, wasm: bool) -> None:
+    missing = [t for t in ("wasm-pack", "cargo")[not wasm :] if shutil.which(t) is None]
     try:
         import maturin  # noqa: F401
     except ImportError:
         missing.append("maturin (pip install maturin)")
     if missing:
-        raise ValueError(f"{spec}: building a yamc commit needs {', '.join(missing)}")
+        raise ValueError(f"{spec}: building a commit needs {', '.join(missing)}")
 
 
-class YamcProject(SpecProject):
-    name = "yamc verification"
-    runner = "yamc_runner"
+class BuildProject(SpecProject):
+    """The specs run by named builds of one of this repository's packages."""
+
+    package = ""
+    names: tuple[str, ...] = ()
+    """The code names, e.g. the backends."""
+    wasm = False
+    """Whether a build first makes the WebAssembly blobs (``scripts/build_wasm_blobs.sh``)."""
+    features: str | None = None
+    """The features CI builds the wheel with."""
     runner_path = (HERE,)
 
+    @functools.cached_property
+    def _code(self) -> re.Pattern:
+        return re.compile(
+            rf"\s*({'|'.join(map(re.escape, self.names))})\s*(?:(==|@)\s*([A-Za-z0-9._/+-]+))?\s*"
+        )
+
+    def _commit_environment(self, key: str, commit: str) -> Path:
+        if environments.is_ready(key):
+            return environments.python(key)
+        out = environments.ROOT / f"{key}-wheel"
+        shutil.rmtree(out, ignore_errors=True)
+        wheel = build_wheel(self.package, commit, out, self.wasm, self.features)
+        return environments.ensure(
+            key,
+            [str(wheel), *REQUIREMENTS],
+            check=functools.partial(_check, self.package, {"commit": commit}),
+        )
+
     def parse_code(self, spec: str) -> vv.Code:
-        m = _CODE.fullmatch(str(spec))
+        m = self._code.fullmatch(str(spec))
         if m is None:
             raise ValueError(
-                f"cannot read code {spec!r}: name one of {list(BACKENDS)} with an exact release or a "
-                "commit of this repository, e.g. 'yamc-cpu==0.28.0' or 'yamc-gpu@main'"
+                f"cannot read code {spec!r}: name one of {list(self.names)} with an exact release or a "
+                f"commit of this repository, e.g. '{self.names[0]}==0.28.0' or '{self.names[-1]}@main'"
             )
         name, op, ref = m.groups()
-        here = _installed()
+        here = _installed(self.package)
         if op is None:
             if here is None:
                 raise ValueError(
-                    f"{name}: no yamc is installed here; name a release (==) or a commit (@)"
+                    f"{name}: no {self.package} is installed here; name a release (==) or a commit (@)"
                 )
             return vv.Code(
                 spec=name,
@@ -178,7 +203,7 @@ class YamcProject(SpecProject):
                 is_ready=lambda: True,
             )
         if op == "==":
-            want, key = {"version": ref}, f"yamc-{ref}"
+            want, key = {"version": ref}, f"{self.package}-{ref}"
             if here and here["version"] == ref and not here["dirty"]:
                 return self._here(name, op, ref, want)
             return vv.Code(
@@ -189,13 +214,13 @@ class YamcProject(SpecProject):
                 environment=functools.partial(
                     environments.ensure,
                     key,
-                    [f"yamc=={ref}", *REQUIREMENTS],
-                    check=functools.partial(_check, want),
+                    [f"{self.package}=={ref}", *REQUIREMENTS],
+                    check=functools.partial(_check, self.package, want),
                 ),
                 is_ready=functools.partial(environments.is_ready, key),
             )
         commit = resolve_commit(ref)
-        want, key = {"commit": commit}, f"yamc-g{commit[:12]}"
+        want, key = {"commit": commit}, f"{self.package}-g{commit[:12]}"
         if here and here["commit"] == commit and not here["dirty"]:
             return self._here(name, op, ref, want)
         return vv.Code(
@@ -203,9 +228,9 @@ class YamcProject(SpecProject):
             name=name,
             environment_key=key,
             build_seconds=1800.0,
-            environment=functools.partial(_commit_environment, key, commit),
+            environment=functools.partial(self._commit_environment, key, commit),
             is_ready=functools.partial(environments.is_ready, key),
-            check=functools.partial(_check_buildable, f"{name}@{ref}"),
+            check=functools.partial(_check_buildable, f"{name}@{ref}", self.wasm),
         )
 
     @staticmethod
@@ -219,11 +244,9 @@ class YamcProject(SpecProject):
         )
 
     def accepts(self, code: vv.Code):
-        name, op, ref = _CODE.fullmatch(code.spec).groups()
+        name, op, ref = self._code.fullmatch(code.spec).groups()
         if op is None:
-            import yamc_runner
-
-            build = yamc_runner.identity()["build_id"]
+            build = __import__(self.runner).identity()["build_id"]
             return lambda r: r.get("code_identity", {}).get("build_id") == build
         if op == "==":
             return lambda r: (
@@ -237,4 +260,27 @@ class YamcProject(SpecProject):
         )
 
 
+class YamcProject(BuildProject):
+    name = "yamc verification"
+    package, names, runner = "yamc", ("yamc-cpu", "yamc-gpu"), "yamc_runner"
+    wasm, features = True, "mesh,cad,gpu"
+
+
+class YaniProject(BuildProject):
+    """yani on the inventory case models, whose references are a measurement and FISPACT-II's published results."""
+
+    name = "yani verification"
+    package, names, runner = "yani", ("yani",), "yani_runner"
+    case_models = True
+
+    def fixed_records(self, model: str, library: str) -> list[Path]:
+        folder = self.benchmarks / self.specs[model][0]
+        return sorted(
+            p
+            for ref in ("measurement", "fispact-ii")
+            for p in (folder / ref).glob("*.json")
+        )
+
+
 PROJECT = YamcProject(BENCHMARKS, HERE / "records")
+YANI = YaniProject(BENCHMARKS, HERE / "records")
