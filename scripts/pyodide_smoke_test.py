@@ -29,12 +29,12 @@ bytes alone, several as `multipart/byteranges`.
 
 The same model is then written with `to_vtkhdf`. The HDF5 writer is part of
 the wheel (pure Rust, no HDF5 C library), so this is the check that it also
-runs on Emscripten's filesystem, including the two-block file that is written
-by editing a skeleton in place.
+runs on Emscripten's filesystem, including the two-block file, whose
+`Assembly` group is copied into it in place from a skeleton.
 
-`publish`, `origin` and `check_release_requests` are shared with
-`pyodide_smoke_test_yani.py`, which serves the yani wheel the same release
-with the transmutation chain added.
+`fresh_cache`, `publish`, `origin` and `check_release_requests` are shared
+with `pyodide_smoke_test_yani.py`, which serves the yani wheel the same
+release with the transmutation chain added.
 """
 
 import hashlib
@@ -236,6 +236,20 @@ def check_release_requests(requests):
         sys.exit(f"only the pointer carries a query string, but so did {queried}")
 
 
+def fresh_cache():
+    """Point the data cache at a new, empty directory.
+
+    Call before yamc or yani is imported. The default cache is the platform
+    one, which under the Pyodide CLI is on the host's filesystem and outlives
+    the run. Both smoke tests publish a release `endf-b8.1/2026-01-01` with
+    different files, and the cache rightly takes a release's files never to
+    change: run one after the other with the same cache (as local CI does, in
+    one container), the second read the first's cached manifest, and the yani
+    test found no transmutation data in it.
+    """
+    os.environ["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="yamc-smoke-cache-")
+
+
 def check_vtkhdf(model):
     """Write the geometry and the two-block model file; exit if either is not
     an HDF5 file holding what it should."""
@@ -265,8 +279,9 @@ def main(fixtures):
         fixtures: The directory of fixture sections, laid out as
             `<library>-<name>.arrow/<section>`.
     """
-    # The cache is in Pyodide's own filesystem, empty at start, so every
-    # file the run needs goes through the fetcher.
+    # The cache starts empty, so every file the run needs goes through the
+    # fetcher.
+    fresh_cache()
     import yamc
     from yamc import _core
 
