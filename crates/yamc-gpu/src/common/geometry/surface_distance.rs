@@ -843,8 +843,10 @@ mod tests {
     /// Torus test cases in axis-frame coordinates, stride 10 as the
     /// test kernel takes them, from points on circular and elliptical
     /// tori (unit-sized and at the 907 cm blanket scale) along a
-    /// direction fan: flagged exactly on the surface, flagged after the
-    /// 1e-8 cm crossing nudge, and unflagged from off-surface points.
+    /// direction fan and a fan perpendicular to the axis (whose quartic
+    /// has `d2` exactly zero, #94): flagged exactly on the surface,
+    /// flagged after the 1e-8 cm crossing nudge, and unflagged from
+    /// off-surface points.
     fn torus_cases() -> Vec<[f64; 10]> {
         let mut cases = Vec::new();
         for (a, b, c) in [
@@ -859,7 +861,11 @@ mod tests {
                 let phi = 0.4 + 1.1 * i as f64;
                 let rho = a + c * theta.cos();
                 let p = [rho * phi.cos(), rho * phi.sin(), b * theta.sin()];
-                for d in direction_fan() {
+                let perpendicular = (0..24).map(|j| {
+                    let psi = std::f64::consts::TAU * (j as f64 + 0.21) / 24.0;
+                    [psi.cos(), psi.sin(), 0.0]
+                });
+                for d in direction_fan().into_iter().chain(perpendicular) {
                     cases.push([p[0], p[1], p[2], d[0], d[1], d[2], a, b, c, 0.0]);
                     let q = [p[0] + 1e-8 * d[0], p[1] + 1e-8 * d[1], p[2] + 1e-8 * d[2]];
                     cases.push([q[0], q[1], q[2], d[0], d[1], d[2], a, b, c, 1e-8]);
