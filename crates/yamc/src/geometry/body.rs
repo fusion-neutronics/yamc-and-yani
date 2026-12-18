@@ -673,10 +673,9 @@ impl Body {
                 if corner & 2 == 0 { lo[1] } else { hi[1] },
                 if corner & 4 == 0 { lo[2] } else { hi[2] },
             ];
-            let w = placement.apply(c);
-            for k in 0..3 {
-                out.lower_left[k] = out.lower_left[k].min(w[k]);
-                out.upper_right[k] = out.upper_right[k].max(w[k]);
+            for (k, &w) in placement.apply(c).iter().enumerate() {
+                out.lower_left[k] = out.lower_left[k].min(w);
+                out.upper_right[k] = out.upper_right[k].max(w);
             }
         }
         out
