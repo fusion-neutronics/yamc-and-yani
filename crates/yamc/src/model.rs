@@ -3035,12 +3035,23 @@ impl Model {
         // The importance pass takes as long as the two passes before it for
         // each of its groups, so of a time budget the fiducial and asymptotic
         // passes get a share each and the importance pass the groups' shares.
+        // One that stops on its credited tallies' target (an adapted mesh's
+        // probe's) is held one group's shares: it stops well before its
+        // groups' time, and its windows guide the generation only if these
+        // passes reached their relative error. Held every group's, a coupled
+        // probe's asymptotic pass had a thirteenth of the probe's time, and
+        // on 4 and 8 threads stopped on it short of its error.
         let importance_groups = if generator.importance {
             self.importance_groups(generator)
         } else {
             0
         };
-        let importance_shares = 2.0 * importance_groups as f64;
+        let held_groups = if plan.target.is_some() {
+            importance_groups.min(1)
+        } else {
+            importance_groups
+        };
+        let importance_shares = 2.0 * held_groups as f64;
         // The groups each particle's fiducial flux is scored in: the given
         // ones, or with an automatic grouping that particle's fine groups.
         // Windows from importances choose their groups in the importance
