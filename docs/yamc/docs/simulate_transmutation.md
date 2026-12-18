@@ -580,6 +580,11 @@ rate, and likewise when the material's own nuclides lose more than that to MT=5
 residuals the chain does not model. Each channel's own shares are of its
 parent's removal rate, so a trace parent can read above 0.1% in a run that was
 not refused.
+A channel's ``placeholder`` is set where its MF=9 list splits the reaction
+evenly from the bottom of its grid and its own split above says otherwise (as
+JEFF-4.0 and ENDF/B-VIII.1 do for Ta181 ``(n,gamma)`` below 1 keV): the
+evaluation's own split is held below that point, and the run warns naming the
+library when the reaction is 0.1% or more of the material's removal.
 The step is the one that ends at ``times[step]``, as ``get_reaction_rates`` takes it, and a
 decay-only step gives empty lists.
 

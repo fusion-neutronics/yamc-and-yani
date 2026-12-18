@@ -85,7 +85,7 @@ pub use yani::{
 };
 
 pub use branching_rule::{
-    BranchingChannel, BranchingReport, BranchingState, DroppedChannel, UnmodelledRate,
+    BranchingChannel, BranchingReport, BranchingState, DroppedChannel, Placeholder, UnmodelledRate,
     BRANCHING_RATE_TOLERANCE,
 };
 pub use isomer_branching_uncertainty::IsomerIntervalProductions;

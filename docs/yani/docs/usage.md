@@ -998,6 +998,22 @@ are of its own parent's removal. Weighting by the material keeps one bad list
 on a product present at a trace from refusing every irradiation whose network
 reaches it, while a material made of that parent is held to the same 0.1%.
 
+Some lists give a placeholder rather than a split: an MF=9 list that splits its
+reaction evenly between its states from the bottom of its grid, where its own
+split above says otherwise. JEFF-4.0 and ENDF/B-VIII.1 give Ta181 (n,gamma) 0.5
+to Ta182 and 0.5 to its 16-minute isomer up to thermal, and 2.4e-5 to the
+isomer from 1 keV. Read as written, the half carries across the resonances and
+an FNS tantalum foil comes out at three times its measured decay heat. The data
+is read as published, and the solve holds the evaluation's own split below that
+point instead, as TENDL does wherever it has no thermal value. The channel's
+`placeholder` gives the library, the `mt` of its MF=9 section, where the split
+is even (`even_from`, `even_to`), the `held` split and the energy it is from
+(`held_from`), and the reaction's `material_share` of the material's removal.
+A run warns, naming the library and the list, when such a reaction is 0.1% or
+more of a material's removal, and `yani.verbose = ["data_gaps"]` names every
+one. The fix is the evaluation's, and the warning says what to send its
+evaluators.
+
 MT=5, `(n,anything)`, is the `(n,X)` reaction. The reactions subsection carries
 its products from the evaluation's MF=6 MT=5: each residual with its isomeric
 state, folded as a share of the MT=5 total at each energy (`file` 6,
@@ -1206,8 +1222,9 @@ for. A decay-only schedule is exempt, since driving nothing is correct for it.
   counted in one line, and notices about the data a run reads (a newer release,
   an offline fallback).
 - `"nuclear_data"`: one line per nuclear-data file as it loads.
-- `"data_gaps"`: every data gap in full, however small, and each covariance
-  repair with its library and reactions.
+- `"data_gaps"`: every data gap in full, however small, every placeholder
+  isomeric split a solve held over, and each covariance repair with its library
+  and reactions.
 
 The default is `["progress", "eta", "summary"]`. An empty list prints nothing
 but warnings: a data gap that holds 0.1% or more of a rate warns whatever the
