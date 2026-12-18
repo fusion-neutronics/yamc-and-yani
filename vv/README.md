@@ -11,8 +11,8 @@ This folder is in no wheel and no docs build.
 | file | what it does |
 |---|---|
 | `benchmarks.py` | the pinned benchmarks: clones the tag into `vv/.benchmarks/<tag>` on first use and makes its `vv` package importable |
-| `yamc_runner.py` | builds a spec's problem as a `yamc.Model`, runs it, and returns results in the shape the OpenMC runner returns |
-| `tests/test_build.py` | every spec builds and runs in yamc with 100 particles: the pull request check |
+| `yamc_runner.py` | builds a spec's problem as a `yamc.Model`, runs it, and returns results in the shape the OpenMC runner returns; `deplete` does the same for a depletion model |
+| `tests/test_build.py` | every spec builds and runs (or depletes) in yamc with 100 particles: the pull request check |
 
 ## Running the check
 

@@ -9,6 +9,9 @@ the OpenMC runner in the benchmarks repository::
      "particles_per_second": float,
      "radionuclides": [...]}                  # D1S only
 
+and for a depletion model :func:`deplete` returns ``{"densities": [{nuclide:
+atom/b-cm}, ...]}``, the material at the end of each timestep.
+
 yamc transports neutrons and photons. Electrons and positrons are deposited
 where they are made or turned into bremsstrahlung (the electron treatment), and
 their energy is in the photon heating, so a tally over them is scored on the
@@ -60,13 +63,35 @@ def _network(library: str):
             setattr(mc, name, None)
 
 
-def _source(problem):
-    src = problem.source
+def _energy(src):
+    if src.histogram:
+        return mc.sources.Histogram(list(src.energies), list(src.probabilities))
+    return mc.sources.Discrete(list(src.energies), list(src.probabilities))
+
+
+def _source(src):
+    if src.ring:
+        radius, z = src.ring
+        position = mc.sources.CylindricalRing(
+            radius=mc.sources.Discrete([radius], [1.0]),
+            phi=mc.sources.Uniform(0.0, 2 * np.pi),
+            z=mc.sources.Discrete([z], [1.0]),
+        )
+    else:
+        position = src.position
     return (mc.NeutronSource if src.particle == "neutron" else mc.PhotonSource)(
-        position=src.position,
-        direction=mc.sources.Isotropic(),
-        energy=mc.sources.Discrete(list(src.energies), list(src.probabilities)),
+        position=position,
+        direction=mc.sources.Monodirectional(src.direction)
+        if src.direction
+        else mc.sources.Isotropic(),
+        energy=_energy(src),
+        strength=src.strength,
     )
+
+
+def _sources(problem):
+    sources = [_source(s) for s in problem.sources]
+    return sources[0] if len(sources) == 1 else sources
 
 
 def build(problem, fold_region) -> tuple[mc.Model, dict, list | None]:
@@ -80,12 +105,20 @@ def build(problem, fold_region) -> tuple[mc.Model, dict, list | None]:
     surfaces = {name: _surface(s) for name, s in problem.surfaces.items()}
     photons = "photon" in problem.transport
     materials = {}
-    for name, m in problem.materials.items():
+    depleting = problem.depletion.material if problem.depletion else None
+    for i, (name, m) in enumerate(problem.materials.items(), start=1):
         mat = mc.Material(
             composition=dict(m.composition),
             density=m.density,
+            fraction_type=m.fractions,
             temperature=m.temperature,
             name=name,
+            id=i,
+            **(
+                {"volume": problem.depletion.volume, "transmutable": True}
+                if name == depleting
+                else {}
+            ),
         )
         # Photon data are chosen apart from neutron data and have no default:
         # each element's come from the same library, as OpenMC's do.
@@ -109,7 +142,7 @@ def build(problem, fold_region) -> tuple[mc.Model, dict, list | None]:
         for name, c in problem.cells.items()
     }
 
-    source = _source(problem)
+    source = _sources(problem)
     geometry = mc.Geometry(list(cells.values()))
     parents = (
         mc.Model(geometry=geometry, source=source, verbose=[]).radionuclides()
@@ -119,23 +152,29 @@ def build(problem, fold_region) -> tuple[mc.Model, dict, list | None]:
 
     tallies = {}
     for t in problem.tallies:
-        material = materials[problem.cells[t.cell].material]
         bins = t.group_structure or (list(t.energy_bins) if t.energy_bins else None)
         particles = sorted(
             {p if p in TRANSPORTED else "photon" for p in t.particles},
             key=TRANSPORTED.index,
         )
-        for score in problem.tally_scores(
-            t, material.reaction_mts if t.reactions else ()
-        ):
+        mts = (
+            materials[problem.cells[t.cell].material].reaction_mts
+            if t.reactions
+            else ()
+        )
+        # The spec's current is yamc's net current, towards the surface's above side.
+        where = (
+            {"surfaces": surfaces[t.surface]} if t.surface else {"cells": cells[t.cell]}
+        )
+        for score in problem.tally_scores(t, mts):
             tallies[(t.name, score)] = [
                 mc.Tally(
-                    scores=[score],
+                    scores=["current-net" if t.surface else score],
                     name=f"{t.name}/{score}/{p}",
-                    cells=cells[t.cell],
                     particle=p,
                     energy_bins=bins,
                     parent_nuclides=parents,
+                    **where,
                 )
                 for p in particles
             ]
@@ -144,7 +183,8 @@ def build(problem, fold_region) -> tuple[mc.Model, dict, list | None]:
         geometry=geometry,
         tallies=[x for ts in tallies.values() for x in ts],
         source=source,
-        transport_secondary_photons=photons and problem.source.particle == "neutron",
+        transport_secondary_photons=photons
+        and any(s.particle == "neutron" for s in problem.sources),
         use_decay_photons=problem.decay_photons is not None,
         electron_treatment=ELECTRON_TREATMENTS[problem.electron_treatment]
         if problem.electron_treatment
@@ -166,15 +206,8 @@ def run(problem, fold_region, compute: str = "cpu") -> dict:
         found = {t: done[t] for ts in tallies.values() for t in ts}
         if problem.decay_photons:
             # The time correction reads the same chain, so it runs inside the network too.
-            d, source = problem.decay_photons, _source(problem)
-            schedule = mc.PulseSchedule(
-                [
-                    mc.Pulse(source=source, rate=rate, duration=dt)
-                    if rate > 0
-                    else mc.Cooldown(duration=dt)
-                    for dt, rate in zip(d.timesteps, d.source_rates)
-                ]
-            )
+            d = problem.decay_photons
+            schedule = _schedule(d, _sources(problem), d.source_rates)
             found = {t: schedule.time_correct_tally(r) for t, r in found.items()}
 
     results = {
@@ -182,9 +215,13 @@ def run(problem, fold_region, compute: str = "cpu") -> dict:
         "energy_bins": {},
         "particles_per_second": done.particles_per_second,
     }
+    # yamc scores per source particle; the spec's results are per unit strength.
+    strength = sum(s.strength for s in problem.sources)
     for (name, score), ts in tallies.items():
-        mean = sum(np.array(found[t].mean) for t in ts)
-        std = np.sqrt(sum(np.array(found[t].standard_deviation) ** 2 for t in ts))
+        mean = strength * sum(np.array(found[t].mean) for t in ts)
+        std = strength * np.sqrt(
+            sum(np.array(found[t].standard_deviation) ** 2 for t in ts)
+        )
         if ts[0].energy_bins is None:
             mean, std = mean.squeeze(), std.squeeze()
         else:
@@ -193,3 +230,57 @@ def run(problem, fold_region, compute: str = "cpu") -> dict:
     if radionuclides is not None:
         results["radionuclides"] = radionuclides
     return results
+
+
+def _schedule(d, source, rate_of_step):
+    return mc.PulseSchedule(
+        [
+            mc.Pulse(source=source, rate=rate, duration=dt)
+            if rate > 0
+            else mc.Cooldown(duration=dt)
+            for dt, rate in zip(d.timesteps, rate_of_step)
+        ]
+    )
+
+
+def deplete(problem, fold_region) -> dict:
+    """Deplete ``problem``'s material on the library's full chain and return its
+    nuclide densities (atom/b-cm) at the end of each timestep."""
+    d = problem.depletion
+    with _network(problem.library):
+        if d.coupled:
+            model, _, _ = build(problem, fold_region)
+            results = model.simulate_transmutation(
+                method="coupled",
+                schedule=_schedule(d, _sources(problem), d.source_rates),
+                total_particles=problem.particles * problem.batches,
+                seed=problem.seed,
+            )
+            material_id = list(problem.materials).index(d.material) + 1
+        else:
+            m = problem.materials[d.material]
+            material = mc.Material(
+                composition=dict(m.composition),
+                density=m.density,
+                fraction_type=m.fractions,
+                temperature=m.temperature,
+                name=d.material,
+                id=1,
+                volume=d.volume,
+            )
+            material.read_nuclear_data(problem.library)
+            # The spectrum's shape is a histogram; each pulse's rate is the flux magnitude.
+            spectrum = mc.NeutronSource(
+                energy=mc.sources.Histogram(list(d.flux_bins), list(d.flux))
+            )
+            total = sum(d.flux)
+            results = material.transmute(
+                schedule=_schedule(d, spectrum, [x * total for x in d.flux_scale])
+            )
+            material_id = 1
+    return {
+        "densities": [
+            dict(results.get_material_nuclides(material_id=material_id, step=i) or {})
+            for i in range(1, len(d.timesteps) + 1)
+        ]
+    }
