@@ -16,12 +16,17 @@ yamc transports neutrons and photons. Electrons and positrons are deposited
 where they are made or turned into bremsstrahlung (the electron treatment), and
 their energy is in the photon heating, so a tally over them is scored on the
 photons.
+
+:func:`identity` and :func:`simulate` are what ``vv run`` calls (``vv.job`` in
+the benchmarks repository).
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 from contextlib import contextmanager
+from pathlib import Path
 
 import numpy as np
 import yamc as mc
@@ -284,3 +289,33 @@ def deplete(problem, fold_region) -> dict:
             for i in range(1, len(d.timesteps) + 1)
         ]
     }
+
+
+def identity() -> dict:
+    """The yamc build that runs. A build its commit does not pin (none, or
+    uncommitted changes) is told apart by its compiled core's hash."""
+    from vv import records
+
+    commit, dirty = mc.__commit__, mc.__commit_dirty__
+    sha = None
+    if not commit or dirty:
+        core = Path(mc._core.__file__)
+        sha = hashlib.sha256(core.read_bytes()).hexdigest()[:12]
+    return {
+        "name": "yamc",
+        "version": mc.__version__,
+        "commit": commit,
+        "dirty": dirty,
+        "binary_sha": sha,
+        "backend": None,
+        "build_id": records.build_id(mc.__version__, commit, dirty, sha),
+    }
+
+
+def simulate(problem, code: str = "yamc-cpu") -> dict:
+    """``problem``'s results with the backend ``code`` names (``yamc-cpu`` or ``yamc-gpu``)."""
+    from vv.spec import fold_region
+
+    if problem.depletion is not None:
+        return deplete(problem, fold_region)
+    return run(problem, fold_region, compute=code.rsplit("-", 1)[-1])

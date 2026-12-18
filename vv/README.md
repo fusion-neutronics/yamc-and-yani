@@ -11,8 +11,28 @@ This folder is in no wheel and no docs build.
 | file | what it does |
 |---|---|
 | `benchmarks.py` | the pinned benchmarks: clones the tag into `vv/.benchmarks/<tag>` on first use and makes its `vv` package importable |
-| `yamc_runner.py` | builds a spec's problem as a `yamc.Model`, runs it, and returns results in the shape the OpenMC runner returns; `deplete` does the same for a depletion model |
+| `yamc_runner.py` | builds a spec's problem as a `yamc.Model`, runs it, and returns results in the shape the OpenMC runner returns; `deplete` does the same for a depletion model; `simulate` and `identity` are what `vv run` calls |
+| `project.py`, `vv.toml`, `__main__.py` | the yamc project: `python vv plan` and `python vv run` from the repository root |
 | `tests/test_build.py` | every spec builds and runs (or depletes) in yamc with 100 particles: the pull request check |
+| `tests/test_project.py` | the project's codes and records, and that `python vv` starts |
+
+## Running the benchmarks
+
+From the repository root, with the libraries' OpenMC data below
+`$VV_NUCLEAR_DATA` (default `~/nuclear_data`), which is where the items come
+from (see `vv.specproject` in the benchmarks repository):
+
+```bash
+python vv plan --models neutron/sphere --libraries endf-b8.1 --codes yamc-cpu==0.28.0 yamc-cpu@main
+VV_ITEMS=Fe56,Fe57 python vv run --models all --libraries endf-b8.1 --codes yamc-cpu
+```
+
+A code is `yamc-cpu` or `yamc-gpu` with a PyPI release (`==0.28.0`), a commit
+of this repository (`@main`, built the way CI builds the wheel, which needs
+`cargo`, `wasm-pack` and `maturin`), or nothing for the yamc installed here.
+Each build runs in its own cached environment unless it is the one installed
+here. Records go to `vv/records/`, which is not committed: a stopped run picks
+up where it stopped. `VV_ITEMS` narrows a run to some items, or the first N.
 
 ## Running the check
 
