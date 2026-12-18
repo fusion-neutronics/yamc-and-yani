@@ -1,19 +1,16 @@
 """Regenerate the HDF5 skeletons behind the two-block ``Model.to_vtkhdf`` file.
 
-A VTK-HDF ``PartitionedDataSetCollection`` needs two HDF5 features that the
-pure-Rust ``hdf5-pure`` crate cannot yet produce when it creates a file:
+A VTK-HDF ``PartitionedDataSetCollection`` needs an ``Assembly`` group of soft
+links to its blocks, and the pure-Rust ``hdf5-pure`` crate cannot yet create a
+soft link (https://github.com/CramBL/hdf5-pure/issues/1541). It can copy a
+group that holds them from another file, so ``crates/yamc-python`` embeds one
+tiny skeleton per block order and copies its ``/VTKHDF/Assembly`` into each
+collection it writes (see ``blocks`` in
+``crates/yamc-python/src/hdf5_writer.rs``). This script writes the skeletons.
+It needs h5py, which yamc itself does not.
 
-- groups that track link creation order
-  (https://github.com/CramBL/hdf5-pure/issues/1540)
-- soft links (https://github.com/CramBL/hdf5-pure/issues/1541)
-
-It can add to a file that already has them, so ``crates/yamc-python`` embeds
-one tiny skeleton per block order, holding only those parts, and fills it in
-(see ``blocks`` in ``crates/yamc-python/src/hdf5_writer.rs``).
-This script writes the skeletons. It needs h5py, which yamc itself does not.
-
-Delete this script and the skeletons once both upstream issues are resolved
-and a collection is created like any other file.
+Delete this script and the skeletons once soft links can be created and a
+collection is written like any other file.
 
 Usage::
 

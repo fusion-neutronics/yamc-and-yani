@@ -10095,9 +10095,8 @@ class _Hdf5File:
     An HDF5 file being written to `filename`, replacing any file already there.
     
     Use it as a context manager: leaving the block closes the file, and
-    leaving it on an exception removes a partly written one instead. Nothing
-    is on disk for certain until then. A small file is written when it is
-    closed, and a large one in stages as its datasets are added.
+    leaving it on an exception gives it up instead. Nothing is written until
+    the file is closed, and then all of it at once.
     
     With `blocks`, the file is a VTK-HDF PartitionedDataSetCollection. It must
     then hold one top-level group, `VTKHDF`, whose member groups are exactly
@@ -10105,29 +10104,27 @@ class _Hdf5File:
     needs around them: link creation-order tracking on `VTKHDF` and on each
     block, and an `Assembly` group with a soft link to each block. Only
     `geometry` and `source`, one of each in either order, are supported,
-    because the file starts from a skeleton made for those two. The comment at
-    the top of `hdf5_writer.rs` explains why, and when that limit can go.
-    
-    `flush_bytes` is how many bytes of datasets may wait in memory before they
-    are written. It is for tests; leave it out otherwise.
+    because `Assembly` is copied from a skeleton made for those two. The
+    comment at the top of `hdf5_writer.rs` explains why, and when that limit
+    can go.
     
     Private to yamc: the VTK-HDF exporters are its only users, and it covers
     only what they need.
     """
-    def __new__(cls, filename: builtins.str | os.PathLike | pathlib.Path, blocks: typing.Optional[typing.Sequence[builtins.str]] = None, flush_bytes: typing.Optional[builtins.int] = None) -> _Hdf5File: ...
+    def __new__(cls, filename: builtins.str | os.PathLike | pathlib.Path, blocks: typing.Optional[typing.Sequence[builtins.str]] = None) -> _Hdf5File: ...
     def create_group(self, name: builtins.str) -> _Hdf5Group:
         r"""
         Add a group at the top of the file and return it.
         """
     def close(self) -> None:
         r"""
-        Write whatever is not yet in the file and finish it.
+        Write the file and finish it.
         
         Closing a closed file does nothing. Nothing can be added afterwards.
         """
     def abort(self) -> None:
         r"""
-        Give the file up: remove what has been written of it and write no more.
+        Give the file up: write nothing, and release its arrays.
         """
     def __enter__(self) -> _Hdf5File: ...
     def __exit__(self, exc_type: typing.Optional[typing.Any], _exc_value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool: ...
@@ -10152,10 +10149,9 @@ class _Hdf5Group:
         float64, float32 and the 8, 16, 32 and 64-bit signed and unsigned
         integers.
         
-        The array is read at some point between this call and the file being
-        closed, so it must not be modified until then. `attrs` maps attribute
-        names to values, with the types `set_attr` accepts. A dataset's
-        attributes can only be given here.
+        The array is held, and read when the file is closed, so it must not be
+        modified until then. `attrs` maps attribute names to values, with the
+        types `set_attr` accepts. A dataset's attributes can only be given here.
         """
     def set_attr(self, name: builtins.str, value: typing.Any) -> None:
         r"""

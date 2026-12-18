@@ -41,9 +41,13 @@ png = "0.17"
 # HDF5 output for the VTK-HDF exporters (src/hdf5_writer.rs). Pure Rust, so the
 # wheel needs no HDF5 C library and still builds for Pyodide. `deflate` is left
 # off: nothing is written compressed, and it would pull in a compression crate.
-hdf5-pure = { version = "0.48", default-features = false, features = ["std", "checksum"] }
+# Pinned to an unreleased commit for `with_data_producer` and `CreationOrder`;
+# switch to the 0.49 release from crates.io once it is out.
+hdf5-pure = { git = "https://github.com/CramBL/hdf5-pure", rev = "4ab054548398393799004a3488f67173f31ebf43", default-features = false, features = ["std"] }
 # Reads the numpy arrays the exporters hand over without copying them.
 numpy = "0.30"
+# Views those arrays as the little-endian bytes the HDF5 writer reads.
+bytemuck = "1"
 getrandom = { version = "0.3", features = ["wasm_js"] }
 getrandom_v04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 

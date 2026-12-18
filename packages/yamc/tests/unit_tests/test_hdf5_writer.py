@@ -15,8 +15,6 @@ import pytest
 
 h5py = pytest.importorskip("h5py")
 
-import yamc  # noqa: E402
-from yamc import _vtkhdf_writer, vtkhdf  # noqa: E402
 from yamc._core import _Hdf5File  # noqa: E402
 
 DTYPES = [
@@ -42,21 +40,10 @@ def _type(attr_or_dataset_id):
     return (tid.get_class(), tid.get_size())
 
 
-@pytest.fixture(params=["on close", "in stages"])
-def flush_bytes(request):
-    """The two ways a file reaches the disk.
-
-    A small file is written in one go when it is closed. Past a size limit it
-    is written in stages as datasets are added; a limit of zero does that for
-    every dataset, so each test using this runs through both paths.
-    """
-    return None if request.param == "on close" else 0
-
-
-def _write(tmp_path, fill, flush_bytes=None):
+def _write(tmp_path, fill):
     """Write one file whose VTKHDF group ``fill`` populates; return its path."""
     path = tmp_path / "out.h5"
-    with _Hdf5File(path, flush_bytes=flush_bytes) as f:
+    with _Hdf5File(path) as f:
         fill(f.create_group("VTKHDF"))
     return path
 
@@ -67,11 +54,11 @@ def _write(tmp_path, fill, flush_bytes=None):
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
-def test_dataset_keeps_dtype_shape_and_values(tmp_path, dtype, flush_bytes):
+def test_dataset_keeps_dtype_shape_and_values(tmp_path, dtype):
     info = np.finfo(dtype) if dtype.startswith("float") else np.iinfo(dtype)
     data = np.arange(24).reshape(2, 3, 4).astype(dtype)
     data[0, 0, 0], data[1, 2, 3] = info.min, info.max
-    path = _write(tmp_path, lambda g: g.create_dataset("d", data), flush_bytes)
+    path = _write(tmp_path, lambda g: g.create_dataset("d", data))
     with h5py.File(path, "r") as f:
         read = f["VTKHDF/d"]
         assert read.dtype == np.dtype(dtype)
@@ -79,30 +66,30 @@ def test_dataset_keeps_dtype_shape_and_values(tmp_path, dtype, flush_bytes):
         np.testing.assert_array_equal(read[()], data)
 
 
-def test_float_datasets_keep_nan_and_infinity(tmp_path, flush_bytes):
+def test_float_datasets_keep_nan_and_infinity(tmp_path):
     data = np.array([np.nan, np.inf, -np.inf, -0.0, 5e-324])
-    path = _write(tmp_path, lambda g: g.create_dataset("d", data), flush_bytes)
+    path = _write(tmp_path, lambda g: g.create_dataset("d", data))
     with h5py.File(path, "r") as f:
         assert f["VTKHDF/d"][()].tobytes() == data.tobytes()
 
 
 @pytest.mark.parametrize("shape", [(0,), (1,), (0, 3), (5, 3), (2, 3, 4, 3)])
-def test_dataset_shapes(tmp_path, shape, flush_bytes):
+def test_dataset_shapes(tmp_path, shape):
     data = np.arange(int(np.prod(shape)), dtype="float64").reshape(shape)
-    path = _write(tmp_path, lambda g: g.create_dataset("d", data), flush_bytes)
+    path = _write(tmp_path, lambda g: g.create_dataset("d", data))
     with h5py.File(path, "r") as f:
         assert f["VTKHDF/d"].shape == shape
         np.testing.assert_array_equal(f["VTKHDF/d"][()], data)
 
 
-def test_dtype_argument_fixes_the_type_of_a_sequence(tmp_path, flush_bytes):
+def test_dtype_argument_fixes_the_type_of_a_sequence(tmp_path):
     def fill(g):
         g.create_dataset("points", [[0, 0, 0], [1, 2, 3]], dtype="float64")
         g.create_dataset("types", [5, 5, 10], dtype="uint8")
         g.create_dataset("ids", (1, 2, 3), dtype="int64")
         g.create_dataset("recast", np.array([1.0, 2.0]), dtype="int32")
 
-    path = _write(tmp_path, fill, flush_bytes)
+    path = _write(tmp_path, fill)
     with h5py.File(path, "r") as f:
         root = f["VTKHDF"]
         assert root["points"].dtype == np.float64 and root["points"].shape == (2, 3)
@@ -112,7 +99,7 @@ def test_dtype_argument_fixes_the_type_of_a_sequence(tmp_path, flush_bytes):
         assert root["recast"][()].tolist() == [1, 2]
 
 
-def test_arrays_that_are_not_contiguous_are_written_in_logical_order(tmp_path, flush_bytes):
+def test_arrays_that_are_not_contiguous_are_written_in_logical_order(tmp_path):
     base = np.arange(24, dtype="float64").reshape(4, 6)
 
     def fill(g):
@@ -120,7 +107,7 @@ def test_arrays_that_are_not_contiguous_are_written_in_logical_order(tmp_path, f
         g.create_dataset("transposed", base.T)
         g.create_dataset("fortran", np.asfortranarray(base))
 
-    path = _write(tmp_path, fill, flush_bytes)
+    path = _write(tmp_path, fill)
     with h5py.File(path, "r") as f:
         np.testing.assert_array_equal(f["VTKHDF/strided"][()], base[::2, ::3])
         np.testing.assert_array_equal(f["VTKHDF/transposed"][()], base.T)
@@ -144,9 +131,9 @@ def test_unsupported_dataset_dtype_is_rejected(tmp_path, data):
         group.create_dataset("d", data)
 
 
-def test_dataset_attributes(tmp_path, flush_bytes):
+def test_dataset_attributes(tmp_path):
     attrs = {"units": "W/m3", "energy_low_eV": 0.0, "energy_high_eV": np.float64(2e7), "bin": 3}
-    path = _write(tmp_path, lambda g: g.create_dataset("d", [1.0], attrs=attrs), flush_bytes)
+    path = _write(tmp_path, lambda g: g.create_dataset("d", [1.0], attrs=attrs))
     with h5py.File(path, "r") as f:
         read = f["VTKHDF/d"].attrs
         assert dict(read) == {"units": "W/m3", "energy_low_eV": 0.0, "energy_high_eV": 2e7, "bin": 3}
@@ -158,7 +145,7 @@ def test_dataset_attributes(tmp_path, flush_bytes):
 # ---------------------------------------------------------------------------
 
 
-def test_attribute_types_on_disk(tmp_path, flush_bytes):
+def test_attribute_types_on_disk(tmp_path):
     """Each Python value lands as the HDF5 type h5py would have given it."""
 
     def fill(g):
@@ -173,7 +160,7 @@ def test_attribute_types_on_disk(tmp_path, flush_bytes):
         g.set_fixed_ascii_attr("Type", "ImageData")
         g.set_ascii_strings_attr("names", ["source", "scatter", ""])
 
-    path = _write(tmp_path, fill, flush_bytes)
+    path = _write(tmp_path, fill)
     with h5py.File(path, "r") as f:
         attrs = f["VTKHDF"].attrs
 
@@ -203,13 +190,13 @@ def test_attribute_types_on_disk(tmp_path, flush_bytes):
         assert attrs["names"].tolist() == ["source", "scatter", ""]
 
 
-def test_setting_an_attribute_again_replaces_it(tmp_path, flush_bytes):
+def test_setting_an_attribute_again_replaces_it(tmp_path):
     def fill(g):
         g.set_attr("a", 1)
         g.set_attr("b", 2)
         g.set_attr("a", "now text")
 
-    path = _write(tmp_path, fill, flush_bytes)
+    path = _write(tmp_path, fill)
     with h5py.File(path, "r") as f:
         assert dict(f["VTKHDF"].attrs) == {"a": "now text", "b": 2}
 
@@ -253,9 +240,9 @@ def test_ascii_attributes_reject_other_text(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_nested_groups(tmp_path, flush_bytes):
+def test_nested_groups(tmp_path):
     path = tmp_path / "nested.h5"
-    with _Hdf5File(path, flush_bytes=flush_bytes) as f:
+    with _Hdf5File(path) as f:
         root = f.create_group("VTKHDF")
         cell_data = root.create_group("CellData")
         cell_data.create_dataset("flux", [1.0, 2.0])
@@ -277,11 +264,10 @@ def test_nested_groups(tmp_path, flush_bytes):
         assert read["Other"].attrs["note"] == "second top-level group"
 
 
-def test_names_must_be_valid_and_unique(tmp_path, flush_bytes):
-    f = _Hdf5File(tmp_path / "out.h5", flush_bytes=flush_bytes)
+def test_names_must_be_valid_and_unique(tmp_path):
+    f = _Hdf5File(tmp_path / "out.h5")
     root = f.create_group("VTKHDF")
     root.create_group("CellData")
-    # In stages, this dataset is already in the file when its name is tried again.
     root.create_dataset("Points", [1.0])
     for taken in ("CellData", "Points"):
         with pytest.raises(ValueError, match="already has a member"):
@@ -306,26 +292,25 @@ def test_filename_may_be_a_str_or_a_path(tmp_path):
         assert h5py.is_hdf5(target)
 
 
-def test_writing_replaces_an_existing_file(tmp_path, flush_bytes):
+def test_writing_replaces_an_existing_file(tmp_path):
     path = tmp_path / "out.h5"
     path.write_bytes(b"not an HDF5 file, and much longer than the one about to be written" * 1000)
-    with _Hdf5File(path, flush_bytes=flush_bytes) as f:
+    with _Hdf5File(path) as f:
         f.create_group("VTKHDF").create_dataset("d", [1.0, 2.0])
     assert path.stat().st_size < 60_000
     with h5py.File(path, "r") as read:
         assert read["VTKHDF/d"][()].tolist() == [1.0, 2.0]
 
 
-def test_a_missing_directory_raises_file_not_found(tmp_path, flush_bytes):
+def test_a_missing_directory_raises_file_not_found(tmp_path):
     target = tmp_path / "no_such_dir" / "out.h5"
     for blocks in (None, ["geometry", "source"]):
-        f = _Hdf5File(target, blocks=blocks, flush_bytes=flush_bytes)
+        f = _Hdf5File(target, blocks=blocks)
         root = f.create_group("VTKHDF")
         geometry = root.create_group("geometry")
         root.create_group("source")
-        # Wherever the file is first touched: adding a dataset, or closing.
+        geometry.create_dataset("d", [1.0])
         with pytest.raises(FileNotFoundError):
-            geometry.create_dataset("d", [1.0])
             f.close()
 
 
@@ -342,7 +327,7 @@ def test_an_empty_file_is_still_a_file(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_a_small_file_is_written_when_it_is_closed(tmp_path):
+def test_a_file_is_written_when_it_is_closed(tmp_path):
     path = tmp_path / "out.h5"
     f = _Hdf5File(path)
     root = f.create_group("VTKHDF")
@@ -361,145 +346,57 @@ def test_a_small_file_is_written_when_it_is_closed(tmp_path):
             add()
 
 
-def test_a_large_file_is_written_in_stages(tmp_path):
-    """Past the limit, what has been described is written and more is added later."""
-    path = tmp_path / "out.h5"
-    f = _Hdf5File(path, flush_bytes=800)
-    root = f.create_group("VTKHDF")
-    root.set_attr("stage", "first")
-    root.set_attr("kept", 1)
-    cell_data = root.create_group("CellData")
-    cell_data.create_dataset("a", np.arange(60.0))  # 480 bytes: waits
-    assert not path.exists()
-    cell_data.create_dataset("b", np.arange(60.0) + 1)  # 960 bytes waiting: written
-    with h5py.File(path, "r") as read:
-        assert sorted(read["VTKHDF/CellData"]) == ["a", "b"]
-        assert dict(read["VTKHDF"].attrs) == {"stage": "first", "kept": 1}
+@pytest.mark.parametrize("dtype", ["float64", "int8"])
+def test_a_dataset_larger_than_a_read_block_is_written_whole(tmp_path, dtype):
+    """An array is read a MiB at a time while the file is written.
 
-    # Everything that can come after the first write: an attribute replaced
-    # and others added on a group already in the file, a dataset in such a
-    # group, and new groups at each level.
-    root.set_attr("stage", "second")
-    root.set_attr("late", 2.5)
-    root.set_fixed_ascii_attr("Type", "ImageData")
-    cell_data.create_dataset("c", np.arange(3), dtype="int32", attrs={"units": "b"})
-    point_data = root.create_group("PointData")
-    point_data.set_attr("n", 3)
-    point_data.create_group("deeper").create_dataset("x", np.arange(200.0))  # written
-    with h5py.File(path, "r") as read:
-        assert sorted(read["VTKHDF"]) == ["CellData", "PointData"]
-    f.create_group("Other").set_attr("note", "added last")
-    cell_data.create_dataset("d", [9.0])
-    f.close()
+    These span several blocks and end part way into one, so a block placed at
+    the wrong offset, or a short last block, would show in the values.
+    """
+    block = 2**20 // np.dtype(dtype).itemsize
+    flat = np.arange(3 * block + 5).astype(dtype)
+    table = np.arange(3 * (block + 7)).astype(dtype).reshape(-1, 3)
 
-    with h5py.File(path, "r") as read:
-        root = read["VTKHDF"]
-        assert dict(root.attrs) == {
-            "stage": "second",
-            "kept": 1,
-            "late": 2.5,
-            "Type": b"ImageData",
-        }
-        assert sorted(root["CellData"]) == ["a", "b", "c", "d"]
-        np.testing.assert_array_equal(root["CellData/a"][()], np.arange(60.0))
-        np.testing.assert_array_equal(root["CellData/b"][()], np.arange(60.0) + 1)
-        assert root["CellData/c"].dtype == np.int32
-        assert root["CellData/c"][()].tolist() == [0, 1, 2]
-        assert root["CellData/c"].attrs["units"] == "b"
-        assert root["CellData/d"][()].tolist() == [9.0]
-        assert root["PointData"].attrs["n"] == 3
-        np.testing.assert_array_equal(root["PointData/deeper/x"][()], np.arange(200.0))
-        assert read["Other"].attrs["note"] == "added last"
+    def fill(g):
+        g.create_dataset("flat", flat)
+        g.create_dataset("table", table)
+
+    path = _write(tmp_path, fill)
+    with h5py.File(path, "r") as f:
+        np.testing.assert_array_equal(f["VTKHDF/flat"][()], flat)
+        np.testing.assert_array_equal(f["VTKHDF/table"][()], table)
 
 
-def _snapshot(path):
-    """Everything h5py can tell about a file: names, types, values, link kinds."""
-    out = {}
+def test_arrays_are_held_until_the_file_is_closed(tmp_path):
+    """Each array is read while the file is written, so it is kept until then."""
 
-    def attrs_of(obj):
-        return {
-            name: (_type(obj.attrs.get_id(name)), obj.attrs.get_id(name).shape, np.asarray(value).tolist())
-            for name, value in obj.attrs.items()
-        }
-
-    def walk(group, prefix):
-        out[prefix or "/"] = ("group", _tracked(group), _creation_order(group), attrs_of(group))
-        for name in group:
-            link = group.get(name, getlink=True)
-            path_ = f"{prefix}/{name}"
-            if isinstance(link, h5py.SoftLink):
-                out[path_] = ("soft link", link.path)
-            elif isinstance(group[name], h5py.Group):
-                walk(group[name], path_)
-            else:
-                d = group[name]
-                out[path_] = ("dataset", _type(d.id), d.shape, d[()].tobytes(), attrs_of(d))
-
-    with h5py.File(path, "r") as read:
-        walk(read, "")
-    return out
-
-
-@pytest.mark.parametrize("blocks", [None, ("geometry", "source"), ("source", "geometry")])
-def test_a_file_written_in_stages_reads_the_same(tmp_path, blocks):
-    """Staging is only about memory: h5py cannot tell the two files apart."""
-
-    def write(path, flush_bytes):
-        with _Hdf5File(path, blocks=blocks and list(blocks), flush_bytes=flush_bytes) as f:
-            root = f.create_group("VTKHDF")
-            root.set_attr("Version", np.array([2, 2], dtype="int64"))
-            root.set_fixed_ascii_attr("Type", "PartitionedDataSetCollection")
-            root.set_attr("units", "cm")
-            for index, name in enumerate(blocks or ("geometry", "source")):
-                block = root.create_group(name)
-                block.set_attr("Index", index)
-                block.set_attr("origin", np.array([0.5, 1.5, 2.5]))
-                block.create_dataset("Points", np.arange(12.0).reshape(4, 3) + index)
-                block.create_dataset("Types", [5, 5, 10], dtype="uint8")
-                cell_data = block.create_group("CellData")
-                for i in range(10):
-                    cell_data.create_dataset(
-                        f"score_{i}", np.full((2, 2, 2), float(i)), attrs={"units": "b", "bin": i}
-                    )
-                block.set_ascii_strings_attr("names", ["a", "b"])
-            root.set_attr("late", 1)
-
-    whole, staged = tmp_path / "whole.h5", tmp_path / "staged.h5"
-    write(whole, None)
-    write(staged, 0)
-    assert _snapshot(staged) == _snapshot(whole)
-
-
-def test_an_array_is_released_once_it_is_written(tmp_path):
-    """What staged writing is for: the writer does not hold on to every array."""
-
-    def add(group, name):
+    def add(group):
         data = np.arange(1000.0)
-        group.create_dataset(name, data)
+        group.create_dataset("d", data)
         return weakref.ref(data)
 
-    staged = _Hdf5File(tmp_path / "staged.h5", flush_bytes=0)
-    written = add(staged.create_group("VTKHDF"), "d")
-    gc.collect()
-    assert written() is None
-    staged.close()
-
-    whole = _Hdf5File(tmp_path / "whole.h5")
-    waiting = add(whole.create_group("VTKHDF"), "d")
+    f = _Hdf5File(tmp_path / "out.h5")
+    waiting = add(f.create_group("VTKHDF"))
     gc.collect()
     assert waiting() is not None
-    whole.close()
+    f.close()
     gc.collect()
     assert waiting() is None
 
+    given_up = _Hdf5File(tmp_path / "given_up.h5")
+    dropped = add(given_up.create_group("VTKHDF"))
+    given_up.abort()
+    gc.collect()
+    assert dropped() is None
 
-def test_leaving_the_block_on_an_error_leaves_no_file(tmp_path, flush_bytes):
+
+def test_leaving_the_block_on_an_error_leaves_no_file(tmp_path):
     path = tmp_path / "out.h5"
     with pytest.raises(RuntimeError, match="the exporter failed"):
-        with _Hdf5File(path, flush_bytes=flush_bytes) as f:
+        with _Hdf5File(path) as f:
             f.create_group("VTKHDF").create_dataset("d", np.arange(10.0))
-            # In stages the dataset is on disk by now, so there is a file to remove.
-            assert path.exists() == (flush_bytes == 0)
+            # Nothing is written before the file is closed.
+            assert not path.exists()
             raise RuntimeError("the exporter failed")
     assert not path.exists()
     with pytest.raises(ValueError, match="abandoned"):
@@ -527,14 +424,16 @@ def test_a_file_that_cannot_be_replaced_is_not_removed(tmp_path):
     assert target.is_dir()
 
 
-def test_abort_removes_what_was_written(tmp_path):
+def test_abort_writes_nothing(tmp_path):
     path = tmp_path / "out.h5"
-    f = _Hdf5File(path, flush_bytes=0)
+    f = _Hdf5File(path)
     f.create_group("VTKHDF").create_dataset("d", [1.0])
-    assert path.exists()
     f.abort()
     assert not path.exists()
     f.abort()  # aborting again does nothing
+    with pytest.raises(ValueError, match="abandoned"):
+        f.close()
+    assert not path.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -557,9 +456,9 @@ def _creation_order(group):
 
 
 @pytest.mark.parametrize("order", [("geometry", "source"), ("source", "geometry")])
-def test_block_collection_layout(tmp_path, order, flush_bytes):
+def test_block_collection_layout(tmp_path, order):
     path = tmp_path / "collection.vtkhdf"
-    with _Hdf5File(path, blocks=list(order), flush_bytes=flush_bytes) as f:
+    with _Hdf5File(path, blocks=list(order)) as f:
         root = f.create_group("VTKHDF")
         root.set_attr("Version", np.array([2, 2], dtype="int64"))
         root.set_fixed_ascii_attr("Type", "PartitionedDataSetCollection")
@@ -591,10 +490,10 @@ def test_block_collection_layout(tmp_path, order, flush_bytes):
         assert sorted(root) == sorted([*order, "Assembly"])
 
 
-def test_block_collection_holds_many_attributes_and_members(tmp_path, flush_bytes):
+def test_block_collection_holds_many_attributes_and_members(tmp_path):
     """More than eight of each takes a group past HDF5's compact storage."""
     path = tmp_path / "collection.vtkhdf"
-    with _Hdf5File(path, blocks=["geometry", "source"], flush_bytes=flush_bytes) as f:
+    with _Hdf5File(path, blocks=["geometry", "source"]) as f:
         root = f.create_group("VTKHDF")
         for name in ("geometry", "source"):
             block = root.create_group(name)
@@ -626,14 +525,12 @@ def test_block_collection_rejects_other_blocks(tmp_path, blocks):
     "created",
     [(), ("geometry",), ("source", "geometry"), ("geometry", "source", "tracks")],
 )
-def test_block_collection_must_hold_the_blocks_it_was_opened_for(tmp_path, created, flush_bytes):
+def test_block_collection_must_hold_the_blocks_it_was_opened_for(tmp_path, created):
     path = tmp_path / "collection.vtkhdf"
     with pytest.raises(ValueError, match="was opened for the blocks"):
-        with _Hdf5File(path, blocks=["geometry", "source"], flush_bytes=flush_bytes) as f:
+        with _Hdf5File(path, blocks=["geometry", "source"]) as f:
             root = f.create_group("VTKHDF")
             for name in created:
-                # In stages, the dataset puts the file on disk before the
-                # mistake can be known, so there is one to remove.
                 root.create_group(name).create_dataset("d", [1.0])
     assert not path.exists()
 
@@ -655,57 +552,3 @@ def test_block_collection_rejects_other_layouts(tmp_path):
             root.create_group("geometry")
             root.create_dataset("source", [1.0])
     assert not path.exists()
-
-
-# ---------------------------------------------------------------------------
-# The exporters, written in stages
-# ---------------------------------------------------------------------------
-
-
-def test_every_exporter_writes_the_same_file_in_stages(tmp_path, monkeypatch):
-    """The files the tests write are far below the size limit, so on their own
-    they would never take the staged path. Here each exporter is run twice,
-    the second time with every dataset written as it is added."""
-    sphere = yamc.Sphere(x0=0.0, y0=0.0, z0=0.0, radius=5.0, boundary="vacuum")
-    material = yamc.Material(composition={"H1": 1.0}, density=0.001, temperature=294)
-    cell = yamc.Cell(name="sphere", region=sphere.below, material=material)
-    geometry = yamc.Geometry([cell])
-    source = yamc.NeutronSource(position=(1, 2, 3), energy=14.06e6)
-    model = yamc.Model(geometry=geometry, source=source)
-    mesh = yamc.RegularRectangularMesh(lower_left=[0, 0, 0], upper_right=[2, 1, 1], shape=[2, 1, 1])
-    windows = yamc.WeightWindowBounds(mesh=mesh, lower_bounds=[0.5, 0.25], ratio=4.0)
-    points = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]
-
-    written = {
-        "geometry": lambda p: geometry.to_vtkhdf(p, resolution=27),
-        "cell": lambda p: cell.to_vtkhdf(p, resolution=27),
-        "region": lambda p: sphere.below.to_vtkhdf(p, resolution=27),
-        "source": lambda p: source.to_vtkhdf(p, samples=5),
-        "model": lambda p: model.to_vtkhdf(p, resolution=27, samples=5),
-        "model_reversed": lambda p: model.to_vtkhdf(
-            p, resolution=27, samples=5, include=("source", "geometry")
-        ),
-        "windows": lambda p: windows.to_vtkhdf(p),
-        "lines": lambda p: vtkhdf.polylines_to_vtkhdf(
-            p, points, [0, 2, 4], point_data={"energy": [1.0, 2.0, 3.0, 4.0]}
-        ),
-        "tets": lambda p: _vtkhdf_writer.tet_to_vtkhdf(
-            p, points, [[0, 1, 2, 3]], cell_data={"volume": [1.0 / 6.0]}
-        ),
-        "mixed": lambda p: _vtkhdf_writer.mixed_to_vtkhdf(p, points, [[0, 1, 2]], [[0, 1, 2, 3]]),
-    }
-    whole = {}
-    for name, write in written.items():
-        path = str(tmp_path / f"{name}.vtkhdf")
-        write(path)
-        whole[name] = _snapshot(path)
-
-    def staged(filename, blocks=None):
-        return _Hdf5File(filename, blocks=blocks, flush_bytes=0)
-
-    monkeypatch.setattr(vtkhdf, "_Hdf5File", staged)
-    monkeypatch.setattr(_vtkhdf_writer, "_Hdf5File", staged)
-    for name, write in written.items():
-        path = str(tmp_path / f"{name}_staged.vtkhdf")
-        write(path)
-        assert _snapshot(path) == whole[name], f"{name} differs when written in stages"
