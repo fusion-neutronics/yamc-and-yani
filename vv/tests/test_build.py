@@ -15,8 +15,9 @@ import yamc_runner
 
 from vv import spec
 
-# One item per kind, with data in every library the specs name.
-ITEMS = {"nuclide": "Fe56", "element": "Fe"}
+# One item per kind, with data in every library the specs name. A fixed model
+# (kind "cell") takes none.
+ITEMS = {"nuclide": "Fe56", "element": "Fe", "cell": None}
 CASES = [
     (s, library, variant)
     for s in map(spec.load, benchmarks.spec_paths())
@@ -35,11 +36,18 @@ def test_there_are_specs():
     ids=lambda x: x.model if isinstance(x, spec.Spec) else str(x or ""),
 )
 def test_spec_runs_in_yamc(model, library, variant):
-    problem = replace(
-        model.problem(library, ITEMS[model.item_kind], **variant),
-        particles=100,
-        batches=1,
+    # A spec that names its items runs its first.
+    item = (
+        model.item_select[0]
+        if isinstance(model.item_select, tuple)
+        else ITEMS[model.item_kind]
     )
+    problem = replace(model.problem(library, item, **variant), particles=100, batches=1)
+    if problem.depletion:
+        densities = yamc_runner.deplete(problem, spec.fold_region)["densities"]
+        assert len(densities) == len(problem.depletion.timesteps)
+        assert all(d and all(np.isfinite(v) for v in d.values()) for d in densities)
+        return
     results = yamc_runner.run(problem, spec.fold_region)
     for t in problem.tallies:
         got = results["tallies"][t.name]
