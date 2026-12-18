@@ -195,12 +195,18 @@ pub(crate) struct Emitter {
 
 /// Where `emitter` decays, and the direction its photon then has, when the
 /// machine is observed in configuration `to`; `None` when it is not there
-/// (its body is taken out).
+/// (its body is taken out, or a body fills its host).
 ///
 /// The one place that says where activation goes between production and
 /// decay:
 /// - a cell fixed in the geometry (not part of a body): where it was made;
-/// - a cell of a body: moved with the body, by `T_to . T_from^-1`.
+/// - a cell of a body: moved with the body, by `T_to . T_from^-1`;
+/// - a host cell where a body now is: displaced by the body, to a uniform
+///   point of the host free of bodies in `to` (drawn from `rng`), as the
+///   activity of a well-mixed gas or liquid filling the host would be (#84).
+///   The activity is kept. A host so full of bodies that
+///   [`DISPLACE_DRAWS`] draws in its bounding box find no free point drops
+///   the copy.
 ///
 /// Every decay photon of a shutdown dose run and every R2S source photon
 /// goes through here, so another kind of emitter is added here alone. A
@@ -211,16 +217,72 @@ pub(crate) struct Emitter {
 /// emitter would be made per observed step (each step its own view) rather
 /// than per configuration, with the position sampled on the photon's own
 /// stream.
-pub(crate) fn decay_site(
+pub(crate) fn decay_site<R: rand::Rng + ?Sized>(
     geometry: &GeometryKind,
     emitter: &Emitter,
     to: usize,
+    rng: &mut R,
 ) -> Option<([f64; 3], [f64; 3])> {
     match geometry.motion(emitter.cell, emitter.configuration, to) {
+        Motion::Fixed if displaced(geometry, emitter, to) => Some((
+            free_point(geometry, emitter.cell, to, rng)?,
+            emitter.direction,
+        )),
         Motion::Fixed => Some((emitter.position, emitter.direction)),
         Motion::Rigid(m) => Some((m.apply(emitter.position), m.rotate(emitter.direction))),
         Motion::Absent => None,
     }
+}
+
+/// Draws in a host cell's bounding box to find a point free of bodies for a
+/// displaced emitter ([`decay_site`]) before its copy is dropped: enough for
+/// any host whose free space is over 1e-3 of its box, which only a host
+/// nearly filled by its bodies is not.
+const DISPLACE_DRAWS: usize = 10_000;
+
+/// Whether a body of configuration `to` occupies the site of `emitter`,
+/// made in a host cell: a body cannot enter any other cell (it stays in
+/// its host, clipped by the host's surfaces if it sticks out).
+fn displaced(geometry: &GeometryKind, emitter: &Emitter, to: usize) -> bool {
+    use crate::geometry::body::BodyRole;
+    let cells = geometry.cells();
+    if to == emitter.configuration
+        || !matches!(cells[emitter.cell].body_role, Some(BodyRole::Host { .. }))
+    {
+        return false;
+    }
+    let [x, y, z] = emitter.position;
+    geometry
+        .find_cell_index_in((x, y, z), to)
+        .is_some_and(|c| matches!(cells[c].body_role, Some(BodyRole::Member { .. })))
+}
+
+/// A uniform point of host cell `cell` free of bodies in configuration
+/// `to`, or `None` after [`DISPLACE_DRAWS`] draws in its bounding box.
+fn free_point<R: rand::Rng + ?Sized>(
+    geometry: &GeometryKind,
+    cell: usize,
+    to: usize,
+    rng: &mut R,
+) -> Option<[f64; 3]> {
+    use rand::RngExt;
+    let b = match geometry {
+        GeometryKind::Csg(g) => g.cell_bounds_in(cell, to)?,
+        // A mesh geometry has no hosts.
+        #[cfg(feature = "mesh")]
+        GeometryKind::Mesh(_) => return None,
+    }
+    .intersection(&geometry.bounding_box());
+    if !b.is_finite() || b.volume() <= 0.0 {
+        return None;
+    }
+    (0..DISPLACE_DRAWS)
+        .map(|_| {
+            std::array::from_fn(|k| {
+                b.lower_left[k] + rng.random::<f64>() * (b.upper_right[k] - b.lower_left[k])
+            })
+        })
+        .find(|&[x, y, z]: &[f64; 3]| geometry.find_cell_index_in((x, y, z), to) == Some(cell))
 }
 
 /// An irradiation stage: one source neutron per history, from `sources`, in
@@ -587,12 +649,15 @@ const NO_PARENT: u32 = u32::MAX;
 /// The streams a decay photon's copies derive from its own seed: its flights
 /// take `u32::MAX` (see `Model::run_staged`), the roulette at birth
 /// [`BIRTH_ROULETTE`], the importance pass's extra copies those below
-/// [`BIRTH_STREAMS`], the aim at birth [`BIRTH_AIM`], and the parts of a
-/// split at birth those below it. Secondaries a walk banks count up from 0.
+/// [`BIRTH_STREAMS`], the aim at birth [`BIRTH_AIM`], the parts of a split
+/// at birth the million below it, and the point a body displaces it to
+/// [`BIRTH_DISPLACE`], below those. Secondaries a walk banks count up from
+/// 0.
 const BIRTH_ROULETTE: u32 = u32::MAX - 1;
 const BIRTH_STREAMS: u32 = u32::MAX - 2;
 const BIRTH_SPLIT_FIRST: u32 = u32::MAX - 1_000_000;
 const BIRTH_AIM: u32 = BIRTH_SPLIT_FIRST;
+const BIRTH_DISPLACE: u32 = BIRTH_SPLIT_FIRST - 1_000_000;
 
 /// What aims a decay photon's copy where it is born (see
 /// [`DoseSetup::emit_copies`]): given the copy, the configuration of its view
@@ -717,6 +782,9 @@ impl DoseSetup<'_> {
             parent,
         };
         let m = self.photon_copies;
+        // Every view draws a displaced emitter's point from the same stream,
+        // so its copies keep sharing their random numbers.
+        let displace_seed = yamc_rng::expand_seed(yamc_rng::secondary_seed(seed, BIRTH_DISPLACE));
         // Each copy banked starts a lineage of its own; parts split from it
         // at birth are counted as split copies.
         let (banked, splits) = (bank.len(), bank.ww_splits());
@@ -725,7 +793,9 @@ impl DoseSetup<'_> {
             if !self.classes.scores(class) {
                 continue;
             }
-            let Some((position, direction)) = decay_site(geometry, &emitter, to) else {
+            let mut displace_rng = crate::util::fast_rng::FastRng::new(displace_seed);
+            let Some((position, direction)) = decay_site(geometry, &emitter, to, &mut displace_rng)
+            else {
                 continue;
             };
             let mut copy = photon.clone();
@@ -1225,6 +1295,164 @@ fn assemble(run: DoseRun, steps: &[Step], tallies: &[Arc<Tally>]) -> ShutdownDos
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A box hall `[-50, 50]^3` of air hosting a steel ball of radius 10,
+    /// at `x = -30` in configuration 0 and at `x = 30` in configuration 1.
+    fn hall_with_moving_ball() -> GeometryKind {
+        use crate::geo::{BoundaryType, HalfspaceType, Region, Surface};
+        use crate::geometry::body::{BodyGeometry, BodySpec};
+        use crate::geometry::cell::Cell;
+        use crate::geometry::Geometry;
+        use std::collections::HashMap;
+        use yamc_materials::Material;
+
+        let material = |name: &str, id: u32| {
+            let mut m = Material::new(
+                HashMap::from([("H1".into(), 1.0)]),
+                "atom",
+                "g/cm3",
+                Some(1.0),
+            )
+            .unwrap();
+            m.set_name(name);
+            m.set_material_id(id);
+            Arc::new(m)
+        };
+        let half = |s: Surface, above: bool| {
+            let s = Arc::new(s);
+            Region::new_from_halfspace(if above {
+                HalfspaceType::Above(s)
+            } else {
+                HalfspaceType::Below(s)
+            })
+        };
+        let mut hall: Option<Region> = None;
+        for axis in 0..3 {
+            for (v, above) in [(-50.0, true), (50.0, false)] {
+                let mut n = [0.0; 3];
+                n[axis] = 1.0;
+                let face =
+                    Surface::new_plane(n[0], n[1], n[2], v, None, Some(BoundaryType::Vacuum));
+                let h = half(face, above);
+                hall = Some(match hall {
+                    None => h,
+                    Some(r) => r.intersection(&h),
+                });
+            }
+        }
+        let hall = Cell::new(Some(1), hall.unwrap(), Some("hall".into()), Some(0));
+        let ball = Cell::new(
+            None,
+            half(Surface::new_sphere(0.0, 0.0, 0.0, 10.0, None, None), false),
+            Some("ball".into()),
+            Some(1),
+        );
+        let spec = BodySpec {
+            name: Some("ball".into()),
+            host_cell_index: 0,
+            geometry: BodyGeometry::Cells(vec![ball]),
+            translation: [-30.0, 0.0, 0.0],
+            rotation_degrees: [0.0; 3],
+            allow_clipping: false,
+        };
+        let mut g = Geometry::new_with_bodies(
+            vec![hall],
+            vec![material("air", 1), material("steel", 2)],
+            vec![spec],
+        )
+        .unwrap();
+        g.set_configurations(vec![
+            vec![Some(Placement::translation([-30.0, 0.0, 0.0]).unwrap())],
+            vec![Some(Placement::translation([30.0, 0.0, 0.0]).unwrap())],
+        ])
+        .unwrap();
+        GeometryKind::Csg(g)
+    }
+
+    fn air_emitter(position: [f64; 3]) -> Emitter {
+        Emitter {
+            cell: 0,
+            position,
+            direction: [0.0, 0.6, 0.8],
+            configuration: 0,
+            stage: 0,
+            parent: 0,
+        }
+    }
+
+    /// #84: air activated around the ball at `x = -30` is observed with the
+    /// ball moved to `x = 30`. No copy is born inside the moved ball; the
+    /// air the ball now fills is displaced into the rest of the hall, and
+    /// all other air stays where it was made. Observed where it was made,
+    /// every emitter stays put.
+    #[test]
+    fn a_body_moved_into_activated_host_material_displaces_it() {
+        let g = hall_with_moving_ball();
+        let mut rng = crate::util::fast_rng::FastRng::new(84);
+        let (mut kept, mut moved) = (0, 0);
+        for i in 0..20 {
+            for j in 0..20 {
+                for k in 0..20 {
+                    let p = [i, j, k].map(|n| -47.5 + 5.0 * n as f64);
+                    if g.find_cell_index_in((p[0], p[1], p[2]), 0) != Some(0) {
+                        continue;
+                    }
+                    let e = air_emitter(p);
+                    let (site, direction) = decay_site(&g, &e, 1, &mut rng)
+                        .expect("the hall has room for the air the ball displaces");
+                    assert_eq!(
+                        g.find_cell_index_in((site[0], site[1], site[2]), 1),
+                        Some(0),
+                        "air made at {p:?} decays at {site:?}, inside the moved ball"
+                    );
+                    assert_eq!(direction, e.direction);
+                    let in_new_ball = (p[0] - 30.0).hypot(p[1]).hypot(p[2]) < 10.0;
+                    if site == p {
+                        assert!(!in_new_ball, "{p:?} is inside the moved ball and stayed");
+                        kept += 1;
+                    } else {
+                        assert!(in_new_ball, "{p:?} is outside the moved ball and moved");
+                        moved += 1;
+                    }
+                    assert_eq!(decay_site(&g, &e, 0, &mut rng), Some((p, e.direction)));
+                }
+            }
+        }
+        assert!(moved >= 20 && kept > 7000, "moved {moved}, kept {kept}");
+    }
+
+    /// Displaced air is spread uniformly over the hall's free air, not
+    /// heaped at the ball: the mean of the sites is the free air's centroid,
+    /// `(-30 * 4189 / 995811, 0, 0)` cm, to within 4 standard errors.
+    #[test]
+    fn displaced_host_material_is_uniform_over_the_free_host() {
+        let g = hall_with_moving_ball();
+        let mut rng = crate::util::fast_rng::FastRng::new(1984);
+        let e = air_emitter([30.0, 0.0, 0.0]);
+        let n = 4000;
+        let mut sum = [0.0; 3];
+        for _ in 0..n {
+            let (site, _) = decay_site(&g, &e, 1, &mut rng).unwrap();
+            assert_eq!(
+                g.find_cell_index_in((site[0], site[1], site[2]), 1),
+                Some(0)
+            );
+            for (s, x) in sum.iter_mut().zip(site) {
+                *s += x;
+            }
+        }
+        let ball = 4.0 / 3.0 * std::f64::consts::PI * 1000.0;
+        let centroid = [-30.0 * ball / (1e6 - ball), 0.0, 0.0];
+        // A uniform coordinate over [-50, 50] has standard deviation 100 / sqrt(12).
+        let tol = 4.0 * 100.0 / 12f64.sqrt() / f64::from(n).sqrt();
+        for (s, c) in sum.iter().zip(centroid) {
+            let mean = s / f64::from(n);
+            assert!(
+                (mean - c).abs() < tol,
+                "mean {mean} vs centroid {c} (tol {tol})"
+            );
+        }
+    }
 
     #[test]
     fn a_decay_path_is_keyed_by_its_emitter() {
