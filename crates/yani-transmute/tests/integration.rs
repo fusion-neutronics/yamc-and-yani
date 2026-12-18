@@ -54,6 +54,8 @@ mod isomer_only_branching;
 mod level_placement;
 #[path = "nubar_field.rs"]
 mod nubar_field;
+#[path = "placeholder_split.rs"]
+mod placeholder_split;
 #[path = "reaction_rate_spectrum.rs"]
 mod reaction_rate_spectrum;
 #[path = "resonance_parameter_sampling.rs"]

@@ -1,7 +1,8 @@
 use crate::branching_rule::{
     build_lists, measure_unmodelled_mt5, refuse_clipped_or_held, removal_rate,
-    unmodelled_mt5_warning, Bound, BranchingChannel, BranchingReport, BranchingState, Denominator,
-    DroppedChannel, ListRates, ListRule, Lists, ANYTHING, INELASTIC, MT_ANYTHING, MT_INELASTIC,
+    unmodelled_mt5_warning, weigh_placeholders, Bound, BranchingChannel, BranchingReport,
+    BranchingState, Denominator, DroppedChannel, ListRates, ListRule, Lists, ANYTHING, INELASTIC,
+    MT_ANYTHING, MT_INELASTIC,
 };
 use crate::covariance_fold::{fold_rate_covariance, reachable_mts, FoldSpectrum};
 use crate::covariance_sample::Sampler;
@@ -4922,6 +4923,7 @@ pub(crate) fn collapse_and_fold(
     refuse_clipped_or_held(&report.channels, rates, &densities, &|n| {
         library_of(material, n)
     })?;
+    weigh_placeholders(&mut report.channels, rates, &densities);
     if let Some(warning) =
         unmodelled_mt5_warning(&report.unmodelled_mt5, rates, &mt5, &densities, &|n| {
             library_of(material, n)
@@ -5383,6 +5385,7 @@ fn resolve_list(
             source: rule.source.as_ref().map(|s| s.name.clone()),
             // Filled in by the caller, which knows where the totals came from.
             cross_section_library: None,
+            placeholder: rule.placeholder.clone(),
         },
         rate: reaction_rate,
         clipped: folded.clipped * to_rate,
@@ -5705,6 +5708,7 @@ pub fn apply_coupled_branching(
         refuse_clipped_or_held(&report.channels, rates, &d.densities, &|n| {
             d.libraries.get(n).cloned()
         })?;
+        weigh_placeholders(&mut report.channels, rates, &d.densities);
         if let Some(warning) =
             unmodelled_mt5_warning(&report.unmodelled_mt5, rates, &d.mt5, &d.densities, &|n| {
                 d.libraries.get(n).cloned()

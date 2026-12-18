@@ -27,6 +27,15 @@
 //! defined split is held. Either is an extrapolation of the evaluation, and
 //! the rate it carries is reported.
 //!
+//! An MF=9 list that splits its reaction evenly from the bottom of its grid,
+//! where its own split above says otherwise, gives a placeholder there and not
+//! a value: JEFF-4.0 has Ta181 (n,gamma) 1/2 to Ta182 and 1/2 to its 16-minute
+//! isomer up to thermal, and 2.4e-5 to the isomer from 1 keV. The rule holds
+//! the evaluation's own split below it (see [`even_split_end`]), records that
+//! on the channel ([`Placeholder`]), and the solve warns naming the library
+//! (`TransmutationResults::placeholder_summary`). The data is read as
+//! published; nothing is changed in it.
+//!
 //! Where the rule meets a value it cannot represent (absolute partials above
 //! the transport total, isomer yields summing above one, a negative partial)
 //! the excess is clipped at that energy and its folded rate is reported; see
@@ -53,7 +62,7 @@
 //! tolerance is returned by `unmodelled_mt5_warning`; the solve continues.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use yamc_nuclide::reaction::Reaction;
 use yani::{BranchCurve, BranchQuantity};
@@ -79,6 +88,97 @@ pub(crate) const MT_INELASTIC: i32 = 4;
 pub(crate) const MT_ANYTHING: i32 = 5;
 /// The chain's name for MT=5 (see [`yani::reactions::ANYTHING`]).
 pub(crate) const ANYTHING: &str = yani::reactions::ANYTHING;
+
+/// Relative tolerance on a yield for it to count as an even split: the seven
+/// figures an ENDF float carries.
+const EVEN_SPLIT_TOLERANCE: f64 = 1e-5;
+
+/// The factor, either way, by which some state's share of the evaluation's
+/// own split must differ from an even one for the even split below it to be
+/// read as a placeholder (see [`even_split_end`]).
+const EVEN_SPLIT_DEPARTURE: f64 = 2.0;
+
+/// An MF=9 list's even split at the bottom of its grid, which the
+/// evaluation's own split above contradicts: a placeholder for a split the
+/// evaluation does not give (see [`even_split_end`]). The rule holds that own
+/// split below it instead.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct Placeholder {
+    /// The library the list is from: what its branching source's
+    /// `provenance.json` names, else the source's name.
+    pub library: String,
+    /// The MT of the evaluation's MF=9 section that gives the list.
+    pub mt: i32,
+    /// The first and last energies the list splits the reaction evenly at, in
+    /// eV.
+    pub even_from: f64,
+    pub even_to: f64,
+    /// The energy of the evaluation's own split that is held below it, in eV.
+    pub held_from: f64,
+    /// Each listed state's share in that split, `(target, share)`, in the
+    /// list's order.
+    pub held: Vec<(String, f64)>,
+    /// The reaction's rate over the material's neutron removal rate, each
+    /// nuclide weighed by its density as [`refuse_clipped_or_held`] weighs
+    /// it: how much of the material's removal the held split shares out. Zero
+    /// where the run weighed no composition.
+    pub material_share: f64,
+}
+
+/// Where an MF=9 list splits its reaction evenly from the bottom of its grid
+/// as a stand-in for a split the evaluation does not have: the index of the
+/// first point the evaluation splits otherwise, whose split is held below it.
+///
+/// JEFF-4.0 gives Ta181 (n,gamma) 0.5 to Ta182 and 0.5 to its 520 keV,
+/// 16-minute isomer at 1e-5 and 0.0253 eV, and the isomer 2.4e-5 from 1 keV,
+/// where TALYS takes over. Lin-lin between them carries the half across the
+/// resonances that make most of a capture rate: an FNS tantalum foil sent 37%
+/// of its captures to the isomer and came out at three times the measured
+/// decay heat. TENDL-2017 gives the isomer 4.9e-5 at thermal, and TENDL holds
+/// its first computed split flat below it wherever it has no thermal value,
+/// which is what is done here. JEFF-4.0 does the same to W182, W184, Lu177 and
+/// Tc98 (n,gamma).
+///
+/// From the first point each curve must be its even share, one part per
+/// evaluated state summed into it of one part per state the list names; the
+/// curves must share a grid and the states an MT and number two or more; and
+/// the split at the first point that is not even must move some curve's share
+/// by more than [`EVEN_SPLIT_DEPARTURE`] from even. A list that is even
+/// throughout, or whose own split lies near even, is left as it is, and so is
+/// one that is even only in yield values whose split stays even (JEFF-4.0
+/// Pu239 (n,na), 1e-10 each at 1 keV, below its threshold).
+fn even_split_end(curves: &[&BranchCurve]) -> Option<usize> {
+    let grid = &curves.first()?.energy;
+    let mut states = curves.iter().flat_map(|c| c.states.iter());
+    let mt = states.next()?.mt;
+    let n: usize = curves.iter().map(|c| c.states.len()).sum();
+    if n < 2 || !states.all(|s| s.mt == mt) || curves.iter().any(|c| c.energy != *grid) {
+        return None;
+    }
+    // A value over its curve's even share.
+    let ratio = |c: &BranchCurve, v: f64| v * n as f64 / c.states.len() as f64;
+    let even = |j: usize| {
+        curves
+            .iter()
+            .all(|c| (ratio(c, c.values[j]) - 1.0).abs() <= EVEN_SPLIT_TOLERANCE)
+    };
+    let k = (0..grid.len()).find(|&j| !even(j))?;
+    let sum: f64 = curves.iter().map(|c| c.values[k]).sum();
+    let departs = sum > 0.0
+        && curves.iter().any(|c| {
+            let r = ratio(c, c.values[k] / sum);
+            r <= 1.0 / EVEN_SPLIT_DEPARTURE || r >= EVEN_SPLIT_DEPARTURE
+        });
+    (k > 0 && departs).then_some(k)
+}
+
+/// `c` with its values below point `k` set to the value at `k`.
+fn held_below(c: &BranchCurve, k: usize) -> BranchCurve {
+    let mut held = c.clone();
+    let value = held.values[k];
+    held.values[..k].fill(value);
+    held
+}
 
 /// What a list's shares are taken over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +232,9 @@ pub(crate) struct ListRule<'a> {
     /// branching source supplied: the `(n,X)` multiplicities, which come from
     /// the reactions subsection.
     pub(crate) source: Option<ListSource>,
+    /// The even split `curves` hold the evaluation's own split over, when the
+    /// list gives one (see [`even_split_end`]).
+    pub(crate) placeholder: Option<Placeholder>,
 }
 
 /// Which branching source a list's curves came from.
@@ -250,6 +353,26 @@ impl<'a> ListRule<'a> {
             }
         }
         let complete = complete.unwrap_or(false);
+        let held = if is_yield && kind != ANYTHING {
+            even_split_end(&chosen)
+        } else {
+            None
+        };
+        let placeholder = held.map(|k| {
+            let sum: f64 = chosen.iter().map(|c| c.values[k]).sum();
+            Placeholder {
+                library: String::new(),
+                mt: chosen[0].states[0].mt,
+                even_from: chosen[0].energy[0],
+                even_to: chosen[0].energy[k - 1],
+                held_from: chosen[0].energy[k],
+                held: chosen
+                    .iter()
+                    .map(|c| (c.target.clone(), c.values[k] / sum))
+                    .collect(),
+                material_share: 0.0,
+            }
+        });
         let inelastic = kind == INELASTIC;
         let mt = if inelastic {
             Some(MT_INELASTIC)
@@ -304,7 +427,13 @@ impl<'a> ListRule<'a> {
             yields: is_yield,
             complete,
             denominator,
-            curves: chosen.into_iter().map(Cow::Borrowed).collect(),
+            curves: chosen
+                .into_iter()
+                .map(|c| match held {
+                    Some(k) => Cow::Owned(held_below(c, k)),
+                    None => Cow::Borrowed(c),
+                })
+                .collect(),
             produces,
             passed_over: passed_over.into_iter().map(Cow::Borrowed).collect(),
             nodes,
@@ -314,6 +443,7 @@ impl<'a> ListRule<'a> {
             emits: false,
             bounds,
             source: None,
+            placeholder,
         };
         rule.own_total_excess = rule.excess_over_own_total();
         Ok(Some(rule))
@@ -377,6 +507,7 @@ impl<'a> ListRule<'a> {
             own_total_excess: None,
             emits: true,
             source: None,
+            placeholder: None,
         })
     }
 
@@ -394,6 +525,9 @@ impl<'a> ListRule<'a> {
             out.extend(ListRule::particles(parent, kind, curves));
         }
         for rule in &mut out {
+            if let (Some(p), Some(s)) = (&mut rule.placeholder, &source) {
+                p.library = s.library.clone();
+            }
             rule.source = source.clone();
         }
         Ok(out)
@@ -499,6 +633,7 @@ impl<'a> ListRule<'a> {
             emits: self.emits,
             bounds: self.bounds,
             source: self.source,
+            placeholder: self.placeholder,
         }
     }
 
@@ -867,6 +1002,9 @@ pub struct BranchingChannel {
     /// cross sections, by the keyword they were loaded with, else the library
     /// their data names (as its keyword). `None` where the run does not say.
     pub cross_section_library: Option<String>,
+    /// The even split at the bottom of an MF=9 list that the rule read as a
+    /// placeholder and held the evaluation's own split over, when it did.
+    pub placeholder: Option<Placeholder>,
 }
 
 /// A branching channel, or part of one, that carries no production in the
@@ -1162,6 +1300,107 @@ pub(crate) fn unmodelled_mt5_warning(
     ))
 }
 
+/// What a share of a parent's own removal rate is of the material's whole
+/// neutron removal rate, `share -> N_p share R_p / sum_i N_i R_i` over the
+/// composition `densities` (atoms per barn-cm): zero for a parent the material
+/// holds none of, and for a material that removes nothing.
+fn material_share<'a>(
+    rates: &'a yani::ReactionRates,
+    densities: &'a HashMap<String, f64>,
+) -> impl Fn(&str, f64) -> f64 + 'a {
+    let mut names: Vec<&String> = densities.keys().collect();
+    names.sort();
+    let whole: f64 = names
+        .iter()
+        .map(|n| densities[*n] * removal_rate(rates, n))
+        .sum();
+    move |parent, share| {
+        if whole <= 0.0 {
+            return 0.0;
+        }
+        let n = densities.get(parent).copied().unwrap_or(0.0);
+        n * share * removal_rate(rates, parent) / whole
+    }
+}
+
+/// Weigh each channel whose split was held over a placeholder against the
+/// material it was folded for (see [`Placeholder::material_share`]).
+pub(crate) fn weigh_placeholders(
+    channels: &mut [BranchingChannel],
+    rates: &yani::ReactionRates,
+    densities: &HashMap<String, f64>,
+) {
+    let weigh = material_share(rates, densities);
+    for c in channels {
+        let share = weigh(&c.parent, c.removal_share);
+        if let Some(p) = &mut c.placeholder {
+            p.material_share = share;
+        }
+    }
+}
+
+impl crate::results::TransmutationResults {
+    /// One message naming the placeholders in the branching data whose splits
+    /// this result holds in their place (see [`Placeholder`]), or `None` when
+    /// there were none: per library and reaction, the even split, the split
+    /// held over it, and the largest share of a material's neutron removal
+    /// the reaction carried. One under [`BRANCHING_RATE_TOLERANCE`] of every
+    /// material's removal is left out unless `all` is set; every one is in
+    /// the branching report.
+    pub fn placeholder_summary(&self, all: bool) -> Option<String> {
+        let mut ids: Vec<&u32> = self.branching_report.keys().collect();
+        ids.sort();
+        let mut worst: BTreeMap<(&str, &str, &str), (f64, u32, &Placeholder)> = BTreeMap::new();
+        for id in ids {
+            let channels = self.branching_report[id].iter().flat_map(|r| &r.channels);
+            for (c, p) in channels.filter_map(|c| Some((c, c.placeholder.as_ref()?))) {
+                let key = (p.library.as_str(), c.parent.as_str(), c.reaction.as_str());
+                let entry = worst.entry(key).or_insert((p.material_share, *id, p));
+                if p.material_share > entry.0 {
+                    *entry = (p.material_share, *id, p);
+                }
+            }
+        }
+        let mut lines: Vec<(f64, String)> = worst
+            .into_iter()
+            .filter(|(_, (share, _, _))| all || *share >= BRANCHING_RATE_TOLERANCE)
+            .map(|((library, parent, reaction), (share, id, p))| {
+                let states: Vec<&str> = p.held.iter().map(|(t, _)| t.as_str()).collect();
+                let held: Vec<String> =
+                    p.held.iter().map(|(t, s)| format!("{t} {s:.4e}")).collect();
+                let line = format!(
+                    "  {library} {parent} {reaction}, MF=9 MT={}: split evenly between {} from \
+                     {:.4e} to {:.4e} eV, against {} at {:.4e} eV; the reaction is {:.3}% of \
+                     material {id}'s neutron removal",
+                    p.mt,
+                    states.join(" and "),
+                    p.even_from,
+                    p.even_to,
+                    held.join(", "),
+                    p.held_from,
+                    100.0 * share
+                );
+                (share, line)
+            })
+            .collect();
+        if lines.is_empty() {
+            return None;
+        }
+        lines.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let lines: Vec<String> = lines.into_iter().map(|(_, l)| l).collect();
+        Some(format!(
+            "the isomeric branching data gives a placeholder for {} reaction{}: an even split \
+             between its states at the bottom of the grid, which the evaluation's own split \
+             above contradicts. The evaluation needs fixing; until it is, the split above is \
+             held below it, and each channel's \"placeholder\" in \
+             results.get_branching_report says where\n{}",
+            lines.len(),
+            if lines.len() == 1 { "" } else { "s" },
+            lines.join("\n")
+        ))
+    }
+}
+
 /// Refuse a run where too much of the material's neutron removal rests on
 /// production a branching list clipped as impossible or held beyond the
 /// evaluation's range.
@@ -1185,19 +1424,8 @@ pub(crate) fn refuse_clipped_or_held(
     densities: &HashMap<String, f64>,
     library: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), String> {
-    let mut names: Vec<&String> = densities.keys().collect();
-    names.sort();
-    let whole: f64 = names
-        .iter()
-        .map(|n| densities[*n] * removal_rate(rates, n))
-        .sum();
-    if whole <= 0.0 {
-        return Ok(());
-    }
-    let weight = |c: &BranchingChannel, share: f64| -> f64 {
-        let n = densities.get(&c.parent).copied().unwrap_or(0.0);
-        n * share * removal_rate(rates, &c.parent) / whole
-    };
+    let weigh = material_share(rates, densities);
+    let weight = |c: &BranchingChannel, share: f64| weigh(&c.parent, share);
     let clipped: f64 = channels.iter().map(|c| weight(c, c.clipped_share)).sum();
     let held: f64 = channels
         .iter()
@@ -1601,5 +1829,176 @@ mod tests {
         assert_eq!(report.len(), 1);
         assert_eq!(report[0].nuclide, "Fe54");
         assert!((report[0].share - 0.6).abs() < 1e-15);
+    }
+
+    /// JEFF-4.0's Ta181 (n,gamma) as its MF=9 list gives it: Ta182 and its
+    /// 520 keV isomer at 0.5 each up to thermal, then TALYS's own split from
+    /// 1 keV.
+    fn ta181_jeff40() -> [BranchCurve; 2] {
+        let e = [1.0e-5, 0.0253, 1000.0, 2000.0];
+        [
+            curve(
+                "Ta182",
+                BranchQuantity::Yield,
+                &e,
+                &[0.5, 0.5, 0.9999762, 0.9999736],
+                true,
+            ),
+            curve(
+                "Ta182_m2",
+                BranchQuantity::Yield,
+                &e,
+                &[0.5, 0.5, 2.361595e-5, 2.578456e-5],
+                true,
+            ),
+        ]
+    }
+
+    /// The even split under JEFF-4.0's Ta181 (n,gamma) is held at the
+    /// evaluation's own split at 1 keV, so the isomer takes 2.4e-5 of the
+    /// thermal and resonance captures rather than half of them, and the list
+    /// says where. Lu177's own split, 0.077 to the isomer at 1 eV, is 6.5
+    /// times from even.
+    #[test]
+    fn an_even_split_under_the_evaluations_own_is_held_at_it() {
+        let curves = ta181_jeff40();
+        let rule = ListRule::new("Ta181", "(n,gamma)", &curves)
+            .unwrap()
+            .unwrap();
+        let p = rule.placeholder.as_ref().expect("a placeholder");
+        assert_eq!(
+            (p.even_from, p.even_to, p.held_from),
+            (1.0e-5, 0.0253, 1000.0)
+        );
+        assert_eq!(p.held[1].0, "Ta182_m2");
+        assert!((p.held[1].1 - 2.361595e-5 / (0.9999762 + 2.361595e-5)).abs() < 1e-18);
+        assert_eq!(
+            rule.curves[1].values,
+            [2.361595e-5, 2.361595e-5, 2.361595e-5, 2.578456e-5]
+        );
+        assert_eq!(
+            rule.curves[0].values,
+            [0.9999762, 0.9999762, 0.9999762, 0.9999736]
+        );
+        assert_eq!(rule.curves[1].energy, curves[1].energy);
+        let (out, _) = point(&curves, "(n,gamma)", 0.0253, 1.0);
+        assert_eq!(out[1], 2.361595e-5 / (0.9999762 + 2.361595e-5));
+
+        let e = [1.0e-5, 0.0253, 0.2982, 1.0];
+        let lu177 = [
+            curve(
+                "Lu178",
+                BranchQuantity::Yield,
+                &e,
+                &[0.5, 0.5, 0.5, 0.9233],
+                true,
+            ),
+            curve(
+                "Lu178_m1",
+                BranchQuantity::Yield,
+                &e,
+                &[0.5, 0.5, 0.5, 0.07671],
+                true,
+            ),
+        ];
+        assert_eq!(even_split_end(&[&lu177[0], &lu177[1]]), Some(3));
+    }
+
+    /// Two of three states booked to one curve count as two parts of an even
+    /// split: 2/3 and 1/3 is TENDL's three-state 1/3 each.
+    #[test]
+    fn a_curve_summing_two_states_is_two_parts_of_an_even_split() {
+        let e = [1.0e-5, 0.0253, 1000.0];
+        let mut ground = curve(
+            "X1",
+            BranchQuantity::Yield,
+            &e,
+            &[2.0 / 3.0, 2.0 / 3.0, 0.99],
+            true,
+        );
+        let mut states = ground.states.to_vec();
+        states.push(BranchState {
+            lfs: 1,
+            ..states[0].clone()
+        });
+        ground.states = std::sync::Arc::from(states);
+        let isomer = curve(
+            "X1_m1",
+            BranchQuantity::Yield,
+            &e,
+            &[1.0 / 3.0, 1.0 / 3.0, 0.01],
+            true,
+        );
+        assert_eq!(even_split_end(&[&ground, &isomer]), Some(2));
+    }
+
+    /// An even split is kept where nothing in the list contradicts it: its own
+    /// split above lies near even, it is even throughout, its values leave
+    /// even while its split does not (JEFF-4.0's Pu239 (n,na), 1e-10 each
+    /// below threshold), it is uneven from the first point (TENDL-2017's
+    /// Ta181), it has one state, its states do not share a grid or an MT, or
+    /// its values are MF=10 partials.
+    #[test]
+    fn an_even_split_nothing_contradicts_is_kept() {
+        let e = [1.0e-5, 0.0253, 1000.0];
+        let pair = |a: f64, b: f64| {
+            [
+                curve("X1", BranchQuantity::Yield, &e, &[0.5, 0.5, a], true),
+                curve("X1_m1", BranchQuantity::Yield, &e, &[0.5, 0.5, b], true),
+            ]
+        };
+        for (a, b) in [(0.6, 0.4), (0.5, 0.5), (1e-10, 1e-10)] {
+            let [g, m] = pair(a, b);
+            assert_eq!(even_split_end(&[&g, &m]), None, "{a} and {b}");
+        }
+        let tendl = [
+            curve(
+                "Ta182",
+                BranchQuantity::Yield,
+                &e,
+                &[0.6321571, 0.6321579, 0.6321552],
+                true,
+            ),
+            curve(
+                "Ta182_m1",
+                BranchQuantity::Yield,
+                &e,
+                &[0.3677965, 0.3677959, 0.3677953],
+                true,
+            ),
+            curve(
+                "Ta182_m2",
+                BranchQuantity::Yield,
+                &e,
+                &[4.892836e-5, 4.892826e-5, 4.892827e-5],
+                true,
+            ),
+        ];
+        assert_eq!(even_split_end(&[&tendl[0], &tendl[1], &tendl[2]]), None);
+
+        let [ground, isomer] = ta181_jeff40();
+        assert_eq!(even_split_end(&[&isomer]), None);
+        let mut regridded = isomer.clone();
+        regridded.energy[2] = 950.0;
+        assert_eq!(even_split_end(&[&ground, &regridded]), None);
+        let mut other_mt = isomer.clone();
+        other_mt.states = std::sync::Arc::from(vec![BranchState {
+            mt: 103,
+            ..isomer.states[0].clone()
+        }]);
+        assert_eq!(even_split_end(&[&ground, &other_mt]), None);
+
+        let partials: Vec<BranchCurve> = ta181_jeff40()
+            .into_iter()
+            .map(|c| BranchCurve {
+                quantity: BranchQuantity::CrossSection,
+                ..c
+            })
+            .collect();
+        let rule = ListRule::new("Ta181", "(n,gamma)", &partials)
+            .unwrap()
+            .unwrap();
+        assert!(rule.placeholder.is_none());
+        assert_eq!(rule.curves[1].values[0], 0.5);
     }
 }

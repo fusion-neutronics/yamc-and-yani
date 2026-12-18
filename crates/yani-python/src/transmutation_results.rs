@@ -2442,6 +2442,14 @@ impl PyTransmutationResults {
     /// its reaction's total, so a mixed run reads as one at the top of the
     /// report.
     ///
+    /// An MF=9 list that splits its reaction evenly between its states from
+    /// the bottom of its grid, where its own split above says otherwise, gives
+    /// a placeholder there and not a value (JEFF-4.0's Ta181 ``(n,gamma)``, 0.5
+    /// to the 16-minute Ta182 isomer up to thermal and 2.4e-5 from 1 keV). The
+    /// rule holds the evaluation's own split below it, the channel's
+    /// ``placeholder`` says so, and the solve warns naming the library: the
+    /// data is read as published, and the fix is the evaluation's.
+    ///
     /// MT=5, ``(n,anything)``, is the ``(n,X)`` reaction: its residuals, read
     /// from the reaction library's MF=6 MT=5, are shares of the MT=5 total
     /// at each energy (``file`` 6, ``representation`` ``"share"``), and its
@@ -2485,8 +2493,14 @@ impl PyTransmutationResults {
     ///     ``normalisation``, ``source`` (the branching source the split came
     ///     from, as named in ``transmutation_branch_ratios``, or None for an
     ///     ``(n,X)`` channel, whose products come from the reactions
-    ///     subsection) and ``cross_section_library`` (where the reaction's
-    ///     total came from, or None where that is not known). ``sources`` lists
+    ///     subsection), ``cross_section_library`` (where the reaction's
+    ///     total came from, or None where that is not known) and
+    ///     ``placeholder`` (None, or ``library``, ``mt``, the MT of its MF=9
+    ///     section, ``even_from`` and ``even_to``, the energies in eV the list
+    ///     splits evenly between, ``held_from``, the energy whose split is held
+    ///     below it, ``held``, ``[(target, share)]`` in that split, and
+    ///     ``material_share``, the reaction's share of the material's neutron
+    ///     removal). ``sources`` lists
     ///     the branching sources the channels used, in the configured order,
     ///     and ``mixed`` says whether the run mixes libraries as above. Each
     ///     dropped channel has ``parent``,
@@ -2548,6 +2562,21 @@ impl PyTransmutationResults {
             d.set_item("normalisation", c.normalisation.clone())?;
             d.set_item("source", c.source.clone())?;
             d.set_item("cross_section_library", c.cross_section_library.clone())?;
+            let placeholder = match &c.placeholder {
+                Some(p) => {
+                    let pd = PyDict::new(py);
+                    pd.set_item("library", p.library.as_str())?;
+                    pd.set_item("mt", p.mt)?;
+                    pd.set_item("even_from", p.even_from)?;
+                    pd.set_item("even_to", p.even_to)?;
+                    pd.set_item("held_from", p.held_from)?;
+                    pd.set_item("held", p.held.clone())?;
+                    pd.set_item("material_share", p.material_share)?;
+                    Some(pd)
+                }
+                None => None,
+            };
+            d.set_item("placeholder", placeholder)?;
             channels.append(d)?;
         }
         out.set_item("channels", channels)?;
@@ -2889,14 +2918,18 @@ impl PyTransmutationResults {
         Ok(())
     }
 
-    /// Wrap a finished solve, warning once (a ``UserWarning``) when its
-    /// answer rests on data the libraries do not give: on every gap with
-    /// ``verbose`` ``"data_gaps"``, else on those large enough to matter.
-    /// Every transmutation entry point of both packages returns through this,
-    /// so they warn alike.
+    /// Wrap a finished solve, warning (a ``UserWarning`` each) when its
+    /// answer rests on data the libraries do not give, and when it holds a
+    /// split in place of a placeholder in the branching data: on every one
+    /// with ``verbose`` ``"data_gaps"``, else on those large enough to
+    /// matter. Every transmutation entry point of both packages returns
+    /// through this, so they warn alike.
     pub fn from_run(py: Python<'_>, inner: TransmutationResults) -> PyResult<Self> {
         let all = yamc_nuclide::output::verbose().data_gaps();
-        if let Some(summary) = inner.data_gaps_summary(all) {
+        for summary in [inner.data_gaps_summary(all), inner.placeholder_summary(all)]
+            .into_iter()
+            .flatten()
+        {
             let message = std::ffi::CString::new(summary)
                 .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
             PyErr::warn(
