@@ -174,7 +174,15 @@ flux passes, whose windows the importance pass then replaced wherever it
 resolved an importance. So the probe does the flux work for both meshes.
 Its flux passes stop at a relative error of 0.2 (or at a looser
 ``relative_error``): they only need windows good enough to carry particles to
-the tallies. Its importance pass explores under them for 8% of its time, then
+the tallies. They may take a quarter of the probe's time and then a third of
+what is left: the probe's importance pass stops on its own target long before
+the time a whole generation's holds back for it. Held back that time, a coupled
+probe's asymptotic pass had a thirteenth of the probe's. Behind the coupled
+offset duct its photon flux needed 10.5 s of its 13.8 s on 16 threads, so on 8
+threads it stopped short in four generations of four, and the chosen mesh ran
+its own flux passes, as after any probe cut short (below), at 3.5 times the CPU
+time, for windows no better (figures of merit of 12 to 17 against 12 to 25 over 400 runs
+of each set). Its importance pass explores under them for 8% of its time, then
 refines under windows from what it found until the credited tallies reach a
 relative error of 0.1. If its flux passes reached their relative error, the
 chosen mesh then runs no flux passes: the probe's windows, read at each
