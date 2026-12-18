@@ -202,9 +202,14 @@ and seed. Missing references or references from another generator fail the tests
 Same-seed primary results use tight floating-point tolerances; comparisons between
 different estimators retain statistical tolerances.
 
-Validation against an independent transport code belongs in
-[yamc-verification-and-validation](https://github.com/fusion-neutronics/yamc-verification-and-validation),
-and runs locally rather than in CI. Its release check (see
+Validation against an independent transport code is moving into `vv/` in this
+repository, which builds each benchmark model in yamc from a spec in
+[yamc-and-yani-verification-and-validation](https://github.com/fusion-neutronics/yamc-and-yani-verification-and-validation)
+(#106). Every pull request builds and runs each of those models with a handful
+of particles (`pytest vv/tests`), so an API change that breaks one fails there;
+see `vv/README.md`. The full comparison still lives in
+[yamc-verification-and-validation](https://github.com/fusion-neutronics/yamc-verification-and-validation)
+until it moves, and runs locally rather than in CI. Its release check (see
 [Before tagging a yamc release](#before-tagging-a-yamc-release)) covers every
 model there, and its `yamc_verify.core_validation` compares these same
 regression cases (neutron transport, coupled transport, N1S and like-for-like
