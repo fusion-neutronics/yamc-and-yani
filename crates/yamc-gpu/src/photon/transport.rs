@@ -419,7 +419,7 @@ fn multi_cell_photon_transport_kernel(
     // Per-history spill capacity (`total_out_len - PERHIST_K`, clamped `>= 0`).
     #[comptime] spill_cap: u32,
     // PerSource: flush targets `src_acc` keyed by `source_idx` instead of the
-    // sum/sum_sq halves of `tally_out`. Implies `per_history_var`.
+    // sum/sum_sq blocks of `tally_out`. Implies `per_history_var`.
     #[comptime] per_source_var: bool,
     // `src_acc` row stride (= `total_out_len`).
     #[comptime] total_bins: u32,
@@ -3703,17 +3703,13 @@ fn multi_cell_photon_transport_kernel(
     }
 
     // Batch-free per-history / per-source variance flush,
-    // mirroring the neutron kernel. PerHistory: per-bin `sum` (first half of
-    // `tally_out`) + `sum_sq` (second half). PerSource: per-bin `sum` into this
+    // mirroring the neutron kernel. PerHistory: per-bin `sum` (first block of
+    // `tally_out`) + `sum_sq` (two-word second and third blocks,
+    // `crate::common::sum_sq::flush_square`). PerSource: per-bin `sum` into this
     // history's source row of `src_acc` (`sum_sq` done host-side per source). The
     // owning tally `t` is recovered from the flat bin index via
-    // `tally_out_offsets`. One atomic add per touched/spill bin.
+    // `tally_out_offsets`.
     if per_history_var {
-        let sq_off = (tally_out.len() / 2) as u32;
-        let sq_anchor = crate::common::tallies::SUMSQ_SCALE_ANCHOR;
-        let sq_ceiling = crate::common::tallies::FIXED_POINT_ACC_CEILING;
-        let kerma_scale = crate::common::tallies::KERMA_FIXED_POINT_SCALE;
-        let kerma_sumsq = crate::common::tallies::KERMA_SUMSQ_SCALE;
         // Touched-list (registers).
         let mut j = 0u32;
         while j < th_count {
@@ -3740,19 +3736,7 @@ fn multi_cell_photon_transport_kernel(
                 let hrow = pos * n_tallies as usize + t as usize;
                 hist_tally_total[hrow] = hist_tally_total[hrow] + x;
                 tally_out[idx as usize].fetch_add(u64::reinterpret(sbits));
-                let s_sq = if s <= kerma_scale {
-                    kerma_sumsq
-                } else {
-                    let s2 = s * s / sq_anchor;
-                    if s2 < sq_ceiling {
-                        s2
-                    } else {
-                        sq_ceiling
-                    }
-                };
-                let qx = x * x * s_sq;
-                let qbits = (qx + 0.5) as i64;
-                tally_out[(sq_off + idx) as usize].fetch_add(u64::reinterpret(qbits));
+                crate::common::sum_sq::flush_square(tally_out, idx, x, s);
             }
             j += 1u32;
         }
@@ -3782,19 +3766,7 @@ fn multi_cell_photon_transport_kernel(
                 let hrow = pos * n_tallies as usize + t as usize;
                 hist_tally_total[hrow] = hist_tally_total[hrow] + x;
                 tally_out[idx as usize].fetch_add(u64::reinterpret(sbits));
-                let s_sq = if s <= kerma_scale {
-                    kerma_sumsq
-                } else {
-                    let s2 = s * s / sq_anchor;
-                    if s2 < sq_ceiling {
-                        s2
-                    } else {
-                        sq_ceiling
-                    }
-                };
-                let qx = x * x * s_sq;
-                let qbits = (qx + 0.5) as i64;
-                tally_out[(sq_off + idx) as usize].fetch_add(u64::reinterpret(qbits));
+                crate::common::sum_sq::flush_square(tally_out, idx, x, s);
             }
             k += 1u32;
         }
@@ -3851,27 +3823,6 @@ fn unpack_photon_tally_outputs(bits: &[u64], tallies: &TalliesPack) -> Vec<Vec<f
         let end = tallies.out_offsets[t + 1] as usize;
         let slice = &bits[start..end];
         let inv_scale = 1.0 / tallies.fixed_point_scales[t];
-        let f: Vec<f64> = slice
-            .iter()
-            .map(|&b| (b as i64 as f64) * inv_scale)
-            .collect();
-        out.push(f);
-    }
-    out
-}
-
-/// Unpack the second (sum-of-squares) half of a per-history photon `tally_out`
-/// buffer, at each tally's derived sum-of-squares scale.
-/// Mirror of the neutron `unpack_tally_sum_sq`.
-fn unpack_photon_tally_sum_sq(bits: &[u64], tallies: &TalliesPack) -> Vec<Vec<f64>> {
-    let n_tallies = tallies.n_tallies() as usize;
-    let mut out = Vec::with_capacity(n_tallies);
-    for t in 0..n_tallies {
-        let start = tallies.out_offsets[t] as usize;
-        let end = tallies.out_offsets[t + 1] as usize;
-        let slice = &bits[start..end];
-        let inv_scale =
-            1.0 / crate::common::tallies::sum_sq_fixed_point_scale(tallies.fixed_point_scales[t]);
         let f: Vec<f64> = slice
             .iter()
             .map(|&b| (b as i64 as f64) * inv_scale)
@@ -3971,8 +3922,8 @@ pub fn run_multi_cell_photon_transport(
     // default, so a non-default cutoff silently did nothing here.
     photon_cutoff_energy: f64,
     // Tally variance mode: `PerStep` is the byte-identical
-    // batch-means path; `PerHistory` flushes per-history sum + sum_sq into a doubled
-    // `tally_out`; `PerSource` scatters per-history sums into `src_acc` keyed by
+    // batch-means path; `PerHistory` flushes per-history sum + sum_sq into a
+    // tripled `tally_out` (sum, then sum_sq in two words); `PerSource` scatters per-history sums into `src_acc` keyed by
     // `source_idx` (for coupled/mixed/N1S secondary/decay photons).
     variance: TallyVarianceMode,
 ) -> PhotonMultiCellResult {
@@ -4263,7 +4214,7 @@ pub fn run_multi_cell_photon_transport(
         per_history_spill_cap(total_out_len, max_steps, tallies.n_tallies() as usize)
     };
     let alloc_out_len = match variance {
-        TallyVarianceMode::PerHistory => total_out_len * 2,
+        TallyVarianceMode::PerHistory => total_out_len * crate::common::tallies::PER_HISTORY_WORDS,
         // PerSource and PerSourceDirect (mesh) both write `src_acc`
         // instead of `tally_out`, so the `tally_out` dummy is size 1.
         TallyVarianceMode::PerSource { .. } | TallyVarianceMode::PerSourceDirect { .. } => 1,
@@ -4474,7 +4425,7 @@ pub fn run_multi_cell_photon_transport(
     let final_energies: Vec<f64> =
         bytemuck::cast_slice(&client.read_one(out_e_h).unwrap()).to_vec();
     // Tally results. PerStep/PerHistory read `tally_out`
-    // (first half = sum, second half = sum_sq for PerHistory); PerSource reads
+    // (first block = sum, then sum_sq in two words for PerHistory); PerSource reads
     // the per-source `src_acc` (the dispatch reconstructs the tally from it).
     let (tally_outputs, tally_sum_sq, src_acc) = if uses_src_acc {
         let src_acc_bits: Vec<u64> =
@@ -4486,7 +4437,11 @@ pub fn run_multi_cell_photon_transport(
         let sum_len = total_out_len.max(1);
         let outputs = unpack_photon_tally_outputs(&tally_bits[..sum_len], tallies);
         let sum_sq = if per_history {
-            unpack_photon_tally_sum_sq(&tally_bits[total_out_len..total_out_len * 2], tallies)
+            crate::common::tallies::unpack_sum_sq(
+                &tally_bits[total_out_len..total_out_len * 2],
+                &tally_bits[total_out_len * 2..total_out_len * 3],
+                tallies,
+            )
         } else {
             Vec::new()
         };

@@ -196,9 +196,19 @@ pub const KERMA_SUMSQ_SCALE: f64 = 0.000_976_562_5; // 2^-10
 /// zeroed per launch and folded into an f64 host-side accumulator across
 /// chunks), so no history-count-across-the-whole-run term is needed.
 ///
-/// Both the kernel (inline, at history-flush) and the host unpack use this
-/// identical formula, so the round trip
-/// `x -> round(x^2 * S_sq) -> (bits as i64 as f64) / S_sq` is consistent.
+/// The square is not rounded to a whole quantum: it is held in two words
+/// (see [`split_square`]), the whole quanta in the high word and the fraction
+/// in units of `2^-64` quanta in the low one, carried between them exactly.
+/// The bound above is on the high word; the carries it receives are part of
+/// the same exact sum, so it holds unchanged. A score whose square is a small
+/// fraction of a quantum therefore still counts in full (#95): with the
+/// square rounded to whole quanta, a flux tally's squares below `2^-21`
+/// (scores below about `7e-4` cm) vanished and the bin's error went to zero.
+///
+/// The kernels (`crate::common::sum_sq::flush_square`, at history flush) and
+/// the host unpack ([`unpack_sum_sq`]) use this identical formula, so the
+/// round trip `x -> (x^2 * S_sq split in two words) -> words / S_sq` is
+/// consistent.
 ///
 /// KERMA-shape tallies (`sum_scale <= KERMA_FIXED_POINT_SCALE`, i.e. 1.0) take
 /// the dedicated [`KERMA_SUMSQ_SCALE`] instead: the generic form underflows
@@ -337,6 +347,68 @@ pub fn per_mt_fixed_point_scales(
         .collect()
 }
 
+/// Blocks of `total_out_len` words in a per-history `tally_out`: the sum,
+/// then the sum of squares' whole quanta, then its fractions (see
+/// [`split_square`]).
+pub const PER_HISTORY_WORDS: usize = 3;
+
+/// `2^64`: one sum-of-squares quantum in the low (fraction) word.
+pub const SUM_SQ_FRACTION_SCALE: f64 = 18_446_744_073_709_551_616.0;
+
+/// Split one history's packed square `q = x^2 * S_sq` (`q >= 0`) into its
+/// whole quanta and its fraction in units of `2^-64` quanta, the two words
+/// the kernels add to a per-history `tally_out`. The whole part is exact and
+/// the fraction is truncated to a whole number of `2^-64` quanta, so the pair
+/// is `q` exactly when `q >= 2^-11` (all 53 bits of `q` lie above `2^-64`)
+/// and within `2^-64` quanta below that. For a flux tally at the default
+/// scale (`S_sq = 2^20`), `2^-64` quanta is the square of a `2^-42` cm
+/// (`2.3e-13` cm) score.
+///
+/// Plain-Rust twin of `crate::common::sum_sq::flush_square`.
+#[inline]
+pub fn split_square(q: f64) -> (u64, u64) {
+    let whole = q as u64;
+    let fraction = ((q - whole as f64) * SUM_SQ_FRACTION_SCALE) as u64;
+    (whole, fraction)
+}
+
+/// Add a split square to a pair of `(whole, fraction)` words, carrying a
+/// wrap of the fraction word into the whole one: the order-independent
+/// two-word sum the kernels' atomics form. Plain-Rust twin of
+/// `crate::common::sum_sq::flush_square`.
+#[inline]
+pub fn add_square(words: &mut (u64, u64), q: f64) {
+    let (whole, fraction) = split_square(q);
+    let (low, carried) = words.1.overflowing_add(fraction);
+    words.1 = low;
+    words.0 += whole + u64::from(carried);
+}
+
+/// The sum of squares a pair of words holds, at sum-of-squares scale `s_sq`.
+#[inline]
+pub fn sum_sq_from_words(whole: u64, fraction: u64, s_sq: f64) -> f64 {
+    (whole as i64 as f64 + fraction as f64 / SUM_SQ_FRACTION_SCALE) / s_sq
+}
+
+/// Unpack the sum-of-squares blocks of a per-history `tally_out` into
+/// per-tally f64 outputs. `whole` and `fraction` are the second and third
+/// blocks (each `total_out_len` long, laid out as the sum block). Each tally
+/// `t` is unpacked at [`sum_sq_fixed_point_scale`]`(fixed_point_scales[t])`,
+/// the scale the kernel packed with. Shared by the neutron and photon hosts.
+pub fn unpack_sum_sq(whole: &[u64], fraction: &[u64], tallies: &TalliesPack) -> Vec<Vec<f64>> {
+    (0..tallies.n_tallies() as usize)
+        .map(|t| {
+            let range = tallies.out_offsets[t] as usize..tallies.out_offsets[t + 1] as usize;
+            let s_sq = sum_sq_fixed_point_scale(tallies.fixed_point_scales[t]);
+            whole[range.clone()]
+                .iter()
+                .zip(&fraction[range])
+                .map(|(&w, &f)| sum_sq_from_words(w, f, s_sq))
+                .collect()
+        })
+        .collect()
+}
+
 /// How a transport kernel (neutron OR photon) accumulates tally variance.
 /// Shared by both kernels' hosts so the per-history / per-source
 /// machinery is identical across paths.
@@ -346,8 +418,9 @@ pub enum TallyVarianceMode<'a> {
     /// per-history state).
     PerStep,
     /// Each source particle IS a complete history; it flushes its per-bin
-    /// `sum` + `sum_sq` into the doubled `tally_out` at history end (batch-free
-    /// per-history variance). Photon-source and non-fissile neutron paths.
+    /// `sum` + `sum_sq` into `tally_out` at history end (batch-free
+    /// per-history variance), laid out as [`PER_HISTORY_WORDS`] blocks.
+    /// Photon-source and non-fissile neutron paths.
     PerHistory,
     /// Each history flushes its per-bin `sum` into a per-source accumulator
     /// keyed by `source_idx`, so descendants transported in later launches
@@ -1432,6 +1505,84 @@ mod per_mt_scale_tests {
                 sigma_t[ie] * DEFAULT_FIXED_POINT_SCALE
             );
         }
+    }
+
+    /// A square split into two words is the square: whole quanta plus the
+    /// fraction in `2^-64` quanta add back to `q` exactly from `2^-11` of a
+    /// quantum to the 2^62 ceiling, and to within `2^-64` quanta below.
+    #[test]
+    fn a_split_square_adds_back_to_the_square() {
+        for q in [1e-30, 5.4e-20, 3.7e-12, 2f64.powi(-12) * 1.2345] {
+            let (whole, fraction) = split_square(q);
+            let back = sum_sq_from_words(whole, fraction, 1.0);
+            assert!(
+                back <= q && q - back < 2f64.powi(-64),
+                "q = {q:e}, back {back:e}"
+            );
+        }
+        for q in [
+            0.0,
+            2f64.powi(-11),
+            0.010_485_76,
+            0.5,
+            1.0,
+            1.0 - f64::EPSILON / 2.0,
+            12_345.678,
+            2f64.powi(52) + 1.0,
+            FIXED_POINT_ACC_CEILING,
+        ] {
+            let (whole, fraction) = split_square(q);
+            assert_eq!(sum_sq_from_words(whole, fraction, 1.0), q, "q = {q:e}");
+        }
+    }
+
+    /// #95: a million flux scores of `1e-4` cm. Each square is about 0.01 of a
+    /// quantum at the default scale, so rounding each to whole quanta summed
+    /// to exactly zero. The two words hold the full sum.
+    #[test]
+    fn squares_below_one_quantum_still_count() {
+        let s_sq = sum_sq_fixed_point_scale(DEFAULT_FIXED_POINT_SCALE);
+        let x = 1e-4_f64;
+        let n = 1_000_000;
+        assert_eq!((x * x * s_sq + 0.5) as u64, 0, "the old flush kept nothing");
+        let mut words = (0, 0);
+        for _ in 0..n {
+            add_square(&mut words, x * x * s_sq);
+        }
+        let sum_sq = sum_sq_from_words(words.0, words.1, s_sq);
+        let exact = n as f64 * x * x;
+        assert!(
+            (sum_sq / exact - 1.0).abs() < 1e-12,
+            "sum of squares {sum_sq:e}, exact {exact:e}"
+        );
+        assert!(words.0 > 0, "the fractions carried into the whole word");
+    }
+
+    /// The fraction word carries exactly: the words do not depend on the
+    /// order the squares are added in, as the kernels' atomics need.
+    #[test]
+    fn two_word_sum_is_independent_of_order() {
+        let squares: Vec<f64> = (0..10_000)
+            .map(|i| 0.75 * (1.0 + (i % 97) as f64) / 7.0)
+            .collect();
+        let add_all = |order: &mut dyn Iterator<Item = usize>| {
+            let mut words = (0, 0);
+            for i in order {
+                add_square(&mut words, squares[i]);
+            }
+            words
+        };
+        let n = squares.len();
+        let first = add_all(&mut (0..n));
+        assert_eq!(add_all(&mut (0..n).rev()), first);
+        assert_eq!(
+            add_all(&mut (0..n).step_by(2).chain((1..n).step_by(2))),
+            first
+        );
+        // A stride coprime to n visits every index once.
+        assert_eq!(add_all(&mut (0..n).map(|i| (i * 7919) % n)), first);
+        let exact: f64 = squares.iter().sum();
+        assert!((sum_sq_from_words(first.0, first.1, 1.0) / exact - 1.0).abs() < 1e-13);
     }
 
     /// A B10 launch that overflowed under the old scale, reproduced as arithmetic.

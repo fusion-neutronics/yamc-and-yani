@@ -2213,9 +2213,9 @@ pub(crate) fn multi_cell_transport_kernel(
     // When true, accumulate each history's per-bin total in a thread-private
     // touched-list (+ global spill) and flush `sum` + `sum_sq` at history end
     // instead of a per-step atomic add. `tally_out` is then sized
-    // `2 * total_out_len`: the first half holds `sum` (linear fixed-point,
-    // `tally_fixed_point_scales[t]`), the second half `sum_sq`
-    // (`sum_sq_fixed_point_scale`). Off => byte-identical per-step path.
+    // `3 * total_out_len`: the first block holds `sum` (linear fixed-point,
+    // `tally_fixed_point_scales[t]`), the other two `sum_sq` in two words
+    // (`crate::common::sum_sq`). Off => byte-identical per-step path.
     #[comptime] per_history_var: bool,
     // Per-history spill capacity (`total_out_len - PERHIST_K`, clamped to
     // `>= 0`). Comptime so the per-thread base `pos * spill_cap`
@@ -6116,24 +6116,17 @@ pub(crate) fn multi_cell_transport_kernel(
     }
 
     // Batch-free per-history variance flush. Emit this history's
-    // per-bin `sum` (into the first half of `tally_out`) and `sum_sq` (into the
-    // second half) for every touched-list AND spill entry: one atomic add per
-    // touched bin, the ONLY tally atomic traffic on this path (vs one per step
-    // on the per-step path). The SUM reuses the per-tally
+    // per-bin `sum` (into the first block of `tally_out`) and `sum_sq` (into the
+    // two-word second and third blocks, `crate::common::sum_sq::flush_square`)
+    // for every touched-list AND spill entry: a few atomic adds per touched
+    // bin, the ONLY tally atomic traffic on this path (vs one per step on the
+    // per-step path). The SUM reuses the per-tally
     // `tally_fixed_point_scales[t]`; the SUM_SQ uses the derived
     // `min(S*S/2^40, 2^62)` (the plain-Rust `sum_sq_fixed_point_scale`, computed
     // identically host-side for unpacking). The owning tally `t` is recovered
     // from the flat bin index by scanning `tally_out_offsets` (n_tallies is
     // small; this runs once per history, not per step).
     if per_history_var {
-        let sq_off = (tally_out.len() / 2) as u32;
-        let sq_anchor = crate::common::tallies::SUMSQ_SCALE_ANCHOR;
-        let sq_ceiling = crate::common::tallies::FIXED_POINT_ACC_CEILING;
-        // KERMA-shape tallies (sum scale 1.0) use a dedicated sum_sq scale; the
-        // generic `s*s/2^40` form underflows their eV-magnitude squares (twin:
-        // `sum_sq_fixed_point_scale`).
-        let kerma_scale = crate::common::tallies::KERMA_FIXED_POINT_SCALE;
-        let kerma_sumsq = crate::common::tallies::KERMA_SUMSQ_SCALE;
         // Touched-list (registers).
         let mut j = 0u32;
         while j < th_count {
@@ -6166,19 +6159,7 @@ pub(crate) fn multi_cell_transport_kernel(
                 let hrow = pos * n_tallies as usize + t as usize;
                 hist_tally_total[hrow] = hist_tally_total[hrow] + x;
                 tally_out[idx as usize].fetch_add(u64::reinterpret(sbits));
-                let s_sq = if s <= kerma_scale {
-                    kerma_sumsq
-                } else {
-                    let s2 = s * s / sq_anchor;
-                    if s2 < sq_ceiling {
-                        s2
-                    } else {
-                        sq_ceiling
-                    }
-                };
-                let qx = x * x * s_sq;
-                let qbits = (qx + 0.5) as i64;
-                tally_out[(sq_off + idx) as usize].fetch_add(u64::reinterpret(qbits));
+                crate::common::sum_sq::flush_square(tally_out, idx, x, s);
             }
             j += 1u32;
         }
@@ -6208,19 +6189,7 @@ pub(crate) fn multi_cell_transport_kernel(
                 let hrow = pos * n_tallies as usize + t as usize;
                 hist_tally_total[hrow] = hist_tally_total[hrow] + x;
                 tally_out[idx as usize].fetch_add(u64::reinterpret(sbits));
-                let s_sq = if s <= kerma_scale {
-                    kerma_sumsq
-                } else {
-                    let s2 = s * s / sq_anchor;
-                    if s2 < sq_ceiling {
-                        s2
-                    } else {
-                        sq_ceiling
-                    }
-                };
-                let qx = x * x * s_sq;
-                let qbits = (qx + 0.5) as i64;
-                tally_out[(sq_off + idx) as usize].fetch_add(u64::reinterpret(qbits));
+                crate::common::sum_sq::flush_square(tally_out, idx, x, s);
             }
             k += 1u32;
         }

@@ -181,6 +181,8 @@ mod gpu_photon_two_high_z;
 mod gpu_photon_z_sweep;
 #[path = "gpu_ring_cell.rs"]
 mod gpu_ring_cell;
+#[path = "gpu_small_score_variance.rs"]
+mod gpu_small_score_variance;
 #[path = "gpu_source_on_surface.rs"]
 mod gpu_source_on_surface;
 #[path = "gpu_step_cap_moderator.rs"]

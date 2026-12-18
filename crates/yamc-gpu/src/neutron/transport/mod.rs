@@ -491,31 +491,6 @@ pub(super) fn unpack_tally_outputs(bits: &[u64], tallies: &TalliesPack) -> Vec<V
     out
 }
 
-/// Slice the second half of a per-history-variance `tally_out` buffer
-/// (the sum-of-squares accumulator) back into per-tally f64 outputs.
-/// `bits` is the second half only (length `total_out_len`,
-/// same layout as the sum half). Each tally `t` is unpacked at its
-/// derived per-history sum-of-squares scale
-/// [`sum_sq_fixed_point_scale`](crate::common::tallies::sum_sq_fixed_point_scale)`(fixed_point_scales[t])`,
-/// the same scale the kernel packed with at history flush.
-pub(super) fn unpack_tally_sum_sq(bits: &[u64], tallies: &TalliesPack) -> Vec<Vec<f64>> {
-    let n_tallies = tallies.n_tallies() as usize;
-    let mut out = Vec::with_capacity(n_tallies);
-    for t in 0..n_tallies {
-        let start = tallies.out_offsets[t] as usize;
-        let end = tallies.out_offsets[t + 1] as usize;
-        let slice = &bits[start..end];
-        let inv_scale =
-            1.0 / crate::common::tallies::sum_sq_fixed_point_scale(tallies.fixed_point_scales[t]);
-        let f: Vec<f64> = slice
-            .iter()
-            .map(|&b| (b as i64 as f64) * inv_scale)
-            .collect();
-        out.push(f);
-    }
-    out
-}
-
 /// Binary search the log-space bin edges for the bin containing
 /// `log_e`. Mirror of the GPU kernel's bin lookup. Bin `k` covers
 /// `(edges[k], edges[k + 1]]` -- a value exactly AT an interior edge
