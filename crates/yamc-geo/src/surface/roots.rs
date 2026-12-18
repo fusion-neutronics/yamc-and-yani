@@ -24,14 +24,15 @@
 //! `(x^2 + l1 x + l3)^2 + d2 (x + l2)^2 > 0` and has no real roots, so
 //! the complex branches of the paper are kept only to decide, by the
 //! same residual comparison as the paper, which factorisation to trust
-//! when `d2` is zero to machine precision.
+//! when `d2` is zero to round-off.
 //!
-//! One departure from the paper: when the resolvent cubic has three
+//! Two departures from the paper. When the resolvent cubic has three
 //! real roots its dominant root is found by Newton from a bound instead
 //! of the trigonometric formula (see [`dominant_cubic_root`]). Both give
 //! the same root after the paper's Newton polish of `phi0`; Newton is
 //! cheaper here and needs no `acos`/`cos`, which the GPU twin of this
-//! solver cannot use.
+//! solver cannot use. And `d2` counts as zero within a wider window
+//! than the paper's (see [`D2_ZERO_WINDOW`]).
 
 /// `f64::MAX^(1/4)` divided by the golden ratio: the factor the
 /// quartic is rescaled by when `phi0` overflows.
@@ -39,6 +40,23 @@ const QUARTIC_RESCALE: f64 = 7.156_344_677_702_229e76;
 /// `f64::MAX^(1/3)` divided by the golden ratio: the factor the
 /// resolvent cubic is rescaled by when its root overflows.
 const CUBIC_RESCALE: f64 = 3.488_062_137_979_395_6e102;
+/// Where `d2` counts as zero, relative to the largest of `|2b/3|`,
+/// `|phi0|` and `l1^2`, the terms it is computed from; inside the window
+/// the factorisation with `d2 = 0` is tried as well, and the one with
+/// the smaller residual is kept. The paper's window is one
+/// `f64::EPSILON`, the size of the round-off itself, and too narrow:
+/// the quartic of a ray perpendicular to a torus's axis is symmetric
+/// about its midpoint, so its `d2` is exactly zero, but the computed
+/// `d2` lands up to 2.4 epsilons from zero (4 in the GPU solver, whose
+/// division and square root Vulkan does not require to be correctly
+/// rounded). Outside the paper's window the sign of that round-off then
+/// chooses between real and complex factors, and the ray misses the
+/// torus or stops at a point that is not on it (#94). 64 epsilons leave
+/// a wide margin. The residual still decides inside the window, so
+/// widening it only adds a candidate: a `d2` that is really nonzero
+/// gives the `d2 = 0` factorisation a residual of its own size, which
+/// loses.
+pub(crate) const D2_ZERO_WINDOW: f64 = 64.0 * f64::EPSILON;
 
 /// Real roots of `x^4 + a x^3 + b x^2 + c x + d = 0`, unsorted, with
 /// multiplicity. The first `count` entries of the array are valid.
@@ -129,9 +147,9 @@ pub(crate) fn quartic_factors(a: f64, b: f64, c: f64, d: f64) -> Option<QuarticF
         Factors::Zero
     };
 
-    // d2 zero to machine precision: also try d2 = 0 (eqs. (63)-(68))
-    // and keep whichever factorisation has the smaller residual.
-    let tiny = f64::EPSILON * (2.0 * b / 3.0).abs().max(phi0.abs()).max(l1 * l1);
+    // d2 zero to round-off: also try d2 = 0 (eqs. (63)-(68)) and keep
+    // whichever factorisation has the smaller residual.
+    let tiny = D2_ZERO_WINDOW * (2.0 * b / 3.0).abs().max(phi0.abs()).max(l1 * l1);
     if matches!(factors, Factors::Zero) || d2.abs() <= tiny {
         let d3 = d - l3 * l3;
         let err0 = match factors {

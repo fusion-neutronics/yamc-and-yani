@@ -224,6 +224,109 @@ impl Surface {
 #[cfg(test)]
 mod tests {
     use crate::surface::Surface;
+
+    /// Next crossing of a ray perpendicular to the axis of a torus with
+    /// `c < a`, exactly: along it `rho^2` is a quadratic in the distance
+    /// and the axial coordinate is fixed, so the torus is the two
+    /// circles `rho = a +- c sqrt(1 - (z/b)^2)`. `None` when the ray
+    /// grazes a circle, where the next crossing is ill-conditioned.
+    fn perpendicular_crossing(
+        p: [f64; 3],
+        d: [f64; 2],
+        (a, b, c): (f64, f64, f64),
+        floor: f64,
+    ) -> Option<Option<f64>> {
+        let zr = p[2] / b;
+        if zr.abs() >= 1.0 {
+            return Some(None);
+        }
+        let h = c * (1.0 - zr * zr).sqrt();
+        let k = p[0] * d[0] + p[1] * d[1];
+        let n = p[0] * p[0] + p[1] * p[1];
+        let mut next: Option<f64> = None;
+        for rho in [a + h, a - h] {
+            let disc = k * k - n + rho * rho;
+            if disc.abs() < 1e-8 * (a + c) * (a + c) {
+                return None;
+            }
+            if disc > 0.0 {
+                for s in [-k - disc.sqrt(), -k + disc.sqrt()] {
+                    if s > floor && next.is_none_or(|t| s < t) {
+                        next = Some(s);
+                    }
+                }
+            }
+        }
+        Some(next)
+    }
+
+    /// A ray perpendicular to the axis has a quartic symmetric about
+    /// its midpoint, whose `d2` is exactly zero and comes out as
+    /// round-off of either sign. Round-off past the paper's window made
+    /// the solver pick complex or wrong real factors, and the ray
+    /// missed the torus or stopped at a point not on it (#94). Rays
+    /// from on and off the surface, along the plane (`dax = 0`) and as
+    /// near it as `cos(pi / 2)`, must find the exact next crossing.
+    #[test]
+    fn rays_perpendicular_to_the_axis_find_the_next_crossing() {
+        let mut checked = 0;
+        let mut wrong = Vec::new();
+        for torus @ (a, b, c) in [
+            (3.0, 1.0, 1.0),
+            (3.0, 0.5, 0.8),
+            (1.0, 1.5, 0.9),
+            (907.2, 467.7, 467.7),
+            (907.2, 750.0, 467.7),
+            (0.02, 0.01, 0.005),
+        ] {
+            let mut starts = Vec::new();
+            for i in 0..24 {
+                let theta = std::f64::consts::TAU * (i as f64 + 0.37) / 24.0;
+                let phi = 0.3 + 0.9 * i as f64;
+                let rho = a + c * theta.cos();
+                starts.push((
+                    [rho * phi.cos(), rho * phi.sin(), b * theta.sin()],
+                    Some(0.0),
+                ));
+            }
+            for i in 0..24 {
+                let r = (a + c) * 1.4 * (i as f64 + 0.5) / 24.0;
+                let z = b * (2.0 * ((i * 7) % 24) as f64 / 23.0 - 1.0) * 1.05;
+                let phi = 1.1 + 0.7 * i as f64;
+                starts.push(([r * phi.cos(), r * phi.sin(), z], None));
+            }
+            for (p, on) in starts {
+                for j in 0..36 {
+                    let psi = std::f64::consts::TAU * (j as f64 + 0.21) / 36.0;
+                    let d = [psi.cos(), psi.sin()];
+                    let floor = if on.is_some() { 1e-7 * (a + c) } else { 0.0 };
+                    let Some(expect) = perpendicular_crossing(p, d, torus, floor) else {
+                        continue;
+                    };
+                    for dax in [0.0, std::f64::consts::FRAC_PI_2.cos()] {
+                        checked += 1;
+                        let got =
+                            super::torus_distance(p[0], p[1], p[2], d[0], d[1], dax, a, b, c, on);
+                        let right = match (expect, got) {
+                            (None, None) => true,
+                            (Some(e), Some(g)) => (e - g).abs() <= 1e-9 * (a + c),
+                            _ => false,
+                        };
+                        if !right {
+                            wrong.push(format!("{p:?} {d:?} dax {dax:e} {torus:?} on {on:?}: {got:?}, exact {expect:?}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 10_000, "only {checked} rays checked");
+        assert!(
+            wrong.is_empty(),
+            "{} of {checked} rays wrong, first:\n{}",
+            wrong.len(),
+            wrong[..wrong.len().min(5)].join("\n")
+        );
+    }
     fn direction_fan() -> Vec<[f64; 3]> {
         let mut dirs = Vec::new();
         for i in 0..8 {
