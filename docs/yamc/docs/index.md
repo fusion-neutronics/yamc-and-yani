@@ -67,5 +67,9 @@ The sections below are in the same order as the menu.
 - [Download as PDF](https://fusion-neutronics.github.io/yamc-and-yani/yamc/yamc-documentation.pdf):
   all of the above as one document
 
-To ask questions or get support, try the
-[GitHub Discussions](https://github.com/fusion-neutronics/yamc-and-yani/discussions) page.
+## Getting help
+
+- **Questions** about installing or using yamc, or about a result: ask on
+  [GitHub Discussions](https://github.com/fusion-neutronics/yamc-and-yani/discussions).
+- **Bugs and feature requests**: [raise an issue](https://github.com/fusion-neutronics/yamc-and-yani/issues).
+  For a bug, include a short script that reproduces it and the version you ran.

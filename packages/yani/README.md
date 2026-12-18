@@ -72,6 +72,13 @@ If you do not have a neutron spectrum for the material yet,
 transport through your geometry. It uses the same materials, schedules and
 nuclear data, and can run the transmutation coupled to the transport.
 
+## Getting help
+
+- **Questions** about installing or using yani, or about a result: ask on
+  [GitHub Discussions](https://github.com/fusion-neutronics/yamc-and-yani/discussions).
+- **Bugs and feature requests**: [raise an issue](https://github.com/fusion-neutronics/yamc-and-yani/issues).
+  For a bug, include a short script that reproduces it and the version you ran.
+
 ## Licence
 
 Dual-licensed under either of
