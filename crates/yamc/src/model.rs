@@ -5442,17 +5442,25 @@ impl Model {
                 if self.tracking_mode != TrackingMode::Surface {
                     return None;
                 }
-                crate::transport::scatter_aim::ScatterAimSetup::for_run(
-                    &self.scatter_aim_cache,
-                    &self.geometry,
-                    &tallies,
-                    weight_window_refs
-                        .iter()
-                        .copied()
-                        .chain(dose_windows.iter().copied()),
-                    particle,
-                    &aim_births,
-                )
+                // The aim's setup works out sight in parallel, on the run's
+                // threads.
+                let setup = || {
+                    crate::transport::scatter_aim::ScatterAimSetup::for_run(
+                        &self.scatter_aim_cache,
+                        &self.geometry,
+                        &tallies,
+                        weight_window_refs
+                            .iter()
+                            .copied()
+                            .chain(dose_windows.iter().copied()),
+                        particle,
+                        &aim_births,
+                    )
+                };
+                match &local_pool {
+                    Some(pool) => pool.install(setup),
+                    None => setup(),
+                }
             });
             let transport_ctx = TransportCtx {
                 geometry: &self.geometry,

@@ -61,7 +61,10 @@
 //! windows alone guide the particle. In a run, a photon's bin also aims
 //! when one of the 26 voxels around its own does, at the same group, so a
 //! voxel that touches a duct only along an edge aims (see
-//! [`ScatterAimSetup::in_sight`]).
+//! [`ScatterAimSetup::in_sight`]). Which bins see a target is worked out
+//! for every bin before transport starts, on the run's threads, by the
+//! rays of the voxels that lines cast through the targets find may see one
+//! (see [`ScatterAimSetup::sight_of`]).
 //!
 //! Nor is a target aimed at whose score comes mostly from the source's own
 //! particles arriving uncollided, as through a duct the source sees down
@@ -72,11 +75,11 @@ use crate::geometry::backend::{GeometryKind, OnSurface};
 use crate::geometry::neighbor_lists::NeighborLists;
 use crate::variance_reduction::WeightWindowBounds;
 use rand::RngExt;
-use std::sync::atomic::{AtomicU8, Ordering};
 use yamc_particle::particle::{Particle, ParticleType};
 use yamc_physics::neutron::interaction::rotate_direction_fast;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
+use yamc_tallies::RegularRectangularMesh;
 
 /// Outcomes drawn from the physical sampler per aimed scatter whose
 /// outcomes are weighed by the balance heuristic (see [`Toward::balanced`]):
@@ -150,21 +153,26 @@ const SIGHT_GAIN: f64 = 10.0;
 const SIGHT_POINTS: usize = 64;
 /// Points tried in the targets' boxes for each point in a voxel.
 const SIGHT_TARGET_POINTS: usize = 16;
-/// The rays (point in the voxel, point in a target) first tried from every
-/// voxel whose sight is wanted; the rest of the [`SIGHT_POINTS`] times
-/// [`SIGHT_TARGET_POINTS`] are tried only from a voxel next to one that saw
-/// a target along its first rays. Most voxels see nothing, and tracing all
-/// their rays was most of what aiming cost to set up: on the
-/// quarter-density tokamak behind a bioshield (`tools/vr_suite`), 86% of
-/// the photon voxels' rays and 99% of the neutron voxels' went to voxels
-/// that saw nothing. A voxel that sees only through a corner (the mouth of
-/// a duct, a gap) needs many rays to find it, but lies next to one that
-/// sees along most of its rays. On the voxels judged in runs on that
-/// tokamak and behind the photon offset and dogleg ducts, this left 0.1%
-/// of the voxels that see behind the ducts and 1.3% of the tokamak's
-/// photon voxels unseen, and one of 15 of its neutron voxels.
-const SIGHT_FIRST_RAYS: usize = 128;
-const _: () = assert!(SIGHT_FIRST_RAYS <= SIGHT_POINTS * SIGHT_TARGET_POINTS);
+/// Lines cast through each target to find the voxels that may see it
+/// (see [`ScatterAimSetup::sight_of`]): only a voxel a line saw a target
+/// from, or one next to such a voxel, tries its own [`SIGHT_POINTS`] times
+/// [`SIGHT_TARGET_POINTS`] rays. Most voxels see nothing, and every voxel
+/// tracing rays of its own was most of what aiming cost to set up: one
+/// line serves every voxel it crosses. Lines alone also see through
+/// slivers of a voxel that its points miss (on one window set each behind
+/// the suite's neutron offset and dogleg ducts, `tools/vr_suite`, aiming in
+/// those voxels too gave figures of merit 11% and 8% lower), and they miss
+/// voxels down a duct, few lines from the target reaching its mouth (four
+/// times as many lines still missed 0.6% to 2.5% of those behind the
+/// offset ducts). Behind the
+/// suite's photon, neutron and coupled ducts and slabs, and on its
+/// quarter-density tokamak behind a bioshield under default and 1 m
+/// windows, the voxels seeing a target were those seen when every voxel
+/// traced its own rays, but for one or two of the 140 to 8,600 in a case
+/// and up to 13 more.
+const SIGHT_LINES: usize = 32_768;
+/// Seeds the draws of [`SIGHT_LINES`].
+const LINE_SEED: u64 = 0xBAC4_CA57_5EED_0000;
 /// Energy (eV) at which sight is judged for window sets without energy
 /// groups: photons, neutrons.
 const SIGHT_ENERGY: [f64; 2] = [1.0e5, 1.0e6];
@@ -505,17 +513,6 @@ struct Target {
     chord: f64,
 }
 
-/// A bin's sight not yet looked for.
-const UNKNOWN: u8 = 0;
-/// No target in sight of the bin.
-const UNSEEN: u8 = 1;
-/// A target in sight along one of the bin's first [`SIGHT_FIRST_RAYS`].
-const SEEN_FIRST: u8 = 2;
-/// None in sight along the bin's first rays; the rest not yet tried.
-const UNSEEN_FIRST: u8 = 3;
-/// A target in sight along one of the bin's later rays.
-const SEEN_LATER: u8 = 4;
-
 /// The aim's view of one window set.
 struct WindowAim {
     /// The window set's address, to find it from the transport context.
@@ -526,14 +523,12 @@ struct WindowAim {
     /// Per group, the importance (inverse lower bound) of the most
     /// important target.
     best: Vec<f64>,
-    /// Per bin (`g * voxels + voxel`), as [`ScatterAimSetup::sees`] works
-    /// it out: [`UNKNOWN`], [`UNSEEN`], [`SEEN_FIRST`], [`UNSEEN_FIRST`] or
-    /// [`SEEN_LATER`].
-    sight: Vec<AtomicU8>,
-    /// Per bin, for photons: 0 not yet known, 1 no target in sight of its
-    /// voxel or the 26 around it, 2 one in sight of one of them (see
-    /// [`ScatterAimSetup::in_sight`]).
-    near: Vec<AtomicU8>,
+    /// Per bin (`g * voxels + voxel`), whether a target is in sight of it
+    /// (see [`ScatterAimSetup::sight_of`]).
+    sight: Vec<bool>,
+    /// Per bin, whether a target is in sight of its voxel or one of the 26
+    /// around it, at the same group (see [`ScatterAimSetup::in_sight`]).
+    near: Vec<bool>,
 }
 
 /// What a run's scatter aiming of one particle needs: its targets, total
@@ -713,6 +708,10 @@ trait Ray {
     /// A stretch of length `d` in `cell` starting `s` along the ray; false
     /// stops the walk.
     fn stretch(&mut self, cell: usize, s: f64, d: f64) -> bool;
+
+    /// The walk stops in `cell`, `d` past `s`, at its [`reach`](Self::reach)
+    /// short of the cell's far boundary.
+    fn cut(&mut self, _cell: usize, _s: f64, _d: f64) {}
 }
 
 impl<F: FnMut(usize, f64, f64) -> bool> Ray for F {
@@ -723,7 +722,8 @@ impl<F: FnMut(usize, f64, f64) -> bool> Ray for F {
 
 /// Walks `ray` from `start` heading `dir` cell by cell (configuration
 /// `config`), telling it each stretch it crosses, until it says stop, the
-/// next boundary is beyond its [`Ray::reach`], the ray leaves the geometry
+/// next boundary is beyond its [`Ray::reach`] (telling it so, see
+/// [`Ray::cut`]), the ray leaves the geometry
 /// or [`MAX_SEGMENTS`] stretches. With `neighbours`, the cell beyond each
 /// crossing is looked for first among those found beyond earlier
 /// crossings out of the same cell.
@@ -748,7 +748,12 @@ fn walk(
         let hit = geometry.closest_boundary_within(cell, pos, dir, on_surface, reach, config);
         let d = match &hit {
             Some(h) if h.distance.is_finite() && h.distance < reach => h.distance,
-            _ => return,
+            _ => {
+                if reach.is_finite() {
+                    ray.cut(cell, s, reach);
+                }
+                return;
+            }
         };
         on_surface = hit.and_then(|h| h.surface_id).map(|surface_id| OnSurface {
             surface_id,
@@ -770,7 +775,7 @@ fn walk(
     }
 }
 
-/// One ray of [`ScatterAimSetup::decide_sight`] toward a target, with each
+/// One ray of [`ScatterAimSetup::see_from`] toward a target, with each
 /// group's state along it: still traced, optical depth so far, expected
 /// uncollided length gathered in the target.
 struct SightRay<'a, S: Fn(usize, f64) -> f64> {
@@ -865,6 +870,106 @@ impl<S: Fn(usize, f64) -> f64> Ray for SightRay<'_, S> {
             }
         }
         go
+    }
+}
+
+/// One half of a line of [`ScatterAimSetup::cast_line`], out from a
+/// target's box along `dir` from `origin`, a point in the box, with each
+/// group's state along it: still traced, its optical depth past the box.
+struct LineRay<'a, S: Fn(usize, f64) -> f64> {
+    /// Total cross section in a cell at an energy.
+    sigma: S,
+    mesh: &'a RegularRectangularMesh,
+    origin: [f64; 3],
+    dir: [f64; 3],
+    /// Where the half leaves the box, along `dir`.
+    skip: f64,
+    /// Per group: the energy judged at; the streaming importance a ray
+    /// entering the box where the half leaves it carries (its expected
+    /// uncollided length in the target times the target's scale); the
+    /// optical depth past the box at which no bin's need can still be met.
+    energy: &'a [f64],
+    carry: &'a [f64],
+    limit: &'a [f64],
+    act: &'a mut [bool],
+    tau: &'a mut [f64],
+    /// Per bin, the most any line has carried to it.
+    carried: &'a mut [f64],
+    /// The voxels a stretch crosses, each with where it enters them.
+    crossed: &'a mut Vec<(usize, f64)>,
+}
+
+impl<S: Fn(usize, f64) -> f64> LineRay<'_, S> {
+    /// Credits each voxel the stretch crosses past the box with what a ray
+    /// from where the half enters the voxel, back along the line, carries;
+    /// false once no group can credit anything further on.
+    fn credit(&mut self, cell: usize, s: f64, d: f64) -> bool {
+        let end = s + d;
+        if end <= self.skip {
+            return true;
+        }
+        let from = s.max(self.skip);
+        let at = |x: f64| [0, 1, 2].map(|i| self.origin[i] + self.dir[i] * x);
+        self.crossed.clear();
+        self.crossed.extend(
+            self.mesh
+                .bins_crossed_iter(at(from), at(end), self.dir)
+                .map(|c| (c.bin, c.start_fraction * (end - from))),
+        );
+        let nv = self.mesh.num_voxels();
+        let mut go = false;
+        for g in 0..self.act.len() {
+            if !self.act[g] {
+                continue;
+            }
+            let sigma = (self.sigma)(cell, self.energy[g]);
+            for &(voxel, x) in self.crossed.iter() {
+                let value = (-(self.tau[g] + sigma * x)).exp() * self.carry[g];
+                let slot = &mut self.carried[g * nv + voxel];
+                *slot = slot.max(value);
+            }
+            self.tau[g] += sigma * (end - from);
+            if self.tau[g] > self.limit[g] {
+                self.act[g] = false;
+            } else {
+                go = true;
+            }
+        }
+        go
+    }
+}
+
+impl<S: Fn(usize, f64) -> f64> Ray for LineRay<'_, S> {
+    /// Inside the box nothing is credited. Past it, a group is ruled out at
+    /// its [`limit`](Self::limit): the stretch's own cross section says how
+    /// far that is.
+    fn reach(&self, cell: usize, s: f64) -> f64 {
+        if s < self.skip {
+            return f64::INFINITY;
+        }
+        let mut reach = 0.0_f64;
+        for g in 0..self.act.len() {
+            if !self.act[g] {
+                continue;
+            }
+            let sigma = (self.sigma)(cell, self.energy[g]);
+            if sigma <= 0.0 {
+                return f64::INFINITY;
+            }
+            reach = reach.max((self.limit[g] - self.tau[g]) / sigma);
+        }
+        // Rounding in the optical depths summed along the stretch.
+        reach * (1.0 + 1e-9) + 1e-9
+    }
+
+    fn stretch(&mut self, cell: usize, s: f64, d: f64) -> bool {
+        self.credit(cell, s, d)
+    }
+
+    /// The voxels short of the reach are still credited: some bin may need
+    /// less than the rest of the cell could carry to.
+    fn cut(&mut self, cell: usize, s: f64, d: f64) {
+        self.credit(cell, s, d);
     }
 }
 
@@ -1228,7 +1333,7 @@ impl ScatterAimSetup {
         }
         let targets = &setup.targets;
 
-        setup.windows = aimed_windows
+        let windows = aimed_windows
             .iter()
             .map(|ww| {
                 let nv = ww.num_voxels();
@@ -1248,15 +1353,17 @@ impl ScatterAimSetup {
                         }
                     }
                 }
+                let (sight, near) = setup.sight_of(ww, geometry, &scale, &best);
                 WindowAim {
                     address: *ww as *const WeightWindowBounds as usize,
                     scale,
                     best,
-                    sight: (0..nv * groups).map(|_| AtomicU8::new(0)).collect(),
-                    near: (0..nv * groups).map(|_| AtomicU8::new(0)).collect(),
+                    sight,
+                    near,
                 }
             })
             .collect();
+        setup.windows = windows;
         Some(setup)
     }
 
@@ -1432,10 +1539,10 @@ impl ScatterAimSetup {
         );
     }
 
-    /// Whether bin `bin` of `wa`'s window set `ww` aims: a neutron's when
-    /// its voxel [`sees`](Self::sees) a target, a photon's, with
-    /// `from_neighbours`, when its voxel or one of the 26 around it does, at
-    /// the same group.
+    /// Whether bin `bin` of `wa`'s window set aims: a neutron's when its
+    /// voxel sees a target (see [`sight_of`](Self::sight_of)), a photon's,
+    /// with `from_neighbours`, when its voxel or one of the 26 around it
+    /// does, at the same group.
     ///
     /// A voxel that touches a photon duct only along an edge can have no
     /// point that sees the detector, so a photon scattered there into the
@@ -1453,155 +1560,312 @@ impl ScatterAimSetup {
     /// sight alone, and so do photons' in a weight window generation's
     /// passes: there it doubled the generation's CPU on one tungsten slab
     /// of four and left the coupled duct's windows a fifth worse.
-    fn in_sight(
-        &self,
-        wa: &WindowAim,
-        ww: &WeightWindowBounds,
-        geometry: &GeometryKind,
-        bin: usize,
-        from_neighbours: bool,
-    ) -> bool {
-        if self.particle != ParticleType::Photon || !from_neighbours {
-            return self.sees(wa, ww, geometry, bin);
-        }
-        match wa.near.get(bin).map(|s| s.load(Ordering::Relaxed)) {
-            None | Some(1) => return false,
-            Some(2) => return true,
-            _ => {}
-        }
-        let nv = ww.num_voxels();
-        let (group, voxel) = (bin / nv, bin % nv);
-        let found =
-            around(ww.mesh.shape(), voxel).any(|v| self.sees(wa, ww, geometry, group * nv + v));
-        wa.near[bin].store(if found { 2 } else { 1 }, Ordering::Relaxed);
-        found
-    }
-
-    /// Whether a target is in sight of bin `bin` of `wa`'s window set `ww`:
-    /// from one of [`SIGHT_POINTS`] points in its voxel, an uncollided ray
-    /// toward one of [`SIGHT_TARGET_POINTS`] points in the targets' boxes,
-    /// at the middle energy of the bin's group, carries a target's streaming
-    /// importance (the expected uncollided length in it times its scale) to
-    /// at least [`SIGHT_GAIN`] times the bin's own. Worked out once per
-    /// voxel, for all its groups together, from points that depend only on
-    /// the voxel. The first [`SIGHT_FIRST_RAYS`] are tried from every voxel
-    /// asked about; the rest only from one next to a voxel that saw a
-    /// target, at the same group, along its first. Each answer depends only
-    /// on the voxel and those around it, never on which thread asked first.
-    fn sees(
-        &self,
-        wa: &WindowAim,
-        ww: &WeightWindowBounds,
-        geometry: &GeometryKind,
-        bin: usize,
-    ) -> bool {
-        let state = |b: usize| wa.sight.get(b).map(|s| s.load(Ordering::Relaxed));
-        let nv = ww.num_voxels();
-        let first = |voxel: usize| {
-            if (0..wa.best.len()).any(|g| state(g * nv + voxel) == Some(UNKNOWN)) {
-                let all = vec![true; wa.best.len()];
-                self.decide_sight(wa, ww, geometry, voxel, 0, SIGHT_FIRST_RAYS, &all);
-            }
-        };
-        if state(bin) == Some(UNKNOWN) {
-            first(bin % nv);
-        }
-        match state(bin) {
-            None | Some(UNSEEN) | Some(UNKNOWN) => return false,
-            Some(SEEN_FIRST) | Some(SEEN_LATER) => return true,
-            _ => {}
-        }
-        // Unseen along the first rays: try the rest for each group whose
-        // voxel lies next to one that saw a target along its first.
-        let voxel = bin % nv;
-        let shape = ww.mesh.shape();
-        let groups = wa.best.len();
-        let mut later = vec![false; groups];
-        for (g, wanted) in later.iter_mut().enumerate() {
-            if state(g * nv + voxel) != Some(UNSEEN_FIRST) {
-                continue;
-            }
-            *wanted = around(shape, voxel).filter(|&v| v != voxel).any(|v| {
-                first(v);
-                state(g * nv + v) == Some(SEEN_FIRST)
-            });
-            if !*wanted {
-                let _ = wa.sight[g * nv + voxel].compare_exchange(
-                    UNSEEN_FIRST,
-                    UNSEEN,
-                    Ordering::Relaxed,
-                    Ordering::Relaxed,
-                );
-            }
-        }
-        if later.contains(&true) {
-            self.decide_sight(
-                wa,
-                ww,
-                geometry,
-                voxel,
-                SIGHT_FIRST_RAYS,
-                SIGHT_POINTS * SIGHT_TARGET_POINTS,
-                &later,
-            );
-        }
-        matches!(state(bin), Some(SEEN_FIRST) | Some(SEEN_LATER))
-    }
-
-    /// Works out [`sees`](Self::sees) along rays `from..to` of `voxel`
-    /// (numbered point by point in the voxel, then target point by target
-    /// point) for its `wanted` groups that are [`UNKNOWN`] (with `from` 0)
-    /// or [`UNSEEN_FIRST`] (otherwise): one geometry walk per ray for all
-    /// the groups still open, each with its own optical depth. A group
-    /// whose window cannot gain from a target is [`UNSEEN`].
-    #[allow(clippy::too_many_arguments)]
-    fn decide_sight(
-        &self,
-        wa: &WindowAim,
-        ww: &WeightWindowBounds,
-        geometry: &GeometryKind,
-        voxel: usize,
-        from: usize,
-        to: usize,
-        wanted: &[bool],
-    ) {
-        let nv = ww.num_voxels();
-        let groups = wa.best.len();
-        let (before, hit, miss) = if from == 0 {
-            (UNKNOWN, SEEN_FIRST, UNSEEN_FIRST)
+    fn in_sight(&self, wa: &WindowAim, bin: usize, from_neighbours: bool) -> bool {
+        let table = if self.particle == ParticleType::Photon && from_neighbours {
+            &wa.near
         } else {
-            (UNSEEN_FIRST, SEEN_LATER, UNSEEN)
+            &wa.sight
         };
-        let set = |g: usize, to: u8| {
-            let _ = wa.sight[g * nv + voxel].compare_exchange(
-                before,
-                to,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            );
-        };
-        // Per group: undecided, seen, the energy judged at, the streaming
-        // importance to reach.
-        let mut open = vec![false; groups];
-        let mut seen = vec![false; groups];
-        let mut energy = vec![0.0f64; groups];
-        let mut need = vec![0.0f64; groups];
-        for g in 0..groups {
-            if !wanted[g] || wa.sight[g * nv + voxel].load(Ordering::Relaxed) != before {
-                continue;
-            }
-            let lower = ww.bounds_at(g * nv + voxel).map_or(-1.0, |b| b.0);
-            if lower.is_nan() || lower <= 0.0 || wa.best[g] * lower < MIN_GAIN {
-                set(g, UNSEEN);
-                continue;
-            }
-            open[g] = true;
-            energy[g] = match ww.energy_bins.as_ref() {
-                Some(b) if g + 1 < b.len() => (b[g].max(1e-5) * b[g + 1]).sqrt(),
-                _ => SIGHT_ENERGY[kind(self.particle)],
-            };
-            need[g] = SIGHT_GAIN / lower;
+        table.get(bin).copied().unwrap_or(false)
+    }
+
+    /// The energy (eV) sight is judged at for group `g` of `ww`: the
+    /// middle of the group, or [`SIGHT_ENERGY`] without groups.
+    fn sight_energy(&self, ww: &WeightWindowBounds, g: usize) -> f64 {
+        match ww.energy_bins.as_ref() {
+            Some(b) if g + 1 < b.len() => (b[g].max(1e-5) * b[g + 1]).sqrt(),
+            _ => SIGHT_ENERGY[kind(self.particle)],
         }
+    }
+
+    /// Which bins of window set `ww` (its targets' `scale`s and its `best`
+    /// importances per group as in [`WindowAim`]) see a target, and which
+    /// have a voxel that does among the 27 around and including their own,
+    /// at the same group. A bin sees a target when, from a point in its
+    /// voxel, an uncollided ray toward a point in the target's box, at the
+    /// middle energy of the bin's group, carries the target's streaming
+    /// importance (the expected uncollided length in it times its scale) to
+    /// at least [`SIGHT_GAIN`] times the bin's own.
+    ///
+    /// First [`SIGHT_LINES`] lines through each target credit every voxel
+    /// they cross with the importance a ray from there back along the line
+    /// carries ([`cast_line`](Self::cast_line)). Then each voxel that a
+    /// line saw a target from, or that lies next to one, decides with its
+    /// own rays ([`see_from`](Self::see_from)) for the groups the lines saw
+    /// so; every other bin sees none. Worked out up front, in parallel, and
+    /// the same whichever thread works out what.
+    fn sight_of(
+        &self,
+        ww: &WeightWindowBounds,
+        geometry: &GeometryKind,
+        scale: &[f64],
+        best: &[f64],
+    ) -> (Vec<bool>, Vec<bool>) {
+        use rayon::prelude::*;
+        let nv = ww.num_voxels();
+        let groups = best.len();
+        let energy: Vec<f64> = (0..groups).map(|g| self.sight_energy(ww, g)).collect();
+        // The streaming importance each bin needs to see: none it could
+        // reach where its window cannot gain from a target.
+        let need: Vec<f64> = (0..nv * groups)
+            .map(|bin| {
+                let lower = ww.bounds_at(bin).map_or(-1.0, |b| b.0);
+                if lower.is_nan() || lower <= 0.0 || best[bin / nv] * lower < MIN_GAIN {
+                    f64::INFINITY
+                } else {
+                    SIGHT_GAIN / lower
+                }
+            })
+            .collect();
+        let least: Vec<f64> = (0..groups)
+            .map(|g| {
+                need[g * nv..(g + 1) * nv]
+                    .iter()
+                    .copied()
+                    .fold(f64::INFINITY, f64::min)
+            })
+            .collect();
+        let lines: Vec<(usize, usize)> = (0..self.targets.len())
+            .flat_map(|t| (0..SIGHT_LINES).map(move |k| (t, k)))
+            .collect();
+        let carried = lines
+            .par_iter()
+            .fold(
+                || {
+                    (
+                        vec![0.0f64; nv * groups],
+                        NeighborLists::new(geometry.cells().len()),
+                    )
+                },
+                |(mut carried, mut neighbours), &(t, k)| {
+                    self.cast_line(
+                        ww,
+                        geometry,
+                        &mut neighbours,
+                        (t, k),
+                        &energy,
+                        &least,
+                        &scale[t * groups..(t + 1) * groups],
+                        &mut carried,
+                    );
+                    (carried, neighbours)
+                },
+            )
+            .map(|(carried, _)| carried)
+            .reduce(
+                || vec![0.0f64; nv * groups],
+                |mut a, b| {
+                    for (x, y) in a.iter_mut().zip(b) {
+                        *x = x.max(y);
+                    }
+                    a
+                },
+            );
+        // A voxel tries its own rays for each group a line saw it or a
+        // voxel around it from.
+        let lines_see: Vec<bool> = carried.iter().zip(&need).map(|(c, n)| c >= n).collect();
+        let shape = ww.mesh.shape();
+        let candidates: Vec<(usize, Vec<bool>)> = (0..nv)
+            .into_par_iter()
+            .filter_map(|voxel| {
+                let wanted: Vec<bool> = (0..groups)
+                    .map(|g| {
+                        need[g * nv + voxel].is_finite()
+                            && around(shape, voxel).any(|v| lines_see[g * nv + v])
+                    })
+                    .collect();
+                wanted.contains(&true).then_some((voxel, wanted))
+            })
+            .collect();
+        let seen: Vec<(usize, Vec<bool>)> = candidates
+            .par_iter()
+            .map(|(voxel, wanted)| {
+                let need: Vec<f64> = (0..groups).map(|g| need[g * nv + voxel]).collect();
+                let seen = self.see_from(ww, geometry, scale, &energy, &need, *voxel, wanted);
+                (*voxel, seen)
+            })
+            .collect();
+        let mut sight = vec![false; nv * groups];
+        for (voxel, seen) in seen {
+            for (g, &s) in seen.iter().enumerate() {
+                sight[g * nv + voxel] = s;
+            }
+        }
+        let near = (0..nv * groups)
+            .into_par_iter()
+            .map(|bin| around(shape, bin % nv).any(|v| sight[(bin / nv) * nv + v]))
+            .collect();
+        (sight, near)
+    }
+
+    /// Line `line` (target, number) of [`sight_of`](Self::sight_of): from a
+    /// point drawn in the target's box, in a direction drawn over the
+    /// sphere. Each voxel the line crosses is credited (`carried`, per bin,
+    /// the most so far) with the streaming importance a ray from where the
+    /// line enters it, heading back along the line through the box, would
+    /// carry; inside the box, with the more of the two a ray heading either
+    /// way from the voxel's far side would.
+    #[allow(clippy::too_many_arguments)]
+    fn cast_line(
+        &self,
+        ww: &WeightWindowBounds,
+        geometry: &GeometryKind,
+        neighbours: &mut NeighborLists,
+        (t, k): (usize, usize),
+        energy: &[f64],
+        least: &[f64],
+        scale: &[f64],
+        carried: &mut [f64],
+    ) {
+        let groups = energy.len();
+        let nv = ww.num_voxels();
+        let target = &self.targets[t];
+        let mut next = uniforms(((t as u64) << 32) ^ k as u64 ^ LINE_SEED);
+        let q = [0, 1, 2].map(|a| target.lo[a] + next() * (target.hi[a] - target.lo[a]));
+        let z = 1.0 - 2.0 * next();
+        let r = (1.0 - z * z).max(0.0).sqrt();
+        let phi = std::f64::consts::TAU * next();
+        let u = [r * phi.cos(), r * phi.sin(), z];
+        let v = u.map(|x| -x);
+        let (Some((_, b)), Some((_, a))) = (
+            ray_box(q, u, target.lo, target.hi),
+            ray_box(q, v, target.lo, target.hi),
+        ) else {
+            return;
+        };
+        // The line's stretches in the box, at `x` from `-a` to `b` along u.
+        let mut inside: Vec<(usize, f64, f64)> = Vec::new();
+        for (dir, sign, end) in [(v, -1.0, a), (u, 1.0, b)] {
+            walk(
+                geometry,
+                0,
+                q,
+                dir,
+                Some(&mut *neighbours),
+                |cell: usize, s: f64, d: f64| {
+                    let e = (s + d).min(end);
+                    if e > s {
+                        inside.push(if sign > 0.0 {
+                            (cell, s, e)
+                        } else {
+                            (cell, -e, -s)
+                        });
+                    }
+                    s + d < end
+                },
+            );
+        }
+        inside.sort_by(|p, q| p.1.total_cmp(&q.1));
+        let in_target = |cell: usize| target.cell.is_none_or(|c| c == cell);
+        // The expected uncollided length in the target of a ray along the
+        // line from `x` to `-a` (`back`) or to `b`, at group `g`.
+        let gathered = |g: usize, x: f64, back: bool| -> f64 {
+            let mut tau = 0.0_f64;
+            let mut len = 0.0_f64;
+            let mut add = |&(cell, x0, x1): &(usize, f64, f64)| {
+                let (y0, y1) = if back {
+                    (x0, x1.min(x))
+                } else {
+                    (x0.max(x), x1)
+                };
+                if y1 <= y0 {
+                    return;
+                }
+                let sigma = self.sigma_at(cell, energy[g]);
+                let l = y1 - y0;
+                if in_target(cell) {
+                    let through = if sigma * l > 1e-9 {
+                        (1.0 - (-sigma * l).exp()) / sigma
+                    } else {
+                        l
+                    };
+                    len += (-tau).exp() * through;
+                }
+                tau += sigma * l;
+            };
+            if back {
+                inside.iter().rev().for_each(&mut add);
+            } else {
+                inside.iter().for_each(&mut add);
+            }
+            len
+        };
+        if let (Some(&(_, lo, _)), Some(&(_, _, hi))) = (inside.first(), inside.last()) {
+            let at = |x: f64| [0, 1, 2].map(|i| q[i] + u[i] * x);
+            let span = hi - lo;
+            for c in ww.mesh.bins_crossed_iter(at(lo), at(hi), u) {
+                let x0 = lo + c.start_fraction * span;
+                let x1 = x0 + c.length_fraction * span;
+                for g in 0..groups {
+                    let value = gathered(g, x1, true).max(gathered(g, x0, false)) * scale[g];
+                    let slot = &mut carried[g * nv + c.bin];
+                    *slot = slot.max(value);
+                }
+            }
+        }
+        let mut act = vec![false; groups];
+        let mut tau = vec![0.0f64; groups];
+        let mut crossed = Vec::new();
+        // Out along u a ray heading back enters the box at `b`; out along
+        // v, at `-a`.
+        for (dir, skip, enter, back) in [(u, b, b, true), (v, a, -a, false)] {
+            let carry: Vec<f64> = (0..groups)
+                .map(|g| gathered(g, enter, back) * scale[g])
+                .collect();
+            let limit: Vec<f64> = (0..groups)
+                .map(|g| (carry[g] * BEAT_MARGIN / least[g]).ln().min(TRACE_TAU))
+                .collect();
+            for g in 0..groups {
+                act[g] = least[g].is_finite() && carry[g] > 0.0 && limit[g] >= 0.0;
+                tau[g] = 0.0;
+            }
+            if !act.contains(&true) {
+                continue;
+            }
+            walk(
+                geometry,
+                0,
+                q,
+                dir,
+                Some(&mut *neighbours),
+                LineRay {
+                    sigma: |cell, energy| self.sigma_at(cell, energy),
+                    mesh: &ww.mesh,
+                    origin: q,
+                    dir,
+                    skip,
+                    energy,
+                    carry: &carry,
+                    limit: &limit,
+                    act: &mut act,
+                    tau: &mut tau,
+                    carried,
+                    crossed: &mut crossed,
+                },
+            );
+        }
+    }
+
+    /// Which of `voxel`'s `wanted` groups see a target (each needing its
+    /// `need`, see [`sight_of`](Self::sight_of)) along the voxel's own
+    /// rays: from [`SIGHT_POINTS`] points in it, each toward
+    /// [`SIGHT_TARGET_POINTS`] points in the targets' boxes, drawn from
+    /// the voxel alone. One geometry walk per ray for all the groups still
+    /// open, each with its own optical depth.
+    #[allow(clippy::too_many_arguments)]
+    fn see_from(
+        &self,
+        ww: &WeightWindowBounds,
+        geometry: &GeometryKind,
+        scale: &[f64],
+        energy: &[f64],
+        need: &[f64],
+        voxel: usize,
+        wanted: &[bool],
+    ) -> Vec<bool> {
+        let groups = energy.len();
+        let mut open = wanted.to_vec();
+        let mut seen = vec![false; groups];
         let shape = ww.mesh.shape();
         let idx = [
             voxel % shape[0],
@@ -1617,21 +1881,15 @@ impl ScatterAimSetup {
         let mut act = vec![false; groups];
         let mut tau = vec![0.0f64; groups];
         let mut len = vec![0.0f64; groups];
-        'search: for i in 0..SIGHT_POINTS {
+        'search: for _ in 0..SIGHT_POINTS {
             let p = [0, 1, 2].map(|a| ll[a] + (idx[a] as f64 + next()) * w[a]);
             for k in 0..SIGHT_TARGET_POINTS {
-                let ray = i * SIGHT_TARGET_POINTS + k;
-                if ray >= to || !open.contains(&true) {
+                if !open.contains(&true) {
                     break 'search;
                 }
                 let t = k % self.targets.len();
                 let target = &self.targets[t];
-                // Every ray draws its target point, so ray `from` is the
-                // same whichever rays were tried before it.
                 let q = [0, 1, 2].map(|a| target.lo[a] + next() * (target.hi[a] - target.lo[a]));
-                if ray < from {
-                    continue;
-                }
                 let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
                 let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
                 if n <= 0.0 {
@@ -1645,11 +1903,11 @@ impl ScatterAimSetup {
                 let Some((enter, leave)) = ray_box(p, dir, target.lo, target.hi) else {
                     continue;
                 };
+                let scale = &scale[t * groups..(t + 1) * groups];
                 // Only groups the whole crossing, uncollided, could satisfy.
                 let mut any = false;
                 for g in 0..groups {
-                    let sc = wa.scale[t * groups + g];
-                    act[g] = open[g] && sc > 0.0 && (leave - enter) * sc >= need[g];
+                    act[g] = open[g] && scale[g] > 0.0 && (leave - enter) * scale[g] >= need[g];
                     any |= act[g];
                     tau[g] = 0.0;
                     len[g] = 0.0;
@@ -1669,29 +1927,23 @@ impl ScatterAimSetup {
                         target_cell: target.cell,
                         enter,
                         leave,
-                        energy: &energy,
-                        need: &need,
-                        scale: &wa.scale[t * groups..(t + 1) * groups],
+                        energy,
+                        need,
+                        scale,
                         act: &mut act,
                         tau: &mut tau,
                         len: &mut len,
                     },
                 );
                 for g in 0..groups {
-                    if traced[g] && len[g] * wa.scale[t * groups + g] >= need[g] {
+                    if traced[g] && len[g] * scale[g] >= need[g] {
                         seen[g] = true;
                         open[g] = false;
                     }
                 }
             }
         }
-        for g in 0..groups {
-            if seen[g] {
-                set(g, hit);
-            } else if open[g] {
-                set(g, miss);
-            }
-        }
+        seen
     }
 
     /// The aim for the scatter of `particle` (of this setup's kind) about
@@ -1716,7 +1968,7 @@ impl ScatterAimSetup {
         if lower.is_nan() || lower <= 0.0 || wa.best[bin / nv] * lower < MIN_GAIN {
             return None;
         }
-        if !self.in_sight(wa, ww, geometry, bin, from_neighbours) {
+        if !self.in_sight(wa, bin, from_neighbours) {
             return None;
         }
         Some(ScatterAim {
@@ -2413,6 +2665,115 @@ mod tests {
     /// The voxels around one are itself and those a step away along each
     /// axis: 27 inside a mesh, 8 at a corner, 12 on an edge, 18 on a face,
     /// and none outside the mesh.
+    #[test]
+    fn a_line_credits_every_voxel_it_could_still_see_from() {
+        use rand::SeedableRng;
+        let mut rng = rand::rngs::StdRng::seed_from_u64(23);
+        // A row of 1 cm voxels along x; the line leaves the box at x = skip.
+        let mesh = RegularRectangularMesh::new([0.0, 0.0, 0.0], [200.0, 1.0, 1.0], [200, 1, 1]);
+        let (mut cut, mut past_last_boundary) = (0, 0);
+        for _ in 0..5_000 {
+            let groups = rng.random_range(1..=3);
+            let skip = rng.random_range(0.0..20.0);
+            let energy: Vec<f64> = (0..groups).map(|g| g as f64).collect();
+            let carry: Vec<f64> = (0..groups)
+                .map(|_| 10f64.powf(rng.random_range(-2.0..4.0)))
+                .collect();
+            let least: Vec<f64> = (0..groups)
+                .map(|g| carry[g] * 10f64.powf(rng.random_range(-8.0..-0.5)))
+                .collect();
+            let limit: Vec<f64> = (0..groups)
+                .map(|g| (carry[g] * BEAT_MARGIN / least[g]).ln().min(TRACE_TAU))
+                .collect();
+            // Stretch k is cell k, its cross section per group.
+            let table: Vec<Vec<f64>> = (0..40)
+                .map(|_| {
+                    (0..groups)
+                        .map(|_| {
+                            if rng.random_bool(0.3) {
+                                0.0
+                            } else {
+                                10f64.powf(rng.random_range(-2.0..0.5))
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            let lengths: Vec<f64> = (0..40).map(|_| rng.random_range(0.5..8.0)).collect();
+            let (mut act, mut tau) = (vec![true; groups], vec![0.0; groups]);
+            let mut carried = vec![0.0; 200 * groups];
+            let mut crossed = Vec::new();
+            let mut ray = LineRay {
+                sigma: |cell: usize, energy: f64| table[cell][energy as usize],
+                mesh: &mesh,
+                origin: [0.0, 0.5, 0.5],
+                dir: [1.0, 0.0, 0.0],
+                skip,
+                energy: &energy,
+                carry: &carry,
+                limit: &limit,
+                act: &mut act,
+                tau: &mut tau,
+                carried: &mut carried,
+                crossed: &mut crossed,
+            };
+            // Walk as `walk` does: a boundary at or past the reach stops it.
+            let mut s = 0.0;
+            let mut stop = None;
+            for (cell, &d) in lengths.iter().enumerate() {
+                let reach = ray.reach(cell, s);
+                if d >= reach {
+                    ray.cut(cell, s, reach);
+                    stop = Some(s + reach);
+                    break;
+                }
+                if !ray.stretch(cell, s, d) {
+                    break;
+                }
+                s += d;
+            }
+            cut += usize::from(stop.is_some());
+            // Each voxel whose own entry the line could carry enough to
+            // was credited exactly that.
+            for g in 0..groups {
+                let (mut x, mut depth) = (0.0, 0.0);
+                for (cell, &d) in lengths.iter().enumerate() {
+                    let sigma = table[cell][g];
+                    for voxel in 0..200 {
+                        // Where the line, past the box, first enters the voxel.
+                        let entry = (voxel as f64).max(skip);
+                        if entry < x || entry >= x + d || entry >= (voxel + 1) as f64 {
+                            continue;
+                        }
+                        let truth =
+                            (-(depth + sigma * (entry - x.max(skip)).max(0.0))).exp() * carry[g];
+                        if entry > skip && truth >= least[g] {
+                            let got = carried[g * 200 + voxel];
+                            assert!(
+                                (got - truth).abs() <= 1e-9 * truth,
+                                "voxel {voxel} group {g}: credited {got}, carries {truth}"
+                            );
+                            past_last_boundary += usize::from(
+                                stop.is_some_and(|e| entry > x && e > entry && x + d > e),
+                            );
+                        }
+                    }
+                    if x + d > skip {
+                        depth += sigma * (x + d - x.max(skip));
+                    }
+                    x += d;
+                    if x >= 200.0 {
+                        break;
+                    }
+                }
+            }
+        }
+        assert!(
+            cut > 500 && past_last_boundary > 50,
+            "{cut} cut short, {past_last_boundary} credited past the last boundary"
+        );
+    }
+
     #[test]
     fn the_voxels_around_one_are_those_a_step_away_on_each_axis() {
         let shape = [4, 3, 5];

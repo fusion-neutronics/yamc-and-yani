@@ -1218,28 +1218,35 @@ behind the neutron offset duct. So do photon scatters in a generation's
 passes, where the voxels around cost a generation on the tungsten slab
 twice the CPU in one seed of four and left the coupled duct's windows a
 fifth worse.
-Whether a voxel sees a region is worked out, for all its energy groups at
-once, the first time a particle scatters in it, and kept with the rest of
+Which voxels see a region is worked out once, for all their energy groups,
+before transport starts and on the run's threads, and kept with the rest of
 the aim's setup for the model's later runs while its tallies, materials,
 windows and source stay the same.
 
-Most voxels see no region, and tracing all their rays was most of what
-aiming cost to set up. So a voxel first tries 128 of its 1,024 rays (points
-in the voxel paired with points in the regions), and the rest only when it
-lies next to a voxel that saw a region along its own first 128: a voxel
-that sees only through a corner (a duct's mouth, a gap) lies next to one
-that sees along most of its rays. A ray also stops looking for the next
-boundary where its optical depth already rules it out, which saves most on
-free-form surfaces, searched in proportion to the distance. On the
-quarter-density tokamak behind its bioshield (`tools/vr_suite`), the first
-run of 200 histories under default windows took 38 s instead of 105 s (86 s
-with the shorter boundary searches alone), and on a 1 m window mesh 401 s,
-against 1,023 s before. Behind the photon offset and dogleg ducts, on four
-sets of default windows scored by 1,000 runs each, the tallies were
-unchanged and the figure of merit rose 1% to 3%. Of the voxels judged in
-those runs that see a region along some of their 1,024 rays, this leaves
-unseen 0.1% behind the ducts, 1.3% of the tokamak's photon voxels and one of
-its 15 neutron voxels.
+Most voxels see no region, and tracing rays from every voxel was most of
+what aiming cost to set up. So 32,768 lines are first cast through each
+region, from points in its box in directions spread over the sphere. Each
+credits every voxel it crosses with what a ray from there, back along the
+line through the region, carries, so one line serves every voxel along it.
+Only a voxel a line saw the region from, or one next to it, then traces its
+own 1,024 rays (points in the voxel paired with points in the regions),
+stopping once it sees. Lines alone would not do. They also see through
+slivers of a voxel that its 64 points miss: on one window set each behind
+the neutron offset and dogleg ducts, aiming in those voxels too gave
+figures of merit 11% and 8% lower. And down a duct few lines from the
+region reach the duct's mouth, but a voxel that sees only through a corner
+lies next to one that sees along most of its rays. A ray also stops looking for the next boundary where its
+optical depth already rules it out, which saves most on free-form surfaces,
+searched in proportion to the distance. On the quarter-density tokamak
+behind its bioshield (`tools/vr_suite`), the first run of 200 histories on
+16 threads under default windows took 14 s, against 31 s with every
+voxel tracing rays of its own, and on a 1 m window mesh 29 s, against
+239 s. On those windows and behind the suite's photon, neutron and coupled
+ducts and slabs, the voxels that see a region are those that did before,
+but for one or two of the 140 to 8,600 per case and up to 13 more. On eight
+default window sets behind those ducts and slabs, each scored by 1,000 runs
+of 20,000 histories, 93% of the runs scored exactly as before, and the
+figure of merit rose 0% to 7% from the cheaper setup.
 
 Nor is a region aimed at whose score comes mostly from the source's own
 particles arriving uncollided. Down a straight duct the source sees, nine
