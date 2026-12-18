@@ -291,7 +291,13 @@ yamc.Cooldown(duration=(1, "h"), layout={})                          # shield pu
 
 **Move a part.** Give the move from where it was built, not from where the
 previous step had it. The part's activation moves with it: its decay photons
-are born where it now is, their directions turned with it.
+are born where it now is, their directions turned with it. The host's own
+material (the air of a hall, the water of a pool) was activated around the
+part where it stood. Where a moved part now covers some of that material, the
+part has pushed it aside: its decay photons are born at uniform points of the
+host's remaining space, as a well-mixed gas or liquid would carry them, so no
+activity is lost and none is born inside the part. Host material the part
+does not cover stays where it was activated.
 
 <!-- doctest: skip -->
 ```python
@@ -488,7 +494,8 @@ and does the transport itself:
    tallies. ``by_nuclide`` breaks the dose down by emitting radionuclide.
 
 A cell of a moved body emits where the body now is, and one of a body taken out
-emits nothing while it is out. R2S transports the neutrons once, so every pulse
+emits nothing while it is out. A host's activation that a moved body covers is
+displaced through the rest of the host, as with ``method="n1s"``. R2S transports the neutrons once, so every pulse
 must irradiate in the same layout with the same source; ``method="n1s"`` takes
 a schedule that irradiates in several. A cell's volume is estimated by sampling
 unless ``Cell(volume=...)`` gives it.

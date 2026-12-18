@@ -34,7 +34,11 @@ use crate::variance_reduction::PyWeightWindowBounds;
 /// layout and source among the pulses) with decay photons (N1S). Every decay
 /// photon is then carried, with its emitter, to where that emitter is in each
 /// layout the schedule is observed in (moved with its body, or nowhere for a
-/// body taken out) and transported there. The history's dose at the end of
+/// body taken out) and transported there. Activation in a host cell's own
+/// material (air or water around the bodies) that a body has moved onto is
+/// displaced to a uniform point of the host's remaining space, as a
+/// well-mixed gas or liquid would be, so it keeps its activity and is never
+/// born inside the body. The history's dose at the end of
 /// every step is formed from the per-radionuclide time correction factors of
 /// each irradiation's own pulses. Nothing is held between the irradiation and
 /// the observation, so memory does not grow with the run.
@@ -58,7 +62,8 @@ use crate::variance_reduction::PyWeightWindowBounds;
 /// activated and burnup are included. Each step then gets a photon transport
 /// of its own, every cell emitting its decay photons at that time uniformly
 /// over its volume (split cells where the flux varies steeply), moved with its
-/// body. The pulses must all irradiate one layout with one source. A cell's
+/// body, and a host's activation a body now covers displaced as above. The
+/// pulses must all irradiate one layout with one source. A cell's
 /// volume is estimated by sampling unless ``Cell(volume=...)`` gives it.
 ///
 /// With ``method="r2s"`` and a ``mesh`` (cell-under-mesh R2S), every part of

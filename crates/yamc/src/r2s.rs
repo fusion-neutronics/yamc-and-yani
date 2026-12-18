@@ -33,7 +33,8 @@
 //! should be split, or a mesh used. A region is sampled where it was
 //! activated and carried to where it is in the step's configuration by
 //! [`decay_site`], as N1S emitters are: a cell of a moved body moves with it,
-//! and a cell of a body taken out emits nothing. The pulses must all
+//! a cell of a body taken out emits nothing, and a host cell's activation
+//! that a body now covers is displaced to a free point of the host. The pulses must all
 //! irradiate one configuration with one source. Voxels no neutron reaches are
 //! not activated.
 //!
@@ -288,8 +289,14 @@ impl<'a> CellDecaySource<'a> {
             stage: 0,
             parent: em as usize,
         };
-        let (position, direction) = decay_site(self.geometry, &emitter, self.to)
-            .expect("a region taken out of the observed configuration has no site");
+        let (position, direction) = decay_site(self.geometry, &emitter, self.to, rng)
+            .unwrap_or_else(|| {
+                panic!(
+                    "cell {} has no site in the observed configuration: its body is taken \
+                     out, or its host is too full of bodies to take the activity they displace",
+                    describe(self.geometry, site.cell)
+                )
+            });
         let mut p = Particle::new(position, direction, energy);
         p.configuration = self.to as u16;
         p.particle_type = ParticleType::Photon;
