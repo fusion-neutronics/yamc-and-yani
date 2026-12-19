@@ -2,7 +2,7 @@
 //!
 //! Its own test binary because the weight is process-wide: set in a binary
 //! whose other tests collapse rates in parallel, it would change their
-//! answers under them.
+//! answers under them. For the same reason it is one test.
 //!
 //! The fixture is the one `data_uncertainty.rs` uses, shared from `common`:
 //! cached Fe56 with the committed evaluation's MF=33 written into it. Its
@@ -14,11 +14,11 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::common;
+mod common;
 use common::fe56_with_covariance;
 
 use yamc_materials::Material;
-use yani_transmute::multigroup::{set_within_group_weight, Weighting};
+use yani_transmute::multigroup::{set_within_group_weight, within_group_weight, Weighting};
 use yani_transmute::uncertainty::{DataUncertainty, Source};
 use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
 
@@ -106,6 +106,15 @@ fn fold_info(data: &Path) -> yani_transmute::uncertainty::Info {
 /// assertion to turn around.
 #[test]
 fn a_one_over_e_fold_with_an_edge_inside_a_group_is_reported() {
+    // The weight is flat in energy unless set, and the guard puts that back.
+    // Checked here, not in a test of its own, which would race this one.
+    assert_eq!(within_group_weight(), Weighting::FlatInEnergy);
+    {
+        let _weight = WeightGuard::set(Weighting::OneOverE);
+        assert_eq!(within_group_weight(), Weighting::OneOverE);
+    }
+    assert_eq!(within_group_weight(), Weighting::FlatInEnergy);
+
     let tmp = tempfile::tempdir().expect("temp dir");
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         eprintln!("skipping: nuclear-data fixtures missing");

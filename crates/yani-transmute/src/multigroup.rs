@@ -2287,15 +2287,6 @@ mod tests {
         assert!((terms.lethargy(1.0, 1000.0) - 2.5).abs() < 1.0e-6);
     }
 
-    #[test]
-    fn the_default_weight_is_flat_in_energy_and_is_settable() {
-        assert_eq!(within_group_weight(), Weighting::FlatInEnergy);
-        set_within_group_weight(Weighting::OneOverE);
-        assert_eq!(within_group_weight(), Weighting::OneOverE);
-        set_within_group_weight(Weighting::FlatInEnergy);
-        assert_eq!(within_group_weight(), Weighting::FlatInEnergy);
-    }
-
     /// Helper: build a Reaction with a flat (constant) cross section.
     fn flat_reaction(energy_range: (f64, f64), xs_value: f64, mt: i32) -> Reaction {
         Reaction {
