@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use spade::handles::FixedVertexHandle;
 
-use super::predicates::{circumcenter, circumcenter_metric};
+use super::predicates::circumcenter;
 use super::triangulation::CDT;
 use super::types::{BoundarySplits, CDTInput, CDTOutput};
 use crate::size_field::SizeField;
@@ -118,22 +118,11 @@ pub fn refine(cdt: &mut CDT, input: &CDTInput) -> Vec<usize> {
         let mut worst_score: f64 = 0.0;
         let mut worst_cc: Option<[f64; 2]> = None;
 
-        // Metric-aware circumcenter: use size field metric when available.
-        // None for a triangle whose corners are collinear: no point placed
-        // for it can improve it, and the centroid offered before lay on the
-        // boundary when they were boundary vertices, so each insertion left
-        // another such triangle and the loop ran to its cap.
-        let compute_cc = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| -> Option<[f64; 2]> {
-            if let Some(sf) = size_field {
-                let cx = (a[0] + b[0] + c[0]) / 3.0;
-                let cy = (a[1] + b[1] + c[1]) / 3.0;
-                let (e, f, g) = sf.metric_at(cx, cy);
-                circumcenter_metric(a, b, c, e, f, g)
-            } else {
-                circumcenter(a, b, c)
-            }
-        };
-
+        // Points go at circumcenters in the parameter plane, which an
+        // adaptive face's caller scales to the surface (`mesh_face_with`).
+        // One placed by the surface's metric instead could lie outside the
+        // triangle's circumcircle in the plane, where inserting it left the
+        // triangle in place to be picked again, to the iteration cap.
         for (a, b, c) in &tris {
             // Skip triangles with centroid outside the domain bbox
             let cx = (a[0] + b[0] + c[0]) / 3.0;
@@ -159,7 +148,7 @@ pub fn refine(cdt: &mut CDT, input: &CDTInput) -> Vec<usize> {
             if max_edge > target {
                 let score = max_edge / target;
                 if score > worst_score
-                    && let Some(cc) = compute_cc(*a, *b, *c)
+                    && let Some(cc) = circumcenter(*a, *b, *c)
                     && (in_box(cc) || splits_on)
                     && !stuck.contains(&key(cc))
                 {
@@ -183,7 +172,7 @@ pub fn refine(cdt: &mut CDT, input: &CDTInput) -> Vec<usize> {
             if min_a < min_angle_rad {
                 let score = max_edge / target;
                 if score > worst_score
-                    && let Some(cc) = compute_cc(*a, *b, *c)
+                    && let Some(cc) = circumcenter(*a, *b, *c)
                     && (in_box(cc) || splits_on)
                     && !stuck.contains(&key(cc))
                 {
