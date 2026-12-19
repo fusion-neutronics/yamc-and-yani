@@ -55,6 +55,9 @@ faer = { version = "0.24", default-features = false, features = ["std", "sparse-
 [dev-dependencies]
 # Locates the fetched transmutation chain fixture the integration tests read.
 yamc-test-cache = { path = "../yamc-test-cache" }
+# `float_roundtrip` reads each value of the CRAM reference back to the double
+# the generator wrote.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 
 [lints.rust]
 # No `unsafe` in our own code: FFI and the like belong inside dependencies.
