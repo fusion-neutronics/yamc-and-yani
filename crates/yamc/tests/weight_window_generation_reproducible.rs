@@ -69,6 +69,10 @@ fn iron_sphere_model() -> Model {
 }
 
 fn generator() -> WeightWindowGeneratorDeGVR {
+    generator_with(false)
+}
+
+fn generator_with(importance: bool) -> WeightWindowGeneratorDeGVR {
     WeightWindowGeneratorDeGVR {
         mesh: RegularRectangularMesh::new([-20.0, -20.0, -20.0], [20.0, 20.0, 20.0], [4, 4, 4]),
         energy_bins: None,
@@ -81,13 +85,17 @@ fn generator() -> WeightWindowGeneratorDeGVR {
         weight_floor: 1e-38,
         auto_energy_groups: false,
         targets: Vec::new(),
-        importance: false,
+        importance,
     }
 }
 
 /// Lower bounds of the generated neutron window, at a fixed budget, on
 /// several threads.
 fn lower_bounds() -> Vec<f64> {
+    lower_bounds_from(&generator())
+}
+
+fn lower_bounds_from(generator: &WeightWindowGeneratorDeGVR) -> Vec<f64> {
     let settings = TransportSettings {
         total_particles: Some(4000),
         seed: 7,
@@ -95,9 +103,20 @@ fn lower_bounds() -> Vec<f64> {
         ..Default::default()
     };
     let (windows, _) = iron_sphere_model()
-        .generate_weight_windows(&generator(), &settings, None)
+        .generate_weight_windows(generator, &settings, None)
         .expect("generate weight windows");
     windows[0].lower_bounds.clone()
+}
+
+fn assert_same(run: usize, again: &[f64], first: &[f64]) {
+    assert_eq!(again.len(), first.len());
+    for (i, (a, b)) in again.iter().zip(first).enumerate() {
+        let tol = 1e-9 * b.abs().max(f64::MIN_POSITIVE);
+        assert!(
+            (a - b).abs() <= tol,
+            "run {run}, voxel {i}: lower bound {a:e} differs from the first run's {b:e}"
+        );
+    }
 }
 
 #[test]
@@ -106,13 +125,19 @@ fn generation_gives_the_same_windows_every_run() {
     // Before the passes' windows were snapped to a grid, about one run in
     // six came out different here.
     for run in 1..12 {
-        let again = lower_bounds();
-        for (i, (a, b)) in again.iter().zip(&first).enumerate() {
-            let tol = 1e-9 * b.abs().max(f64::MIN_POSITIVE);
-            assert!(
-                (a - b).abs() <= tol,
-                "run {run}, voxel {i}: lower bound {a:e} differs from the first run's {b:e}"
-            );
-        }
+        assert_same(run, &lower_bounds(), &first);
+    }
+}
+
+/// The importance passes run each stage to its share of `total_particles`.
+/// They used to stop each stage on a time limit of a fraction of a second,
+/// so how many histories a stage ran, and the windows, depended on the
+/// machine's load (#207).
+#[test]
+fn generation_with_importance_gives_the_same_windows_every_run() {
+    let generator = generator_with(true);
+    let first = lower_bounds_from(&generator);
+    for run in 1..4 {
+        assert_same(run, &lower_bounds_from(&generator), &first);
     }
 }

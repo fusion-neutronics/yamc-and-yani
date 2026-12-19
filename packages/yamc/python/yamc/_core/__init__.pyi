@@ -4087,10 +4087,12 @@ class Model:
                 fine grid (2^20 steps per e-fold), so a fixed seed gives the
                 same windows on every call and on any number of threads,
                 where every pass stops on ``total_particles`` or
-                ``relative_error``. A pass that stops on time depends on the
-                machine's speed: one under ``max_runtime``, and the importance
-                pass, which runs at most as long as the passes before it took
-                for each of its energy groups.
+                ``relative_error``: with ``total_particles`` and no
+                ``max_runtime``, every pass does. A pass that stops on time
+                depends on the machine's speed: one under ``max_runtime``, and
+                without ``total_particles`` the importance pass, which runs at
+                most as long as the passes before it took for each of its
+                energy groups.
             threads: CPU worker threads (default: all cores).
             max_runtime: Optional wall-time budget for the whole generation.
                 A float (seconds) or a ``(value, unit)`` tuple with unit

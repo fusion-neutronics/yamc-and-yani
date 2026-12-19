@@ -621,7 +621,9 @@ adjacent groups are merged while their windows agree within ``ratio``; with
 given ``energy_bins``, in those. A coupled generation credits both particles, so a
 neutron's importance counts the photons it will make, and both particles'
 windows share one scale. The extra pass runs at most as long as the two
-before it took, for each energy group.
+before it took, for each energy group, unless the generation is bounded by
+``total_particles`` alone: then each of its stages runs its share of them, so
+a fixed seed gives the same windows on any machine.
 
 A window more than ``max_split`` above the median of its neighbours (the
 windowed voxels sharing a face with it, in its group) is lowered to that, and
