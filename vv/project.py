@@ -17,6 +17,13 @@ in the environment ``vv`` runs in when that has it (a clean install of that
 release or commit), and otherwise in a cached one made for it. The items,
 libraries and records are :mod:`vv.specproject`'s, so every code runs the same
 items on the same problems as the references.
+
+Before a release, ``python vv run --release-check <codes>`` runs the release
+check's set and compares it with the newest published run, and once the
+release is made ``python vv publish <tag> <codes>`` attaches its records to it
+(yamc's as ``vv-yamc.tar.gz``, yani's as ``vv-yani.tar.gz``). yamc is graded
+against the OpenMC records in the benchmarks checkout, yani against FISPACT-II
+and the measurement.
 """
 
 from __future__ import annotations
@@ -36,6 +43,7 @@ BENCHMARKS = benchmarks.checkout()
 
 import vv  # noqa: E402  (from the benchmarks checkout)
 from vv import environments  # noqa: E402
+from vv.grading import GRADES  # noqa: E402
 from vv.specproject import SpecProject  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -152,7 +160,9 @@ def _check_buildable(spec: str, wasm: bool) -> None:
 
 
 class BuildProject(SpecProject):
-    """The specs run by named builds of one of this repository's packages."""
+    """The specs run by named builds of one of this repository's packages, published on its releases."""
+
+    repository = "fusion-neutronics/yamc-and-yani"
 
     package = ""
     names: tuple[str, ...] = ()
@@ -261,9 +271,26 @@ class BuildProject(SpecProject):
 
 
 class YamcProject(BuildProject):
+    """yamc on the transport models, graded against the OpenMC records in the benchmarks checkout."""
+
     name = "yamc verification"
     package, names, runner = "yamc", ("yamc-cpu", "yamc-gpu"), "yamc_runner"
     wasm, features = True, "mesh,cad,gpu"
+    asset, graded_against = "vv-yamc.tar.gz", ("openmc",)
+    release_check = vv.ReleaseCheck(
+        models=vv.ALL,
+        libraries=["endf-b8.1"],
+        references=[],
+        bands=GRADES,
+        environment={"VV_ITEMS": None},
+        tolerance=1.0,  # chi2/N: a move by Monte Carlo noise alone is flagged only by its band
+    )
+
+    def fixed_records(self, model: str, library: str) -> list[Path]:
+        measured = self.benchmarks / self.specs[model][0] / "measurement"
+        return self.checkout_records(model, library, "openmc") + sorted(
+            measured.glob("*.json")
+        )
 
 
 class YaniProject(BuildProject):
@@ -272,6 +299,15 @@ class YaniProject(BuildProject):
     name = "yani verification"
     package, names, runner = "yani", ("yani",), "yani_runner"
     case_models = True
+    asset, graded_against = "vv-yani.tar.gz", ("fispact-ii", "measurement")
+    release_check = vv.ReleaseCheck(
+        models=vv.ALL,
+        libraries=["tendl-2017+ukdd-2012"],
+        references=[],
+        bands=GRADES,
+        environment={"VV_ITEMS": None},
+        tolerance=0.1,  # percentage points of mean |ln(C/R)|
+    )
 
     def fixed_records(self, model: str, library: str) -> list[Path]:
         folder = self.benchmarks / self.specs[model][0]

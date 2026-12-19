@@ -2,7 +2,7 @@
 
 The ``vv`` package comes from the pinned benchmarks checkout (``benchmarks.py``),
 so it is not installed; see ``project.py`` for the codes and ``vv plan --help``.
-Given only yani codes (``--codes yani==0.30.0``) it is yani's project, on the
+Given only yani codes (``--codes yani==0.30.0``, or ``publish <tag> yani@<tag>``) it is yani's project, on the
 inventory case models (``yani.toml``); otherwise yamc's (``vv.toml``).
 """
 
@@ -22,8 +22,10 @@ def config(argv: list[str]) -> str:
     ap = argparse.ArgumentParser(add_help=False)
     for flag in ("--codes", "--release-check"):
         ap.add_argument(flag, nargs="+", default=[])
-    known, _ = ap.parse_known_args(argv)
+    known, rest = ap.parse_known_args(argv)
     codes = [c.strip() for c in known.codes + known.release_check]
+    if rest[:1] == ["publish"]:  # vv publish <tag> <code>...
+        codes += [c.strip() for c in rest[2:] if not c.startswith("-")]
     return (
         "yani.toml" if codes and all(c.startswith("yani") for c in codes) else "vv.toml"
     )
