@@ -118,8 +118,12 @@ pub fn refine(cdt: &mut CDT, input: &CDTInput) -> Vec<usize> {
         let mut worst_score: f64 = 0.0;
         let mut worst_cc: Option<[f64; 2]> = None;
 
-        // Metric-aware circumcenter: use size field metric when available
-        let compute_cc = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| -> [f64; 2] {
+        // Metric-aware circumcenter: use size field metric when available.
+        // None for a triangle whose corners are collinear: no point placed
+        // for it can improve it, and the centroid offered before lay on the
+        // boundary when they were boundary vertices, so each insertion left
+        // another such triangle and the loop ran to its cap.
+        let compute_cc = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| -> Option<[f64; 2]> {
             if let Some(sf) = size_field {
                 let cx = (a[0] + b[0] + c[0]) / 3.0;
                 let cy = (a[1] + b[1] + c[1]) / 3.0;
@@ -154,21 +158,22 @@ pub fn refine(cdt: &mut CDT, input: &CDTInput) -> Vec<usize> {
             // Check edge length criterion
             if max_edge > target {
                 let score = max_edge / target;
-                if score > worst_score {
-                    let cc = compute_cc(*a, *b, *c);
-                    if (in_box(cc) || splits_on) && !stuck.contains(&key(cc)) {
-                        // Reject circumcenters near periodic seam edges
-                        if let Some((u0, u1, v0, v1, mu, mv)) = seam_margin
-                            && ((cc[0] - u0).abs() < mu
-                                || (cc[0] - u1).abs() < mu
-                                || (cc[1] - v0).abs() < mv
-                                || (cc[1] - v1).abs() < mv)
-                        {
-                            continue;
-                        }
-                        worst_score = score;
-                        worst_cc = Some(cc);
+                if score > worst_score
+                    && let Some(cc) = compute_cc(*a, *b, *c)
+                    && (in_box(cc) || splits_on)
+                    && !stuck.contains(&key(cc))
+                {
+                    // Reject circumcenters near periodic seam edges
+                    if let Some((u0, u1, v0, v1, mu, mv)) = seam_margin
+                        && ((cc[0] - u0).abs() < mu
+                            || (cc[0] - u1).abs() < mu
+                            || (cc[1] - v0).abs() < mv
+                            || (cc[1] - v1).abs() < mv)
+                    {
+                        continue;
                     }
+                    worst_score = score;
+                    worst_cc = Some(cc);
                 }
                 continue;
             }
@@ -177,21 +182,22 @@ pub fn refine(cdt: &mut CDT, input: &CDTInput) -> Vec<usize> {
             let min_a = smallest_angle(*a, *b, *c);
             if min_a < min_angle_rad {
                 let score = max_edge / target;
-                if score > worst_score {
-                    let cc = compute_cc(*a, *b, *c);
-                    if (in_box(cc) || splits_on) && !stuck.contains(&key(cc)) {
-                        // Reject circumcenters near periodic seam edges
-                        if let Some((u0, u1, v0, v1, mu, mv)) = seam_margin
-                            && ((cc[0] - u0).abs() < mu
-                                || (cc[0] - u1).abs() < mu
-                                || (cc[1] - v0).abs() < mv
-                                || (cc[1] - v1).abs() < mv)
-                        {
-                            continue;
-                        }
-                        worst_score = score;
-                        worst_cc = Some(cc);
+                if score > worst_score
+                    && let Some(cc) = compute_cc(*a, *b, *c)
+                    && (in_box(cc) || splits_on)
+                    && !stuck.contains(&key(cc))
+                {
+                    // Reject circumcenters near periodic seam edges
+                    if let Some((u0, u1, v0, v1, mu, mv)) = seam_margin
+                        && ((cc[0] - u0).abs() < mu
+                            || (cc[0] - u1).abs() < mu
+                            || (cc[1] - v0).abs() < mv
+                            || (cc[1] - v1).abs() < mv)
+                    {
+                        continue;
                     }
+                    worst_score = score;
+                    worst_cc = Some(cc);
                 }
             }
         }
