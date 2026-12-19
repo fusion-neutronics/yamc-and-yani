@@ -4,9 +4,10 @@
 //! declarations resolve as they did when it was a crate root.
 //!
 //! A file that changes process-wide state (the global nuclear-data config, the
-//! storage backend, the cache root, ...) is a `[[test]]` of its own in
-//! Cargo.toml instead: `cargo test` runs a binary's tests as threads of one
-//! process. `every_test_file_is_built` below fails for a file that is neither.
+//! within-group weight, the storage backend, the cache root, ...) is a
+//! `[[test]]` of its own in Cargo.toml instead: `cargo test` runs a binary's
+//! tests as threads of one process. `every_test_file_is_built` below fails for
+//! a file that is neither.
 
 // Files written as crate roots wrap their tests in `mod <file name>`.
 #![allow(clippy::module_inception)]
@@ -20,8 +21,6 @@ mod common;
 mod branching_sources;
 #[path = "covariance_fold_nc_derived.rs"]
 mod covariance_fold_nc_derived;
-#[path = "covariance_fold_one_over_e.rs"]
-mod covariance_fold_one_over_e;
 #[path = "covariance_fold_real_tape.rs"]
 mod covariance_fold_real_tape;
 #[path = "covariance_fold_under_shielding.rs"]

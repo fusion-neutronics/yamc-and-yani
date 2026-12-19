@@ -116,6 +116,10 @@ name = "chain_scope"
 path = "tests/chain_scope.rs"
 
 [[test]]
+name = "covariance_fold_one_over_e"
+path = "tests/covariance_fold_one_over_e.rs"
+
+[[test]]
 name = "data_uncertainty"
 path = "tests/data_uncertainty.rs"
 
