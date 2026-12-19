@@ -1162,6 +1162,13 @@ pub fn simulate_r2s(
     mesh: Option<&R2sMesh>,
     data: Option<&DataUncertainty>,
 ) -> Result<ShutdownDose, String> {
+    if model.dose_windows().is_some() {
+        return Err(
+            "R2S does not run under weight windows made for a shutdown dose schedule: \
+                    take them off (model.variance_reduction), or run method=\"n1s\""
+                .into(),
+        );
+    }
     let run = || {
         r2s(
             model,

@@ -11,7 +11,7 @@ what does a D-D campaign before the D-T one add?
 
 **Uses:** ``simulate_decay_photons()`` with ``method="n1s"`` and
 ``method="r2s"``, R2S on cells and on a mesh,
-``generate_decay_photon_weight_windows``, a schedule with D-D and D-T
+``generate_weight_windows(schedule=...)``, a schedule with D-D and D-T
 pulses, the dose split by radionuclide, and its nuclear-data uncertainty
 (``data_uncertainty``)
 ([Shutdown dose](../simulate_decay_photons.md)).
@@ -82,11 +82,12 @@ schedule, which send more of its histories there:
 ```python
 slices = yamc.RegularRectangularMesh(lower_left=[-30, -30, 0], upper_right=[30, 30, 100], shape=[1, 1, 10])
 voxels = yamc.RegularRectangularMesh(lower_left=[-30, -30, 0], upper_right=[30, 30, 100], shape=[6, 6, 20])
-windows = yamc.generate_decay_photon_weight_windows(model, schedule, tallies, max_runtime=(3, "min"))
+windows = model.generate_weight_windows(schedule=schedule, tallies=tallies, max_runtime=(3, "min"))
+model.variance_reduction = windows
+n1s = yamc.simulate_decay_photons(model, schedule, tallies=tallies, total_particles=2_000_000)
+model.variance_reduction = None  # R2S runs without them
 runs = {
-    "N1S": yamc.simulate_decay_photons(
-        model, schedule, tallies=tallies, total_particles=2_000_000, weight_windows=windows
-    ),
+    "N1S": n1s,
     "R2S, whole plug": yamc.simulate_decay_photons(
         model, schedule, tallies=tallies, total_particles=2_000_000, method="r2s"
     ),
@@ -166,8 +167,8 @@ dd = yamc.NeutronSource(
 both = yamc.PulseSchedule(
     [yamc.Pulse(source=dd, rate=1e14, duration=(182, "d")), yamc.Cooldown(duration=(30, "d"))] + steps
 )
-dd_windows = yamc.generate_decay_photon_weight_windows(model, both, tallies, max_runtime=(3, "min"))
-with_dd = yamc.simulate_decay_photons(model, both, tallies=tallies, total_particles=2_000_000, weight_windows=dd_windows)
+model.variance_reduction = model.generate_weight_windows(schedule=both, tallies=tallies, max_runtime=(3, "min"))
+with_dd = yamc.simulate_decay_photons(model, both, tallies=tallies, total_particles=2_000_000)
 after = with_dd["dose"].to("uSv/h").mean
 before = runs["N1S"]["dose"].to("uSv/h").mean
 for where, ring in (("front", 0), ("back", -1)):
@@ -190,8 +191,9 @@ uncertain too. ``data_uncertainty`` draws them, sixteen replicas here, in the
 same N1S run under the same windows:
 
 ```python
+model.variance_reduction = windows
 uncertain = yamc.simulate_decay_photons(
-    model, schedule, tallies=tallies, total_particles=1_000_000, weight_windows=windows,
+    model, schedule, tallies=tallies, total_particles=1_000_000,
     data_uncertainty=yamc.DataUncertainty(seed=1, samples=16),
 )["dose"].to("uSv/h")
 data_standard_deviation, info = uncertain.data_standard_deviation, uncertain.data_uncertainty_info

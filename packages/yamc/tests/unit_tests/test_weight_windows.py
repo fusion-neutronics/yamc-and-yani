@@ -1015,7 +1015,7 @@ def test_variance_reduction_takes_one_technique_or_a_list():
     assert isinstance(model.variance_reduction[0], yamc.SurvivalBiasing)
     model.variance_reduction = (ww, yamc.SurvivalBiasing())
     assert len(model.variance_reduction) == 2
-    with pytest.raises(TypeError, match="must be a SurvivalBiasing, a WeightWindowBounds or a list"):
+    with pytest.raises(TypeError, match="must be a SurvivalBiasing, a WeightWindowBounds, a DecayPhotonWeightWindows or a list"):
         model.variance_reduction = 3
     with pytest.raises(TypeError, match="not a list"):
         model.variance_reduction = [[ww]]
@@ -1597,7 +1597,7 @@ def test_decay_photon_weight_window_reduces_deep_variance():
         assert wwb.generation["decay_photons"] is True
         noted = [f for f in wwb.diagnose() if f["code"] == "decay_photons_not_time_corrected"]
         assert len(noted) == 1 and noted[0]["severity"] == "info"
-        assert "generate_decay_photon_weight_windows" in noted[0]["suggest"]
+        assert "generate_weight_windows(schedule=" in noted[0]["suggest"]
 
         n = 800_000
         res_a = model().simulate_transport(total_particles=n, seed=7)["decay"]

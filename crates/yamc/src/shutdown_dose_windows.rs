@@ -433,12 +433,9 @@ pub fn generate_decay_photon_weight_windows(
             .max_runtime
             .map(|t| (t - timer.elapsed_secs()).max(1.0))
     };
+    // The model's own windows, if any, are not used, as
+    // [`Model::generate_weight_windows`] does not use them.
     let (mut machine, plan) = dose_model(model, configurations, sources, steps, tallies)?;
-    if !machine.weight_windows().is_empty() {
-        return Err("the model carries weight windows: take them off \
-                    (model.variance_reduction) before generating the shutdown dose's own"
-            .into());
-    }
     machine.variance_reduction = Vec::new();
 
     // 1. Neutron flux windows, in the first stage's configuration.
@@ -1263,7 +1260,7 @@ mod tests {
         assert_eq!(found[1].bins, vec![0]);
         assert!(found[0]
             .suggest
-            .contains("generate_decay_photon_weight_windows"));
+            .contains("generate_weight_windows(schedule="));
         // Under windows made for the schedule, what to do follows from their
         // generation: step 1 rests on layout 0's photon windows and the
         // neutron windows, well resolved; step 2 on layout 1's, which are not.

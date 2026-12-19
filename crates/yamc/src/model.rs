@@ -20,6 +20,7 @@ use yamc_source::distribution::mesh::{SourceDomain, DOMAIN_CHECK_TRIES, MAX_DOMA
 
 /// Source particles [`Model::check_source_in_geometry`] samples before a run.
 const SOURCE_SITE_CHECKS: usize = 1000;
+
 use yamc_source::source::{ParticleSource, SourceSelector, SourceSpatialDistribution};
 use yamc_tallies::tally::Tally;
 use yani_transmute::TransmutationTallies;
@@ -42,6 +43,15 @@ use crate::transport::{
 // block; gate the import to match so the default build stays warning-free.
 #[cfg(feature = "debug_runtime")]
 use crate::transport::debug::{get_debug_counters, get_elastic_scatter_count};
+
+/// Why a run other than the shutdown dose refuses a model that carries
+/// windows made for a schedule.
+pub(crate) const DOSE_WINDOWS_ELSEWHERE: &str = "the model carries weight windows made for a \
+    shutdown dose schedule (DecayPhotonWeightWindows): only yamc.simulate_decay_photons runs \
+    under them, as a decay photon's weight counts against them for its radionuclide's time \
+    corrections over that schedule. For one model over a schedule, \
+    simulate_decay_photons(model, schedule, tallies) gives every step's dose directly; for this \
+    run, take them off (model.variance_reduction).";
 
 /// One rayon thread's Welford accumulators, on its own cache line so the
 /// lock and counts each thread writes at every history share no line with
@@ -991,7 +1001,16 @@ impl Model {
     pub fn survival_biasing(&self) -> Option<&SurvivalBiasing> {
         self.variance_reduction.iter().find_map(|vr| match vr {
             VarianceReduction::SurvivalBiasing(sb) => Some(sb),
-            VarianceReduction::WeightWindowBounds(_) => None,
+            VarianceReduction::WeightWindowBounds(_) | VarianceReduction::DoseWindows(_) => None,
+        })
+    }
+
+    /// The weight windows made for a shutdown dose schedule, if the model
+    /// carries them (see [`VarianceReduction::DoseWindows`]).
+    pub fn dose_windows(&self) -> Option<&crate::shutdown_dose_windows::DoseWindows> {
+        self.variance_reduction.iter().find_map(|vr| match vr {
+            VarianceReduction::DoseWindows(w) => Some(w.as_ref()),
+            _ => None,
         })
     }
 
@@ -1002,7 +1021,7 @@ impl Model {
             .iter()
             .filter_map(|vr| match vr {
                 VarianceReduction::WeightWindowBounds(ww) => Some(ww.as_ref()),
-                VarianceReduction::SurvivalBiasing(_) => None,
+                VarianceReduction::SurvivalBiasing(_) | VarianceReduction::DoseWindows(_) => None,
             })
             .collect()
     }
@@ -4617,6 +4636,11 @@ impl Model {
                             format!("{:?}", self.tracking_mode).to_lowercase()
                         ));
                     }
+                }
+                // A shutdown dose run takes these off the model it runs, so
+                // any run that meets them is one that cannot apply them.
+                VarianceReduction::DoseWindows(_) => {
+                    return Err(DOSE_WINDOWS_ELSEWHERE.into());
                 }
             }
         }
