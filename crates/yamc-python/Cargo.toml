@@ -65,9 +65,10 @@ yamt = { path = "../yamt", features = ["arrow"] }
 # used from src/cad.rs and src/cad_scene.rs behind the `cad` feature. Shared
 # with cad-to-dagmc so the two use the same meshing algorithms.
 yamm = { path = "../yamm", optional = true }
-# CAD (STEP reading, imprinting and surface meshing). Pinned to the commit of
-# springcraft-ai/springrep#756 (STEP material reading) until a release has it.
-springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "64c030d716b486ec61a85ccda0e3b05d7b08606b", optional = true }
+# CAD (STEP reading, imprinting and surface meshing). Pinned to a commit of
+# springrep main, which has STEP material reading (springcraft-ai/springrep#756), until a
+# release has it.
+springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "91eb6fd0bc3f00dd8fe9e1a2b3708898453d5bc5", optional = true }
 yani = { path = "../yani" }
 yani-transmute = { path = "../yani-transmute", features = ["arrow", "download"] }
 # Shared transmutation bindings. Its `entry-point` feature is left off, so only
