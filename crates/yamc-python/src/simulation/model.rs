@@ -919,6 +919,15 @@ impl PyModel {
     /// generation, so its cost can be compared apples-to-apples against an
     /// equally time-bounded analog run.
     ///
+    /// A model with tallies too deep for one generation (an estimated optical
+    /// depth above 50, see ``estimate_density_reduction``), given no mesh and
+    /// an automatic ``density_reduction``, gets its windows from a density
+    /// ramp instead: a whole generation with every density scaled to where
+    /// the optical depth is 30, then importance passes at densities rising up
+    /// to the model's own, each under the windows before it carried up
+    /// (``generation["density_ramp"]`` lists them). Those windows are blended
+    /// between voxel centres (``interpolated``).
+    ///
     /// Args:
     ///     generator: A ``WeightWindowGeneratorDeGVR`` configuring the mesh,
     ///         energy groups, particle, and DeGVR parameters, or ``None``

@@ -391,6 +391,73 @@ let generation run to its convergence target: with ``max_runtime`` capping
 generation, a small ``N`` looks cheap only because its passes stop before they
 converge.
 
+### Shields too deep for one generation
+
+A model whose optical depth ``tau`` is above 50 is too deep for one
+generation. The benchmark suite's tokamak (``t_tokamak``: a plasma, a blanket
+and steel vessel, an air hall and a 3 m concrete bioshield, ``tau`` about 119)
+puts about eighteen decades of attenuation between its plasma and the detector
+outside the bioshield. No generation's passes carried a particle that far, and
+windows from them read the dose there orders of magnitude low, or not at all.
+
+With no ``mesh`` and an automatic ``N``, such a model's windows come from a
+density ramp:
+
+1. A whole generation, as above, on the model with every density scaled to
+   where ``tau`` is 30 (a quarter of the tokamak's), with a fifth of
+   ``max_runtime``.
+2. Its windows carried to a higher density, at most 2.5 times higher: every
+   lower bound ``l`` below 1, on the generation's scale where the source
+   particles start near 1, becomes ``l ** r`` for a density ratio ``r``, as
+   importances fall about as the exponential of an optical depth that grows
+   with density. A window above 1 is kept: it is where particles are worth
+   less than at birth because they leak, not because a shield is in the way,
+   and stretched it roulettes nearly every particle beside the source.
+3. An importance pass at that density, under the carried windows in place of
+   flux passes, keeping them wherever it resolves no importance. Its windows
+   are carried to the next density in turn, up to the model's own.
+
+The passes after the first generation share the rest of ``max_runtime`` in
+proportion to their densities (without a budget, each runs six times as long
+as the first generation took). Their mesh is the first generation's with the
+density ratio times its voxels along each axis, the gradients being that much
+steeper, within 15,000 voxels: 86 by 210 by 163 cm for the tokamak.
+``windows.generation["density_ramp"]`` lists each density with its pass, and
+an explicit ``density_reduction`` makes one generation instead.
+
+Every window the ramp's passes run under, and every window it returns, is
+blended between voxel centres (``interpolated``, see [Between voxel
+centres](#between-voxel-centres)), and that is what makes it work. Across one
+of the bioshield's 1.5 m voxels the neutron windows fall by five or six
+decades, so a window constant over the voxel is far too high for the neutrons
+at its back. Roulette raises the few that survive to weights far above what
+their paths are worth, and the dose becomes a lottery that reads low with an
+error too small to show it. The same windows on the tokamak, 600 s runs on 16
+threads, two seeds each (relative errors in brackets):
+
+| Density | Neutron dose, windows constant over each voxel | blended |
+|---|---|---|
+| 80% | 1.2e-11 (12%), 2.0e-11 (31%) | 9.1e-11 (5%), 9.2e-11 (5%) |
+| 90% | 1.2e-13 (30%), 9.8e-12 (62%) | 2.7e-12 (24%), 2.4e-12 (8%) |
+
+At 25% and 40% density blending moved neither dose beyond its error. Windows
+carried up cost nothing to make, but carried too far they read low even
+blended: windows from 40% carried to 80% read the neutron dose there 6 times
+low. An importance pass at 80% under them gave the windows of the table, and
+those carried on 1.11-fold from a pass at 90% read the full-density dose
+within the errors of a pass there.
+
+With none of that done by hand, ``model.generate_weight_windows(max_runtime=7200,
+threads=16)`` on the full-density tokamak ramps through 26%, 50% and 100% of
+its density and stops after 6,581 s. Two 900 s runs under its windows read
+the neutron dose at 8.3e-14 (10%) and 7.6e-14 (4.5%), and the photon dose at
+7.7e-12 (11%) and 6.3e-12 (11%). A second generation, with another seed,
+made windows whose two runs read 8.0e-14 (10%) and 1.2e-13 (38%) for the
+neutron dose, and 7.0e-12 (17%) and 1.2e-11 (25%) for the photon dose. No
+dose reads low, but the tails are still heavy: the variance of the variance
+is above 0.4 in five of the eight doses (up to 0.97), so a dose this deep
+needs a longer run than 900 s, or several, before its error can be trusted.
+
 ### What generation did
 
 The windows ``generate_weight_windows`` returns carry a ``generation`` dict
@@ -899,7 +966,9 @@ merit: there the windows taken voxel by voxel under-sampled the detector,
 reading about a third low with errors too small to show it, and blended they
 did not. Photons fly furthest between checks, so a step in the windows they
 cross unchecked costs them most. Turn it on for photon windows, and for
-neutron windows on coarse meshes.
+neutron windows on coarse meshes. Windows from a [density
+ramp](#shields-too-deep-for-one-generation) are blended already: behind a 3 m
+bioshield, the same windows read the neutron dose 6 times low without it.
 
 
 A run with ``weight_window_maps=True`` counts, per voxel,

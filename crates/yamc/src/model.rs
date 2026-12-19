@@ -1582,6 +1582,7 @@ impl Model {
                         }
                     }
                 }
+                w.interpolated |= plan.blend;
                 VarianceReduction::WeightWindowBounds(Box::new(Self::snapped_for_a_pass(w)))
             })
             .collect();
@@ -1826,7 +1827,8 @@ impl Model {
             let started = std::time::Instant::now();
             let snap = |ws: Vec<WeightWindowBounds>| -> Vec<VarianceReduction> {
                 ws.into_iter()
-                    .map(|w| {
+                    .map(|mut w| {
+                        w.interpolated |= plan.blend;
                         VarianceReduction::WeightWindowBounds(Box::new(Self::snapped_for_a_pass(w)))
                     })
                     .collect()
@@ -1853,9 +1855,15 @@ impl Model {
                     .ok_or("the importance pass kept no importances")?;
                 histories += a_report.n_histories;
                 seconds += a_report.transport_secs;
-                if let Some(p) =
-                    self.windows_from_importance(generator, single, grouped, births, &bins, &a)?
-                {
+                if let Some(p) = self.windows_from_importance(
+                    generator,
+                    single,
+                    grouped,
+                    births,
+                    &bins,
+                    &a,
+                    plan.keep_guide,
+                )? {
                     stage_windows = Some(snap(p.windows));
                 }
                 pooled = Some(a);
@@ -1909,9 +1917,15 @@ impl Model {
                 }
                 if r + 1 < refinements {
                     let t = pooled.as_ref().expect("pooled after a stage");
-                    if let Some(p) =
-                        self.windows_from_importance(generator, single, grouped, births, &bins, t)?
-                    {
+                    if let Some(p) = self.windows_from_importance(
+                        generator,
+                        single,
+                        grouped,
+                        births,
+                        &bins,
+                        t,
+                        plan.keep_guide,
+                    )? {
                         stage_windows = Some(snap(p.windows));
                     }
                 }
@@ -1922,7 +1936,15 @@ impl Model {
             report.transport_secs = seconds;
             (report, pooled.expect("pooled after the stages"))
         };
-        match self.windows_from_importance(generator, single, grouped, births, &bins, &tally)? {
+        match self.windows_from_importance(
+            generator,
+            single,
+            grouped,
+            births,
+            &bins,
+            &tally,
+            plan.keep_guide,
+        )? {
             // Nothing resolved (a short generation, or targets no particle
             // reached): keep the flux-based windows, as one group's
             // generation would have given, and say so (`known_share` 0;
@@ -1959,7 +1981,9 @@ impl Model {
     }
 
     /// The windows an importance tally gives (see [`Self::importance_windows`]),
-    /// or `None` when it resolved no importance.
+    /// or `None` when it resolved no importance. With `keep_guide`, the bins
+    /// it leaves without an importance keep their `grouped` window (see
+    /// [`ImportancePlan::keep_guide`]).
     #[allow(clippy::too_many_arguments)]
     fn windows_from_importance(
         &self,
@@ -1969,6 +1993,7 @@ impl Model {
         births: &[yamc_particle::particle::Particle],
         bins: &crate::forward_importance::ImportanceBins,
         tally: &yamc_tallies::importance::ImportanceTally,
+        keep_guide: bool,
     ) -> Result<Option<FromImportance>, String> {
         use crate::variance_reduction::{WeightWindowBounds, WeightWindowGeneratorDeGVR};
         let nv = generator.mesh.num_voxels();
@@ -2151,11 +2176,18 @@ impl Model {
             });
             // The flux-based windows of the bins the pass left without an
             // importance are not on the importance windows' scale (see
-            // `windows_from_entered_weight`).
-            windows_from_entered_weight(&mut lower, &resolved, &entered);
+            // `windows_from_entered_weight`). A guide kept there is: it is
+            // the windows the pass ran under.
+            if !keep_guide {
+                windows_from_entered_weight(&mut lower, &resolved, &entered);
+            }
             let windowed = lower.iter().filter(|&&l| l > 0.0).count();
             let from_importance = resolved.iter().filter(|&&r| r).count();
-            unresolved_raised.push(raise_unresolved_windows(&mut lower, &resolved, nv));
+            unresolved_raised.push(if keep_guide {
+                0
+            } else {
+                raise_unresolved_windows(&mut lower, &resolved, nv)
+            });
             credit_per_particle.push(BinCredit {
                 score: credit_through,
                 scored: scored_through,
@@ -2713,6 +2745,12 @@ impl Model {
     /// resolved no gradient gets the coarsest mesh, about
     /// [`DEFAULT_WINDOW_MESH_MIN_VOXELS`] near cubes (see
     /// [`chosen_window_shape`]). The report's `mesh` says which.
+    ///
+    /// A model with tallies whose estimated optical depth (an automatic `N`)
+    /// exceeds [`DENSITY_RAMP_OPTICAL_DEPTH`] is too deep for one generation:
+    /// its passes never carry a particle to the tallies, and windows from
+    /// them read the tallies orders of magnitude low. Its windows come from a
+    /// density ramp instead (see [`Self::generate_weight_windows_by_density_ramp`]).
     pub fn generate_weight_windows_on_adapted_mesh(
         &self,
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
@@ -2740,6 +2778,21 @@ impl Model {
                 probe_guided: false,
             });
             return Ok((windows, report));
+        }
+        if generator.density_reduction.is_none() && !self.tallies.is_empty() {
+            // The depth is traced to the voxels of a mesh over the whole
+            // model: the generator's own mesh is a placeholder here.
+            let mut whole = generator.clone();
+            whole.mesh = self.default_window_mesh(generator)?;
+            let (_, tau) = self.estimate_density_reduction(&whole)?;
+            if tau > DENSITY_RAMP_OPTICAL_DEPTH {
+                return self.generate_weight_windows_by_density_ramp(
+                    generator,
+                    settings,
+                    relative_error,
+                    tau,
+                );
+            }
         }
         let start = std::time::Instant::now();
         let bb = self.geometry.bounding_box();
@@ -2846,6 +2899,139 @@ impl Model {
             widths: chosen.mesh.width(),
             probe_guided,
         });
+        Ok((windows, report))
+    }
+
+    /// Windows for a model too deep for one generation (an estimated optical
+    /// depth `tau` above [`DENSITY_RAMP_OPTICAL_DEPTH`]), by a density ramp
+    /// over the densities [`density_ramp`] gives:
+    ///
+    /// 1. [`Self::generate_weight_windows_on_adapted_mesh`] on the model at the
+    ///    first density, where the optical depth is
+    ///    [`DENSITY_RAMP_START_OPTICAL_DEPTH`], with
+    ///    [`DENSITY_RAMP_START_SHARE`] of `settings.max_runtime`.
+    /// 2. At each higher density in turn, those windows carried up
+    ///    ([`crate::variance_reduction::WeightWindowBounds::carried_to_density`])
+    ///    guide an importance pass on the model at that density, which runs
+    ///    under them in place of flux passes and keeps them where it resolves
+    ///    no importance, on a mesh refined from the first generation's (see
+    ///    [`density_ramp_mesh`]). Its windows guide the next.
+    ///
+    /// Every window these passes run under is blended between voxel centres
+    /// (`interpolated`), and so are the windows returned. Across a shield's
+    /// voxel the windows fall by decades: on the tokamak of #107, at 80% of
+    /// its density, the same windows read the neutron dose 9.1e-11 blended
+    /// (5%, two seeds within 1.3%) and 1.2e-11 to 2.0e-11 not.
+    ///
+    /// Each pass at a higher density runs for its share of what the budget
+    /// leaves, in proportion to its density, or without a budget
+    /// [`WINDOW_MESH_IMPORTANCE_CAP`] times the first generation's time: all
+    /// of it under the guide, as a pass that ends on its tallies' target
+    /// stops before it resolves the deep bins. The report is the last
+    /// pass's, with the first generation's flux passes, mesh and the ramp
+    /// (`density_ramp`).
+    fn generate_weight_windows_by_density_ramp(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        settings: &TransportSettings,
+        relative_error: Option<f64>,
+        tau: f64,
+    ) -> Result<
+        (
+            Vec<crate::variance_reduction::WeightWindowBounds>,
+            DeGVRReport,
+        ),
+        String,
+    > {
+        let start = std::time::Instant::now();
+        let densities = density_ramp(tau);
+        let first = densities[0];
+        let mut first_settings = settings.clone();
+        first_settings.max_runtime = settings.max_runtime.map(|t| t * DENSITY_RAMP_START_SHARE);
+        let (mut windows, first_report) = self
+            .scaled_density_copy(first)?
+            .generate_weight_windows_on_adapted_mesh(generator, &first_settings, relative_error)?;
+        let first_seconds = start.elapsed().as_secs_f64();
+        let first_mesh = windows
+            .first()
+            .ok_or("the density ramp's first generation made no windows")?
+            .mesh
+            .clone();
+        let mut chosen = generator.clone();
+        chosen.mesh = density_ramp_mesh(&first_mesh, first)?;
+        let mut ramp = vec![(
+            first,
+            first_report
+                .importance
+                .clone()
+                .unwrap_or_else(|| first_report.asymptotic.clone()),
+        )];
+        let mut density = first;
+        let mut last = None;
+        for (k, &d) in densities.iter().enumerate().skip(1) {
+            let guide: Vec<_> = windows
+                .iter()
+                .map(|w| {
+                    let mut carried = w.carried_to_density(d / density);
+                    carried.interpolated = true;
+                    carried
+                })
+                .collect();
+            let secs = match settings.max_runtime {
+                Some(t) => {
+                    let ahead: f64 = densities[k..].iter().sum();
+                    (t - start.elapsed().as_secs_f64()).max(1.0) * d / ahead
+                }
+                None => WINDOW_MESH_IMPORTANCE_CAP * first_seconds,
+            };
+            let mut step = settings.clone();
+            step.max_runtime = settings.max_runtime.map(|_| secs);
+            let plan = ImportancePlan {
+                guide: Some(guide.as_slice()),
+                guide_only: true,
+                target: Some(WINDOW_MESH_IMPORTANCE_TARGET),
+                floor_secs: Some(secs),
+                cap_secs: Some(secs),
+                blend: true,
+                keep_guide: true,
+                ..ImportancePlan::default()
+            };
+            let scaled;
+            let model = if d < 1.0 {
+                scaled = self.scaled_density_copy(d)?;
+                &scaled
+            } else {
+                self
+            };
+            let (next, report, _) =
+                model.generate_weight_windows_crediting(&chosen, &step, relative_error, &plan)?;
+            ramp.push((
+                d,
+                report
+                    .importance
+                    .clone()
+                    .unwrap_or_else(|| report.asymptotic.clone()),
+            ));
+            windows = next;
+            density = d;
+            last = Some(report);
+        }
+        let mut report = last.ok_or("a density ramp has at least one step")?;
+        // The flux passes these windows rest on are the first generation's,
+        // at its density over its N.
+        report.density_reduction = first_report.density_reduction / first;
+        report.optical_depth = Some(tau);
+        report.fiducial = first_report.fiducial;
+        report.asymptotic = first_report.asymptotic;
+        report.mesh = first_report.mesh.map(|m| WindowMeshAdaptation {
+            widths: chosen.mesh.width(),
+            probe_guided: true,
+            ..m
+        });
+        report.density_ramp = Some(ramp);
+        for w in &mut windows {
+            w.interpolated = true;
+        }
         Ok((windows, report))
     }
 
@@ -3203,6 +3389,7 @@ impl Model {
                 source_scale: vec![scale; windows.len()],
                 local: None,
                 mesh: None,
+                density_ramp: None,
             };
             return Ok((windows, report, if fell_back { Vec::new() } else { credit }));
         }
@@ -3474,6 +3661,7 @@ impl Model {
             source_scale,
             local: None,
             mesh: None,
+            density_ramp: None,
         };
         Ok((windows, report, importance_credit))
     }
@@ -3704,6 +3892,7 @@ impl Model {
             window_relative_error: vec![window_relative_error],
             source_scale: vec![scale],
             mesh: None,
+            density_ramp: None,
             local: Some(LocalGeneration {
                 targets: generator.targets.clone(),
                 reverse: reverse_pass,
@@ -3905,6 +4094,7 @@ impl Model {
             source_scale: vec![scale, scale],
             local: Some(local),
             mesh: None,
+            density_ramp: None,
         };
         neutron.validate()?;
         photon.validate()?;
@@ -7710,6 +7900,18 @@ pub struct DeGVRReport {
     /// the generator was given.
     #[serde(default)]
     pub mesh: Option<WindowMeshAdaptation>,
+    /// For windows generated by a density ramp (a model too deep for one
+    /// generation, see [`Model::generate_weight_windows_on_adapted_mesh`]),
+    /// each density they were generated at in turn, as a fraction of the
+    /// model's, with the importance pass there: the first density's is its
+    /// whole generation's, each later one's ran under the windows before it
+    /// carried up, and the last is [`Self::importance`]. The flux passes
+    /// are the first density's, so [`Self::density_reduction`] is its N
+    /// divided by that density (the passes' density as a fraction of the
+    /// model's is 1 / N, as without a ramp), and [`Self::optical_depth`] is
+    /// the model's, which set the densities. `None` otherwise.
+    #[serde(default)]
+    pub density_ramp: Option<Vec<(f64, DeGVRPass)>>,
     /// Whether the model's photons were its decay photons
     /// (`use_decay_photons`): their windows aim at the dose of every emitter
     /// as the run scores it, before any time correction.
@@ -7842,6 +8044,76 @@ pub const WINDOW_MESH_MAX_ASPECT: f64 = 8.0;
 /// Fewest voxels a default window mesh has: a thin or transparent geometry
 /// still gets windows that vary across it.
 pub const DEFAULT_WINDOW_MESH_MIN_VOXELS: usize = 1_000;
+
+/// A model whose estimated optical depth (see
+/// `Model::estimate_density_reduction`) exceeds this gets its windows from a
+/// density ramp (see `Model::generate_weight_windows_on_adapted_mesh`). The
+/// benchmark suite's cases reach about 30; the full-density tokamak of #107
+/// (a 3 m concrete bioshield behind a blanket) about 119, where one
+/// generation never reached its detector.
+pub const DENSITY_RAMP_OPTICAL_DEPTH: f64 = 50.0;
+
+/// The estimated optical depth a density ramp's first generation runs at: the
+/// deepest of the benchmark suite's, whose generations reach their tallies.
+pub const DENSITY_RAMP_START_OPTICAL_DEPTH: f64 = 30.0;
+
+/// The most a density ramp raises the density in one step. On the tokamak of
+/// #107, windows generated at 40% density and carried to 80% read the
+/// neutron dose there 6 times low, but an importance pass at 80% under them
+/// gave windows that read it right; carried by 1.11 from 90%, windows read
+/// it right at full density with no pass there.
+pub const DENSITY_RAMP_MAX_STEP: f64 = 2.5;
+
+/// The share of a density ramp's time budget its first generation takes; the
+/// passes at the higher densities share the rest in proportion to their
+/// densities, a history costing more the denser the model.
+pub const DENSITY_RAMP_START_SHARE: f64 = 0.2;
+
+/// Most voxels a density ramp's window mesh has. The first generation's mesh
+/// is refined by the density ratio along each axis, the gradients being that
+/// much steeper at the model's density, within this: each importance pass's
+/// histories spread over every bin, and on the tokamak of #107 13,328 voxels
+/// of 1.5 m (6 neutron groups) gave windows whose runs agreed.
+pub const DENSITY_RAMP_MAX_VOXELS: usize = 15_000;
+
+/// The densities, as fractions of the model's, a density ramp generates
+/// windows at for a model of estimated optical depth `tau`: first where the
+/// optical depth is [`DENSITY_RAMP_START_OPTICAL_DEPTH`], then rising by equal
+/// factors of at most [`DENSITY_RAMP_MAX_STEP`] to the model's own.
+fn density_ramp(tau: f64) -> Vec<f64> {
+    let first = (DENSITY_RAMP_START_OPTICAL_DEPTH / tau).min(1.0);
+    let steps = ((1.0 / first).ln() / DENSITY_RAMP_MAX_STEP.ln())
+        .ceil()
+        .max(1.0) as usize;
+    (0..=steps)
+        .map(|k| {
+            if k == steps {
+                1.0
+            } else {
+                first.powf(1.0 - k as f64 / steps as f64)
+            }
+        })
+        .collect()
+}
+
+/// A density ramp's window mesh: `first`, the mesh its first generation (at
+/// `density` of the model's) chose, with `1 / density` times the voxels along
+/// each axis, scaled down alike to at most [`DENSITY_RAMP_MAX_VOXELS`], but
+/// never coarser than `first`.
+fn density_ramp_mesh(
+    first: &yamc_tallies::RegularRectangularMesh,
+    density: f64,
+) -> Result<yamc_tallies::RegularRectangularMesh, String> {
+    let base = first.shape();
+    let mut shape = base.map(|n| (n as f64 / density).round().max(1.0));
+    let voxels: f64 = shape.iter().product();
+    if voxels > DENSITY_RAMP_MAX_VOXELS as f64 {
+        let scale = (DENSITY_RAMP_MAX_VOXELS as f64 / voxels).cbrt();
+        shape = shape.map(|n| (n * scale).round().max(1.0));
+    }
+    let shape: [usize; 3] = std::array::from_fn(|a| (shape[a] as usize).max(base[a]));
+    yamc_tallies::RegularRectangularMesh::try_new(first.lower_left(), first.upper_right(), shape)
+}
 
 /// What a coupled local generation carries from its ramp to its importance
 /// pass, for the report.
@@ -8168,6 +8440,16 @@ struct ImportancePlan<'a> {
     /// mesh's probe's importance pass): when they cover every tally, their
     /// means weigh the scores, and no first sub-pass measures them.
     tally_means: Option<&'a [crate::ww_diagnose::TallyEstimate]>,
+    /// Blend every window the pass runs under between voxel centres (see
+    /// [`crate::variance_reduction::WeightWindowBounds::interpolated`]): a
+    /// density ramp's, whose windows fall by decades across a shield's voxel.
+    blend: bool,
+    /// Keep the guide's window in every bin the pass leaves without an
+    /// importance, rather than one from the weight that entered it raised
+    /// to the lowest an importance set: a density ramp's guide is the
+    /// windows of the density before, the best there is where this one
+    /// resolves nothing.
+    keep_guide: bool,
 }
 
 /// The importance pass's time limit when a guide stands in for the flux
@@ -8660,6 +8942,53 @@ mod tests {
         assert!(n >= DEFAULT_WINDOW_MESH_MIN_VOXELS, "{shape:?}");
         assert_eq!(shape[0], shape[2]);
         assert_eq!(near_cubes([200.0, 100.0, 50.0], 8_000), [40, 20, 10]);
+    }
+
+    #[test]
+    fn a_density_ramp_climbs_from_the_suites_depth_in_equal_steps() {
+        // The full-density tokamak of #107: an estimated optical depth of 119.
+        let ramp = density_ramp(118.9);
+        assert_eq!(ramp.len(), 3);
+        assert!((ramp[0] - DENSITY_RAMP_START_OPTICAL_DEPTH / 118.9).abs() < 1e-12);
+        assert_eq!(ramp[2], 1.0);
+        let steps: Vec<f64> = ramp.windows(2).map(|p| p[1] / p[0]).collect();
+        assert!(
+            steps
+                .iter()
+                .all(|&s| s > 1.0 && s <= DENSITY_RAMP_MAX_STEP + 1e-12),
+            "{steps:?}"
+        );
+        assert!((steps[0] / steps[1] - 1.0).abs() < 1e-9, "{steps:?}");
+        // Just past the threshold, one step.
+        assert_eq!(density_ramp(60.0), vec![0.5, 1.0]);
+    }
+
+    #[test]
+    fn a_density_ramps_mesh_is_refined_by_the_density_within_its_voxel_limit() {
+        let mesh = |shape| {
+            yamc_tallies::RegularRectangularMesh::try_new(
+                [-2100.0, -2100.0, -1300.0],
+                [2100.0, 2100.0, 1300.0],
+                shape,
+            )
+            .unwrap()
+        };
+        // The quarter-density tokamak's coarsest mesh, refined about fourfold
+        // along each axis, then scaled down alike to the voxel limit: about
+        // 1.4 m cubes.
+        let first = mesh([12, 12, 7]);
+        assert_eq!(
+            density_ramp_mesh(&first, 0.2523).unwrap().shape(),
+            [30, 30, 17]
+        );
+        // A refinement within the limit is kept whole.
+        assert_eq!(
+            density_ramp_mesh(&first, 0.5).unwrap().shape(),
+            [24, 24, 14]
+        );
+        // Never coarser than the first generation's mesh.
+        let fine = mesh([40, 40, 40]);
+        assert_eq!(density_ramp_mesh(&fine, 0.9).unwrap().shape(), [40, 40, 40]);
     }
 
     #[test]

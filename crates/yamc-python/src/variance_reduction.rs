@@ -424,7 +424,16 @@ impl PyWeightWindowBounds {
     ///   importance pass refining under them (a model with tallies whose
     ///   probe's flux passes reached their relative error; otherwise the
     ///   chosen mesh ran its own). ``None`` for a mesh the generator was
-    ///   given.
+    ///   given. After a density ramp, ``widths`` are the ramp's mesh and the
+    ///   rest the first generation's probe.
+    /// - ``density_ramp``: for windows from a density ramp (a model whose
+    ///   ``optical_depth`` is above 50, too deep for one generation), one dict
+    ///   per density they were generated at, in order, as a pass dict with
+    ///   its ``density_factor``, the fraction of the model's density: the
+    ///   first is the importance pass of a whole generation at that density,
+    ///   each later one an importance pass under the windows before it
+    ///   carried up, and the last is ``importance``. ``fiducial`` and
+    ///   ``asymptotic`` are the first generation's. ``None`` otherwise.
     /// - ``decay_photons``: whether the model's photons were its decay
     ///   photons (``use_decay_photons=True``). Their windows aim at the dose
     ///   of every emitter as the run scores it, before any time correction
@@ -490,6 +499,19 @@ impl PyWeightWindowBounds {
             None => None,
         };
         d.set_item("local", local)?;
+        let density_ramp = match &g.report.density_ramp {
+            Some(steps) => {
+                let ramp = pyo3::types::PyList::empty(py);
+                for (density, pass) in steps {
+                    let pd = degvr_pass_dict(py, pass, g.field)?;
+                    pd.set_item("density_factor", density)?;
+                    ramp.append(pd)?;
+                }
+                Some(ramp)
+            }
+            None => None,
+        };
+        d.set_item("density_ramp", density_ramp)?;
         let importance = g
             .report
             .importance

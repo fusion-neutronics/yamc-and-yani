@@ -819,6 +819,44 @@ def test_chosen_mesh_refines_under_the_probe_windows():
 
 
 @requires_data
+def test_a_model_too_deep_for_one_generation_gets_a_density_ramp():
+    """A model whose estimated optical depth is above 50 (a 5 m aluminium
+    rod, about 63) gets its windows from a density ramp: a whole generation
+    at the density where the depth is 30, then an importance pass at the
+    model's density under those windows carried up. The report lists both,
+    the windows are blended between voxel centres, and a run with them
+    agrees with analog where analog scores. A given ``density_reduction``
+    makes one generation."""
+    model = _al_rod(500.0, [1, 1, 20])
+    windows = model.generate_weight_windows(total_particles=4000, seed=1)
+    g = windows.generation
+    tau = g["optical_depth"]
+    assert tau > 50.0
+    ramp = g["density_ramp"]
+    assert [p["density_factor"] for p in ramp] == pytest.approx([30.0 / tau, 1.0])
+    # The flux passes are the first density's, at its N of 5.
+    assert g["density_reduction"] == pytest.approx(5.0 * tau / 30.0)
+    assert all(p["n_histories"] > 0 for p in ramp)
+    assert g["importance"]["n_histories"] == ramp[-1]["n_histories"]
+    assert g["importance"]["tallies"] == ["flux"]
+    assert g["mesh"]["probe_guided"] is True
+    assert windows.interpolated is True
+    # Analog reaches the first two of the twenty 25 cm bins.
+    analog = model.simulate_transport(total_particles=400_000, seed=2)["flux"]
+    model.variance_reduction = [windows]
+    windowed = model.simulate_transport(total_particles=4000, seed=3)["flux"]
+    for i in (0, 1):
+        a, ae = analog.mean[i], analog.standard_deviation[i]
+        b, be = windowed.mean[i], windowed.standard_deviation[i]
+        assert ae > 0.0 and abs(a - b) < 4.0 * math.hypot(ae, be), (i, a, ae, b, be)
+
+    model = _al_rod(500.0, [1, 1, 5])
+    gen = yamc.WeightWindowGeneratorDeGVR(particle="neutron", density_reduction=5.0)
+    once = model.generate_weight_windows(gen, total_particles=2000, seed=1)
+    assert once.generation["density_ramp"] is None
+
+
+@requires_data
 def test_chosen_mesh_keeps_the_probe_windows_when_no_tally_scores():
     """Under the probe's windows the chosen mesh runs no flux passes, so when
     none of the model's tallies scores (here the only one is above the

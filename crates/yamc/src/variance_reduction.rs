@@ -1412,6 +1412,37 @@ impl WeightWindowBounds {
         Some(factor)
     }
 
+    /// These windows carried to a model of `ratio` times their model's
+    /// densities: every lower bound `l` below 1 becomes `l` to the power
+    /// `ratio`, its upper bound keeping its ratio to it, and every other bin
+    /// keeps its window (or its lack of one). Importances fall about as the
+    /// exponential of the optical depth, which grows in proportion to
+    /// density, so the log of a window does too: measured from the source
+    /// particles' windows (near 1 on a generation's scale, see
+    /// [`Self::normalise_at_births`]), the log of every window below them
+    /// stretches by `ratio`. A window above them is where particles are worth
+    /// less than at birth because they leak, not because a shield stands
+    /// between them and the source; stretched, a lower bound of 400 at 47%
+    /// of a 5 m aluminium rod's density became one of 4e5 at its full
+    /// density, on the rod's surface beside the source, and the few
+    /// particles that survived its roulette there carried weights that left
+    /// the source region's flux with a 50% relative error. Direction lobes
+    /// are dropped: they are not
+    /// carried. Used by a density ramp (see
+    /// `Model::generate_weight_windows_on_adapted_mesh`).
+    pub fn carried_to_density(&self, ratio: f64) -> WeightWindowBounds {
+        let mut out = self.clone();
+        for (lower, upper) in out.lower_bounds.iter_mut().zip(out.upper_bounds.iter_mut()) {
+            if *lower > 0.0 && *lower < 1.0 {
+                let carried = lower.powf(ratio);
+                *upper *= carried / *lower;
+                *lower = carried;
+            }
+        }
+        out.direction_lobes = None;
+        out
+    }
+
     /// Snap every bound, and each direction lobe's concentration and scale,
     /// to the grid of [`snapped_to_grid`], and each lobe's direction to
     /// components in steps of 1 / [`WINDOW_GRID_STEPS`], made unit again.
@@ -3167,6 +3198,36 @@ mod tests {
             interpolated: false,
             scatter_aim: true,
             direction_lobes: None,
+        }
+    }
+
+    #[test]
+    fn windows_carried_to_a_denser_model_stretch_their_logs() {
+        let mut w = falling_row(super::WindowChecks::COLLISIONS, 3.0);
+        w.lower_bounds[3] = -1.0;
+        w.upper_bounds[3] = -1.0;
+        w.lower_bounds[1] = 40.0;
+        w.upper_bounds[1] = 200.0;
+        w.direction_lobes = Some(vec![None; 4]);
+        let carried = w.carried_to_density(2.0);
+        let close = |a: f64, b: f64| (a / b - 1.0).abs() < 1e-12;
+        assert!(close(carried.lower_bounds[0], 0.25));
+        assert!(close(carried.lower_bounds[2], 0.005f64.powi(2)));
+        // A window above the source particles' is kept.
+        assert_eq!(carried.lower_bounds[1], 40.0);
+        for (l, u) in carried.lower_bounds[..3]
+            .iter()
+            .zip(&carried.upper_bounds[..3])
+        {
+            assert!(close(u / l, 5.0));
+        }
+        // A bin without a window keeps none, and lobes are not carried.
+        assert_eq!(carried.lower_bounds[3], -1.0);
+        assert!(carried.direction_lobes.is_none());
+        // Carried back, the windows they came from.
+        let back = carried.carried_to_density(0.5);
+        for (a, b) in back.lower_bounds[..3].iter().zip(&w.lower_bounds[..3]) {
+            assert!(close(*a, *b));
         }
     }
 
