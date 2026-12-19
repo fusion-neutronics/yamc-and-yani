@@ -208,6 +208,7 @@ nav:
     - Can one sector stand for the whole machine?: examples/sector_model.md
     - Which alloy lets the vessel become low level waste?: examples/vessel_material.md
   - Method: method.md
+  - Validation: validation.md
   - Python API: api.md
   # The WebAssembly API page was here; it moves to core's docs, which are not
   # public yet.

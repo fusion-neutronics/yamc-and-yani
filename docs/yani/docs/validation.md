@@ -1,25 +1,31 @@
 # Validation
 
-YANI is run against every open, reproducible benchmark we have found, and the
-results, the scripts that produced them and a figure for every single case are
-published separately:
+YANI is run against every open, reproducible benchmark we have found. Each
+release's results are graded against the measurements and against FISPACT-II's
+published results for the same cases, and every case can be inspected, plotted
+against its references, on the verification and validation site:
 
-**[The verification and validation site](https://fusion-neutronics.github.io/yani-verification-and-validation/)**,
-and [the repository](https://github.com/fusion-neutronics/yani-verification-and-validation)
-it is built from.
+**[The verification and validation site](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/)**,
+built from [the benchmarks repository](https://github.com/fusion-neutronics/yamc-and-yani-verification-and-validation)
+and the records attached to each release.
 
-It is a separate repository because it is a different kind of thing. It holds
-gigabytes of result JSON and hundreds of figures, it takes hours of solving to
-regenerate, and it should be runnable by someone who has never cloned this one.
-Everything there reproduces from a clean checkout with the benchmark data
-committed, so nothing is fetched from the IAEA to check a number.
+The benchmark data, the other codes' results and the grading live in that
+repository; the code that runs YANI on them is this repository's `vv/`, so a
+change to YANI's API is checked against the benchmarks in the same pull request.
 
 ## What is covered
 
-| benchmark | what is measured | cases | data behind another code's published results |
-| --- | --- | ---: | --- |
-| [FNS decay heat](https://fusion-neutronics.github.io/yani-verification-and-validation/benchmarks/fns-decay-heat/) | specific decay heat after a 14 MeV irradiation | 132 | TENDL-2017 |
-| [Effective cross sections](https://fusion-neutronics.github.io/yani-verification-and-validation/benchmarks/effective-cross-sections/) | spectrum-averaged cross sections in 23 neutron fields | 365 | TENDL-2017 |
+| benchmark | what is measured | cases | median difference from the measurement | median difference from FISPACT-II, same data |
+| --- | --- | ---: | ---: | ---: |
+| [FNS decay heat](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/inventory/fns_decay_heat.html) | specific decay heat after a 14 MeV irradiation | 132 | 10.8% | 0.05% |
+| [Effective cross sections](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/inventory/effective_cross_sections.html) | spectrum-averaged cross sections in 23 neutron fields | 365 | 13.3% | 0.28% |
+| [Fission decay heat](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/inventory/fission_decay_heat.html) | decay heat per fission after a burst or a finite irradiation | 13 | 4.3% | none published |
+
+A difference is the mean of |ln(YANI/reference)| over a case's points, as a
+percentage; the table gives the median over the cases. These are from a
+development build of December 2026 (commit `328a526`) with TENDL-2017 cross
+sections and UKAEA's `decay_2012` decay data; the site shows the newest
+release's, and marks every case whose grade moved since the release before.
 
 **FNS decay heat.** JAEA's Fusion Neutronics Source held a 1 g foil in a 14 MeV
 field of about 1.1e10 n/cm²/s, withdrew it, and measured the heat its activation
@@ -35,13 +41,16 @@ solving happens. 89 of the 365 reactions measure an isomeric state directly, so
 for those the branching fraction is not a correction to the answer, it is the
 answer. See [isomeric branching](usage.md#weighted-from-a-solve).
 
-Both come from the IAEA's [CoNDERC](https://nds.iaea.org/conderc/) collection.
-What makes these archives worth building on is that each carries three things
-rather than one: the measurement with its experimental uncertainty, the
-conditions needed to reproduce it (the neutron field as group fluxes, and for
-the decay heat cases the foil composition and mass and the schedule), and
-another code's calculated results for the same cases. So a disagreement can be
-attributed rather than merely noted.
+**Fission decay heat.** The decay heat per fission of U233, U235, U238, Pu239
+and Pu241 after a burst or a finite irradiation in a thermal or fast field, in
+13 experiments, from seconds to days after. It tests the fission yields and the
+decay data of the fission products together.
+
+All three come from the IAEA's [CoNDERC](https://nds.iaea.org/conderc/)
+collection. What makes these archives worth building on is that each carries
+the measurement with its experimental uncertainty and the conditions needed to
+reproduce it, and the first two also another code's calculated results for the
+same cases. So a disagreement can be attributed rather than merely noted.
 
 ## How to read a comparison there
 
@@ -53,11 +62,12 @@ that is evidence both implementations are right. A large win on identical data
 would be evidence that one of them is wrong, and it should be read that way
 rather than celebrated.
 
-**The other lines are a different question.** YANI can be pointed at TENDL-2025,
-JEFF-4.0, ENDF/B-VIII.1, FENDL-3.2d or a mixture assembled subsection by
-subsection, and where one of those tracks the measurement better, that is a
-statement about data rather than about code. Both are worth knowing, they are
-not the same claim, and every page keeps them apart.
+**Other libraries are a different question.** YANI can be pointed at
+TENDL-2025, JEFF-4.0, ENDF/B-VIII.1, FENDL-3.2d or a mixture assembled
+subsection by subsection, and each benchmark lists those it can be run with.
+Where one of them tracks the measurement better, that is a statement about data
+rather than about code. Both are worth knowing, and they are not the same
+claim.
 
 **Where a deviation is shared, it belongs to neither code.** Several foils sit
 tens or hundreds of percent from the measurement in both codes at once. That is
@@ -67,34 +77,33 @@ the evaluation, and no amount of work on either code will move it.
 
 Stated here so it cannot be mistaken for coverage that exists.
 
-- **Every field in both benchmarks is a DT field**, at JAEA-FNS, FNG-Frascati or
-  TU Dresden. There is no fission-spectrum or thermal validation on the site yet.
-- **No foil in either set is fissionable**, so the fission-yield path these
-  benchmarks exercise is none of it, however the yield settings are configured.
+- **Every activation field is a DT field**, at JAEA-FNS, FNG-Frascati or TU
+  Dresden. Thermal and fast fission fields appear only in the fission decay
+  heat benchmark, through the fission yields, not through activation.
 - **Self-shielding** is compared against measurement on a single case.
 - **Displacement damage (dpa)** is not compared against measurement or against
   another code on the site yet.
-- Coverage of the nuclear-data uncertainty machinery is reported per run by
-  `get_data_uncertainty_info`, and the site's methodology page states what the
-  benchmark runs there did and did not propagate. See
+- **Nuclear-data uncertainty** is not propagated in the benchmark runs: the
+  grades compare central values only. See
   [Nuclear-data uncertainty](usage.md#nuclear-data-uncertainty).
 
 If you know of an open, reproducible benchmark that is not covered,
-[raise an issue](https://github.com/fusion-neutronics/yani-verification-and-validation/issues)
-and it will be added with a reproducible script.
+[raise an issue](https://github.com/fusion-neutronics/yamc-and-yani/issues)
+and it will be added.
 
 ## Reproducing it
 
-```bash
-git clone https://github.com/fusion-neutronics/yani-verification-and-validation
-cd yani-verification-and-validation
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+From a checkout of this repository, with YANI built or installed:
 
-python benchmarks/fns_decay_heat/run.py --case Fe
+```bash
+python vv plan --models inventory/fns_decay_heat --libraries tendl-2017+ukdd-2012 --codes yani
 ```
 
-`python tools/run_all.py --plan` says what a full run would do and roughly how
-long it would take, and checks that YANI is installed, the benchmark data is
-present and the disk can hold the nuclear data a full run caches, before running
-any of it.
+```bash
+python vv run --models inventory/fns_decay_heat --libraries tendl-2017+ukdd-2012 --codes yani
+```
+
+`vv plan` says what a run would do and what is already recorded, and `vv run`
+solves it, fetching the benchmark data at the tag `vv/benchmarks.py` pins. The
+release check, `python vv run --release-check yani@<commit>`, grades every case
+and compares each grade with the newest release's. See `vv/README.md`.

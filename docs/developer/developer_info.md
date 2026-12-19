@@ -210,6 +210,9 @@ pull request builds and runs each of those models with a handful of particles
 (`pytest vv/tests`), so an API change that breaks one fails there; see
 `vv/README.md`. The full comparison runs locally rather than in CI, as the
 release check (see [Before tagging a yamc release](#before-tagging-a-yamc-release)).
+Each release's graded results are shown on the
+[V&V site](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/),
+built from that repository and the records attached to the releases.
 The older
 [yamc-verification-and-validation](https://github.com/fusion-neutronics/yamc-verification-and-validation)
 still holds `yamc_verify.core_validation`, which compares these same
