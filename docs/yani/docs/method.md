@@ -93,6 +93,11 @@ way. The linear solve at each pole is therefore done block by block over the
 strongly connected components of the network, in topological order. Blocks
 without a cycle are solved by substitution, and only blocks with a cycle (for
 example a capture followed by a decay back to the parent) use the sparse LU.
+The LU pivots, which can read a short-lived nuclide off the equation of the
+nuclide it decays into and leave it an error the size of rounding the largest
+nuclide in its block. So each LU solve is refined once: the residuals of the
+nuclides' own equations are solved for a correction, which leaves every
+nuclide above about $10^{-25}$ of the atoms within rounding of its own amount.
 
 After the exponential, two adjustments are made:
 

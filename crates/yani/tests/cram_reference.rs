@@ -20,13 +20,13 @@ fn allowed(regime: &str) -> (f64, f64) {
         // relative to its own amount, 7e-15 down to 1e-20 of the network's
         // atoms, and under 5e-41 of them below that.
         "decay" => (2e-13, 1e-39),
-        // A production cycle is one LU solve, whose rounding is shared across
-        // the block: up to 3e-18 of the network's atoms on any nuclide in it,
-        // less than rounding the matrix to doubles moves the exact answer.
-        // Where a step cycles atoms round many times, the largest nuclides
-        // are within 3e-12 of themselves, inside the 3e-11 that rounding
-        // moves them.
-        "irradiation" => (5e-11, 3e-17),
+        // A production cycle is one LU solve, refined once so each nuclide in
+        // it is solved from its own equation: within 6e-12 of its own amount
+        // down to 1e-20 of the network's atoms, and under 2e-35 of them below
+        // that. The 6e-12 is the largest nuclides where a step cycles atoms
+        // round many times, inside the 3e-11 that rounding the matrix to
+        // doubles moves them.
+        "irradiation" => (1e-10, 2e-34),
         other => panic!("no bound for regime {other}"),
     }
 }

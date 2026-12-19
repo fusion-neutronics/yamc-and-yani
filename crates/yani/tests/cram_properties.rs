@@ -69,14 +69,14 @@ const DECAY: Regime = Regime {
 };
 
 /// Irradiation, from 1 µs up, over 1 ms to 100 years. A production cycle is
-/// one block, solved by LU, whose rounding on the longest steps reaches 5e-12
-/// of a nuclide and 2e-17 of the network's atoms.
+/// one block, solved by LU and refined once, whose rounding on the longest
+/// steps reaches 8e-12 of a nuclide and 1e-34 of the network's atoms.
 const IRRADIATION: Regime = Regime {
     shortest: 1e-6,
     reactions: 30,
     steps: &[1e-3, 1.0, 3600.0, 3.15e7, 1.26e9, 3.15e9],
-    rel: 5e-11,
-    abs: 1e-15,
+    rel: 1e-10,
+    abs: 1e-33,
 };
 
 /// A matrix as triplets, and the atoms it starts from.
