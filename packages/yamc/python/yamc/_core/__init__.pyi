@@ -7027,8 +7027,8 @@ class TallyResult:
         r"""
         Figure of merit of the tally total, ``1 / (aggregate_relative_error**2
         * elapsed_secs)``, so it keeps the correlation between bins that one
-        history scores together. Results without the per-history total (MPI
-        runs, results read back with ``from_arrow``) sum the per-bin variances
+        history scores together. Results without the per-history total
+        (results read back with ``from_arrow``) sum the per-bin variances
         instead, which overstates it for a mesh tally.
         """
     @property

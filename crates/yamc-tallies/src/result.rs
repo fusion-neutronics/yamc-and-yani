@@ -908,8 +908,8 @@ impl TallyResult {
         // per-history total, which keeps the correlation between bins that one
         // history scores together. Summing the per-bin variances as if the bins
         // were independent overstated it three to four times on a mesh tally.
-        // Results without the per-history total (MPI runs, results read back
-        // from Arrow) still fall back to that sum.
+        // Results without the per-history total (results read back from
+        // Arrow) still fall back to that sum.
         let rel_total = if self.agg.n >= 2 {
             self.aggregate_relative_error()
         } else {

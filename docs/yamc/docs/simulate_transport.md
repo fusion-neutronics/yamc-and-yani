@@ -247,7 +247,7 @@ import yamc
 results = model.simulate_transport(total_particles=1_000_000)  # every rank of MPI.COMM_WORLD
 ```
 
-Tallies are combined across ranks once, at the end of the run: rank 0 folds every rank's statistics in rank order and broadcasts them, so every rank returns the same result. Read and save results on rank 0 (check ``yamc.parallel.mpi_rank() == 0``); ``yamc.combine_results`` refuses a result from any other rank, since combining two ranks' copies would count the run twice. The tally-level reliability statistics (the ``aggregate_*`` values, the score PDF and the checks built on them) are not gathered across ranks yet, so they are reported for single-process runs only.
+Tallies are combined across ranks once, at the end of the run: rank 0 folds every rank's statistics in rank order and broadcasts them, so every rank returns the same result. Read and save results on rank 0 (check ``yamc.parallel.mpi_rank() == 0``); ``yamc.combine_results`` refuses a result from any other rank, since combining two ranks' copies would count the run twice. The tally-level reliability statistics (the ``aggregate_*`` values, the score PDF and the checks built on them) fold across ranks too, and are those of all the histories: a run on two ranks gives the serial run's to rounding.
 
 Each history's random numbers depend only on the base seed and its global index, not on the thread, chunk or rank that runs it, so the same histories run whatever the rank count; merged statistics can differ in the last bits, since the fold order changes with it.
 
