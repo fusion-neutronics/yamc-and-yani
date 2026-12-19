@@ -24,6 +24,8 @@ use super::cad::{assemble_face_meshes, cad_mesh_to_arrow};
 enum Tags {
     /// The name of the product that holds it.
     Names,
+    /// The name of the assembly instance that places it.
+    Instances,
     /// The name of the material the file gives it.
     Materials,
     /// One tag per solid, in file order.
@@ -52,8 +54,9 @@ struct Meshed {
 ///     tolerance (float): Chordal deflection of the mesh, cm.
 ///     angular_tolerance (float): Angular deflection of the mesh, radians.
 ///     material_tags (str | list[str]): ``"step_names"`` tags each solid with the name of the
-///         product holding it, ``"step_materials"`` with the material the file gives it, and a
-///         list gives one tag per solid in file order.
+///         product holding it, ``"step_instances"`` with the name of the assembly instance that
+///         places it, ``"step_materials"`` with the material the file gives it, and a list gives
+///         one tag per solid in file order.
 ///     boundary_tags (dict[str, list[int] | str] | None): Boundary conditions by name, each to
 ///         1-based surface ids or to ``"exterior"`` for the faces only one solid has.
 ///     check_overlaps (bool): Look for solids whose meshes overlap deeper than twice the
@@ -97,10 +100,12 @@ pub fn springrep_mesh_step<'py>(
     let tags = if let Ok(mode) = material_tags.extract::<String>() {
         match mode.as_str() {
             "step_names" => Tags::Names,
+            "step_instances" => Tags::Instances,
             "step_materials" => Tags::Materials,
             other => {
                 return Err(PyValueError::new_err(format!(
-                    "material_tags must be 'step_names', 'step_materials' or a list, got {other:?}"
+                    "material_tags must be 'step_names', 'step_instances', 'step_materials' or a \
+                     list, got {other:?}"
                 )));
             }
         }
@@ -188,12 +193,32 @@ fn read(step: &[u8], tags: &Tags) -> PyResult<(Vec<springrep::topo::Brep>, Vec<S
             .map(|(i, b)| {
                 b.name
                     .clone()
-                    .filter(|n| !n.is_empty())
-                    .or_else(|| b.instance.last().cloned())
+                    .filter(|n| !n.trim().is_empty())
                     .ok_or_else(|| {
                         PyValueError::new_err(format!(
-                            "solid {} of the STEP file has no name: pass a list of material_tags",
+                            "solid {} of the STEP file has no product name: use \
+                         material_tags='step_instances', 'step_materials' or a list",
                             i + 1
+                        ))
+                    })
+            })
+            .collect::<PyResult<_>>()?,
+        // The instance that places the solid's own product, the last on the route from the root.
+        Tags::Instances => import
+            .bodies
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                b.instance
+                    .last()
+                    .filter(|n| !n.trim().is_empty())
+                    .cloned()
+                    .ok_or_else(|| {
+                        PyValueError::new_err(format!(
+                            "solid {} of the STEP file ({}) is not placed by an assembly \
+                             instance: use material_tags='step_names', 'step_materials' or a list",
+                            i + 1,
+                            b.name.as_deref().unwrap_or("unnamed")
                         ))
                     })
             })
@@ -206,7 +231,7 @@ fn read(step: &[u8], tags: &Tags) -> PyResult<(Vec<springrep::topo::Brep>, Vec<S
                 b.material.as_ref().map(|m| m.name.clone()).ok_or_else(|| {
                     PyValueError::new_err(format!(
                         "solid {} of the STEP file ({}) has no material: use \
-                         material_tags='step_names' or a list",
+                         material_tags='step_names', 'step_instances' or a list",
                         i + 1,
                         b.name.as_deref().unwrap_or("unnamed")
                     ))
@@ -214,6 +239,15 @@ fn read(step: &[u8], tags: &Tags) -> PyResult<(Vec<springrep::topo::Brep>, Vec<S
             })
             .collect::<PyResult<_>>()?,
     };
+    // Every solid needs a material, or void where `materials` leaves its tag out: a solid with
+    // no tag has neither, whichever way the tags were given.
+    if let Some(i) = tags.iter().position(|t| t.trim().is_empty()) {
+        return Err(PyValueError::new_err(format!(
+            "solid {} of the STEP file has an empty material tag: give every solid a tag, one \
+             that materials leaves out for void",
+            i + 1
+        )));
+    }
     let parts: Vec<_> = import
         .bodies
         .iter()

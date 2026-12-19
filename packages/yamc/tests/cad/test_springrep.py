@@ -7,6 +7,7 @@ curved solids.
 
 import math
 import os
+import re
 
 import pytest
 
@@ -99,6 +100,32 @@ def test_from_step_reads_names_materials_and_units(tmp_path):
         open(path, "rb").read(), {"steel": _steel()}, material_tags="step_materials"
     )
     assert from_bytes.volume_measures == by_material.volume_measures
+
+
+def test_from_step_tags_by_instance_only_when_asked(tmp_path):
+    text = open(_step(_two_boxes(), tmp_path)).read()
+    # The left box's product loses its name and id, and the instance placing it is renamed.
+    # cadquery numbers instance ids across the exports of a process, so any id is matched.
+    for pattern, replacement in [
+        (r"PRODUCT\('left','left'", "PRODUCT('',''"),
+        (r"(NEXT_ASSEMBLY_USAGE_OCCURRENCE\('[^']*',)'left'", r"\1'left_box'"),
+    ]:
+        text, n = re.subn(pattern, replacement, text)
+        assert n == 1
+    with pytest.raises(ValueError, match="solid 1 of the STEP file has no product name"):
+        yamc.MeshGeometry.from_step(text.encode(), {"steel": _steel()})
+    geometry = yamc.MeshGeometry.from_step(
+        text.encode(), {"left_box": _steel()}, material_tags="step_instances"
+    )
+    assert geometry.volume_names == ["left_box", "right"]
+
+
+def test_every_solid_needs_a_material_tag(tmp_path):
+    path = _step(_two_boxes(), tmp_path)
+    with pytest.raises(ValueError, match="solid 1 of the STEP file has an empty material tag"):
+        yamc.MeshGeometry.from_step(path, {"right": _steel()}, material_tags=["", "right"])
+    with pytest.raises(ValueError, match="solid 2 of the STEP file has an empty material tag"):
+        yamc.MeshGeometry.from_cadquery(_two_boxes(), {"left": _steel()}, material_tags=["left", " "])
 
 
 def test_length_unit_scales_a_cadquery_assembly():

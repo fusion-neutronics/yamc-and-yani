@@ -3540,8 +3540,9 @@ class MeshGeometry:
                 its tag. A volume left out is void.
             material_tags (list[str] | str): How each solid is tagged:
                 ``"step_names"`` (default) uses the name of the product holding
-                it, ``"step_materials"`` the material the file gives it, or a
-                list gives one tag per solid in file order.
+                it, ``"step_instances"`` the name of the assembly instance that
+                places it, ``"step_materials"`` the material the file gives it,
+                or a list gives one tag per solid in file order.
             tet_volumes (list[str] | None): As for :meth:`from_cadquery`.
             target_edge_length (float | dict[str, float] | None): As for
                 :meth:`from_cadquery`.
@@ -12311,8 +12312,9 @@ def springrep_mesh_step(step: bytes, cm_per_file_mm: builtins.float, tolerance: 
         tolerance (float): Chordal deflection of the mesh, cm.
         angular_tolerance (float): Angular deflection of the mesh, radians.
         material_tags (str | list[str]): ``"step_names"`` tags each solid with the name of the
-            product holding it, ``"step_materials"`` with the material the file gives it, and a
-            list gives one tag per solid in file order.
+            product holding it, ``"step_instances"`` with the name of the assembly instance that
+            places it, ``"step_materials"`` with the material the file gives it, and a list gives
+            one tag per solid in file order.
         boundary_tags (dict[str, list[int] | str] | None): Boundary conditions by name, each to
             1-based surface ids or to ``"exterior"`` for the faces only one solid has.
         check_overlaps (bool): Look for solids whose meshes overlap deeper than twice the

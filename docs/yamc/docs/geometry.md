@@ -759,7 +759,7 @@ The CAD should be clean and watertight so that it meshes correctly and works in 
 
 ### A STEP file
 
-A STEP file from any CAD tool goes straight to ``from_step``. Its length unit is read from the file. The volumes are named after the products holding each solid, or after the materials the file gives them:
+A STEP file from any CAD tool goes straight to ``from_step``. Its length unit is read from the file. The volumes are named after the products holding each solid (``material_tags="step_names"``, the default), the assembly instances placing them (``"step_instances"``), or the materials the file gives them (``"step_materials"``):
 
 <!-- doctest: skip -->
 ```python

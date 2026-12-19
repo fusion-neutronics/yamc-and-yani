@@ -597,8 +597,9 @@ impl PyMeshGeometry {
     ///         its tag. A volume left out is void.
     ///     material_tags (list[str] | str): How each solid is tagged:
     ///         ``"step_names"`` (default) uses the name of the product holding
-    ///         it, ``"step_materials"`` the material the file gives it, or a
-    ///         list gives one tag per solid in file order.
+    ///         it, ``"step_instances"`` the name of the assembly instance that
+    ///         places it, ``"step_materials"`` the material the file gives it,
+    ///         or a list gives one tag per solid in file order.
     ///     tet_volumes (list[str] | None): As for :meth:`from_cadquery`.
     ///     target_edge_length (float | dict[str, float] | None): As for
     ///         :meth:`from_cadquery`.
