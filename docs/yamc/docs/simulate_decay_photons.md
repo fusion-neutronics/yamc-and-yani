@@ -383,7 +383,7 @@ the single-model run, only the decay photons score, not the photons they make
 their prompt photons do. Runs on the CPU, under MPI too (N1S and R2S alike):
 the histories are split across ranks by global index, so a run on any number
 of ranks gives the serial answer. Making windows for the schedule
-(``generate_decay_photon_weight_windows``) still runs on one process. Where the dose is
+(``model.generate_weight_windows(schedule=...)``) still runs on one process. Where the dose is
 deep (behind a shield, far from the activated parts), weight windows made for
 the schedule speed it up: see [Weight windows](#weight-windows).
 
@@ -394,16 +394,17 @@ layouts, since a single-model run cannot follow them.
 
 ### Weight windows
 
-``yamc.generate_decay_photon_weight_windows`` makes weight windows for one
-model, schedule and set of tallies, and ``weight_windows=`` runs the dose
-under them:
+``model.generate_weight_windows``, given the schedule and the tallies, makes
+weight windows for them, and the dose runs under them from the model's
+``variance_reduction``:
 
 <!-- doctest: skip -->
 ```python
-windows = yamc.generate_decay_photon_weight_windows(
-    machine, schedule, tallies=[worker], max_runtime=(5, "min"))
+windows = machine.generate_weight_windows(
+    schedule=schedule, tallies=[worker], max_runtime=(5, "min"))
+machine.variance_reduction = windows
 dose = yamc.simulate_decay_photons(machine, schedule, tallies=[worker],
-                                   max_runtime=(1, "h"), weight_windows=windows)
+                                   max_runtime=(1, "h"))
 windows.to_arrow("sdr_windows.arrow")  # reuse them for the same schedule
 ```
 
@@ -415,8 +416,9 @@ full weight. The windows aim at every step's dose in every tally bin to the
 same relative error. The mean is unchanged; only the error and the cost per
 history change. ``max_runtime`` (or ``total_particles``) is the generation's
 whole budget: a few minutes, more for a large model. Windows serve only a
-schedule whose steps sit in the same layouts, the model must carry none of its
-own, and they are for N1S only.
+schedule whose steps sit in the same layouts, not beside windows for one
+geometry, and N1S only: ``simulate_transport`` and ``method="r2s"`` refuse a
+model that carries them.
 
 Whether the budget was enough shows in
 ``windows.generation["importance"]["resolved_score_share"]``: per window (its
@@ -470,7 +472,7 @@ dose there is unmeasured, not zero. ``diagnose()`` also says what the windows di
 <!-- doctest: skip -->
 ```python
 dose = yamc.simulate_decay_photons(machine, schedule, tallies=[worker],
-                                   max_runtime=(1, "h"), weight_windows=windows)
+                                   max_runtime=(1, "h"))
 for f in dose["worker"].diagnose():
     print(f["code"], f["values"].get("step"), f["message"], f["suggest"])
 ```
@@ -589,8 +591,8 @@ early scores the histories it reached.
 - ``yamc.Pulse(rate, duration, source=None, flux_standard_deviation=None, flux_covariance=None, layout=None)``: an irradiation campaign. ``duration`` is seconds or a ``(value, unit)`` tuple (units: s and its prefixes such as ms, min, h, d, and a for a year, the annum; the same time units tally results take). ``source`` is the NeutronSource for transport and SDR. ``Model.simulate_transmutation`` may omit it and transports the model's source; ``Material.transmute`` needs one whose energy is a ``Histogram``, and there ``rate`` is the total flux in n/cm^2/s, and ``flux_standard_deviation`` or ``flux_covariance`` its uncertainty (see [Materials](materials.md)).
   ``layout`` places the model's bodies during the pulse, for ``simulate_decay_photons``: ``{body or name: None, (dx, dy, dz) or a 4x4 matrix}``, relative to where each body was built; ``None`` keeps the previous step's. ``.layout`` returns it as ``{name: None or 4x4 matrix}``.
 - ``yamc.Cooldown(duration, layout=None)``: a cooling step (no source); ``layout`` as for ``Pulse``.
-- ``yamc.simulate_decay_photons(model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, weight_windows=None, data_uncertainty=None)``: what the decay photons of ``model`` score (a dose, flux, spectrum, heating) over a schedule whose steps may move or take out its bodies, in ``tallies`` that each have ``particle="photon"``; returns ``{tally name: DoseResult}`` with one row per step; with N1S, each has ``.variance_of_variance`` and ``.diagnose()`` ([Is the result to be trusted?](#is-the-result-to-be-trusted)). ``method="n1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s). ``weight_windows`` (N1S only) are [Weight windows](#weight-windows) made for the schedule. ``data_uncertainty`` adds ``.data_standard_deviation`` / ``.total_standard_deviation`` / ``.data_uncertainty_info`` ([Nuclear-data uncertainty on the dose](#nuclear-data-uncertainty-on-the-dose)).
-- ``yamc.generate_decay_photon_weight_windows(model, schedule, tallies, total_particles=None, seed=1, threads=None, max_runtime=None)``: a ``DecayPhotonWeightWindows`` for ``simulate_decay_photons(weight_windows=...)``; ``.generation``, ``.diagnose()``, ``.step_weights``, ``.window(particle, step)``, ``.to_arrow(path)``, ``DecayPhotonWeightWindows.from_arrow(source)``.
+- ``yamc.simulate_decay_photons(model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, data_uncertainty=None)``: what the decay photons of ``model`` score (a dose, flux, spectrum, heating) over a schedule whose steps may move or take out its bodies, in ``tallies`` that each have ``particle="photon"``; returns ``{tally name: DoseResult}`` with one row per step; with N1S, each has ``.variance_of_variance`` and ``.diagnose()`` ([Is the result to be trusted?](#is-the-result-to-be-trusted)). ``method="n1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s). With N1S it runs under the model's ``variance_reduction``, windows made for the schedule included ([Weight windows](#weight-windows)). ``data_uncertainty`` adds ``.data_standard_deviation`` / ``.total_standard_deviation`` / ``.data_uncertainty_info`` ([Nuclear-data uncertainty on the dose](#nuclear-data-uncertainty-on-the-dose)).
+- ``model.generate_weight_windows(schedule=schedule, tallies=tallies, total_particles=None, seed=1, threads=None, max_runtime=None)``: a ``DecayPhotonWeightWindows``, to put on the model (``model.variance_reduction = windows``) for ``simulate_decay_photons``; ``.generation``, ``.diagnose()``, ``.step_weights``, ``.window(particle, step)``, ``.to_arrow(path)``, ``DecayPhotonWeightWindows.from_arrow(source)``.
 - ``yamc.PulseSchedule([steps...])``: the timeline; ``.sources`` lists its distinct sources, ``len(schedule)`` its step count.
 - ``schedule.time_correct_tally(results, steps=None, data_uncertainty=None)``: returns a ``DoseResult`` with ``.mean`` / ``.standard_deviation`` / ``.by_nuclide`` / ``.times``, and ``.data_standard_deviation`` / ``.total_standard_deviation`` / ``.data_uncertainty_info`` when ``data_uncertainty`` is given.
 

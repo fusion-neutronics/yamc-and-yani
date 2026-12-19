@@ -1698,9 +1698,11 @@ per collision. On a 40 cm steel slab such windows ran at 25x analog at
 shutdown and 39x a year after it, against 35x and 195x for windows made for
 the schedule, which weigh each emitter by its time correction, and
 ``windows.diagnose()`` notes this (``decay_photons_not_time_corrected``).
-For ``yamc.simulate_decay_photons`` (a schedule over one model, its bodies
-moved between steps) the windows are made for the schedule instead: see
-[Shutdown dose windows](#shutdown-dose-windows-simulate_decay_photons).
+Given the schedule, ``model.generate_weight_windows(schedule=schedule,
+tallies=tallies)`` makes windows for it instead, for
+``yamc.simulate_decay_photons``, which gives the time-corrected dose of every
+step of the same model directly, whether its bodies move between steps or
+not: see [Shutdown dose windows](#shutdown-dose-windows-simulate_decay_photons).
 
 One caveat: reducing material density for the DeGVR passes lowers the activation
 rate as well as the attenuation, so the decay-photon source scales with density
@@ -1717,15 +1719,23 @@ schedule (``yamc.simulate_decay_photons``, see
 moves neutrons in each irradiated layout and copies of their decay photons in
 each observed one, and a copy's score counts towards each step's dose times
 its radionuclide's time correction factor. Its windows are generated for the
-schedule:
+schedule, by ``generate_weight_windows`` given the schedule and the dose's
+tallies, and the run takes them from the model:
 
 <!-- doctest: skip -->
 ```python
-windows = yamc.generate_decay_photon_weight_windows(
-    machine, schedule, tallies=[worker], max_runtime=(5, "min"))
+machine.variance_reduction = machine.generate_weight_windows(
+    schedule=schedule, tallies=[worker], max_runtime=(5, "min"))
 dose = yamc.simulate_decay_photons(machine, schedule, tallies=[worker],
-                                   max_runtime=(1, "h"), weight_windows=windows)
+                                   max_runtime=(1, "h"))
 ```
+
+Only that run uses them: ``simulate_transport`` refuses a model that carries
+them, as only the dose run knows the schedule a decay photon's weight counts
+for, and so, for now, does ``method="r2s"``. For one model that never changes,
+``simulate_decay_photons`` gives what a single-model run
+(``use_decay_photons=True``) and ``schedule.time_correct_tally`` give, with
+the same standard error, so it is the run to make windows for.
 
 They differ from a model's windows in three ways.
 
@@ -1791,11 +1801,13 @@ Generation runs, within the budget:
 
 The arguments:
 
-- ``model``, ``schedule``, ``tallies``: as given to ``simulate_decay_photons``.
-  The model must carry no weight windows of its own, and the windows serve
-  only a schedule whose steps sit in the same layouts, every body placed,
-  moved or taken out alike (its rates and durations may change; the windows
-  then aim less well, never wrongly).
+- ``schedule``, ``tallies``: as given to ``simulate_decay_photons``. The
+  windows serve only a schedule whose steps sit in the same layouts, every
+  body placed, moved or taken out alike (its rates and durations may change;
+  the windows then aim less well, never wrongly). Windows the model already
+  carries are not used, as without a schedule. ``generator`` and
+  ``relative_error`` are not used either: the mesh and energy groups are
+  chosen from the model, and the generation stops on its budget.
 - ``total_particles``: histories in place of, or as well as, ``max_runtime``:
   a quarter for the pilot, the rest for the importance run, a quarter of
   that for its first part (the flux windows take what DeGVR needs).
@@ -1842,11 +1854,12 @@ windows.window("photon", 3)   # the photon WeightWindowBounds in step 3's layout
 windows.window("neutron", 0)  # None in a layout no pulse irradiates
 windows.to_arrow("sdr_windows.arrow")
 windows = yamc.DecayPhotonWeightWindows.from_arrow("sdr_windows.arrow")
+machine.variance_reduction = windows
 ```
 
 The dose run refuses windows made for another schedule (other steps, or a
-body placed, moved or taken out otherwise in a step), a model that carries
-windows of its own, and ``method="r2s"``. Each tally's result says what the
+body placed, moved or taken out otherwise in a step), and the model refuses
+them beside windows for one geometry (``WeightWindowBounds``). Each tally's result says what the
 windows did in the run and which steps a few histories carry, with what to
 change (``dose["worker"].diagnose()``; see
 [Is the result to be trusted?](simulate_decay_photons.md#is-the-result-to-be-trusted)).

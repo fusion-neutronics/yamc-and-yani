@@ -60,7 +60,7 @@ use crate::geometry::backend::GeometryKind;
 use crate::geometry::body::{Motion, Placement};
 use crate::model::{Model, TransportSettings};
 use crate::shutdown_dose_windows::DoseWindows;
-use crate::variance_reduction::WeightWindowBounds;
+use crate::variance_reduction::{VarianceReduction, WeightWindowBounds};
 use yani_transmute::uncertainty::DataUncertainty;
 
 /// Where the named bodies sit in one configuration, each relative to where
@@ -1074,11 +1074,9 @@ pub(crate) fn check_inputs(
 /// One transport run: `settings.total_particles` histories (each one source
 /// neutron per irradiation stage), or as many as `settings.max_runtime`
 /// allows. See the module docs for the method. `model` is not modified.
-/// `windows`, made for this schedule by
-/// [`crate::shutdown_dose_windows::generate_decay_photon_weight_windows`],
-/// are its weight windows; the model must then carry none of its own.
-/// Without them the run uses the model's, if any.
-#[allow(clippy::too_many_arguments)]
+/// It runs under the model's weight windows: those made for this schedule by
+/// [`crate::shutdown_dose_windows::generate_decay_photon_weight_windows`]
+/// ([`Model::dose_windows`]), or windows made for one geometry, or none.
 pub fn simulate_decay_photons(
     model: &Model,
     configurations: &[Layout],
@@ -1086,7 +1084,6 @@ pub fn simulate_decay_photons(
     steps: &[Step],
     tallies: &[Arc<Tally>],
     settings: &TransportSettings,
-    windows: Option<&DoseWindows>,
     data: Option<&DataUncertainty>,
 ) -> Result<ShutdownDose, String> {
     check_inputs(configurations.len(), steps, tallies, settings)?;
@@ -1104,17 +1101,22 @@ pub fn simulate_decay_photons(
         None => (settings.clone(), None),
     };
     let settings = &settings;
+    let windows = model.dose_windows();
     if let Some(w) = windows {
         w.check_schedule(configurations, steps)?;
         if !model.weight_windows().is_empty() {
             return Err(
-                "the model carries weight windows as well as the shutdown dose \
-                        windows given: take them off the model (model.variance_reduction)"
+                "the model carries weight windows for one geometry as well as windows made \
+                 for a shutdown dose schedule: keep one (model.variance_reduction)"
                     .into(),
             );
         }
     }
     let (mut model, plan) = dose_model(model, configurations, sources, steps, tallies)?;
+    // The run's own passes take the schedule's windows from `options`.
+    model
+        .variance_reduction
+        .retain(|v| !matches!(v, VarianceReduction::DoseWindows(_)));
     let mut out = None;
     model.run_staged(
         settings,
