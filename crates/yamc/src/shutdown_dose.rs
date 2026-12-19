@@ -656,7 +656,7 @@ const NO_PARENT: u32 = u32::MAX;
 const BIRTH_ROULETTE: u32 = u32::MAX - 1;
 const BIRTH_STREAMS: u32 = u32::MAX - 2;
 const BIRTH_SPLIT_FIRST: u32 = u32::MAX - 1_000_000;
-const BIRTH_AIM: u32 = BIRTH_SPLIT_FIRST;
+pub(crate) const BIRTH_AIM: u32 = BIRTH_SPLIT_FIRST;
 const BIRTH_DISPLACE: u32 = BIRTH_SPLIT_FIRST - 1_000_000;
 
 /// What aims a decay photon's copy where it is born (see
@@ -837,63 +837,17 @@ impl DoseSetup<'_> {
     }
 
     /// Bank `copy` (to be transported on stream `seed`) after its window
-    /// `ww` has acted on it where it is born: split into parts on streams
-    /// derived from `seed`, or rouletted on a draw from it. The derivations
-    /// are the same in every view, so the copies of one photon keep sharing
-    /// their random numbers.
+    /// `ww` has acted on it where it is born, its weight counting for its
+    /// class's factor (see [`check_at_birth`]).
     fn check_at_birth(
         &self,
         ww: &WeightWindowBounds,
-        mut copy: Particle,
+        copy: Particle,
         seed: u32,
         bank: &mut ParticleBank,
     ) {
-        let bounds = ww
-            .locate(copy.position, copy.energy)
-            .and_then(|b| ww.bounds_toward(b, copy.position, copy.direction));
-        let Some((lower, upper)) = bounds else {
-            bank.record_ww_no_window();
-            bank.add_source_particle(copy, seed);
-            return;
-        };
         let f = self.factor(copy.decay_class);
-        let (lower, upper) = (lower / f, upper / f);
-        let w = copy.weight;
-        if w > upper {
-            let needed = (w / upper).ceil();
-            let target = (needed as u64).clamp(1, ww.max_split as u64);
-            let left = crate::transport::WW_SPLIT_BUDGET_PER_HISTORY
-                .saturating_sub(bank.ww_splits()) as u64;
-            let n = target
-                .min(1 + left)
-                .min(u64::from(BIRTH_STREAMS - BIRTH_SPLIT_FIRST));
-            bank.record_ww_split(
-                (n - 1) as usize,
-                (target - n) as usize,
-                needed > ww.max_split as f64,
-            );
-            copy.weight = w / n as f64;
-            for i in 1..n as u32 {
-                let part = yamc_rng::secondary_seed(seed, BIRTH_SPLIT_FIRST - i);
-                bank.add_source_particle(copy.clone(), part);
-            }
-            bank.add_source_particle(copy, seed);
-        } else if w <= lower {
-            let survive = (w * ww.max_split as f64).min(ww.survival_factor * lower);
-            let xi = crate::util::fast_rng::FastRng::new(yamc_rng::expand_seed(
-                yamc_rng::secondary_seed(seed, BIRTH_ROULETTE),
-            ))
-            .random();
-            let survived = xi < w / survive;
-            bank.record_ww_roulette(survived);
-            if survived {
-                copy.weight = survive;
-                bank.add_source_particle(copy, seed);
-            }
-        } else {
-            bank.record_ww_in_window();
-            bank.add_source_particle(copy, seed);
-        }
+        check_at_birth(ww, copy, f, seed, bank);
     }
 
     /// The stage count.
@@ -1066,6 +1020,66 @@ pub(crate) fn check_inputs(
         return Err("the schedule irradiates nothing: no pulse has a positive rate".into());
     }
     Ok(())
+}
+
+/// Bank `particle` (to be transported on stream `seed`) after its window
+/// `ww` has acted on it where it is born, its weight counting `factor` times
+/// against the window: split into parts on streams derived from `seed`, or
+/// rouletted on a draw from it. The derivations depend on `seed` alone, so
+/// the copies of one decay photon in several views keep sharing their
+/// random numbers.
+pub(crate) fn check_at_birth(
+    ww: &WeightWindowBounds,
+    mut particle: Particle,
+    factor: f64,
+    seed: u32,
+    bank: &mut ParticleBank,
+) {
+    let bounds = ww
+        .locate(particle.position, particle.energy)
+        .and_then(|b| ww.bounds_toward(b, particle.position, particle.direction));
+    let Some((lower, upper)) = bounds else {
+        bank.record_ww_no_window();
+        bank.add_source_particle(particle, seed);
+        return;
+    };
+    let (lower, upper) = (lower / factor, upper / factor);
+    let w = particle.weight;
+    if w > upper {
+        let needed = (w / upper).ceil();
+        let target = (needed as u64).clamp(1, ww.max_split as u64);
+        let left =
+            crate::transport::WW_SPLIT_BUDGET_PER_HISTORY.saturating_sub(bank.ww_splits()) as u64;
+        let n = target
+            .min(1 + left)
+            .min(u64::from(BIRTH_STREAMS - BIRTH_SPLIT_FIRST));
+        bank.record_ww_split(
+            (n - 1) as usize,
+            (target - n) as usize,
+            needed > ww.max_split as f64,
+        );
+        particle.weight = w / n as f64;
+        for i in 1..n as u32 {
+            let part = yamc_rng::secondary_seed(seed, BIRTH_SPLIT_FIRST - i);
+            bank.add_source_particle(particle.clone(), part);
+        }
+        bank.add_source_particle(particle, seed);
+    } else if w <= lower {
+        let survive = (w * ww.max_split as f64).min(ww.survival_factor * lower);
+        let xi = crate::util::fast_rng::FastRng::new(yamc_rng::expand_seed(
+            yamc_rng::secondary_seed(seed, BIRTH_ROULETTE),
+        ))
+        .random();
+        let survived = xi < w / survive;
+        bank.record_ww_roulette(survived);
+        if survived {
+            particle.weight = survive;
+            bank.add_source_particle(particle, seed);
+        }
+    } else {
+        bank.record_ww_in_window();
+        bank.add_source_particle(particle, seed);
+    }
 }
 
 /// Simulate the shutdown dose rate over `steps` by N1S, the machine being

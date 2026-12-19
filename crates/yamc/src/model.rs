@@ -5813,6 +5813,14 @@ impl Model {
                 photon_sight_from_neighbours: !self.generation_pass,
             };
             let transport_ctx = &transport_ctx;
+            // The photon window an R2S decay photon (a cell source's) meets
+            // where it is born.
+            let birth_window = cell_source.and_then(|_| {
+                weight_window_refs
+                    .iter()
+                    .copied()
+                    .find(|w| w.particle == yamc_particle::particle::ParticleType::Photon)
+            });
             // The same without tallies, for the walks of a shutdown dose run
             // that score nothing (its neutrons).
             let quiet_ctx = TransportCtx {
@@ -6098,7 +6106,35 @@ impl Model {
                                     {
                                         particle.replica = Some(r.source_state());
                                     }
-                                    particle_bank.add_source_particle(particle, source_seed);
+                                    match birth_window {
+                                        // An R2S decay photon, emitted evenly over
+                                        // directions, is aimed where it is born and
+                                        // meets its window there, as a shutdown dose
+                                        // run's decay-photon copies are and do.
+                                        Some(ww) => {
+                                            let mut aim_rng = FastRng::new(yamc_rng::expand_seed(
+                                                yamc_rng::secondary_seed(
+                                                    source_seed,
+                                                    crate::shutdown_dose::BIRTH_AIM,
+                                                ),
+                                            ));
+                                            crate::transport::aim_even_emission(
+                                                transport_ctx,
+                                                &mut particle,
+                                                &mut aim_rng,
+                                            );
+                                            crate::shutdown_dose::check_at_birth(
+                                                ww,
+                                                particle,
+                                                1.0,
+                                                source_seed,
+                                                &mut particle_bank,
+                                            );
+                                        }
+                                        None => {
+                                            particle_bank.add_source_particle(particle, source_seed)
+                                        }
+                                    }
                                 }
                                 // The shutdown dose stage whose neutron the
                                 // bank holds.

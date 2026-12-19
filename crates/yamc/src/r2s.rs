@@ -76,6 +76,7 @@ use crate::shutdown_dose::{
 };
 use crate::track::NoOpTracker;
 use crate::util::fast_rng::FastRng;
+use crate::variance_reduction::{VarianceReduction, WeightWindowBounds};
 use yamc_source::source::ParticleSource;
 use yani_transmute::uncertainty::{DataUncertainty, Source};
 
@@ -100,6 +101,9 @@ pub const GROUPS: &str = "VITAMIN-J-175";
 const TRANSMUTE_BATCH: usize = 256;
 /// Rejected positions before a region is declared too thin to sample in.
 const MAX_REJECTIONS: usize = 1_000_000;
+/// Decay photons drawn per step to scale shutdown dose windows' photon
+/// window for the step's photons (see [`CellDecaySource::scaled`]).
+const SCALE_BIRTHS: usize = 4096;
 
 /// A radionuclide's decay photons: one spectrum per continuum and one for its
 /// lines, picked by their share of its emission rate per atom.
@@ -266,6 +270,54 @@ impl<'a> CellDecaySource<'a> {
 
     /// One decay photon; `ids` maps `parents` to the run's nuclide ids.
     pub(crate) fn sample<R: rand::Rng>(&self, rng: &mut R, ids: &[NuclideId]) -> Particle {
+        let (mut p, i, em) = self.draw(rng);
+        p.parent_nuclide = Some(ids[em as usize]);
+        p.decay_class = u32::from(em);
+        p.replica = self.ratios.get(i).cloned();
+        p
+    }
+
+    /// `window`, made for photons of any weight in units of its own, scaled
+    /// for these photons, each born at unit weight. As with CADIS, the
+    /// scale puts a photon born where the importance (one over the window)
+    /// is its mean over the source at its survival weight: the factor is
+    /// the mean of `1 / (survival_factor * lower)` over [`SCALE_BIRTHS`]
+    /// photons drawn on a stream from `seed`, those born outside every
+    /// window not counted. `None` when none was born in a window.
+    fn scaled(&self, window: &WeightWindowBounds, seed: u64) -> Option<WeightWindowBounds> {
+        let mut rng = FastRng::new(seed);
+        let (mut sum, mut n) = (0.0, 0usize);
+        for _ in 0..SCALE_BIRTHS {
+            let (p, _, _) = self.draw(&mut rng);
+            if let Some((lower, _)) = window
+                .locate(p.position, p.energy)
+                .and_then(|b| window.bounds_near(b, p.position))
+                .filter(|(l, _)| *l > 0.0)
+            {
+                sum += 1.0 / (window.survival_factor * lower);
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return None;
+        }
+        let factor = sum / n as f64;
+        if !(factor.is_finite() && factor > 0.0) {
+            return None;
+        }
+        let mut out = window.clone();
+        for (l, u) in out.lower_bounds.iter_mut().zip(out.upper_bounds.iter_mut()) {
+            if *l >= 0.0 {
+                *l *= factor;
+                *u *= factor;
+            }
+        }
+        Some(out)
+    }
+
+    /// One decay photon without its emitter's labels, with the index of
+    /// its (region, emitter) entry and the emitter.
+    fn draw<R: rand::Rng>(&self, rng: &mut R) -> (Particle, usize, u16) {
         let t = rng.random::<f64>() * self.total();
         let i = self.entries.partition_point(|e| e.2 <= t);
         let i = i.min(self.entries.len() - 1);
@@ -301,10 +353,7 @@ impl<'a> CellDecaySource<'a> {
         p.configuration = self.to as u16;
         p.particle_type = ParticleType::Photon;
         p.weight = 1.0;
-        p.parent_nuclide = Some(ids[em as usize]);
-        p.decay_class = u32::from(em);
-        p.replica = self.ratios.get(i).cloned();
-        p
+        (p, i, em)
     }
 }
 
@@ -1162,13 +1211,6 @@ pub fn simulate_r2s(
     mesh: Option<&R2sMesh>,
     data: Option<&DataUncertainty>,
 ) -> Result<ShutdownDose, String> {
-    if model.dose_windows().is_some() {
-        return Err(
-            "R2S does not run under weight windows made for a shutdown dose schedule: \
-                    take them off (model.variance_reduction), or run method=\"n1s\""
-                .into(),
-        );
-    }
     let run = || {
         r2s(
             model,
@@ -1203,6 +1245,19 @@ fn r2s(
     data: Option<&DataUncertainty>,
 ) -> Result<ShutdownDose, String> {
     check_inputs(configurations.len(), steps, tallies, settings)?;
+    // Windows made for the schedule, which the model carries: each transport
+    // takes its own window from them.
+    let windows = model.dose_windows();
+    if let Some(w) = windows {
+        w.check_schedule(configurations, steps)?;
+        if !model.weight_windows().is_empty() {
+            return Err(
+                "the model carries weight windows for one geometry as well as windows made \
+                 for a shutdown dose schedule: keep one (model.variance_reduction)"
+                    .into(),
+            );
+        }
+    }
     let (weights, data) = data.map(dose_data_uncertainty).transpose()?.unzip();
     let pulses: BTreeSet<(usize, Option<usize>)> = steps
         .iter()
@@ -1249,6 +1304,15 @@ fn r2s(
     model.convergence_targets = Vec::new();
     model.use_decay_photons = false;
     model.transport_secondary_photons = false;
+    // Shutdown dose windows: the neutron window of the irradiated
+    // configuration, aimed at the dose through the activation it makes.
+    if let Some(w) = windows {
+        model.variance_reduction = w
+            .window(ParticleType::Neutron, irr)
+            .map(|ww| VarianceReduction::WeightWindowBounds(Box::new(ww.clone())))
+            .into_iter()
+            .collect();
+    }
     let timed: Vec<yani_transmute::ScheduleStep> = steps
         .iter()
         .filter(|s| s.duration > 0.0)
@@ -1293,7 +1357,6 @@ fn r2s(
             weights.as_ref().zip(data.as_ref()),
         )?,
     };
-
     // The emitters among the regions' nuclides.
     let names: BTreeSet<&String> = activated
         .iter()
@@ -1329,6 +1392,10 @@ fn r2s(
             ..DoseTally::default()
         })
         .collect();
+    // What the photon transports' windows did, over every step.
+    let mut counts: Option<yamc_physics::util::bank::WeightWindowCounts> = None;
+    // Steps whose photon transport ran analog under them.
+    let mut unwindowed: Vec<usize> = Vec::new();
     for (i, step) in steps.iter().enumerate() {
         let to = config_of(step.configuration);
         let mut src = CellDecaySource {
@@ -1407,6 +1474,20 @@ fn r2s(
             m.transport_secondary_photons = true;
             m.tallies = fresh.clone();
             m.convergence_targets = Vec::new();
+            // Shutdown dose windows: the photon window of the step's
+            // configuration, scaled to the step's photons.
+            if let Some(w) = windows {
+                let scaled = w
+                    .window(ParticleType::Photon, step.configuration)
+                    .and_then(|ww| src.scaled(ww, settings.seed ^ i as u64));
+                if scaled.is_none() {
+                    unwindowed.push(i);
+                }
+                m.variance_reduction = scaled
+                    .map(|ww| VarianceReduction::WeightWindowBounds(Box::new(ww)))
+                    .into_iter()
+                    .collect();
+            }
             m.run_staged(
                 &budget.share(settings, steps.len() - i),
                 StagedRun::Cells {
@@ -1414,6 +1495,11 @@ fn r2s(
                     out: &mut run,
                 },
             )?;
+            if windows.is_some()
+                && let Some(c) = m.last_weight_window_counts.as_ref()
+            {
+                counts.get_or_insert_with(Default::default).merge(c);
+            }
         }
         // Per source photon, so per second times the photons emitted per
         // second. Carried at the step's rate instead, ~1e10 on a steel slab,
@@ -1455,13 +1541,17 @@ fn r2s(
             }
         }
     }
+    let findings: Vec<_> = crate::ww_diagnose::r2s_steps_without_windows(&unwindowed)
+        .into_iter()
+        .inspect(|f| eprintln!("WARNING: {}", f.printed()))
+        .collect();
     Ok(ShutdownDose {
         times: step_times(steps),
         tallies: out,
         radionuclides: parents,
         histories: 0,
-        weight_window_counts: None,
-        findings: Vec::new(),
+        weight_window_counts: counts,
+        findings,
         data_uncertainty: data.map(|d| DoseDataUncertainty {
             samples: replicas.unwrap_or_default(),
             // What the inventories carry; the photons' spectra are nominal.

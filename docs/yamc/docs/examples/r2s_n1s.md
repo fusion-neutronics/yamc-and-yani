@@ -85,7 +85,7 @@ voxels = yamc.RegularRectangularMesh(lower_left=[-30, -30, 0], upper_right=[30, 
 windows = model.generate_weight_windows(schedule=schedule, tallies=tallies, max_runtime=(3, "min"))
 model.variance_reduction = windows
 n1s = yamc.simulate_decay_photons(model, schedule, tallies=tallies, total_particles=2_000_000)
-model.variance_reduction = None  # R2S runs without them
+model.variance_reduction = None  # R2S runs analog here
 runs = {
     "N1S": n1s,
     "R2S, whole plug": yamc.simulate_decay_photons(
