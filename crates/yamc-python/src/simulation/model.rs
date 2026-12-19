@@ -235,9 +235,12 @@ fn extract_sources(source: &Bound<'_, PyAny>) -> PyResult<Vec<ParticleSource>> {
 ///         ``yamc.SurvivalBiasing`` (at most one entry) and
 ///         ``yamc.WeightWindowBounds`` (at most one per particle), so what
 ///         ``generate_weight_windows`` returns, one window or a list, can be
-///         passed straight on. Source biasing joins these in a future
-///         release. Techniques compose and the list order carries no
-///         meaning.
+///         passed straight on. ``yamc.DecayPhotonWeightWindows``, which
+///         ``generate_weight_windows(schedule=...)`` returns, serve only
+///         ``yamc.simulate_decay_photons`` over that schedule, and not with
+///         a ``WeightWindowBounds``; other runs refuse them. Source biasing
+///         joins these in a future release. Techniques compose and the list
+///         order carries no meaning.
 ///
 /// Examples:
 ///     >>> import yamc
@@ -287,7 +290,7 @@ impl PyModel {
         verbose: Option<Vec<String>>,
         tracking_mode: &str,
         #[gen_stub(override_type(
-            type_repr = "SurvivalBiasing | WeightWindowBounds | typing.Sequence[SurvivalBiasing | WeightWindowBounds] | None"
+            type_repr = "SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows | typing.Sequence[SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows] | None"
         ))]
         variance_reduction: Option<Bound<'_, pyo3::PyAny>>,
         gpu_fission_bank: bool,
@@ -856,8 +859,10 @@ impl PyModel {
         Ok(())
     }
 
-    /// Variance-reduction techniques applied during transport (list of
-    /// ``SurvivalBiasing``; empty = fully analog). Returns copies:
+    /// Variance-reduction techniques applied during transport (a list of
+    /// ``SurvivalBiasing``, ``WeightWindowBounds`` and
+    /// ``DecayPhotonWeightWindows``, see the constructor; empty = fully
+    /// analog). Returns copies:
     /// configure technique objects and assign a whole list, rather than
     /// mutating entries in place.
     #[getter]
@@ -882,6 +887,14 @@ impl PyModel {
                         .into_any()
                         .unbind())
                     }
+                    yamc::variance_reduction::VarianceReduction::DoseWindows(w) => {
+                        Ok(crate::simulation::PyDecayPhotonWeightWindows {
+                            inner: w.as_ref().clone(),
+                        }
+                        .into_pyobject(py)?
+                        .into_any()
+                        .unbind())
+                    }
                 }
             })
             .collect()
@@ -891,7 +904,7 @@ impl PyModel {
     pub fn set_variance_reduction(
         &mut self,
         #[gen_stub(override_type(
-            type_repr = "SurvivalBiasing | WeightWindowBounds | typing.Sequence[SurvivalBiasing | WeightWindowBounds] | None"
+            type_repr = "SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows | typing.Sequence[SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows] | None"
         ))]
         value: Option<Bound<'_, pyo3::PyAny>>,
     ) -> PyResult<()> {
@@ -928,6 +941,10 @@ impl PyModel {
     /// (``generation["density_ramp"]`` lists them). Those windows are blended
     /// between voxel centres (``interpolated``).
     ///
+    /// With a ``schedule`` it makes windows for the shutdown dose of
+    /// ``yamc.simulate_decay_photons`` over that schedule instead: see
+    /// ``schedule``.
+    ///
     /// Args:
     ///     generator: A ``WeightWindowGeneratorDeGVR`` configuring the mesh,
     ///         energy groups, particle, and DeGVR parameters, or ``None``
@@ -939,10 +956,12 @@ impl PyModel {
     ///         fine grid (2^20 steps per e-fold), so a fixed seed gives the
     ///         same windows on every call and on any number of threads,
     ///         where every pass stops on ``total_particles`` or
-    ///         ``relative_error``. A pass that stops on time depends on the
-    ///         machine's speed: one under ``max_runtime``, and the importance
-    ///         pass, which runs at most as long as the passes before it took
-    ///         for each of its energy groups.
+    ///         ``relative_error``: with ``total_particles`` and no
+    ///         ``max_runtime``, every pass does. A pass that stops on time
+    ///         depends on the machine's speed: one under ``max_runtime``, and
+    ///         without ``total_particles`` the importance pass, which runs at
+    ///         most as long as the passes before it took for each of its
+    ///         energy groups.
     ///     threads: CPU worker threads (default: all cores).
     ///     max_runtime: Optional wall-time budget for the whole generation.
     ///         A float (seconds) or a ``(value, unit)`` tuple with unit
@@ -963,6 +982,22 @@ impl PyModel {
     ///     ``max_runtime`` must be set (a call with none raises ``ValueError``).
     ///     The model's own ``convergence_targets`` watch its own tallies, which
     ///     the passes do not carry, so they do not apply to generation.
+    ///     schedule: A ``PulseSchedule`` to make windows for, for the decay
+    ///         photon dose of ``yamc.simulate_decay_photons(model, schedule,
+    ///         tallies)``, of a machine that changes between steps or of one
+    ///         that never does. There is a neutron window for each layout a
+    ///         pulse irradiates in and a photon window for each layout a step
+    ///         is observed in, and a decay photon's weight counts against its
+    ///         photon window for its radionuclide's time corrections over the
+    ///         schedule, so a photon from a radionuclide that has decayed away
+    ///         by the steps observed is rouletted as it is born. Only that run
+    ///         uses them. With a schedule, ``generator`` and ``relative_error``
+    ///         are not used (the mesh and energy groups are chosen from the
+    ///         model), and ``total_particles`` or ``max_runtime`` is needed:
+    ///         a few minutes, more for a large model.
+    ///     tallies: With a ``schedule``, the tallies ``simulate_decay_photons``
+    ///         will be given: the windows are aimed at their dose at every
+    ///         step.
     ///
     /// Returns:
     ///     WeightWindowBounds | list[WeightWindowBounds]: the generated windows,
@@ -971,9 +1006,21 @@ impl PyModel {
     ///     returns a ``list`` in that order (even a one-element list), e.g. a
     ///     coupled ``["neutron", "photon"]`` generation returns ``[neutron_ww,
     ///     photon_ww]``; particles chosen from the model return one window for
-    ///     one particle and a list for two. Either way, pass what comes back
+    ///     one particle and a list for two. With a ``schedule``, a
+    ///     ``DecayPhotonWeightWindows``. Either way, pass what comes back
     ///     straight on: ``model.variance_reduction = windows``.
-    #[pyo3(signature = (generator=None, total_particles=None, seed=1, threads=None, max_runtime=None, compute="cpu", relative_error=Some(yamc::variance_reduction::DEGVR_RELATIVE_ERROR)))]
+    ///
+    /// Examples:
+    ///     >>> model.variance_reduction = model.generate_weight_windows(max_runtime=(5, "min"))
+    ///     >>> results = model.simulate_transport(max_runtime=(1, "h"))
+    ///
+    ///     For a shutdown dose over a schedule:
+    ///
+    ///     >>> model.variance_reduction = model.generate_weight_windows(
+    ///     ...     schedule=schedule, tallies=[dose_tally], max_runtime=(5, "min"))
+    ///     >>> dose = yamc.simulate_decay_photons(model, schedule, tallies=[dose_tally],
+    ///     ...                                    max_runtime=(1, "h"))
+    #[pyo3(signature = (generator=None, total_particles=None, seed=1, threads=None, max_runtime=None, compute="cpu", relative_error=Some(yamc::variance_reduction::DEGVR_RELATIVE_ERROR), schedule=None, tallies=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn generate_weight_windows<'py>(
         &self,
@@ -985,6 +1032,8 @@ impl PyModel {
         max_runtime: Option<pyo3::Py<pyo3::types::PyAny>>,
         compute: &str,
         relative_error: Option<f64>,
+        schedule: Option<PyRef<'py, yani_python::distribution::PyPulseSchedule>>,
+        tallies: Option<Vec<PyRef<'py, crate::tally::PyTally>>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         // Accepted so the request can be REFUSED in words rather than being
         // unreachable: without the argument there was no way to ask for the GPU
@@ -1004,6 +1053,40 @@ impl PyModel {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "total_particles must be positive (use None for no particle cap)",
             ));
+        }
+        match (schedule, tallies) {
+            (Some(schedule), Some(tallies)) => {
+                if generator.is_some() {
+                    return Err(pyo3::exceptions::PyValueError::new_err(
+                        "with a schedule, the windows' mesh and energy groups are chosen from \
+                         the model: leave generator unset",
+                    ));
+                }
+                let windows = crate::simulation::generate_schedule_windows(
+                    py,
+                    &self.inner,
+                    &schedule,
+                    &tallies,
+                    total_particles,
+                    seed,
+                    threads,
+                    max_runtime.as_ref().map(|m| m.bind(py)),
+                )?;
+                return Ok(windows.into_pyobject(py)?.into_any());
+            }
+            (Some(_), None) => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "with a schedule, give tallies: the tallies simulate_decay_photons will be \
+                     given, whose dose the windows are aimed at",
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "tallies are for windows made for a schedule (schedule=...); without one, \
+                     the windows are aimed at the model's own tallies",
+                ));
+            }
+            (None, None) => {}
         }
         // Parse the optional wall-time budget (float seconds or a
         // (value, unit) tuple), while the GIL is held, before py.detach.

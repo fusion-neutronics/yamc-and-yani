@@ -1277,7 +1277,8 @@ pub fn parse_variance_reduction(
             Some(v) if v.is_none() => Vec::new(),
             Some(v)
                 if v.is_instance_of::<PySurvivalBiasing>()
-                    || v.is_instance_of::<PyWeightWindowBounds>() =>
+                    || v.is_instance_of::<PyWeightWindowBounds>()
+                    || v.is_instance_of::<crate::simulation::PyDecayPhotonWeightWindows>() =>
             {
                 vec![v.clone()]
             }
@@ -1285,8 +1286,8 @@ pub fn parse_variance_reduction(
                 v.try_iter()
                     .map_err(|_| {
                         pyo3::exceptions::PyTypeError::new_err(format!(
-                    "variance_reduction must be a SurvivalBiasing, a WeightWindowBounds or a \
-                     list of them (got {})",
+                    "variance_reduction must be a SurvivalBiasing, a WeightWindowBounds, a \
+                     DecayPhotonWeightWindows or a list of them (got {})",
                     v.get_type().name().map(|n| n.to_string()).unwrap_or_default()
                 ))
                     })?
@@ -1316,18 +1317,23 @@ pub fn parse_variance_reduction(
             }
             window_particles.push(particle);
             parsed.push(VarianceReduction::WeightWindowBounds(Box::new(ww.inner)));
+        } else if let Ok(w) =
+            entry.extract::<PyRef<'_, crate::simulation::PyDecayPhotonWeightWindows>>()
+        {
+            parsed.push(VarianceReduction::DoseWindows(Box::new(w.inner.clone())));
         } else if entry.is_instance_of::<pyo3::types::PyList>()
             || entry.is_instance_of::<pyo3::types::PyTuple>()
         {
             return Err(pyo3::exceptions::PyTypeError::new_err(
-                "variance_reduction entries must be SurvivalBiasing or WeightWindowBounds, \
-                 not a list. generate_weight_windows returns a list (one window per particle) \
+                "variance_reduction entries must be SurvivalBiasing, WeightWindowBounds or \
+                 DecayPhotonWeightWindows, not a list. generate_weight_windows returns a list (one window per particle) \
                  for a coupled generation: pass it as variance_reduction=windows, or add its \
                  entries to the list.",
             ));
         } else {
             return Err(pyo3::exceptions::PyTypeError::new_err(format!(
-                "variance_reduction entries must be SurvivalBiasing or WeightWindowBounds (got {})",
+                "variance_reduction entries must be SurvivalBiasing, WeightWindowBounds or \
+                 DecayPhotonWeightWindows (got {})",
                 entry.get_type().name()?
             )));
         }
@@ -1336,6 +1342,23 @@ pub fn parse_variance_reduction(
         return Err(pyo3::exceptions::PyValueError::new_err(format!(
             "variance_reduction may contain at most one SurvivalBiasing entry (got {survival_count})"
         )));
+    }
+    let schedule_windows = parsed
+        .iter()
+        .filter(|v| matches!(v, VarianceReduction::DoseWindows(_)))
+        .count();
+    if schedule_windows > 1 {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "variance_reduction may contain at most one DecayPhotonWeightWindows (got \
+             {schedule_windows})"
+        )));
+    }
+    if schedule_windows == 1 && !window_particles.is_empty() {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "variance_reduction holds a DecayPhotonWeightWindows, which has the windows of \
+             every particle and layout of its schedule, and a WeightWindowBounds as well: \
+             keep one",
+        ));
     }
     Ok(parsed)
 }

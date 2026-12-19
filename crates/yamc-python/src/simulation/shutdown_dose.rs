@@ -95,7 +95,11 @@ use crate::variance_reduction::PyWeightWindowBounds;
 /// Args:
 ///     model: The machine: geometry (with bodies to move), materials, and
 ///         the neutron source of pulses that give none. Its tallies are not
-///         used; it is not modified.
+///         used; it is not modified. The run uses its ``variance_reduction``:
+///         the ``DecayPhotonWeightWindows`` that
+///         ``model.generate_weight_windows(schedule=schedule, tallies=tallies)``
+///         made for this schedule, or windows for one geometry, or none
+///         (analog).
 ///     schedule: A ``PulseSchedule`` of ``Pulse`` and ``Cooldown`` steps.
 ///     tallies: Tallies of the decay photons, each with
 ///         ``particle="photon"`` (or photon ``dose_coefficients``) and without
@@ -118,12 +122,6 @@ use crate::variance_reduction::PyWeightWindowBounds;
 ///         ``RegularRectangularMesh``, a ``RegularCylindricalMesh``, or a tet
 ///         ``MeshGeometry`` (every tet, each inside one cell, as the model's
 ///         own tet mesh is). ``None`` activates whole cells.
-///     weight_windows: With ``method="n1s"``, the
-///         ``DecayPhotonWeightWindows`` that
-///         ``yamc.generate_decay_photon_weight_windows`` made for this
-///         model, schedule and tallies; the model must then carry no weight
-///         windows of its own. ``None`` runs with the model's weight windows,
-///         if it carries any, else analog.
 ///     data_uncertainty: A ``DataUncertainty`` to draw the nuclear data
 ///         with; it must include ``cross_sections`` in its ``sources`` (the
 ///         default, every source). ``None`` draws nothing.
@@ -156,7 +154,7 @@ use crate::variance_reduction::PyWeightWindowBounds;
 ///     >>> dose["dose"].to("uSv/h").mean[-1]
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, weight_windows=None, data_uncertainty=None))]
+#[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, data_uncertainty=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn simulate_decay_photons(
     py: Python<'_>,
@@ -174,7 +172,6 @@ pub fn simulate_decay_photons(
     #[gen_stub(override_type(type_repr = "float | tuple[float, str] | None"))] max_runtime: Option<
         &Bound<'_, PyAny>,
     >,
-    weight_windows: Option<PyRef<'_, PyDecayPhotonWeightWindows>>,
     data_uncertainty: Option<yani_python::data_uncertainty::PyDataUncertainty>,
 ) -> PyResult<BTreeMap<String, PyDoseResult>> {
     if data_uncertainty
@@ -188,11 +185,6 @@ pub fn simulate_decay_photons(
     }
     let data = data_uncertainty.as_ref().map(|d| &d.inner);
     let mesh = mesh.map(r2s_mesh).transpose()?;
-    if method == "r2s" && weight_windows.is_some() {
-        return Err(PyValueError::new_err(
-            "weight_windows are for method=\"n1s\": R2S runs a photon transport per step",
-        ));
-    }
     match (method, &mesh) {
         ("r2s", _) | ("n1s", None) => {}
         ("n1s", Some(_)) => {
@@ -223,7 +215,6 @@ pub fn simulate_decay_photons(
         weight_window_maps: false,
     };
     let model = &model.inner;
-    let windows = weight_windows.as_ref().map(|w| &w.inner);
     let dose = py
         .detach(|| match method {
             "n1s" => yamc::shutdown_dose::simulate_decay_photons(
@@ -233,7 +224,6 @@ pub fn simulate_decay_photons(
                 &steps,
                 &tallies,
                 &settings,
-                windows,
                 data,
             ),
             _ => yamc::r2s::simulate_r2s(
@@ -440,89 +430,26 @@ fn schedule_parts(
     Ok((configurations, sources, steps))
 }
 
-/// Generate weight windows for ``yamc.simulate_decay_photons`` (N1S) of
-/// ``model`` over ``schedule``, aimed at the dose in ``tallies`` at every
-/// step.
-///
-/// A shutdown dose history moves neutrons in each irradiation's layout and
-/// copies of their decay photons in each observed layout, and a copy counts
-/// towards each step's dose with its radionuclide's time correction factor.
-/// The windows follow that: there is a neutron window for each irradiated
-/// layout and a photon window for each observed one, and a decay photon's
-/// weight counts against its photon window times what its radionuclide adds
-/// to the steps' doses (each over that dose), so a photon from a nuclide
-/// that has decayed away by the steps observed is rouletted as it is born
-/// and one from a nuclide that dominates is split.
-///
-/// The generation runs, within the budget: neutron flux windows (DeGVR, in
-/// the first irradiated layout, a fifth of the time); a pilot run of the
-/// schedule for each step's dose in every tally bin (a quarter of what is
-/// left); and an importance run of the schedule that credits every score
-/// with what it adds to each step's dose over that dose. Its first quarter
-/// runs under the flux windows alone, every decay photon transported to the
-/// end; the rest runs under windows from that quarter, which roulette most
-/// decay photons as they are born, and so runs many more histories in its
-/// time. The windows are the inverse importances, from both parts; a
-/// neutron window bin without a resolved importance keeps its flux window,
-/// and a photon one the pass entered gets one from the weight that entered
-/// it. A photon window bin whose importance depends on direction gets a
-/// direction lobe, and a run sends the copies of a decay photon born there
-/// into it more often, their weight adjusted to match.
-/// The window mesh is that of ``Model.generate_weight_windows`` without a
-/// ``mesh``: mean free path cubes over the model.
-///
-/// Args:
-///     model: The machine, as given to ``simulate_decay_photons``. It must
-///         carry no weight windows.
-///     schedule: The ``PulseSchedule`` the dose will be run over. The
-///         windows serve only schedules whose steps sit in the same layouts
-///         (every body placed, moved or taken out alike).
-///     tallies: The dose tallies, as given to ``simulate_decay_photons``.
-///     total_particles: Histories, instead of or as well as
-///         ``max_runtime``: a quarter for the pilot, the rest for the
-///         importance run, a quarter of that for its first part (the flux
-///         windows take what DeGVR needs).
-///     seed: Base random seed. The pilot and the importance run's two
-///         parts each derive a seed of their own from it.
-///     threads: Worker threads; ``None`` uses all cores.
-///     max_runtime: Wall-time budget for the whole generation: seconds or a
-///         ``(value, unit)`` tuple. A few minutes, more for a large model:
-///         ``generation["importance"]["resolved_score_share"]`` says, per
-///         window, how much of the dose's paths the windows rest on an
-///         importance along, and the generation warns (``diagnose()``) where
-///         that is under half.
-///
-/// Returns:
-///     DecayPhotonWeightWindows: Give them to
-///     ``simulate_decay_photons(..., weight_windows=...)``; save them with
-///     ``to_arrow``.
-///
-/// Examples:
-///     >>> ww = yamc.generate_decay_photon_weight_windows(
-///     ...     model, schedule, tallies=[dose_tally], max_runtime=(5, "min"))
-///     >>> dose = yamc.simulate_decay_photons(model, schedule, tallies=[dose_tally],
-///     ...     max_runtime=(1, "h"), weight_windows=ww)
-#[gen_stub_pyfunction]
-#[pyfunction]
-#[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, max_runtime=None))]
-pub fn generate_decay_photon_weight_windows(
+/// `Model.generate_weight_windows(schedule=...)`: windows made for `schedule`
+/// by [`yamc::shutdown_dose_windows::generate_decay_photon_weight_windows`],
+/// aimed at the dose in `tallies` at every step.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn generate_schedule_windows(
     py: Python<'_>,
-    model: &PyModel,
+    model: &yamc::model::Model,
     schedule: &PyPulseSchedule,
-    tallies: Vec<PyRef<'_, PyTally>>,
+    tallies: &[PyRef<'_, PyTally>],
     total_particles: Option<usize>,
     seed: u64,
     threads: Option<usize>,
-    #[gen_stub(override_type(type_repr = "float | tuple[float, str] | None"))] max_runtime: Option<
-        &Bound<'_, PyAny>,
-    >,
+    max_runtime: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<PyDecayPhotonWeightWindows> {
     let (total_particles, max_runtime) = run_limits(
         total_particles,
         max_runtime,
-        "generate_decay_photon_weight_windows",
+        "generate_weight_windows with a schedule",
     )?;
-    let (_, tallies) = named_tallies(&tallies)?;
+    let (_, tallies) = named_tallies(tallies)?;
     let (configurations, sources, steps) = schedule_parts(py, schedule)?;
     let settings = yamc::model::TransportSettings {
         total_particles,
@@ -533,7 +460,6 @@ pub fn generate_decay_photon_weight_windows(
         convergence: Default::default(),
         weight_window_maps: false,
     };
-    let model = &model.inner;
     let inner = py
         .detach(|| {
             yamc::shutdown_dose_windows::generate_decay_photon_weight_windows(
@@ -550,10 +476,11 @@ pub fn generate_decay_photon_weight_windows(
 }
 
 /// Weight windows for a shutdown dose run, from
-/// ``yamc.generate_decay_photon_weight_windows``: a neutron window for each
-/// irradiated layout of the schedule, a photon window for each observed one,
-/// and the per-step weights a decay photon's weight is scaled by against
-/// them. Give them to ``simulate_decay_photons(..., weight_windows=...)``.
+/// ``Model.generate_weight_windows(schedule=..., tallies=...)``: a neutron
+/// window for each irradiated layout of the schedule, a photon window for
+/// each observed one, and the per-step weights a decay photon's weight is
+/// scaled by against them. Put them on the model
+/// (``model.variance_reduction = windows``) for ``simulate_decay_photons``.
 #[gen_stub_pyclass]
 #[pyclass(
     module = "yamc._core",

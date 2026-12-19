@@ -146,10 +146,6 @@ fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     // above, as they do for the yani wheel, so both behave the same.
     m.add_function(wrap_pyfunction!(simulation::combine_results, m)?)?;
     m.add_function(wrap_pyfunction!(simulation::simulate_decay_photons, m)?)?;
-    m.add_function(wrap_pyfunction!(
-        simulation::generate_decay_photon_weight_windows,
-        m
-    )?)?;
     m.add_class::<simulation::PyDecayPhotonWeightWindows>()?;
     m.add_class::<hdf5_writer::PyHdf5File>()?;
     m.add_class::<hdf5_writer::PyHdf5Group>()?;

@@ -20,6 +20,7 @@ use yamc_source::distribution::mesh::{SourceDomain, DOMAIN_CHECK_TRIES, MAX_DOMA
 
 /// Source particles [`Model::check_source_in_geometry`] samples before a run.
 const SOURCE_SITE_CHECKS: usize = 1000;
+
 use yamc_source::source::{ParticleSource, SourceSelector, SourceSpatialDistribution};
 use yamc_tallies::tally::Tally;
 use yani_transmute::TransmutationTallies;
@@ -42,6 +43,15 @@ use crate::transport::{
 // block; gate the import to match so the default build stays warning-free.
 #[cfg(feature = "debug_runtime")]
 use crate::transport::debug::{get_debug_counters, get_elastic_scatter_count};
+
+/// Why a run other than the shutdown dose refuses a model that carries
+/// windows made for a schedule.
+pub(crate) const DOSE_WINDOWS_ELSEWHERE: &str = "the model carries weight windows made for a \
+    shutdown dose schedule (DecayPhotonWeightWindows): only yamc.simulate_decay_photons runs \
+    under them, as a decay photon's weight counts against them for its radionuclide's time \
+    corrections over that schedule. For one model over a schedule, \
+    simulate_decay_photons(model, schedule, tallies) gives every step's dose directly; for this \
+    run, take them off (model.variance_reduction).";
 
 /// One rayon thread's Welford accumulators, on its own cache line so the
 /// lock and counts each thread writes at every history share no line with
@@ -991,7 +1001,16 @@ impl Model {
     pub fn survival_biasing(&self) -> Option<&SurvivalBiasing> {
         self.variance_reduction.iter().find_map(|vr| match vr {
             VarianceReduction::SurvivalBiasing(sb) => Some(sb),
-            VarianceReduction::WeightWindowBounds(_) => None,
+            VarianceReduction::WeightWindowBounds(_) | VarianceReduction::DoseWindows(_) => None,
+        })
+    }
+
+    /// The weight windows made for a shutdown dose schedule, if the model
+    /// carries them (see [`VarianceReduction::DoseWindows`]).
+    pub fn dose_windows(&self) -> Option<&crate::shutdown_dose_windows::DoseWindows> {
+        self.variance_reduction.iter().find_map(|vr| match vr {
+            VarianceReduction::DoseWindows(w) => Some(w.as_ref()),
+            _ => None,
         })
     }
 
@@ -1002,7 +1021,7 @@ impl Model {
             .iter()
             .filter_map(|vr| match vr {
                 VarianceReduction::WeightWindowBounds(ww) => Some(ww.as_ref()),
-                VarianceReduction::SurvivalBiasing(_) => None,
+                VarianceReduction::SurvivalBiasing(_) | VarianceReduction::DoseWindows(_) => None,
             })
             .collect()
     }
@@ -1599,10 +1618,21 @@ impl Model {
             })
             .collect();
         let cap = cap.max(1.0);
+        // A generation bounded by particles alone runs every stage to its
+        // share of them, and no stage on time: then a fixed seed gives the
+        // same windows on any machine at any load. Otherwise the stages run
+        // within `cap`.
+        let by_particles = settings.total_particles.is_some() && settings.max_runtime.is_none();
         let budget = |share: f64| {
             let mut s = settings.clone();
-            let t = share * cap;
-            s.max_runtime = Some(s.max_runtime.map_or(t, |m| m.min(t)));
+            if by_particles {
+                s.total_particles = s
+                    .total_particles
+                    .map(|n| ((n as f64 * share).ceil() as usize).max(1));
+            } else {
+                let t = share * cap;
+                s.max_runtime = Some(s.max_runtime.map_or(t, |m| m.min(t)));
+            }
             s
         };
         let mut credited = Vec::new();
@@ -1838,7 +1868,9 @@ impl Model {
             let mut stage_windows = plan.guide.map(|g| snap(g.to_vec()));
             if let (None, Some(share)) = (plan.guide, plan.explore) {
                 let mut s = pass_settings.clone();
-                s.max_runtime = Some(total * share);
+                if !by_particles {
+                    s.max_runtime = Some(total * share);
+                }
                 // A particle budget is the whole pass's: the stages share it.
                 s.total_particles = s
                     .total_particles
@@ -1878,10 +1910,12 @@ impl Model {
                 let left = (total - started.elapsed().as_secs_f64()).max(1.0);
                 let mut s = pass_settings.clone();
                 let floored = r == 0 && floor.is_some();
-                s.max_runtime = Some(match floor {
-                    Some(f) if floored => f.min(left),
-                    _ => left / (refinements - r) as f64,
-                });
+                if !by_particles {
+                    s.max_runtime = Some(match floor {
+                        Some(f) if floored => f.min(left),
+                        _ => left / (refinements - r) as f64,
+                    });
+                }
                 s.total_particles = s.total_particles.map(|n| {
                     ((n as u64).saturating_sub(histories) as usize / (refinements - r)).max(1)
                 });
@@ -4617,6 +4651,11 @@ impl Model {
                             format!("{:?}", self.tracking_mode).to_lowercase()
                         ));
                     }
+                }
+                // A shutdown dose run takes these off the model it runs, so
+                // any run that meets them is one that cannot apply them.
+                VarianceReduction::DoseWindows(_) => {
+                    return Err(DOSE_WINDOWS_ELSEWHERE.into());
                 }
             }
         }

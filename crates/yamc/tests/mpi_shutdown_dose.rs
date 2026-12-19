@@ -163,17 +163,8 @@ fn results() -> Vec<f64> {
     };
     let model = model();
     let layouts = [Layout::new()];
-    let n1s = simulate_decay_photons(
-        &model,
-        &layouts,
-        &[],
-        &steps,
-        &[tally()],
-        &settings,
-        None,
-        None,
-    )
-    .expect("N1S");
+    let n1s = simulate_decay_photons(&model, &layouts, &[], &steps, &[tally()], &settings, None)
+        .expect("N1S");
     let r2s = yamc::r2s::simulate_r2s(
         &model,
         &layouts,

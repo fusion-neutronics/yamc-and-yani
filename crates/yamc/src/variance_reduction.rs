@@ -2395,6 +2395,13 @@ pub enum VarianceReduction {
     /// `lower`). Several entries are legal (for example per particle
     /// type).
     WeightWindowBounds(Box<WeightWindowBounds>),
+    /// Weight windows made for a shutdown dose schedule
+    /// ([`crate::shutdown_dose_windows::DoseWindows`]). Only
+    /// [`crate::shutdown_dose::simulate_decay_photons`] runs under them: a
+    /// decay photon's weight counts against them for its radionuclide's time
+    /// corrections over the schedule, which no other run knows. Other runs
+    /// refuse a model that carries them.
+    DoseWindows(Box<crate::shutdown_dose_windows::DoseWindows>),
 }
 
 /// A `Vec<f64>` with infinite entries, as JSON can hold it: each infinite

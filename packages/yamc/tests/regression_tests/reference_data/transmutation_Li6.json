@@ -69,11 +69,11 @@
   "with_mt5": true,
   "full_chain_expected_error": null,
   "generator": "yamc",
-  "version": "0.0.0.dev0",
-  "source_commit": "67d71ab7213c3734b99dbb18974ec07365edf580",
+  "version": "0.16.1",
+  "source_commit": "1d1e3f17dbf019c3099f0af72daaf39e602da7d3",
   "nuclide": "Li6",
   "particles": 500000,
   "batches": 10,
   "seed": 1,
-  "library": "endf-b8.1"
+  "library": "endfb-8.1"
 }
