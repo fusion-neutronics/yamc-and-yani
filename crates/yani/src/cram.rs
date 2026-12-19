@@ -20,8 +20,9 @@ use num_complex::Complex64;
 use faer::c64;
 use faer::dyn_stack::{MemBuffer, MemStack};
 use faer::sparse::linalg::lu as sparse_lu;
+use faer::sparse::linalg::matmul::sparse_dense_matmul;
 use faer::sparse::{SparseColMatRef, SymbolicSparseColMat};
-use faer::{Conj, Mat, Par};
+use faer::{Accum, Conj, Mat, Par};
 
 /// Solve the matrix exponential using CRAM with the given coefficients.
 ///
@@ -214,6 +215,8 @@ struct CoupledBlock {
     diag_idx: Vec<usize>,
     vals: Vec<c64>,
     rhs: Mat<c64>,
+    /// `rhs - M x` after the first solve, then the correction to `x`.
+    residual: Mat<c64>,
 }
 
 impl CoupledBlock {
@@ -270,10 +273,23 @@ impl CoupledBlock {
             base_vals,
             diag_idx,
             rhs: Mat::<c64>::zeros(n, 1),
+            residual: Mat::<c64>::zeros(n, 1),
         })
     }
 
-    /// Solve `(A_BB dt - theta I) x = rhs` in place in `self.rhs`.
+    /// Solve `M x = rhs`, `M = A_BB dt - theta I`, in place in `self.rhs`,
+    /// then refine `x` once.
+    ///
+    /// The LU pivots for size, so inside a cycle it can still read a
+    /// short-lived nuclide off the equation of the nuclide it decays into, as
+    /// [`cram_solve_sparse`] describes, and here that nuclide can be the bulk:
+    /// a reaction makes an isomer from the bulk and it decays straight back.
+    /// The isomer then carries an error that scales with the bulk, not with
+    /// itself. One step of iterative refinement removes it (Skeel, Math. Comp.
+    /// 35, 1980): the residual `rhs - M x` is each nuclide's own equation, so
+    /// the correction solved from it is accurate relative to each nuclide. It
+    /// moved Ca49 by 1% onto the exact answer in a calcium foil irradiated by
+    /// 14 MeV neutrons; further steps change nothing above 1e-20 of the atoms.
     fn solve_in_place(&mut self, theta: c64) -> Result<(), String> {
         let par = Par::Seq;
         for (v, &bv) in self.vals.iter_mut().zip(&self.base_vals) {
@@ -293,12 +309,28 @@ impl CoupledBlock {
                 Default::default(),
             )
             .map_err(|e| format!("Sparse LU numeric factorization error: {e:?}"))?;
+        self.residual.as_mut().copy_from(self.rhs.as_ref());
         lu_ref.solve_in_place_with_conj(
             Conj::No,
             self.rhs.as_mut(),
             par,
             MemStack::new(&mut self.mem_buf),
         );
+        sparse_dense_matmul(
+            self.residual.as_mut(),
+            Accum::Add,
+            mat_ref,
+            self.rhs.as_ref(),
+            c64::new(-1.0, 0.0),
+            par,
+        );
+        lu_ref.solve_in_place_with_conj(
+            Conj::No,
+            self.residual.as_mut(),
+            par,
+            MemStack::new(&mut self.mem_buf),
+        );
+        self.rhs += self.residual.as_ref();
         Ok(())
     }
 }
@@ -407,10 +439,11 @@ fn production_blocks(n: usize, triplets: &[(usize, usize, f64)]) -> Vec<Vec<usiz
 /// runs. A nuclide on no cycle is its own block, and once its feeders are
 /// solved its row has one unknown: no pivoting, nothing downstream mixed in,
 /// so it is as accurate as its feeders. Only a genuine cycle (reactions during
-/// irradiation, mostly) is factored, and pivoting inside it can only mix
-/// nuclides that feed one another. It is the same linear system; only where
-/// the rounding lands moves. Where only decay connects nuclides, as in a
-/// cooldown, every block is normally a single nuclide.
+/// irradiation, mostly) is factored, where pivoting can still mix nuclides
+/// that feed one another until [`CoupledBlock::solve_in_place`] refines it
+/// out. It is the same linear system; only where the rounding lands moves.
+/// Where only decay connects nuclides, as in a cooldown, every block is
+/// normally a single nuclide.
 fn cram_solve_sparse(
     triplets: &[(usize, usize, f64)],
     n: usize,
@@ -840,6 +873,22 @@ mod tests {
             let result = cram48_sparse(&triplets, 3, &n0, stretched).unwrap();
             assert_close("stretched daughter", result[1], nominal, 1e-12);
         }
+    }
+
+    /// A 0.7 ms isomer that a reaction makes from the bulk and that decays
+    /// straight back closes a cycle with it, so the two are factored together.
+    /// Ordered first, the isomer's column pivots onto the bulk's row, and the
+    /// LU alone gave the isomer 2.4e-4 off; refined, it is the closed form.
+    #[test]
+    fn an_isomer_cycling_with_the_bulk_is_not_read_off_the_bulk() {
+        let (lambda, rate, dt) = (1.0e3, 1.0e-12, 1.0);
+        let triplets = vec![(0, 0, -lambda), (1, 0, lambda), (1, 1, -rate), (0, 1, rate)];
+        let n0 = [0.0, 1.0e22];
+        let result = cram48_sparse(&triplets, 2, &n0, dt).unwrap();
+        // The pair relaxes to the isomer's share rate / (rate + lambda).
+        let k = rate + lambda;
+        let isomer = n0[1] * rate / k * -(-k * dt).exp_m1();
+        assert_close("isomer", result[0], isomer, 1e-12);
     }
 
     /// A short-lived daughter of a short-lived daughter, and a short-lived
