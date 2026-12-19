@@ -518,7 +518,46 @@ It reports:
 - for the photon windows of a decay-photon model (``use_decay_photons=True``),
   that they aim at every emitter before time correction
   (``decay_photons_not_time_corrected``, see [N1S decay photons](#n1s-decay-photons));
+- a tally analog converges on so fast that the windows pay for their
+  generation in one run only below 1% relative error on it, or never
+  (``analog_break_even``, see [Are the windows worth it?](#are-the-windows-worth-it));
 - the checks of ``model.check_weight_windows()`` that need no source.
+
+#### Are the windows worth it?
+
+Windows pay for their generation only if a run under them reaches its target
+sooner than an analog run would, generation included. Through a streaming
+path, a duct on the source axis or a void in line of sight, analog can be
+nearly as fast: on ``n_straight`` in the [benchmark suite](weight_window_benchmarks.md),
+150 cm of concrete with a straight duct, the default windows ran at 88 per CPU
+second against analog's 52, but took 330 CPU s to generate, while analog
+reached 1% in about 190.
+
+So after the generation, for a model with tallies, two short runs of them
+follow, one analog and one under the windows, each for 5% of the time the
+generation took, or of ``total_particles`` when they alone bound it. In each
+tally's slowest bin, the one a run waits on, their rates
+``1 / (relative error^2 x s)``, ``a`` analog and ``w`` under the windows, give
+the relative error below which generating the windows and running under them
+beats running analog, ``sqrt((1/a - 1/w) / generation seconds)``. When that is
+below 1%, or the windows are no faster than analog, the generation prints a
+warning and ``diagnose()`` reports ``analog_break_even`` with the two rates,
+the gain, the generation's seconds and the ``break_even_error``. A tally the
+analog run left above 30% in a bin, or did not score where the windows did,
+needs the windows and is not flagged. Both runs are in
+``windows.generation["pilots"]``: ``generation_time``, and ``analog`` and
+``windowed``, each with ``n_histories``, ``transport_time`` and
+``tally_estimates``. The importance pass's own estimates of the tallies would
+cost nothing more but do not show the windows' rate: it runs under the flux
+windows while it estimates the importance, and on ``n_straight`` scored the
+detector about a hundred times slower than the finished windows. There, on 8
+threads, the pilots gave 1.3x analog for a 22 s generation and flagged the
+windows as paying off in one run only below 0.50%, while a 150 cm solid
+concrete shield (which analog never scored) and a 90 cm photon shield (93%
+in the analog pilot) were not flagged.
+
+Windows generated once and reused over several runs pay off at coarser
+targets than one run's: the break-even error is for one run.
 
 The windows' scale is set at the source. Generation first scales each energy
 group's windows to its flux peak, then scales them all by one factor, so the

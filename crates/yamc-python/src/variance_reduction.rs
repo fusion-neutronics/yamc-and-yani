@@ -438,6 +438,15 @@ impl PyWeightWindowBounds {
     ///   photons (``use_decay_photons=True``). Their windows aim at the dose
     ///   of every emitter as the run scores it, before any time correction
     ///   (``diagnose()`` notes it).
+    /// - ``pilots``: the two short runs of the model's tallies after the
+    ///   generation, each for 5% of its budget, that the windows' gain is
+    ///   weighed against their generation with (``diagnose()``'s
+    ///   ``analog_break_even``): ``generation_time``, the generation's
+    ///   wall-clock seconds, these runs aside, and ``analog`` and
+    ///   ``windowed``, the run without windows and the one under these
+    ///   windows (all the generated ones), each with ``n_histories``,
+    ///   ``transport_time`` and ``tally_estimates`` (as in ``importance``).
+    ///   ``None`` for a model without tallies.
     ///
     /// A pass that stopped on ``total_particles`` or ``max_runtime`` with
     /// ``bin_relative_error`` above the target left these windows on a flux
@@ -591,6 +600,34 @@ impl PyWeightWindowBounds {
             .transpose()?;
         d.set_item("mesh", mesh)?;
         d.set_item("decay_photons", g.report.decay_photons)?;
+        let run = |r: &yamc::model::PilotRun| -> PyResult<_> {
+            let rd = PyDict::new(py);
+            rd.set_item("n_histories", r.n_histories)?;
+            rd.set_item("transport_time", r.transport_secs)?;
+            let estimates = PyDict::new(py);
+            for e in &r.tally_estimates {
+                let ed = PyDict::new(py);
+                ed.set_item("mean", e.mean.clone())?;
+                ed.set_item("standard_deviation", e.standard_deviation.clone())?;
+                ed.set_item("n_histories", e.n_histories)?;
+                estimates.set_item(&e.tally, ed)?;
+            }
+            rd.set_item("tally_estimates", estimates)?;
+            Ok(rd)
+        };
+        let pilots = g
+            .report
+            .pilots
+            .as_ref()
+            .map(|p| -> PyResult<_> {
+                let pd = PyDict::new(py);
+                pd.set_item("generation_time", p.generation_secs)?;
+                pd.set_item("analog", run(&p.analog)?)?;
+                pd.set_item("windowed", run(&p.windowed)?)?;
+                Ok(pd)
+            })
+            .transpose()?;
+        d.set_item("pilots", pilots)?;
         Ok(Some(d))
     }
 
@@ -601,9 +638,12 @@ impl PyWeightWindowBounds {
     /// ``Model.generate_weight_windows`` returned, how the generation went: a
     /// pass cut short before it converged (``generation_cut_short``) and
     /// window bins whose extrapolated flux is uncertain by more than 100%
-    /// (``noisy_windows``), and photon windows a decay-photon model's
-    /// generation aimed at every emitter before time correction
-    /// (``decay_photons_not_time_corrected``). Returns findings, the dicts
+    /// (``noisy_windows``), photon windows a decay-photon model's generation
+    /// aimed at every emitter before time correction
+    /// (``decay_photons_not_time_corrected``), and a tally an analog run
+    /// converges on so fast that the windows pay for their generation in one
+    /// run only below 1% relative error on it, or never
+    /// (``analog_break_even``). Returns findings, the dicts
     /// ``TransportResults.diagnose()`` describes.
     pub fn diagnose<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let mut findings = yamc::ww_diagnose::check_windows(&[&self.inner], &[], None);

@@ -4109,7 +4109,13 @@ class Model:
                 (annum), e.g. ``(5, 'min')``. The passes share it in the
                 proportions they take when nothing binds (the importance pass
                 as long as the two before it for each of its energy groups),
-                and time a pass leaves goes to the passes after it.
+                and time a pass leaves goes to the passes after it. For a model
+                with tallies, two short runs of them follow, analog and under
+                the windows, each for 5% of the time the generation took (or of
+                ``total_particles``, when they alone bound it), to weigh the
+                windows' gain against their generation: ``diagnose()`` says
+                when they pay for it in one run only below 1% relative error on
+                a tally (``analog_break_even``), and the generation prints it.
             relative_error: Per-pass convergence target (default 0.1): a pass
                 stops once 95% of the window-mesh voxels that have scored, in
                 every energy group and particle field, reach this relative
@@ -9898,6 +9904,15 @@ class WeightWindowBounds:
           photons (``use_decay_photons=True``). Their windows aim at the dose
           of every emitter as the run scores it, before any time correction
           (``diagnose()`` notes it).
+        - ``pilots``: the two short runs of the model's tallies after the
+          generation, each for 5% of its budget, that the windows' gain is
+          weighed against their generation with (``diagnose()``'s
+          ``analog_break_even``): ``generation_time``, the generation's
+          wall-clock seconds, these runs aside, and ``analog`` and
+          ``windowed``, the run without windows and the one under these
+          windows (all the generated ones), each with ``n_histories``,
+          ``transport_time`` and ``tally_estimates`` (as in ``importance``).
+          ``None`` for a model without tallies.
         
         A pass that stopped on ``total_particles`` or ``max_runtime`` with
         ``bin_relative_error`` above the target left these windows on a flux
@@ -10034,9 +10049,12 @@ class WeightWindowBounds:
         ``Model.generate_weight_windows`` returned, how the generation went: a
         pass cut short before it converged (``generation_cut_short``) and
         window bins whose extrapolated flux is uncertain by more than 100%
-        (``noisy_windows``), and photon windows a decay-photon model's
-        generation aimed at every emitter before time correction
-        (``decay_photons_not_time_corrected``). Returns findings, the dicts
+        (``noisy_windows``), photon windows a decay-photon model's generation
+        aimed at every emitter before time correction
+        (``decay_photons_not_time_corrected``), and a tally an analog run
+        converges on so fast that the windows pay for their generation in one
+        run only below 1% relative error on it, or never
+        (``analog_break_even``). Returns findings, the dicts
         ``TransportResults.diagnose()`` describes.
         """
     def window(self, position: typing.Sequence[builtins.float], energy: builtins.float) -> typing.Optional[tuple[builtins.float, builtins.float]]:
