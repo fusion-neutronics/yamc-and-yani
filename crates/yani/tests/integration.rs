@@ -19,6 +19,8 @@ mod chain_arrow_roundtrip;
 mod chain_from_bytes;
 #[path = "cram_properties.rs"]
 mod cram_properties;
+#[path = "cram_reference.rs"]
+mod cram_reference;
 #[path = "decay_mode_particles.rs"]
 mod decay_mode_particles;
 #[path = "fission_yield_spectrum_fold.rs"]
