@@ -69,6 +69,7 @@ __all__ = [
     "SceneFaceOutput",
     "ScorePdf",
     "Sphere",
+    "SpringrepModel",
     "StatisticalChecks",
     "Surface",
     "SurvivalBiasing",
@@ -145,7 +146,6 @@ __all__ = [
     "solid_overlaps",
     "solid_self_intersections",
     "solid_shared_volume",
-    "springrep_mesh_step",
     "transmute",
     "verify_library",
 ]
@@ -3500,19 +3500,29 @@ class MeshGeometry:
                 *contact_tolerance*: ``"mm"``, ``"cm"`` (default) or ``"m"``.
                 The assembly is scaled to cm before it is meshed, so the
                 defaults keep their size in cm whatever the unit.
-            tolerance (float): Chordal deflection of the surface mesh
-                (*length_unit*); smaller makes more triangles on curved
-                surfaces. Default 0.5 cm.
-            angular_tolerance (float): Angular deflection (radians). Default 0.2.
+            tolerance (float | dict): Chordal deflection of the surface mesh
+                (*length_unit*), for every solid or a dict by material tag or 1-based
+                solid id; smaller makes more triangles on curved surfaces.
+                A surface two solids share takes the finer of their values.
+                Default 0.5 cm.
+            angular_tolerance (float | dict): Angular deflection (radians), as
+                *tolerance*. Default 0.2.
             fidelity_check (bool): Refuse (``MeshFidelityError``) a mesh whose
                 face areas or volumes are far from the CAD's, or whose surfaces
-                are open. Default True.
-            overlaps (str): Solids whose meshes overlap deeper than twice the
-                chordal deflection, more than faceting explains: ``"error"``
-                (default) raises ``OverlappingSolidsError``, ``"ignore"`` skips
-                the check.
-            mesh_threads (int | "all"): Threads for meshing tets. Default all;
-                the mesh is the same on any number.
+                are open or cross themselves. Default True.
+            imprint (bool): Imprint the assembly first, so touching solids
+                share a surface (a conformal mesh). ``False`` meshes each solid
+                on its own, and the mesh is tracked discontinuously. Default True.
+            contact_tolerance (float | None): With ``imprint=False``, the
+                distance (*length_unit*) within which solids count as touching. Defaults
+                to twice the largest deflection.
+            overlaps (str): Solids that overlap deeper than their facetings
+                explain: ``"error"`` (default) raises
+                ``OverlappingSolidsError``, ``"smaller_wins"`` (with
+                ``imprint=False``) gives each overlap to the smaller solid,
+                ``"ignore"`` skips the check.
+            mesh_threads (int | "all"): Threads for meshing surfaces and tets.
+                Default all; the mesh is the same on any number.
         
         Examples:
             >>> geometry = yamc.MeshGeometry.from_cadquery(
@@ -3528,11 +3538,11 @@ class MeshGeometry:
         Read, imprint and mesh a STEP file and return it as a geometry, ready
         for transport.
         
-        The solids are imprinted so that touching solids share their contact
-        faces (a conformal mesh) and every face is meshed once, by springrep,
-        the CAD kernel built into yamc. The mesh is then checked for solids
-        that overlap and against the exact CAD. The file's own length unit is
-        read from it.
+        springrep, the CAD kernel built into yamc, reads the file and imprints
+        its solids so that touching solids share their contact faces (a
+        conformal mesh). yamc's mesher then meshes every face once from
+        springrep's geometry, and the mesh is checked for solids that overlap
+        and against the exact CAD. The file's own length unit is read from it.
         
         Args:
             step (str | os.PathLike | bytes): The STEP file, or its contents.
@@ -3552,11 +3562,14 @@ class MeshGeometry:
             boundary_tags (dict[str, list[int] | str] | None): As for
                 :meth:`from_cadquery`.
             length_unit (str): The unit of *target_edge_length*,
-                *graveyard_offset* and *tolerance*: ``"mm"``, ``"cm"`` (default)
-                or ``"m"``. The file's own lengths are read in its unit.
-            tolerance (float): As for :meth:`from_cadquery`.
-            angular_tolerance (float): As for :meth:`from_cadquery`.
+                *graveyard_offset*, *tolerance* and *contact_tolerance*:
+                ``"mm"``, ``"cm"`` (default) or ``"m"``. The file's own lengths
+                are read in its unit.
+            tolerance (float | dict): As for :meth:`from_cadquery`.
+            angular_tolerance (float | dict): As for :meth:`from_cadquery`.
             fidelity_check (bool): As for :meth:`from_cadquery`.
+            imprint (bool): As for :meth:`from_cadquery`.
+            contact_tolerance (float | None): As for :meth:`from_cadquery`.
             overlaps (str): As for :meth:`from_cadquery`.
             mesh_threads (int | "all"): As for :meth:`from_cadquery`.
         
@@ -6248,6 +6261,64 @@ class ScorePdf:
         estimable.
         """
     def __repr__(self) -> builtins.str: ...
+
+@typing.final
+class SpringrepModel:
+    r"""
+    A STEP file read, tagged and (unless asked not to) imprinted by springrep, ready to mesh.
+    
+    Args:
+        step (bytes): The STEP file.
+        cm_per_file_mm (float): Centimetres per millimetre of the file, as read.
+        material_tags (str | list[str]): ``"step_names"`` tags each solid with the name of the
+            product holding it, ``"step_instances"`` with the name of the assembly instance that
+            places it, ``"step_materials"`` with the material the file gives it, and a list gives
+            one tag per solid in file order.
+        imprint (bool): Imprint the solids, so that touching solids share their contact faces.
+    
+    Raises:
+        ValueError: For a file springrep cannot read, a solid it refuses, tags that do not match
+            the solids, or an imprint that fails.
+    """
+    @property
+    def tags(self) -> builtins.list[builtins.str]:
+        r"""
+        The material tag of each solid, in solid id order.
+        """
+    def __new__(cls, step: bytes, cm_per_file_mm: builtins.float, material_tags: str | list[str], imprint: builtins.bool = True) -> SpringrepModel: ...
+    def mesh(self, tolerance: typing.Sequence[builtins.float], angular_tolerance: typing.Sequence[builtins.float], boundary_tags: dict[str, list[int] | str] | None = None, overlaps: builtins.str = 'error', contact_tolerance: typing.Optional[builtins.float] = None, fidelity_check: builtins.bool = True, threads: typing.Optional[builtins.int] = None) -> dict:
+        r"""
+        Mesh every face once with yamm, check the mesh, and write it as Arrow.
+        
+        Each solid is meshed at its own chordal and angular deflection. A face two solids share
+        takes the finer of their values and an edge the finest of its faces', so the mesh stays
+        watertight. A solid whose curved faces end up at different values is held to a fiftieth
+        of 3V/A, so its own facets cannot sag through a thin wall, and takes the finest of those
+        values if thinner still. A face whose facets fold against its CAD surface is meshed again
+        at half its tolerances, up to four times.
+        
+        Args:
+            tolerance (list[float]): Chordal deflection of each solid, cm.
+            angular_tolerance (list[float]): Angular deflection of each solid, radians.
+            boundary_tags (dict[str, list[int] | str] | None): Boundary conditions by name, each
+                to 1-based surface ids or to ``"exterior"`` for the faces only one solid has.
+            overlaps (str): ``"error"`` and ``"smaller_wins"`` look for solids whose meshes
+                overlap deeper than their facetings explain (twice the larger deflection of the
+                two), or deeper than *contact_tolerance* when it is given; ``"smaller_wins"`` then
+                gives each overlap to the smaller solid of the pair. ``"ignore"`` skips the check.
+            contact_tolerance (float | None): For a model not imprinted, the distance (cm) within
+                which two solids count as touching. Defaults to twice the largest deflection.
+            fidelity_check (bool): Compare the mesh with the CAD and list what is far off.
+            threads (int | None): Threads for the meshing and its checks, or ``None`` for all.
+        
+        Returns:
+            dict: ``overlaps`` (``(solid_a, solid_b, depth_cm, exposure)``, 1-based, deeper than
+            allowed), ``smaller_wins`` (``(low, high)`` pairs, ``high`` taking the overlap) with
+            ``smaller_wins_lines``, ``problems`` (what the fidelity check found),
+            ``contact_tolerance`` (cm, for a model not imprinted), ``folds_refined`` (faces meshed
+            again) and ``arrow``, the mesh as Arrow IPC bytes, or None when solids overlap and
+            ``overlaps`` is ``"error"``.
+        """
 
 @typing.final
 class StatisticalChecks:
@@ -12300,35 +12371,6 @@ def solid_shared_volume(vertices: typing.Sequence[typing.Sequence[builtins.float
         is then 0 and the caller supplies the solid's own volume). Otherwise
         ``embedded`` is ``None`` and ``volume`` is a Monte Carlo estimate with
         standard error ``std_err``.
-    """
-
-def springrep_mesh_step(step: bytes, cm_per_file_mm: builtins.float, tolerance: builtins.float, angular_tolerance: builtins.float, material_tags: str | list[str], boundary_tags: dict[str, list[int] | str] | None = None, check_overlaps: builtins.bool = True) -> dict:
-    r"""
-    Read, imprint, mesh and check a STEP file with springrep.
-    
-    Args:
-        step (bytes): The STEP file.
-        cm_per_file_mm (float): Centimetres per millimetre of the file, as read.
-        tolerance (float): Chordal deflection of the mesh, cm.
-        angular_tolerance (float): Angular deflection of the mesh, radians.
-        material_tags (str | list[str]): ``"step_names"`` tags each solid with the name of the
-            product holding it, ``"step_instances"`` with the name of the assembly instance that
-            places it, ``"step_materials"`` with the material the file gives it, and a list gives
-            one tag per solid in file order.
-        boundary_tags (dict[str, list[int] | str] | None): Boundary conditions by name, each to
-            1-based surface ids or to ``"exterior"`` for the faces only one solid has.
-        check_overlaps (bool): Look for solids whose meshes overlap deeper than twice the
-            chordal deflection, which no faceting explains. An imprint takes the solids at
-            their word that they share no material, so only this finds an overlap.
-    
-    Returns:
-        dict: ``tags`` (one per solid), ``overlaps`` (``(solid_a, solid_b, depth_cm)``,
-        1-based), ``problems`` (the fidelity check's findings), and ``arrow``, the mesh as Arrow
-        IPC bytes, or None when solids overlap.
-    
-    Raises:
-        ValueError: For a file springrep cannot read, a solid it refuses, tags that do not
-            match the solids, or an imprint or mesh that fails.
     """
 
 def transmute(materials: typing.Sequence[Material], schedules: PulseSchedule | typing.Sequence[PulseSchedule], data_uncertainty: typing.Optional[DataUncertainty] = None, self_shielding_chord: typing.Optional[builtins.float] = None, self_shielding_shape: shapes.SphereLump | shapes.CubeLump | shapes.FoilLump | shapes.CylinderLump | shapes.WireLump | None = None, displacement_damage: builtins.bool = False, displacement_energies: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, product_threshold: builtins.float = 1e-12, processing: typing.Optional[Processing] = None) -> TransmutationResults:

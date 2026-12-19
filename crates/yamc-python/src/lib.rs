@@ -213,7 +213,7 @@ fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_class::<geometry::PyFaceOutput>()?;
         m.add_function(wrap_pyfunction!(geometry::mesh_faces_scene_resolved, m)?)?;
         m.add_function(wrap_pyfunction!(geometry::mesh_volume_rs, m)?)?;
-        m.add_function(wrap_pyfunction!(geometry::springrep_mesh_step, m)?)?;
+        m.add_class::<geometry::SpringrepModel>()?;
         m.add_function(wrap_pyfunction!(geometry::conform_tet_meshes, m)?)?;
         m.add_function(wrap_pyfunction!(geometry::refine_tet_boundary, m)?)?;
         m.add_class::<geometry::SceneFaceOutput>()?;

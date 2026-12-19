@@ -1,24 +1,29 @@
 """The thin layer behind ``MeshGeometry.from_step`` and ``MeshGeometry.from_cadquery``.
 
-springrep, a CAD kernel in Rust built into yamc, reads the STEP file, checks its solids for
-overlaps, imprints them so touching solids share their contact faces, and meshes every face
-once (:func:`yamc._core.springrep_mesh_step`). This module only turns options into that call,
-raises its findings as errors, and fills tet volumes. A cadquery assembly is written to STEP
-by cadquery itself, so yamc never imports cadquery.
+springrep, a CAD kernel in Rust built into yamc, reads the STEP file and imprints its solids so
+touching solids share their contact faces; yamm, yamc's mesher, meshes every face once from
+springrep's geometry (:class:`yamc._core.SpringrepModel`). This module only turns options into
+those calls, raises their findings as errors, and fills tet volumes. A cadquery assembly is
+written to STEP by cadquery itself, so yamc never imports cadquery.
 """
 
 from __future__ import annotations
 
+import math
+import numbers
 import os
 import tempfile
+import warnings
 
-from yamc._core import springrep_mesh_step
+from yamc._core import SpringrepModel
 
-# Chordal deflection (cm) and angular deflection (radians) of the surface mesh.
+# Chordal deflection (cm) and angular deflection (radians) of the surface mesh of a solid the
+# caller does not set. Chosen on large imported B-spline models, where 0.5 / 0.2 kept the worst
+# solid's volume within 0.1% and lost no particles.
 _DEFAULT_TOLERANCE = 0.5
 _DEFAULT_ANGULAR_TOLERANCE = 0.2
 
-# Where the CAD options springrep cannot honour yet are tracked.
+# Where the CAD options yamc cannot honour yet are tracked.
 _TRACKING = "https://github.com/fusion-neutronics/yamc-and-yani/issues/205"
 
 
@@ -30,16 +35,78 @@ class OverlappingSolidsError(ValueError):
     """Two input solids claim the same region of space."""
 
 
-def _positive(value, name):
-    if isinstance(value, dict):
-        raise NotImplementedError(
-            f"{name} by solid needs meshing an imprinted assembly with options per part, "
-            f"which springrep does not offer yet: give one {name} for every solid "
-            f"(tracked in {_TRACKING})"
-        )
-    if not (isinstance(value, (int, float)) and value > 0):
-        raise ValueError(f"{name} must be a positive number, got {value!r}")
+def _positive_finite(value, label, expected="a number"):
+    """*value* as a float, refusing anything but a positive finite number."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise TypeError(f"{label} must be {expected}, got {type(value).__name__}")
+    if not (value > 0 and math.isfinite(value)):
+        raise ValueError(f"{label} must be positive and finite, got {value!r}")
     return float(value)
+
+
+def _check_per_solid(value, name):
+    """A per-solid setting checked before the CAD is read, so a mistake fails fast: a number
+    for every solid, or a dict from 1-based solid id or material tag to a number. Returns it
+    with its keys as int or str and its numbers as floats."""
+    if not isinstance(value, dict):
+        return _positive_finite(
+            value, name, "a number, or a dict from solid id or material tag to a number"
+        )
+    checked = {}
+    for key, number in value.items():
+        if isinstance(key, bool) or not isinstance(key, (numbers.Integral, str)):
+            raise TypeError(
+                f"{name} keys must be int (solid id) or str (material tag), "
+                f"got {type(key).__name__}"
+            )
+        if not isinstance(key, str):
+            key = int(key)
+            if key < 1:
+                raise ValueError(f"{name} key {key} is not a solid id: solid ids start at 1")
+        checked[key] = _positive_finite(number, f"{name}[{key!r}]")
+    return checked
+
+
+def _per_solid(value, name, default, solid_tags):
+    """One value per solid, in solid id order, from a setting checked by
+    :func:`_check_per_solid`. A material tag sets every solid with that tag; solids the dict
+    does not name take *default*."""
+    count = len(solid_tags)
+    if not isinstance(value, dict):
+        return [value] * count
+    resolved = {}
+    for key, number in value.items():
+        if isinstance(key, int):
+            if key > count:
+                raise ValueError(
+                    f"{name} key {key} is not a solid id: the largest solid id is {count}"
+                )
+            sids = [key]
+        else:
+            sids = [i + 1 for i, tag in enumerate(solid_tags) if tag == key]
+            if not sids:
+                raise ValueError(
+                    f"Material tag {key!r} in {name} is on no solid. The solids' "
+                    f"material tags are: {sorted(set(solid_tags))}"
+                )
+        for sid in sids:
+            if resolved.setdefault(sid, number) != number:
+                raise ValueError(
+                    f"Solid {sid} ({solid_tags[sid - 1]!r}) is given two {name} "
+                    f"values, {resolved[sid]!r} and {number!r}, by solid id and "
+                    "by material tag. Give each solid one value."
+                )
+    return [resolved.get(sid, default) for sid in range(1, count + 1)]
+
+
+def _rayon_threads(mesh_threads):
+    """``None`` for ``"all"``, which leaves the work on rayon's global pool, or the validated
+    count."""
+    if isinstance(mesh_threads, str) and mesh_threads == "all":
+        return None
+    if type(mesh_threads) is int and mesh_threads > 0:
+        return mesh_threads
+    raise ValueError(f"mesh_threads must be 'all' or a positive integer, got {mesh_threads!r}")
 
 
 def _mesh_geometry_from_step(
@@ -53,9 +120,11 @@ def _mesh_geometry_from_step(
     graveyard_offset=None,
     boundary_tags=None,
     cm_per_unit=1.0,
-    tolerance=None,
-    angular_tolerance=None,
+    tolerance=_DEFAULT_TOLERANCE,
+    angular_tolerance=_DEFAULT_ANGULAR_TOLERANCE,
     fidelity_check=True,
+    imprint=True,
+    contact_tolerance=None,
     overlaps="error",
     mesh_threads="all",
     _cm_per_file_mm=0.1,
@@ -71,50 +140,116 @@ def _mesh_geometry_from_step(
     if not isinstance(step, (bytes, bytearray)):
         with open(os.fspath(step), "rb") as f:
             step = f.read()
-    if overlaps not in ("error", "ignore"):
-        raise NotImplementedError(
-            f"overlaps={overlaps!r} needs meshing without imprinting, which springrep does not "
-            f"offer yet: use 'error' or 'ignore' (tracked in {_TRACKING})"
+    if overlaps not in ("error", "smaller_wins", "ignore"):
+        raise ValueError(
+            f"overlaps must be 'error', 'smaller_wins' or 'ignore', got {overlaps!r}"
         )
+    if imprint and contact_tolerance is not None:
+        raise ValueError(
+            "contact_tolerance only applies with imprint=False: an imprinted mesh shares the "
+            "surface between touching solids, so there is no contact to resolve"
+        )
+    if imprint and overlaps == "smaller_wins":
+        raise ValueError(
+            "overlaps='smaller_wins' needs imprint=False: an imprinted mesh is tracked across "
+            "the surfaces its solids share, which cannot give an overlap to one of them"
+        )
+    if contact_tolerance is not None:
+        if isinstance(contact_tolerance, bool) or not isinstance(contact_tolerance, numbers.Real):
+            raise TypeError(
+                "contact_tolerance must be a number, one distance for the whole model, got "
+                f"{type(contact_tolerance).__name__}"
+            )
+        if not (contact_tolerance >= 0.0 and math.isfinite(contact_tolerance)):
+            raise ValueError(
+                f"contact_tolerance must be a non-negative distance, got {contact_tolerance!r}"
+            )
 
     def cm(x):
         return None if x is None else x * cm_per_unit
 
-    tolerance = _DEFAULT_TOLERANCE if tolerance is None else cm(_positive(tolerance, "tolerance"))
-    angular_tolerance = _positive(
-        _DEFAULT_ANGULAR_TOLERANCE if angular_tolerance is None else angular_tolerance,
-        "angular_tolerance",
-    )
+    tolerance = _check_per_solid(tolerance, "tolerance")
+    if isinstance(tolerance, dict):
+        tolerance = {k: cm(v) for k, v in tolerance.items()}
+    else:
+        tolerance = cm(tolerance)
+    angular_tolerance = _check_per_solid(angular_tolerance, "angular_tolerance")
     if isinstance(target_edge_length, dict):
         target_edge_length = {k: cm(v) for k, v in target_edge_length.items()}
     else:
         target_edge_length = cm(target_edge_length)
+    threads = _rayon_threads(mesh_threads)
 
-    result = springrep_mesh_step(
-        bytes(step),
-        _cm_per_file_mm,
+    model = SpringrepModel(bytes(step), _cm_per_file_mm, material_tags, imprint=imprint)
+    tags = model.tags
+    tolerance = _per_solid(tolerance, "tolerance", _DEFAULT_TOLERANCE, tags)
+    result = model.mesh(
         tolerance,
-        angular_tolerance,
-        material_tags,
+        _per_solid(angular_tolerance, "angular_tolerance", _DEFAULT_ANGULAR_TOLERANCE, tags),
         boundary_tags=boundary_tags,
-        check_overlaps=overlaps == "error",
+        overlaps=overlaps,
+        contact_tolerance=cm(contact_tolerance),
+        fidelity_check=fidelity_check,
+        threads=threads,
     )
-    tags = result["tags"]
-    if result["overlaps"]:
-        found = "; ".join(
-            f"{tags[a - 1]!r} (solid {a}) and {tags[b - 1]!r} (solid {b}), "
-            f"{depth:.4g} cm deep"
-            for a, b, depth in result["overlaps"]
-        )
-        raise OverlappingSolidsError(
-            f"solids overlap: {found}. Each region of space must belong to one solid; fix the "
-            "CAD, or pass overlaps='ignore' to mesh it anyway"
-        )
+
+    def name(sid):
+        return f"solid {sid} ({tags[sid - 1]!r})"
+
     if fidelity_check and result["problems"]:
         raise MeshFidelityError(
-            "the surface mesh is far from the CAD:\n  "
+            "Surface mesh deviates grossly from the CAD. Transport on such a mesh produces "
+            "wrong physics, often without losing a particle. Problems:\n  "
             + "\n  ".join(result["problems"])
-            + "\nTry a smaller tolerance or angular_tolerance, or pass fidelity_check=False"
+            + "\nPass fidelity_check=False to bypass this gate."
+        )
+    if result["overlaps"]:
+        per_solid = contact_tolerance is None
+        found = "\n  ".join(
+            f"{name(a)} and {name(b)} overlap {depth:.4g} deep"
+            + (
+                f", more than the {2 * max(tolerance[a - 1], tolerance[b - 1]):.4g} their "
+                "facetings explain"
+                if per_solid
+                else ""
+            )
+            + f" (roughly {100 * exposure:.2g}% of tracks cross the overlap)"
+            for a, b, depth, exposure in result["overlaps"]
+        )
+        limit = (
+            "twice the larger deflection of the two solids"
+            if per_solid
+            else f"the contact tolerance ({cm(contact_tolerance):g})"
+        )
+        if imprint:
+            how = (
+                "The imprint shares the surfaces where solids coincide, but does not split "
+                "solids whose surfaces cross: both come out whole and still overlap. Transport "
+                "then gives the overlap to whichever solid a particle was already in, which "
+                "gives wrong tallies and no lost particles. Cut one solid from the other in the "
+                "CAD (for instance b = b.cut(a)), or mesh with imprint=False and "
+                "overlaps='smaller_wins' to give each overlap to the smaller solid of the pair."
+            )
+        else:
+            how = (
+                "Without imprinting, an overlap belongs to whichever solid a particle was "
+                "already in. That is harmless for the slivers two facetings of one surface leave "
+                "between them, but a solid sitting inside another is never entered by particles "
+                "arriving from outside it, which gives wrong tallies and no lost particles. Cut "
+                "one solid from the other in the CAD (for instance b = b.cut(a)); or pass "
+                "overlaps='smaller_wins' to give each overlap to the smaller solid of the pair; "
+                "or, if the overlap is modelling slack you accept, pass a contact_tolerance "
+                "above its depth."
+            )
+        raise OverlappingSolidsError(
+            f"Solids overlap deeper than {limit}:\n  {found}\n{how} Pass overlaps='ignore' to "
+            "bypass this gate."
+        )
+    if result["smaller_wins_lines"]:
+        warnings.warn(
+            "Resolving overlapping solids, smaller solid wins:\n  "
+            + "\n  ".join(result["smaller_wins_lines"]),
+            stacklevel=3,
         )
     geometry = MeshGeometry.from_arrow(
         result["arrow"],
@@ -124,7 +259,9 @@ def _mesh_geometry_from_step(
     )
     # No face is moved off the CAD to keep its volume yet (that needs springrep's per-face
     # volume, tracked in #205), so there are no face-volume statistics to report.
-    geometry = geometry._with_report({"overlaps": [], "face_volumes": None})
+    geometry = geometry._with_report(
+        {"overlaps": list(result["smaller_wins"]), "face_volumes": None}
+    )
     if tet_volumes:
         geometry = geometry.add_tets(list(tet_volumes), target_edge_length, mesh_threads=mesh_threads)
     return geometry
@@ -188,20 +325,12 @@ def _mesh_geometry_from_cadquery(
     materials,
     material_tags="assembly_names",
     cm_per_unit=1.0,
-    imprint=True,
-    contact_tolerance=None,
     **options,
 ):
     """The body of ``MeshGeometry.from_cadquery``: the assembly goes to STEP through cadquery,
     and from there the way ``from_step`` goes. Materials come from the assembly, not the file,
     since cadquery's STEP writer drops the material of a part made by a boolean or a fillet.
     """
-    if not imprint or contact_tolerance is not None:
-        raise NotImplementedError(
-            "meshing without imprinting (imprint=False, contact_tolerance) needs contact "
-            f"detection between unimprinted solids, which springrep does not offer yet "
-            f"(tracked in {_TRACKING})"
-        )
     tags = _solid_tags(assembly, material_tags)
     # cadquery writes the numbers the assembly was drawn with as millimetres.
     return _mesh_geometry_from_step(

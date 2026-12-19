@@ -1154,9 +1154,8 @@ jobs:
       - name: Run the CAD examples
         shell: bash
         run: |
-          # mesh_without_imprinting waits for imprint=False on springrep (#205).
           for example in surface_mesh_simulation tet_mesh_tally two_cubes_with_gap \
-              yamt_mixed_mesh_adjacent_cubes \
+              mesh_without_imprinting yamt_mixed_mesh_adjacent_cubes \
               yamt_mixed_mesh_hollow_spheres transmutation_coupled_csg_vs_mesh \
               transmutation_independent_csg_vs_mesh benchmark_csg_vs_mesh; do
             echo "::group::$example"

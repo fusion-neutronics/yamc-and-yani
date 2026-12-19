@@ -517,19 +517,29 @@ impl PyMeshGeometry {
     ///         *contact_tolerance*: ``"mm"``, ``"cm"`` (default) or ``"m"``.
     ///         The assembly is scaled to cm before it is meshed, so the
     ///         defaults keep their size in cm whatever the unit.
-    ///     tolerance (float): Chordal deflection of the surface mesh
-    ///         (*length_unit*); smaller makes more triangles on curved
-    ///         surfaces. Default 0.5 cm.
-    ///     angular_tolerance (float): Angular deflection (radians). Default 0.2.
+    ///     tolerance (float | dict): Chordal deflection of the surface mesh
+    ///         (*length_unit*), for every solid or a dict by material tag or 1-based
+    ///         solid id; smaller makes more triangles on curved surfaces.
+    ///         A surface two solids share takes the finer of their values.
+    ///         Default 0.5 cm.
+    ///     angular_tolerance (float | dict): Angular deflection (radians), as
+    ///         *tolerance*. Default 0.2.
     ///     fidelity_check (bool): Refuse (``MeshFidelityError``) a mesh whose
     ///         face areas or volumes are far from the CAD's, or whose surfaces
-    ///         are open. Default True.
-    ///     overlaps (str): Solids whose meshes overlap deeper than twice the
-    ///         chordal deflection, more than faceting explains: ``"error"``
-    ///         (default) raises ``OverlappingSolidsError``, ``"ignore"`` skips
-    ///         the check.
-    ///     mesh_threads (int | "all"): Threads for meshing tets. Default all;
-    ///         the mesh is the same on any number.
+    ///         are open or cross themselves. Default True.
+    ///     imprint (bool): Imprint the assembly first, so touching solids
+    ///         share a surface (a conformal mesh). ``False`` meshes each solid
+    ///         on its own, and the mesh is tracked discontinuously. Default True.
+    ///     contact_tolerance (float | None): With ``imprint=False``, the
+    ///         distance (*length_unit*) within which solids count as touching. Defaults
+    ///         to twice the largest deflection.
+    ///     overlaps (str): Solids that overlap deeper than their facetings
+    ///         explain: ``"error"`` (default) raises
+    ///         ``OverlappingSolidsError``, ``"smaller_wins"`` (with
+    ///         ``imprint=False``) gives each overlap to the smaller solid,
+    ///         ``"ignore"`` skips the check.
+    ///     mesh_threads (int | "all"): Threads for meshing surfaces and tets.
+    ///         Default all; the mesh is the same on any number.
     ///
     /// Examples:
     ///     >>> geometry = yamc.MeshGeometry.from_cadquery(
@@ -585,11 +595,11 @@ impl PyMeshGeometry {
     /// Read, imprint and mesh a STEP file and return it as a geometry, ready
     /// for transport.
     ///
-    /// The solids are imprinted so that touching solids share their contact
-    /// faces (a conformal mesh) and every face is meshed once, by springrep,
-    /// the CAD kernel built into yamc. The mesh is then checked for solids
-    /// that overlap and against the exact CAD. The file's own length unit is
-    /// read from it.
+    /// springrep, the CAD kernel built into yamc, reads the file and imprints
+    /// its solids so that touching solids share their contact faces (a
+    /// conformal mesh). yamc's mesher then meshes every face once from
+    /// springrep's geometry, and the mesh is checked for solids that overlap
+    /// and against the exact CAD. The file's own length unit is read from it.
     ///
     /// Args:
     ///     step (str | os.PathLike | bytes): The STEP file, or its contents.
@@ -609,11 +619,14 @@ impl PyMeshGeometry {
     ///     boundary_tags (dict[str, list[int] | str] | None): As for
     ///         :meth:`from_cadquery`.
     ///     length_unit (str): The unit of *target_edge_length*,
-    ///         *graveyard_offset* and *tolerance*: ``"mm"``, ``"cm"`` (default)
-    ///         or ``"m"``. The file's own lengths are read in its unit.
-    ///     tolerance (float): As for :meth:`from_cadquery`.
-    ///     angular_tolerance (float): As for :meth:`from_cadquery`.
+    ///         *graveyard_offset*, *tolerance* and *contact_tolerance*:
+    ///         ``"mm"``, ``"cm"`` (default) or ``"m"``. The file's own lengths
+    ///         are read in its unit.
+    ///     tolerance (float | dict): As for :meth:`from_cadquery`.
+    ///     angular_tolerance (float | dict): As for :meth:`from_cadquery`.
     ///     fidelity_check (bool): As for :meth:`from_cadquery`.
+    ///     imprint (bool): As for :meth:`from_cadquery`.
+    ///     contact_tolerance (float | None): As for :meth:`from_cadquery`.
     ///     overlaps (str): As for :meth:`from_cadquery`.
     ///     mesh_threads (int | "all"): As for :meth:`from_cadquery`.
     ///

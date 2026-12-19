@@ -138,7 +138,7 @@ def test_length_unit_scales_a_cadquery_assembly():
 def test_overlapping_solids_are_refused():
     box = cq.Workplane().box(10, 10, 10)
     assembly = cq.Assembly().add(box, name="a").add(box, name="b", loc=cq.Location((5, 0, 0)))
-    with pytest.raises(OverlappingSolidsError, match=r"'a' \(solid 1\) and 'b' \(solid 2\)"):
+    with pytest.raises(OverlappingSolidsError, match=r"solid 1 \('a'\) and solid 2 \('b'\)"):
         yamc.MeshGeometry.from_cadquery(assembly, {"a": _steel()})
 
 
@@ -156,23 +156,55 @@ def test_tets_fill_the_volumes_asked_for():
     assert set(geometry.tet_volume_names) == {"left"}
 
 
-def test_a_coarse_mesh_is_refused_unless_asked_not_to():
-    sphere = cq.Assembly().add(cq.Workplane().sphere(1), name="ball")
-    with pytest.raises(MeshFidelityError, match="far from the CAD"):
-        yamc.MeshGeometry.from_cadquery(sphere, {}, tolerance=5.0, angular_tolerance=3.0)
-    yamc.MeshGeometry.from_cadquery(
-        sphere, {}, tolerance=5.0, angular_tolerance=3.0, fidelity_check=False
+def _thin_wall():
+    """Half a tube 0.05 thick at radius 10, its two curved faces splines through different
+    points, so their facets do not line up."""
+
+    def arc(radius, points):
+        return [
+            cq.Vector(
+                radius * math.cos(math.pi * k / (points - 1)),
+                radius * math.sin(math.pi * k / (points - 1)),
+                0,
+            )
+            for k in range(points)
+        ]
+
+    outer, inner = arc(10.0, 9), arc(9.95, 6)
+    profile = cq.Wire.assembleEdges(
+        [
+            cq.Edge.makeSpline(outer),
+            cq.Edge.makeLine(outer[-1], inner[-1]),
+            cq.Edge.makeSpline(inner[::-1]),
+            cq.Edge.makeLine(inner[0], outer[0]),
+        ]
     )
+    wall = cq.Solid.extrudeLinear(cq.Face.makeFromWires(profile), cq.Vector(0, 0, 5))
+    return cq.Assembly().add(cq.Workplane().add(wall), name="wall")
 
 
-@pytest.mark.parametrize(
-    "options",
-    [{"imprint": False}, {"contact_tolerance": 0.1}, {"tolerance": {"left": 0.1}},
-     {"overlaps": "smaller_wins"}],
-)
-def test_options_springrep_cannot_honour_yet(options):
-    with pytest.raises(NotImplementedError, match="issues/205"):
-        yamc.MeshGeometry.from_cadquery(_two_boxes(), {"left": _steel()}, **options)
+@pytest.mark.parametrize("imprint", [True, False])
+def test_a_finely_faceted_thin_wall_passes(imprint):
+    # The wall is 0.05 thick, so its flat ends are held to their area by the sag of the
+    # curved edges either side of them, 0.002 at most here.
+    geometry = yamc.MeshGeometry.from_cadquery(
+        _thin_wall(), {}, tolerance=0.002, angular_tolerance=0.2, imprint=imprint
+    )
+    assert geometry.num_triangles > 0
+
+
+@pytest.mark.parametrize("imprint", [True, False])
+def test_a_wall_whose_faces_cross_is_refused_unless_asked_not_to(imprint):
+    """Meshed far coarser than the wall is thick, its two faces cut through each other: the
+    volume hardly changes, and the crossing check finds it."""
+    options = {"tolerance": 10.0, "angular_tolerance": 1.0, "imprint": imprint}
+    with pytest.raises(MeshFidelityError) as err:
+        yamc.MeshGeometry.from_cadquery(_thin_wall(), {}, **options)
+    message = str(err.value)
+    assert "solid 1 ('wall'): its surface crosses itself" in message
+    assert "angular_tolerance tighter than 1" in message
+    assert "fidelity_check=False" in message
+    yamc.MeshGeometry.from_cadquery(_thin_wall(), {}, fidelity_check=False, **options)
 
 
 def test_a_file_that_is_not_step_is_refused():

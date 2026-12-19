@@ -753,7 +753,7 @@ for vol_id, result in volumes.items():
 
 ## CAD Geometry
 
-YAMC meshes CAD itself. ``MeshGeometry.from_step`` reads a STEP file, and ``MeshGeometry.from_cadquery`` takes a [CadQuery](https://cadquery.readthedocs.io/) assembly. Both read, imprint and mesh with [springrep](https://github.com/springcraft-ai/springrep), the CAD kernel built into yamc, so every install has them, the Pyodide build included. CadQuery is needed only to build an assembly in Python.
+YAMC meshes CAD itself. ``MeshGeometry.from_step`` reads a STEP file, and ``MeshGeometry.from_cadquery`` takes a [CadQuery](https://cadquery.readthedocs.io/) assembly. Both read and imprint with [springrep](https://github.com/springcraft-ai/springrep), the CAD kernel built into yamc, and mesh with yamc's own mesher, so every install has them, the Pyodide build included. CadQuery is needed only to build an assembly in Python.
 
 The CAD should be clean and watertight so that it meshes correctly and works in particle transport. Avoid gaps, overlaps and self-intersections between solids; they cause meshing failures or lost or double-counted particles.
 
@@ -786,10 +786,10 @@ assembly.add(box, name="moderator", color=cq.Color("blue"))
 ### Meshing
 
 ``MeshGeometry.from_cadquery`` has CadQuery write the assembly to STEP, then
-checks its solids for overlaps, imprints them so that touching solids share
-their contact faces, meshes every face once, optionally fills volumes with
-tetrahedra with the yamm tet mesher, and returns the geometry, ready for
-transport. The materials are keyed by the assembly's part names.
+imprints its solids so that touching solids share their contact faces, meshes
+every face once with the yamm mesher, optionally fills volumes with tetrahedra
+with the yamm tet mesher, and returns the geometry, ready for transport. The
+materials are keyed by the assembly's part names.
 
 <!-- doctest: skip -->
 ```python
@@ -805,6 +805,11 @@ geometry = yamc.MeshGeometry.from_cadquery(assembly, materials)
 # Finer facets on curved surfaces
 geometry = yamc.MeshGeometry.from_cadquery(
     assembly, materials, tolerance=0.1, angular_tolerance=0.1
+)
+
+# Per-solid tolerances, keyed by material tag
+geometry = yamc.MeshGeometry.from_cadquery(
+    assembly, materials, tolerance={"fuel": 0.01, "moderator": 0.5}
 )
 
 # Tets in selected volumes, about 2 cm on a side
@@ -846,15 +851,69 @@ the tracker uses printed when the first mesh is built.
 
 The volumes are named after the assembly's parts. ``material_tags="assembly_materials"`` names them by each part's ``cq.Material`` instead, and a list gives a tag per part. The materials come from the assembly, not from the STEP file CadQuery writes, since its writer drops the material of a part made by a cut, a hole or a fillet.
 
-``tolerance`` (chordal deflection, cm, default 0.5) and ``angular_tolerance`` (radians, default 0.2, about 11.5 degrees) each take one number for every solid. On curved surfaces the angular tolerance is what limits how far the facets sag from the CAD, so it is the one to tighten for a thin curved wall. A tolerance for each solid needs springrep to mesh a whole imprinted assembly with options per part, which is not available yet ([#205](https://github.com/fusion-neutronics/yamc-and-yani/issues/205)).
+``tolerance`` (chordal deflection, cm, default 0.5) and ``angular_tolerance`` (radians, default 0.2, about 11.5 degrees) each take one number for every solid, or a dict keyed by material tag (every solid with that tag) or by 1-based solid ID. Solids the dict does not name take the default. A surface two solids share is meshed at the finer of their two values, and an edge at the finest of its faces', so the mesh stays watertight. A solid whose curved faces end up at different values is meshed no coarser than a fiftieth of 3V/A, so its own facets cannot sag through a thin wall toward its finer ones. On curved surfaces the angular tolerance is what limits how far the facets sag from the CAD, so it is the one to tighten for a thin curved wall.
 
-Before imprinting, every pair of solids is checked for material they share. Two solids that overlap in the CAD would come out of the imprint with the overlap claimed twice, and transport would lose no particles to show it, so ``OverlappingSolidsError`` is raised, naming the solids and the volume they share. Solids that only touch pass. ``overlaps="ignore"`` skips the check.
+Every edge is sampled once, for all the faces on it, within both tolerances. A plane is triangulated from its edges alone. A curved face is triangulated from its edges and a grid of points in its parameter plane, spaced so that no edge of the mesh turns the surface's normal by more than the angle or strays from it by more than the deflection, worked out from the surface's curvature along each parameter. A direction the surface is straight in, as along a cylinder, gets no grid lines. Facets lie inside a curved surface, so a mesh of a curved solid is slightly smaller than the CAD; keeping each face's volume by moving its vertices off the CAD waits for springrep to measure the volume a face encloses ([#205](https://github.com/fusion-neutronics/yamc-and-yani/issues/205)).
 
-``from_cadquery`` and ``from_step`` check the result against the CAD (``fidelity_check=True``, the default) and raise ``MeshFidelityError`` for a mesh whose face areas or solid volumes are far from the exact ones springrep measures on the CAD, for a solid whose surface is open, or for a solid that has collapsed (its mesh encloses less than 1% of its CAD volume). ``fidelity_check=False`` skips the checks.
+``from_cadquery`` and ``from_step`` check the result against the CAD (``fidelity_check=True``, the default) and raise ``MeshFidelityError`` for a mesh whose face areas or solid volumes are far from the exact ones springrep measures on the CAD, for a solid whose surface is open, for a solid that has collapsed (its mesh encloses less than 1% of its CAD volume), or for one whose own surface crosses itself. The last happens when a wall thinner than its facets' sag is meshed at a loose angular tolerance: its two faces cut through each other over a strip, the volume hardly changes, and particles crossing the strip meet the boundary in the wrong order. The error names each such solid, where the crossing is and the angular tolerance to tighten.
 
-``mesh_threads`` (``"all"`` by default, or a positive integer) sets how many threads tet meshing uses. The mesh is the same on any number of threads.
+Before the checks run, every facet is compared with the CAD surface it approximates: one that faces against the surface's normal at its centroid and at all three of its vertices has folded over, which a coarse mesh of a tight spline bend can do. A few folds barely move an area or a volume, and transport crosses them without losing a particle, so the tallies would be wrong without a sign. Every face with a folded facet is meshed again at half its chordal and angular tolerances, up to four times. That is a fixed number of rounds, so the same inputs always give the same mesh. A solid whose facets still fold after that is refused, with the faces named and the tolerances they reached. ``fidelity_check=False`` skips the checks, but not the remeshing.
 
-Meshing each solid on its own without imprinting (``imprint=False``) is not available yet on springrep ([#205](https://github.com/fusion-neutronics/yamc-and-yani/issues/205)).
+Two solids whose meshes overlap deeper than twice the larger ``tolerance`` of the two, more than their facetings explain, raise ``OverlappingSolidsError``. The imprint shares the surfaces where solids coincide, but does not split solids whose surfaces cross, so such an overlap is in the CAD: transport would give it to whichever solid a particle was already in, and lose no particles to show it. ``overlaps="ignore"`` skips the check.
+
+``mesh_threads`` (``"all"`` by default, or a positive integer) sets how many threads meshing uses, from the face meshing to the overlap checks and tet meshing. The mesh is the same on any number of threads.
+
+### Meshing without imprinting
+
+Imprinting merges the surfaces where solids touch, so the mesh is conformal
+across them. It is also the slow part of meshing a large assembly, and it
+rejects CAD that will not imprint cleanly. ``imprint=False`` skips it and
+meshes every solid on its own:
+
+<!-- doctest: skip -->
+```python
+geometry = yamc.MeshGeometry.from_cadquery(
+    assembly, materials, imprint=False, contact_tolerance=0.05
+)
+```
+
+Touching solids then meet along two separately faceted surfaces that may
+overlap or leave a thin gap. ``MeshGeometry`` tracks such a mesh
+discontinuously: a particle leaving one solid is placed in whichever touching
+solid contains it, instead of being read off a shared surface. Solids closer
+than ``contact_tolerance`` count as touching, so an overlap or a gap thinner
+than it is crossed straight into the next solid, with an overlap staying with
+the solid the particle was already in. A gap that is in the CAD stays a gap
+whatever the tolerance: the pair is checked against the CAD and recorded as
+separated. ``contact_tolerance`` defaults to twice ``tolerance`` (with
+per-solid values, twice the largest), which covers the slivers that two
+facetings of one CAD surface leave between them; raise it to accept sloppier
+CAD.
+
+Two solids overlapping deeper than ``contact_tolerance``, or without it twice
+the larger ``tolerance`` of the two, is an error by
+default. ``overlaps="smaller_wins"`` gives each such overlap to the smaller
+solid of the pair, wherever a particle arrives from, and takes the shared
+volume off the larger one. ``overlaps="ignore"`` skips the check.
+
+The mesh file records how it was made, and ``MeshGeometry`` reports it:
+
+<!-- doctest: skip -->
+```python
+print(geometry.discontinuous)      # True for a mesh made without imprinting
+print(geometry.contact_tolerance)  # cm; None for a mesh tracked conformally
+```
+
+An imprinted mesh is tracked discontinuously too where the imprint left solids
+touching without a shared surface (two solids that meet only along a line, say,
+whose facetings then cross near it). Shared surfaces still hand over by
+topology, and a particle leaving a solid through a surface it does not share is
+placed in whichever touching solid contains it. Loading says when it does this,
+and uses the contact tolerance the file records or, without one, 1e-4 of the
+mesh's diagonal. A mesh from another writer that does not record imprinting is
+only warned about, since such solids could be a real overlap, which
+discontinuous tracking would hide; pass ``contact_tolerance`` to track it
+discontinuously.
 
 ### Saving and loading
 

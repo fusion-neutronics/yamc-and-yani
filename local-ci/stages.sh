@@ -109,8 +109,7 @@ stage_python() {
     pytest packages/yamc/tests/cad
     pytest $(grep -l 'importorskip("cadquery")' packages/yamc/tests/unit_tests/*.py)
     pytest $(grep -l 'importorskip("vtk")' packages/yamc/tests/unit_tests/*.py)
-    # mesh_without_imprinting waits for imprint=False on springrep (#205).
-    for e in surface_mesh_simulation tet_mesh_tally two_cubes_with_gap \
+    for e in surface_mesh_simulation tet_mesh_tally two_cubes_with_gap mesh_without_imprinting \
         yamt_mixed_mesh_adjacent_cubes yamt_mixed_mesh_hollow_spheres transmutation_coupled_csg_vs_mesh \
         transmutation_independent_csg_vs_mesh benchmark_csg_vs_mesh; do
         python examples/python/$e.py
