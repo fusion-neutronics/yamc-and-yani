@@ -66,9 +66,10 @@ yamt = { path = "../yamt", features = ["arrow"] }
 # with cad-to-dagmc so the two use the same meshing algorithms.
 yamm = { path = "../yamm", optional = true }
 # CAD (STEP reading and imprinting; yamm meshes). Pinned to a commit of springrep main,
-# which has STEP material reading (springcraft-ai/springrep#756) and whole closed faces of
-# revolution bounded by a vertex loop (springcraft-ai/springrep#801), until a release has them.
-springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "bed9eca7c31aa2089088f7d7bc3e616a3c6c384e", optional = true }
+# which has STEP material reading (springcraft-ai/springrep#756), whole closed faces of
+# revolution bounded by a vertex loop (springcraft-ai/springrep#801) and revolved faces whose
+# profile's parameter runs long (springcraft-ai/springrep#803), until a release has them.
+springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "48fb89d6aa76d542054a79b0e37e20656ce45511", optional = true }
 yani = { path = "../yani" }
 yani-transmute = { path = "../yani-transmute", features = ["arrow", "download"] }
 # Shared transmutation bindings. Its `entry-point` feature is left off, so only
