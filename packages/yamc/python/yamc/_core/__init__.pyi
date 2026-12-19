@@ -4067,6 +4067,15 @@ class Model:
         generation, so its cost can be compared apples-to-apples against an
         equally time-bounded analog run.
         
+        A model with tallies too deep for one generation (an estimated optical
+        depth above 50, see ``estimate_density_reduction``), given no mesh and
+        an automatic ``density_reduction``, gets its windows from a density
+        ramp instead: a whole generation with every density scaled to where
+        the optical depth is 30, then importance passes at densities rising up
+        to the model's own, each under the windows before it carried up
+        (``generation["density_ramp"]`` lists them). Those windows are blended
+        between voxel centres (``interpolated``).
+        
         Args:
             generator: A ``WeightWindowGeneratorDeGVR`` configuring the mesh,
                 energy groups, particle, and DeGVR parameters, or ``None``
@@ -9791,7 +9800,16 @@ class WeightWindowBounds:
           importance pass refining under them (a model with tallies whose
           probe's flux passes reached their relative error; otherwise the
           chosen mesh ran its own). ``None`` for a mesh the generator was
-          given.
+          given. After a density ramp, ``widths`` are the ramp's mesh and the
+          rest the first generation's probe.
+        - ``density_ramp``: for windows from a density ramp (a model whose
+          ``optical_depth`` is above 50, too deep for one generation), one dict
+          per density they were generated at, in order, as a pass dict with
+          its ``density_factor``, the fraction of the model's density: the
+          first is the importance pass of a whole generation at that density,
+          each later one an importance pass under the windows before it
+          carried up, and the last is ``importance``. ``fiducial`` and
+          ``asymptotic`` are the first generation's. ``None`` otherwise.
         - ``decay_photons``: whether the model's photons were its decay
           photons (``use_decay_photons=True``). Their windows aim at the dose
           of every emitter as the run scores it, before any time correction
