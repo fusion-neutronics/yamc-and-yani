@@ -26,7 +26,10 @@ use std::sync::Arc;
 use yamc_materials::material::{DensityUnits, Material};
 use yamc_nuclide::load_scope::LoadScope;
 use yamc_nuclide::nuclide::get_or_load_nuclide;
-use yani::{per_edge_rates, BranchTable, ChainNuclide, FissionYieldWeights, ReactionRates};
+use yani::{
+    per_edge_rates, reaction_loss_rates, BranchTable, ChainNuclide, FissionYieldWeights,
+    ReactionRates,
+};
 
 /// One spectrum's collapsed rates, fission-yield weights and folded chain.
 ///
@@ -682,6 +685,9 @@ pub fn transmute_materials(
     }
 
     let mut results = TransmutationResults::new(cases[0].steps.iter().map(|st| st.dt).collect());
+    if let Some(run) = &processing {
+        results.processed = run.processing.material_ids();
+    }
     // Before the first state, so each one is taken apart into the inventory
     // and what the decay data has no record for.
     results.set_chain(
@@ -705,8 +711,8 @@ pub fn transmute_materials(
                 .map(|st| st.irradiation.map_or(0.0, |(_, rate)| rate))
                 .collect(),
         );
-        for (state, rates) in outcome.states.into_iter().zip(outcome.rates) {
-            results.add_step_rates(id, rates);
+        for (state, (rates, losses)) in outcome.states.into_iter().zip(outcome.rates) {
+            results.add_step_rates(id, rates, losses);
             results.add_step(id, state);
         }
         // One report per step, the one its collapse's fold produced; a
@@ -773,7 +779,7 @@ pub fn transmute_materials(
         let n = states.len();
         results.add_initial(id, receiver, vec![0.0; n]);
         for state in states {
-            results.add_step_rates(id, Default::default());
+            results.add_step_rates(id, Default::default(), Default::default());
             results.add_step(id, state);
         }
         results.branching_report.insert(
@@ -1249,8 +1255,9 @@ fn collapse_one(
 struct CaseOutcome {
     /// The state after each step.
     states: Vec<Material>,
-    /// The per-edge rates each step was solved with.
-    rates: Vec<yani::EdgeRates>,
+    /// The per-edge rates each step was solved with, and the rate reactions
+    /// removed each nuclide at.
+    rates: Vec<(yani::EdgeRates, HashMap<String, f64>)>,
     /// The perturbed ensemble and its report, when uncertainty was asked for.
     uncertainty: Option<(Ensemble, Info)>,
     /// Per step, its own collapse when the step re-collapsed: a shielded
@@ -1395,7 +1402,10 @@ fn solve_case(
         // from the same chain and rates the step was solved with, isomeric
         // overlay included, so a decay-only step records an empty map.
         if edges {
-            edge_rates.push(per_edge_rates(step_chain, &step_rates));
+            edge_rates.push((
+                per_edge_rates(step_chain, &step_rates),
+                reaction_loss_rates(step_chain, &step_rates),
+            ));
         }
         states.push(current_material.clone());
         collapses.push(own);
@@ -1567,7 +1577,10 @@ fn solve_processed(
             .map(|(r, id)| r.map_err(|e| format!("material {id}: {e}")))
             .collect::<Result<_, _>>()?;
         for (c, (rates, _, step_chain)) in per_case.iter().enumerate() {
-            outcomes[c].rates.push(per_edge_rates(step_chain, rates));
+            outcomes[c].rates.push((
+                per_edge_rates(step_chain, rates),
+                reaction_loss_rates(step_chain, rates),
+            ));
             outcomes[c].states.push(next[c].clone());
         }
         drop(per_case);

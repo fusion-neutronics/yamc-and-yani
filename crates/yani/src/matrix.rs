@@ -95,6 +95,33 @@ pub fn per_edge_rates(chain: &HashMap<String, ChainNuclide>, rates: &ReactionRat
     out
 }
 
+/// The rate at which neutron reactions remove each nuclide over a step, per
+/// atom: the reaction part of the burnup matrix's diagonal, `Σ rate` over
+/// the kinds the chain gives the nuclide, as `accumulate_matrix` sums it.
+///
+/// [`per_edge_rates`] does not give this back. An `(n,X)` channel's rows are
+/// a residual's share or a light particle's multiplicity, so its edges can
+/// sum to more or less than the rate it removes the parent at, and a row the
+/// spectrum does not reach leaves no edge at all.
+pub fn reaction_loss_rates(
+    chain: &HashMap<String, ChainNuclide>,
+    rates: &ReactionRates,
+) -> HashMap<String, f64> {
+    let mut out = HashMap::new();
+    for (parent, rate_map) in rates {
+        let Some(nuc) = chain.get(parent.as_str()) else {
+            continue;
+        };
+        let kinds: std::collections::BTreeSet<&str> =
+            nuc.reactions.iter().map(|rx| rx.kind.as_str()).collect();
+        let loss: f64 = kinds.iter().filter_map(|kind| rate_map.get(*kind)).sum();
+        if loss != 0.0 {
+            out.insert(parent.clone(), loss);
+        }
+    }
+    out
+}
+
 /// The light particles decay mode `decay_type` emits, as `(nuclide, count)`
 /// pairs. The residual nucleus is the mode's target and is handled
 /// separately.
@@ -933,6 +960,49 @@ mod tests {
             nuclide("A", None, vec![], vec![row("C", 0.0)]),
         );
         assert!(per_edge_rates(&chain, &rates).is_empty());
+    }
+
+    /// The loss is the matrix's own diagonal: an `(n,X)` row the spectrum does
+    /// not reach and a light particle's multiplicity leave the parent removed
+    /// at the whole rate, which its edges do not sum to.
+    #[test]
+    fn test_reaction_loss_rates_is_the_matrix_diagonal() {
+        let row = |kind: &str, target: &str, branching: f64| ChainReaction {
+            kind: kind.to_string(),
+            target: Some(target.to_string()),
+            branching,
+            q_value: None,
+            branching_uncertainty: None,
+            evaluated_branching: None,
+            multiplicity: None,
+        };
+        let reactions = vec![
+            row("(n,X)", "B", 0.4),
+            row("(n,X)", "C", 0.0),
+            row("(n,X)", "He4", 1.7),
+            row("(n,gamma)", "C", 1.0),
+        ];
+        let mut chain = HashMap::from([("A".to_string(), nuclide("A", None, vec![], reactions))]);
+        for name in ["B", "C", "He4"] {
+            chain.insert(name.to_string(), nuclide(name, None, vec![], vec![]));
+        }
+        let rates: ReactionRates = HashMap::from([(
+            "A".to_string(),
+            HashMap::from([
+                ("(n,X)".to_string(), 1.0e-9),
+                ("(n,gamma)".to_string(), 3.0e-10),
+            ]),
+        )]);
+        let names: Vec<String> = ["A", "B", "C", "He4"].map(String::from).to_vec();
+        let a = build_matrix(&chain, &names, &rates, &fy_weights(), ChainParts::default()).unwrap();
+        let loss = reaction_loss_rates(&chain, &rates)["A"];
+        assert_eq!(-a[0], loss);
+        let edges: f64 = per_edge_rates(&chain, &rates)["A"]
+            .values()
+            .flatten()
+            .map(|(_, r)| r)
+            .sum();
+        assert!((edges / loss - 1.0).abs() > 0.5, "{edges} against {loss}");
     }
 
     /// A decay-only step passes no rates, so there are no edges to report.

@@ -24,6 +24,67 @@ use faer::sparse::linalg::matmul::sparse_dense_matmul;
 use faer::sparse::{SparseColMatRef, SymbolicSparseColMat};
 use faer::{Accum, Conj, Mat, Par};
 
+/// CRAM48's residues, in the incomplete partial fraction form of Pusa (2015).
+#[allow(clippy::excessive_precision)]
+const ALPHA: [Complex64; 24] = [
+    Complex64::new(6.387380733878774e+2, -6.743912502859256e+2),
+    Complex64::new(1.909896179065730e+2, -3.973203432721332e+2),
+    Complex64::new(4.236195226571914e+2, -2.041233768918671e+3),
+    Complex64::new(4.645770595258726e+2, -1.652917287299683e+3),
+    Complex64::new(7.765163276752433e+2, -1.783617639907328e+4),
+    Complex64::new(1.907115136768522e+3, -5.887068595142284e+4),
+    Complex64::new(2.909892685603256e+3, -9.953255345514560e+3),
+    Complex64::new(1.944772206620450e+2, -1.427131226068449e+3),
+    Complex64::new(1.382799786972332e+5, -3.256885197214938e+6),
+    Complex64::new(5.628442079602433e+3, -2.924284515884309e+4),
+    Complex64::new(2.151681283794220e+2, -1.121774011188224e+3),
+    Complex64::new(1.324720240514420e+3, -6.370088443140973e+4),
+    Complex64::new(1.617548476343347e+4, -1.008798413156542e+6),
+    Complex64::new(1.112729040439685e+2, -8.837109731680418e+1),
+    Complex64::new(1.074624783191125e+2, -1.457246116408180e+2),
+    Complex64::new(8.835727765158191e+1, -6.388286188419360e+1),
+    Complex64::new(9.354078136054179e+1, -2.195424319460237e+2),
+    Complex64::new(9.418142823531573e+1, -6.719055740098035e+2),
+    Complex64::new(1.040012390717851e+2, -1.693747595553868e+2),
+    Complex64::new(6.861882624343235e+1, -1.177598523430493e+1),
+    Complex64::new(8.766654491283722e+1, -4.596464999363902e+3),
+    Complex64::new(1.056007619389650e+2, -1.738294585524067e+3),
+    Complex64::new(7.738987569039419e+1, -4.311715386228984e+1),
+    Complex64::new(1.041366366475571e+2, -2.777743732451969e+2),
+];
+
+/// CRAM48's poles, one of each conjugate pair, in the order of [`ALPHA`].
+#[allow(clippy::excessive_precision)]
+const THETA: [Complex64; 24] = [
+    Complex64::new(-4.465731934165702e+1, 6.233225190695437e+1),
+    Complex64::new(-5.284616241568964e+0, 4.057499381311059e+1),
+    Complex64::new(-8.867715667624458e+0, 4.325515754166724e+1),
+    Complex64::new(3.493013124279215e+0, 3.281615453173585e+1),
+    Complex64::new(1.564102508858634e+1, 1.558061616372237e+1),
+    Complex64::new(1.742097597385893e+1, 1.076629305714420e+1),
+    Complex64::new(-2.834466755180654e+1, 5.492841024648724e+1),
+    Complex64::new(1.661569367939544e+1, 1.316994930024688e+1),
+    Complex64::new(8.011836167974721e+0, 2.780232111309410e+1),
+    Complex64::new(-2.056267541998229e+0, 3.794824788914354e+1),
+    Complex64::new(1.449208170441839e+1, 1.799988210051809e+1),
+    Complex64::new(1.853807176907916e+1, 5.974332563100539e+0),
+    Complex64::new(9.932562704505182e+0, 2.532823409972962e+1),
+    Complex64::new(-2.244223871767187e+1, 5.179633600312162e+1),
+    Complex64::new(8.590014121680897e-1, 3.536456194294350e+1),
+    Complex64::new(-1.286192925744479e+1, 4.600304902833652e+1),
+    Complex64::new(1.164596909542055e+1, 2.287153304140217e+1),
+    Complex64::new(1.806076684783089e+1, 8.368200580099821e+0),
+    Complex64::new(5.870672154659249e+0, 3.029700159040121e+1),
+    Complex64::new(-3.542938819659747e+1, 5.834381701800013e+1),
+    Complex64::new(1.901323489060250e+1, 1.194282058271408e+0),
+    Complex64::new(1.885508331552577e+1, 3.583428564427879e+0),
+    Complex64::new(-1.734689708174982e+1, 4.883941101108207e+1),
+    Complex64::new(1.316284237125190e+1, 2.042951874827759e+1),
+];
+
+/// CRAM48's limit at infinity, which scales the product of the pole terms.
+const ALPHA0: f64 = 2.258038182743983e-47;
+
 /// Solve the matrix exponential using CRAM with the given coefficients.
 ///
 /// Shared implementation for both CRAM16 and CRAM48.
@@ -80,63 +141,8 @@ fn cram_solve(
 ///
 /// # Returns
 /// Final nuclide densities after time dt
-#[allow(clippy::excessive_precision)]
 pub fn cram48(a: &[f64], n: usize, n0: &[f64], dt: f64) -> Result<Vec<f64>, String> {
-    let alpha: [Complex64; 24] = [
-        Complex64::new(6.387380733878774e+2, -6.743912502859256e+2),
-        Complex64::new(1.909896179065730e+2, -3.973203432721332e+2),
-        Complex64::new(4.236195226571914e+2, -2.041233768918671e+3),
-        Complex64::new(4.645770595258726e+2, -1.652917287299683e+3),
-        Complex64::new(7.765163276752433e+2, -1.783617639907328e+4),
-        Complex64::new(1.907115136768522e+3, -5.887068595142284e+4),
-        Complex64::new(2.909892685603256e+3, -9.953255345514560e+3),
-        Complex64::new(1.944772206620450e+2, -1.427131226068449e+3),
-        Complex64::new(1.382799786972332e+5, -3.256885197214938e+6),
-        Complex64::new(5.628442079602433e+3, -2.924284515884309e+4),
-        Complex64::new(2.151681283794220e+2, -1.121774011188224e+3),
-        Complex64::new(1.324720240514420e+3, -6.370088443140973e+4),
-        Complex64::new(1.617548476343347e+4, -1.008798413156542e+6),
-        Complex64::new(1.112729040439685e+2, -8.837109731680418e+1),
-        Complex64::new(1.074624783191125e+2, -1.457246116408180e+2),
-        Complex64::new(8.835727765158191e+1, -6.388286188419360e+1),
-        Complex64::new(9.354078136054179e+1, -2.195424319460237e+2),
-        Complex64::new(9.418142823531573e+1, -6.719055740098035e+2),
-        Complex64::new(1.040012390717851e+2, -1.693747595553868e+2),
-        Complex64::new(6.861882624343235e+1, -1.177598523430493e+1),
-        Complex64::new(8.766654491283722e+1, -4.596464999363902e+3),
-        Complex64::new(1.056007619389650e+2, -1.738294585524067e+3),
-        Complex64::new(7.738987569039419e+1, -4.311715386228984e+1),
-        Complex64::new(1.041366366475571e+2, -2.777743732451969e+2),
-    ];
-    let theta: [Complex64; 24] = [
-        Complex64::new(-4.465731934165702e+1, 6.233225190695437e+1),
-        Complex64::new(-5.284616241568964e+0, 4.057499381311059e+1),
-        Complex64::new(-8.867715667624458e+0, 4.325515754166724e+1),
-        Complex64::new(3.493013124279215e+0, 3.281615453173585e+1),
-        Complex64::new(1.564102508858634e+1, 1.558061616372237e+1),
-        Complex64::new(1.742097597385893e+1, 1.076629305714420e+1),
-        Complex64::new(-2.834466755180654e+1, 5.492841024648724e+1),
-        Complex64::new(1.661569367939544e+1, 1.316994930024688e+1),
-        Complex64::new(8.011836167974721e+0, 2.780232111309410e+1),
-        Complex64::new(-2.056267541998229e+0, 3.794824788914354e+1),
-        Complex64::new(1.449208170441839e+1, 1.799988210051809e+1),
-        Complex64::new(1.853807176907916e+1, 5.974332563100539e+0),
-        Complex64::new(9.932562704505182e+0, 2.532823409972962e+1),
-        Complex64::new(-2.244223871767187e+1, 5.179633600312162e+1),
-        Complex64::new(8.590014121680897e-1, 3.536456194294350e+1),
-        Complex64::new(-1.286192925744479e+1, 4.600304902833652e+1),
-        Complex64::new(1.164596909542055e+1, 2.287153304140217e+1),
-        Complex64::new(1.806076684783089e+1, 8.368200580099821e+0),
-        Complex64::new(5.870672154659249e+0, 3.029700159040121e+1),
-        Complex64::new(-3.542938819659747e+1, 5.834381701800013e+1),
-        Complex64::new(1.901323489060250e+1, 1.194282058271408e+0),
-        Complex64::new(1.885508331552577e+1, 3.583428564427879e+0),
-        Complex64::new(-1.734689708174982e+1, 4.883941101108207e+1),
-        Complex64::new(1.316284237125190e+1, 2.042951874827759e+1),
-    ];
-    let alpha0 = 2.258038182743983e-47_f64;
-
-    cram_solve(a, n, n0, dt, &alpha, &theta, alpha0)
+    cram_solve(a, n, n0, dt, &ALPHA, &THETA, ALPHA0)
 }
 
 /// Solve a complex linear system Ax = b using Gaussian elimination with partial pivoting.
@@ -557,68 +563,65 @@ fn cram_solve_sparse(
 ///
 /// # Returns
 /// Final nuclide densities after time dt
-#[allow(clippy::excessive_precision)]
 pub fn cram48_sparse(
     triplets: &[(usize, usize, f64)],
     n: usize,
     n0: &[f64],
     dt: f64,
 ) -> Result<Vec<f64>, String> {
-    let alpha: [Complex64; 24] = [
-        Complex64::new(6.387380733878774e+2, -6.743912502859256e+2),
-        Complex64::new(1.909896179065730e+2, -3.973203432721332e+2),
-        Complex64::new(4.236195226571914e+2, -2.041233768918671e+3),
-        Complex64::new(4.645770595258726e+2, -1.652917287299683e+3),
-        Complex64::new(7.765163276752433e+2, -1.783617639907328e+4),
-        Complex64::new(1.907115136768522e+3, -5.887068595142284e+4),
-        Complex64::new(2.909892685603256e+3, -9.953255345514560e+3),
-        Complex64::new(1.944772206620450e+2, -1.427131226068449e+3),
-        Complex64::new(1.382799786972332e+5, -3.256885197214938e+6),
-        Complex64::new(5.628442079602433e+3, -2.924284515884309e+4),
-        Complex64::new(2.151681283794220e+2, -1.121774011188224e+3),
-        Complex64::new(1.324720240514420e+3, -6.370088443140973e+4),
-        Complex64::new(1.617548476343347e+4, -1.008798413156542e+6),
-        Complex64::new(1.112729040439685e+2, -8.837109731680418e+1),
-        Complex64::new(1.074624783191125e+2, -1.457246116408180e+2),
-        Complex64::new(8.835727765158191e+1, -6.388286188419360e+1),
-        Complex64::new(9.354078136054179e+1, -2.195424319460237e+2),
-        Complex64::new(9.418142823531573e+1, -6.719055740098035e+2),
-        Complex64::new(1.040012390717851e+2, -1.693747595553868e+2),
-        Complex64::new(6.861882624343235e+1, -1.177598523430493e+1),
-        Complex64::new(8.766654491283722e+1, -4.596464999363902e+3),
-        Complex64::new(1.056007619389650e+2, -1.738294585524067e+3),
-        Complex64::new(7.738987569039419e+1, -4.311715386228984e+1),
-        Complex64::new(1.041366366475571e+2, -2.777743732451969e+2),
-    ];
-    let theta: [Complex64; 24] = [
-        Complex64::new(-4.465731934165702e+1, 6.233225190695437e+1),
-        Complex64::new(-5.284616241568964e+0, 4.057499381311059e+1),
-        Complex64::new(-8.867715667624458e+0, 4.325515754166724e+1),
-        Complex64::new(3.493013124279215e+0, 3.281615453173585e+1),
-        Complex64::new(1.564102508858634e+1, 1.558061616372237e+1),
-        Complex64::new(1.742097597385893e+1, 1.076629305714420e+1),
-        Complex64::new(-2.834466755180654e+1, 5.492841024648724e+1),
-        Complex64::new(1.661569367939544e+1, 1.316994930024688e+1),
-        Complex64::new(8.011836167974721e+0, 2.780232111309410e+1),
-        Complex64::new(-2.056267541998229e+0, 3.794824788914354e+1),
-        Complex64::new(1.449208170441839e+1, 1.799988210051809e+1),
-        Complex64::new(1.853807176907916e+1, 5.974332563100539e+0),
-        Complex64::new(9.932562704505182e+0, 2.532823409972962e+1),
-        Complex64::new(-2.244223871767187e+1, 5.179633600312162e+1),
-        Complex64::new(8.590014121680897e-1, 3.536456194294350e+1),
-        Complex64::new(-1.286192925744479e+1, 4.600304902833652e+1),
-        Complex64::new(1.164596909542055e+1, 2.287153304140217e+1),
-        Complex64::new(1.806076684783089e+1, 8.368200580099821e+0),
-        Complex64::new(5.870672154659249e+0, 3.029700159040121e+1),
-        Complex64::new(-3.542938819659747e+1, 5.834381701800013e+1),
-        Complex64::new(1.901323489060250e+1, 1.194282058271408e+0),
-        Complex64::new(1.885508331552577e+1, 3.583428564427879e+0),
-        Complex64::new(-1.734689708174982e+1, 4.883941101108207e+1),
-        Complex64::new(1.316284237125190e+1, 2.042951874827759e+1),
-    ];
-    let alpha0 = 2.258038182743983e-47_f64;
+    cram_solve_sparse(triplets, n, n0, dt, &ALPHA, &THETA, ALPHA0)
+}
 
-    cram_solve_sparse(triplets, n, n0, dt, &alpha, &theta, alpha0)
+/// CRAM48's pole count: one complex solve per pole per step.
+pub const CRAM48_POLES: usize = 24;
+
+/// One position of a linear chain at each of CRAM48's poles over one step:
+/// what [`cram48_chain_link`] solves the next position against.
+pub type ChainPoles = [Complex64; CRAM48_POLES];
+
+/// One more position of a linear chain, over a sequence of steps.
+///
+/// A linear chain is a burnup matrix in which each position is removed at its
+/// own rate and fed only by the position before it: the system one route of a
+/// pathway analysis is. `A dt - θ` is then lower bidiagonal, so each pole's
+/// solve is forward substitution, and a position's value at a pole needs only
+/// its own amount and the previous position's value at that pole. A chain can
+/// therefore be solved a position at a time, and a route extended by one step
+/// without solving its earlier positions again. Positions may repeat a
+/// nuclide, as a route around a loop does, and equal removal rates need no
+/// special case as they do in Bateman's formula.
+///
+/// `fed_by` is the previous position's poles, as this function wrote them, and
+/// per step the rate it feeds this position at [1/s]; `None` for the first
+/// position, which nothing feeds. Per step, `removal[k]` is this position's
+/// removal rate [1/s] over `dt[k]` seconds. Returns this position's amount
+/// after the last step, starting from `initial`, and writes its poles to
+/// `poles`, one per step.
+pub fn cram48_chain_link(
+    fed_by: Option<(&[ChainPoles], &[f64])>,
+    initial: f64,
+    removal: &[f64],
+    dt: &[f64],
+    poles: &mut Vec<ChainPoles>,
+) -> f64 {
+    debug_assert_eq!(removal.len(), dt.len());
+    poles.clear();
+    let mut n = initial;
+    for (k, (&removal, &dt)) in removal.iter().zip(dt).enumerate() {
+        let mut own = [Complex64::new(0.0, 0.0); CRAM48_POLES];
+        if dt != 0.0 {
+            let fed = fed_by.map(|(previous, feed)| (&previous[k], feed[k] * dt));
+            let mut y = n;
+            for (p, (alpha, theta)) in ALPHA.iter().zip(&THETA).enumerate() {
+                let source = fed.map_or(Complex64::new(0.0, 0.0), |(x, f)| x[p] * f);
+                own[p] = (y - source) / (-removal * dt - theta);
+                y += 2.0 * (alpha * own[p]).re;
+            }
+            n = y * ALPHA0;
+        }
+        poles.push(own);
+    }
+    n
 }
 
 // ----------------------------- Tests -----------------------------
@@ -961,6 +964,76 @@ mod tests {
         assert_eq!(
             production_blocks(4, &triplets),
             vec![vec![3], vec![0, 1], vec![2]]
+        );
+    }
+
+    /// A chain solved a position at a time, `n0` at every position, through
+    /// the positions in order.
+    fn chain_by_links(removal: &[Vec<f64>], feed: &[Vec<f64>], n0: &[f64], dt: &[f64]) -> Vec<f64> {
+        let mut out = Vec::new();
+        let mut previous: Vec<ChainPoles> = Vec::new();
+        let mut poles = Vec::new();
+        for (i, r) in removal.iter().enumerate() {
+            let fed_by = (i > 0).then(|| (previous.as_slice(), feed[i - 1].as_slice()));
+            out.push(cram48_chain_link(fed_by, n0[i], r, dt, &mut poles));
+            std::mem::swap(&mut previous, &mut poles);
+        }
+        out
+    }
+
+    /// A chain solved a position at a time matches the same matrix solved
+    /// densely step by step, with rates that change between steps, a step of
+    /// zero length, a position repeating a removal rate and a stable end.
+    #[test]
+    fn a_chain_by_links_matches_its_dense_solve() {
+        let removal = [
+            vec![3.0e-5, 4.0e-5, 1.0e-9],
+            vec![1.0e-7, 1.0e-7, 1.0e-7],
+            vec![3.0e-5, 2.0e-5, 1.0e-9],
+            vec![0.0, 0.0, 0.0],
+        ];
+        let feed = [
+            vec![2.0e-5, 3.0e-5, 0.0],
+            vec![1.0e-7, 0.5e-7, 1.0e-7],
+            vec![3.0e-5, 2.0e-5, 1.0e-9],
+        ];
+        let n0 = [1.0, 0.5, 0.0, 0.0];
+        let dt = [8.6e5, 0.0, 3.0e7];
+        let mut dense = n0.to_vec();
+        for (k, &dt) in dt.iter().enumerate() {
+            let mut a = vec![0.0; 16];
+            for i in 0..4 {
+                a[i * 4 + i] = -removal[i][k];
+            }
+            for i in 0..3 {
+                a[(i + 1) * 4 + i] = feed[i][k];
+            }
+            dense = cram48(&a, 4, &dense, dt).unwrap();
+        }
+        let links = chain_by_links(&removal, &feed, &n0, &dt);
+        for i in 0..4 {
+            assert_close(&format!("position {i}"), links[i], dense[i], 1e-13);
+        }
+    }
+
+    /// Two positions with one removal rate, where Bateman's formula divides by
+    /// zero and the answer is `n0 λ t e^(-λt)`.
+    #[test]
+    fn a_chain_with_equal_removal_rates_needs_no_special_case() {
+        let lambda = 1.0e-4;
+        let dt = 3.0e4;
+        let n = chain_by_links(
+            &[vec![lambda], vec![lambda]],
+            &[vec![lambda]],
+            &[2.0, 0.0],
+            &[dt],
+        );
+        assert_close("first", n[0], 2.0 * (-lambda * dt).exp(), 1e-14);
+        assert_close(
+            "second",
+            n[1],
+            2.0 * lambda * dt * (-lambda * dt).exp(),
+            1e-14,
         );
     }
 }

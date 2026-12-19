@@ -22,9 +22,10 @@ pub use chain_arrow::{
     BranchingSection, ChainSections, SectionFiles,
 };
 pub use continuum::{Continuum, Interpolation, UnreadableContinuum};
-pub use cram::{cram48, cram48_sparse};
+pub use cram::{cram48, cram48_chain_link, cram48_sparse, ChainPoles, CRAM48_POLES};
 pub use matrix::{
-    build_matrix, build_matrix_triplets, per_edge_rates, EdgeRates, FissionYieldWeights,
+    build_matrix, build_matrix_triplets, per_edge_rates, reaction_loss_rates, EdgeRates,
+    FissionYieldWeights,
 };
 pub use reactions::{mt_to_reaction_type, reaction_mt_pairs, reaction_type_to_mt};
 

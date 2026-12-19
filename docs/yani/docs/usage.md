@@ -721,8 +721,8 @@ yani.TransmutationResults.from_arrow(data)
 ```
 
 Every file has the same columns, one row per stored number: `material_id`,
-`material_name`, `step`, `quantity` (`"density"`, `"reaction_rate"` or
-`"source_rate"`), `nuclide`, `reaction`, `product` and `value`. So the parts
+`material_name`, `step`, `quantity` (`"density"`, `"reaction_rate"`,
+`"removal_rate"` or `"source_rate"`), `nuclide`, `reaction`, `product` and `value`. So the parts
 read as one table without yani:
 
 <!-- doctest: skip -->
@@ -732,15 +732,16 @@ import polars as pl
 pl.scan_ipc("part_*.arrow").filter(pl.col("quantity") == "density").collect()
 ```
 
-The file holds the results, not the nuclear data behind them. Three getters
-read that data again: `get_production_routes` and `get_isomeric_branching` walk
-the transmutation chain, and `get_reaction_rate_spectrum` reads the initial
-composition's cross sections. The file pins both, the chain by a hash of its
-contents and each nuclide by the file it was read from, and `from_arrow()`
-reattaches them from the configured `yani.transmutation_*` sources and those
-files. Where that data is not the same or is no longer there, it warns once,
-and those three getters raise rather than answer from other data. Everything
-else answers from the file.
+The file holds the results, not the nuclear data behind them. Four getters
+read that data again: `get_production_routes`, `get_dominant_nuclides` and
+`get_isomeric_branching` walk the transmutation chain, and
+`get_reaction_rate_spectrum` reads the initial composition's cross sections.
+The file pins both, the chain by a hash of its contents and each nuclide by
+the file it was read from, and `from_arrow()` reattaches them from the
+configured `yani.transmutation_*` sources and those files. Where that data is
+not the same or is no longer there, it warns once, and those four getters
+raise rather than answer from other data. Everything else answers from the
+file.
 
 ### Continuous processing
 
@@ -907,41 +908,80 @@ ground state where the overlay would split it between ground state and isomer.
 
 ### Weighted, from a solve
 
-The walk above can enumerate routes but not rank them, and the branching it
-reads is the file's, not the one the solve used. `get_production_routes()`
-answers the same question from a solve that has happened. Asked for the Ta183 of
-the example above:
+The walk above can list routes but not rank them, and the branching it reads
+is the file's, not the one the solve used. `get_production_routes()` answers
+from a solve that has happened. It follows every route from the nuclides the
+material started with to the product, and solves each through every step up
+to `step` as a chain of its own: each nuclide on it removed by everything
+that removes it, and fed only by the one before. A route's number is the
+product it delivered, burnup, branching and decay included, so the routes add
+up to what the solve made. Asked for the Ta183 of the example above, after
+six years of a tungsten foil in the vessel spectrum of the
+[production routes example](examples/production_routes.md):
 
 <!-- doctest: skip -->
 ```python
-routes = results.get_production_routes(material_id=mid, product="Ta183", step=1)
-for route in routes or []:          # None if the material or the step is unknown
-    print(f"{route['route']:<32} {route['share']:.1%}")
+results = foil.transmute(schedule=yani.PulseSchedule(steps=[
+    yani.Pulse(rate=1e11, duration=(6, "a"), source=spectrum),
+    yani.Cooldown(duration=(1, "a")),
+]))
+paths = results.get_production_routes(material_id=foil.id, product="Ta183", step=1)
+assert paths is not None  # None if the result holds no such material or step
+for route in paths["routes"][:5]:
+    print(f"{route['route']:<30} {route['share']:6.1%}")
+print(f"{paths['explained']:.2%} of {paths['produced']:.3g} atoms/b-cm explained")
 
-# W183(n,p)Ta183                    72.4%
-# W186(n,a)Hf183(BETA-)Ta183        16.1%   <- the one that needs the decay edge
-# W184(n,np)Ta183                    7.1%
-# W184(n,d)Ta183                     4.4%
+# W183(n,p)Ta183                  84.0%
+# W186(n,a)Hf183(BETA-)Ta183      11.4%   <- the one that needs the decay edge
+# W184(n,np)Ta183                  2.8%
+# W184(n,d)Ta183                   1.5%
+# W182(n,p)Ta182(n,gamma)Ta183     0.1%
+# 99.98% of 4.31e-14 atoms/b-cm explained
 ```
 
-Each entry also carries `steps`, the same route as `(parent, kind, target)`
-triples with the chain's own spellings (`('Hf183', 'beta-', 'Ta183')`), where the
-`route` string uppercases decay kinds the way the published pathway tables print
-them.
+`step` is the state at `times[step]`, so 1 is the end of the first step;
+`step=0`, the initial composition, raises. A material the result does not
+hold gives `None`.
+
+`produced` is what the material did not start with, in atoms per barn-cm:
+the product's inventory less what is left of its own initial atoms, those
+that left and came back included. `explained` is the share of it the routes
+listed account for. There is no depth to choose: the search follows routes
+as far as it takes to explain 99.9% of the product, listing none under a
+billionth of it, and each route it reaches is exact. One reaction explains
+W185 in this foil, while its Re186 needs a capture, a decay and a second
+capture, `W184(n,gamma)W185(BETA-)Re185(n,gamma)Re186` at 80%. A walk is
+cut off once a bound on all it could still deliver falls below the cutoff,
+which leaves most products a few milliseconds. A product far shorter-lived
+than its step, such as the 4-second Hf178m1 after years of irradiation, keeps
+only a sliver of what entered it, so the bound prunes less and the search can
+take seconds. It stops after a fixed amount of work with what it has found,
+and `explained` says how much that is. `explained` also falls short of one by
+what fission made, since no route follows a fission yield.
+
+Each route is a dict:
+
+- `route`, as the published pathway tables print it, decay kinds upper-cased;
+- `steps`, the same route as `(parent, kind, target)` triples with the
+  chain's own spellings (`('Hf183', 'beta-', 'Ta183')`);
+- `density`, the atoms per barn-cm of the product that arrived by it, so
+  100% of almost nothing and 100% of the inventory read apart;
+- `share`, `density` as a share of `produced`;
+- `looped`, the share of `density` that went round a loop on the way.
+
+A loop, a capture undone by an (n,2n) for one, gives a product infinitely
+many walks. Each walk counts towards the route left when its loops are cut
+out, in the order they closed: an atom that went W184, W185, W184, W185 arrived
+by `W184(n,gamma)W185`, and `looped` says how much of a route came that way.
 
 The walk starts from the nuclides the material began with, which a bare chain
 cannot do. Asked what makes W187, a chain lists
 `Os190(n,a)` and `Ir192(n,npa)` as readily as `W186(n,gamma)`, and nothing in a
 tungsten foil is osmium.
 
-`share` is the fraction of that product's production arriving down the route: the
-atoms it starts from, times what its reaction drove per atom of its parent over
-the step, times the branching of every decay it passes through, so a route
-through a 1% branch delivers 1% of what the reaction made. Reaction steps carry
-the step duration too, so `reaction_depth=2` is in the same units as the default
-1 and comes out smaller by roughly a factor of the fluence. `production` is the
-same number unnormalised, in atoms per barn-cm, because 100% of almost nothing
-and 100% of the inventory read alike otherwise.
+A material that [continuous processing](#continuous-processing) fed, drained
+or transferred to has no routes: no route follows a feed, an extraction or a
+transfer, so the call raises rather than give routes that do not add up.
 
 The flux-weighted isomeric branching comes from the same place:
 
@@ -1031,6 +1071,39 @@ of the material's removal rate that way. A reactions subsection whose library
 gives no MT=5 products has no `(n,X)` at all; its parents are listed and warned
 about the same way, since their MT=5 removes the same atoms. Every published
 reactions library carries `(n,X)`.
+
+### Dominant nuclides
+
+`get_dominant_nuclides()` answers the question a pathway analysis usually
+starts from: which nuclides make up a decay heat, an activity or a dose, and
+where each came from. It ranks the nuclides by their part of the quantity
+`units` measures at `times[step]`, lists them largest first until they make
+up 99% of the material's total, and gives each the routes
+`get_production_routes()` would:
+
+<!-- doctest: skip -->
+```python
+dominant = results.get_dominant_nuclides(material_id=foil.id, step=2, units="uSv/h")
+assert dominant is not None  # None if the result holds no such material or step
+for nuclide in dominant:
+    top = nuclide["routes"][0]
+    print(f"{nuclide['nuclide']:<6} {nuclide['share']:6.1%}  {top['route']} ({top['share']:.1%})")
+
+# Ta182   54.7%  W182(n,p)Ta182 (38.7%)
+# W181    44.8%  W182(n,2n)W181 (62.7%)
+```
+
+That is the tungsten foil above a year after shutdown. Its first route
+makes only 39% of the Ta182, the same reaction through the isomer another
+35%, and a fifth comes from tantalum the foil made itself: W182(n,2n) and
+W180(n,gamma) make W181, which decays to Ta181, which captures. Each entry
+has `nuclide`, `value` in `units`, `share` of the material's total, and the
+`routes`, `produced` and `explained` of `get_production_routes()`.
+
+The unit picks the quantity: activity for `"Bq"`, `"Ci"` or `"Bq/kg"`, decay
+heat for `"W"` or `"W/kg"`, and contact dose rate for `"Sv/h"` (effective
+dose) or `"Gy/h"` (absorbed dose in air), each with any SI prefix. A total,
+`"Bq"` or `"W"`, needs the material's `volume`.
 
 ### Where in energy a rate came from
 
@@ -2277,10 +2350,11 @@ those intensities enter. How well the sigma itself is settled is
 - The network is only as complete as the chain you configure. A product whose
   parent reaction is missing from `transmutation_reactions` never appears, and
   neither does any route through it.
-- A route table covers one step, to the depth you ask for. Each route is weighted
-  by what its own reactions drove over that step, which is right while the
-  intermediates barely burn. A route needing more reactions than `reaction_depth`
-  or more decays than `decay_depth` does not appear, and the shares are shares of
-  the routes that did. Raise the depths before reading an absence as impossible.
+- Production routes follow reactions and decays, not fission yields, so a
+  fissile material's fission products are left unexplained, and `explained`
+  says by how much. A transport-coupled step's rates run linearly over the
+  step and its routes are solved with their mean, so its routes add up to the
+  solve only as closely as that mean reproduces it. A material continuous
+  processing fed or drained has no routes at all.
 - Nuclides many decades below the largest inventory carry no significant figures.
   Treat a deep trace as a bound, not a number.

@@ -5231,53 +5231,97 @@ class TransmutationResults:
             >>> report["mixed"]
             True
         """
-    def get_production_routes(self, material_id: builtins.int, product: builtins.str, step: builtins.int, reaction_depth: builtins.int = 1, decay_depth: builtins.int = 3) -> typing.Optional[typing.Any]:
+    def get_production_routes(self, material_id: builtins.int, product: builtins.str, step: builtins.int) -> typing.Optional[typing.Any]:
         r"""
-        Every way a product was made over one step, weighted by how much of it
-        arrived down each.
+        Where a product came from: the routes from what the material started
+        with to the product's inventory at ``times[step]``, each with exactly
+        what it contributed.
         
-        Enumerating routes is easy and weighting them is not. Asked what makes
-        W187, a chain answers ``Os190(n,a)`` and ``Ir192(n,npa)`` as readily as
-        ``W186(n,gamma)``, and nothing in a tungsten foil is osmium. So the walk
-        starts from the nuclides the material actually began with, and each
-        route is weighted by what its own reactions drove rather than by
-        anything read off the chain.
-        
-        A route is ``reaction_depth`` neutron reactions followed by up to
-        ``decay_depth`` decays. Its weight is the atoms it starts from, times
-        each reaction step's per-atom production over the step, times the
-        branching of every decay it passes through: a route through a 1% branch
-        delivers 1% of what the reaction made. Reaction steps carry the step
-        duration, so a two-reaction route is in the same units as a one-reaction
-        route and comes out smaller by roughly a factor of the fluence, which is
-        the honest answer for an irradiation short enough that products barely
-        burn.
+        Each route is solved through every step up to ``step``, burnup,
+        branching and decay included, so the routes sum to what the solve made
+        of the product rather than to a first-order estimate. Walks that go
+        round loops on the way count towards the route left when the loops are
+        cut out. The search follows routes down to whatever depth explains
+        99.9% of the product, listing none under a billionth of it. Most
+        products take milliseconds; one far shorter-lived than its step can
+        take seconds, and the search then stops after a fixed amount of work
+        with what it has, which ``explained`` shows.
         
         Args:
             material_id: Material ID number.
-            product: The nuclide whose production is being explained.
-            step: The step that ends at ``times[step]``, as
-                ``get_reaction_rates`` takes it.
-            reaction_depth (int): Neutron reactions a route may use. 1 is what
-                the published pathway tables carry.
-            decay_depth (int): Decays a route may follow after them.
+            product: The nuclide whose inventory is being explained.
+            step: The state at ``times[step]``, 1 or later.
         
         Returns:
-            list[dict] | None: one entry per route, largest share first, each
-            with ``route`` (the string the published tables print, e.g.
-            ``"W186(n,2n)W185_m1(IT)W185"``), ``steps`` (the same thing as
-            ``(parent, kind, target)`` triples), ``share`` (of this product's
-            production, summing to one) and ``production`` (atoms per barn-cm,
-            before normalising, so that 100% of almost nothing is
-            distinguishable from 100% of the inventory). Empty when nothing in
-            this material makes the product, which is an answer. None if the
-            material, the step, or the chain is unknown.
+            dict | None: ``routes``, largest first, each a dict with ``route``
+            (the string the published tables print, e.g.
+            ``"W186(n,2n)W185_m1(IT)W185"``), ``steps`` (the same as
+            ``(parent, kind, target)`` triples), ``density`` (atoms per
+            barn-cm of the product that arrived this way), ``share`` (of
+            ``produced``) and ``looped`` (the share of ``density`` that went
+            round a loop); ``produced``, atoms per barn-cm of the product the
+            material did not start with; and ``explained``, the share of
+            ``produced`` the routes account for, short of one by what fission
+            made, which no route follows. A product the material did not make
+            has no routes, ``produced`` 0 and ``explained`` 1. None if the
+            result holds no such material or step.
+        
+        Raises:
+            IndexError: If ``step`` is 0, the initial composition, or past the
+                last state.
+            ValueError: If continuous processing fed, drained or transferred
+                to the material, which no route follows.
         
         Examples:
-            >>> for r in results.get_production_routes(1, "W185", 1):
+            A tungsten foil after six years at 1e11 n/cm2/s:
+        
+            >>> paths = results.get_production_routes(1, "W185", 1)
+            >>> for r in paths["routes"]:
             ...     print(f"{r['route']:<32} {r['share']:.1%}")
-            W186(n,2n)W185_m1(IT)W185        53.0%
-            W186(n,2n)W185                   46.8%
+            W184(n,gamma)W185                85.6%
+            W186(n,2n)W185                   7.2%
+            W186(n,2n)W185_m1(IT)W185        6.4%
+            W184(n,gamma)W185_m1(IT)W185     0.8%
+        """
+    def get_dominant_nuclides(self, material_id: builtins.int, step: builtins.int, units: builtins.str) -> typing.Optional[typing.Any]:
+        r"""
+        The nuclides that make up 99% of a decay quantity at ``times[step]``,
+        largest first, each with the routes that made it.
+        
+        The quantity is what ``units`` measures: activity for ``"Bq"``,
+        ``"Ci"`` or ``"Bq/kg"``, decay heat for ``"W"`` or ``"W/kg"``, and
+        contact dose rate for ``"Sv/h"`` (effective dose) or ``"Gy/h"``
+        (absorbed dose in air), with any SI prefix. The values are those
+        ``activity``, ``decay_heat`` and ``contact_dose`` give in those units.
+        
+        Args:
+            material_id: Material ID number.
+            step: The state at ``times[step]``, 1 or later.
+            units: The unit to rank and report in, which also picks the
+                quantity. A total (``"Bq"``, ``"W"``) needs the material's
+                ``volume``; per volume or per mass does not.
+        
+        Returns:
+            list[dict] | None: one dict per nuclide, with ``nuclide``,
+            ``value`` (in ``units``), ``share`` (of the material's total), and
+            ``routes``, ``produced`` and ``explained`` as
+            ``get_production_routes`` gives them. None if the result holds no
+            such material or step.
+        
+        Raises:
+            IndexError: If ``step`` is 0, the initial composition, or past the
+                last state.
+            ValueError: If ``units`` measures none of these quantities, or
+                continuous processing fed, drained or transferred to the
+                material.
+        
+        Examples:
+            The same tungsten foil a year after shutdown:
+        
+            >>> for d in results.get_dominant_nuclides(1, 2, units="uSv/h"):
+            ...     print(d["nuclide"], f"{d['share']:.1%}", d["routes"][0]["route"])
+            Ta182 54.7% W182(n,p)Ta182
+            W181 44.8% W182(n,2n)W181
         """
     def to_arrow(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None) -> typing.Optional[bytes]:
         r"""
@@ -5287,8 +5331,8 @@ class TransmutationResults:
         files of a run split into parts read back as one table with
         ``polars.scan_ipc("parts/*.arrow")`` or ``pyarrow.dataset``: one row
         per stored number, with columns ``material_id``, ``material_name``,
-        ``step``, ``quantity`` (``"density"``, ``"reaction_rate"`` or
-        ``"source_rate"``), ``nuclide``, ``reaction``, ``product`` and
+        ``step``, ``quantity`` (``"density"``, ``"reaction_rate"``,
+        ``"removal_rate"`` or ``"source_rate"``), ``nuclide``, ``reaction``, ``product`` and
         ``value``. Everything else the result holds is in the schema metadata,
         so ``TransmutationResults.from_arrow`` gives back the same result.
         
@@ -5312,11 +5356,12 @@ class TransmutationResults:
         r"""
         Load a result that ``to_arrow`` saved.
         
-        Every getter answers as it did on the saved result, but three of them
+        Every getter answers as it did on the saved result, but four of them
         re-derive from data the run read rather than from what it computed:
-        ``get_production_routes`` and ``get_isomeric_branching`` walk the
-        transmutation chain, and ``get_reaction_rate_spectrum`` reads the
-        initial composition's cross sections. The file pins both: the chain by
+        ``get_production_routes``, ``get_dominant_nuclides`` and
+        ``get_isomeric_branching`` walk the transmutation chain, and
+        ``get_reaction_rate_spectrum`` reads the initial composition's cross
+        sections. The file pins both: the chain by
         a sha256 of its contents, and each nuclide by the file it was read
         from (for a library keyword, a folder of the release the run used).
         On load the chain is assembled from the configured

@@ -5,6 +5,24 @@ use std::collections::HashMap;
 use yamc_materials::material::Material;
 use yani::EdgeRates;
 
+use crate::production_routes::{trace, ProductionRoutes, Step};
+
+/// The share of a decay quantity [`TransmutationResults::get_dominant_nuclides`]
+/// lists nuclides until.
+const DOMINANT: f64 = 0.99;
+
+/// A nuclide that dominates a decay quantity, and where it came from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DominantNuclide {
+    pub nuclide: String,
+    /// The nuclide's value, in the units asked for.
+    pub value: f64,
+    /// `value` as a share of the material's total.
+    pub share: f64,
+    /// The routes that made it.
+    pub routes: ProductionRoutes,
+}
+
 /// Results from a transmutation calculation.
 ///
 /// Contains the evolution of all transmutable materials over the timesteps.
@@ -47,6 +65,15 @@ pub struct TransmutationResults {
     /// product arriving down each route, which is the column a pathway
     /// analysis is written around.
     pub reaction_rates: HashMap<u32, Vec<EdgeRates>>,
+
+    /// Material ID -> per step, the rate at which neutron reactions removed
+    /// each nuclide, per atom [1/s], indexed as `reaction_rates`: the reaction
+    /// part of the burnup matrix's diagonal (see [`yani::reaction_loss_rates`]).
+    ///
+    /// `reaction_rates` does not sum to it wherever an `(n,X)` channel's rows
+    /// are multiplicities or a row went undriven, and a route needs it: what
+    /// reaches a product is what its parents had left after every way out.
+    pub reaction_losses: HashMap<u32, Vec<HashMap<String, f64>>>,
 
     /// Material ID -> the ensemble of perturbed inventories, when
     /// nuclear-data uncertainty was asked for.
@@ -156,6 +183,10 @@ pub struct TransmutationResults {
     chain_gaps: Option<std::sync::Arc<crate::data_gaps::ChainGaps>>,
     /// The decay data the run read, as configured, for the gap record.
     decay_library: Option<String>,
+    /// The materials continuous processing fed, extracted from or
+    /// transferred into or out of. No route follows a feed, an extraction or
+    /// a transfer, so [`Self::get_production_routes`] refuses them.
+    pub processed: std::collections::BTreeSet<u32>,
     /// On a result read back from a file, what its run held that the file
     /// does not carry; `None` on a result a run returned.
     pub(crate) detached: Option<crate::results_arrow::Detached>,
@@ -277,48 +308,6 @@ pub struct IsomericChannel {
 /// spell it differently.
 pub type IsomericBranching = Vec<IsomericChannel>;
 
-/// One way a product is made: the steps, and the share of it arriving this way.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ProductionRoute {
-    /// `(parent, kind, target)` per step, the neutron reactions first and then
-    /// the decays that carry the product on. `kind` is the chain's own
-    /// spelling, so `"(n,2n)"` for a reaction and `"it"` or `"beta-"` for a
-    /// decay.
-    pub steps: Vec<(String, String, String)>,
-    /// Share of this product's production over the step that arrived down this
-    /// route, in `[0, 1]` and summing to one across the routes returned.
-    pub share: f64,
-    /// Atoms of the product this route made per barn-cm over the step, before
-    /// normalising. Kept because a share of 100% of almost nothing and a share
-    /// of 100% of the whole inventory read the same otherwise.
-    pub production: f64,
-}
-
-impl ProductionRoute {
-    /// The route as the published pathway tables write it, e.g.
-    /// `"W186(n,2n)W185_m1(IT)W185"`.
-    ///
-    /// Decay kinds are upper-cased in that convention and reaction kinds are
-    /// not, which is the only reason this is not `format!` at the call site.
-    pub fn text(&self) -> String {
-        let mut out = String::new();
-        for (i, (parent, kind, target)) in self.steps.iter().enumerate() {
-            if i == 0 {
-                out.push_str(parent);
-            }
-            if kind.starts_with('(') {
-                out.push_str(kind);
-            } else {
-                out.push('(');
-                out.push_str(&kind.to_uppercase());
-                out.push(')');
-            }
-            out.push_str(target);
-        }
-        out
-    }
-}
-
 impl TransmutationResults {
     /// Create a new empty results structure over one timeline.
     pub fn new(timesteps: Vec<f64>) -> Self {
@@ -330,6 +319,7 @@ impl TransmutationResults {
             own_timelines: HashMap::new(),
             source_rates: HashMap::new(),
             reaction_rates: HashMap::new(),
+            reaction_losses: HashMap::new(),
             uncertainty: HashMap::new(),
             uncertainty_info: HashMap::new(),
             shielding_info: HashMap::new(),
@@ -345,6 +335,7 @@ impl TransmutationResults {
             data_gaps: HashMap::new(),
             chain_gaps: None,
             decay_library: None,
+            processed: Default::default(),
             detached: None,
         }
     }
@@ -400,6 +391,7 @@ impl TransmutationResults {
         self.displacement_damage.extend(other.displacement_damage);
         self.product_screening.extend(other.product_screening);
         self.data_gaps.extend(other.data_gaps);
+        self.processed.extend(other.processed);
     }
 
     /// The chain's gaps, when the chain was set.
@@ -532,11 +524,17 @@ impl TransmutationResults {
             .map(|r| r.as_ref())
     }
 
-    /// Record the per-edge reaction rates a step was solved with.
+    /// Record the per-edge reaction rates a step was solved with, and the rate
+    /// reactions removed each nuclide at (see [`Self::reaction_losses`]).
     ///
     /// Called once per material per step, in step order, alongside
     /// [`Self::add_step`].
-    pub fn add_step_rates(&mut self, material_id: u32, rates: EdgeRates) {
+    pub fn add_step_rates(
+        &mut self,
+        material_id: u32,
+        rates: EdgeRates,
+        losses: HashMap<String, f64>,
+    ) {
         if let Some(chain) = self.chain_gaps.clone()
             && let Some(start) = self
                 .materials
@@ -551,6 +549,10 @@ impl TransmutationResults {
             .entry(material_id)
             .or_default()
             .push(rates);
+        self.reaction_losses
+            .entry(material_id)
+            .or_default()
+            .push(losses);
     }
 
     /// Where one nuclide's uncertainty at `step` comes from, when the run
@@ -804,171 +806,98 @@ impl TransmutationResults {
         Some(out)
     }
 
-    /// Every way `product` was made over one step, weighted by how much of it
-    /// arrived down each.
+    /// The routes by which `product` reached its inventory at the end of
+    /// `step`, from what the material started with, each with exactly what it
+    /// contributed (see [`crate::production_routes`]).
     ///
-    /// Enumerating routes is easy and weighting them is not: the chain will
-    /// happily say that W187 is made by `Os190(n,a)` and `Ir192(n,npa)` as
-    /// readily as by `W186(n,gamma)`, and nothing in a tungsten foil is osmium.
-    /// So the walk starts from the nuclides the material actually began with,
-    /// and each route is weighted by what its own reactions drove.
-    ///
-    /// A route is `reaction_depth` neutron reactions and then any number of
-    /// decays, up to `decay_depth`. Decays are followed regardless of depth
-    /// budget because a decay is not a fluence-dependent step: it moves what a
-    /// reaction already made rather than making more of it.
-    ///
-    /// The weight of a route is the atoms of the nuclide it starts from, times
-    /// each reaction step's per-atom production over the step, times the
-    /// branching of each decay it passes through. Reaction steps carry the step
-    /// duration, so a two-reaction route is in the same units as a one-reaction
-    /// route and is smaller by roughly a factor of the fluence, which is the
-    /// honest answer for irradiations short enough that the products barely
-    /// burn. Decay branchings are included because a route through a 1% branch
-    /// delivers 1% of what the reaction made.
-    ///
-    /// Routes are returned largest share first. `None` when the material, the
-    /// step or the chain is unknown; empty when nothing in this material makes
-    /// `product` at all, which is a real answer and not a failure.
-    ///
-    /// `step` indexes [`Self::timesteps`], as [`Self::get_reaction_rates`] does.
+    /// `step` indexes [`Self::timesteps`], as [`Self::get_reaction_rates`]
+    /// does, and the routes run through every step up to it. `Ok(None)` when
+    /// the material, the step, its rates or the chain are unknown, and an
+    /// error for a material continuous processing touched.
     pub fn get_production_routes(
         &self,
         material_id: u32,
         product: &str,
         step: usize,
-        reaction_depth: usize,
-        decay_depth: usize,
-    ) -> Option<Vec<ProductionRoute>> {
-        let chain = self.chain.as_ref()?;
-        let edges = self.get_reaction_rates(material_id, step)?;
-        let dt = self
-            .timesteps_of(material_id)
-            .get(step)
+    ) -> Result<Option<ProductionRoutes>, String> {
+        if self.processed.contains(&material_id) {
+            return Err(format!(
+                "material {material_id} was solved with continuous processing, and no \
+                 route follows a feed, an extraction or a transfer, so its routes would not \
+                 add up to its inventory"
+            ));
+        }
+        let (Some(chain), Some(rates), Some(losses), Some(dt), Some(first), Some(last)) = (
+            self.chain.as_ref(),
+            self.reaction_rates
+                .get(&material_id)
+                .and_then(|r| r.get(..=step)),
+            self.reaction_losses
+                .get(&material_id)
+                .and_then(|r| r.get(..=step)),
+            self.timesteps_of(material_id).get(..=step),
+            self.get_material(material_id, 0),
+            self.get_material(material_id, step + 1),
+        ) else {
+            return Ok(None);
+        };
+        let initial = first.get_atoms_per_barn_cm()?;
+        let inventory = last
+            .get_atoms_per_barn_cm()?
+            .get(product)
             .copied()
             .unwrap_or(0.0);
-        let densities = self
-            .get_material(material_id, 0)?
-            .get_atoms_per_barn_cm()
-            .unwrap_or_default();
-
-        // The rate of one production edge, per atom of its parent, over this
-        // step. `None` when the solve drove no such edge, which prunes the walk
-        // to what actually happened rather than to what the chain permits.
-        let edge_rate = |parent: &str, kind: &str, target: &str| -> Option<f64> {
-            edges
-                .get(parent)?
-                .get(kind)?
-                .iter()
-                .find(|(t, _)| t.as_deref() == Some(target))
-                .map(|(_, r)| *r)
-        };
-
-        /// One partly-walked route: where it has got to, how it got there, what
-        /// it carries, and how much of its reaction budget it has spent.
-        struct Partial {
-            here: String,
-            steps: Vec<(String, String, String)>,
-            weight: f64,
-            reactions_used: usize,
-        }
-
-        let mut found: Vec<ProductionRoute> = Vec::new();
-        let mut stack: Vec<Partial> = densities
+        let steps: Vec<Step<'_>> = dt
             .iter()
-            .filter(|&(_, &n)| n > 0.0)
-            .map(|(name, &n)| Partial {
-                here: name.clone(),
-                steps: Vec::new(),
-                weight: n,
-                reactions_used: 0,
-            })
+            .zip(rates)
+            .zip(losses)
+            .map(|((&dt, edges), losses)| Step { dt, edges, losses })
             .collect();
+        Ok(Some(trace(chain, &initial, &steps, product, inventory)?))
+    }
 
-        while let Some(Partial {
-            here,
-            steps: path,
-            weight,
-            reactions_used: used,
-        }) = stack.pop()
-        {
-            if !path.is_empty() && here == product {
-                found.push(ProductionRoute {
-                    steps: path.clone(),
-                    share: 0.0,
-                    production: weight,
-                });
-                // Not returned early: a route can pass through its own product
-                // on the way to making more of it, and stopping here would drop
-                // the longer one.
+    /// The nuclides that make up 99% of the decay quantity `units` measures
+    /// at the end of `step`, largest first, each with where it came from.
+    ///
+    /// `units` picks the quantity as [`crate::quantity::Quantity`] reads it:
+    /// an activity, a decay heat or a contact dose rate. `decay_chain` gives
+    /// the decay data it is evaluated with; the routes come from the chain the
+    /// solve used. `step` indexes [`Self::timesteps`], as
+    /// [`Self::get_production_routes`] does. `Ok(None)` when the material, the
+    /// step, its rates or the chain are unknown.
+    pub fn get_dominant_nuclides(
+        &self,
+        material_id: u32,
+        step: usize,
+        units: &str,
+        decay_chain: &HashMap<String, yani::ChainNuclide>,
+    ) -> Result<Option<Vec<DominantNuclide>>, String> {
+        let Some(state) = self.get_material(material_id, step + 1) else {
+            return Ok(None);
+        };
+        let values = crate::quantity::Quantity::new(state, units)?
+            .by_nuclide(&state.get_atoms_per_barn_cm()?, decay_chain)?;
+        let mut ranked: Vec<(String, f64)> = values.into_iter().filter(|&(_, v)| v > 0.0).collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let total: f64 = ranked.iter().map(|(_, v)| v).sum();
+        let mut out = Vec::new();
+        let mut covered = 0.0;
+        for (nuclide, value) in ranked {
+            if covered >= DOMINANT * total {
+                break;
             }
-            if path.len() >= reaction_depth + decay_depth {
-                continue;
-            }
-            let Some(node) = chain.get(&here) else {
-                continue;
+            covered += value;
+            let Some(routes) = self.get_production_routes(material_id, &nuclide, step)? else {
+                return Ok(None);
             };
-            if used < reaction_depth {
-                for rx in node.reactions.iter() {
-                    // A reaction back into its own parent makes nothing: the
-                    // solve's loss and gain for it cancel, and a route through
-                    // it would count the parent as its own product.
-                    let Some(target) = rx.produced_target(&here) else {
-                        continue;
-                    };
-                    let Some(rate) = edge_rate(&here, &rx.kind, target) else {
-                        continue;
-                    };
-                    if rate <= 0.0 {
-                        continue;
-                    }
-                    let mut next = path.clone();
-                    next.push((here.clone(), rx.kind.clone(), target.to_string()));
-                    stack.push(Partial {
-                        here: target.to_string(),
-                        steps: next,
-                        weight: weight * rate * dt,
-                        reactions_used: used + 1,
-                    });
-                }
-            }
-            // Decays are followed only after something has been made: a route
-            // is a production route, and a nuclide the material started with
-            // decaying is not production.
-            if !path.is_empty() {
-                for dk in &node.decays {
-                    let Some(target) = dk.target.as_deref() else {
-                        continue;
-                    };
-                    if dk.branching <= 0.0 {
-                        continue;
-                    }
-                    let mut next = path.clone();
-                    next.push((here.clone(), dk.kind.clone(), target.to_string()));
-                    stack.push(Partial {
-                        here: target.to_string(),
-                        steps: next,
-                        weight: weight * dk.branching,
-                        reactions_used: used,
-                    });
-                }
-            }
+            out.push(DominantNuclide {
+                nuclide,
+                value,
+                share: value / total,
+                routes,
+            });
         }
-
-        let total: f64 = found.iter().map(|r| r.production).sum();
-        if total > 0.0 {
-            for r in &mut found {
-                r.share = r.production / total;
-            }
-        }
-        found.sort_by(|a, b| {
-            b.share
-                .partial_cmp(&a.share)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.steps.len().cmp(&b.steps.len()))
-                .then_with(|| a.text().cmp(&b.text()))
-        });
-        Some(found)
+        Ok(Some(out))
     }
 
     /// Get material composition at a specific timestep.
@@ -1203,93 +1132,145 @@ mod tests {
         m
     }
 
-    /// W185 is made two ways: straight off the (n,2n), and via the isomer that
-    /// then decays to it. Both must be found, and weighted by what each drove.
+    /// The routes run from the initial composition through every step up to
+    /// the one asked, and explain the inventory the results hold at its end.
     #[test]
-    fn production_routes_find_both_the_direct_and_the_isomeric_path() {
+    fn production_routes_explain_the_inventory_at_the_end_of_the_step() {
         use std::sync::Arc;
-        let nuclide =
-            |name: &str, reactions: Vec<yani::ChainReaction>, decays: Vec<yani::ChainReaction>| {
-                yani::ChainNuclide {
-                    name: name.to_string(),
-                    half_life: None,
-                    half_life_uncertainty: None,
-                    decay_energy: 0.0,
-                    decay_energy_uncertainty: None,
-                    decay_evaluated: true,
-                    excitation_energy: None,
-                    level_index: None,
-                    decay_energy_components: Default::default(),
-                    reactions: reactions.into(),
-                    decays,
-                    fission_yields: None,
-                    sources: Default::default(),
-                }
-            };
-        let rx = |kind: &str, target: &str| yani::ChainReaction {
+        use yani::{ChainNuclide, ChainReaction};
+        let rx = |kind: &str, target: &str, branching: f64| ChainReaction {
             kind: kind.to_string(),
             target: Some(target.to_string()),
-            branching: 1.0,
+            branching,
             q_value: Some(0.0),
             branching_uncertainty: None,
             evaluated_branching: None,
             multiplicity: None,
         };
-
-        let chain = Arc::new(HashMap::from([
-            (
-                "W186".to_string(),
-                nuclide(
-                    "W186",
-                    vec![rx("(n,2n)", "W185"), rx("(n,2n)", "W185_m1")],
-                    vec![],
-                ),
+        let nuclide = |name: &str, half_life, reactions, decays| {
+            let nuclide = ChainNuclide {
+                name: name.to_string(),
+                half_life,
+                half_life_uncertainty: None,
+                decay_energy: 0.0,
+                decay_energy_uncertainty: None,
+                decay_evaluated: true,
+                excitation_energy: None,
+                level_index: None,
+                decay_energy_components: Default::default(),
+                reactions: Arc::new(reactions),
+                decays,
+                fission_yields: None,
+                sources: Default::default(),
+            };
+            (name.to_string(), nuclide)
+        };
+        let chain: HashMap<String, ChainNuclide> = [
+            nuclide(
+                "W186",
+                None,
+                vec![rx("(n,2n)", "W185", 0.25), rx("(n,2n)", "W185_m1", 0.75)],
+                vec![],
             ),
-            (
-                "W185_m1".to_string(),
-                nuclide("W185_m1", vec![], vec![rx("it", "W185")]),
+            nuclide("W185_m1", Some(100.2), vec![], vec![rx("it", "W185", 1.0)]),
+            nuclide(
+                "W185",
+                Some(6.49e6),
+                vec![],
+                vec![rx("beta-", "Re185", 1.0)],
             ),
-            ("W185".to_string(), nuclide("W185", vec![], vec![])),
-        ]));
-
-        let mut m = Material::new(
+            nuclide("Re185", None, vec![], vec![]),
+        ]
+        .into();
+        let foil = Material::new(
             HashMap::from([("W186".to_string(), 1.0)]),
             "atom",
             "g/cm3",
             Some(19.3),
         )
         .expect("tungsten");
-        m.name = Some("foil".to_string());
+        let schedule: [(f64, yani::ReactionRates); 2] = [
+            (
+                3.0e5,
+                HashMap::from([(
+                    "W186".to_string(),
+                    HashMap::from([("(n,2n)".to_string(), 4.0e-9)]),
+                )]),
+            ),
+            (8.6e4, HashMap::new()),
+        ];
+        let mut results = TransmutationResults::new(schedule.iter().map(|s| s.0).collect());
+        results.add_initial(7, foil.clone(), vec![1.0e10, 0.0]);
+        let names: Vec<String> = ["Re185", "W185", "W185_m1", "W186"]
+            .map(String::from)
+            .into();
+        let atoms = foil.get_atoms_per_barn_cm().expect("densities");
+        let mut n: Vec<f64> = names
+            .iter()
+            .map(|x| atoms.get(x).copied().unwrap_or(0.0))
+            .collect();
+        for (dt, rates) in &schedule {
+            let none = yani::FissionYieldWeights::new();
+            let a = yani::build_matrix(&chain, &names, rates, &none, Default::default())
+                .expect("matrix");
+            n = yani::cram48(&a, names.len(), &n, *dt).expect("solve");
+            results.add_step_rates(
+                7,
+                yani::per_edge_rates(&chain, rates),
+                yani::reaction_loss_rates(&chain, rates),
+            );
+            // As the stepper keeps them: a solve's rounding below zero is not
+            // a density.
+            let densities = names
+                .iter()
+                .cloned()
+                .zip(n.iter().copied())
+                .filter(|&(_, d)| d > 0.0)
+                .collect();
+            results.add_step(
+                7,
+                Material::from_nuclide_densities_without_data(densities, &foil),
+            );
+        }
+        results.chain = Some(Arc::new(chain));
 
-        let mut results = TransmutationResults::new(vec![300.0]);
-        results.add_initial(7, m, vec![1.0e10]);
-        let mut irradiation = EdgeRates::new();
-        irradiation.insert(
-            "W186".to_string(),
-            HashMap::from([(
-                "(n,2n)".to_string(),
-                vec![
-                    (Some("W185".to_string()), 1.0e-12),
-                    (Some("W185_m1".to_string()), 3.0e-12),
-                ],
-            )]),
-        );
-        results.add_step_rates(7, irradiation);
-        results.add_step(7, material("after"));
-        results.chain = Some(chain);
-
-        let routes = results
-            .get_production_routes(7, "W185", 0, 1, 3)
-            .expect("routes");
-        let text: Vec<String> = routes.iter().map(|r| r.text()).collect();
+        let w185 = |step| n_at(&results, step, "W185");
+        for step in 0..2 {
+            let routes = results
+                .get_production_routes(7, "W185", step)
+                .expect("densities")
+                .expect("routes");
+            let text: Vec<String> = routes.routes.iter().map(|r| r.text()).collect();
+            assert_eq!(text, ["W186(n,2n)W185_m1(IT)W185", "W186(n,2n)W185"]);
+            assert_eq!(
+                routes.produced,
+                w185(step + 1),
+                "none of it was there at the start"
+            );
+            assert!(
+                (routes.explained - 1.0).abs() < 1e-12,
+                "{}",
+                routes.explained
+            );
+        }
         assert_eq!(
-            text,
-            vec!["W186(n,2n)W185_m1(IT)W185", "W186(n,2n)W185"],
-            "largest share first, and the decay rendered as the tables write it"
+            results.get_production_routes(7, "W185", 2),
+            Ok(None),
+            "past the last step"
         );
-        // 3:1 in the rates, and the IT branch carries all of its share on.
-        assert!((routes[0].share - 0.75).abs() < 1e-12);
-        assert!((routes[1].share - 0.25).abs() < 1e-12);
+        assert_eq!(
+            results.get_production_routes(8, "W185", 0),
+            Ok(None),
+            "unknown material"
+        );
+    }
+
+    fn n_at(results: &TransmutationResults, state: usize, nuclide: &str) -> f64 {
+        results
+            .get_material(7, state)
+            .expect("state")
+            .get_atoms_per_barn_cm()
+            .expect("atoms")[nuclide]
     }
 
     /// A product nothing in this material makes has no routes, which is an
@@ -1298,95 +1279,20 @@ mod tests {
     fn production_routes_are_empty_for_an_unreachable_product() {
         let mut results = TransmutationResults::new(vec![300.0]);
         results.add_initial(7, material("initial"), vec![1.0e10]);
-        results.add_step_rates(7, EdgeRates::new());
+        results.add_step_rates(7, EdgeRates::new(), HashMap::new());
         results.add_step(7, material("after"));
         results.chain = Some(std::sync::Arc::new(HashMap::new()));
-        assert!(results
-            .get_production_routes(7, "Pu239", 0, 1, 3)
-            .expect("a known material and step")
-            .is_empty());
-    }
+        let routes = results
+            .get_production_routes(7, "Pu239", 0)
+            .expect("densities")
+            .expect("a known material and step");
+        assert!(routes.routes.is_empty());
+        assert_eq!((routes.produced, routes.explained), (0.0, 1.0));
 
-    /// ENDF/B-VIII.1's Pu245 (n,p) leads back to Pu245, through an Np245 with
-    /// no decay data. It makes nothing, so it is neither a route to Pu245 nor a
-    /// first step on a longer one.
-    #[test]
-    fn production_routes_do_not_pass_through_a_reaction_into_its_own_parent() {
-        use std::sync::Arc;
-        let rx = |kind: &str, target: &str| yani::ChainReaction {
-            kind: kind.to_string(),
-            target: Some(target.to_string()),
-            branching: 1.0,
-            q_value: Some(0.0),
-            branching_uncertainty: None,
-            evaluated_branching: None,
-            multiplicity: None,
-        };
-        let nuclide = |name: &str, reactions: Vec<yani::ChainReaction>| yani::ChainNuclide {
-            name: name.to_string(),
-            half_life: None,
-            half_life_uncertainty: None,
-            decay_energy: 0.0,
-            decay_energy_uncertainty: None,
-            decay_evaluated: true,
-            excitation_energy: None,
-            level_index: None,
-            decay_energy_components: Default::default(),
-            reactions: reactions.into(),
-            decays: Vec::new(),
-            fission_yields: None,
-            sources: Default::default(),
-        };
-        let chain = Arc::new(HashMap::from([
-            (
-                "Pu245".to_string(),
-                nuclide(
-                    "Pu245",
-                    vec![rx("(n,p)", "Pu245"), rx("(n,gamma)", "Pu246")],
-                ),
-            ),
-            ("Pu246".to_string(), nuclide("Pu246", Vec::new())),
-        ]));
-
-        let mut m = Material::new(
-            HashMap::from([("Pu245".to_string(), 1.0)]),
-            "atom",
-            "g/cm3",
-            Some(19.8),
-        )
-        .expect("plutonium");
-        m.name = Some("sample".to_string());
-        let mut results = TransmutationResults::new(vec![300.0]);
-        results.add_initial(7, m, vec![1.0e10]);
-        let mut irradiation = EdgeRates::new();
-        irradiation.insert(
-            "Pu245".to_string(),
-            HashMap::from([
-                (
-                    "(n,p)".to_string(),
-                    vec![(Some("Pu245".to_string()), 1.0e-12)],
-                ),
-                (
-                    "(n,gamma)".to_string(),
-                    vec![(Some("Pu246".to_string()), 1.0e-10)],
-                ),
-            ]),
-        );
-        results.add_step_rates(7, irradiation);
-        results.add_step(7, material("after"));
-        results.chain = Some(chain);
-
-        assert!(results
-            .get_production_routes(7, "Pu245", 0, 2, 3)
-            .expect("routes")
-            .is_empty());
-        let text: Vec<String> = results
-            .get_production_routes(7, "Pu246", 0, 2, 3)
-            .expect("routes")
-            .iter()
-            .map(|r| r.text())
-            .collect();
-        assert_eq!(text, vec!["Pu245(n,gamma)Pu246"]);
+        // Processing moves atoms no route follows, so the routes refuse.
+        results.processed.insert(7);
+        let refused = results.get_production_routes(7, "Pu239", 0).unwrap_err();
+        assert!(refused.contains("continuous processing"), "{refused}");
     }
 
     /// The initial composition sits at index 0 and is not a step, so the
@@ -1470,7 +1376,7 @@ mod tests {
                 ),
             ]),
         );
-        results.add_step_rates(7, irradiation);
+        results.add_step_rates(7, irradiation, HashMap::new());
         results.add_step(7, material("after"));
 
         let split = results.get_isomeric_branching(7, 0).expect("step 0");
@@ -1536,7 +1442,7 @@ mod tests {
                 ],
             )]),
         );
-        results.add_step_rates(7, irradiation);
+        results.add_step_rates(7, irradiation, HashMap::new());
         results.add_step(7, tungsten_foil());
 
         let split = results.get_isomeric_branching(7, 0).expect("step 0");
@@ -1559,7 +1465,7 @@ mod tests {
     fn isomeric_branching_is_empty_for_a_decay_only_step() {
         let mut results = TransmutationResults::new(vec![1.0]);
         results.add_initial(7, material("initial"), vec![0.0]);
-        results.add_step_rates(7, EdgeRates::new());
+        results.add_step_rates(7, EdgeRates::new(), HashMap::new());
         results.add_step(7, material("after"));
         assert!(results
             .get_isomeric_branching(7, 0)
@@ -1583,12 +1489,12 @@ mod tests {
                 vec![(Some("Fe57".to_string()), 1.7e-9)],
             )]),
         );
-        results.add_step_rates(7, irradiation);
+        results.add_step_rates(7, irradiation, HashMap::new());
         results.add_step(7, material("after-irradiation"));
 
         // A decay-only step drove no reactions, and records that rather than
         // shifting the indexing of the steps after it.
-        results.add_step_rates(7, EdgeRates::new());
+        results.add_step_rates(7, EdgeRates::new(), HashMap::new());
         results.add_step(7, material("after-cooling"));
 
         assert_eq!(
@@ -1610,7 +1516,7 @@ mod tests {
     fn a_rate_from_no_spectrum_has_no_spectrum() {
         let mut results = TransmutationResults::new(vec![1.0]);
         results.add_initial(7, material("initial"), vec![1.0e14]);
-        results.add_step_rates(7, EdgeRates::new());
+        results.add_step_rates(7, EdgeRates::new(), HashMap::new());
         results.add_step(7, material("after"));
 
         // This is the transport-coupled case: the rates are scored at the

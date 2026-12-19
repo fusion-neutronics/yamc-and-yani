@@ -86,9 +86,9 @@ for co in cobalt:
 ```
 
 ```text
-Co  0.5 wppm: 54.8, 59.7, 76.7, 125, 295 uSv/h
-Co    5 wppm: 61.5, 66.4, 83.3, 132, 302 uSv/h
-Co   50 wppm: 128, 133, 150, 198, 368 uSv/h
+Co  0.5 wppm: 48.7, 53.1, 68.4, 112, 265 uSv/h
+Co    5 wppm: 54.5, 58.9, 74.2, 118, 271 uSv/h
+Co   50 wppm: 112, 116, 131, 175, 328 uSv/h
 ```
 
 ```python
@@ -108,12 +108,12 @@ fig.savefig("impurity_limits.png", dpi=150)
 
 ![Contact dose of Eurofer after 100 years against its niobium and cobalt content](../images/impurity_limits.png)
 
-At the specified maxima the steel reads 370 µSv/h after a century, and both
+At the specified maxima the steel reads 330 µSv/h after a century, and both
 impurities matter. Niobium makes Nb94, with a 20,000-year half-life, by
-capture on Nb93, and each wppm of it adds about 24 µSv/h. Cobalt makes Co60, which at 5.3 years has gone
-through only 19 half-lives by 100 years, so 50 wppm still adds 70 µSv/h;
-5 wppm brings that down to 7. But even at 0.1 wppm of niobium and 0.5 of
-cobalt the steel is at 55 µSv/h, five times over the limit. The rest has
+capture on Nb93, and each wppm of it adds about 22 µSv/h. Cobalt makes Co60, which at 5.3 years has gone
+through only 19 half-lives by 100 years, so 50 wppm still adds 63 µSv/h;
+5 wppm brings that down to 6. But even at 0.1 wppm of niobium and 0.5 of
+cobalt the steel is at 49 µSv/h, five times over the limit. The rest has
 other sources:
 
 ```python
@@ -124,32 +124,40 @@ for steel in [purest, purer]:
     after = check.step_materials(material_id=steel.id)[-1]
     top = yani.largest_contributors([after], units="uSv/h", count=4)
     print(steel.name, {name: f"{values[0]:.2g}" for name, values in top.items()})
-routes = check.get_production_routes(purer.id, "Co60", step=1, reaction_depth=2)
-assert routes is not None
-for route in routes[:3]:
-    print(f"  {route['route']:<44} {route['share']:6.1%}")
+paths = check.get_production_routes(purer.id, "Co60", step=1)
+assert paths is not None  # None if the result holds no such material or step
+for route in paths["routes"][:7]:
+    print(f"  {route['route']:<52} {route['share']:6.1%}")
 ```
 
 ```text
-Nb 0.1, Co 0.5, Mo 50 {'Nb94': '23', 'Nb91': '11', 'Co60': '7.7', 'Hf178_m2': '5.4', 'other': '7.4'}
-Nb 0.1, Co 0.5, Mo 0.5 {'Co60': '7.7', 'Hf178_m2': '5.4', 'Hf178_m1': '3.5', 'Re186': '2.9', 'other': '3.6'}
-  Fe58(n,gamma)Fe59(BETA-)Co59(n,gamma)Co60     30.7%
-  Ni60(n,p)Co60_m1(IT)Co60                      12.7%
-  Fe58(n,gamma)Fe59(BETA-)Co59(n,gamma)Co60_m1(IT)Co60  11.4%
+Nb 0.1, Co 0.5, Mo 50 {'Nb94': '21', 'Nb91': '10', 'Co60': '6.7', 'Hf178_m2': '4.9', 'other': '6'}
+Nb 0.1, Co 0.5, Mo 0.5 {'Co60': '6.7', 'Hf178_m2': '4.9', 'Hf178_m1': '3.2', 'Nb94': '2.4', 'other': '2.8'}
+  Fe58(n,gamma)Fe59(BETA-)Co59(n,gamma)Co60             23.8%
+  Ni60(n,p)Co60_m1(IT)Co60                              19.3%
+  Ni60(n,p)Co60                                         13.3%
+  Cu63(n,a)Co60_m1(IT)Co60                              13.0%
+  Cu63(n,a)Co60                                         10.8%
+  Fe58(n,gamma)Fe59(BETA-)Co59(n,gamma)Co60_m1(IT)Co60   8.8%
+  Co59(n,gamma)Co60                                      7.1%
 ```
 
-With niobium gone, the Nb94 and Nb91 left come from the 50 wppm of
-molybdenum, through Mo94(n,p) and Mo92 reactions, and reducing molybdenum to
-0.5 wppm removes them. What remains, 23 µSv/h, cannot be specified away.
-Most of its Co60 is not from cobalt at all: the iron makes its own, by capture
-on Fe58 to Fe59, which decays to Co59, which captures again, and the nickel
-impurity adds more through Ni60(n,p) ([production routes](../usage.md#production-routes)
-with `reaction_depth=2` follow both captures). The hafnium isomers and Re186
-come from the 1.1% tungsten and 0.12% tantalum that make Eurofer what it is.
+With niobium gone, most of the Nb94 and the Nb91 left come from the 50 wppm
+of molybdenum, through Mo94(n,p) and Mo92 reactions, and reducing molybdenum
+to 0.5 wppm removes them but for the 2.4 µSv/h of Nb94 the 0.1 wppm of
+niobium still makes. What remains, 20 µSv/h, cannot be specified away.
+Most of its Co60 is not from cobalt at all. The iron makes a third of it, by
+capture on Fe58 to Fe59, which decays to Co59, which captures again; the
+nickel impurity makes another third through Ni60(n,p), and the copper
+impurity a quarter through Cu63(n,α). The 0.5 wppm of cobalt makes a tenth.
+[Production routes](../usage.md#production-routes) follow each route as far
+as it goes, two captures and a decay here, with nothing to set. The hafnium
+isomers and Re186 come from the 1.1% tungsten and 0.12% tantalum that make
+Eurofer what it is.
 
 So after five full-power years at this flux, Eurofer cannot be handled by
 hand after a century however pure it is made: its iron and its alloying
-elements hold it above twice the limit. Purity still buys a great deal, from
-370 to 23 µSv/h, and with it remote recycling much sooner. Hands-on recycling
+elements hold it at twice the limit. Purity still buys a great deal, from
+330 to 20 µSv/h, and with it remote recycling much sooner. Hands-on recycling
 needs a lower fluence, a longer wait, or another limit. The same sweep with
 the cooling step changed, or with a lower flux, answers either.

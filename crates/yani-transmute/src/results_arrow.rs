@@ -1,6 +1,6 @@
 //! Arrow IPC save/load for [`TransmutationResults`].
 //!
-//! File format (version 1, lossless):
+//! File format (version 2, lossless):
 //!
 //! - One Arrow IPC file per result; plain IPC, readable with pyarrow / polars.
 //!   Every file has the same schema, so a glob of them scans as one table.
@@ -8,8 +8,9 @@
 //!   `material_id`, `material_name`, `step`, `quantity`, `nuclide`,
 //!   `reaction`, `product`, `value`. `quantity` is `density` (a step's
 //!   inventory, atoms per barn-cm), `reaction_rate` (a step's per-edge rate:
-//!   parent `nuclide`, `reaction` kind, `product` or null) or `source_rate`
-//!   (a step's flux magnitude). Rows go by material id, then step, then
+//!   parent `nuclide`, `reaction` kind, `product` or null), `removal_rate`
+//!   (the rate per atom a step's reactions removed `nuclide` at) or
+//!   `source_rate` (a step's flux magnitude). Rows go by material id, then step, then
 //!   nuclide name, so the same result always writes the same file; a parent's
 //!   products keep the order the solve built them in.
 //! - Schema-level metadata: the format version, the writing build, and the
@@ -21,6 +22,7 @@
 //! does not store are data the solve read rather than results: the
 //! transmutation chain and the nuclear data loaded on each material's initial
 //! state. Those are what [`TransmutationResults::get_production_routes`],
+//! [`TransmutationResults::get_dominant_nuclides`],
 //! [`TransmutationResults::get_isomeric_branching`] and
 //! [`TransmutationResults::get_reaction_rate_spectrum`] re-derive from, and a
 //! loaded result answers them once the same data is reattached. The file pins
@@ -55,6 +57,7 @@ const COL_VALUE: &str = "value";
 
 const QUANTITY_DENSITY: &str = "density";
 const QUANTITY_REACTION_RATE: &str = "reaction_rate";
+const QUANTITY_REMOVAL_RATE: &str = "removal_rate";
 const QUANTITY_SOURCE_RATE: &str = "source_rate";
 
 const META_FORMAT: &str = "yani_transmutation_results_format";
@@ -62,7 +65,7 @@ const META_VERSION: &str = "yani_version";
 const META_RESULT: &str = "result";
 
 /// Current on-disk format version. Readers refuse anything else.
-const FORMAT_VERSION: &str = "1";
+const FORMAT_VERSION: &str = "2";
 
 /// Everything the result holds apart from the table's numbers.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -90,9 +93,10 @@ struct Meta {
     data_gaps: BTreeMap<u32, crate::data_gaps::DataGaps>,
     chain_gaps: Option<Arc<crate::data_gaps::ChainGaps>>,
     decay_library: Option<String>,
-    /// How many per-step entries each material's reaction rates and source
-    /// rates hold. A decay-only step's rate map is empty and writes no rows,
-    /// so the lengths are kept here rather than read off the table.
+    /// How many per-step entries each material's reaction rates (and its
+    /// removal rates, recorded with them) and source rates hold. A decay-only
+    /// step's rate map is empty and writes no rows, so the lengths are kept
+    /// here rather than read off the table.
     reaction_rate_steps: BTreeMap<u32, usize>,
     source_rate_steps: BTreeMap<u32, usize>,
     /// The sha256 of the run's chain ([`chain_sha256`]), `None` when it had
@@ -101,12 +105,14 @@ struct Meta {
     /// Where each material's initial-state nuclear data was read from; only
     /// materials that carried some.
     nuclide_sources: BTreeMap<u32, Vec<NuclideSource>>,
+    processed: std::collections::BTreeSet<u32>,
 }
 
 /// What a result read back from a file lacks of what its run held, and what
 /// pins it.
 ///
 /// [`TransmutationResults::get_production_routes`],
+/// [`TransmutationResults::get_dominant_nuclides`],
 /// [`TransmutationResults::get_isomeric_branching`] (the chain) and
 /// [`TransmutationResults::get_reaction_rate_spectrum`] (the initial state's
 /// nuclear data) answer once it is reattached.
@@ -382,6 +388,26 @@ impl TransmutationResults {
                     }
                 }
             }
+            for (step, losses) in self
+                .reaction_losses
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                for (nuclide, rate) in by_name(losses) {
+                    rows.push(
+                        id,
+                        name,
+                        step,
+                        QUANTITY_REMOVAL_RATE,
+                        Some(nuclide),
+                        None,
+                        None,
+                        *rate,
+                    )?;
+                }
+            }
             if let Some(source) = self.source_rates.get(&id) {
                 for (step, rate) in source.iter().enumerate() {
                     rows.push(
@@ -448,6 +474,7 @@ impl TransmutationResults {
                 None => self.detached.as_ref().and_then(|d| d.chain_sha256.clone()),
             },
             nuclide_sources,
+            processed: self.processed.clone(),
         };
         let non_finite = crate::serde_remote::non_finite(&meta);
         if !non_finite.is_empty() {
@@ -546,6 +573,11 @@ impl TransmutationResults {
             .iter()
             .map(|(id, n)| (*id, vec![yani::EdgeRates::default(); *n]))
             .collect();
+        let mut reaction_losses: HashMap<u32, Vec<HashMap<String, f64>>> = meta
+            .reaction_rate_steps
+            .iter()
+            .map(|(id, n)| (*id, vec![HashMap::new(); *n]))
+            .collect();
         let mut source_rates: HashMap<u32, Vec<f64>> = meta
             .source_rate_steps
             .iter()
@@ -611,6 +643,16 @@ impl TransmutationResults {
                             .or_default()
                             .push((text(product, i), v));
                     }
+                    QUANTITY_REMOVAL_RATE => {
+                        let name = text(nuclide, i).ok_or("removal rate row without a nuclide")?;
+                        reaction_losses
+                            .get_mut(&id)
+                            .and_then(|s| s.get_mut(step))
+                            .ok_or_else(|| {
+                                format!("removal rate row for unknown step {id}/{step}")
+                            })?
+                            .insert(name, v);
+                    }
                     QUANTITY_SOURCE_RATE => {
                         *source_rates
                             .get_mut(&id)
@@ -625,6 +667,7 @@ impl TransmutationResults {
         }
         results.materials = std::mem::take(&mut materials);
         results.reaction_rates = reaction_rates;
+        results.reaction_losses = reaction_losses;
         results.source_rates = source_rates;
         results.uncertainty = meta.uncertainty.into_iter().collect();
         results.uncertainty_info = meta.uncertainty_info.into_iter().collect();
@@ -638,6 +681,7 @@ impl TransmutationResults {
         results.displacement_damage = meta.displacement_damage.into_iter().collect();
         results.product_screening = meta.product_screening.into_iter().collect();
         results.data_gaps = meta.data_gaps.into_iter().collect();
+        results.processed = meta.processed;
         results.restore_chain_record(meta.chain_gaps, meta.decay_library);
         results.detached = Some(Detached {
             chain_sha256: meta.chain_sha256,
@@ -654,8 +698,8 @@ impl TransmutationResults {
     }
 
     /// Give a result read back from a file the chain its run read, so
-    /// [`Self::get_production_routes`] and [`Self::get_isomeric_branching`]
-    /// answer again. Refused, and nothing changed, unless `chain` is the same
+    /// [`Self::get_production_routes`], [`Self::get_dominant_nuclides`] and
+    /// [`Self::get_isomeric_branching`] answer again. Refused, and nothing changed, unless `chain` is the same
     /// data: its [`chain_sha256`] must be the one the file recorded.
     pub fn reattach_chain(
         &mut self,
@@ -846,24 +890,27 @@ mod tests {
                     ],
                 )]),
             );
-            results.add_step_rates(id, rates);
+            results.add_step_rates(id, rates, HashMap::from([("W186".to_string(), 0.1 + 0.2)]));
             results.add_step(
                 id,
                 material(&[("W186", 9.9e-4), ("W185", 1.0e-9), ("W185_m1", 1.0 / 3.0)]),
             );
-            results.add_step_rates(id, EdgeRates::new());
+            results.add_step_rates(id, EdgeRates::new(), HashMap::new());
             results.add_step(id, material(&[("W186", 9.9e-4), ("W185", 1.2e-9)]));
         }
         results
     }
 
     fn routes(r: &TransmutationResults) -> Option<Vec<String>> {
-        r.get_production_routes(7, "W185", 0, 1, 3).map(|routes| {
-            routes
-                .iter()
-                .map(|x| format!("{} {:?}", x.text(), x.share))
-                .collect()
-        })
+        r.get_production_routes(7, "W185", 0)
+            .expect("densities")
+            .map(|routes| {
+                routes
+                    .routes
+                    .iter()
+                    .map(|x| format!("{} {:?}", x.text(), x.share))
+                    .collect()
+            })
     }
 
     /// A batch of differing schedules keeps each material's own timeline
@@ -875,7 +922,7 @@ mod tests {
         for id in [11, 12] {
             other.add_initial(id, material(&[("W186", 1.0e-3)]), vec![0.0; 3]);
             for _ in 0..3 {
-                other.add_step_rates(id, EdgeRates::new());
+                other.add_step_rates(id, EdgeRates::new(), HashMap::new());
                 other.add_step(id, material(&[("W186", 1.0e-3)]));
             }
         }
@@ -894,7 +941,8 @@ mod tests {
 
     #[test]
     fn a_saved_result_loads_back_the_same() {
-        let original = result();
+        let mut original = result();
+        original.processed.insert(3);
         let bytes = original.to_arrow_bytes().expect("save");
         let loaded = TransmutationResults::from_arrow_bytes(&bytes).expect("load");
 
@@ -903,6 +951,7 @@ mod tests {
         assert_eq!(loaded.source_rates, original.source_rates);
         // Bit for bit, including a value with no short decimal form.
         assert_eq!(loaded.reaction_rates, original.reaction_rates);
+        assert_eq!(loaded.reaction_losses, original.reaction_losses);
         for (id, states) in &original.materials {
             let back = &loaded.materials[id];
             assert_eq!(back.len(), states.len());
@@ -913,6 +962,7 @@ mod tests {
             }
         }
         assert_eq!(loaded.decay_library(), original.decay_library());
+        assert_eq!(loaded.processed, original.processed);
         // And it saves to the same bytes, so a file is a fixed point.
         assert_eq!(loaded.to_arrow_bytes().expect("save again"), bytes);
         assert_eq!(original.to_arrow_bytes().expect("save twice"), bytes);

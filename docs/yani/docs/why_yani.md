@@ -143,13 +143,18 @@ IAEA GSR Part 3 limit sets, with the transmutation chain's own half-lives, and
 reports the activity no limit in the set covers so a low index cannot hide a
 gap. See [Clearance and disposal limits](usage.md#clearance-and-disposal-limits).
 
-**Production routes come back with a share on each one.**
-`get_production_routes()` lists the routes into a product and weights each by
-what the material's own reactions drove over the step. A chain on its own can do
-neither: it offers `Os190(n,a)` for W187 as readily as `W186(n,gamma)`, and
-nothing in a tungsten foil is osmium, and the branching on one of its edges is a
-share of that channel alone, so it cannot rank two routes. The result has the
-shape of a published pathway table. See
+**Production routes are exact, and say how much of a product they explain.**
+`get_production_routes()` solves each route into a product through the whole
+schedule as a chain of its own, burnup and decay included, so the routes add up
+to the inventory, and `explained` says how much of it the routes listed cover.
+The search goes as deep as that takes, with no depth to set: a fifth of the
+Ta182 in an irradiated tungsten foil comes by W181, Ta181 and a second capture,
+and it is found without being asked for. `get_dominant_nuclides()` lists the
+nuclides that make up a decay heat, activity or dose, each with its routes. A
+chain on its own can do neither: it offers `Os190(n,a)` for W187 as readily as
+`W186(n,gamma)`, and nothing in a tungsten foil is osmium, and the branching on
+one of its edges is a share of that channel alone, so it cannot rank two
+routes. The result has the shape of a published pathway table. See
 [Production routes](usage.md#production-routes).
 
 **Isomeric branching is tracked, not folded into the ground state, and it is
