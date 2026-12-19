@@ -791,6 +791,30 @@ def _al_rod(length, tally_mesh_shape, tally_name="flux", energy=1.0e6):
 
 
 @requires_data
+def test_generation_weighs_its_windows_against_an_analog_run():
+    """After the generation two short runs of the model's tallies, analog and
+    under the windows (5% of its particles each here), estimate them, and
+    diagnose() says when analog converges so fast that the windows pay for
+    their generation in one run only below 1% relative error, or never: here
+    a flux over a whole 10 cm rod, which every history scores."""
+    model = _al_rod(10.0, [1, 1, 1])
+    windows = model.generate_weight_windows(total_particles=4000, seed=1)
+    pilots = windows.generation["pilots"]
+    assert pilots["generation_time"] > 0.0
+    for name in ("analog", "windowed"):
+        assert pilots[name]["n_histories"] == 200
+        assert pilots[name]["transport_time"] > 0.0
+        assert set(pilots[name]["tally_estimates"]) == {"flux"}
+    (found,) = [f for f in windows.diagnose() if f["code"] == "analog_break_even"]
+    assert found["severity"] == "warning" and found["tally"] == "flux"
+    assert found["values"].get("break_even_error", 0.0) < 0.01
+    assert "  " not in found["message"] and "  " not in found["suggest"]
+    # A model without tallies has nothing to weigh the windows on.
+    bare = yamc.Model(geometry=model.geometry, source=model.source)
+    assert bare.generate_weight_windows(total_particles=4000, seed=1).generation["pilots"] is None
+
+
+@requires_data
 def test_chosen_mesh_refines_under_the_probe_windows():
     """With tallies to credit and a probe whose flux passes converged, the
     chosen mesh runs no flux passes of its own: the probe's windows stand in

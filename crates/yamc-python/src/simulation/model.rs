@@ -969,7 +969,13 @@ impl PyModel {
     ///         (annum), e.g. ``(5, 'min')``. The passes share it in the
     ///         proportions they take when nothing binds (the importance pass
     ///         as long as the two before it for each of its energy groups),
-    ///         and time a pass leaves goes to the passes after it.
+    ///         and time a pass leaves goes to the passes after it. For a model
+    ///         with tallies, two short runs of them follow, analog and under
+    ///         the windows, each for 5% of the time the generation took (or of
+    ///         ``total_particles``, when they alone bound it), to weigh the
+    ///         windows' gain against their generation: ``diagnose()`` says
+    ///         when they pay for it in one run only below 1% relative error on
+    ///         a tally (``analog_break_even``), and the generation prints it.
     ///     relative_error: Per-pass convergence target (default 0.1): a pass
     ///         stops once 95% of the window-mesh voxels that have scored, in
     ///         every energy group and particle field, reach this relative
@@ -1126,12 +1132,13 @@ impl PyModel {
                 .extract()?,
         };
         let result = py.detach(|| {
+            let started = std::time::Instant::now();
             let mut chosen = generator.inner.clone();
             if generator.particle_auto {
                 chosen.particles = self.inner.default_window_particles();
                 chosen.validate()?;
             }
-            if generator.mesh_auto {
+            let (windows, mut report) = if generator.mesh_auto {
                 self.inner.generate_weight_windows_on_adapted_mesh(
                     &chosen,
                     &settings,
@@ -1140,7 +1147,14 @@ impl PyModel {
             } else {
                 self.inner
                     .generate_weight_windows(&chosen, &settings, relative_error)
-            }
+            }?;
+            self.inner.compare_generation_with_analog(
+                &windows,
+                &mut report,
+                &settings,
+                started.elapsed().as_secs_f64(),
+            )?;
+            Ok::<_, String>((windows, report))
         });
         let (windows, report) = result.map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
         let n_windows = windows.len();
