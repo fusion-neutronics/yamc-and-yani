@@ -64,7 +64,9 @@ quantity. Here it is the contact dose rate ten years after shutdown, the
 end of the second step:
 
 ```python
-for nuclide in results.get_dominant_nuclides(steel.id, step=2, units="uSv/h"):
+dominant = results.get_dominant_nuclides(steel.id, step=2, units="uSv/h")
+assert dominant is not None  # None if the result holds no such material or step
+for nuclide in dominant:
     print(f"{nuclide['nuclide']}: {nuclide['value']:.3g} uSv/h, {nuclide['share']:.1%} of the dose")
 ```
 
@@ -93,6 +95,7 @@ is followed without being asked for:
 ```python
 for product in ["Co60", "Ni63", "Nb94", "C14"]:
     paths = results.get_production_routes(steel.id, product, step=1)
+    assert paths is not None  # None if the result holds no such material or step
     print(f"{product}, {paths['explained']:.2%} explained")
     for route in paths["routes"][:4]:
         print(f"  {route['route']:<36} {route['share']:6.1%}")

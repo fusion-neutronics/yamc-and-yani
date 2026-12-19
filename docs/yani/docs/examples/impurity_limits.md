@@ -125,6 +125,7 @@ for steel in [purest, purer]:
     top = yani.largest_contributors([after], units="uSv/h", count=4)
     print(steel.name, {name: f"{values[0]:.2g}" for name, values in top.items()})
 paths = check.get_production_routes(purer.id, "Co60", step=1)
+assert paths is not None  # None if the result holds no such material or step
 for route in paths["routes"][:7]:
     print(f"  {route['route']:<52} {route['share']:6.1%}")
 ```

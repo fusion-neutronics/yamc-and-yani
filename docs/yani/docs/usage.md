@@ -926,6 +926,7 @@ results = foil.transmute(schedule=yani.PulseSchedule(steps=[
     yani.Cooldown(duration=(1, "a")),
 ]))
 paths = results.get_production_routes(material_id=foil.id, product="Ta183", step=1)
+assert paths is not None  # None if the result holds no such material or step
 for route in paths["routes"][:5]:
     print(f"{route['route']:<30} {route['share']:6.1%}")
 print(f"{paths['explained']:.2%} of {paths['produced']:.3g} atoms/b-cm explained")
@@ -1082,7 +1083,9 @@ up 99% of the material's total, and gives each the routes
 
 <!-- doctest: skip -->
 ```python
-for nuclide in results.get_dominant_nuclides(material_id=foil.id, step=2, units="uSv/h"):
+dominant = results.get_dominant_nuclides(material_id=foil.id, step=2, units="uSv/h")
+assert dominant is not None  # None if the result holds no such material or step
+for nuclide in dominant:
     top = nuclide["routes"][0]
     print(f"{nuclide['nuclide']:<6} {nuclide['share']:6.1%}  {top['route']} ({top['share']:.1%})")
 
