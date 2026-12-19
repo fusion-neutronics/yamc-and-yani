@@ -105,11 +105,12 @@ stage_python() {
     done
     deactivate
 
-    step CAD tests; venv cad 3.14 "$yamc[test,cad]"
+    step CAD tests; venv cad 3.14 "$yamc[test]" "cadquery>=2.8.0"
     pytest packages/yamc/tests/cad
     pytest $(grep -l 'importorskip("cadquery")' packages/yamc/tests/unit_tests/*.py)
     pytest $(grep -l 'importorskip("vtk")' packages/yamc/tests/unit_tests/*.py)
-    for e in surface_mesh_simulation tet_mesh_tally two_cubes_with_gap mesh_without_imprinting \
+    # mesh_without_imprinting waits for imprint=False on springrep (#205).
+    for e in surface_mesh_simulation tet_mesh_tally two_cubes_with_gap \
         yamt_mixed_mesh_adjacent_cubes yamt_mixed_mesh_hollow_spheres transmutation_coupled_csg_vs_mesh \
         transmutation_independent_csg_vs_mesh benchmark_csg_vs_mesh; do
         python examples/python/$e.py
@@ -163,7 +164,7 @@ stage_docs() {
     local site extras
     for site in yamc yani; do
         step "docs ($site)"
-        extras=; [ $site = yamc ] && extras='[all]'
+        extras=
         venv docs-$site 3.12 -r docs/$site/docs/requirements.txt "$site$extras @ file://$(ls /work/dist/$site-*.whl)"
         (
             cd docs/$site
@@ -206,7 +207,8 @@ stage_pyodide() {
         step "pyodide wheel ($p)"
         rm -rf packages/$p/dist
         cargo about generate about.hbs --all-features --locked -o packages/$p/THIRD-PARTY-LICENSES.html
-        (cd packages/$p && MATURIN_PEP517_ARGS=--no-default-features pyodide build -o dist)
+        features=; [ $p = yamc ] && features=' --features mesh,cad'
+        (cd packages/$p && MATURIN_PEP517_ARGS="--no-default-features$features" pyodide build -o dist)
         python3 scripts/check_binary_paths.py packages/$p/dist/*.whl
         rm -rf /work/.venv-pyodide
         pyodide venv /work/.venv-pyodide

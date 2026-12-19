@@ -15,7 +15,7 @@ Geometry -- three concentric spheres at r = 5, 10, 15 cm:
   * Point source at radius=6 (inside the inner shell)
 
 Requirements:
-    pip install yamc[cad] wildmeshing h5py numpy
+    pip install yamc cadquery wildmeshing h5py numpy
 """
 
 import os

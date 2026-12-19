@@ -207,7 +207,7 @@ mesh tally's ``mean`` can become a source directly.
 
 A tet mesh of a CAD body can carry a source too, one strength per tet. With no
 strengths each tet emits in proportion to its volume, a source uniform through
-the body: here a 10 cm sphere meshed with tets (needs ``pip install "yamc[cad]"``).
+the body: here a 10 cm sphere meshed with tets.
 
 ```python
 import cadquery as cq

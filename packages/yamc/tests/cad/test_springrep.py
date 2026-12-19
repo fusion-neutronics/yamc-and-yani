@@ -1,0 +1,206 @@
+"""CAD meshing through springrep: ``MeshGeometry.from_step`` and ``from_cadquery``.
+
+Expected volumes are closed forms. A mesh's volume is the divergence theorem over its
+triangles, so it lies within the fidelity check's allowance of the exact one, inside for
+curved solids.
+"""
+
+import math
+import os
+
+import pytest
+
+import yamc
+from yamc.cad import MeshFidelityError, OverlappingSolidsError
+
+cq = pytest.importorskip("cadquery")
+
+
+def _steel():
+    return yamc.Material(composition={"Fe": 1.0}, density=7.9)
+
+
+def _step(assembly, tmp_path, name="model.step"):
+    path = os.path.join(tmp_path, name)
+    assembly.export(path)
+    return path
+
+
+def _two_boxes():
+    """Two 10 cm cubes sharing the face x = 5, each its own shape so that cadquery writes
+    each its own product (and material)."""
+    return (
+        cq.Assembly()
+        .add(cq.Workplane().box(10, 10, 10), name="left", material=cq.Material("steel"))
+        .add(
+            cq.Workplane().box(10, 10, 10),
+            name="right",
+            loc=cq.Location((10, 0, 0)),
+            material=cq.Material("copper"),
+        )
+    )
+
+
+def _nested_spheres():
+    """A 5 cm sphere inside a shell out to 10 cm."""
+    inner = cq.Workplane().sphere(5)
+    outer = cq.Workplane().sphere(10).cut(inner)
+    return cq.Assembly().add(inner, name="core").add(outer, name="shell")
+
+
+def test_two_touching_boxes_share_one_surface():
+    geometry = yamc.MeshGeometry.from_cadquery(_two_boxes(), {"left": _steel()})
+    assert geometry.volume_names == ["left", "right"]
+    assert geometry.volume_measures == pytest.approx([1000.0, 1000.0], rel=1e-9)
+    # 6 + 6 faces, one of them shared: 11 surfaces.
+    assert len(geometry.exterior_surface_ids()) == 10
+
+
+def test_nested_spheres_match_their_closed_form_volumes():
+    geometry = yamc.MeshGeometry.from_cadquery(
+        _nested_spheres(), {"core": _steel()}, tolerance=0.05, angular_tolerance=0.05
+    )
+    core = 4 / 3 * math.pi * 5**3
+    shell = 4 / 3 * math.pi * 10**3 - core
+    # Facets inscribe a curved surface, so each solid comes out a little small.
+    assert geometry.volume_measures == pytest.approx([core, shell], rel=5e-3)
+
+
+def test_material_tags_from_the_assembly():
+    geometry = yamc.MeshGeometry.from_cadquery(
+        _two_boxes(), {"steel": _steel()}, material_tags="assembly_materials"
+    )
+    assert geometry.volume_names == ["steel", "copper"]
+    geometry = yamc.MeshGeometry.from_cadquery(
+        _two_boxes(), {"a": _steel()}, material_tags=["a", "b"]
+    )
+    assert geometry.volume_names == ["a", "b"]
+
+
+def test_a_part_with_two_solids_tags_both():
+    pair = cq.Workplane().box(4, 4, 4).union(cq.Workplane().box(4, 4, 4).translate((20, 0, 0)))
+    assembly = cq.Assembly().add(pair, name="pair").add(
+        cq.Workplane().box(4, 4, 4), name="third", loc=cq.Location((0, 20, 0))
+    )
+    geometry = yamc.MeshGeometry.from_cadquery(assembly, {"pair": _steel()})
+    assert geometry.volume_names == ["pair", "pair", "third"]
+
+
+def test_from_step_reads_names_materials_and_units(tmp_path):
+    path = _step(_two_boxes(), tmp_path)
+    # cadquery writes the numbers it was drawn with as millimetres: 1 cm cubes as a file.
+    by_name = yamc.MeshGeometry.from_step(path, {"left": _steel()}, material_tags=["left", "right"])
+    assert by_name.volume_measures == pytest.approx([1.0, 1.0], rel=1e-9)
+    by_material = yamc.MeshGeometry.from_step(
+        path, {"steel": _steel()}, material_tags="step_materials"
+    )
+    assert by_material.volume_names == ["steel", "copper"]
+    from_bytes = yamc.MeshGeometry.from_step(
+        open(path, "rb").read(), {"steel": _steel()}, material_tags="step_materials"
+    )
+    assert from_bytes.volume_measures == by_material.volume_measures
+
+
+def test_length_unit_scales_a_cadquery_assembly():
+    geometry = yamc.MeshGeometry.from_cadquery(_two_boxes(), {"left": _steel()}, length_unit="mm")
+    assert geometry.volume_measures == pytest.approx([1.0, 1.0], rel=1e-9)
+    geometry = yamc.MeshGeometry.from_cadquery(_two_boxes(), {"left": _steel()}, length_unit="m")
+    assert geometry.volume_measures == pytest.approx([1e9, 1e9], rel=1e-9)
+
+
+def test_overlapping_solids_are_refused():
+    box = cq.Workplane().box(10, 10, 10)
+    assembly = cq.Assembly().add(box, name="a").add(box, name="b", loc=cq.Location((5, 0, 0)))
+    with pytest.raises(OverlappingSolidsError, match=r"'a' \(solid 1\) and 'b' \(solid 2\)"):
+        yamc.MeshGeometry.from_cadquery(assembly, {"a": _steel()})
+
+
+def test_exterior_boundary_tag():
+    geometry = yamc.MeshGeometry.from_cadquery(
+        _two_boxes(), {"left": _steel()}, boundary_tags={"vacuum": "exterior"}
+    )
+    assert len(geometry.exterior_surface_ids()) == 10
+
+
+def test_tets_fill_the_volumes_asked_for():
+    geometry = yamc.MeshGeometry.from_cadquery(
+        _two_boxes(), {"left": _steel()}, tet_volumes=["left"], target_edge_length=3.0
+    )
+    assert set(geometry.tet_volume_names) == {"left"}
+
+
+def test_a_coarse_mesh_is_refused_unless_asked_not_to():
+    sphere = cq.Assembly().add(cq.Workplane().sphere(1), name="ball")
+    with pytest.raises(MeshFidelityError, match="far from the CAD"):
+        yamc.MeshGeometry.from_cadquery(sphere, {}, tolerance=5.0, angular_tolerance=3.0)
+    yamc.MeshGeometry.from_cadquery(
+        sphere, {}, tolerance=5.0, angular_tolerance=3.0, fidelity_check=False
+    )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"imprint": False}, {"contact_tolerance": 0.1}, {"tolerance": {"left": 0.1}},
+     {"overlaps": "smaller_wins"}],
+)
+def test_options_springrep_cannot_honour_yet(options):
+    with pytest.raises(NotImplementedError, match="issues/205"):
+        yamc.MeshGeometry.from_cadquery(_two_boxes(), {"left": _steel()}, **options)
+
+
+def test_a_file_that_is_not_step_is_refused():
+    with pytest.raises(ValueError, match="springrep"):
+        yamc.MeshGeometry.from_step(b"not a step file", {})
+
+
+def _nurbs(shape):
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_NurbsConvert
+
+    return cq.Solid(BRepBuilderAPI_NurbsConvert(shape.wrapped, True).Shape())
+
+
+def _shapes(name):
+    """Shapes the CAD tests have meshed: splines, seams, thin walls, fillets, contacts."""
+    torus = cq.Solid.makeTorus(100.0, 30.0)
+    if name == "nurbs_torus":
+        return [_nurbs(torus)]
+    if name == "nurbs_torus_in_shell":
+        return [_nurbs(torus), _nurbs(cq.Solid.makeTorus(100.0, 40.0).cut(torus))]
+    if name == "cone_frustum":
+        return [cq.Solid.makeCone(10, 4, 20)]
+    if name == "thin_wall_cylinders":
+        core = cq.Workplane().cylinder(50, 20)
+        return [core, cq.Workplane().cylinder(50, 20.05).cut(core)]
+    if name == "thin_slab_stack":
+        return [cq.Workplane().box(50, 50, 0.1).translate((0, 0, 0.1 * i)) for i in range(8)]
+    if name == "filleted_box_in_box":
+        core = cq.Workplane().box(10, 10, 10).edges().fillet(2)
+        return [core, cq.Workplane().box(20, 20, 20).cut(core)]
+    if name == "sphere_in_cylinder":
+        ball = cq.Workplane().sphere(5)
+        return [ball, cq.Workplane().cylinder(20, 10).cut(ball)]
+    if name == "torus_in_box":
+        return [cq.Workplane().add(torus), cq.Workplane().box(300, 300, 80).cut(cq.Workplane().add(torus))]
+    raise KeyError(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["nurbs_torus", "nurbs_torus_in_shell", "cone_frustum", "thin_wall_cylinders",
+     "thin_slab_stack", "filleted_box_in_box", "sphere_in_cylinder", "torus_in_box"],
+)
+def test_shapes_mesh_close_to_their_cad_volume(name):
+    shapes = _shapes(name)
+    assembly = cq.Assembly()
+    for i, shape in enumerate(shapes):
+        assembly.add(shape, name=f"part_{i}")
+    tolerance = 0.01 if name in ("thin_wall_cylinders", "thin_slab_stack") else 0.1
+    geometry = yamc.MeshGeometry.from_cadquery(
+        assembly, {}, tolerance=tolerance, angular_tolerance=0.1
+    )
+    exact = [
+        sum(s.Volume() for s in (shape.vals() if hasattr(shape, "vals") else [shape]))
+        for shape in shapes
+    ]
+    # The fidelity check holds each solid to its allowance; this is a looser sanity check.
+    assert geometry.volume_measures == pytest.approx(exact, rel=0.02)

@@ -66,15 +66,13 @@ def test_cylindrical_strengths_pick_sectors():
 
 def test_tet_mesh(tmp_path):
     cq = pytest.importorskip("cadquery")
-    from yamc.cad.mesher import _CadMesher
 
-    c2y = _CadMesher()
     assembly = cq.Assembly()
     assembly.add(cq.Workplane().box(4, 4, 4), name="box")
-    c2y.add_cadquery_object(assembly, material_tags=["box"])
-    c2y.mesh(tet_volumes=["box"], target_edge_length=2.0)
     path = os.path.join(tmp_path, "box.arrow")
-    c2y.to_arrow(path)
+    yamc.MeshGeometry.from_cadquery(
+        assembly, {}, material_tags=["box"], tet_volumes=["box"], target_edge_length=2.0
+    ).to_arrow(path)
     geometry = yamc.MeshGeometry.from_arrow(path, {}, graveyard_offset=1.0)
 
     space = MeshDistribution(geometry)

@@ -1118,12 +1118,12 @@ jobs:
           name: wheels-linux-x86_64
           path: dist
 
-      - name: Install the wheel with its cad extra
+      - name: Install the wheel, with cadquery to build the test assemblies
         shell: bash
         run: |
           python -m pip install --upgrade pip
           wheel=$(ls dist/yamc-*.whl)
-          python -m pip install "${wheel}[test,cad]"
+          python -m pip install "${wheel}[test]" "cadquery>=2.8.0"
 
       - name: Resolve nuclear-data release
         id: fixtures-release
@@ -1154,8 +1154,9 @@ jobs:
       - name: Run the CAD examples
         shell: bash
         run: |
+          # mesh_without_imprinting waits for imprint=False on springrep (#205).
           for example in surface_mesh_simulation tet_mesh_tally two_cubes_with_gap \
-              mesh_without_imprinting yamt_mixed_mesh_adjacent_cubes \
+              yamt_mixed_mesh_adjacent_cubes \
               yamt_mixed_mesh_hollow_spheres transmutation_coupled_csg_vs_mesh \
               transmutation_independent_csg_vs_mesh benchmark_csg_vs_mesh; do
             echo "::group::$example"
@@ -1520,7 +1521,7 @@ jobs:
         include:
           - site: yamc
             artifact: wheels-linux-x86_64
-            extras: "[all]"
+            extras: ""
             build: mkdocs build
           - site: yani
             artifact: wheels-yani-linux-x86_64

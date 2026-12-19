@@ -1,12 +1,11 @@
-"""MeshGeometry.to_vtkhdf and MeshGeometry.exterior_surface_ids, which match
-_CadMesher's, and boundary tags given to MeshGeometry.from_cadquery."""
+"""MeshGeometry.to_vtkhdf and MeshGeometry.exterior_surface_ids, and boundary tags given
+to MeshGeometry.from_cadquery."""
 
 import pytest
 
 import yamc
 
 cq = pytest.importorskip("cadquery")
-from yamc.cad.mesher import _CadMesher  # noqa: E402
 
 
 def _assembly():
@@ -25,27 +24,21 @@ def _iron():
     return yamc.Material(composition={"Fe56": 1.0}, density=7.8)
 
 
-def _both(**kwargs):
-    """The same mesh from _CadMesher and from MeshGeometry.from_cadquery."""
-    mesher = _CadMesher()
-    mesher.add_cadquery_object(_assembly(), material_tags="assembly_names")
-    mesher.mesh(**MESH)
+def _geometry(**kwargs):
     iron = _iron()
-    geometry = yamc.MeshGeometry.from_cadquery(
+    return yamc.MeshGeometry.from_cadquery(
         _assembly(), {"sphere": iron, "box": iron}, **MESH, **kwargs
     )
-    return mesher, geometry
 
 
-def test_exterior_surface_ids_match_cad_to_yamc():
-    mesher, geometry = _both()
-    assert geometry.exterior_surface_ids() == mesher.exterior_surface_ids()
-    assert geometry.exterior_surface_ids()
+def test_exterior_surface_ids_are_the_box_outside():
+    geometry = _geometry()
+    # The box's six faces; the sphere's surface is shared with the box.
+    assert len(geometry.exterior_surface_ids()) == 6
 
 
 def test_the_graveyard_is_not_exterior():
-    mesher, geometry = _both(graveyard_offset=5.0)
-    assert geometry.exterior_surface_ids() == mesher.exterior_surface_ids()
+    assert _geometry(graveyard_offset=5.0).exterior_surface_ids() == _geometry().exterior_surface_ids()
 
 
 def test_a_mesh_made_without_imprinting_has_no_exterior():
@@ -57,24 +50,19 @@ def test_a_mesh_made_without_imprinting_has_no_exterior():
         geometry.exterior_surface_ids()
 
 
-def test_to_vtkhdf_matches_cad_to_yamc(tmp_path):
+def test_to_vtkhdf_writes_every_cell(tmp_path):
     h5py = pytest.importorskip("h5py")
-    mesher, geometry = _both()
-    mesher.to_vtkhdf(tmp_path / "mesher.vtkhdf")
+    geometry = _geometry()
     geometry.to_vtkhdf(tmp_path / "geometry.vtkhdf")
-    with h5py.File(tmp_path / "mesher.vtkhdf") as a, h5py.File(tmp_path / "geometry.vtkhdf") as b:
-        for name in ("Points", "Connectivity", "Offsets", "Types"):
-            assert (a["VTKHDF"][name][()] == b["VTKHDF"][name][()]).all(), name
-        assert (
-            a["VTKHDF/CellData/volume_id"][()] == b["VTKHDF/CellData/volume_id"][()]
-        ).all()
+    with h5py.File(tmp_path / "geometry.vtkhdf") as b:
         n_cells = len(geometry.triangles) + len(geometry.tetrahedra)
+        assert len(b["VTKHDF/CellData/volume_id"][()]) == n_cells
         assert len(b["VTKHDF/CellData/material_id"][()]) == n_cells
 
 
 def test_exterior_vacuum_boundary_tag():
-    _, untagged = _both()
-    _, tagged = _both(boundary_tags={"vacuum": "exterior"})
+    untagged = _geometry()
+    tagged = _geometry(boundary_tags={"vacuum": "exterior"})
     assert b"boundary:vacuum" in tagged.to_arrow()
     assert b"boundary:vacuum" not in untagged.to_arrow()
     assert tagged.tetrahedra == untagged.tetrahedra

@@ -12,7 +12,7 @@ Usage (from the yamc repo root):
     python crates/yamt/tests/generate_benchmark_nested_spheres.py [output_path]
 
 Requirements:
-    pip install cadquery yamc[cad]
+    pip install cadquery yamc
 """
 
 import os

@@ -140,7 +140,6 @@ This compiles the Rust extension through the maturin build backend (in release m
 
 Add the optional extras you need:
 ```bash
-pip install -e "packages/yamc[all]"   # runtime extras: CAD meshing (cadquery)
 pip install -e "packages/yamc[test]"  # what the test suite imports (pytest, pyarrow, h5py, xarray, pandas)
 pip install -e "packages/yamc[dev]"   # everything: test, plus maturin, cadquery, mypy, matplotlib, tqdm
 ```
@@ -236,10 +235,11 @@ pytest packages/yamc/tests/
 ```
 
 That command covers the CAD tests too, since `packages/yamc/tests/cad/`
-sits inside it, and they self-skip unless cadquery is installed. To install it
-and run just that tier:
+sits inside it, and they self-skip unless cadquery is installed (they build
+their assemblies with it; yamc itself meshes CAD with springrep and needs no
+extra). To install it and run just that tier:
 ```bash
-pip install -e "packages/yamc[test,cad]"
+pip install -e "packages/yamc[test]" "cadquery>=2.8.0"
 pytest packages/yamc/tests/cad/
 ```
 
@@ -271,7 +271,7 @@ their code blocks, so build and install the wheel first. Each site has its own
 virtual environment in CI because they pin different `mkdocs-exporter` majors.
 
 ```bash
-pip install -e "packages/yamc[all]"
+pip install -e packages/yamc
 cd docs/yamc
 pip install -r docs/requirements.txt && python -m playwright install chromium
 mkdocs serve          # live preview at http://127.0.0.1:8000

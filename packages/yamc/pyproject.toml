@@ -26,19 +26,14 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-# TODO: when the next cadquery release (expected Dec 2026 or Jan 2027) supports
-# cadquery-ocp 8, require that cadquery here and in "all" and "dev", and test
-# against the cadquery-ocp 8 wheel only. yamc.cad already avoids the TopoDS.*_s
-# casts that cadquery-ocp 8 and conda-forge OCP 7.9.3.1 removed.
-cad = ["cadquery>=2.8.0"]
 pandas = ["pandas>=2.2"]
 polars = ["polars>=0.20"]
 xarray = ["xarray", "pandas>=2.2"]
-all = ["cadquery>=2.8.0"]
 # The two below are for working on yamc, not for using it.
 # test: what the test suite imports, and nothing heavy. CI installs each wheel
 # with it, so this list is the one place a test dependency is added. h5py only
-# reads back the files the VTK-HDF tests write. The CAD tests also need "cad".
+# reads back the files the VTK-HDF tests write. The CAD tests also build
+# assemblies with cadquery, which "dev" has.
 test = ["pytest", "pyarrow", "h5py", "xarray", "pandas>=2.2"]
 # dev: everything for a development checkout: the tests, the build, the CAD
 # tests, the type check of the stubs, and what the examples plot with.

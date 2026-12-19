@@ -148,8 +148,9 @@ jobs:
       - name: Generate THIRD-PARTY-LICENSES.html for the wheel
         run: cargo about generate about.hbs --all-features --locked -o "packages/$PROJECT/THIRD-PARTY-LICENSES.html"
 
-      # `--no-default-features` drops download-tls, and for yamc mesh,
-      # cad and gpu as well. Pyodide has no sockets, so downloads go through
+      # `--no-default-features` drops download-tls and gpu; yamc puts mesh
+      # and cad back, so CAD meshing (springrep) works in the browser too.
+      # Pyodide has no sockets, so downloads go through
       # the fetcher the host installs with `_core._set_data_fetcher` (one hook,
       # registered by yani-python for both wheels; in the pages, a helper
       # worker's concurrent fetch() calls, which the Python worker blocks on
@@ -158,7 +159,7 @@ jobs:
       - name: Build the wheel
         working-directory: packages/${{ matrix.project }}
         env:
-          MATURIN_PEP517_ARGS: --no-default-features
+          MATURIN_PEP517_ARGS: --no-default-features${{ matrix.project == 'yamc' && ' --features mesh,cad' || '' }}
         run: pyodide build -o dist
 
       # See `.cargo/config.toml`: pyodide-build's own rustflags are
