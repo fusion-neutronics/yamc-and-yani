@@ -195,6 +195,11 @@ name = "gpu_n1s_decay_photon_void"
 path = "tests/gpu_n1s_decay_photon_void.rs"
 
 [[test]]
+name = "mpi_aggregate_statistics"
+path = "tests/mpi_aggregate_statistics.rs"
+required-features = ["mpi"]
+
+[[test]]
 name = "mpi_host_initialised"
 path = "tests/mpi_host_initialised.rs"
 required-features = ["mpi"]

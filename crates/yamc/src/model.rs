@@ -6530,7 +6530,9 @@ impl Model {
                     // rank's own share.
                     let mut local_aggs: Vec<yamc_tallies::welford::AggMoments> =
                         Vec::with_capacity(tallies.len());
-                    for (ti, tally) in tallies.iter().enumerate() {
+                    let mut local_pdfs: Vec<yamc_tallies::welford::ScorePdf> =
+                        Vec::with_capacity(tallies.len());
+                    for ti in 0..tallies.len() {
                         let mut agg = yamc_tallies::welford::AggMoments::ZERO;
                         let mut pdf = yamc_tallies::welford::ScorePdf::default();
                         for w in welford_workers.iter() {
@@ -6540,6 +6542,17 @@ impl Model {
                                 pdf.combine(&tw.score_pdf);
                             }
                         }
+                        local_aggs.push(agg);
+                        local_pdfs.push(pdf);
+                    }
+                    // The run's history point is all the ranks' histories:
+                    // under MPI each rank's aggregate is its own share, so
+                    // every rank folds them (in rank order, on root, then
+                    // broadcast) and records the same point.
+                    let (run_aggs, tail_slopes) =
+                        fold_aggregates_across_ranks(&mpi_ctx, &local_aggs, &local_pdfs);
+                    for (ti, tally) in tallies.iter().enumerate() {
+                        let agg = run_aggs[ti];
                         let std = if agg.n >= 2 {
                             let n = agg.n as f64;
                             (agg.m2 / ((n - 1.0) * n)).max(0.0).sqrt()
@@ -6552,13 +6565,12 @@ impl Model {
                             0.0
                         };
                         let vov = agg.variance_of_variance();
-                        local_aggs.push(agg);
                         let fom = if rel > 0.0 && elapsed > 0.0 {
                             1.0 / (rel * rel * elapsed)
                         } else {
                             0.0
                         };
-                        let tail_slope = pdf.tail_slope();
+                        let tail_slope = tail_slopes[ti];
                         convergence_history[ti].push(yamc_tallies::ConvergencePoint {
                             n_histories: agg.n,
                             mean: agg.mean,
@@ -7610,23 +7622,35 @@ fn fold_stats_across_ranks(
             mpi_ctx.reduce_sum_f64(&mut r.sums, 0);
             r
         });
-        if let (Some(means), Some(m2s), Some(m3s), Some(m4s), Some(rank_n)) =
-            (means, m2s, m3s, m4s, rank_n.as_ref())
+        // The per-history totals' moments and score PDF, which the tally's
+        // reliability statistics and checks read.
+        let (agg_u, agg_f) = pack_aggregate(stats);
+        let agg_us = mpi_ctx.gather_u64(&agg_u, 0);
+        let agg_fs = mpi_ctx.gather_f64(&agg_f, 0);
+        if let (
+            Some(means),
+            Some(m2s),
+            Some(m3s),
+            Some(m4s),
+            Some(rank_n),
+            Some(agg_us),
+            Some(agg_fs),
+        ) = (means, m2s, m3s, m4s, rank_n.as_ref(), agg_us, agg_fs)
         {
             let mut folded: Option<WelfordTallyStats> = None;
             for r in 0..ranks {
+                let (agg, score_pdf) = unpack_aggregate(
+                    &agg_us[r * AGGREGATE_U64S..(r + 1) * AGGREGATE_U64S],
+                    &agg_fs[r * AGGREGATE_F64S..(r + 1) * AGGREGATE_F64S],
+                );
                 let rank_stats = WelfordTallyStats {
                     mean: means[r * bins..(r + 1) * bins].to_vec(),
                     m2: m2s[r * bins..(r + 1) * bins].to_vec(),
                     m3: m3s[r * bins..(r + 1) * bins].to_vec(),
                     m4: m4s[r * bins..(r + 1) * bins].to_vec(),
                     n_histories: rank_n[r],
-                    // The per-history aggregate moments / PDF
-                    // are not gathered across ranks yet, so the
-                    // tally-level reliability stats are reported
-                    // only for single-process runs. (follow-up)
-                    agg: yamc_tallies::welford::AggMoments::ZERO,
-                    score_pdf: yamc_tallies::welford::ScorePdf::default(),
+                    agg,
+                    score_pdf,
                     comoment: None,
                     replicas: None,
                 };
@@ -7655,9 +7679,143 @@ fn fold_stats_across_ranks(
             mpi_ctx.broadcast_f64(&mut r.sums, 0);
         }
         stats.n_histories = n_total[0];
-        stats.agg = yamc_tallies::welford::AggMoments::ZERO;
-        stats.score_pdf = yamc_tallies::welford::ScorePdf::default();
+        let (mut agg_u, mut agg_f) = pack_aggregate(stats);
+        mpi_ctx.broadcast_u64(&mut agg_u, 0);
+        mpi_ctx.broadcast_f64(&mut agg_f, 0);
+        (stats.agg, stats.score_pdf) = unpack_aggregate(&agg_u, &agg_f);
     }
+}
+
+/// Length of the u64 record [`pack_aggregate`] makes.
+const AGGREGATE_U64S: usize = 4 + yamc_tallies::welford::PDF_NBINS;
+/// Length of the f64 record [`pack_aggregate`] makes.
+const AGGREGATE_F64S: usize = 4 + yamc_tallies::welford::PDF_TAIL_K;
+
+/// A tally's per-history aggregate moments and score PDF as two records of
+/// fixed length, the same on every rank, so ranks can gather and broadcast
+/// them: `[agg.n, has a PDF, PDF zero count, top length, PDF counts...]` and
+/// `[agg.mean, agg.m2, agg.m3, agg.m4, top...]`, padded with zeros.
+fn pack_aggregate(stats: &yamc_tallies::welford::WelfordTallyStats) -> (Vec<u64>, Vec<f64>) {
+    use yamc_tallies::welford::{PDF_NBINS, PDF_TAIL_K};
+    let pdf = &stats.score_pdf;
+    let counts = &pdf.counts[..pdf.counts.len().min(PDF_NBINS)];
+    let top = &pdf.top[pdf.top.len().saturating_sub(PDF_TAIL_K)..];
+    let mut u = vec![0_u64; AGGREGATE_U64S];
+    u[..4].copy_from_slice(&[
+        stats.agg.n,
+        u64::from(!pdf.is_empty()),
+        pdf.zero,
+        top.len() as u64,
+    ]);
+    u[4..4 + counts.len()].copy_from_slice(counts);
+    let a = &stats.agg;
+    let mut f = vec![0.0_f64; AGGREGATE_F64S];
+    f[..4].copy_from_slice(&[a.mean, a.m2, a.m3, a.m4]);
+    f[4..4 + top.len()].copy_from_slice(top);
+    (u, f)
+}
+
+/// The moments and score PDF [`pack_aggregate`] packed.
+fn unpack_aggregate(
+    u: &[u64],
+    f: &[f64],
+) -> (
+    yamc_tallies::welford::AggMoments,
+    yamc_tallies::welford::ScorePdf,
+) {
+    use yamc_tallies::welford::{AggMoments, ScorePdf, PDF_NBINS};
+    let agg = AggMoments {
+        n: u[0],
+        mean: f[0],
+        m2: f[1],
+        m3: f[2],
+        m4: f[3],
+    };
+    let pdf = if u[1] == 0 {
+        ScorePdf::default()
+    } else {
+        ScorePdf {
+            counts: u[4..4 + PDF_NBINS].to_vec(),
+            zero: u[2],
+            top: f[4..4 + u[3] as usize].to_vec(),
+        }
+    };
+    (agg, pdf)
+}
+
+/// Each tally's per-history aggregate moments and score-PDF tail slope over
+/// all MPI ranks' histories, the same on every rank: root folds the ranks'
+/// moments and largest scores in rank order and broadcasts the result.
+/// Without MPI, or on one rank, the local ones. A collective: every rank
+/// calls it at the same checkpoints.
+fn fold_aggregates_across_ranks(
+    mpi_ctx: &crate::mpi_context::MpiContext,
+    aggs: &[yamc_tallies::welford::AggMoments],
+    pdfs: &[yamc_tallies::welford::ScorePdf],
+) -> (Vec<yamc_tallies::welford::AggMoments>, Vec<f64>) {
+    use yamc_tallies::welford::{AggMoments, PDF_TAIL_K};
+    if mpi_ctx.size() <= 1 {
+        return (aggs.to_vec(), pdfs.iter().map(|p| p.tail_slope()).collect());
+    }
+    // Per tally: the moments, then how many of the largest scores follow,
+    // then those scores, padded to PDF_TAIL_K.
+    const WIDTH: usize = 6 + PDF_TAIL_K;
+    let mut packed = vec![0.0_f64; aggs.len() * WIDTH];
+    for ((rec, a), p) in packed
+        .as_chunks_mut::<WIDTH>()
+        .0
+        .iter_mut()
+        .zip(aggs)
+        .zip(pdfs)
+    {
+        let top = &p.top[p.top.len().saturating_sub(PDF_TAIL_K)..];
+        rec[..6].copy_from_slice(&[a.n as f64, a.mean, a.m2, a.m3, a.m4, top.len() as f64]);
+        rec[6..6 + top.len()].copy_from_slice(top);
+    }
+    // On root, the run's: per tally the five moments and the tail slope.
+    let mut run = vec![0.0_f64; aggs.len() * 6];
+    if let Some(all) = mpi_ctx.gather_f64(&packed, 0) {
+        for (t, out) in run.as_chunks_mut::<6>().0.iter_mut().enumerate() {
+            let mut agg = AggMoments::ZERO;
+            let mut top: Vec<f64> = Vec::new();
+            for rank in all.chunks_exact(packed.len()) {
+                let rec = &rank[t * WIDTH..(t + 1) * WIDTH];
+                agg.combine(&AggMoments {
+                    n: rec[0] as u64,
+                    mean: rec[1],
+                    m2: rec[2],
+                    m3: rec[3],
+                    m4: rec[4],
+                });
+                yamc_tallies::welford::merge_top(&mut top, &rec[6..6 + rec[5] as usize]);
+            }
+            out.copy_from_slice(&[
+                agg.n as f64,
+                agg.mean,
+                agg.m2,
+                agg.m3,
+                agg.m4,
+                yamc_tallies::welford::hill_tail_slope(&top),
+            ]);
+        }
+    }
+    mpi_ctx.broadcast_f64(&mut run, 0);
+    run.as_chunks::<6>()
+        .0
+        .iter()
+        .map(|r| {
+            (
+                AggMoments {
+                    n: r[0] as u64,
+                    mean: r[1],
+                    m2: r[2],
+                    m3: r[3],
+                    m4: r[4],
+                },
+                r[5],
+            )
+        })
+        .unzip()
 }
 
 /// Sum one tally's per-class raw sums (`(class, per-bin sums)`, sorted by
