@@ -2345,6 +2345,83 @@ impl Model {
             .collect()
     }
 
+    /// Run the model's tallies twice after a generation, analog and under
+    /// `windows`, each for [`PILOT_SHARE`] of the generation's budget, and
+    /// record both runs in `report.pilots`, so the windows' gain can be
+    /// weighed against what generating them cost
+    /// ([`crate::ww_diagnose::analog_break_even`], whose findings it also
+    /// prints). `generation_secs` is the wall-clock time the generation took.
+    ///
+    /// Each run gets that share of `settings.total_particles` when they alone
+    /// bound the generation, and otherwise that share of `generation_secs`
+    /// (and of `total_particles`, if set). Nothing runs for a model without
+    /// tallies: there is then nothing to weigh the windows on.
+    pub fn compare_generation_with_analog(
+        &self,
+        windows: &[crate::variance_reduction::WeightWindowBounds],
+        report: &mut DeGVRReport,
+        settings: &TransportSettings,
+        generation_secs: f64,
+    ) -> Result<(), String> {
+        if windows.is_empty() || self.tallies.is_empty() {
+            return Ok(());
+        }
+        let mut s = settings.clone();
+        let share = |n: usize| ((n as f64 * PILOT_SHARE).ceil() as usize).max(1);
+        s.total_particles = s.total_particles.map(share);
+        if settings.max_runtime.is_some() || settings.total_particles.is_none() {
+            s.max_runtime = Some((PILOT_SHARE * generation_secs).max(PILOT_MIN_SECS));
+        }
+        let analog = self.pilot_run(Vec::new(), &s)?;
+        let windowed = self.pilot_run(
+            windows
+                .iter()
+                .map(|w| {
+                    crate::variance_reduction::VarianceReduction::WeightWindowBounds(Box::new(
+                        w.clone(),
+                    ))
+                })
+                .collect(),
+            &s,
+        )?;
+        let (Some(analog), Some(windowed)) = (analog, windowed) else {
+            return Ok(());
+        };
+        report.pilots = Some(GenerationPilots {
+            generation_secs,
+            analog,
+            windowed,
+        });
+        for f in crate::ww_diagnose::analog_break_even(report) {
+            eprintln!("WARNING: {}", f.printed());
+        }
+        Ok(())
+    }
+
+    /// One of [`Self::compare_generation_with_analog`]'s runs: the model's
+    /// tallies, fresh, under `variance_reduction`. `None` when a tally cannot
+    /// be copied.
+    fn pilot_run(
+        &self,
+        variance_reduction: Vec<crate::variance_reduction::VarianceReduction>,
+        settings: &TransportSettings,
+    ) -> Result<Option<PilotRun>, String> {
+        let Some(tallies) = self.fresh_tallies() else {
+            return Ok(None);
+        };
+        let mut pilot = self.clone();
+        pilot.tallies = tallies;
+        pilot.variance_reduction = variance_reduction;
+        pilot.convergence_targets = Vec::new();
+        pilot.generation_tally_estimates = Vec::new();
+        pilot.simulate_transport(settings)?;
+        Ok(Some(PilotRun {
+            n_histories: pilot.tallies.first().map_or(0, |t| t.get_n_histories()),
+            transport_secs: pilot.last_transport_secs.unwrap_or(0.0),
+            tally_estimates: Self::tally_estimates(&pilot.tallies),
+        }))
+    }
+
     /// The energy edges of this model's tallies that score `particle` (those
     /// with an energy filter and either no particle filter or one for
     /// `particle`), sorted: automatic window groups keep them.
@@ -3424,6 +3501,7 @@ impl Model {
                 local: None,
                 mesh: None,
                 density_ramp: None,
+                pilots: None,
             };
             return Ok((windows, report, if fell_back { Vec::new() } else { credit }));
         }
@@ -3696,6 +3774,7 @@ impl Model {
             local: None,
             mesh: None,
             density_ramp: None,
+            pilots: None,
         };
         Ok((windows, report, importance_credit))
     }
@@ -3927,6 +4006,7 @@ impl Model {
             source_scale: vec![scale],
             mesh: None,
             density_ramp: None,
+            pilots: None,
             local: Some(LocalGeneration {
                 targets: generator.targets.clone(),
                 reverse: reverse_pass,
@@ -4129,6 +4209,7 @@ impl Model {
             local: Some(local),
             mesh: None,
             density_ramp: None,
+            pilots: None,
         };
         neutron.validate()?;
         photon.validate()?;
@@ -7842,6 +7923,12 @@ pub struct DeGVRPass {
     pub weight_window_counts: Option<WeightWindowCounts>,
 }
 
+/// The share of a generation's budget each of the two runs after it gets
+/// (see [`Model::compare_generation_with_analog`]).
+pub const PILOT_SHARE: f64 = 0.05;
+/// The fewest seconds each of those runs gets when time bounds them.
+pub const PILOT_MIN_SECS: f64 = 0.1;
+
 /// How [`Model::generate_weight_windows`] made its windows.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DeGVRReport {
@@ -7956,6 +8043,37 @@ pub struct DeGVRReport {
     /// as the run scores it, before any time correction.
     #[serde(default)]
     pub decay_photons: bool,
+    /// The two short runs of the model's tallies, analog and under the
+    /// windows, that [`Model::compare_generation_with_analog`] weighed the
+    /// windows' gain against their generation with; `None` when none ran.
+    #[serde(default)]
+    pub pilots: Option<GenerationPilots>,
+}
+
+/// Two short runs of a model's tallies after its windows were generated (see
+/// [`Model::compare_generation_with_analog`]): one analog and one under the
+/// windows, so the windows' gain can be weighed against what generating them
+/// cost.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct GenerationPilots {
+    /// Wall-clock seconds the generation took, these runs aside.
+    pub generation_secs: f64,
+    /// The analog run.
+    pub analog: PilotRun,
+    /// The run under the windows.
+    pub windowed: PilotRun,
+}
+
+/// One of a generation's [`GenerationPilots`].
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PilotRun {
+    /// Histories it ran.
+    pub n_histories: u64,
+    /// Its transport seconds.
+    pub transport_secs: f64,
+    /// The model's tallies as it estimated them; tallies of more than
+    /// [`crate::ww_diagnose::MAX_ESTIMATE_BINS`] bins are left out.
+    pub tally_estimates: Vec<crate::ww_diagnose::TallyEstimate>,
 }
 
 /// How [`Model::generate_weight_windows_on_adapted_mesh`] chose the window

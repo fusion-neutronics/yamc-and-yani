@@ -538,6 +538,14 @@ fn missing_windows(ww: &WeightWindowBounds, geometry: Option<&GeometryKind>) -> 
 /// pass) gives about 0.5 at N = 5.
 pub const NOISY_WINDOW_ERROR: f64 = 1.0;
 
+/// Windows that pay off for one run only when it aims below this relative
+/// error on a tally are flagged (`analog_break_even`): most runs aim higher.
+pub const ANALOG_BREAK_EVEN_ERROR: f64 = 0.01;
+/// The relative error the analog run's slowest bin of a tally must reach for
+/// its rate there to be trusted; a tally the analog run barely scored is one
+/// the windows are needed for.
+pub const ANALOG_PILOT_MAX_ERROR: f64 = 0.3;
+
 /// Findings from how windows were generated: `report` is the generation's,
 /// and `field` the index of `ww`'s particle in it.
 pub fn check_generation(
@@ -662,6 +670,10 @@ pub fn check_generation(
                 ),
         );
     }
+    // About the windows as a whole: once, with the first particle's.
+    if field == 0 {
+        out.extend(analog_break_even(report));
+    }
     let Some(errors) = report
         .window_relative_error
         .get(field)
@@ -711,6 +723,127 @@ pub fn check_generation(
                 .value("median_relative_error", median)
                 .bins_by(noisy),
         );
+    }
+    out
+}
+
+/// One run under the windows pays for their generation only when it aims at a
+/// low enough relative error. With `report.pilots`, per tally both pilots
+/// estimated: the rate `1 / (relative error^2 x seconds)` of the analog pilot
+/// and of the one under the windows, in the tally's slowest bin (the one a
+/// run waits on), give the error below which generating the windows and
+/// running under them beats running analog,
+/// `sqrt((1 / analog - 1 / windows) / generation seconds)`. A tally where
+/// that error is below [`ANALOG_BREAK_EVEN_ERROR`], or where the windows are
+/// no faster than analog, is flagged. Tallies the analog pilot left with a
+/// bin above [`ANALOG_PILOT_MAX_ERROR`], or did not score where the windows
+/// did, need the windows and are not.
+pub fn analog_break_even(report: &crate::model::DeGVRReport) -> Vec<Finding> {
+    // Seconds to three significant figures, however short.
+    let seconds = |x: f64| {
+        let decimals = (2 - x.abs().max(1e-300).log10().floor() as i32).clamp(0, 12) as usize;
+        format!("{x:.decimals$}")
+    };
+    let Some(pilots) = &report.pilots else {
+        return Vec::new();
+    };
+    let (secs_a, secs_w, secs_g) = (
+        pilots.analog.transport_secs,
+        pilots.windowed.transport_secs,
+        pilots.generation_secs,
+    );
+    if !(secs_a > 0.0 && secs_w > 0.0 && secs_g > 0.0) {
+        return Vec::new();
+    }
+    // Per bin, the rate of one estimate over `secs`: `None` for a bin it
+    // left without a standard error.
+    let rate = |e: &TallyEstimate, b: usize, secs: f64| {
+        let (m, sd) = (e.mean[b], e.standard_deviation[b]);
+        (m > 0.0 && sd > 0.0).then(|| (m / sd).powi(2) / secs)
+    };
+    let mut out = Vec::new();
+    for a in &pilots.analog.tally_estimates {
+        let Some(w) = pilots
+            .windowed
+            .tally_estimates
+            .iter()
+            .find(|w| w.tally == a.tally && w.mean.len() == a.mean.len())
+        else {
+            continue;
+        };
+        // The slowest bin of each run, over the bins the windows scored.
+        let mut slowest_w = f64::INFINITY;
+        let mut slowest_a = f64::INFINITY;
+        let mut analog_missed = false;
+        for b in 0..w.mean.len() {
+            let Some(rw) = rate(w, b, secs_w) else {
+                continue;
+            };
+            match rate(a, b, secs_a) {
+                Some(ra) => slowest_a = slowest_a.min(ra),
+                None => analog_missed = true,
+            }
+            slowest_w = slowest_w.min(rw);
+        }
+        if analog_missed || !slowest_w.is_finite() || !slowest_a.is_finite() {
+            continue;
+        }
+        // The analog run's own error in that bin.
+        if 1.0 / (slowest_a * secs_a).sqrt() > ANALOG_PILOT_MAX_ERROR {
+            continue;
+        }
+        let gain = slowest_w / slowest_a;
+        let spare = 1.0 / slowest_a - 1.0 / slowest_w;
+        let break_even = (spare > 0.0).then(|| (spare / secs_g).sqrt());
+        if break_even.is_some_and(|e| e >= ANALOG_BREAK_EVEN_ERROR) {
+            continue;
+        }
+        let at_one = 1.0 / (slowest_a * ANALOG_BREAK_EVEN_ERROR.powi(2));
+        let (pays, suggest) = match break_even {
+            Some(e) => (
+                format!(
+                    "so the windows ({gain:.1}x analog) pay for their generation ({} s) in one \
+                     run only when it aims below {:.2}% relative error on it",
+                    seconds(secs_g),
+                    100.0 * e
+                ),
+                format!(
+                    "For one run aiming at {:.0}% or more on this tally, run analog \
+                     (model.variance_reduction = None). The windows still pay off over several \
+                     runs of this model, or for a finer target.",
+                    100.0 * ANALOG_BREAK_EVEN_ERROR,
+                ),
+            ),
+            None => (
+                format!(
+                    "so the windows, at {gain:.2}x analog, never pay for their generation ({} s)",
+                    seconds(secs_g)
+                ),
+                "Run this tally analog (model.variance_reduction = None): the windows are \
+                 slower than analog on it."
+                    .to_string(),
+            ),
+        };
+        let mut finding = Finding::new("analog_break_even", Severity::Warning, None)
+            .message(format!(
+                "analog runs fast on tally '{}': in its slowest bin an analog run converges at \
+                 {slowest_a:.3e} and one under the windows at {slowest_w:.3e} per second (1 / \
+                 (relative error^2 x s)), {pays}. An analog run reaches {:.0}% there in about \
+                 {} s.",
+                a.tally,
+                100.0 * ANALOG_BREAK_EVEN_ERROR,
+                seconds(at_one),
+            ))
+            .suggest(suggest)
+            .value("analog_rate", slowest_a)
+            .value("windowed_rate", slowest_w)
+            .value("gain", gain)
+            .value("generation_seconds", secs_g);
+        if let Some(e) = break_even {
+            finding = finding.value("break_even_error", e);
+        }
+        finding.tally = Some(a.tally.clone());
+        out.push(finding);
     }
     out
 }
@@ -2194,5 +2327,128 @@ mod tests {
         assert!(!f[0].message.contains("  ") && !f[0].suggest.contains("  "));
         assert!(particles_without_windows(&[&ww], &[ParticleType::Neutron]).is_empty());
         assert!(particles_without_windows(&[], &[ParticleType::Photon]).is_empty());
+    }
+
+    /// A generation's report with only what [`analog_break_even`] reads: the
+    /// estimate of one tally `t` by a pilot under the windows over `secs_w`
+    /// seconds, and by an analog one over `secs_a`, after a `secs_g`
+    /// generation.
+    fn break_even_report(
+        windowed: (&[f64], &[f64]),
+        secs_w: f64,
+        analog: Option<(&[f64], &[f64], f64)>,
+        secs_g: f64,
+    ) -> crate::model::DeGVRReport {
+        let run = |mean: &[f64], sd: &[f64], secs: f64| crate::model::PilotRun {
+            n_histories: 1000,
+            transport_secs: secs,
+            tally_estimates: vec![TallyEstimate {
+                tally: "t".to_string(),
+                mean: mean.to_vec(),
+                standard_deviation: sd.to_vec(),
+                n_histories: 1000,
+            }],
+        };
+        let pass = crate::model::DeGVRPass {
+            n_histories: 1000,
+            stop_reason: crate::model::StopReason::TotalParticles,
+            transport_secs: 1.0,
+            bin_relative_error: Vec::new(),
+            weight_window_counts: None,
+        };
+        let mut report: crate::model::DeGVRReport = serde_json::from_value(serde_json::json!({
+            "density_reduction": 4.0,
+            "optical_depth": null,
+            "fiducial": serde_json::to_value(&pass).unwrap(),
+            "asymptotic": serde_json::to_value(&pass).unwrap(),
+        }))
+        .unwrap();
+        report.pilots = analog.map(|(mean, sd, secs_a)| crate::model::GenerationPilots {
+            generation_secs: secs_g,
+            analog: run(mean, sd, secs_a),
+            windowed: run(windowed.0, windowed.1, secs_w),
+        });
+        report
+    }
+
+    #[test]
+    fn analog_break_even_flags_windows_that_pay_off_only_for_fine_targets() {
+        // Windows at 1% in 10 s converge at 1e4 / 10 = 1000 per second, analog
+        // at 2% in 5 s at 2500 / 5 = 500: a 2x gain, which pays for a 100 s
+        // generation only below sqrt((1/500 - 1/1000) / 100) = 0.316%.
+        let r = break_even_report((&[1.0], &[0.01]), 10.0, Some((&[1.0], &[0.02], 5.0)), 100.0);
+        let f = analog_break_even(&r);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].code, "analog_break_even");
+        assert_eq!(f[0].severity, Severity::Warning);
+        assert_eq!(f[0].tally.as_deref(), Some("t"));
+        assert!((f[0].values["break_even_error"] - 1e-5_f64.sqrt()).abs() < 1e-12);
+        assert!((f[0].values["gain"] - 2.0).abs() < 1e-12);
+        assert!(
+            f[0].message.contains("below 0.32% relative error"),
+            "{}",
+            f[0].message
+        );
+        // An analog run reaches 1% in 1 / (500 x 1e-4) = 20 s.
+        assert!(
+            f[0].message.contains("generation (100 s)"),
+            "{}",
+            f[0].message
+        );
+        assert!(f[0].message.contains("in about 20.0 s"), "{}", f[0].message);
+        assert!(!f[0].message.contains("  ") && !f[0].suggest.contains("  "));
+        // A 1 s generation pays off down to 3.2%: nothing to say.
+        let r = break_even_report((&[1.0], &[0.01]), 10.0, Some((&[1.0], &[0.02], 5.0)), 1.0);
+        assert!(analog_break_even(&r).is_empty());
+    }
+
+    #[test]
+    fn analog_break_even_flags_windows_no_faster_than_analog() {
+        let r = break_even_report((&[1.0], &[0.03]), 10.0, Some((&[1.0], &[0.02], 5.0)), 1.0);
+        let f = analog_break_even(&r);
+        assert_eq!(f.len(), 1);
+        assert!(!f[0].values.contains_key("break_even_error"));
+        assert!(f[0].message.contains("never pay"), "{}", f[0].message);
+        assert!(
+            f[0].message.contains("generation (1.00 s)"),
+            "{}",
+            f[0].message
+        );
+        assert!(
+            f[0].suggest.contains("slower than analog"),
+            "{}",
+            f[0].suggest
+        );
+    }
+
+    #[test]
+    fn analog_break_even_waits_on_the_slowest_bin() {
+        // The second bin is the one a run waits on: there analog is 100x slower
+        // than the windows, and they pay off.
+        let r = break_even_report(
+            (&[1.0, 1.0], &[0.01, 0.01]),
+            10.0,
+            Some((&[1.0, 1.0], &[0.01, 0.1], 10.0)),
+            100.0,
+        );
+        assert!(analog_break_even(&r).is_empty());
+    }
+
+    #[test]
+    fn analog_break_even_trusts_only_an_analog_run_that_scored() {
+        // A bin the windows scored and analog did not, an analog bin above
+        // 30%, and no pilots at all: the windows are needed, or there is
+        // nothing to weigh them against.
+        let missed = break_even_report(
+            (&[1.0, 1.0], &[0.01, 0.01]),
+            10.0,
+            Some((&[1.0, 0.0], &[0.01, 0.0], 5.0)),
+            100.0,
+        );
+        assert!(analog_break_even(&missed).is_empty());
+        let noisy = break_even_report((&[1.0], &[0.5]), 10.0, Some((&[1.0], &[0.4], 5.0)), 100.0);
+        assert!(analog_break_even(&noisy).is_empty());
+        let none = break_even_report((&[1.0], &[0.01]), 10.0, None, 100.0);
+        assert!(analog_break_even(&none).is_empty());
     }
 }
