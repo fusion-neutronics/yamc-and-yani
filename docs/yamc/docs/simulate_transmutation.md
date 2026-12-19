@@ -275,15 +275,15 @@ number (``material_id``, ``material_name``, ``step``, ``quantity``,
 ``nuclide``, ``reaction``, ``product``, ``value``), so the parts read as one
 table without yamc, with ``polars.scan_ipc("part_*.arrow")`` for example.
 
-The file holds the results, not the nuclear data behind them. Three getters
-read that data again: ``get_production_routes`` and ``get_isomeric_branching``
-walk the transmutation chain, and ``get_reaction_rate_spectrum`` reads the
-initial composition's cross sections. The file pins both, the chain by a hash
-of its contents and each nuclide by the file it was read from, and
-``from_arrow()`` reattaches them from the configured ``yamc.transmutation_*``
-sources and those files. Where that data is not the same or is no longer
-there, it warns once, and those three getters raise rather than answer from
-other data.
+The file holds the results, not the nuclear data behind them. Four getters
+read that data again: ``get_production_routes``, ``get_dominant_nuclides``
+and ``get_isomeric_branching`` walk the transmutation chain, and
+``get_reaction_rate_spectrum`` reads the initial composition's cross sections.
+The file pins both, the chain by a hash of its contents and each nuclide by
+the file it was read from, and ``from_arrow()`` reattaches them from the
+configured ``yamc.transmutation_*`` sources and those files. Where that data
+is not the same or is no longer there, it warns once, and those four getters
+raise rather than answer from other data.
 
 ### Tallies at each step
 

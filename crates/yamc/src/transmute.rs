@@ -758,6 +758,9 @@ impl Model {
 
         // Initialize results
         let mut results = TransmutationResults::new(timesteps.to_vec());
+        if let Some(terms) = processing_terms {
+            results.processed = terms.material_ids();
+        }
         // Before the first state, so each one is taken apart into the
         // inventory and what the decay data has no record for.
         results.set_chain(
@@ -1084,7 +1087,12 @@ impl Model {
                             let edge_chain = folded_chains.get(&mat_id).unwrap_or(&chain);
                             let edges = rates
                                 .get(&mat_id)
-                                .map(|mat_rates| yani::per_edge_rates(edge_chain, mat_rates))
+                                .map(|mat_rates| {
+                                    (
+                                        yani::per_edge_rates(edge_chain, mat_rates),
+                                        yani::reaction_loss_rates(edge_chain, mat_rates),
+                                    )
+                                })
                                 .unwrap_or_default();
                             (mat_id, edges)
                         })
@@ -1112,7 +1120,7 @@ impl Model {
                 for tank in &tanks {
                     let id = tank.get_material_id().unwrap_or(0);
                     results.add_step(id, tank.clone());
-                    results.add_step_rates(id, Default::default());
+                    results.add_step_rates(id, Default::default(), Default::default());
                     results
                         .branching_report
                         .entry(id)
@@ -1163,7 +1171,8 @@ impl Model {
                 // methods report the same thing. A coupled step's are the
                 // mean over the step of its rates, which run linearly from
                 // the predictor's to the corrector's.
-                results.add_step_rates(mat_id, edges.remove(&mat_id).unwrap_or_default());
+                let (edges, losses) = edges.remove(&mat_id).unwrap_or_default();
+                results.add_step_rates(mat_id, edges, losses);
                 results
                     .branching_report
                     .entry(mat_id)
@@ -1662,6 +1671,15 @@ fn mean_edges(a: yani::EdgeRates, b: yani::EdgeRates) -> yani::EdgeRates {
     out
 }
 
+/// The mean of two removal-rate maps, as [`mean_edges`] for the edges.
+fn mean_losses(a: HashMap<String, f64>, b: HashMap<String, f64>) -> HashMap<String, f64> {
+    let mut out: HashMap<String, f64> = a.into_iter().map(|(k, v)| (k, 0.5 * v)).collect();
+    for (nuclide, rate) in b {
+        *out.entry(nuclide).or_default() += 0.5 * rate;
+    }
+    out
+}
+
 /// Per material, the mean of two transports' fluxes on the same union grid,
 /// or whichever one reached it.
 fn mean_spectra(
@@ -1705,10 +1723,10 @@ struct IrradiationStep {
     solved: HashMap<u32, Material>,
     /// The receivers' states at the end of the step, under processing.
     tanks: Vec<Material>,
-    /// Per material, the edge rates the step was solved with: the mean over
-    /// the step of the rates running linearly from the predictor's to the
-    /// corrector's.
-    edges: HashMap<u32, yani::EdgeRates>,
+    /// Per material, the edge rates the step was solved with and the rates
+    /// reactions removed each nuclide at: the mean over the step of the rates
+    /// running linearly from the predictor's to the corrector's.
+    edges: HashMap<u32, (yani::EdgeRates, HashMap<String, f64>)>,
     /// Per material, the branching report of the predictor's spectrum.
     reports: HashMap<u32, Arc<yani_transmute::BranchingReport>>,
     /// Per material, the predictor-corrector difference and its noise, when
@@ -2072,9 +2090,19 @@ impl Model {
                 let (no_rates, no_fission) = (ReactionRates::new(), FissionYieldWeights::new());
                 let at = |t: &Tallied| {
                     let end = t.end(id, solve.chain, &no_rates, &no_fission);
-                    yani::per_edge_rates(end.chain, end.rates)
+                    (
+                        yani::per_edge_rates(end.chain, end.rates),
+                        yani::reaction_loss_rates(end.chain, end.rates),
+                    )
                 };
-                (id, mean_edges(at(&predictor), at(&corrector)))
+                let ((edges, losses), (end_edges, end_losses)) = (at(&predictor), at(&corrector));
+                (
+                    id,
+                    (
+                        mean_edges(edges, end_edges),
+                        mean_losses(losses, end_losses),
+                    ),
+                )
             })
             .collect();
 

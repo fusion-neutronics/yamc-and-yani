@@ -35,6 +35,7 @@ pub mod multigroup;
 pub mod n1s_uncertainty;
 pub mod nearest_correlation;
 pub mod processing;
+mod production_routes;
 pub mod quantity;
 mod replica_inventories;
 pub mod resonance_rates;
@@ -191,8 +192,10 @@ pub use multigroup::{
     compute_multigroup_reaction_rates, reaction_rate_spectrum, scale_rates, EnergyGroups,
 };
 pub use processing::{Member, Processing, ProcessingRun, Rate};
+pub use production_routes::{ProductionRoute, ProductionRoutes};
 pub use results::{
-    CollapseInputs, CollapseReuse, RateSpectrum, TransmutationResults, UncertaintyBreakdown,
+    CollapseInputs, CollapseReuse, DominantNuclide, RateSpectrum, TransmutationResults,
+    UncertaintyBreakdown,
 };
 pub use schedule::{cooldown_durations, duration_to_seconds, Schedule, ScheduleStep};
 pub use screening::{ProductScreening, DEFAULT_PRODUCT_THRESHOLD};
