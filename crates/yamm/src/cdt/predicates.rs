@@ -7,6 +7,8 @@
 ///
 /// Metric tensor: ds² = E du² + 2F du dv + G dv²
 /// For F≈0 (orthogonal parameterization): transform is (u√E, v√G).
+///
+/// `None` for a degenerate triangle, as [`circumcenter`].
 pub fn circumcenter_metric(
     a: [f64; 2],
     b: [f64; 2],
@@ -14,7 +16,7 @@ pub fn circumcenter_metric(
     e: f64,
     f: f64,
     g: f64,
-) -> [f64; 2] {
+) -> Option<[f64; 2]> {
     // Cholesky decomposition of [[E,F],[F,G]]:
     // L = [[l11, 0], [l21, l22]]
     // where l11 = sqrt(E), l21 = F/sqrt(E), l22 = sqrt(G - F²/E)
@@ -33,20 +35,24 @@ pub fn circumcenter_metric(
     let c_t = transform(c);
 
     // Circumcenter in transformed space
-    let cc_t = circumcenter(a_t, b_t, c_t);
+    let cc_t = circumcenter(a_t, b_t, c_t)?;
 
     // Inverse transform: p = L^{-1} * p'
     // L^{-1} = [[1/l11, 0], [-l21/(l11*l22), 1/l22]]
     let inv_l11 = 1.0 / l11;
     let inv_l22 = 1.0 / l22;
-    [
+    Some([
         inv_l11 * cc_t[0],
         -l21 * inv_l11 * inv_l22 * cc_t[0] + inv_l22 * cc_t[1],
-    ]
+    ])
 }
 
 /// Compute circumcenter of triangle (a, b, c) in UV space.
-pub fn circumcenter(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> [f64; 2] {
+///
+/// `None` when the three points are collinear to rounding: such a triangle
+/// has no circumcenter, and any point offered in its place lies on or near
+/// the line through them, where inserting it cannot improve the triangle.
+pub fn circumcenter(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> Option<[f64; 2]> {
     let ax = a[0] - c[0];
     let ay = a[1] - c[1];
     let bx = b[0] - c[0];
@@ -55,8 +61,7 @@ pub fn circumcenter(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> [f64; 2] {
     let d = 2.0 * (ax * by - ay * bx);
 
     if d.abs() < f64::EPSILON * 1e3 {
-        // Degenerate: return centroid as fallback
-        return [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0];
+        return None;
     }
 
     let a_sq = ax * ax + ay * ay;
@@ -65,7 +70,7 @@ pub fn circumcenter(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> [f64; 2] {
     let ux = (a_sq * by - b_sq * ay) / d;
     let uy = (b_sq * ax - a_sq * bx) / d;
 
-    [ux + c[0], uy + c[1]]
+    Some([ux + c[0], uy + c[1]])
 }
 
 // ----------------------------- Tests -----------------------------
@@ -79,7 +84,7 @@ mod tests {
         let a = [0.0, 0.0];
         let b = [1.0, 0.0];
         let c = [0.5, 0.866025403784];
-        let cc = circumcenter(a, b, c);
+        let cc = circumcenter(a, b, c).unwrap();
         assert!((cc[0] - 0.5).abs() < 1e-6);
         assert!((cc[1] - 0.2886751).abs() < 1e-4);
     }
@@ -89,7 +94,7 @@ mod tests {
         let a = [0.0, 0.0];
         let b = [1.0, 0.0];
         let c = [0.0, 1.0];
-        let cc = circumcenter(a, b, c);
+        let cc = circumcenter(a, b, c).unwrap();
         // Circumcenter of right triangle is midpoint of hypotenuse
         assert!((cc[0] - 0.5).abs() < 1e-10);
         assert!((cc[1] - 0.5).abs() < 1e-10);

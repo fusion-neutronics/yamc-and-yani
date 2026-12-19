@@ -222,6 +222,38 @@ mod tests {
         }
     }
 
+    /// A straight edge whose points sit a rounding error either side of the
+    /// line, as a B-spline face's edge evaluates, leaves the hull a triangle
+    /// with collinear corners. Refinement took its centroid, on the edge, for
+    /// a circumcenter, and every point so inserted left another such
+    /// triangle, so it ran to its cap of 50,000 points. Later passes removed
+    /// most of them again, so the mesh looked right but took seconds.
+    #[test]
+    fn refinement_ends_beside_an_edge_rounded_off_its_line() {
+        let below = f64::from_bits(4.0f64.to_bits() - 1);
+        let mut vertices = vec![[0.0, 0.0], [4.0, 0.0]];
+        vertices.extend((0..=16).map(|k| {
+            let u = 4.0 - 0.25 * k as f64;
+            [u, if k % 2 == 1 { below } else { 4.0 }]
+        }));
+        let n = vertices.len();
+        let input = CDTInput {
+            constraints: (0..n).map(|i| [i, (i + 1) % n]).collect(),
+            vertices,
+            boundary_loops: vec![0..n],
+            max_edge_length: Some(1.0),
+            min_angle: Some(20.0),
+            size_field: None,
+            periodic_seams: false,
+            boundary_splits: Default::default(),
+        };
+        let mut cdt = triangulation::CDT::new(&input);
+        cdt.build(&input);
+        refine::refine(&mut cdt, &input);
+        // A few dozen points refine the square of side 4 to a target of 1.
+        assert!(cdt.num_vertices() < 200, "{} vertices", cdt.num_vertices());
+    }
+
     #[test]
     fn collinear_points() {
         let input = CDTInput {
