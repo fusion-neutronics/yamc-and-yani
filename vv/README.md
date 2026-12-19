@@ -45,6 +45,13 @@ Each build runs in its own cached environment unless it is the one installed
 here. Records go to `vv/records/`, which is not committed: a stopped run picks
 up where it stopped. `VV_ITEMS` narrows a run to some items, or the first N.
 
+Before a release, `python vv run --release-check yamc-cpu@<commit> yamc-gpu@<commit>`
+(or `yani@<commit>`) runs the fixed release-check set and compares its grades
+with the newest published run, and once the release is made
+`python vv publish <tag> <codes>` attaches those records to it. yamc is graded
+against the OpenMC records in the benchmarks checkout, yani against FISPACT-II
+and the measurement. See "Releasing" in `docs/developer/developer_info.md`.
+
 ## Running the check
 
 With yamc or yani installed (a wheel, or `maturin develop` in `packages/yamc`

@@ -202,16 +202,17 @@ and seed. Missing references or references from another generator fail the tests
 Same-seed primary results use tight floating-point tolerances; comparisons between
 different estimators retain statistical tolerances.
 
-Validation against an independent transport code is moving into `vv/` in this
+Validation against an independent transport code lives in `vv/` in this
 repository, which builds each benchmark model in yamc from a spec in
 [yamc-and-yani-verification-and-validation](https://github.com/fusion-neutronics/yamc-and-yani-verification-and-validation)
-(#106). Every pull request builds and runs each of those models with a handful
-of particles (`pytest vv/tests`), so an API change that breaks one fails there;
-see `vv/README.md`. The full comparison still lives in
+(#106) and grades it against the OpenMC records stored beside the spec. Every
+pull request builds and runs each of those models with a handful of particles
+(`pytest vv/tests`), so an API change that breaks one fails there; see
+`vv/README.md`. The full comparison runs locally rather than in CI, as the
+release check (see [Before tagging a yamc release](#before-tagging-a-yamc-release)).
+The older
 [yamc-verification-and-validation](https://github.com/fusion-neutronics/yamc-verification-and-validation)
-until it moves, and runs locally rather than in CI. Its release check (see
-[Before tagging a yamc release](#before-tagging-a-yamc-release)) covers every
-model there, and its `yamc_verify.core_validation` compares these same
+still holds `yamc_verify.core_validation`, which compares these same
 regression cases (neutron transport, coupled transport, N1S and like-for-like
 depletion) with fresh reference results. Only that V&V comparison removes MT=5,
 to match the reference code's depletion chain. A self-reference update must
@@ -727,6 +728,10 @@ The flow is therefore:
 3. Tag with the versions to release and publish the GitHub release.
 4. `.github/workflows/ci-python.yml` writes those versions into the
    `pyproject.toml` files, builds the wheels and publishes to PyPI.
+5. Attach the release check's records to the release (`python vv publish`, see
+   [Publishing the V&V records](#publishing-the-vv-records)). The release is
+   not finished until they are attached: the next release is checked against
+   them.
 
 Before anything is uploaded, the `verify-versions` job fails the release if the
 tag names no project, or if a version is already on PyPI. A manual
@@ -738,48 +743,64 @@ If a release changes the published data format (`SUPPORTED_FORMAT_VERSIONS`, or
 
 ### Before tagging a yamc release
 
-Run the release check of
-[yamc-verification-and-validation](https://github.com/fusion-neutronics/yamc-verification-and-validation)
-on the commit you mean to tag, from a checkout of that repository beside this
-one:
+Run the release check from the repository root, on the commit you mean to tag:
 
 ```bash
-vv run --release-check yamc-cpu@<commit> yamc-gpu@<commit>
+python vv run --release-check yamc-cpu@<commit> yamc-gpu@<commit>
 ```
 
-It builds yamc at that commit from this checkout (`../yamc-and-yani`, or
-`$YAMC_CORE_ROOT`), runs every model on ENDF/B-VIII.1 on every stable isotope,
-and lists every result that dropped a grading band, failed, or went missing
-against the last published V&V run, plus what improved. It is about 6,000 yamc
-results, which takes days rather than hours, so start it well before the
-release; it needs the nuclear data the V&V repository describes. The check only
-reports: review what it flags and decide whether to release. Once the release
-is out, publish a V&V run of it (`vv publish`), so the next release is checked
-against this one.
+It builds yamc at that commit the way CI builds the wheel, runs every
+transport model on ENDF/B-VIII.1 on every item its spec selects, grades each
+result against the OpenMC records in the pinned benchmarks checkout (reduced
+chi-squared per bin, in the bands Excellent, Good, Fair and Poor), and lists
+every result that dropped a band, moved more than 1 in chi-squared per bin
+further from OpenMC, failed or went missing against the newest published run,
+plus what improved. It is thousands of yamc results, which takes days rather
+than hours, so start it well before the release; it needs the nuclear data the
+benchmarks repository describes. A run that stops picks up where it stopped.
+The check only reports: review what it flags and decide whether to release.
 
 ### Before tagging a yani release
 
-Run the release check of
-[yani-verification-and-validation](https://github.com/fusion-neutronics/yani-verification-and-validation)
-on the commit you mean to tag, from a checkout of that repository beside this
-one:
+Run the release check from the repository root, on the commit you mean to tag:
 
 ```bash
-vv run --release-check yani@<commit>
+python vv run --release-check yani@<commit>
 ```
 
-It builds yani at that commit from this checkout (`../yamc-and-yani`, or
-`$YANI_CORE_ROOT`) and solves the IAEA CoNDERC FNS decay-heat and
-effective cross-section benchmarks (497 cases) on TENDL-2017 with UKAEA's
-decay_2012 decay data, the data the archive's reference calculation used. It
-takes about half an hour once yani is built and needs no data beyond what yani
-fetches. Every case is compared with the measurement and the archive's
-reference calculation, and the check lists every case that moved more than 0.1
-percentage point further from either than in the last published V&V run.
-Neither reference is assumed right, so a move away is either a regression or a
-sign that the reference is wrong there, and the release notes should say which.
-The check only reports. Once the release is out, publish a V&V run of it
-(`vv publish`), so the next release is checked against this one.
+It builds yani at that commit and solves the inventory benchmarks (the IAEA
+CoNDERC FNS decay heat and effective cross sections, and fission decay heat;
+510 cases) on TENDL-2017 with UKAEA's decay_2012 decay data, the data the
+references used. It needs no data beyond what yani fetches. Every case is
+graded against FISPACT-II's published results (its band) and the measurement,
+and the check lists every case that dropped a band or moved more than 0.1
+percentage point of mean |ln(C/R)| further from either than in the newest
+published run. Neither reference is assumed right, so a move away is either a
+regression or a sign that the reference is wrong there, and the release notes
+should say which. The check only reports.
+
+### Publishing the V&V records
+
+Once the GitHub release is made (a draft will do), attach the release check's
+records to it, naming the codes as the check was given them:
+
+```bash
+python vv publish <tag> yamc-cpu@<commit> yamc-gpu@<commit>
+```
+
+```bash
+python vv publish <tag> yani@<commit>
+```
+
+Every candidate record must come from the tag's commit with no uncommitted
+changes. The records are attached as one asset, `vv-yamc.tar.gz` or
+`vv-yani.tar.gz`, beside the references they were graded against; records are
+never committed. The command can be run again, from any machine: what is
+already attached is kept unless a record here replaces it, so a check run
+over several sessions or machines is attached piece by piece, and it lists
+what still has no record. The newest release with an asset is what the next
+release check compares with. `python vv compare` shows what changed between
+the records a build has now and that run. It needs `gh`, logged in.
 
 ### The Pyodide wheels
 

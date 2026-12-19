@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
+import vv
 from vv import quantities, spec
+from vv.grading import GRADES
 
 yani = pytest.importorskip("yani")
 import project  # noqa: E402
@@ -46,6 +48,8 @@ def test_codes_and_the_project_the_vv_command_picks():
         project.YANI.parse_code("yamc-cpu==99.0")
     config = _config()
     assert config(["plan", "--codes", "yani==1.0", "yani@main"]) == "yani.toml"
+    assert config(["publish", "yani-0.9.1", "yani@yani-0.9.1"]) == "yani.toml"
+    assert config(["publish", "yamc-0.8.1", "yamc-cpu@yamc-0.8.1"]) == "vv.toml"
     assert (
         config(["plan", "--codes", "yani", "yamc-cpu", "--models", "all"]) == "vv.toml"
     )
@@ -85,7 +89,7 @@ def test_an_element_the_library_lacks_is_refused_and_named(monkeypatch):
 
 
 @pytest.mark.parametrize("model", CASES)
-def test_one_case_solves_in_yani(model):
+def test_one_case_solves_in_yani_and_is_graded(model, tmp_path):
     s = _spec(model)
     p = s.problem(s.libraries[0], CASES[model])
     results = yani_runner.simulate(p)
@@ -104,3 +108,30 @@ def test_one_case_solves_in_yani(model):
     assert len(values) == len(measured) and all(v > 0 for v in values)
     # Within a factor of two of the measurement: a solve, not a judgement of it.
     assert all(0.5 < v / m < 2 for v, m in zip(values, measured) if m)
+    # Graded against FISPACT-II, where it has results, and the measurement, as the release check grades it.
+    library = s.libraries[0]
+    mine = tmp_path / "yani.json"
+    mine.write_text(
+        json.dumps({"results": vv.records.encode({**results, "values": values})})
+    )
+    entries = [_entry(model, library, "yani", mine)] + [
+        _entry(model, library, json.loads(r.read_text())["code"], r)
+        for r in project.YANI.fixed_records(model, library)
+        if json.loads(r.read_text())["item"] == CASES[model]
+    ]
+    for e in entries[1:]:
+        assert e.item == CASES[model]
+    (grade,) = project.YANI.grades(vv.publish.Run([], [], [], entries)).values()
+    assert grade.band in GRADES and set(grade.distances) == {
+        e.code for e in entries[1:]
+    }
+    assert "measurement" in grade.distances
+
+
+def _entry(model, library, code, path):
+    data = path.read_bytes()
+    item = json.loads(data).get("item", CASES[model])
+    return vv.publish.Entry(
+        model, library, code, code, item, "b", None, False, str(path),
+        vv.publish.blob_id(data),
+    )  # fmt: skip
