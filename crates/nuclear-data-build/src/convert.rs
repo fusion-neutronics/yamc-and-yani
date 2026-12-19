@@ -110,7 +110,8 @@ pub struct Options<'a> {
     /// The memory the pool may reserve, in bytes. `None` measures what is
     /// free when the run starts.
     pub memory_budget: Option<u64>,
-    /// The most conversions to run at once. `None` is the core count.
+    /// The most conversions to run at once, and the threads each neutron
+    /// conversion's NJOY runs on. `None` is the core count.
     pub workers: Option<usize>,
     /// Set from another thread (the binding's Ctrl-C check) to start nothing
     /// more. Conversions already running finish.
@@ -257,7 +258,7 @@ pub fn convert(materials: &[Material], path: &Path, options: &Options) -> Result
     todo.sort_by(|a, b| b.cost.cmp(&a.cost).then(a.input.cmp(&b.input)));
     let done = std::sync::atomic::AtomicUsize::new(0);
     let results = run_pool(&todo, workers, budget, options.stop, |job| {
-        let result = run_job(job, path, options);
+        let result = run_job(job, path, options, workers);
         if let Some(progress) = options.progress {
             let n = done.fetch_add(1, Ordering::Relaxed) + 1;
             let keys: Vec<String> = job.keys().collect();
@@ -597,9 +598,9 @@ fn is_finished(dir: &Path, particle: Particle, options: &Options) -> bool {
 }
 
 /// Convert one job, catching a panic as a failure of that job alone.
-fn run_job(job: &Job, path: &Path, options: &Options) -> Result<(), String> {
+fn run_job(job: &Job, path: &Path, options: &Options, threads: usize) -> Result<(), String> {
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        convert_one(job, path, options)
+        convert_one(job, path, options, threads)
     }));
     match caught {
         Ok(result) => result,
@@ -617,7 +618,7 @@ fn panic_message(panic: &Box<dyn std::any::Any + Send>) -> String {
     }
 }
 
-fn convert_one(job: &Job, path: &Path, options: &Options) -> Result<(), String> {
+fn convert_one(job: &Job, path: &Path, options: &Options, threads: usize) -> Result<(), String> {
     let out = path.join(job.particle.dir());
     let provenance = Provenance {
         library: options.library.to_string(),
@@ -630,9 +631,13 @@ fn convert_one(job: &Job, path: &Path, options: &Options) -> Result<(), String> 
             let source = entry::Source::Endf {
                 path: &job.input,
                 temperatures: options.temperatures.to_vec(),
-                // One thread: the pool already keeps every CPU busy with
-                // evaluations, and the tapes do not depend on it.
-                threads: 1,
+                // As many threads as the pool has workers, though the job
+                // takes one. While the pool is full they share the cores with
+                // the other jobs. The last jobs, often those an unresolved
+                // resonance range keeps in PURR for most of an hour, then
+                // spread over the cores the finished ones freed. The tapes do
+                // not depend on it.
+                threads,
             };
             // Covariance always: downloads are per section, so a reader that
             // never asks for uncertainty never fetches it, and one that does
