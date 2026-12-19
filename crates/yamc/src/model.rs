@@ -1599,10 +1599,21 @@ impl Model {
             })
             .collect();
         let cap = cap.max(1.0);
+        // A generation bounded by particles alone runs every stage to its
+        // share of them, and no stage on time: then a fixed seed gives the
+        // same windows on any machine at any load. Otherwise the stages run
+        // within `cap`.
+        let by_particles = settings.total_particles.is_some() && settings.max_runtime.is_none();
         let budget = |share: f64| {
             let mut s = settings.clone();
-            let t = share * cap;
-            s.max_runtime = Some(s.max_runtime.map_or(t, |m| m.min(t)));
+            if by_particles {
+                s.total_particles = s
+                    .total_particles
+                    .map(|n| ((n as f64 * share).ceil() as usize).max(1));
+            } else {
+                let t = share * cap;
+                s.max_runtime = Some(s.max_runtime.map_or(t, |m| m.min(t)));
+            }
             s
         };
         let mut credited = Vec::new();
@@ -1838,7 +1849,9 @@ impl Model {
             let mut stage_windows = plan.guide.map(|g| snap(g.to_vec()));
             if let (None, Some(share)) = (plan.guide, plan.explore) {
                 let mut s = pass_settings.clone();
-                s.max_runtime = Some(total * share);
+                if !by_particles {
+                    s.max_runtime = Some(total * share);
+                }
                 // A particle budget is the whole pass's: the stages share it.
                 s.total_particles = s
                     .total_particles
@@ -1878,10 +1891,12 @@ impl Model {
                 let left = (total - started.elapsed().as_secs_f64()).max(1.0);
                 let mut s = pass_settings.clone();
                 let floored = r == 0 && floor.is_some();
-                s.max_runtime = Some(match floor {
-                    Some(f) if floored => f.min(left),
-                    _ => left / (refinements - r) as f64,
-                });
+                if !by_particles {
+                    s.max_runtime = Some(match floor {
+                        Some(f) if floored => f.min(left),
+                        _ => left / (refinements - r) as f64,
+                    });
+                }
                 s.total_particles = s.total_particles.map(|n| {
                     ((n as u64).saturating_sub(histories) as usize / (refinements - r)).max(1)
                 });
