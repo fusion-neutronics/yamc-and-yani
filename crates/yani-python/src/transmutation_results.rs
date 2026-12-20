@@ -2450,6 +2450,14 @@ impl PyTransmutationResults {
     /// ``placeholder`` says so, and the solve warns naming the library: the
     /// data is read as published, and the fix is the evaluation's.
     ///
+    /// A reaction no branching source gives a split for books every atom it
+    /// makes to the product's ground state, and yani takes no split from
+    /// anywhere else. ``missing`` lists each such reaction whose product has
+    /// an isomer in the decay data (ENDF/B-VIII.1 alone gives Nb93 ``(n,2n)``
+    /// none, so none of it reaches the 10-day Nb92 isomer), and the solve
+    /// warns naming the branching source. A product the decay data has no
+    /// isomer of has nothing to split and is not listed.
+    ///
     /// MT=5, ``(n,anything)``, is the ``(n,X)`` reaction: its residuals, read
     /// from the reaction library's MF=6 MT=5, are shares of the MT=5 total
     /// at each energy (``file`` 6, ``representation`` ``"share"``), and its
@@ -2478,7 +2486,7 @@ impl PyTransmutationResults {
     ///
     /// Returns:
     ///     dict | None: ``channels``, ``dropped``, ``unmodelled_mt5``,
-    ///     ``sources`` and ``mixed``, or
+    ///     ``missing``, ``sources`` and ``mixed``, or
     ///     None if the material or the step is unknown. Each channel has
     ///     ``parent``, ``reaction``, ``mt``, ``file`` (6, 9 or 10),
     ///     ``representation`` (``"share"``, ``"absolute"`` or
@@ -2508,7 +2516,11 @@ impl PyTransmutationResults {
     ///     where it cannot be folded). ``unmodelled_mt5`` is
     ///     ``[(nuclide, share, reason)]``, MT=5's share of the removal rate
     ///     of each parent whose MT=5 residuals are not modelled, largest
-    ///     first. Empty for a decay-only step.
+    ///     first. Each ``missing`` reaction has ``parent``, ``reaction``,
+    ///     ``product`` (the ground state it was booked to), ``isomers`` (the
+    ///     product's isomers in the decay data), ``removal_share`` (of the
+    ///     parent's removal rate) and ``material_share`` (of the material's),
+    ///     largest first. Empty for a decay-only step.
     ///
     /// Examples:
     ///     >>> report = results.get_branching_report(material_id=1, step=1)
@@ -2599,6 +2611,22 @@ impl PyTransmutationResults {
             .map(|u| (u.nuclide.clone(), u.share, u.reason.clone()))
             .collect();
         out.set_item("unmodelled_mt5", mt5)?;
+        let missing = PyList::empty(py);
+        for m in self
+            .inner
+            .get_missing_splits(material_id, step)
+            .unwrap_or_default()
+        {
+            let d = PyDict::new(py);
+            d.set_item("parent", m.parent)?;
+            d.set_item("reaction", m.reaction)?;
+            d.set_item("product", m.product)?;
+            d.set_item("isomers", m.isomers)?;
+            d.set_item("removal_share", m.removal_share)?;
+            d.set_item("material_share", m.material_share)?;
+            missing.append(d)?;
+        }
+        out.set_item("missing", missing)?;
         Ok(Some(out))
     }
 
@@ -2976,17 +3004,20 @@ impl PyTransmutationResults {
     }
 
     /// Wrap a finished solve, warning (a ``UserWarning`` each) when its
-    /// answer rests on data the libraries do not give, and when it holds a
-    /// split in place of a placeholder in the branching data: on every one
+    /// answer rests on data the libraries do not give, when it holds a split
+    /// in place of a placeholder in the branching data, and when a reaction
+    /// whose product has an isomer has no split: on every one
     /// with ``verbose`` ``"data_gaps"``, else on those large enough to
     /// matter. Every transmutation entry point of both packages returns
     /// through this, so they warn alike.
     pub fn from_run(py: Python<'_>, inner: TransmutationResults) -> PyResult<Self> {
         let all = yamc_nuclide::output::verbose().data_gaps();
-        for summary in [inner.data_gaps_summary(all), inner.placeholder_summary(all)]
-            .into_iter()
-            .flatten()
-        {
+        let summaries = [
+            inner.data_gaps_summary(all),
+            inner.placeholder_summary(all),
+            inner.missing_split_summary(all),
+        ];
+        for summary in summaries.into_iter().flatten() {
             let message = std::ffi::CString::new(summary)
                 .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
             PyErr::warn(

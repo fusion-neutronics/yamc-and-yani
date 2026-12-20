@@ -183,6 +183,10 @@ pub struct TransmutationResults {
     chain_gaps: Option<std::sync::Arc<crate::data_gaps::ChainGaps>>,
     /// The decay data the run read, as configured, for the gap record.
     decay_library: Option<String>,
+    /// The isomeric branching sources the run named, in order, as configured:
+    /// what a reaction with no split lacks it from (see
+    /// [`crate::missing_splits`]). Empty when the run named none.
+    branching_sources: Vec<String>,
     /// The materials continuous processing fed, extracted from or
     /// transferred into or out of. No route follows a feed, an extraction or
     /// a transfer, so [`Self::get_production_routes`] refuses them.
@@ -335,6 +339,7 @@ impl TransmutationResults {
             data_gaps: HashMap::new(),
             chain_gaps: None,
             decay_library: None,
+            branching_sources: Vec::new(),
             processed: Default::default(),
             detached: None,
         }
@@ -373,6 +378,7 @@ impl TransmutationResults {
         self.materials.extend(other.materials);
         self.source_rates.extend(other.source_rates);
         self.reaction_rates.extend(other.reaction_rates);
+        self.reaction_losses.extend(other.reaction_losses);
         self.uncertainty.extend(other.uncertainty);
         self.uncertainty_info.extend(other.uncertainty_info);
         self.shielding_info.extend(other.shielding_info);
@@ -404,15 +410,22 @@ impl TransmutationResults {
         self.decay_library.as_deref()
     }
 
+    /// The isomeric branching sources the run named, in order, as configured.
+    pub fn branching_sources(&self) -> &[String] {
+        &self.branching_sources
+    }
+
     /// Restore, on a result read back from a file, the record
     /// [`Self::set_chain`] kept, without the chain the file does not carry.
     pub(crate) fn restore_chain_record(
         &mut self,
         chain_gaps: Option<std::sync::Arc<crate::data_gaps::ChainGaps>>,
         decay_library: Option<String>,
+        branching_sources: Vec<String>,
     ) {
         self.chain_gaps = chain_gaps;
         self.decay_library = decay_library;
+        self.branching_sources = branching_sources;
     }
 
     /// Add a material's initial state and the rate each step drives it at,
@@ -439,10 +452,12 @@ impl TransmutationResults {
         &mut self,
         chain: std::sync::Arc<HashMap<String, yani::ChainNuclide>>,
         decay_library: Option<String>,
+        branching_sources: Vec<String>,
     ) {
         self.chain_gaps = Some(std::sync::Arc::new(crate::data_gaps::ChainGaps::of(&chain)));
         self.chain = Some(chain);
         self.decay_library = decay_library;
+        self.branching_sources = branching_sources;
     }
 
     /// Take the products of unknown fate out of a state and record them, after

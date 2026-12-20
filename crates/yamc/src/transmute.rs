@@ -763,12 +763,16 @@ impl Model {
         }
         // Before the first state, so each one is taken apart into the
         // inventory and what the decay data has no record for.
-        results.set_chain(
-            Arc::clone(&chain),
-            yamc_nuclide::config::Config::global()
-                .transmutation_decay_data
-                .clone(),
-        );
+        // One lock for both: a guard held over a call's arguments would make a
+        // second Config::global() in them wait on itself.
+        let (decay_library, branching_sources) = {
+            let config = yamc_nuclide::config::Config::global();
+            (
+                config.transmutation_decay_data.clone(),
+                config.get_transmutation_branch_ratios(),
+            )
+        };
+        results.set_chain(Arc::clone(&chain), decay_library, branching_sources);
         results.product_screening = screenings;
         for receiver in &receivers {
             let id = receiver.get_material_id().unwrap_or(0);
