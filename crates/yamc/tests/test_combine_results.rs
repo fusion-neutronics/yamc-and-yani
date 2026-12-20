@@ -124,6 +124,7 @@ fn run_to_results(built: (Model, TransportSettings)) -> TransportResults {
         data_releases: model.data_releases(),
         material_slots: model.material_slots(),
         cell_slots: model.cell_slots(),
+        surface_slots: model.surface_slots(),
         weight_windows: model.weight_window_fingerprints(),
         compute: "cpu".into(),
         yamc_version: "test".into(),

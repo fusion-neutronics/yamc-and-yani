@@ -42,8 +42,8 @@ pub struct RunProvenance {
     /// sources and physics settings plus the nuclear-data-library map;
     /// excludes seed, total_particles, verbose, diagnostics, the
     /// tallies subtree (tallies are observation-only) and the values of
-    /// the material, cell and surface ids (see `material_slots` and
-    /// `cell_slots`).
+    /// the material, cell and surface ids (see `material_slots`,
+    /// `cell_slots` and `surface_slots`).
     pub fingerprint: String,
     /// Per-isotope / per-element nuclear-data provenance, e.g.
     /// `"n:Co58" -> "endf-b8.1"`, `"p:Fe" -> "endf-b8.1"`. Also folded
@@ -72,6 +72,10 @@ pub struct RunProvenance {
     /// recorded.
     #[serde(default)]
     pub cell_slots: BTreeMap<u32, u32>,
+    /// Surface id to its first occurrence in geometry order. Empty for runs
+    /// without surface tallies and results from before the map was recorded.
+    #[serde(default)]
+    pub surface_slots: BTreeMap<usize, usize>,
     /// The weight windows each particle ran under, by particle name
     /// (`"neutron"`, `"photon"`): their fingerprint (a SHA-256 hex digest of
     /// the mesh, energy bins, bounds and settings), which loaded windows can

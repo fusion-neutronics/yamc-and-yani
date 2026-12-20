@@ -13,8 +13,8 @@
 //! what is sampled, and automatic ones depend on what else the process
 //! built. They are replaced by their first slot in the serialized geometry,
 //! keeping the sharing pattern part of the identity. `combine_results`
-//! matches material and cell filters through [`Model::material_slots`] and
-//! [`Model::cell_slots`].
+//! matches filters through [`Model::material_slots`], [`Model::cell_slots`]
+//! and [`Model::surface_slots`].
 //!
 //! `combine_results` refuses to pool results whose fingerprints differ:
 //! two runs only estimate the same quantities if they sampled the same
@@ -139,6 +139,29 @@ impl Model {
         slots
     }
 
+    /// First occurrence of each surface in cell and region-expression order.
+    /// The fingerprint fixes that order, even when a surface bounds several cells.
+    pub fn surface_slots(&self) -> BTreeMap<usize, usize> {
+        let mut slots = BTreeMap::new();
+        if self
+            .tallies
+            .iter()
+            .any(|t| t.get_surface_filter().is_some())
+        {
+            let surfaces = self
+                .geometry
+                .cells()
+                .iter()
+                .flat_map(|c| &c.cached_surfaces);
+            for (slot, (surface, _)) in surfaces.enumerate() {
+                if let Some(id) = surface.surface_id {
+                    slots.entry(id).or_insert(slot);
+                }
+            }
+        }
+        slots
+    }
+
     /// The fingerprint of the weight windows each particle runs under, by
     /// particle name. A particle with several sets of windows runs under the
     /// first.
@@ -175,6 +198,7 @@ impl Model {
             data_releases: self.data_releases(),
             material_slots: self.material_slots(),
             cell_slots: self.cell_slots(),
+            surface_slots: self.surface_slots(),
             weight_windows: self.weight_window_fingerprints(),
             compute: compute.to_string(),
             yamc_version,
