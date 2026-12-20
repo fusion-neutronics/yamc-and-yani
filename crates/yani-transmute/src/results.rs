@@ -966,17 +966,15 @@ impl TransmutationResults {
     /// The schedule index of the step that ends in state `step`, for the
     /// per-step records (rates, routes, spectra), which are stored by schedule
     /// entry. State 0 is the initial composition, which no step led to.
-    pub fn schedule_step(&self, step: usize) -> Result<usize, String> {
+    /// Use `None` for transport tallies, which share one schedule.
+    pub fn schedule_step(&self, material_id: Option<u32>, step: usize) -> Result<usize, String> {
+        let last = material_id.map_or(self.num_steps(), |id| self.timesteps_of(id).len());
         match step {
             0 => Err(format!(
                 "step 0 is the initial composition, which no step led to: a rate \
-                 or route belongs to a step, 1 to {}, the step that ends at times[step]",
-                self.num_steps()
+                 or route belongs to a step, 1 to {last}, the step that ends at times[step]"
             )),
-            s if s > self.num_steps() => Err(format!(
-                "step {s} is past the last step, {}",
-                self.num_steps()
-            )),
+            s if s > last => Err(format!("step {s} is past the last step, {last}")),
             s => Ok(s - 1),
         }
     }
@@ -1335,9 +1333,12 @@ mod tests {
         assert_eq!(all.len(), results.times.len());
         assert_eq!(all[2].name.as_deref(), Some("after-two"));
         assert!(results.materials(8).is_empty());
-        assert_eq!(results.schedule_step(2), Ok(1));
-        assert!(results.schedule_step(0).unwrap_err().contains("initial"));
-        assert!(results.schedule_step(3).is_err());
+        assert_eq!(results.schedule_step(None, 2), Ok(1));
+        assert!(results
+            .schedule_step(None, 0)
+            .unwrap_err()
+            .contains("initial"));
+        assert!(results.schedule_step(None, 3).is_err());
     }
 
     #[test]

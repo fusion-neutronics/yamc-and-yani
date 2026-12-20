@@ -46,6 +46,20 @@ def test_each_material_comes_out_as_alone_on_its_own_times():
             getattr(results, getter)
 
 
+@pytest.mark.parametrize("order", [(1, 2), (2, 1)])
+def test_step_queries_use_the_selected_materials_schedule(order):
+    results = yamc.transmute(
+        [_iron(i) for i in order],
+        [yamc.PulseSchedule([yamc.Cooldown(HOUR)] * i) for i in order],
+    )
+    assert results.get_reaction_rates(2, 2) == {}
+    assert results.get_production_routes(2, "Fe56", 2) is not None
+    with pytest.raises(IndexError, match="past the last step, 1"):
+        results.get_reaction_rates(1, 2)
+    with pytest.raises(IndexError, match="initial composition"):
+        results.get_reaction_rates(2, 0)
+
+
 def test_one_timeline_reads_as_before():
     results = yamc.transmute([_iron(1), _iron(2)], _schedule(2))
     assert results.times == results.get_material_times(1) == results.get_material_times(2)
