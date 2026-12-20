@@ -166,6 +166,34 @@ def test_partial_overlap_warns_and_passes_through():
     assert combined["absorption"].m2 == r_both["absorption"].m2
 
 
+def _void_flux_run(seed, name, tally_id):
+    world = yamc.Sphere(radius=10, boundary="vacuum")
+    geometry = yamc.Geometry([yamc.Cell(region=world.below)])
+    source = yamc.NeutronSource(position=(5, 0, 0), energy=1e6)
+    tally = yamc.Tally(name=name, scores=["flux"], id=tally_id)
+    model = yamc.Model(geometry=geometry, source=source, tallies=[tally], verbose=[])
+    return model.simulate_transport(total_particles=seed * 1000, seed=seed, threads=1)
+
+
+def test_distinct_pass_through_tallies_cannot_share_an_id():
+    a = _void_flux_run(1, "A", 5)
+    b = _void_flux_run(2, "B", 5)
+    with pytest.raises(ValueError, match='duplicate tally id 5.*"A".*"B"'):
+        yamc.combine_results(a, b)
+    with pytest.raises(ValueError, match="duplicate tally id 5"):
+        yamc.combine_results(_void_flux_run(2, None, 5), a)
+
+
+def test_unique_pass_through_ids_round_trip_and_matching_tallies_still_pool():
+    a = _void_flux_run(1, "A", 5)
+    b = _void_flux_run(2, "B", 6)
+    with pytest.warns(UserWarning, match="not present in all"):
+        pooled = yamc.combine_results(a, b, _void_flux_run(3, "A", 5))
+    loaded = yamc.TransportResults.from_arrow(pooled.to_arrow())
+    assert loaded[5].n_histories == loaded["A"].n_histories == 4000
+    assert loaded[6].n_histories == loaded["B"].n_histories == 2000
+
+
 def test_runs_provenance_exposed():
     r = run(seed=9, particles=2_000)
     (info,) = r.runs
