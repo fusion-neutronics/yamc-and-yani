@@ -36,11 +36,6 @@ use sha2::{Digest, Sha256};
 
 use crate::model::Model;
 
-/// Model fields excluded from the fingerprint: the run-varying `verbose`
-/// knob and the observation-only tallies subtree. The `last_*` diagnostics
-/// are `#[serde(skip)]` and never appear in the serialized form.
-const EXCLUDED_FIELDS: [&str; 2] = ["verbose", "tallies"];
-
 impl Model {
     /// Per-isotope / per-element nuclear-data provenance map, e.g.
     /// `"n:Co58" -> "endf-b8.1"`, `"p:Fe" -> "endf-b8.1/photon"`.
@@ -252,9 +247,8 @@ impl Model {
         let mut value = crate::variance_reduction::digesting_arrays(|| serde_json::to_value(self))
             .map_err(|e| format!("model fingerprint serialization failed: {e}"))?;
         if let serde_json::Value::Object(map) = &mut value {
-            for field in EXCLUDED_FIELDS {
-                map.remove(field);
-            }
+            // Tallies (potentially entire tetrahedral meshes) are skipped at serialization.
+            map.remove("verbose");
             if let Some(geometry) = map.get_mut("geometry") {
                 label_materials_by_slot(geometry);
                 label_ids_in_order(geometry, "surface_id");

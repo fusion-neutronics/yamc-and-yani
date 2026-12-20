@@ -29,44 +29,63 @@ pub struct UnstructuredMeshFilter {
     bins: Option<VolumeBins>,
 }
 
-// The mesh geometry is shared via `Arc<yamt::MeshGeometry>` and has no
-// round-trippable JSON form, but serializing is not about round-tripping: the
-// model *fingerprint* (`combine_results` identity, computed on every Python
-// `simulate_transport`) only needs a STABLE, identity-capturing summary. This
-// emits that summary -- the scored volume plus the mesh's shape counts, extent
-// and per-volume measures -- so the same mesh and volume fingerprint
-// identically while a different mesh or volume differs. Same treatment
-// `yamc::geometry::MeshGeometry` already gives mesh geometry.
-//
-// Erroring here instead would fail EVERY Python run carrying a tet-mesh
-// tally, after the transport had finished.
-//
-// `deserialize` still fails loudly: a summary cannot reconstruct a mesh, and no
-// path round-trips a tet-tally model from JSON.
+// Store the ordered element inputs, not the BVHs or the surrounding model.
+// A one-volume selection can use either global or compact bin numbering.
 impl serde::Serialize for UnstructuredMeshFilter {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let topo = &self.mesh.topology;
-        let mut st = serializer.serialize_struct("UnstructuredMeshFilter", 7)?;
-        st.serialize_field("kind", "unstructured_mesh")?;
-        match self.volumes.as_slice() {
-            [v] => st.serialize_field("volume_id", v)?,
-            vs => st.serialize_field("volume_ids", vs)?,
-        }
-        st.serialize_field("num_tets", &self.num_tets)?;
-        st.serialize_field("num_volumes", &topo.num_volumes)?;
-        st.serialize_field("num_vertices", &topo.vertices.len())?;
-        st.serialize_field("global_aabb", &topo.global_aabb)?;
-        st.serialize_field("volume_measures", &topo.volume_measures)?;
+        let regions: Vec<_> = (0..topo.num_volumes)
+            .map(|v| self.mesh.material_name(v))
+            .collect();
+        let mut st = serializer.serialize_struct("UnstructuredMeshFilter", 6)?;
+        st.serialize_field("vertices", &topo.vertices)?;
+        st.serialize_field("tetrahedra", &topo.tetrahedra)?;
+        st.serialize_field("tet_volume_ids", &topo.tet_volume_ids)?;
+        st.serialize_field("regions", &regions)?;
+        st.serialize_field("volumes", &self.volumes)?;
+        st.serialize_field("compact", &self.bins.is_some())?;
         st.end()
     }
 }
 
 impl<'de> serde::Deserialize<'de> for UnstructuredMeshFilter {
-    fn deserialize<D: serde::Deserializer<'de>>(_: D) -> Result<Self, D::Error> {
-        Err(serde::de::Error::custom(
-            "UnstructuredMeshFilter is not yet deserializable from JSON",
-        ))
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        #[derive(serde::Deserialize)]
+        struct Elements {
+            vertices: Vec<[f64; 3]>,
+            tetrahedra: Vec<[u32; 4]>,
+            tet_volume_ids: Vec<Option<u32>>,
+            regions: Vec<Option<String>>,
+            volumes: Vec<u32>,
+            compact: bool,
+        }
+        let data = Elements::deserialize(deserializer)?;
+        if data.volumes.is_empty()
+            || (data.compact && data.volumes.len() != 1)
+            || data
+                .volumes
+                .iter()
+                .any(|&v| v as usize >= data.regions.len())
+        {
+            return Err(D::Error::custom(
+                "invalid unstructured mesh volume selection",
+            ));
+        }
+        let topo = yamt::build_element_topology(
+            data.vertices,
+            data.tetrahedra,
+            data.tet_volume_ids,
+            data.regions,
+        )
+        .map_err(D::Error::custom)?;
+        let mesh = Arc::new(yamt::MeshGeometry::from_topology(topo));
+        Ok(if data.compact {
+            Self::new(mesh, data.volumes[0])
+        } else {
+            Self::over_volumes(mesh, data.volumes)
+        })
     }
 }
 
@@ -237,10 +256,13 @@ impl std::fmt::Debug for UnstructuredMeshFilter {
 
 impl PartialEq for UnstructuredMeshFilter {
     fn eq(&self, other: &Self) -> bool {
-        // Compare by volumes and num_tets (Arc pointer equality for mesh)
+        let (a, b) = (&self.mesh.topology, &other.mesh.topology);
         self.volumes == other.volumes
-            && self.num_tets == other.num_tets
-            && Arc::ptr_eq(&self.mesh, &other.mesh)
+            && self.bins.is_some() == other.bins.is_some()
+            && (Arc::ptr_eq(&self.mesh, &other.mesh)
+                || (a.vertices == b.vertices
+                    && a.tetrahedra == b.tetrahedra
+                    && a.tet_volume_ids == b.tet_volume_ids))
     }
 }
 
@@ -310,41 +332,40 @@ mod tests {
         );
     }
 
-    /// A tally carrying this filter must serialize, because the model
-    /// fingerprint (computed on every Python `simulate_transport`) serializes
-    /// the whole model. An error here takes every tet-mesh tally run down with it.
     #[test]
-    fn serializes_a_stable_identity_summary() {
-        let mesh = cube_mesh();
-        let filter = UnstructuredMeshFilter::new(Arc::clone(&mesh), 0);
-
-        let v1 = serde_json::to_value(&filter).expect("filter must serialize");
-        let v2 = serde_json::to_value(&filter).expect("serialize again");
-        assert_eq!(v1, v2, "the identity summary must be deterministic");
-        assert_eq!(v1["kind"], "unstructured_mesh");
-        assert_eq!(v1["volume_id"], 0);
-        assert_eq!(v1["num_tets"], filter.num_bins());
-        assert!(v1["num_vertices"].as_u64().unwrap() > 0);
-        assert!(v1["global_aabb"].is_array() || v1["global_aabb"].is_object());
-
-        // The scored volume is part of the identity, so a different volume must
-        // fingerprint differently (a same-mesh, same-volume filter must not).
-        let same = UnstructuredMeshFilter::new(Arc::clone(&mesh), 0);
-        assert_eq!(v1, serde_json::to_value(&same).unwrap());
-        if mesh.topology.num_volumes > 1 {
-            let other = UnstructuredMeshFilter::new(Arc::clone(&mesh), 1);
-            assert_ne!(v1, serde_json::to_value(&other).unwrap());
+    fn reloaded_filters_walk_the_same_elements() {
+        let mesh = Arc::new(
+            yamt::MeshGeometry::from_arrow(std::path::Path::new(
+                "../yamt/tests/data/two_region_tets.arrow",
+            ))
+            .unwrap(),
+        );
+        for filter in [
+            UnstructuredMeshFilter::new(Arc::clone(&mesh), 1),
+            UnstructuredMeshFilter::over_volumes(mesh, vec![1]),
+        ] {
+            let bytes = serde_json::to_vec(&filter).unwrap();
+            let loaded: UnstructuredMeshFilter = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(filter, loaded);
+            assert_eq!(filter.tets(), loaded.tets());
+            let walk = |f: &UnstructuredMeshFilter| {
+                f.get_bins_crossed([0.01, 0.32, 0.47], [0.99, 0.32, 0.47], [1.0, 0.0, 0.0])
+                    .into_iter()
+                    .map(|c| (c.bin, c.length_fraction))
+                    .collect::<Vec<_>>()
+            };
+            assert!(!walk(&filter).is_empty());
+            assert_eq!(walk(&filter), walk(&loaded));
         }
     }
 
-    /// A summary cannot reconstruct a mesh, so loading must still fail loudly
-    /// rather than silently produce a filter with no geometry.
     #[test]
-    fn deserialize_still_fails_loudly() {
-        let json = r#"{"kind":"unstructured_mesh","volume_id":0,"num_tets":1}"#;
-        let err = serde_json::from_str::<UnstructuredMeshFilter>(json)
-            .expect_err("deserialize must fail");
-        assert!(err.to_string().contains("not yet deserializable"));
+    fn invalid_vertex_is_rejected_before_rebuilding_the_mesh() {
+        let filter = UnstructuredMeshFilter::new(cube_mesh(), 0);
+        let mut data = serde_json::to_value(filter).unwrap();
+        data["tetrahedra"][0][0] = u32::MAX.into();
+        let err = serde_json::from_value::<UnstructuredMeshFilter>(data).unwrap_err();
+        assert!(err.to_string().contains("vertex"));
     }
 
     #[test]

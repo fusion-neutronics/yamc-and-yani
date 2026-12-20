@@ -221,6 +221,9 @@ back in a later session. Format 4 preserves per-bin and aggregate moments,
 the score histogram and tail samples, convergence history and run provenance.
 The error of a tally total keeps the correlations between bins, including
 when [combining](#combining-results-from-separate-runs) saved and fresh runs.
+For an unstructured tally the file includes the vertices, tetrahedra and
+region selection, so reloading keeps the same bin order and volumes without
+needing the original geometry.
 Earlier files lack that information and must be regenerated. Captured tracks,
 covariance products and nuclear-data replica sums are not saved.
 

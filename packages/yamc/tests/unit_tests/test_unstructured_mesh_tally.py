@@ -100,6 +100,28 @@ def test_an_overlay_need_not_match_the_geometry():
     assert flux[centres[:, 0] > 2.0].sum() > 0  # void tracks score too
 
 
+def test_arrow_restores_global_and_region_bins_for_pooling():
+    vertices, tets, regions = _box()
+    mesh = yamc.UnstructuredMesh(vertices, tets, regions)
+    geometry = yamc.Geometry([yamc.Cell(region=yamc.Sphere(radius=4, boundary="vacuum").below)])
+    tallies = [
+        yamc.Tally(name="all", scores=["flux"], mesh=mesh),
+        yamc.Tally(name="part", scores=["flux"], mesh=(mesh, "b")),
+    ]
+    source = yamc.NeutronSource(position=(0.5, 0.5, 0.5), energy=2e6)
+    model = yamc.Model(geometry=geometry, source=source, tallies=tallies, verbose=[])
+    a, b = (model.simulate_transport(total_particles=100, seed=i, threads=1) for i in (1, 2))
+    loaded = yamc.TransportResults.from_arrow(a.to_arrow())
+    pooled = yamc.combine_results(loaded, b)
+    for name in ("all", "part"):
+        original, restored = a[name], loaded[name]
+        assert restored.tally.unstructured_mesh_vertices == original.tally.unstructured_mesh_vertices
+        assert restored.tally.unstructured_mesh_connectivity == original.tally.unstructured_mesh_connectivity
+        assert restored.bin_volumes == original.bin_volumes
+        assert restored.mean == original.mean
+        assert pooled[name].n_histories == 200
+
+
 def test_to_vtkhdf(tmp_path):
     h5py = pytest.importorskip("h5py")
     vertices, tets, regions = _box()

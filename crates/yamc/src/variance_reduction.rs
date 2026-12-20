@@ -37,6 +37,11 @@ pub(crate) fn digesting_arrays<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Skip observation-only data before building the fingerprint's JSON tree.
+pub(crate) fn skip_in_fingerprint<T>(_: &T) -> bool {
+    DIGEST_ARRAYS.with(std::cell::Cell::get)
+}
+
 /// Lowercase hex of `bytes`.
 pub(crate) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
