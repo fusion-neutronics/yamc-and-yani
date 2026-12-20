@@ -137,6 +137,33 @@ impl TransportResults {
         self.runs.iter().map(|r| r.transport_secs).sum()
     }
 
+    /// Cost per history for a tally in these results. Use its elapsed time
+    /// if any contributing run lacks transport timing, never a mix of both.
+    pub fn seconds_per_history(&self, tally: &TallyResult) -> Result<(f64, &'static str), String> {
+        let mut transport = (!tally.run_indices.is_empty()).then_some(0.0);
+        for &index in &tally.run_indices {
+            let run = self.runs.get(index).ok_or_else(|| {
+                format!(
+                    "tally {} refers to missing run {index}",
+                    tally.tally.display_name()
+                )
+            })?;
+            transport = transport.zip(run.transport_secs).map(|(sum, t)| sum + t);
+        }
+        let (seconds, basis) = match transport {
+            Some(s) => (s, "transport"),
+            None => (tally.elapsed_secs, "elapsed"),
+        };
+        if tally.n_histories == 0 || !seconds.is_finite() || seconds <= 0.0 {
+            return Err(
+                "these results record no histories or no run time, so there is nothing to \
+                 project from"
+                    .into(),
+            );
+        }
+        Ok((seconds / tally.n_histories as f64, basis))
+    }
+
     /// Build a `TransportResults` by finalizing each tally in order.
     ///
     /// Returns `Err` if two tallies share the same name or the same id.

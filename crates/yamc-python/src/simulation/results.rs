@@ -995,7 +995,9 @@ impl PyTransportResults {
     /// many histories at this run's transport seconds per history, which
     /// leaves out loading data and setting up, so a short trial run and a long
     /// run of the same model project the same time (a figure of merit with
-    /// the setup in it rises with run length). It is a projection: it trusts
+    /// the setup in it rises with run length). For combined results, only
+    /// runs that scored this tally contribute time and histories.
+    /// It is a projection: it trusts
     /// the error estimate, so check ``variance_of_variance`` and the
     /// statistical checks of the bins it rests on.
     ///
@@ -1015,8 +1017,8 @@ impl PyTransportResults {
     ///     has not scored); ``bin``, the selected bin needing the most, and
     ///     its ``relative_error``; ``unscored``, the selected bins that have
     ///     not scored; ``seconds_per_history``; and ``time_basis``,
-    ///     ``"transport"``, or ``"elapsed"`` (the whole run's wall time) for
-    ///     results that did not record their transport time.
+    ///     ``"transport"``, or ``"elapsed"`` (the contributing runs' wall
+    ///     time) if any of those runs did not record transport time.
     ///
     /// Raises:
     ///     KeyError: No such tally.
@@ -1034,18 +1036,11 @@ impl PyTransportResults {
         let projection = result
             .histories_to_error(relative_error, bins.as_deref())
             .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        let (secs, basis) = match self.inner.transport_secs() {
-            Some(s) => (s, "transport"),
-            None => (self.inner.elapsed_secs, "elapsed"),
-        };
+        let (per_history, basis) = self
+            .inner
+            .seconds_per_history(&result)
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
         let n = result.n_histories;
-        if n == 0 || secs.is_nan() || secs <= 0.0 {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "these results record no histories or no run time, so there is nothing to \
-                 project from",
-            ));
-        }
-        let per_history = secs / n as f64;
         let seconds = projection
             .histories_needed
             .map_or(f64::INFINITY, |h| h as f64 * per_history);
