@@ -106,8 +106,9 @@ impl<'a> Decay<'a> {
         let end = (HALF_LIVES * self.longest_half_life).max(FIRST);
         let decades = (end / FIRST).log10();
         let count = (decades * PER_DECADE).ceil() as usize;
-        let mut times = vec![0.0];
-        times.extend((0..=count).map(|i| FIRST * 10f64.powf(decades * i as f64 / count as f64)));
+        // When the whole search fits in the first second, there are no log intervals.
+        let mut times = vec![0.0, FIRST];
+        times.extend((1..=count).map(|i| FIRST * 10f64.powf(decades * i as f64 / count as f64)));
 
         let mut last_failing = None;
         for (i, &t) in times.iter().enumerate().rev() {

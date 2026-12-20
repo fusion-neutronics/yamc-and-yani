@@ -678,7 +678,9 @@ shutdown.time_to_clear("UK_EPR16_out_of_scope", time_units="a")
 
 The time is the one after which the limit holds for good, which is later than
 the first crossing when a daughter grows back in over the limit. It is zero
-when the limit holds from the start. Every radionuclide decays away in the end,
+when the limit holds from the start, including for a stable material. A
+crossing within the first second is resolved to a fraction of a second.
+Every radionuclide decays away in the end,
 so a positive limit is always met, if only after a very long time: a number in
 the hundreds of thousands of years is the answer, not a failure.
 
