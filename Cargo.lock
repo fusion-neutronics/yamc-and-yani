@@ -5404,7 +5404,7 @@ dependencies = [
 [[package]]
 name = "springrep"
 version = "2.5.0"
-source = "git+https://github.com/springcraft-ai/springrep?rev=d359c9f2e95bf037fccdb5c63655a45db421885a#d359c9f2e95bf037fccdb5c63655a45db421885a"
+source = "git+https://github.com/springcraft-ai/springrep?rev=d51af0b3321f05ec33090e89654f5e88facb90e5#d51af0b3321f05ec33090e89654f5e88facb90e5"
 
 [[package]]
 name = "stable_deref_trait"
