@@ -3,6 +3,7 @@ use crate::error::{MesherError, Result};
 
 use super::types::{EdgeInput, FaceInput, FaceOutput, MeshMode};
 use crate::cdt::BoundarySplits;
+use crate::size_field::SizeField;
 
 /// Mesh a single face in UV space.
 ///
@@ -96,11 +97,27 @@ pub fn mesh_face_with(input: &FaceInput, splits: BoundarySplits) -> Result<FaceO
     }
 
     // Step 3: Build CDT input
-    let (max_edge_length, min_angle, size_field) = match &input.mode {
+    let (max_edge_length, min_angle, mut size_field) = match &input.mode {
         MeshMode::Coarse => (None, None, None),
         MeshMode::Fine { target_edge_length } => (Some(*target_edge_length), Some(20.0), None),
         MeshMode::Adaptive { size_field } => (None, Some(20.0), Some((**size_field).clone())),
     };
+
+    // Adaptive mode: triangulate in a UV frame stretched so that one unit
+    // of u and one unit of v span about the same 3D length (see
+    // `isotropic_uv_scale`). The Delaunay criterion and the refinement work
+    // in UV, so on a cylinder of radius 10, whose angle runs ten times faster
+    // than its length, each point added for an edge too long on the surface
+    // left another, and the face took minutes and came out in slivers.
+    let boundary_uv_vertices_in = all_vertices.clone();
+    let uv_scale = size_field.as_ref().and_then(isotropic_uv_scale);
+    if let (Some((ku, kv)), Some(sf)) = (uv_scale, size_field.as_mut()) {
+        for p in &mut all_vertices {
+            p[0] *= ku;
+            p[1] *= kv;
+        }
+        scale_size_field(sf, ku, kv);
+    }
 
     // Periodic seam exclusion is disabled - the CDT sanitize() +
     // boundary-only merge + close_open_edges pipeline handles seam
@@ -136,20 +153,89 @@ pub fn mesh_face_with(input: &FaceInput, splits: BoundarySplits) -> Result<FaceO
     let n_orig = cdt_output
         .num_original_vertices
         .min(cdt_output.vertices.len());
-    let interior_uv_vertices: Vec<[f64; 2]> = cdt_output.vertices[n_orig..].to_vec();
+    let mut interior_uv_vertices: Vec<[f64; 2]> = cdt_output.vertices[n_orig..].to_vec();
+    let mut boundary_uv_vertices: Vec<[f64; 2]> = cdt_output.vertices[..n_orig].to_vec();
+    if let Some((ku, kv)) = uv_scale {
+        for p in &mut interior_uv_vertices {
+            p[0] /= ku;
+            p[1] /= kv;
+        }
+        // Boundary vertices go back bit for bit: they are the shared edge
+        // discretization that adjacent faces weld against.
+        if n_orig == boundary_uv_vertices_in.len() {
+            boundary_uv_vertices = boundary_uv_vertices_in;
+        } else {
+            for p in &mut boundary_uv_vertices {
+                p[0] /= ku;
+                p[1] /= kv;
+            }
+        }
+    }
 
     Ok(FaceOutput {
         face_id: input.face_id,
         interior_uv_vertices,
         triangles: cdt_output.triangles,
         num_boundary_vertices: n_orig,
-        boundary_uv_vertices: cdt_output.vertices[..n_orig].to_vec(),
+        boundary_uv_vertices,
         split_requests: cdt_output
             .split_requests
             .iter()
             .filter_map(|&c| origins.get(c).copied().flatten())
             .collect(),
     })
+}
+
+/// Per-axis factors `(ku, kv)` that make the UV frame roughly isometric.
+///
+/// `sqrt(E)` and `sqrt(G)` are the 3D lengths of one unit of u and of v.
+/// Their means over the size-field grid give the stretch; the factors keep
+/// the product `ku * kv = 1` so the UV magnitudes (and every absolute
+/// epsilon downstream) stay where they were. Returns `None` when the frame
+/// is already close to isometric (within a factor of 2 in length ratio), so
+/// well-parameterized faces keep exactly their previous triangulation.
+fn isotropic_uv_scale(sf: &SizeField) -> Option<(f64, f64)> {
+    let mean_sqrt = |g: &[f64]| -> f64 {
+        let vals: Vec<f64> = g
+            .iter()
+            .copied()
+            .filter(|x| x.is_finite() && *x > 0.0)
+            .map(f64::sqrt)
+            .collect();
+        if vals.is_empty() {
+            0.0
+        } else {
+            vals.iter().sum::<f64>() / vals.len() as f64
+        }
+    };
+    let su = mean_sqrt(&sf.metric_e);
+    let sv = mean_sqrt(&sf.metric_g);
+    if !(su > 0.0 && sv > 0.0 && su.is_finite() && sv.is_finite()) {
+        return None;
+    }
+    let ratio = su / sv;
+    if (0.5..=2.0).contains(&ratio) {
+        return None;
+    }
+    let ku = ratio.sqrt();
+    Some((ku, 1.0 / ku))
+}
+
+/// Re-express a size field in the UV frame `(u * ku, v * kv)`.
+fn scale_size_field(sf: &mut SizeField, ku: f64, kv: f64) {
+    sf.u_min *= ku;
+    sf.u_max *= ku;
+    sf.v_min *= kv;
+    sf.v_max *= kv;
+    for e in &mut sf.metric_e {
+        *e /= ku * ku;
+    }
+    for f in &mut sf.metric_f {
+        *f /= ku * kv;
+    }
+    for g in &mut sf.metric_g {
+        *g /= kv * kv;
+    }
 }
 
 /// Collect vertices and constraint edges from a closed wire of edges.
@@ -488,5 +574,103 @@ mod tests {
         };
         let output = mesh_face(&input).unwrap();
         assert_eq!(output.triangles.len(), 2);
+    }
+
+    /// A band whose u direction is 30 times longer in 3D than its v
+    /// direction, both mapped to the unit square, as a swept closed
+    /// B-spline face is. Boundary points along u are 5 apart in 3D, under
+    /// the target size of 8.
+    fn long_band_face() -> FaceInput {
+        let (len_u, len_v, target) = (300.0, 10.0, 8.0);
+        let n = 60;
+        let bottom: Vec<[f64; 2]> = (0..=n).map(|i| [i as f64 / n as f64, 0.0]).collect();
+        let top: Vec<[f64; 2]> = (0..=n).rev().map(|i| [i as f64 / n as f64, 1.0]).collect();
+        let grid = 5 * 5;
+        let sf = crate::size_field::SizeField {
+            nu: 5,
+            nv: 5,
+            u_min: 0.0,
+            u_max: 1.0,
+            v_min: 0.0,
+            v_max: 1.0,
+            target_h: vec![target; grid],
+            metric_e: vec![len_u * len_u; grid],
+            metric_f: vec![0.0; grid],
+            metric_g: vec![len_v * len_v; grid],
+            target_h1: None,
+            target_h2: None,
+            curvature_angle: None,
+        };
+        let edge = |edge_id, uv_points| EdgeInput {
+            edge_id,
+            uv_points,
+            reversed: false,
+        };
+        FaceInput {
+            face_id: 7,
+            boundary_edges: vec![
+                edge(1, bottom),
+                edge(2, vec![[1.0, 0.0], [1.0, 1.0]]),
+                edge(3, top),
+                edge(4, vec![[0.0, 1.0], [0.0, 0.0]]),
+            ],
+            holes: vec![],
+            is_planar: false,
+            mode: MeshMode::Adaptive {
+                size_field: Box::new(sf),
+            },
+        }
+    }
+
+    #[test]
+    fn adaptive_mode_on_a_long_band_keeps_triangles_local() {
+        // Triangulating in raw UV joined interior points to boundary
+        // vertices a third of the band away along u: chords across the
+        // whole loop of a closed swept face.
+        let input = long_band_face();
+        let out = mesh_face(&input).unwrap();
+        let mut uv = out.boundary_uv_vertices.clone();
+        uv.extend(out.interior_uv_vertices.iter().copied());
+        assert!(!out.triangles.is_empty());
+        let mut area = 0.0;
+        for t in &out.triangles {
+            let (a, b, c) = (uv[t[0]], uv[t[1]], uv[t[2]]);
+            let us = [a[0], b[0], c[0]];
+            let span = us.iter().cloned().fold(f64::MIN, f64::max)
+                - us.iter().cloned().fold(f64::MAX, f64::min);
+            // 3D extent along u, in units of the target size (8).
+            assert!(
+                span * 300.0 < 4.0 * 8.0,
+                "triangle {t:?} spans {:.1} along u",
+                span * 300.0
+            );
+            let cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            assert!(cross > 0.0, "triangle {t:?} is inverted in UV");
+            area += 0.5 * cross;
+        }
+        assert!((area - 1.0).abs() < 1e-9, "UV area {area}");
+    }
+
+    #[test]
+    fn adaptive_mode_returns_boundary_vertices_unchanged() {
+        // The scaled frame must not perturb the shared edge points that
+        // adjacent faces weld against.
+        let input = long_band_face();
+        let out = mesh_face(&input).unwrap();
+        let (expected, _, _) = collect_wire_vertices(&input.boundary_edges);
+        assert_eq!(out.boundary_uv_vertices, expected);
+    }
+
+    #[test]
+    fn isotropic_uv_scale_leaves_near_isometric_faces_alone() {
+        let mut sf = match long_band_face().mode {
+            MeshMode::Adaptive { size_field } => *size_field,
+            _ => unreachable!(),
+        };
+        let (ku, kv) = isotropic_uv_scale(&sf).unwrap();
+        assert!((ku * kv - 1.0).abs() < 1e-12);
+        assert!((ku / kv - 30.0).abs() < 1e-9);
+        sf.metric_g = sf.metric_e.clone();
+        assert!(isotropic_uv_scale(&sf).is_none());
     }
 }

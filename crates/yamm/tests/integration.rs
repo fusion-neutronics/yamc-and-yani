@@ -14,6 +14,8 @@
 // Helpers shared by the modules below, compiled once.
 mod common;
 
+#[path = "adaptive_curved_faces.rs"]
+mod adaptive_curved_faces;
 #[path = "fine_face_with_hole.rs"]
 mod fine_face_with_hole;
 #[path = "tet_fill_exactness.rs"]
