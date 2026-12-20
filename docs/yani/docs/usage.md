@@ -442,7 +442,8 @@ under ten minutes, nor for some that live longer. Those add nothing, and a
 0.1% or more, so a dose soon after shutdown says what it leaves out. Short-lived
 daughters are among them: in a Cs137 inventory Ba137m carries nearly as much
 activity as Cs137, and ICRP's Cs137 coefficient counts the Ba137m that grows in
-the body after the intake, not the Ba137m taken in with it.
+the body after the intake, not the Ba137m taken in with it. See
+[Intake dose](method.md#intake-dose).
 
 The decay photon line spectrum comes back as the `(x, p)` pair the source
 distributions take, in photons per second, so it feeds straight into a photon

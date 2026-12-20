@@ -2,10 +2,10 @@
 //!
 //! Each radionuclide's activity times its dose coefficient in Sv/Bq, summed.
 //! The coefficients are ICRP Publication 72's for adult members of the public,
-//! as ICRP Publication 119 compiles them, from the
-//! `radiological-material-clearance-finder` crate. Where ICRP gives a nuclide
-//! more than one (gut transfer factors, lung absorption types, chemical forms)
-//! the largest is taken, so a form nobody knows does not understate the dose.
+//! as ICRP Publication 119 compiles them, which yamc-nuclide bundles beside
+//! ICRP 74 and 116. Where ICRP gives a nuclide more than one (gut transfer
+//! factors, lung absorption types, chemical forms) the largest is taken, so a
+//! form nobody knows does not understate the dose.
 //!
 //! ICRP gives no coefficient for any nuclide living under ten minutes, nor for
 //! some that live longer. Those add nothing, and [`IntakeDose::uncovered`] says
@@ -14,8 +14,8 @@
 
 use std::collections::HashMap;
 
-use radiological_material_clearance_finder as clearance;
-pub use radiological_material_clearance_finder::Intake;
+use yamc_nuclide::data::effective_dose::intake_coefficient;
+pub use yamc_nuclide::data::effective_dose::Intake;
 use yani::ChainNuclide;
 
 /// An intake dose by nuclide, and the activity it could not count.
@@ -41,7 +41,7 @@ pub fn intake_dose(
     let total = yani_decay::total(&activity);
     let mut dose = IntakeDose::default();
     for (nuclide, a) in activity {
-        match clearance::dose_coefficient(&nuclide, intake) {
+        match intake_coefficient(&nuclide, intake) {
             Some(c) => {
                 dose.by_nuclide.insert(nuclide, a * c.sv_per_bq);
             }

@@ -524,6 +524,41 @@ photon lines can be used as its source, and `dose_coefficients()` provides the
 ICRP-116 and ICRP-74 coefficients, including H*(10), to fold with its flux
 tally.
 
+### Intake dose
+
+The committed effective dose from swallowing or breathing in the material is
+
+$$
+E = \sum_i e_i\,a_i
+$$
+
+where $a_i$ is the nuclide's activity in Bq and $e_i$ its dose coefficient in
+Sv/Bq: the committed effective dose to age 70 of an adult member of the public
+per becquerel taken in. The coefficients are ICRP Publication 72's as ICRP
+Publication 119 compiles them, ingestion from Annex F Table F.1 and inhalation
+of particles of 1 µm activity median aerodynamic diameter from Annex G Table
+G.1, with the ICRP Publication 123 corrigenda applied. yamc-nuclide bundles
+them, with ICRP's copyright notice, beside the ICRP-74 and ICRP-116 tables
+(`crates/yamc-nuclide/src/data/effective_dose/icrp119.json`), and
+`scripts/gen_icrp119.py` reads them from the publication.
+
+ICRP gives some nuclides a coefficient for each of several forms: gut transfer
+factors $f_1$ for ingestion, lung absorption types F, M and S for inhalation,
+and organic and inorganic forms of H3 and S35. An activated material's chemical
+form is rarely known, so the largest is used.
+
+ICRP names isomers as ICRP Publication 107 does, which lists only states that
+live long enough to matter, so its "m" is ENDF's second excited state for
+Hf177, Hf178, Hf179, Ta182 and Ir194. The builder keys each coefficient to the
+ENDF state and checks the printed half-lives against ENDF/B-VIII.1's decay
+data, so none lands on the wrong state of an isomer pair.
+
+A nuclide with no coefficient adds nothing, and a warning names those that hold
+0.1% or more of the activity. ICRP gives none for any nuclide living under ten
+minutes, nor for some that live longer. A short-lived daughter taken in with
+its parent is among them: ICRP's Cs137 coefficient counts the Ba137m that grows
+in the body after the intake, but not the Ba137m taken in with it.
+
 ### Displacement damage
 
 Unlike the quantities above, displacement damage is a reaction quantity, not a
