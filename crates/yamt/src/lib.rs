@@ -17,9 +17,9 @@ pub use types::*;
 
 #[cfg(feature = "arrow")]
 pub use io::arrow::{
-    add_vacuum_boundary, build_topology, cm_per_length_unit, extent, read_arrow_mesh,
-    read_arrow_mesh_from, write_arrow_mesh, write_arrow_mesh_to, ArrowMeshData, MeshData,
-    TetFieldData,
+    add_vacuum_boundary, build_element_topology, build_topology, cm_per_length_unit, extent,
+    read_arrow_mesh, read_arrow_mesh_from, write_arrow_mesh, write_arrow_mesh_to, ArrowMeshData,
+    MeshData, TetFieldData,
 };
 
 /// Report the SIMD ISA level used for intersection kernels.

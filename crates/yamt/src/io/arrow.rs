@@ -750,6 +750,63 @@ pub fn add_vacuum_boundary(data: &mut ArrowMeshData, offset: f64) {
 /// or when a volume's boundary lists the same facet twice (see
 /// [`crate::mesh::topology::validate_no_duplicate_facets`]).
 pub fn build_topology(data: ArrowMeshData) -> Result<MeshTopology, MeshError> {
+    let num_volumes = count_volumes_from_physical_groups(&data.physical_groups_json);
+    let groups = build_physical_group_data_from_json(&data.physical_groups_json, num_volumes);
+    build_topology_with_groups(data, num_volumes, groups)
+}
+
+/// Rebuild the element mesh of a saved tally. Element walking needs the tets
+/// and their volume membership, not the transport geometry's boundary faces.
+pub fn build_element_topology(
+    vertices: Vec<[f64; 3]>,
+    tetrahedra: Vec<[VertexId; 4]>,
+    volumes: Vec<Option<VolumeId>>,
+    regions: Vec<Option<String>>,
+) -> Result<MeshTopology, MeshError> {
+    let num_volumes = regions.len() as u32;
+    if volumes.len() != tetrahedra.len() || volumes.iter().flatten().any(|&v| v >= num_volumes) {
+        return Err(MeshError::Parse(
+            "invalid tetrahedron volume assignments".into(),
+        ));
+    }
+    if vertices.iter().flatten().any(|x| !x.is_finite())
+        || tetrahedra
+            .iter()
+            .flatten()
+            .any(|&v| v as usize >= vertices.len())
+    {
+        return Err(MeshError::Parse("invalid tetrahedron vertex".into()));
+    }
+    let mut groups = PhysicalGroupData::default();
+    for (id, material_name) in regions.into_iter().enumerate() {
+        groups.volume_materials.insert(
+            id as u32,
+            MaterialProps {
+                material_name,
+                temperature: None,
+            },
+        );
+    }
+    let data = ArrowMeshData {
+        tet_adjacency: crate::mesh::topology::build_tet_adjacency(&tetrahedra),
+        tet_aabbs: build_tet_aabbs(&tetrahedra, &vertices),
+        // The mesh reader uses one-based volume numbers and skips unassigned tets.
+        tet_volume_ids: volumes
+            .into_iter()
+            .map(|v| v.map_or(u32::MAX, |id| id + 1))
+            .collect(),
+        vertices,
+        tetrahedra,
+        ..Default::default()
+    };
+    build_topology_with_groups(data, num_volumes, groups)
+}
+
+fn build_topology_with_groups(
+    data: ArrowMeshData,
+    num_volumes: u32,
+    physical_data: PhysicalGroupData,
+) -> Result<MeshTopology, MeshError> {
     // Refuse a mesh whose tets are not all positively oriented, before any
     // work is done on it.
     crate::mesh::topology::validate_tet_orientation(&data.tetrahedra, &data.vertices)?;
@@ -764,9 +821,6 @@ pub fn build_topology(data: ArrowMeshData) -> Result<MeshTopology, MeshError> {
     } else {
         surface_volumes_raw.len() as u32
     };
-
-    // Determine number of volumes from physical_groups_json (dim=3 groups)
-    let num_volumes = count_volumes_from_physical_groups(&data.physical_groups_json);
 
     // Build surface → triangle ranges
     // surface_ids in Arrow are 1-indexed, convert to 0-based
@@ -895,10 +949,6 @@ pub fn build_topology(data: ArrowMeshData) -> Result<MeshTopology, MeshError> {
     }
     let global_aabb = compute_global_aabb(&data.vertices);
     let overlaps = overlap_pairs(&data.overlaps, num_volumes)?;
-
-    // Build physical group data from JSON
-    let physical_data =
-        build_physical_group_data_from_json(&data.physical_groups_json, num_volumes, num_surfaces);
 
     let topology = MeshTopology {
         vertices: data.vertices,
@@ -1059,11 +1109,7 @@ fn count_volumes_from_physical_groups(json_str: &str) -> u32 {
 }
 
 /// Build PhysicalGroupData from the physical_groups JSON.
-fn build_physical_group_data_from_json(
-    json_str: &str,
-    num_volumes: u32,
-    _num_surfaces: u32,
-) -> PhysicalGroupData {
+fn build_physical_group_data_from_json(json_str: &str, num_volumes: u32) -> PhysicalGroupData {
     let mut data = PhysicalGroupData::default();
 
     // Parse physical groups JSON

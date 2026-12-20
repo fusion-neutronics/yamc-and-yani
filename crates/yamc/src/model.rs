@@ -487,6 +487,7 @@ pub struct Model {
     /// entry). See [`crate::variance_reduction`].
     #[serde(default)]
     pub variance_reduction: Vec<VarianceReduction>,
+    #[serde(skip_serializing_if = "crate::variance_reduction::skip_in_fingerprint")]
     pub tallies: Vec<Arc<Tally>>,
     /// Progress output level for `simulate_transport` (reported in source
     /// particles). Default: `Stream`. See [`Verbose`] for the levels.
