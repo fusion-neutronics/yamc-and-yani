@@ -666,7 +666,7 @@ impl PyTransmutationResults {
     ) -> PyResult<Option<Vec<(String, String, Option<String>, f64, f64)>>> {
         let step = self
             .inner
-            .schedule_step(step)
+            .schedule_step(Some(material_id), step)
             .map_err(PyIndexError::new_err)?;
         let Some(covariance) = self.inner.rate_covariance.get(&material_id) else {
             return Ok(None);
@@ -2207,17 +2207,18 @@ impl PyTransmutationResults {
     ///
     /// Args:
     ///     material_id: Material ID number.
-    ///     step: The step, indexed as ``times``: ``step`` ``i`` is the step
-    ///         that ends at ``times[i]``, from 1 to ``num_steps``. Step 0 is
-    ///         the initial composition, which no step led to, and is refused.
+    ///     step: The step ending at ``get_material_times(material_id)[step]``.
+    ///         Step 0 is the initial composition, which no step led to.
     ///
     /// Returns:
     ///     dict[str, dict[str, list[tuple[str | None, float]]]] | None: parent
     ///     nuclide -> reaction kind -> [(target, rate [1/s])]. A ``target`` of
     ///     ``None`` is a channel naming no single product, which in practice
     ///     means fission, whose products come from the yields rather than from
-    ///     an edge. Empty for a decay-only step, and ``None`` if the material
-    ///     or the step is unknown.
+    ///     an edge. Empty for a decay-only step, and ``None`` for an unknown material.
+    ///
+    /// Raises:
+    ///     IndexError: For step 0 or a step past this material's last state.
     ///
     /// Examples:
     ///     >>> rates = results.get_reaction_rates(material_id=1, step=1)
@@ -2239,7 +2240,7 @@ impl PyTransmutationResults {
     ) -> PyResult<Option<Py<PyAny>>> {
         let step = self
             .inner
-            .schedule_step(step)
+            .schedule_step(Some(material_id), step)
             .map_err(PyIndexError::new_err)?;
         let Some(edges) = self.inner.get_reaction_rates(material_id, step) else {
             return Ok(None);
@@ -2323,7 +2324,7 @@ impl PyTransmutationResults {
     ) -> PyResult<Option<Py<PyAny>>> {
         let step = self
             .inner
-            .schedule_step(step)
+            .schedule_step(Some(material_id), step)
             .map_err(PyIndexError::new_err)?;
         if self
             .inner
@@ -2401,7 +2402,7 @@ impl PyTransmutationResults {
         self.require_chain("get_isomeric_branching")?;
         let step = self
             .inner
-            .schedule_step(step)
+            .schedule_step(Some(material_id), step)
             .map_err(PyIndexError::new_err)?;
         let Some(channels) = self.inner.get_isomeric_branching(material_id, step) else {
             return Ok(None);
@@ -2539,7 +2540,7 @@ impl PyTransmutationResults {
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
         let step = self
             .inner
-            .schedule_step(step)
+            .schedule_step(Some(material_id), step)
             .map_err(PyIndexError::new_err)?;
         let Some(report) = self.inner.get_branching_report(material_id, step) else {
             return Ok(None);
@@ -2689,7 +2690,7 @@ impl PyTransmutationResults {
         self.require_chain("get_production_routes")?;
         let step = self
             .inner
-            .schedule_step(step)
+            .schedule_step(Some(material_id), step)
             .map_err(PyIndexError::new_err)?;
         let Some(found) = self
             .inner
@@ -2753,7 +2754,7 @@ impl PyTransmutationResults {
         self.require_chain("get_dominant_nuclides")?;
         let step = self
             .inner
-            .schedule_step(step)
+            .schedule_step(Some(material_id), step)
             .map_err(PyIndexError::new_err)?;
         let chain = crate::distribution::resolve_chain(ChainUse::Decay)?.chain;
         let Some(found) = self

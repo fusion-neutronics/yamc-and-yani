@@ -711,7 +711,9 @@ schedules need not share a timeline: materials whose durations, or whose
 irradiating steps, differ are solved one timeline at a time into the one
 result, and `results.get_material_times(material_id)` gives each material's
 times (`times`, `timesteps` and `num_steps`, which answer for every material at
-once, then raise). With `processing`, which solves its materials together step
+once, then raise). Step queries such as `get_reaction_rates(material_id, step)`
+use that material's timeline, regardless of the order of the batch.
+With `processing`, which solves its materials together step
 by step, every schedule must share one timeline. What a Python loop would
 repeat is done once: the chain is read once,
 each nuclide's cross sections are decoded once for every material that needs

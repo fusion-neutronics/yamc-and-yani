@@ -83,7 +83,7 @@ impl PyModelTransmutationResults {
         let step = slf
             .as_super()
             .inner
-            .schedule_step(step)
+            .schedule_step(None, step)
             .map_err(PyIndexError::new_err)?;
         let found = slf.tallies.get(step).map_err(PyIndexError::new_err)?;
         Ok(found.map(PyTransportResults::from))
