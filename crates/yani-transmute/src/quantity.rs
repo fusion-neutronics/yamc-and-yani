@@ -43,7 +43,9 @@ impl Quantity {
                 Kind::Intake(intake),
                 material.unit_scale("Sv", unit, &quantity)?,
             )
-        } else if let Ok((dose, factor)) = DoseQuantity::from_units(units) {
+        } else if (units.contains("Gy") || units.contains("Sv"))
+            && let Ok((dose, factor)) = DoseQuantity::from_units(units)
+        {
             (Kind::ContactDose(dose), factor)
         } else if yamc_units::convert_extensive("Bq", units).is_ok() {
             (
