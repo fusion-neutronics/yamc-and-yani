@@ -129,6 +129,29 @@ def test_same_name_different_tally_structure_is_refused():
     del model, extra
 
 
+def test_surface_bins_match_the_same_boundary_across_runs_and_arrow():
+    def current(seed, inner_id, outer_id, on_outer):
+        inner = yamc.Sphere(radius=5, surface_id=inner_id)
+        outer = yamc.Sphere(radius=10, surface_id=outer_id, boundary="vacuum")
+        geometry = yamc.Geometry([
+            yamc.Cell(region=inner.below),
+            yamc.Cell(region=inner.above & outer.below),
+        ])
+        tally = yamc.Tally(name="net", scores=["current-net"], surfaces=outer if on_outer else inner)
+        source = yamc.NeutronSource(position=(7, 0, 0), energy=1e6)
+        model = yamc.Model(geometry=geometry, source=source, tallies=[tally], verbose=[])
+        return model.simulate_transport(total_particles=100, seed=seed, threads=1)
+
+    first = current(1, 7, 8, False)
+    loaded = yamc.TransportResults.from_arrow(first.to_arrow())
+    same = current(2, 8, 7, False)
+    different = current(3, 8, 7, True)
+    for result in (first, loaded):
+        assert yamc.combine_results(result, same)["net"].n_histories == 200
+        with pytest.raises(ValueError, match="different surfaces"):
+            yamc.combine_results(result, different)
+
+
 def test_partial_overlap_warns_and_passes_through():
     r_both = run(seed=1, with_absorption=True)
     r_flux = run(seed=2, with_absorption=False)

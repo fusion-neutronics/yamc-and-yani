@@ -1464,7 +1464,7 @@ impl PyTransportResults {
     /// Provenance of the run(s) behind these results: a list of dicts
     /// with ``seed``, ``n_histories``, ``elapsed_secs``, ``fingerprint``,
     /// ``data_libraries``, ``data_releases``, ``material_slots``,
-    /// ``cell_slots``, ``weight_windows``, ``compute``, ``yamc_version``,
+    /// ``cell_slots``, ``surface_slots``, ``weight_windows``, ``compute``, ``yamc_version``,
     /// ``mpi_size`` and ``mpi_rank``. One entry per ``simulate_transport``
     /// run; concatenated by ``combine_results``.
     ///
@@ -1472,7 +1472,9 @@ impl PyTransportResults {
     /// of the geometry's material store holding it, which is how
     /// ``combine_results`` tells which material a material filter's id names.
     /// ``cell_slots`` does the same for cells: each geometry cell's id mapped
-    /// to its slot in the geometry's cell list.
+    /// to its slot in the geometry's cell list. For surface tallies,
+    /// ``surface_slots`` maps each surface id to its first occurrence in
+    /// the geometry's cell regions.
     ///
     /// ``weight_windows`` maps each particle with weight windows
     /// (``"neutron"``, ``"photon"``) to the ``fingerprint`` of the windows it
@@ -1512,6 +1514,7 @@ impl PyTransportResults {
                 d.set_item("data_releases", data_releases_dict(py, &run.data_releases)?)?;
                 d.set_item("material_slots", run.material_slots.clone())?;
                 d.set_item("cell_slots", run.cell_slots.clone())?;
+                d.set_item("surface_slots", run.surface_slots.clone())?;
                 d.set_item("weight_windows", run.weight_windows.clone())?;
                 d.set_item("compute", run.compute.clone())?;
                 d.set_item("yamc_version", run.yamc_version.clone())?;
@@ -1969,11 +1972,9 @@ pub(crate) fn combine_inner(
 /// - all runs must come from the **same model** (geometry, materials,
 ///   source, physics settings and nuclear-data libraries -- library
 ///   mismatches are reported per nuclide);
-/// - tallies with the same name must have identical configurations. A
-///   material filter's bins are matched by the geometry material each id
-///   names, not by the id, so runs of a model built anew (whose materials
-///   get new ids) still combine, and filters naming different materials
-///   under the same ids do not;
+/// - tallies with the same name must have identical configurations. Material,
+///   cell and surface filters are matched by the objects their ids name,
+///   not by the ids, so rebuilding a model with new ids still works;
 /// - GPU-produced results are refused (no Welford merge state), as are
 ///   non-root MPI results (every rank holds the same statistics, so a
 ///   non-root result would count the run twice).

@@ -27,8 +27,9 @@
 //!   would pool different physical quantities. A material filter's bins
 //!   are matched by the geometry material each id names (its slot, from
 //!   [`RunProvenance::material_slots`]), not by the id, and a cell filter's
-//!   by the cell (from [`RunProvenance::cell_slots`]): ids are labels,
-//!   which two builds of one model can give out differently.
+//!   by the cell (from [`RunProvenance::cell_slots`]), and a surface filter's
+//!   by the surface (from [`RunProvenance::surface_slots`]). Two builds of one
+//!   model can give out different ids.
 //!
 //! Tallies present in only some of the inputs are carried through with
 //! the statistics of the runs that scored them, and reported as
@@ -387,12 +388,12 @@ enum SlotBin {
 struct NamedBins {
     materials: Vec<Vec<SlotBin>>,
     cells: Vec<Vec<SlotBin>>,
+    surfaces: Vec<Vec<usize>>,
 }
 
-/// Take the ids out of every material and cell filter of `config`,
-/// returning each filter's bins as the materials and cells they name in
-/// `run`, the run the ids were given in.
-fn named_bins(config: &mut TallySerde, run: Option<&RunProvenance>) -> NamedBins {
+/// Take geometry ids out of `config` and resolve the bins in the run
+/// that gave them those ids.
+fn named_bins(config: &mut TallySerde, run: Option<&RunProvenance>) -> Result<NamedBins, String> {
     let as_slots = |ids: Vec<u32>, slots: Option<&std::collections::BTreeMap<u32, u32>>| {
         ids.into_iter()
             .map(|id| match slots.and_then(|s| s.get(&id)) {
@@ -412,10 +413,22 @@ fn named_bins(config: &mut TallySerde, run: Option<&RunProvenance>) -> NamedBins
                 std::mem::take(&mut f.cell_ids),
                 run.map(|r| &r.cell_slots),
             )),
+            Filter::Surface(f) => {
+                // Transport refuses absent surfaces. A missing slot means we
+                // cannot establish which surface an older result scored.
+                let mut slots = Vec::with_capacity(f.surface_ids.len());
+                for id in f.surface_ids.drain(..) {
+                    let slot = run.and_then(|r| r.surface_slots.get(&id)).ok_or_else(|| {
+                        format!("cannot combine: no geometry slot recorded for surface {id}")
+                    })?;
+                    slots.push(*slot);
+                }
+                bins.surfaces.push(slots);
+            }
             _ => {}
         }
     }
-    bins
+    Ok(bins)
 }
 
 /// Merge `incoming` into the accumulator entry for the same key. `runs` is
@@ -430,12 +443,12 @@ fn merge_into(
     // Configuration equality (`Tally::eq`'s TallySerde projection: scores
     // incl. order, filters and their bin edges, estimator, multiply_density,
     // nuclides, ...) plus the result shape must agree, otherwise the merge
-    // would pool different physical quantities. Material and cell filters
-    // are compared by the materials and cells they name, not by id.
+    // would pool different physical quantities. Compare geometry filters
+    // by the objects they name, not by id.
     let first_run = |run_indices: &[usize]| run_indices.first().and_then(|&i| runs.get(i));
     let (mut acc_config, mut incoming_config) = (acc.tally.to_serde(), incoming.tally.to_serde());
-    let acc_bins = named_bins(&mut acc_config, first_run(&acc.run_indices));
-    let incoming_bins = named_bins(&mut incoming_config, first_run(&incoming.run_indices));
+    let acc_bins = named_bins(&mut acc_config, first_run(&acc.run_indices))?;
+    let incoming_bins = named_bins(&mut incoming_config, first_run(&incoming.run_indices))?;
     if acc_config != incoming_config {
         return Err(format!(
             "cannot combine: tallies named {} have different configurations (scores, \
@@ -456,6 +469,12 @@ fn merge_into(
             "cannot combine: tallies named {} filter on different cells. A cell filter's \
              bins are matched by the geometry cell each id names, not by the id, and here \
              they name different ones",
+            key_display(key)
+        ));
+    }
+    if acc_bins.surfaces != incoming_bins.surfaces {
+        return Err(format!(
+            "cannot combine: tallies named {} filter on different surfaces in the geometry",
             key_display(key)
         ));
     }
@@ -569,6 +588,7 @@ mod tests {
             data_releases: BTreeMap::new(),
             material_slots: BTreeMap::new(),
             cell_slots: BTreeMap::new(),
+            surface_slots: BTreeMap::new(),
             weight_windows: BTreeMap::new(),
             compute: "cpu".into(),
             yamc_version: "test".into(),

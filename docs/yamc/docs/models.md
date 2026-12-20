@@ -265,7 +265,7 @@ The following are checked before combining, and any failure is a hard error:
 
 - distinct seeds across all contributing runs;
 - same model: geometry, materials, source, physics settings and per-nuclide nuclear-data libraries (a library mismatch is reported per nuclide, e.g. ``n:Co58: "endf-b8.1" vs "fendl-3.2d"``);
-- same-name tallies must have identical configurations. A material filter's bins are matched by the material each id names, not by the id, so a model built again in the same process, whose materials get new ids, still combines;
+- same-name tallies must have identical configurations. Material, cell and surface filters are matched by the geometry objects their ids name, in bin order. Rebuilding the model with new ids still works. Surface tallies saved without surface-slot information cannot be pooled safely;
 - GPU-produced results are refused (the GPU path does not record the exact merge state).
 
 Results saved by yamc 0.16.2 still load and combine with each other. They do not combine with runs from 0.16.3 if the model is a CSG model with materials (the fingerprint now labels each material by its place in the geometry, not its id), or if a tally both runs have filters on materials (0.16.2 did not record which material each id names).
