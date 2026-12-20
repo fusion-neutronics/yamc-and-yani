@@ -537,7 +537,9 @@ reached 1% in about 190.
 
 So after the generation, for a model with tallies, two short runs of them
 follow, one analog and one under the windows, each for 5% of the time the
-generation took, or of ``total_particles`` when they alone bound it. In each
+generation took, or of ``total_particles`` when they alone bound it. Under a
+``max_runtime`` the generation keeps to ``max_runtime / 1.1``, so the call
+with its two runs keeps to ``max_runtime``. In each
 tally's slowest bin, the one a run waits on, their rates
 ``1 / (relative error^2 x s)``, ``a`` analog and ``w`` under the windows, give
 the relative error below which generating the windows and running under them

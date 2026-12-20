@@ -2345,6 +2345,19 @@ impl Model {
             .collect()
     }
 
+    /// The part of a generation call's `max_runtime` the generation itself
+    /// gets: all of it for a model without tallies, and otherwise
+    /// `1 / (1 + 2 PILOT_SHARE)` of it, so that with
+    /// [`Self::compare_generation_with_analog`]'s two runs after it, each
+    /// [`PILOT_SHARE`] of the generation's time, the call keeps within
+    /// `max_runtime`.
+    pub fn generation_runtime(&self, max_runtime: Option<f64>) -> Option<f64> {
+        if self.tallies.is_empty() {
+            return max_runtime;
+        }
+        max_runtime.map(|t| t / (1.0 + 2.0 * PILOT_SHARE))
+    }
+
     /// Run the model's tallies twice after a generation, analog and under
     /// `windows`, each for [`PILOT_SHARE`] of the generation's budget, and
     /// record both runs in `report.pilots`, so the windows' gain can be
@@ -9545,6 +9558,29 @@ mod tests {
     /// A convergence target that matches no tally would never be evaluated and
     /// so would count as met at the first checkpoint. It is rejected up front.
     ///
+    /// A generation call's `max_runtime` leaves room for the two pilot runs
+    /// when the model has tallies for them, and is all the generation's when
+    /// it has none.
+    #[test]
+    fn a_generation_leaves_its_pilots_room_in_max_runtime() {
+        let sphere = Arc::new(Surface::sphere(
+            0.0,
+            0.0,
+            0.0,
+            10.0,
+            Some(1),
+            Some(BoundaryType::Vacuum),
+        ));
+        let region = Region::new_from_halfspace(HalfspaceType::Below(sphere));
+        let geometry = Geometry::new(vec![Cell::new(Some(1), region, None, None)], vec![]).unwrap();
+        let bare = Model::new(geometry.clone(), vec![], vec![]);
+        assert_eq!(bare.generation_runtime(Some(110.0)), Some(110.0));
+        let tallied = Model::new(geometry, vec![], vec![Arc::new(Tally::new())]);
+        let generation = tallied.generation_runtime(Some(110.0)).unwrap();
+        assert!((generation * (1.0 + 2.0 * PILOT_SHARE) - 110.0).abs() < 1e-9);
+        assert_eq!(tallied.generation_runtime(None), None);
+    }
+
     /// No nuclear data is read, so this runs anywhere.
     #[test]
     fn convergence_target_matching_no_tally_is_rejected() {

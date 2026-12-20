@@ -4161,7 +4161,7 @@ class Model:
                 most as long as the passes before it took for each of its
                 energy groups.
             threads: CPU worker threads (default: all cores).
-            max_runtime: Optional wall-time budget for the whole generation.
+            max_runtime: Optional wall-time budget for the whole call.
                 A float (seconds) or a ``(value, unit)`` tuple with unit
                 ``'s'``, ``'min'``, ``'h'``, ``'d'``, or ``'a'`` for a year
                 (annum), e.g. ``(5, 'min')``. The passes share it in the
@@ -4174,6 +4174,8 @@ class Model:
                 windows' gain against their generation: ``diagnose()`` says
                 when they pay for it in one run only below 1% relative error on
                 a tally (``analog_break_even``), and the generation prints it.
+                The generation then keeps to ``max_runtime / 1.1``, so the two
+                runs fit in the budget too.
             relative_error: Per-pass convergence target (default 0.1): a pass
                 stops once 95% of the window-mesh voxels that have scored, in
                 every energy group and particle field, reach this relative
