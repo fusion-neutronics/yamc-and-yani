@@ -412,6 +412,18 @@ def test_time_below_a_limit_already_met_is_zero():
     assert mat.time_below(mat.activity(units="Bq/g") * 2, "Bq/g") == 0.0
 
 
+def test_time_below_a_limit_reached_within_the_first_second():
+    mat = Material.from_atom_densities({"Po212": 1e-20})
+    start = mat.activity(units="Bq/cm3")
+    half_life = math.log(2) * 1e4 / start
+    assert mat.time_below(start / 2, "Bq/cm3") == pytest.approx(half_life, rel=1e-6)
+
+
+def test_stable_iron_is_clear_from_the_start():
+    iron = Material({"Fe56": 1.0}, density=7.87)
+    assert iron.time_to_clear("UK_LLW") == 0.0
+
+
 def test_time_below_reads_the_quantity_off_the_units():
     """A dose rate in Sv/h is effective dose, and the decay is the same."""
     mat = Material.from_atom_densities(_COBALT_IN_IRON)
