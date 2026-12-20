@@ -511,8 +511,10 @@ It reports:
 - a pass that stopped on its budget before converging (``generation_cut_short``);
 - window bins uncertain by more than 100% (``noisy_windows``, worst first in ``bins``);
 - for windows from importances, the model's tallies the importance pass never
-  scored, so the windows do not aim at them (``importance_unreached``: generate
-  longer, or give ``targets`` for a target behind a deep shield), and windows
+  scored, so the windows do not aim at them (``importance_unreached``, with
+  what lengthens the pass: on the automatic window mesh a particle budget,
+  ``total_particles``, since a longer ``max_runtime`` does not; or give
+  ``targets`` for a target behind a deep shield), and windows
   of which fewer than 10% of bins have an importance, the rest taking theirs
   from the weight that entered them (``importance_sparse``);
 - for the photon windows of a decay-photon model (``use_decay_photons=True``),
