@@ -546,6 +546,42 @@ pub const ANALOG_BREAK_EVEN_ERROR: f64 = 0.01;
 /// the windows are needed for.
 pub const ANALOG_PILOT_MAX_ERROR: f64 = 0.3;
 
+/// What lengthens the importance pass of the generation `report` describes,
+/// for `importance_unreached`. A pass bounded by particles runs to its share
+/// of them. Bounded by time, it runs as long as the flux passes took, for
+/// each of its energy groups, so a smaller `relative_error` lengthens it; on
+/// an automatic window mesh, though, it runs a few times as long as the
+/// mesh's probe, whose flux passes stop at a fixed error, so neither that
+/// nor a longer `max_runtime` changes it, while a particle budget does. On
+/// an iron block, a 60-minute `max_runtime` stopped after 27 s with the
+/// detectors at 74 to 114 cm unscored, as 15 minutes did, and
+/// `total_particles=1e6` scored them all in 26 s.
+fn unreached_suggestion(report: &crate::model::DeGVRReport) -> &'static str {
+    let by_particles = report
+        .importance
+        .as_ref()
+        .is_some_and(|p| p.stop_reason == crate::model::StopReason::TotalParticles);
+    let automatic_mesh = report
+        .mesh
+        .as_ref()
+        .is_some_and(|m| m.probe_shape.is_some());
+    if by_particles {
+        "Generate with more total_particles=, so the importance pass reaches them; for a \
+         target behind a deep shield, give targets=[cells] for local windows instead."
+    } else if automatic_mesh {
+        "On an automatic window mesh a longer max_runtime or a smaller relative_error does \
+         not lengthen the importance pass, which runs a few times as long as the mesh's \
+         probe: generate with total_particles= instead (each pass then runs to its share of \
+         the histories), or, for a target behind a deep shield, give targets=[cells] for \
+         local windows."
+    } else {
+        "Generate with a smaller relative_error= (the importance pass runs as long as the \
+         flux passes took, for each of its energy groups, within max_runtime) or with \
+         total_particles=, so the importance pass reaches them; for a target behind a deep \
+         shield, give targets=[cells] for local windows instead."
+    }
+}
+
 /// Findings from how windows were generated: `report` is the generation's,
 /// and `field` the index of `ww`'s particle in it.
 pub fn check_generation(
@@ -607,11 +643,7 @@ pub fn check_generation(
                             .collect::<Vec<_>>()
                             .join(", ")
                     ))
-                    .suggest(
-                        "Generate longer (max_runtime=) or with a smaller relative_error, so the \
-                         importance pass reaches them; for a target behind a deep shield, give \
-                         targets=[cells] for local windows instead.",
-                    )
+                    .suggest(unreached_suggestion(report))
                     .value("tallies", report.importance_unreached.len() as f64),
             );
         }
@@ -2360,6 +2392,39 @@ mod tests {
         assert!(!f[0].message.contains("  ") && !f[0].suggest.contains("  "));
         assert!(particles_without_windows(&[&ww], &[ParticleType::Neutron]).is_empty());
         assert!(particles_without_windows(&[], &[ParticleType::Photon]).is_empty());
+    }
+
+    #[test]
+    fn unreached_tallies_get_the_remedy_that_lengthens_their_pass() {
+        let pass = |stop: crate::model::StopReason| crate::model::DeGVRPass {
+            n_histories: 1000,
+            stop_reason: stop,
+            transport_secs: 1.0,
+            bin_relative_error: Vec::new(),
+            weight_window_counts: None,
+        };
+        let report = |stop, probe: Option<[usize; 3]>| {
+            let mut r = break_even_report((&[1.0], &[0.01]), 1.0, None, 1.0);
+            r.importance = Some(pass(stop));
+            r.mesh = Some(crate::model::WindowMeshAdaptation {
+                probe_shape: probe,
+                probe_seconds: if probe.is_some() { 4.0 } else { 0.0 },
+                gradient: None,
+                widths: [5.0; 3],
+                probe_guided: probe.is_some(),
+            });
+            r
+        };
+        use crate::model::StopReason::{MaxRuntime, TotalParticles};
+        let particles = unreached_suggestion(&report(TotalParticles, Some([21, 21, 19])));
+        assert!(particles.starts_with("Generate with more total_particles="));
+        let automatic = unreached_suggestion(&report(MaxRuntime, Some([21, 21, 19])));
+        assert!(automatic.contains("does not lengthen") && automatic.contains("total_particles="));
+        let given = unreached_suggestion(&report(MaxRuntime, None));
+        assert!(given.starts_with("Generate with a smaller relative_error="));
+        for s in [particles, automatic, given] {
+            assert!(!s.contains("  "), "{s}");
+        }
     }
 
     /// A generation's report with only what [`analog_break_even`] reads: the

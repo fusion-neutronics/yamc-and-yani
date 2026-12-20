@@ -123,6 +123,29 @@ at most 1.8 standard deviations, with or without the scatter aim, the
 direction lobes or windows blended between voxels. The tokamaks are not in
 this run.
 
+`n_iron` was rerun on commit `76a5790` with the default windows: two
+generations, each of about 310 CPU s on 16 threads, then three runs of 120 s
+on 16 threads on each. The figures of merit per CPU second were 4.9 and 6.5
+at 54 cm (52x and 70x analog's 0.094) and 0.41 and 0.37 at 94 cm, where three
+analog runs of 1,900 CPU s each scored one history between them. A 1% result
+at 94 cm now takes about 26,000 CPU s, against 310,000 at `ca03228`. The
+generation stops after about 25 s whatever its `max_runtime`, and its
+importance pass never scores the detectors at 74 cm and deeper
+(`importance_unreached`). Generations that did score them gained little for
+what they cost:
+
+| Generation | CPU s | 54 cm | 94 cm |
+|---|---|---|---|
+| default (`max_runtime`, 15 minutes) | 310 | 4.9, 6.5 | 0.41, 0.37 |
+| `total_particles=4e6` | 1,500 to 1,800 | 4.1, 3.8 | 0.63, 0.58 |
+| finer groups above 1 MeV, `total_particles=4e6` | 3,700 to 4,000 | 6.5, 6.6 | 0.84, 0.82 |
+| probe given its whole share of the 15 minutes (an experiment, not an option) | 12,400 | 5.5, 5.6 | 0.71, 0.94 |
+
+The finer groups were `energy_bins=[1e-5, 1e5, 1e6, 1.5e6, 2e6, 3e6, 4.5e6,
+7e6, 1e7, 2e7]` with `importance=True`. Windows aimed at the 94 cm detector
+alone did best at 54 cm (8.0 and 9.0) but were heavy-tailed at 94 cm, with a
+variance of the variance of up to 0.8.
+
 A straight duct is the case analog transport already does well: the particles
 that matter fly straight down it. There a 1% answer takes analog about 190 CPU
 seconds, less than generating windows does.

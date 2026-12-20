@@ -1905,8 +1905,9 @@ def test_importance_windows_say_which_tallies_they_could_not_reach():
     assert imp["peaks_lowered"] == 0
     assert imp["troughs_raised"] == 0
     assert imp["unresolved_raised"] >= 0
-    codes = [f["code"] for f in windows.diagnose()]
-    assert "importance_unreached" in codes
+    (unreached,) = [f for f in windows.diagnose() if f["code"] == "importance_unreached"]
+    # A generation bounded by particles is lengthened by more of them.
+    assert unreached["suggest"].startswith("Generate with more total_particles=")
 
 
 @requires_data
