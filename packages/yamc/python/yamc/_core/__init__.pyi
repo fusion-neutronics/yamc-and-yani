@@ -6286,7 +6286,7 @@ class SpringrepModel:
         The material tag of each solid, in solid id order.
         """
     def __new__(cls, step: bytes, cm_per_file_mm: builtins.float, material_tags: str | list[str], imprint: builtins.bool = True) -> SpringrepModel: ...
-    def mesh(self, tolerance: typing.Sequence[builtins.float], angular_tolerance: typing.Sequence[builtins.float], boundary_tags: dict[str, list[int] | str] | None = None, overlaps: builtins.str = 'error', contact_tolerance: typing.Optional[builtins.float] = None, fidelity_check: builtins.bool = True, threads: typing.Optional[builtins.int] = None) -> dict:
+    def mesh(self, tolerance: typing.Sequence[builtins.float], angular_tolerance: typing.Sequence[builtins.float], boundary_tags: dict[str, list[int] | str] | None = None, overlaps: builtins.str = 'error', contact_tolerance: typing.Optional[builtins.float] = None, fidelity_check: builtins.bool = True, threads: typing.Optional[builtins.int] = None, preserve_face_volumes: builtins.bool = True) -> dict:
         r"""
         Mesh every face once with yamm, check the mesh, and write it as Arrow.
         
@@ -6310,13 +6310,17 @@ class SpringrepModel:
                 which two solids count as touching. Defaults to twice the largest deflection.
             fidelity_check (bool): Compare the mesh with the CAD and list what is far off.
             threads (int | None): Threads for the meshing and its checks, or ``None`` for all.
+            preserve_face_volumes (bool): Move the vertices of each curved face and edge, by no
+                more than its deflection, so the face encloses its CAD volume. Off only to compare
+                against.
         
         Returns:
             dict: ``overlaps`` (``(solid_a, solid_b, depth_cm, exposure)``, 1-based, deeper than
             allowed), ``smaller_wins`` (``(low, high)`` pairs, ``high`` taking the overlap) with
             ``smaller_wins_lines``, ``problems`` (what the fidelity check found),
             ``contact_tolerance`` (cm, for a model not imprinted), ``folds_refined`` (faces meshed
-            again) and ``arrow``, the mesh as Arrow IPC bytes, or None when solids overlap and
+            again), ``face_volumes`` (what keeping the face volumes did, or None when it was off)
+            and ``arrow``, the mesh as Arrow IPC bytes, or None when solids overlap and
             ``overlaps`` is ``"error"``.
         """
 

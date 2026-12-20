@@ -14,20 +14,22 @@
 //! drawn in for a cadquery assembly, whose STEP export writes the numbers it was drawn with as
 //! millimetres.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::Instant;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use rayon::prelude::*;
-use springrep::geom::Surface;
+use springrep::geom::{Curve, Surface};
 use springrep::math::Vec3;
 use springrep::mesh::{edge_params, MeshOptions};
 use springrep::rays::Rays;
 use springrep::topo::{Brep, EdgeId, FaceId};
 use springrep::{boolean, measure, step};
 use yamm::mesher::{mesh_faces_scene, MeshMode, SceneFace, SceneFaceEdge};
+use yamt::mesh::face_volumes::{FaceVolumeMesh, FaceVolumeStats};
 
 use super::cad::{assemble_face_meshes, cad_mesh_to_arrow, on_threads};
 
@@ -53,6 +55,13 @@ const SEAM_WELD_REL_TOL: f64 = 1e-9;
 /// its spacing is worked out from.
 const MAX_GRID: usize = 256;
 const SPACING_SAMPLES: usize = 16;
+/// Points along each arc of edge between two mesh vertices, for the sliver between the arc and
+/// its chord. The sliver is close to a parabolic segment, whose area this resolves to about 1e-3
+/// of itself, far inside the mesh error.
+const ARC_SAMPLES: usize = 8;
+/// How far (relative to the model's size) a mesh vertex may lie from the edge point it was meshed
+/// at: the point comes back from the face's surface at its parameters, not from the curve.
+const EDGE_MATCH_REL_TOL: f64 = 1e-5;
 
 /// How each solid of the file is tagged.
 enum Tags {
@@ -99,6 +108,28 @@ struct SurfaceMesh {
     triangle_face_ids: Vec<u32>,
     triangle_surface_ids: Vec<u32>,
     face_surface_ids: Vec<(u32, u32)>,
+    /// The parameters each edge class was sampled at, which are its mesh vertices.
+    edge_params: Vec<Vec<f64>>,
+}
+
+/// What keeping each curved face's volume did: [`FaceVolumeStats`], the edges whose samples could
+/// not be matched to a chain of mesh vertices, the faces springrep could not integrate, and the
+/// time it took.
+struct FaceVolumeReport {
+    stats: FaceVolumeStats,
+    edges_unmatched: usize,
+    faces_integration_failed: usize,
+    seconds: f64,
+}
+
+/// An edge class whose mesh vertices were found: they move along it, and its arcs close each
+/// face's boundary off to the CAD.
+struct CadEdge<'a> {
+    curve: &'a Curve,
+    params: &'a [f64],
+    chain: Vec<u32>,
+    faces: Vec<u32>,
+    index: usize,
 }
 
 /// A STEP file read, tagged and (unless asked not to) imprinted by springrep, ready to mesh.
@@ -202,15 +233,19 @@ impl SpringrepModel {
     ///         which two solids count as touching. Defaults to twice the largest deflection.
     ///     fidelity_check (bool): Compare the mesh with the CAD and list what is far off.
     ///     threads (int | None): Threads for the meshing and its checks, or ``None`` for all.
+    ///     preserve_face_volumes (bool): Move the vertices of each curved face and edge, by no
+    ///         more than its deflection, so the face encloses its CAD volume. Off only to compare
+    ///         against.
     ///
     /// Returns:
     ///     dict: ``overlaps`` (``(solid_a, solid_b, depth_cm, exposure)``, 1-based, deeper than
     ///     allowed), ``smaller_wins`` (``(low, high)`` pairs, ``high`` taking the overlap) with
     ///     ``smaller_wins_lines``, ``problems`` (what the fidelity check found),
     ///     ``contact_tolerance`` (cm, for a model not imprinted), ``folds_refined`` (faces meshed
-    ///     again) and ``arrow``, the mesh as Arrow IPC bytes, or None when solids overlap and
+    ///     again), ``face_volumes`` (what keeping the face volumes did, or None when it was off)
+    ///     and ``arrow``, the mesh as Arrow IPC bytes, or None when solids overlap and
     ///     ``overlaps`` is ``"error"``.
-    #[pyo3(signature = (tolerance, angular_tolerance, boundary_tags=None, overlaps="error", contact_tolerance=None, fidelity_check=true, threads=None))]
+    #[pyo3(signature = (tolerance, angular_tolerance, boundary_tags=None, overlaps="error", contact_tolerance=None, fidelity_check=true, threads=None, preserve_face_volumes=true))]
     #[allow(clippy::too_many_arguments)]
     fn mesh<'py>(
         &self,
@@ -223,6 +258,7 @@ impl SpringrepModel {
         contact_tolerance: Option<f64>,
         fidelity_check: bool,
         threads: Option<usize>,
+        preserve_face_volumes: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         let n = self.parts.len();
         for (values, name) in [
@@ -265,6 +301,7 @@ impl SpringrepModel {
                     &overlaps,
                     contact_tolerance,
                     fidelity_check,
+                    preserve_face_volumes,
                 )
             })
         })??;
@@ -274,6 +311,27 @@ impl SpringrepModel {
         out.set_item("smaller_wins_lines", &meshed.smaller_wins_lines)?;
         out.set_item("problems", &meshed.problems)?;
         out.set_item("folds_refined", meshed.folds_refined)?;
+        match &meshed.face_volumes {
+            Some(r) => {
+                let d = PyDict::new(py);
+                let st = &r.stats;
+                for (key, n) in [
+                    ("edges_moved", st.edges_moved),
+                    ("edges_capped", st.edges_capped),
+                    ("edges_unmatched", r.edges_unmatched),
+                    ("faces_moved", st.faces_moved),
+                    ("faces_capped", st.faces_capped),
+                    ("faces_no_interior", st.faces_no_interior),
+                    ("faces_unmatched", st.faces_unmatched),
+                    ("faces_integration_failed", r.faces_integration_failed),
+                ] {
+                    d.set_item(key, n)?;
+                }
+                d.set_item("seconds", r.seconds)?;
+                out.set_item("face_volumes", d)?;
+            }
+            None => out.set_item("face_volumes", py.None())?,
+        }
         out.set_item("contact_tolerance", meshed.contact_tolerance)?;
         if !meshed.overlaps.is_empty() {
             out.set_item("arrow", py.None())?;
@@ -333,6 +391,8 @@ struct Meshed {
     contact_tolerance: Option<f64>,
     problems: Vec<String>,
     folds_refined: usize,
+    /// What keeping the face volumes did on the last meshing, when it was on.
+    face_volumes: Option<FaceVolumeReport>,
 }
 
 impl SpringrepModel {
@@ -343,6 +403,7 @@ impl SpringrepModel {
         overlaps: &str,
         contact_tolerance: Option<f64>,
         fidelity_check: bool,
+        preserve_face_volumes: bool,
     ) -> PyResult<Meshed> {
         let topo = self.topology();
         let (lin, ang) = self.cap_thin_solids(&topo, tolerance, angular_tolerance);
@@ -363,8 +424,12 @@ impl SpringrepModel {
         // tolerances, a fixed number of times, so the same inputs always give the same mesh.
         let mut folds_refined = 0;
         let mut refinement = 0;
+        let mut face_volumes = None;
         let (mesh, folds) = loop {
-            let mesh = self.mesh_surfaces(&topo, &face_tol)?;
+            let mut mesh = self.mesh_surfaces(&topo, &face_tol)?;
+            if preserve_face_volumes {
+                face_volumes = Some(self.preserve_face_volumes(&topo, &mut mesh, &face_tol)?);
+            }
             let folds = self.find_folds(&topo, &mesh);
             if folds.is_empty() || refinement == FOLD_REFINEMENTS {
                 break (mesh, folds);
@@ -466,6 +531,7 @@ impl SpringrepModel {
             contact_tolerance: contact,
             problems,
             folds_refined,
+            face_volumes,
         })
     }
 
@@ -675,6 +741,170 @@ impl SpringrepModel {
             triangle_face_ids,
             triangle_surface_ids,
             face_surface_ids,
+            edge_params: params,
+        })
+    }
+
+    /// Move the vertices of `mesh` so each curved face encloses the volume of its CAD face,
+    /// without adding a triangle.
+    ///
+    /// A chordal mesh inscribes a curved surface, so a curved solid comes out a few percent small,
+    /// and a flux through it low by as much. First the vertices inside each curved edge move
+    /// along its outward principal normal, all by one distance, until the polyline cuts off the
+    /// arc's area; then those inside each curved face move along their normal, until its facets
+    /// enclose what springrep's [`measure::face_volume`] gives, measured against the arcs its
+    /// boundary spans. A vertex moves for every face it is on, so the mesh stays watertight and
+    /// conformal, and none moves further than the deflection its face or edge was meshed at.
+    fn preserve_face_volumes(
+        &self,
+        topo: &Topology,
+        mesh: &mut SurfaceMesh,
+        face_tol: &[(f64, f64)],
+    ) -> PyResult<FaceVolumeReport> {
+        let start = Instant::now();
+        let err = |e: String| PyValueError::new_err(format!("keeping the face volumes: {e}"));
+        let mut fvm = FaceVolumeMesh::new(
+            mesh.vertices.clone(),
+            &mesh.triangles,
+            &mesh.triangle_face_ids,
+        )
+        .map_err(err)?;
+        let curved: Vec<u32> = fvm
+            .faces()
+            .iter()
+            .copied()
+            .filter(|&f| !topo.faces[f as usize - 1].planar)
+            .collect();
+        let (mut edges_unmatched, mut faces_integration_failed) = (0, 0);
+        if !curved.is_empty() {
+            let s = self.cm_per_file_mm;
+            let cm = |p: Vec3| [p.x * s, p.y * s, p.z * s];
+
+            // The edge classes of every face next to a curved one, with the faces each bounds. A
+            // seam, which bounds its face on both sides, lies inside it and stays put.
+            let mut on: BTreeMap<usize, (Vec<u32>, bool)> = BTreeMap::new();
+            for fid in fvm.neighbours(&curved) {
+                let f = &topo.faces[fid as usize - 1];
+                let part = &self.parts[f.part];
+                for &lp in &part.face(f.face).loops {
+                    for &c in &part.lp(lp).coedges {
+                        let k = topo.class_of[f.part][part.coedge(c).edge.index()];
+                        let (faces, seam) = on.entry(k).or_default();
+                        if faces.contains(&fid) {
+                            *seam = true;
+                        } else {
+                            faces.push(fid);
+                        }
+                    }
+                }
+            }
+
+            let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+            for p in &mesh.vertices {
+                for i in 0..3 {
+                    lo[i] = lo[i].min(p[i]);
+                    hi[i] = hi[i].max(p[i]);
+                }
+            }
+            let size = (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f64>().sqrt();
+            let tol = EDGE_MATCH_REL_TOL * size;
+            let mut edges: Vec<CadEdge> = Vec::new();
+            let mut by_chain: HashMap<Vec<u32>, usize> = HashMap::new();
+            for (k, (faces, seam)) in on {
+                let (p, e) = topo.classes[k];
+                let params = &mesh.edge_params[k];
+                let Some(curve) = &self.parts[p].edge(e).curve else {
+                    continue;
+                };
+                if seam || params.len() < 2 {
+                    continue;
+                }
+                let points: Vec<[f64; 3]> = params.iter().map(|&t| cm(curve.eval(t))).collect();
+                let Some(chain) = match_chain(&fvm, &faces, &points, tol) else {
+                    edges_unmatched += 1;
+                    continue;
+                };
+                // Without the imprint, two solids that touch have an edge each where they meet,
+                // and the weld can give both the same vertices: those are one edge here.
+                let reversed: Vec<u32> = chain.iter().rev().copied().collect();
+                if let Some(&i) = by_chain.get(&chain).or_else(|| by_chain.get(&reversed)) {
+                    for f in faces {
+                        if !edges[i].faces.contains(&f) {
+                            edges[i].faces.push(f);
+                        }
+                    }
+                    continue;
+                }
+                by_chain.insert(chain.clone(), edges.len());
+                edges.push(CadEdge {
+                    curve,
+                    params,
+                    chain,
+                    faces,
+                    index: 0,
+                });
+            }
+
+            for e in &mut edges {
+                let arcs = e
+                    .params
+                    .windows(2)
+                    .map(|w| {
+                        (0..=ARC_SAMPLES)
+                            .map(|j| {
+                                cm(e.curve
+                                    .eval(w[0] + (w[1] - w[0]) * j as f64 / ARC_SAMPLES as f64))
+                            })
+                            .collect()
+                    })
+                    .collect();
+                e.index = fvm.add_edge(e.chain.clone(), arcs).map_err(err)?;
+            }
+            for e in &edges {
+                if matches!(e.curve, Curve::Line(_)) || e.chain.len() < 3 {
+                    continue;
+                }
+                let outward: Vec<Option<[f64; 3]>> = e.params[1..e.params.len() - 1]
+                    .iter()
+                    .map(|&t| outward(e.curve, t))
+                    .collect();
+                let cap = e
+                    .faces
+                    .iter()
+                    .map(|&f| face_tol[f as usize - 1].0)
+                    .fold(f64::INFINITY, f64::min);
+                fvm.move_edge(e.index, &e.faces, &outward, cap)
+                    .map_err(err)?;
+            }
+
+            for &fid in &curved {
+                let Some(apex) = fvm.face_apex(fid).map_err(err)? else {
+                    continue;
+                };
+                let f = &topo.faces[fid as usize - 1];
+                let part = &self.parts[f.part];
+                let apex = Vec3::new(apex[0] / s, apex[1] / s, apex[2] / s);
+                // springrep takes the volume about the face's outward normal; the triangles are
+                // wound along the surface's parametric normal, which a reversed face points
+                // against.
+                let mut volume = measure::face_volume(part, f.face, apex) * s * s * s;
+                if part.face(f.face).reversed {
+                    volume = -volume;
+                }
+                if !volume.is_finite() {
+                    faces_integration_failed += 1;
+                    continue;
+                }
+                fvm.move_face(volume, face_tol[fid as usize - 1].0)
+                    .map_err(err)?;
+            }
+            mesh.vertices = fvm.vertices().to_vec();
+        }
+        Ok(FaceVolumeReport {
+            stats: fvm.stats().clone(),
+            edges_unmatched,
+            faces_integration_failed,
+            seconds: start.elapsed().as_secs_f64(),
         })
     }
 
@@ -1151,6 +1381,52 @@ impl SpringrepModel {
         separated.dedup();
         separated
     }
+}
+
+/// The mesh vertex at each of an edge's sample points (cm), among the boundary vertices of the
+/// faces it bounds: the nearest within `tol`. None unless every point has one and each two in a
+/// row share a mesh edge.
+fn match_chain(
+    fvm: &FaceVolumeMesh,
+    faces: &[u32],
+    points: &[[f64; 3]],
+    tol: f64,
+) -> Option<Vec<u32>> {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in points {
+        for i in 0..3 {
+            lo[i] = lo[i].min(p[i] - tol);
+            hi[i] = hi[i].max(p[i] + tol);
+        }
+    }
+    let mut near = fvm.boundary_points(faces, lo, hi);
+    near.sort_by(|a, b| a.1[0].total_cmp(&b.1[0]));
+    let chain = points
+        .iter()
+        .map(|p| {
+            let from = near.partition_point(|q| q.1[0] < p[0] - tol);
+            near[from..]
+                .iter()
+                .take_while(|q| q.1[0] <= p[0] + tol)
+                .map(|&(v, q)| ((0..3).map(|i| (q[i] - p[i]).powi(2)).sum::<f64>(), v))
+                .filter(|&(d, _)| d <= tol * tol)
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, v)| v)
+        })
+        .collect::<Option<Vec<u32>>>()?;
+    fvm.is_chain(&chain).then_some(chain)
+}
+
+/// The unit vector away from the centre of curvature of `curve` at `t`, or None where it is
+/// straight.
+fn outward(curve: &Curve, t: f64) -> Option<[f64; 3]> {
+    let (_, d1, d2) = curve.d2(t);
+    let speed_sq = d1.dot(d1);
+    let normal = d2 - d1 * (d2.dot(d1) / speed_sq);
+    let length = normal.norm();
+    // A NaN (a point where the curve stops) is no curvature either.
+    (length / speed_sq > 1e-12)
+        .then(|| [-normal.x / length, -normal.y / length, -normal.z / length])
 }
 
 fn positive(value: f64, name: &str) -> PyResult<()> {

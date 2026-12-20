@@ -23,6 +23,10 @@ from yamc._core import SpringrepModel
 _DEFAULT_TOLERANCE = 0.5
 _DEFAULT_ANGULAR_TOLERANCE = 0.2
 
+# Move vertices so every curved face's mesh encloses the CAD face's volume (see
+# SpringrepModel.mesh). Off only to compare against.
+_PRESERVE_FACE_VOLUMES = True
+
 # Where the CAD options yamc cannot honour yet are tracked.
 _TRACKING = "https://github.com/fusion-neutronics/yamc-and-yani/issues/205"
 
@@ -191,6 +195,7 @@ def _mesh_geometry_from_step(
         contact_tolerance=cm(contact_tolerance),
         fidelity_check=fidelity_check,
         threads=threads,
+        preserve_face_volumes=_PRESERVE_FACE_VOLUMES,
     )
 
     def name(sid):
@@ -257,10 +262,8 @@ def _mesh_geometry_from_step(
         implicit_complement_material=implicit_complement_material,
         graveyard_offset=cm(graveyard_offset),
     )
-    # No face is moved off the CAD to keep its volume yet (that needs springrep's per-face
-    # volume, tracked in #205), so there are no face-volume statistics to report.
     geometry = geometry._with_report(
-        {"overlaps": list(result["smaller_wins"]), "face_volumes": None}
+        {"overlaps": list(result["smaller_wins"]), "face_volumes": result["face_volumes"]}
     )
     if tet_volumes:
         geometry = geometry.add_tets(list(tet_volumes), target_edge_length, mesh_threads=mesh_threads)

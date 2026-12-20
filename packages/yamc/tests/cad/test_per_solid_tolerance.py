@@ -1,8 +1,8 @@
 """Per-solid tolerances: ``tolerance`` and ``angular_tolerance`` as a dict by solid id or tag.
 
 Each solid is meshed at its own values, a face two solids share at the finer of them, and an
-edge at the finest of its faces'. Coarser facets of a curved solid lose more of its volume, so a
-solid's volume error says how finely it was meshed.
+edge at the finest of its faces'. The triangles bounding a solid say how finely it was meshed:
+its volume does not, as each curved face is moved to its CAD volume.
 """
 
 import math
@@ -30,16 +30,20 @@ def _nested():
     return cq.Assembly().add(core, name="core").add(cq.Workplane().sphere(10).cut(core), name="shell")
 
 
-def _sphere_error(volume, radius):
-    return abs(volume - 4 / 3 * math.pi * radius**3) / (4 / 3 * math.pi * radius**3)
+def _triangles(geometry):
+    """The triangles bounding each volume."""
+    return [len(geometry.volume_triangle_indices(v)) for v in range(len(geometry.volume_names))]
 
 
 def test_each_solid_is_meshed_as_finely_as_it_asks():
+    """Each sphere gets the triangles it gets with its value for both."""
     geometry = yamc.MeshGeometry.from_cadquery(
         _apart(), {}, angular_tolerance={"fine": 0.05, "coarse": 0.4}
     )
-    fine, coarse = (_sphere_error(v, 5.0) for v in geometry.volume_measures)
-    assert fine < coarse / 10
+    fine = _triangles(yamc.MeshGeometry.from_cadquery(_apart(), {}, angular_tolerance=0.05))
+    coarse = _triangles(yamc.MeshGeometry.from_cadquery(_apart(), {}, angular_tolerance=0.4))
+    assert _triangles(geometry) == [fine[0], coarse[1]]
+    assert coarse[1] * 5 < fine[0]
 
 
 def test_solid_ids_and_material_tags_both_set_values():
@@ -79,10 +83,9 @@ def test_a_shared_face_is_meshed_at_the_finer_values_of_its_solids():
         _nested(), {}, angular_tolerance={"core": 0.4, "shell": 0.05}
     )
     assert core_fine.volume_measures[0] == shell_fine.volume_measures[0]
+    assert _triangles(core_fine)[0] == _triangles(shell_fine)[0]
     both_coarse = yamc.MeshGeometry.from_cadquery(_nested(), {}, angular_tolerance=0.4)
-    assert _sphere_error(core_fine.volume_measures[0], 5.0) < _sphere_error(
-        both_coarse.volume_measures[0], 5.0
-    ) / 10
+    assert _triangles(both_coarse)[0] * 5 < _triangles(core_fine)[0]
 
 
 def test_a_solid_given_two_values_is_refused():

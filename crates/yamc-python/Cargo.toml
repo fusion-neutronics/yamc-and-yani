@@ -68,9 +68,10 @@ yamm = { path = "../yamm", optional = true }
 # CAD (STEP reading and imprinting; yamm meshes). Pinned to a commit of springrep main,
 # which has STEP material reading (springcraft-ai/springrep#756), whole closed faces of
 # revolution bounded by a vertex loop (springcraft-ai/springrep#801), revolved faces whose
-# profile's parameter runs long (springcraft-ai/springrep#803) and balls with a cut in their
-# side (springcraft-ai/springrep#805), until a release has them.
-springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "87a91185993a2185d77b815b8c36f650db25c51a", optional = true }
+# profile's parameter runs long (springcraft-ai/springrep#803), balls with a cut in their side
+# (springcraft-ai/springrep#805) and a face's share of a solid's volume
+# (springcraft-ai/springrep#812), until a release has them.
+springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "d359c9f2e95bf037fccdb5c63655a45db421885a", optional = true }
 yani = { path = "../yani" }
 yani-transmute = { path = "../yani-transmute", features = ["arrow", "download"] }
 # Shared transmutation bindings. Its `entry-point` feature is left off, so only
