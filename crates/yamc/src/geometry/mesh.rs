@@ -15,6 +15,51 @@ use crate::geometry::backend::BoundaryHit;
 use crate::geometry::cell::Cell;
 use yamc_materials::material::Material;
 
+/// Hash the ordered mesh inputs, not the derived BVHs. Streaming the arrays
+/// keeps a large mesh out of the model fingerprint's JSON tree.
+pub(super) fn mesh_digest(mesh: &yamt::MeshGeometry) -> String {
+    use sha2::{Digest, Sha256};
+
+    let topo = &mesh.topology;
+    let mut hash = Sha256::new();
+    hash.update((topo.vertices.len() as u64).to_le_bytes());
+    for x in topo.vertices.as_flattened() {
+        hash.update(x.to_le_bytes());
+    }
+    for indices in [
+        topo.triangles.as_flattened(),
+        topo.tetrahedra.as_flattened(),
+        &topo.surface_tri_indices,
+    ] {
+        hash.update((indices.len() as u64).to_le_bytes());
+        for index in indices {
+            hash.update(index.to_le_bytes());
+        }
+    }
+    for volume in &topo.tet_volume_ids {
+        hash.update(volume.unwrap_or(u32::MAX).to_le_bytes());
+    }
+    hash.update(topo.num_surfaces.to_le_bytes());
+    for surface in 0..topo.num_surfaces {
+        let range = &topo.surface_tri_ranges[surface as usize];
+        hash.update(range.start.to_le_bytes());
+        hash.update(range.end.to_le_bytes());
+        let (forward, reverse) = topo.surface_volumes[surface as usize];
+        hash.update(forward.unwrap_or(u32::MAX).to_le_bytes());
+        hash.update(reverse.unwrap_or(u32::MAX).to_le_bytes());
+        hash.update([mesh.boundary_condition(surface) as u8]);
+    }
+    hash.update(mesh.contact_tolerance().unwrap_or(-1.0).to_le_bytes());
+    for pairs in [&topo.overlaps, &topo.separated] {
+        hash.update((pairs.len() as u64).to_le_bytes());
+        for (a, b) in pairs {
+            hash.update(a.to_le_bytes());
+            hash.update(b.to_le_bytes());
+        }
+    }
+    crate::variance_reduction::hex(&hash.finalize())
+}
+
 /// Mesh-based geometry backend.
 ///
 /// Each mesh volume becomes a [`Cell`] with the material looked up from
@@ -27,9 +72,8 @@ use yamc_materials::material::Material;
 // `MeshGeometry` wraps a `yamt::MeshGeometry` (BVH + triangulated surfaces)
 // that has no full JSON form. For the model *fingerprint* (combine_results)
 // it only needs a STABLE, identity-capturing summary -- not a round-trippable
-// encoding. `serialize` emits that summary (counts, AABB, per-volume measures
-// and material names): the same mesh fingerprints identically, geometrically
-// different meshes differ. `deserialize` still fails loudly -- a fingerprint
+// encoding. `serialize` records the mesh digest, material inputs and their
+// assignments. `deserialize` still fails loudly -- a fingerprint
 // summary cannot reconstruct a mesh, and no path round-trips a Mesh-variant
 // model from JSON.
 impl serde::Serialize for MeshGeometry {
@@ -39,23 +83,29 @@ impl serde::Serialize for MeshGeometry {
         let volume_materials: Vec<Option<&str>> = (0..topo.num_volumes)
             .map(|v| self.mesh.material_name(v))
             .collect();
-        let mut st = serializer.serialize_struct("MeshGeometry", 6)?;
+        let mut st = serializer.serialize_struct("MeshGeometry", 12)?;
         st.serialize_field("kind", "mesh")?;
+        st.serialize_field("mesh_digest", &mesh_digest(&self.mesh))?;
+        st.serialize_field("graveyard", &self.graveyard)?;
         st.serialize_field("num_volumes", &topo.num_volumes)?;
         st.serialize_field("global_aabb", &topo.global_aabb)?;
         st.serialize_field("volume_measures", &topo.volume_measures)?;
         st.serialize_field("volume_materials", &volume_materials)?;
         let fields = self.tet_fields();
+        // Record each input material once, without derived temperature slots.
+        // The fingerprint normalizes their ids just as for CSG materials.
+        let materials: Vec<_> = self.materials[..self.field_base()]
+            .iter()
+            .chain(fields.materials.iter().flat_map(|m| &m.materials))
+            .collect();
+        let slots: Vec<_> = self.cells.iter().map(|c| c.material_idx).collect();
+        st.serialize_field("materials", &materials)?;
+        st.serialize_field("cell_material_slots", &slots)?;
         st.serialize_field("tet_density_factors", &fields.density_factors)?;
         st.serialize_field("tet_temperatures", &fields.temperatures)?;
         st.serialize_field(
             "tet_materials",
-            &fields.materials.as_ref().map(|m| {
-                m.per_tet
-                    .iter()
-                    .map(|i| i.map(|i| m.materials[i as usize].get_material_id()))
-                    .collect::<Vec<_>>()
-            }),
+            &fields.materials.as_ref().map(|m| &m.per_tet),
         )?;
         st.end()
     }
