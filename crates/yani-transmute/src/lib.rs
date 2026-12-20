@@ -28,6 +28,7 @@ mod fission_yield_uncertainty;
 pub mod flux_uncertainty;
 mod gas;
 mod history_statistics;
+pub mod intake_dose;
 mod isomer_branching_uncertainty;
 mod joint_fit;
 mod material_transmute;

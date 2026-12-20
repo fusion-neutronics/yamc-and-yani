@@ -1754,6 +1754,62 @@ class Material:
             >>> activated.contact_dose(units='mSv/h')
             380728.0...
         """
+    def ingestion_dose(self, *, by_nuclide: builtins.bool = False, units: builtins.str = 'Sv') -> typing.Any:
+        r"""
+        Committed effective dose from swallowing the material.
+        
+        Each radionuclide's activity times its ingestion dose coefficient: the
+        committed effective dose to an adult member of the public per becquerel
+        swallowed, from ICRP Publication 72 as ICRP Publication 119 compiles
+        it. Where ICRP gives a nuclide more than one, for different gut
+        transfer factors or chemical forms, the largest is used, since an
+        activated material's chemical form is rarely known.
+        
+        ICRP gives no coefficient for any nuclide living under ten minutes, nor
+        for some that live longer. They add nothing, and a ``UserWarning``
+        names them when they hold 0.1% or more of the activity (whatever they
+        hold, with ``verbose`` ``"data_gaps"``).
+        
+        Args:
+            by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
+                of the total. Nuclides that contribute nothing are left out.
+            units (str): The unit of the result. A total, ``"Sv"`` (the
+                default) or a scaled one such as ``"mSv"``, is the dose from
+                swallowing all of the material and needs ``volume``. Per
+                volume, such as ``"Sv/cm3"``, needs nothing. Per mass, such as
+                ``"Sv/kg"`` or ``"uSv/g"``, needs only ``density``.
+        
+        Returns:
+            float | dict[str, float]: Committed effective dose in ``units``.
+        
+        Examples:
+            >>> activated.ingestion_dose(units="Sv/kg")
+            >>> activated.ingestion_dose(units="uSv/g", by_nuclide=True)
+        """
+    def inhalation_dose(self, *, by_nuclide: builtins.bool = False, units: builtins.str = 'Sv') -> typing.Any:
+        r"""
+        Committed effective dose from breathing the material in.
+        
+        As ``ingestion_dose``, with ICRP's inhalation dose coefficients for
+        particulates of 1 um activity median aerodynamic diameter, the size
+        ICRP recommends for members of the public. Where ICRP gives a nuclide
+        more than one, for its lung absorption types (F, M and S) or chemical
+        forms, the largest is used, since an activated material's chemical
+        form is rarely known.
+        
+        Args:
+            by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
+                of the total. Nuclides that contribute nothing are left out.
+            units (str): The unit of the result, as for ``ingestion_dose``:
+                ``"Sv"`` (the default) for breathing in all of the material,
+                or per volume or per mass, such as ``"uSv/g"``.
+        
+        Returns:
+            float | dict[str, float]: Committed effective dose in ``units``.
+        
+        Examples:
+            >>> activated.inhalation_dose(units="Sv/kg")
+        """
     def clearance_index(self, limit_set: builtins.str, *, metal: builtins.bool = False, apply_default_limit: builtins.bool = True, exclude_daughters: builtins.bool = True) -> ClearanceResult:
         r"""
         Clearance index of the current inventory against one regulatory limit set.
@@ -1845,7 +1901,9 @@ class Material:
         ``"MeV/s"``, and a contact dose rate for ``"Sv/h"`` (effective dose) or
         ``"Gy/h"`` (absorbed dose in air), with any SI prefix. The values are
         those ``activity``, ``decay_heat`` and ``contact_dose`` give (contact
-        dose with the tabulated build-up).
+        dose with the tabulated build-up). A sievert unit followed by
+        ``ingested`` or ``inhaled``, such as ``"uSv/g ingested"``, is the
+        committed dose ``ingestion_dose`` or ``inhalation_dose`` gives.
         
         The inventory is decayed exactly, on the configured transmutation
         chain, to whatever time it takes, so the answer does not depend on a
@@ -5305,6 +5363,9 @@ class TransmutationResults:
         contact dose rate for ``"Sv/h"`` (effective dose) or ``"Gy/h"``
         (absorbed dose in air), with any SI prefix. The values are those
         ``activity``, ``decay_heat`` and ``contact_dose`` give in those units.
+        A sievert unit followed by ``ingested`` or ``inhaled``, such as
+        ``"Sv/kg inhaled"``, ranks by the committed dose ``ingestion_dose`` or
+        ``inhalation_dose`` gives.
         
         Args:
             material_id: Material ID number.
@@ -6215,9 +6276,11 @@ def largest_contributors(materials: typing.Sequence[Material], units: builtins.s
     share rather than by value keeps a long-lived nuclide that carries the late
     tail of a cooling curve, however far below the starting total that tail is.
     The values are those ``activity``, ``decay_heat`` and ``contact_dose`` give
-    in those units (contact dose with the tabulated build-up). Every other
-    nuclide is summed into ``"other"``, so at every step the values add up to
-    the total.
+    in those units (contact dose with the tabulated build-up). A sievert unit
+    followed by ``ingested`` or ``inhaled``, such as ``"Sv/kg ingested"``, is
+    the committed dose ``ingestion_dose`` or ``inhalation_dose`` gives. Every
+    other nuclide is summed into ``"other"``, so at every step the values add up
+    to the total.
     
     Args:
         materials: One ``Material`` per step, such as

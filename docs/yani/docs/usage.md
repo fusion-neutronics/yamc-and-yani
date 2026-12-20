@@ -298,8 +298,8 @@ of the total at any step, and sums the rest into `"other"`, so the series still
 add up to the total at every step. Ranking by share rather than by value keeps
 a long-lived nuclide that carries the tail of a cooling curve, however far
 below the starting total that tail is. The unit picks what they are ranked by: activity
-(`"Bq"`, `"Ci"`, `"Bq/kg"`), decay heat (`"W"`, `"MeV/s"`) or contact dose rate
-(`"Gy/h"`, `"uSv/h"`):
+(`"Bq"`, `"Ci"`, `"Bq/kg"`), decay heat (`"W"`, `"MeV/s"`), contact dose rate
+(`"Gy/h"`, `"uSv/h"`) or intake dose (`"Sv/kg ingested"`, `"mSv inhaled"`):
 
 <!-- doctest: skip -->
 ```python
@@ -333,6 +333,7 @@ final.decay_photon_spectrum(units="1/(s cm3)")  # photons/s/cm3
 | --- | --- | --- | --- | --- |
 | `activity` | `"Bq"` | `"Bq/cm3"`, `"GBq/m3"` | `"Bq/g"`, `"Bq/kg"`, `"kBq/g"` | `"kBq"`, `"TBq"`, `"Ci"`, `"mCi"` |
 | `decay_heat` | `"W"` | `"W/cm3"`, `"MW/m3"` | `"W/g"`, `"W/kg"` | `"kW"`, `"MeV/s"` |
+| `ingestion_dose`, `inhalation_dose` | `"Sv"` | `"Sv/cm3"`, `"mSv/m3"` | `"uSv/g"`, `"Sv/kg"` | `"mSv"` |
 | `decay_photon_spectrum` | `"1/s"` | `"1/(s cm3)"` | `"1/(s kg)"` | |
 | `decay_photon_continua` | `"1/(s eV)"` | `"1/(s eV cm3)"` | `"1/(s eV kg)"` | |
 | `amount` | `"g"` | `"g/cm3"`, `"atoms/cm3"`, `"mol/cm3"` | `"g/kg"`, `"mol/kg"` | `"kg"`, `"atoms"`, `"mol"` |
@@ -418,6 +419,30 @@ neutrons it reads under it.
 
 The default quantity follows UKAEA-CCFE-RE(21)02, Appendix C.7.1. Bremsstrahlung from
 decay electrons is not modelled, so a strong beta emitter reads low at contact.
+
+`ingestion_dose()` and `inhalation_dose()` give the committed effective dose
+from swallowing or breathing in the material: each radionuclide's activity times
+its dose coefficient, the dose to an adult member of the public per becquerel
+taken in. The coefficients are ICRP Publication 72's, as ICRP Publication 119
+compiles them, with inhaled particles 1 µm across. They take units as
+`activity()` does, in sieverts:
+
+<!-- doctest: skip -->
+```python
+final.ingestion_dose()                  # Sv from swallowing all of it; needs volume
+final.ingestion_dose(units="uSv/g")     # per gram swallowed
+final.inhalation_dose(by_nuclide=True)  # dict[str, float], Sv per nuclide
+```
+
+ICRP gives some nuclides several coefficients, for gut transfer factors, lung
+absorption types or chemical forms. An activated material's chemical form is
+rarely known, so the largest is used. ICRP gives none for any nuclide living
+under ten minutes, nor for some that live longer. Those add nothing, and a
+`UserWarning` names them and the share of the activity they hold when it is
+0.1% or more, so a dose soon after shutdown says what it leaves out. Short-lived
+daughters are among them: in a Cs137 inventory Ba137m carries nearly as much
+activity as Cs137, and ICRP's Cs137 coefficient counts the Ba137m that grows in
+the body after the intake, not the Ba137m taken in with it.
 
 The decay photon line spectrum comes back as the `(x, p)` pair the source
 distributions take, in photons per second, so it feeds straight into a photon
@@ -638,14 +663,15 @@ one material, usually the one at shutdown. They decay its inventory exactly on
 the transmutation chain, to whatever time it takes, so the answer does not
 depend on the steps of a cooling schedule and is never cut off at the last of
 them. The unit picks the quantity, as for `largest_contributors`: Bq for
-activity, W for decay heat, Sv/h for effective contact dose and Gy/h for
-absorbed dose in air.
+activity, W for decay heat, Sv/h for effective contact dose, Gy/h for absorbed
+dose in air, and Sv followed by `ingested` or `inhaled` for an intake dose.
 
 <!-- doctest: skip -->
 ```python
 shutdown = material   # the material at shutdown, the irradiated step of step_materials()
 shutdown.time_below(10, "uSv/h", time_units="a")          # hands-on contact dose
 shutdown.time_below(12e3, "Bq/g", time_units="a")         # a specific activity
+shutdown.time_below(1e-3, "Sv/kg ingested", time_units="a")  # dose from a kilogram swallowed
 shutdown.time_to_clear("UK_EPR16_out_of_scope", time_units="a")
 ```
 
@@ -1115,9 +1141,11 @@ has `nuclide`, `value` in `units`, `share` of the material's total, and the
 `routes`, `produced` and `explained` of `get_production_routes()`.
 
 The unit picks the quantity: activity for `"Bq"`, `"Ci"` or `"Bq/kg"`, decay
-heat for `"W"` or `"W/kg"`, and contact dose rate for `"Sv/h"` (effective
-dose) or `"Gy/h"` (absorbed dose in air), each with any SI prefix. A total,
-`"Bq"` or `"W"`, needs the material's `volume`.
+heat for `"W"` or `"W/kg"`, contact dose rate for `"Sv/h"` (effective dose)
+or `"Gy/h"` (absorbed dose in air), and the committed dose of
+`ingestion_dose()` or `inhalation_dose()` for a sievert unit followed by the
+route, `"Sv/kg ingested"` or `"mSv inhaled"`, each with any SI prefix. A total,
+`"Bq"`, `"W"` or `"Sv ingested"`, needs the material's `volume`.
 
 ### Where in energy a rate came from
 

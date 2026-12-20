@@ -2711,6 +2711,9 @@ impl PyTransmutationResults {
     /// contact dose rate for ``"Sv/h"`` (effective dose) or ``"Gy/h"``
     /// (absorbed dose in air), with any SI prefix. The values are those
     /// ``activity``, ``decay_heat`` and ``contact_dose`` give in those units.
+    /// A sievert unit followed by ``ingested`` or ``inhaled``, such as
+    /// ``"Sv/kg inhaled"``, ranks by the committed dose ``ingestion_dose`` or
+    /// ``inhalation_dose`` gives.
     ///
     /// Args:
     ///     material_id: Material ID number.
@@ -2760,6 +2763,9 @@ impl PyTransmutationResults {
         else {
             return Ok(None);
         };
+        if let Some(state) = self.inner.get_material(material_id, step + 1) {
+            crate::intake_dose::warn_if_intake(py, units, &[state], &chain)?;
+        }
         let out = PyList::empty(py);
         for d in &found {
             let entry = PyDict::new(py);

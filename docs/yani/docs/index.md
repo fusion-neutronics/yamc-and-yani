@@ -4,9 +4,9 @@ YANI (Yet Another Nuclide Inventory) is an open-source inventory code for
 transmutation, activation and depletion.
 
 A material, an irradiation schedule and a neutron spectrum go in; nuclide
-inventories, activity, decay heat, contact dose, decay photon spectra,
-clearance indices and displacement damage (dpa) come out at every step, all
-through a Python API.
+inventories, activity, decay heat, contact dose, ingestion and inhalation
+dose, decay photon spectra, clearance indices and displacement damage (dpa) come
+out at every step, all through a Python API.
 
 Its sister code [YAMC](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) (Yet Another
 Monte Carlo) is a neutron and photon transport code for fusion that uses the same nuclear data and

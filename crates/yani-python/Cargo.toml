@@ -62,7 +62,7 @@ yani-decay = { path = "../yani-decay" }
 yamc-units = { path = "../yamc-units" }
 # Clearance indexes for Material. Only here, not in yani-decay, so the wasm
 # build and the transport crates do not carry the regulatory tables.
-radiological-material-clearance-finder = "0.2.2"
+radiological-material-clearance-finder = "0.2.3"
 
 # The library builder, which `generate_library` runs. Native only: it downloads
 # through the TLS client and runs NJOY, neither of which a Pyodide build has.

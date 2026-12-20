@@ -5,6 +5,7 @@ use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use std::collections::HashMap;
 use yamc_materials::material::Material;
 use yamc_nuclide::config::ChainUse;
+use yani_transmute::intake_dose::Intake;
 
 /// `s_alpha_beta` as given from Python: one name, a list of names, or a dict
 /// of name to bound fraction.
@@ -159,6 +160,36 @@ impl PyMaterial {
         self.internal
             .ensure_nuclides_loaded()
             .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    /// The body of ``ingestion_dose`` and ``inhalation_dose``.
+    fn intake_dose(
+        &self,
+        py: Python<'_>,
+        intake: Intake,
+        by_nuclide: bool,
+        units: &str,
+    ) -> PyResult<Py<PyAny>> {
+        let quantity = format!("{}_dose", intake.as_str());
+        let scale = self
+            .internal
+            .unit_scale("Sv", units, &quantity)
+            .map_err(PyValueError::new_err)?;
+        let atom_densities = self
+            .internal
+            .get_atoms_per_barn_cm()
+            .map_err(PyValueError::new_err)?;
+        let chain = crate::distribution::resolve_chain(ChainUse::Decay)?.chain;
+        crate::intake_dose::warn_uncovered(py, [&atom_densities], &chain, intake)?;
+        let doses =
+            yani_transmute::intake_dose::intake_dose(&atom_densities, scale, &chain, intake)
+                .by_nuclide;
+        if by_nuclide {
+            Ok(doses.into_pyobject(py)?.into_any().unbind())
+        } else {
+            let total = yani_decay::total(&doses);
+            Ok(total.into_pyobject(py)?.into_any().unbind())
+        }
     }
 }
 
@@ -1201,6 +1232,71 @@ impl PyMaterial {
         }
     }
 
+    /// Committed effective dose from swallowing the material.
+    ///
+    /// Each radionuclide's activity times its ingestion dose coefficient: the
+    /// committed effective dose to an adult member of the public per becquerel
+    /// swallowed, from ICRP Publication 72 as ICRP Publication 119 compiles
+    /// it. Where ICRP gives a nuclide more than one, for different gut
+    /// transfer factors or chemical forms, the largest is used, since an
+    /// activated material's chemical form is rarely known.
+    ///
+    /// ICRP gives no coefficient for any nuclide living under ten minutes, nor
+    /// for some that live longer. They add nothing, and a ``UserWarning``
+    /// names them when they hold 0.1% or more of the activity (whatever they
+    /// hold, with ``verbose`` ``"data_gaps"``).
+    ///
+    /// Args:
+    ///     by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
+    ///         of the total. Nuclides that contribute nothing are left out.
+    ///     units (str): The unit of the result. A total, ``"Sv"`` (the
+    ///         default) or a scaled one such as ``"mSv"``, is the dose from
+    ///         swallowing all of the material and needs ``volume``. Per
+    ///         volume, such as ``"Sv/cm3"``, needs nothing. Per mass, such as
+    ///         ``"Sv/kg"`` or ``"uSv/g"``, needs only ``density``.
+    ///
+    /// Returns:
+    ///     float | dict[str, float]: Committed effective dose in ``units``.
+    ///
+    /// Examples:
+    ///     >>> activated.ingestion_dose(units="Sv/kg")
+    ///     >>> activated.ingestion_dose(units="uSv/g", by_nuclide=True)
+    #[pyo3(signature = (*, by_nuclide=false, units="Sv"))]
+    fn ingestion_dose(&self, py: Python<'_>, by_nuclide: bool, units: &str) -> PyResult<Py<PyAny>> {
+        self.intake_dose(py, Intake::Ingestion, by_nuclide, units)
+    }
+
+    /// Committed effective dose from breathing the material in.
+    ///
+    /// As ``ingestion_dose``, with ICRP's inhalation dose coefficients for
+    /// particulates of 1 um activity median aerodynamic diameter, the size
+    /// ICRP recommends for members of the public. Where ICRP gives a nuclide
+    /// more than one, for its lung absorption types (F, M and S) or chemical
+    /// forms, the largest is used, since an activated material's chemical
+    /// form is rarely known.
+    ///
+    /// Args:
+    ///     by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
+    ///         of the total. Nuclides that contribute nothing are left out.
+    ///     units (str): The unit of the result, as for ``ingestion_dose``:
+    ///         ``"Sv"`` (the default) for breathing in all of the material,
+    ///         or per volume or per mass, such as ``"uSv/g"``.
+    ///
+    /// Returns:
+    ///     float | dict[str, float]: Committed effective dose in ``units``.
+    ///
+    /// Examples:
+    ///     >>> activated.inhalation_dose(units="Sv/kg")
+    #[pyo3(signature = (*, by_nuclide=false, units="Sv"))]
+    fn inhalation_dose(
+        &self,
+        py: Python<'_>,
+        by_nuclide: bool,
+        units: &str,
+    ) -> PyResult<Py<PyAny>> {
+        self.intake_dose(py, Intake::Inhalation, by_nuclide, units)
+    }
+
     /// Clearance index of the current inventory against one regulatory limit set.
     ///
     /// Each radionuclide's activity is divided by its limit in the set and the
@@ -1330,7 +1426,9 @@ impl PyMaterial {
     /// ``"MeV/s"``, and a contact dose rate for ``"Sv/h"`` (effective dose) or
     /// ``"Gy/h"`` (absorbed dose in air), with any SI prefix. The values are
     /// those ``activity``, ``decay_heat`` and ``contact_dose`` give (contact
-    /// dose with the tabulated build-up).
+    /// dose with the tabulated build-up). A sievert unit followed by
+    /// ``ingested`` or ``inhaled``, such as ``"uSv/g ingested"``, is the
+    /// committed dose ``ingestion_dose`` or ``inhalation_dose`` gives.
     ///
     /// The inventory is decayed exactly, on the configured transmutation
     /// chain, to whatever time it takes, so the answer does not depend on a
@@ -1358,11 +1456,18 @@ impl PyMaterial {
     ///     >>> shutdown.time_below(10, "uSv/h", time_units="a")
     ///     1.1...e+05
     #[pyo3(signature = (limit, units, *, time_units="s"))]
-    fn time_below(&self, limit: f64, units: &str, time_units: &str) -> PyResult<f64> {
+    fn time_below(
+        &self,
+        py: Python<'_>,
+        limit: f64,
+        units: &str,
+        time_units: &str,
+    ) -> PyResult<f64> {
         let chain = crate::distribution::resolve_chain(ChainUse::Decay)?.chain;
         let seconds =
             yani_transmute::cooling_time::time_below(&self.internal, limit, units, &chain)
                 .map_err(PyValueError::new_err)?;
+        crate::intake_dose::warn_if_intake(py, units, &[&self.internal], &chain)?;
         Ok(seconds * yamc_units::convert("s", time_units).map_err(PyValueError::new_err)?)
     }
 
