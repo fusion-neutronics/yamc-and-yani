@@ -1078,13 +1078,14 @@ mod tests {
 
     #[test]
     fn partial_overlap_passes_through_with_warning() {
-        let a = sim(
+        let mut a = sim(
             vec![
                 result_from_samples(tally("flux"), &[1.0, 2.0, 3.0], 2.0),
                 result_from_samples(tally("dose"), &[7.0, 9.0], 2.0),
             ],
             vec![run(1, "fp")],
         );
+        a.runs[0].transport_secs = Some(1.0);
         let b = sim(
             vec![result_from_samples(tally("flux"), &[4.0, 5.0], 3.0)],
             vec![run(2, "fp")],
@@ -1100,10 +1101,13 @@ mod tests {
         assert_eq!(dose.n_histories, 2);
         assert!((dose.elapsed_secs - 2.0).abs() < 1e-12);
         assert_eq!(dose.run_indices, vec![0]);
+        assert_eq!(c.seconds_per_history(dose).unwrap(), (0.5, "transport"));
         // flux merged across both runs.
         let flux = c.get_by_name("flux").unwrap();
         assert_eq!(flux.n_histories, 5);
         assert_eq!(flux.run_indices, vec![0, 1]);
+        // Only flux needs the second run, which lacks transport timing.
+        assert_eq!(c.seconds_per_history(flux).unwrap(), (1.0, "elapsed"));
         // combined results remain combinable: provenance concatenated.
         assert_eq!(c.runs.len(), 2);
     }

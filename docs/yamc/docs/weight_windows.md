@@ -1648,7 +1648,10 @@ diagnostics are not.
 **Is it worth it?** ``results.time_to_error(tally, 0.05, bins=...)`` projects
 the transport time for the chosen bins (for example the voxels of the region
 you care about) to reach a 5% relative error, from the 1/sqrt(N) fall of each
-bin's error and this run's transport time per history. It leaves out loading
+bin's error and this run's transport time per history. In combined results
+only the runs that scored the selected tally contribute time and histories.
+If any of those runs lacks transport timing, the projection uses their
+combined elapsed time instead. Transport time leaves out loading
 data and setting up, so a short trial run projects the same time as a long
 one, and it is the one number to compare windows, meshes and settings by: the
 smaller, the better. Add the generation's ``transport_time`` (above) to

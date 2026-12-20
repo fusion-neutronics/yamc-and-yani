@@ -194,6 +194,18 @@ def test_unique_pass_through_ids_round_trip_and_matching_tallies_still_pool():
     assert loaded[6].n_histories == loaded["B"].n_histories == 2000
 
 
+def test_time_to_error_counts_only_runs_that_scored_the_tally():
+    a = _void_flux_run(1, "A", 5)
+    b = _void_flux_run(2, "B", 6)
+    extra = _void_flux_run(3, "A", 5)
+    only_a = yamc.combine_results(a, extra)
+    with pytest.warns(UserWarning, match="not present in all"):
+        mixed = yamc.combine_results(a, b, extra)
+    for results in (mixed, yamc.TransportResults.from_arrow(mixed.to_arrow())):
+        assert results.time_to_error("A", 0.001) == only_a.time_to_error("A", 0.001)
+        assert results.time_to_error("B", 0.001) == b.time_to_error("B", 0.001)
+
+
 def test_runs_provenance_exposed():
     r = run(seed=9, particles=2_000)
     (info,) = r.runs
