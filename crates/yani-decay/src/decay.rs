@@ -58,7 +58,11 @@ pub fn activity_by_nuclide(
 pub fn total(by_nuclide: &HashMap<String, f64>) -> f64 {
     let mut names: Vec<&String> = by_nuclide.keys().collect();
     names.sort();
-    names.into_iter().map(|name| by_nuclide[name]).sum()
+    // From +0.0: `sum()` of nothing is -0.0, which a stable material's
+    // activity would then print as.
+    names
+        .into_iter()
+        .fold(0.0, |total, name| total + by_nuclide[name])
 }
 
 /// Total activity of a material inventory (Bq). See [`activity_by_nuclide`].
@@ -313,6 +317,13 @@ mod tests {
         assert_eq!(activity.len(), 1);
         assert!((activity["Mn56"] - expected).abs() < expected * 1e-12);
         assert!((activity_total(&densities, 2.0, &chain) - expected).abs() < expected * 1e-12);
+    }
+
+    #[test]
+    fn a_stable_inventory_totals_positive_zero() {
+        let stable = HashMap::from([("Fe56".to_string(), 8.4e-2)]);
+        let total = activity_total(&stable, 1.0, &test_chain());
+        assert!(total == 0.0 && total.is_sign_positive());
     }
 
     #[test]

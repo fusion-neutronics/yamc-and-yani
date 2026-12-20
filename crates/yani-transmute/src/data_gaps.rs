@@ -250,7 +250,7 @@ impl DataGaps {
 }
 
 /// How many names a summary line shows before it counts the rest.
-const SHOWN: usize = 3;
+pub(crate) const SHOWN: usize = 3;
 
 /// The share below which a gap is left out of the warning: of the activity at
 /// the end, for products of unknown fate, and of the fission rate, for fission

@@ -18,9 +18,11 @@ use crate::material::PyMaterial;
 /// share rather than by value keeps a long-lived nuclide that carries the late
 /// tail of a cooling curve, however far below the starting total that tail is.
 /// The values are those ``activity``, ``decay_heat`` and ``contact_dose`` give
-/// in those units (contact dose with the tabulated build-up). Every other
-/// nuclide is summed into ``"other"``, so at every step the values add up to
-/// the total.
+/// in those units (contact dose with the tabulated build-up). A sievert unit
+/// followed by ``ingested`` or ``inhaled``, such as ``"Sv/kg ingested"``, is
+/// the committed dose ``ingestion_dose`` or ``inhalation_dose`` gives. Every
+/// other nuclide is summed into ``"other"``, so at every step the values add up
+/// to the total.
 ///
 /// Args:
 ///     materials: One ``Material`` per step, such as
@@ -53,6 +55,7 @@ pub fn largest_contributors<'py>(
     let (kept, other) =
         yani_transmute::contributors::largest_contributors_in_units(&steps, units, &chain, count)
             .map_err(PyValueError::new_err)?;
+    crate::intake_dose::warn_if_intake(py, units, &steps, &chain)?;
     let out = PyDict::new(py);
     for (name, series) in kept {
         out.set_item(name, series)?;

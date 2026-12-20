@@ -40,6 +40,7 @@ pub mod element;
 pub mod file_io;
 pub mod group_structures;
 pub mod html_repr;
+pub mod intake_dose;
 pub mod library;
 pub mod material;
 pub mod particle;
