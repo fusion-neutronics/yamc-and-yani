@@ -1,17 +1,18 @@
 //! Arrow IPC save/load for `TransportResults`.
 //!
-//! File format (version 2, lossless):
+//! File format:
 //!
 //! - One Arrow IPC file per result set; plain IPC, externally readable
 //!   with pyarrow / polars.
 //! - One `RecordBatch` per tally with columns: `bin_index`, `mean`,
-//!   `standard_deviation`, `rel_err`, `m2`, `count`. `m2` is the raw Welford
+//!   `standard_deviation`, `rel_err`, `m2`, `m3`, `m4`, `count`. `m2` is the raw Welford
 //!   sum-of-squared-deviations: together with the history count it is
 //!   the exact merge state `combine_results` needs.
 //! - Schema-level metadata: format version, `yamc_version`, run-level
 //!   fields, the JSON-encoded run provenance list (`runs`), and per
 //!   tally the full JSON-encoded config (`tally.<i>.config`) plus
-//!   shape / dim_labels / counts / elapsed / run indices.
+//!   shape / dim_labels / counts / elapsed / run indices, aggregate moments,
+//!   score PDF and convergence history.
 //! - Units: the columns hold values per source particle, in the units of
 //!   `tally.<i>.units` (a JSON list, one per score). `tally.<i>.normalisation`
 //!   (JSON) holds the source strength and the units the result was converted
@@ -19,11 +20,9 @@
 //!   converted. One Arrow schema covers every tally of the file, so the units
 //!   live in the schema metadata rather than on the columns.
 //!
-//! The round trip is lossless: `from_arrow(to_arrow(r))` reproduces the
-//! in-memory result bit-for-bit, including the full `Tally` configs (via
-//! their serde form) and provenance, so loaded results remain fully
-//! combinable and lookups work exactly as on a fresh result. Files from
-//! older format versions are refused (no backwards compatibility).
+//! Per-bin and aggregate moments round-trip losslessly. Covariance products
+//! and nuclear-data replica sums are not stored. Older formats are refused:
+//! their per-bin data cannot recover correlations in the tally total.
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
@@ -56,7 +55,7 @@ const META_N_TALLIES: &str = "n_tallies";
 const META_RUNS: &str = "runs";
 
 /// Current on-disk format version. Readers refuse anything else.
-const FORMAT_VERSION: &str = "3";
+const FORMAT_VERSION: &str = "4";
 
 fn tally_schema() -> Schema {
     Schema::new(vec![
@@ -158,6 +157,21 @@ fn build_metadata(results: &TransportResults) -> Result<HashMap<String, String>,
                 .map_err(|e| format!("failed to serialize tally {i} normalisation: {e}"))?,
         );
         m.insert(format!("tally.{i}.n_histories"), r.n_histories.to_string());
+        m.insert(
+            format!("tally.{i}.aggregate"),
+            serde_json::to_string(&r.agg)
+                .map_err(|e| format!("failed to serialize tally {i} aggregate moments: {e}"))?,
+        );
+        m.insert(
+            format!("tally.{i}.score_pdf"),
+            serde_json::to_string(&r.score_pdf)
+                .map_err(|e| format!("failed to serialize tally {i} score PDF: {e}"))?,
+        );
+        m.insert(
+            format!("tally.{i}.convergence_history"),
+            serde_json::to_string(&r.convergence_history)
+                .map_err(|e| format!("failed to serialize tally {i} convergence history: {e}"))?,
+        );
         m.insert(
             format!("tally.{i}.elapsed_secs"),
             r.elapsed_secs.to_string(),
@@ -368,6 +382,9 @@ fn read_transport_results_ipc<R: std::io::Read + std::io::Seek>(
         };
 
         let get = |key: &str| meta.get(&format!("tally.{i}.{key}"));
+        let required = |key: &str| {
+            get(key).ok_or_else(|| format!("results file is missing {key} for tally {i}"))
+        };
         let shape = get("shape")
             .map(|s| parse_usize_list(s))
             .unwrap_or_else(|| vec![mean.len()]);
@@ -412,11 +429,14 @@ fn read_transport_results_ipc<R: std::io::Read + std::io::Seek>(
         }
         by_ptr.insert(Arc::as_ptr(&tally_arc) as usize, i);
 
-        let normalisation: crate::result::Normalisation =
-            serde_json::from_str(get("normalisation").ok_or_else(|| {
-                format!("results file is missing the normalisation for tally {i}")
-            })?)
+        let normalisation = serde_json::from_str(required("normalisation")?)
             .map_err(|e| format!("failed to parse tally {i} normalisation: {e}"))?;
+        let agg = serde_json::from_str(required("aggregate")?)
+            .map_err(|e| format!("failed to parse tally {i} aggregate moments: {e}"))?;
+        let score_pdf = serde_json::from_str(required("score_pdf")?)
+            .map_err(|e| format!("failed to parse tally {i} score PDF: {e}"))?;
+        let convergence_history = serde_json::from_str(required("convergence_history")?)
+            .map_err(|e| format!("failed to parse tally {i} convergence history: {e}"))?;
 
         let mut result = TallyResult {
             tally: tally_arc,
@@ -430,15 +450,11 @@ fn read_transport_results_ipc<R: std::io::Read + std::io::Seek>(
             total_count,
             figure_of_merit: Vec::new(),
             aggregate_figure_of_merit: 0.0,
-            // Aggregate moments / empirical PDF are not yet persisted to
-            // Arrow; a reloaded result reports them as empty.
-            agg: crate::welford::AggMoments::ZERO,
-            score_pdf: crate::welford::ScorePdf::default(),
-            // Nor is the covariance's merge state: a reloaded result carries
-            // none, and combining it with one that does is refused.
+            agg,
+            score_pdf,
             comoment: None,
             replicas: None,
-            convergence_history: Vec::new(),
+            convergence_history,
             shape,
             dim_labels,
             elapsed_secs: tally_elapsed,

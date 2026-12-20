@@ -361,9 +361,8 @@ impl PyTallyResult {
 
     /// Figure of merit of the tally total, ``1 / (aggregate_relative_error**2
     /// * elapsed_secs)``, so it keeps the correlation between bins that one
-    /// history scores together. Results without the per-history total
-    /// (results read back with ``from_arrow``) sum the per-bin variances
-    /// instead, which overstates it for a mesh tally.
+    /// history scores together. Results without the per-history total sum
+    /// the per-bin variances instead, which overstates it for a mesh tally.
     #[getter]
     pub fn aggregate_figure_of_merit(&self) -> f64 {
         self.inner.aggregate_figure_of_merit
@@ -1568,12 +1567,12 @@ impl PyTransportResults {
     /// Save to an Arrow IPC file at ``path``, or return the file's bytes
     /// when ``path`` is None (for a browser or Pyodide session).
     ///
-    /// The round trip is lossless: numeric data, the raw Welford merge
-    /// state (per-bin ``m2`` and history counts), shapes, the full
-    /// ``Tally`` configurations and the run provenance all survive, so a
-    /// reloaded result remains fully combinable via ``combine_results``.
-    /// The file is plain Arrow IPC, directly readable with
-    /// pyarrow/polars. Captured particle tracks are NOT serialized.
+    /// The file preserves per-bin and aggregate moments, the score PDF,
+    /// convergence history, tally configurations and run provenance. A
+    /// reloaded tally keeps the correlations in its total when pooled with
+    /// ``combine_results``. The file is plain Arrow IPC, directly readable
+    /// with pyarrow/polars. Captured tracks, covariance products and
+    /// nuclear-data replica sums are not serialized.
     ///
     /// Args:
     ///     path (str | os.PathLike | None): Where to write.

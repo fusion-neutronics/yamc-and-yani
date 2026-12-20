@@ -197,6 +197,17 @@ def test_arrow_roundtrip_lossless_and_combinable(tmp_path):
     for name in ("flux", "absorption"):
         assert combined_mem[name].mean == combined_load[name].mean
         assert combined_mem[name].m2 == combined_load[name].m2
+        for original, restored in ((r1[name], loaded[name]), (combined_mem[name], combined_load[name])):
+            assert restored.aggregate_mean == original.aggregate_mean
+            assert restored.aggregate_standard_deviation == original.aggregate_standard_deviation
+            assert restored.aggregate_variance_of_variance == original.aggregate_variance_of_variance
+            assert restored.aggregate_skewness == original.aggregate_skewness
+            assert restored.aggregate_tail_slope == original.aggregate_tail_slope
+            assert restored.score_pdf.counts == original.score_pdf.counts
+            assert restored.score_pdf.zero == original.score_pdf.zero
+            assert [p.mean for p in restored.convergence_history] == [
+                p.mean for p in original.convergence_history
+            ]
 
 
 def test_arrow_round_trips_through_bytes_with_no_file(tmp_path):

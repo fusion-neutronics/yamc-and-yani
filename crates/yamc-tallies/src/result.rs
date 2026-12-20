@@ -916,8 +916,7 @@ impl TallyResult {
         // per-history total, which keeps the correlation between bins that one
         // history scores together. Summing the per-bin variances as if the bins
         // were independent overstated it three to four times on a mesh tally.
-        // Results without the per-history total (results read back from
-        // Arrow) still fall back to that sum.
+        // Paths without per-history totals still fall back to that sum.
         let rel_total = if self.agg.n >= 2 {
             self.aggregate_relative_error()
         } else {
@@ -947,7 +946,7 @@ impl TallyResult {
 /// A snapshot of a tally's aggregate statistics at a point during the run,
 /// for convergence / trend inspection (statistics versus number of
 /// histories).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct ConvergencePoint {
     /// Source histories accumulated at this snapshot.
     pub n_histories: u64,

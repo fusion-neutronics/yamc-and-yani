@@ -16,7 +16,7 @@ arrow-ipc = { version = "60", optional = true }
 arrow-schema = { version = "60", optional = true }
 rustc-hash = "2"
 serde = { version = "1.0", features = ["derive", "rc"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 smallvec = "1"
 statrs = { version = "0.18", default-features = false }
 yamc-element = { path = "../yamc-element", default-features = false }
