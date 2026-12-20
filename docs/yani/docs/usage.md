@@ -298,7 +298,7 @@ of the total at any step, and sums the rest into `"other"`, so the series still
 add up to the total at every step. Ranking by share rather than by value keeps
 a long-lived nuclide that carries the tail of a cooling curve, however far
 below the starting total that tail is. The unit picks what they are ranked by: activity
-(`"Bq"`, `"Ci"`, `"Bq/kg"`), decay heat (`"W"`, `"MeV/s"`), contact dose rate
+(`"Bq"`, `"Ci"`, `"Bq/kg"`), decay heat (`"W"`, `"W/kg"`, `"MeV/s"`), contact dose rate
 (`"Gy/h"`, `"uSv/h"`) or intake dose (`"Sv/kg ingested"`, `"mSv inhaled"`):
 
 <!-- doctest: skip -->
@@ -666,6 +666,8 @@ depend on the steps of a cooling schedule and is never cut off at the last of
 them. The unit picks the quantity, as for `largest_contributors`: Bq for
 activity, W for decay heat, Sv/h for effective contact dose, Gy/h for absorbed
 dose in air, and Sv followed by `ingested` or `inhaled` for an intake dose.
+Use `W/kg` for decay heat per mass of material and `Gy/s` for absorbed
+contact dose rate in air. They have the same dimensions but measure different things.
 
 <!-- doctest: skip -->
 ```python

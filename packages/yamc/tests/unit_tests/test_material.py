@@ -432,6 +432,25 @@ def test_time_below_reads_the_quantity_off_the_units():
     assert mat.time_below(start / 10.0, "uSv/h") == pytest.approx(expected, rel=1e-5)
 
 
+@pytest.mark.parametrize("units", ["W/kg", "mW/g"])
+def test_specific_heat_limits_and_contributors_use_decay_heat(units):
+    mat = Material.from_atom_densities(_ACTIVATED_IRON)
+    heat = mat.decay_heat(units=units)
+    half_life = math.log(2) / _co60_decay_constant(mat)
+    assert mat.time_below(heat / 2, units) == pytest.approx(half_life, rel=1e-6)
+    assert yamc.largest_contributors([mat], units=units)["Co60"] == pytest.approx([heat])
+
+
+def test_heat_and_absorbed_contact_dose_are_distinct_despite_matching_dimensions():
+    mat = Material.from_atom_densities(_ACTIVATED_IRON)
+    results = mat.transmute(yamc.PulseSchedule([yamc.Cooldown(60)]))
+    cooled = results.get_material(mat.id, 1)
+    heat = results.get_dominant_nuclides(mat.id, 1, units="W/kg")
+    dose = results.get_dominant_nuclides(mat.id, 1, units="mGy/h")
+    assert heat[0]["value"] == pytest.approx(cooled.decay_heat(units="W/kg"))
+    assert dose[0]["value"] == pytest.approx(cooled.contact_dose(units="mGy/h"))
+
+
 def test_time_to_clear_is_when_the_index_decays_to_one():
     mat = Material.from_atom_densities(_ACTIVATED_IRON)
     index = mat.clearance_index("UK_EPR16_out_of_scope").index
