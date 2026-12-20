@@ -572,6 +572,8 @@ if report is not None:
     report["dropped"]          # channels that were not folded, with the reason
     report["unmodelled_mt5"]   # [(nuclide, share, reason)]: parents whose MT=5
                                # residuals the chain does not model
+    report["missing"]          # reactions no branching source splits, whose
+                               # product has an isomer
 ```
 
 A run refuses when the clipped or held production of its channels, each parent
@@ -585,6 +587,13 @@ evenly from the bottom of its grid and its own split above says otherwise (as
 JEFF-4.0 and ENDF/B-VIII.1 do for Ta181 ``(n,gamma)`` below 1 keV): the
 evaluation's own split is held below that point, and the run warns naming the
 library when the reaction is 0.1% or more of the material's removal.
+A reaction that no branching source gives a split for books every atom it makes
+to the product's ground state, and no split is taken from anywhere else, another
+library included. ``missing`` lists each such reaction whose product has an
+isomer in the decay data, with the ``product`` it was booked to, the
+``isomers`` it fed none of, its ``removal_share`` of the parent's removal and
+its ``material_share`` of the material's, and the run warns naming the branching
+sources when one is 0.1% or more of a material's removal.
 The step is the one that ends at ``times[step]``, as ``get_reaction_rates`` takes it, and a
 decay-only step gives empty lists.
 

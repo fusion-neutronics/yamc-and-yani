@@ -12,6 +12,7 @@ transmutation tests download theirs.
 """
 
 import time
+import warnings
 
 import pytest
 
@@ -74,7 +75,8 @@ def test_irdff_ii_is_refused_as_one_nuclide_s_source_too():
 
 
 def _nb93_report(sources):
-    """The branching report of a Nb93 foil under a 13.5-14.5 MeV group."""
+    """The branching report of a Nb93 foil under a 13.5-14.5 MeV group, and
+    the warnings its solve gave."""
     yani.neutron_cross_section_data = "endf-b8.1"
     yani.transmutation_decay_data = "endf-b8.1"
     yani.transmutation_reactions = "endf-b8.1"
@@ -83,8 +85,10 @@ def _nb93_report(sources):
     foil = yani.Material({"Nb93": 1.0}, density=8.57, temperature=294, volume=1.0)
     spectrum = yani.NeutronSource(energy=yani.sources.Histogram([1.35e7, 1.45e7], [1.0]))
     schedule = yani.PulseSchedule([yani.Pulse(rate=1.0e10, duration=(1, "h"), source=spectrum)])
-    results = _retrying_downloads(lambda: foil.transmute(schedule=schedule))
-    return results.get_branching_report(foil.id, 1)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        results = _retrying_downloads(lambda: foil.transmute(schedule=schedule))
+    return results.get_branching_report(foil.id, 1), [str(w.message) for w in caught]
 
 
 def _retrying_downloads(run, attempts=3, pause=10.0):
@@ -105,8 +109,10 @@ def _retrying_downloads(run, attempts=3, pause=10.0):
 def test_the_report_names_the_source_of_each_split():
     """IRDFF-II first: Nb93 (n,n') and (n,2n) take IRDFF-II's splits, on
     ENDF/B-VIII.1 totals, so the run says it is mixed. ENDF/B-VIII.1 alone: its
-    own (n,n') split, no (n,2n) isomer split (it evaluates none), one library."""
-    report = _nb93_report(["irdff-ii", "endf-b8.1"])
+    own (n,n') split and no (n,2n) split, as it evaluates none, so all of
+    (n,2n) goes to Nb92's ground state, none to its 10-day isomer, and the run
+    blames ENDF/B-VIII.1 rather than take IRDFF-II's split unasked."""
+    report, caught = _nb93_report(["irdff-ii", "endf-b8.1"])
     source = {(c["parent"], c["reaction"]): c["source"] for c in report["channels"]}
     assert source[("Nb93", "(n,n')")] == "irdff-ii"
     assert source[("Nb93", "(n,2n)")] == "irdff-ii"
@@ -114,10 +120,19 @@ def test_the_report_names_the_source_of_each_split():
     assert report["mixed"] is True
     nb93 = [c for c in report["channels"] if c["parent"] == "Nb93" and c["source"]]
     assert {c["cross_section_library"] for c in nb93} == {"endf-b8.1"}
+    assert ("Nb93", "(n,2n)") not in {(m["parent"], m["reaction"]) for m in report["missing"]}
+    assert not [w for w in caught if "Nb93 (n,2n) -> Nb92" in w]
 
-    report = _nb93_report("endf-b8.1")
+    report, caught = _nb93_report("endf-b8.1")
     source = {(c["parent"], c["reaction"]): c["source"] for c in report["channels"]}
     assert source[("Nb93", "(n,n')")] == "endf-b8.1"
     assert ("Nb93", "(n,2n)") not in source
     assert report["sources"] == ["endf-b8.1"]
     assert report["mixed"] is False
+    missing = {(m["parent"], m["reaction"]): m for m in report["missing"]}
+    n2n = missing[("Nb93", "(n,2n)")]
+    assert (n2n["product"], n2n["isomers"]) == ("Nb92", ["Nb92_m1"])
+    assert 1e-3 < n2n["material_share"] <= n2n["removal_share"] <= 1.0
+    [warning] = [w for w in caught if "gives no split" in w]
+    assert warning.startswith("the isomeric branching source endf-b8.1 gives no split for ")
+    assert "\n  Nb93 (n,2n) -> Nb92, none to Nb92_m1: " in warning

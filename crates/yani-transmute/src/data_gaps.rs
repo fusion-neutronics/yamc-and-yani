@@ -109,11 +109,19 @@ pub struct ChainGaps {
     pub fate_unknown: BTreeMap<String, Vec<String>>,
     /// Every nuclide with a fission reaction and no fission yields.
     pub without_yields: BTreeSet<String>,
+    /// Every isomer the decay data evaluates, by the name of its ground
+    /// state: what a reaction booked whole to that ground state left out (see
+    /// [`crate::missing_splits`]).
+    #[serde(default)]
+    pub isomers: BTreeMap<String, Vec<String>>,
 }
 
 impl ChainGaps {
     pub fn of(chain: &HashMap<String, ChainNuclide>) -> ChainGaps {
-        let mut gaps = ChainGaps::default();
+        let mut gaps = ChainGaps {
+            isomers: crate::missing_splits::isomers_by_ground(chain),
+            ..Default::default()
+        };
         for (name, nuc) in chain {
             if !nuc.decay_evaluated {
                 gaps.fate_unknown.entry(name.clone()).or_default();
@@ -406,7 +414,7 @@ fn is_level(name: &str) -> bool {
 }
 
 /// A share as a percentage, with as many figures as a small one needs.
-fn percent(share: f64) -> String {
+pub(crate) fn percent(share: f64) -> String {
     let p = share * 100.0;
     if p >= 1.0 {
         format!("{p:.1}%")

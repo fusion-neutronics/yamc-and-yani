@@ -31,6 +31,7 @@ mod history_statistics;
 mod isomer_branching_uncertainty;
 mod joint_fit;
 mod material_transmute;
+pub mod missing_splits;
 pub mod multigroup;
 pub mod n1s_uncertainty;
 pub mod nearest_correlation;

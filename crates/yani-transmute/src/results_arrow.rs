@@ -93,6 +93,9 @@ struct Meta {
     data_gaps: BTreeMap<u32, crate::data_gaps::DataGaps>,
     chain_gaps: Option<Arc<crate::data_gaps::ChainGaps>>,
     decay_library: Option<String>,
+    /// Absent from a file written before it was kept: read as none named.
+    #[serde(default)]
+    branching_sources: Vec<String>,
     /// How many per-step entries each material's reaction rates (and its
     /// removal rates, recorded with them) and source rates hold. A decay-only
     /// step's rate map is empty and writes no rows, so the lengths are kept
@@ -457,6 +460,7 @@ impl TransmutationResults {
             data_gaps: self.data_gaps.clone().into_iter().collect(),
             chain_gaps: self.chain_gaps().cloned(),
             decay_library: self.decay_library().map(str::to_string),
+            branching_sources: self.branching_sources().to_vec(),
             reaction_rate_steps: self
                 .reaction_rates
                 .iter()
@@ -682,7 +686,7 @@ impl TransmutationResults {
         results.product_screening = meta.product_screening.into_iter().collect();
         results.data_gaps = meta.data_gaps.into_iter().collect();
         results.processed = meta.processed;
-        results.restore_chain_record(meta.chain_gaps, meta.decay_library);
+        results.restore_chain_record(meta.chain_gaps, meta.decay_library, meta.branching_sources);
         results.detached = Some(Detached {
             chain_sha256: meta.chain_sha256,
             recorded: meta.nuclide_sources.clone(),
@@ -871,7 +875,11 @@ mod tests {
     /// Two materials, an irradiation then a cooldown, and the chain set.
     fn result() -> TransmutationResults {
         let mut results = TransmutationResults::new(vec![300.0, 3600.0]);
-        results.set_chain(chain(1.0), Some("endf-b8.1".to_string()));
+        results.set_chain(
+            chain(1.0),
+            Some("endf-b8.1".to_string()),
+            vec!["irdff-ii".to_string(), "endf-b8.1".to_string()],
+        );
         for id in [7, 3] {
             results.add_initial(
                 id,
@@ -922,11 +930,18 @@ mod tests {
         for id in [11, 12] {
             other.add_initial(id, material(&[("W186", 1.0e-3)]), vec![0.0; 3]);
             for _ in 0..3 {
-                other.add_step_rates(id, EdgeRates::new(), HashMap::new());
+                other.add_step_rates(
+                    id,
+                    EdgeRates::new(),
+                    HashMap::from([("W186".to_string(), 0.5)]),
+                );
                 other.add_step(id, material(&[("W186", 1.0e-3)]));
             }
         }
         original.absorb(other);
+        // The merged batch keeps its removal rates, which routes and the
+        // missing-split report divide by.
+        assert_eq!(original.reaction_losses[&12][2]["W186"], 0.5);
         let loaded =
             TransmutationResults::from_arrow_bytes(&original.to_arrow_bytes().expect("save"))
                 .expect("load");
@@ -937,6 +952,7 @@ mod tests {
             &loaded.own_timelines[&12]
         ));
         assert_eq!(loaded.own_timelines.len(), 2);
+        assert_eq!(loaded.reaction_losses, original.reaction_losses);
     }
 
     #[test]
@@ -962,6 +978,7 @@ mod tests {
             }
         }
         assert_eq!(loaded.decay_library(), original.decay_library());
+        assert_eq!(loaded.branching_sources(), original.branching_sources());
         assert_eq!(loaded.processed, original.processed);
         // And it saves to the same bytes, so a file is a fixed point.
         assert_eq!(loaded.to_arrow_bytes().expect("save again"), bytes);

@@ -1029,6 +1029,7 @@ if report is not None:
     channel["clipped_share"]     # of the parent's removal rate
     report["dropped"]            # channels that could not be folded, and why
     report["unmodelled_mt5"]     # (nuclide, share, reason) where MT=5's residuals are not modelled
+    report["missing"]            # reactions no branching source splits, whose product has an isomer
 ```
 
 A run refuses when the clipped or held production of its channels, each parent
@@ -1053,6 +1054,19 @@ A run warns, naming the library and the list, when such a reaction is 0.1% or
 more of a material's removal, and `yani.verbose = ["data_gaps"]` names every
 one. The fix is the evaluation's, and the warning says what to send its
 evaluators.
+
+A reaction that no branching source gives a split for books every atom it
+makes to the product's ground state. yani takes no split from anywhere else,
+another library included, so the inventory says what the libraries you named
+say. `missing` lists each such reaction whose product has an isomer in the
+decay data, with the `product` it was booked to, the `isomers` it fed none of,
+and its `removal_share` of the parent's removal and `material_share` of the
+material's. ENDF/B-VIII.1 evaluates no split for Nb93 (n,2n), so with it alone
+a niobium foil makes none of the 10-day Nb92 isomer that dosimetry measures;
+naming IRDFF-II first gives it one. A run warns, naming the branching sources,
+when such a reaction is 0.1% or more of a material's removal, and
+`yani.verbose = ["data_gaps"]` names every one. A product with no isomer in the
+decay data has nothing to split and is never listed.
 
 MT=5, `(n,anything)`, is the `(n,X)` reaction. The reactions subsection carries
 its products from the evaluation's MF=6 MT=5: each residual with its isomeric
@@ -1199,7 +1213,7 @@ Five module-level settings, read and written like attributes:
 | `transmutation_reactions` | which reaction on which nuclide gives which product, and its Q | which products exist to be made | none: a calculation that reads it is refused, naming the setting |
 | `transmutation_decay_data` | half-lives, decay modes, mean decay energies, photon lines | how the inventory decays and what it emits | none: a calculation that reads it is refused, naming the setting |
 | `transmutation_fission_yields` | fission product yields | what a fission makes | none: a calculation that reads it is refused, naming the setting; an irradiation reads it only when a material holds an actinide (Z of 90 or more) |
-| `transmutation_branch_ratios` | isomeric branching against incident energy | which product is left in a metastable state | no overlay, so every product lands in its ground state |
+| `transmutation_branch_ratios` | isomeric branching against incident energy | which product is left in a metastable state | no overlay: every product lands in its ground state, and a run warns where one has an isomer |
 
 Each takes a library keyword or a path, and each can point somewhere different,
 so a network can mix libraries by subsection: a TENDL reactions network

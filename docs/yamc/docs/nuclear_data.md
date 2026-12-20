@@ -32,7 +32,7 @@ libraries by particle and by subsection.
 | ``transmutation_reactions`` | which reaction on which nuclide gives which product, and its Q | which activation products exist to be made | no default: a calculation that reads it is refused |
 | ``transmutation_decay_data`` | half-lives, decay modes, mean decay energies, decay photon lines | how the inventory decays, and the photon source a shutdown dose rate transports | no default: a calculation that reads it is refused |
 | ``transmutation_fission_yields`` | fission product yields | what a fission makes | no default: a calculation that reads it is refused; an irradiation reads it only when a material holds an actinide (Z of 90 or more) |
-| ``transmutation_branch_ratios`` | isomeric branching against incident energy | which product is left in a metastable state | no overlay, so every product lands in its ground state |
+| ``transmutation_branch_ratios`` | isomeric branching against incident energy | which product is left in a metastable state | no overlay: every product lands in its ground state, and a run warns where one has an isomer |
 
 Only ``transmutation_branch_ratios`` has a default. The other five name the
 data a calculation reads, so nothing is downloaded from a library you did not
