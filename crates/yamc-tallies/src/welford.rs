@@ -179,7 +179,7 @@ pub fn relative_error_quantile(mut errors: Vec<f64>, q: f64) -> f64 {
 /// score, so tally-level variance-of-the-variance, skewness and kurtosis
 /// can be derived without any per-bin cost. `M2`/`M3`/`M4` are the summed
 /// central powers (not divided by n), matching the per-bin `m2` convention.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct AggMoments {
     pub n: u64,
     pub mean: f64,
@@ -295,7 +295,7 @@ pub const PDF_NBINS: usize = ((PDF_LOG_MAX - PDF_LOG_MIN) as usize) * PDF_BINS_P
 /// Number of largest history scores retained for the Hill tail-index fit.
 pub const PDF_TAIL_K: usize = 201;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ScorePdf {
     /// Per-bin counts (length [`PDF_NBINS`]); empty when no sampling
     /// occurred (e.g. the GPU path installs no per-history state).

@@ -73,9 +73,13 @@ def test_aggregate_fom_follows_the_per_history_total():
         lower_left=[-60, -60, -60], upper_right=[60, 60, 60], shape=[6, 6, 6]
     )
     model, run_kwargs = _build_model(tally=yamc.Tally(name="flux", mesh=mesh, scores=["flux"]))
-    r = model.simulate_transport(**run_kwargs)["flux"]
+    results = model.simulate_transport(**run_kwargs)
+    r = results["flux"]
     expected = 1.0 / (r.aggregate_relative_error**2 * r.elapsed_secs)
     assert r.aggregate_figure_of_merit == pytest.approx(expected, rel=1e-9)
+    loaded = yamc.TransportResults.from_arrow(results.to_arrow())["flux"]
+    assert loaded.aggregate_standard_deviation == r.aggregate_standard_deviation
+    assert loaded.aggregate_figure_of_merit == r.aggregate_figure_of_merit
 
 def _histories_needed(n, rel, vov):
     return max(n * (rel / 0.1) ** 2, n * vov / 0.1)

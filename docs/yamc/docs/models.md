@@ -216,7 +216,13 @@ FEniCSx.
 
 ### Saving and loading results
 
-A ``TransportResults`` object can be written to a single Arrow file and read back in any later session. The full per-bin statistics (mean, variance, history counts) and run provenance are preserved, so a loaded result behaves exactly like a fresh one for plotting, inspection, or [combining](#combining-results-from-separate-runs).
+A ``TransportResults`` object can be written to a single Arrow file and read
+back in a later session. Format 4 preserves per-bin and aggregate moments,
+the score histogram and tail samples, convergence history and run provenance.
+The error of a tally total keeps the correlations between bins, including
+when [combining](#combining-results-from-separate-runs) saved and fresh runs.
+Earlier files lack that information and must be regenerated. Captured tracks,
+covariance products and nuclear-data replica sums are not saved.
 
 <!-- doctest: skip -->
 ```python
@@ -267,8 +273,6 @@ The following are checked before combining, and any failure is a hard error:
 - same model: geometry, materials, source, physics settings and per-nuclide nuclear-data libraries (a library mismatch is reported per nuclide, e.g. ``n:Co58: "endf-b8.1" vs "fendl-3.2d"``);
 - same-name tallies must have identical configurations. Material, cell and surface filters are matched by the geometry objects their ids name, in bin order. Rebuilding the model with new ids still works. Surface tallies saved without surface-slot information cannot be pooled safely;
 - GPU-produced results are refused (the GPU path does not record the exact merge state).
-
-Results saved by yamc 0.16.2 still load and combine with each other. They do not combine with runs from 0.16.3 if the model is a CSG model with materials (the fingerprint now labels each material by its place in the geometry, not its id), or if a tally both runs have filters on materials (0.16.2 did not record which material each id names).
 
 Runs under weight windows saved by versions that hashed the windows' bounds as text do not combine with runs from later versions, which hash them as raw numbers, and the window fingerprints they recorded differ from what later versions compute for the same windows.
 
