@@ -70,9 +70,10 @@ yamm = { path = "../yamm", optional = true }
 # revolution bounded by a vertex loop (springcraft-ai/springrep#801), revolved faces whose
 # profile's parameter runs long (springcraft-ai/springrep#803), balls with a cut in their side
 # (springcraft-ai/springrep#805), a face's share of a solid's volume
-# (springcraft-ai/springrep#812) and spline faces that lie on each other over part of each
-# (springcraft-ai/springrep#818), until a release has them.
-springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "d51af0b3321f05ec33090e89654f5e88facb90e5", optional = true }
+# (springcraft-ai/springrep#812), spline faces that lie on each other over part of each
+# (springcraft-ai/springrep#818) and imprinting on more than one thread
+# (springcraft-ai/springrep#832), until a release has them.
+springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "7ae616bac3eb11cfbde4ad0926cd45286e0bee26", optional = true }
 yani = { path = "../yani" }
 yani-transmute = { path = "../yani-transmute", features = ["arrow", "download"] }
 # Shared transmutation bindings. Its `entry-point` feature is left off, so only
