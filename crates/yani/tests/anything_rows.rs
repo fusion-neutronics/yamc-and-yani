@@ -39,7 +39,7 @@ fn curve(target: &str, share: bool, lfs: i32, values: &[f64]) -> BranchCurve {
         } else {
             BranchQuantity::Multiplicity
         },
-        energy: vec![1.0e7, 2.0e7],
+        energy: vec![1.0e7, 2.0e7].into(),
         values: values.to_vec(),
         states: Arc::from(vec![BranchState {
             mt: 5,

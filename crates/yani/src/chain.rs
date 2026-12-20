@@ -146,8 +146,10 @@ pub struct BranchCurve {
     pub target: String,
     /// Whether `values` are yields (fractions) or partial cross sections.
     pub quantity: BranchQuantity,
-    /// Incident-neutron energy grid (eV), ascending.
-    pub energy: Vec<f64>,
+    /// Incident-neutron energy grid (eV), ascending. Shared, since an
+    /// evaluation tabulates most of its curves on a few grids: TENDL-2017's
+    /// 412,000 curves are on 33,000.
+    pub energy: Arc<[f64]>,
     /// Curve values on `energy`: fraction (Yield) or barns (CrossSection).
     pub values: Vec<f64>,
     /// The evaluated production states summed into this curve, in the order
@@ -213,7 +215,9 @@ pub struct BranchState {
 /// subsection, under the kind [`ANYTHING`](crate::reactions::ANYTHING): they
 /// are folded by the same rule, but come from the reaction library itself,
 /// so they are here whether or not a `branching/` subsection was supplied.
-/// The table is empty only when neither gives anything.
+/// The table is empty only when neither gives anything. Each is the very
+/// curve its reaction holds as its [`ChainReaction::multiplicity`], shared
+/// rather than copied, since TENDL-2017 has some 370,000 of them.
 ///
 /// The curves of a reaction come from one `branching/` subsection, its
 /// source, and several sources can be given in order (see
@@ -234,7 +238,7 @@ pub struct BranchState {
 /// over a source's blocks for a channel another source supplies.
 #[derive(Clone, Debug, Default)]
 pub struct BranchTable {
-    curves: HashMap<String, HashMap<String, Vec<BranchCurve>>>,
+    curves: HashMap<String, HashMap<String, Vec<Arc<BranchCurve>>>>,
     /// `channel_sources[parent][kind]`: which of `sources` supplied the
     /// channel's curves.
     channel_sources: HashMap<String, HashMap<String, usize>>,
@@ -284,12 +288,12 @@ impl BranchTable {
     }
 
     /// The per-final-state curves, `curves[parent][kind]`.
-    pub fn curves(&self) -> &HashMap<String, HashMap<String, Vec<BranchCurve>>> {
+    pub fn curves(&self) -> &HashMap<String, HashMap<String, Vec<Arc<BranchCurve>>>> {
         &self.curves
     }
 
     /// The curves, to add to or edit.
-    pub fn curves_mut(&mut self) -> &mut HashMap<String, HashMap<String, Vec<BranchCurve>>> {
+    pub fn curves_mut(&mut self) -> &mut HashMap<String, HashMap<String, Vec<Arc<BranchCurve>>>> {
         &mut self.curves
     }
 
@@ -1279,9 +1283,10 @@ fn overlay_branching_bounds<'a>(
     parent: &str,
     cn: &'a ChainNuclide,
     kind: &str,
-    curves: &'a [BranchCurve],
+    curves: &'a [Arc<BranchCurve>],
 ) -> HashMap<&'a str, f64> {
-    let well_formed = |c: &&BranchCurve| !c.energy.is_empty() && c.energy.len() == c.values.len();
+    let well_formed =
+        |c: &&Arc<BranchCurve>| !c.energy.is_empty() && c.energy.len() == c.values.len();
     // MT=5's split is assigned outright: a residual's is a share of the
     // reaction, at most one, and a light particle's is its multiplicity
     // folded over the spectrum, at most the largest value its curve takes.
@@ -1302,6 +1307,7 @@ fn overlay_branching_bounds<'a>(
             .iter()
             .filter(well_formed)
             .filter(|c| c.quantity == BranchQuantity::CrossSection && c.target != parent)
+            .map(|c| &**c)
             .collect()
     } else {
         let quantity = if curves
@@ -1316,6 +1322,7 @@ fn overlay_branching_bounds<'a>(
             .iter()
             .filter(well_formed)
             .filter(|c| c.quantity == quantity)
+            .map(|c| &**c)
             .collect()
     };
     let negative = selected.iter().any(|c| c.values.iter().any(|&v| v < 0.0));
@@ -2115,15 +2122,15 @@ mod tests {
         quantity: BranchQuantity,
         energy: &[f64],
         values: &[f64],
-    ) -> BranchCurve {
-        BranchCurve {
+    ) -> Arc<BranchCurve> {
+        Arc::new(BranchCurve {
             target: target.to_string(),
             quantity,
-            energy: energy.to_vec(),
+            energy: energy.into(),
             values: values.to_vec(),
             states: Default::default(),
             normalisation: None,
-        }
+        })
     }
 
     /// Li6 capture split 3:1 between Li7 and a metastable the loader grafted
@@ -2213,13 +2220,15 @@ mod tests {
         let li6 = chain.get_mut("Li6").unwrap();
         std::sync::Arc::make_mut(&mut li6.reactions)[0].branching = 0.9;
         std::sync::Arc::make_mut(&mut li6.reactions)[1].branching = 0.1;
-        branch
-            .curves_mut()
-            .get_mut("Li6")
-            .unwrap()
-            .get_mut("(n,gamma)")
-            .unwrap()[0]
-            .values = vec![1.0, 1.0];
+        Arc::make_mut(
+            &mut branch
+                .curves_mut()
+                .get_mut("Li6")
+                .unwrap()
+                .get_mut("(n,gamma)")
+                .unwrap()[0],
+        )
+        .values = vec![1.0, 1.0];
         let bounds = overlay_branching_bounds(
             "Li6",
             &chain["Li6"],
@@ -2278,8 +2287,8 @@ mod tests {
             .unwrap()
             .get_mut("(n,gamma)")
             .unwrap();
-        curves[0].values = vec![2.0, 2.0];
-        curves[1].values = vec![-1.0, -1.0];
+        Arc::make_mut(&mut curves[0]).values = vec![2.0, 2.0];
+        Arc::make_mut(&mut curves[1]).values = vec![-1.0, -1.0];
         let bounds = overlay_branching_bounds(
             "Li6",
             &chain["Li6"],

@@ -88,6 +88,13 @@ fn col<'a, T: 'static>(batch: &'a RecordBatch, name: &str) -> Result<&'a T, Box<
     })
 }
 
+/// The one copy of `energy` the chain holds, matched bit for bit against the
+/// grids already in `grids`: see [`BranchCurve::energy`].
+fn shared_grid(energy: Vec<f64>, grids: &mut HashMap<Vec<u64>, Arc<[f64]>>) -> Arc<[f64]> {
+    let bits = energy.iter().map(|e| e.to_bits()).collect();
+    Arc::clone(grids.entry(bits).or_insert_with(|| energy.into()))
+}
+
 /// Row `i` of a nullable float column, `None` where the row is null.
 fn f64_at(column: &Float64Array, i: usize) -> Option<f64> {
     (!column.is_null(i)).then(|| column.value(i))
@@ -549,6 +556,7 @@ fn read_sources(batch: &RecordBatch) -> Result<Vec<(String, DecaySource)>, Box<d
 /// states included. Anything else on such a row (a curve on another kind, a
 /// multiplicity with no energies, a target with no curve) is not something the
 /// converter writes, and is refused rather than guessed at.
+#[allow(clippy::too_many_arguments)]
 fn anything_curve(
     parent: &str,
     kind: &str,
@@ -557,6 +565,7 @@ fn anything_curve(
     values: Option<Vec<f64>>,
     lip: Option<i32>,
     share: Option<bool>,
+    grids: &mut HashMap<Vec<u64>, Arc<[f64]>>,
 ) -> Result<Option<BranchCurve>, Box<dyn Error>> {
     let here = || format!("reactions/reactions.arrow: {parent} {kind} -> {target:?}");
     if kind != ANYTHING {
@@ -614,7 +623,7 @@ fn anything_curve(
         } else {
             BranchQuantity::Multiplicity
         },
-        energy,
+        energy: shared_grid(energy, grids),
         values,
         states: Arc::from(vec![state]),
         normalisation: None,
@@ -1094,7 +1103,8 @@ pub fn parse_chain_parts_from_bytes(
     // The `(n,X)` rows' multiplicities are collected here and become curves of
     // the branching table below, which is what the solve folds; see
     // `anything_curve`.
-    let mut anything_curves: Vec<(String, BranchCurve)> = Vec::new();
+    let mut anything_curves: Vec<(String, Arc<BranchCurve>)> = Vec::new();
+    let mut grids: HashMap<Vec<u64>, Arc<[f64]>> = HashMap::new();
     if let Some(bytes) = parts.reactions.get("reactions.arrow") {
         for batch in read_section_bytes(
             bytes,
@@ -1124,10 +1134,11 @@ pub fn parse_chain_parts_from_bytes(
                     nullable_list(multiplicities, i)?,
                     lip,
                     share,
+                    &mut grids,
                 )?
                 .map(Arc::new);
                 if let Some(curve) = &multiplicity {
-                    anything_curves.push((parent.to_string(), (**curve).clone()));
+                    anything_curves.push((parent.to_string(), Arc::clone(curve)));
                 }
                 let nuc = ensure_nuclide(&mut chain, parent);
                 Arc::make_mut(&mut nuc.reactions).push(ChainReaction {
@@ -1255,7 +1266,15 @@ pub fn parse_chain_parts_from_bytes(
             .push(curve);
     }
     for section in &parts.branching {
-        overlay_branching(&mut chain, &mut branch_table, section)?;
+        overlay_branching(&mut chain, &mut branch_table, section, &mut grids)?;
+    }
+    // Each list grew a row at a time, so up to half of it was spare capacity,
+    // which a cached chain would hold for the life of the process.
+    for nuc in chain.values_mut() {
+        if nuc.reactions.capacity() > nuc.reactions.len() {
+            Arc::make_mut(&mut nuc.reactions).shrink_to_fit();
+        }
+        nuc.decays.shrink_to_fit();
     }
 
     Ok((chain, branch_table))
@@ -1274,6 +1293,7 @@ fn overlay_branching(
     chain: &mut HashMap<String, ChainNuclide>,
     table: &mut BranchTable,
     section: &BranchingSection,
+    grids: &mut HashMap<Vec<u64>, Arc<[f64]>>,
 ) -> Result<(), Box<dyn Error>> {
     let Some(bytes) = section.files.get("branching.arrow") else {
         return Err(format!(
@@ -1432,21 +1452,22 @@ fn overlay_branching(
                 .find(|c| c.target == target && c.quantity == quantity)
             {
                 Some(existing) => {
+                    let existing = Arc::make_mut(existing);
                     let (e, v) = sum_curves(&existing.energy, &existing.values, &energy, &values);
-                    existing.energy = e;
+                    existing.energy = shared_grid(e, grids);
                     existing.values = v;
                     let mut merged = existing.states.to_vec();
                     merged.extend(states);
                     existing.states = merged.into();
                 }
-                None => curves.push(BranchCurve {
+                None => curves.push(Arc::new(BranchCurve {
                     target,
                     quantity,
-                    energy,
+                    energy: shared_grid(energy, grids),
                     values,
                     states: states.into(),
                     normalisation,
-                }),
+                })),
             }
         }
     }

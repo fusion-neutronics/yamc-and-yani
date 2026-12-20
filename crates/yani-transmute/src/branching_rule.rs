@@ -61,8 +61,8 @@
 //! model MT=5's residuals at all, the rate is reported, and a warning above the
 //! tolerance is returned by `unmodelled_mt5_warning`; the solve continues.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use yamc_nuclide::reaction::Reaction;
 use yani::{BranchCurve, BranchQuantity};
@@ -192,7 +192,7 @@ pub enum Denominator {
 }
 
 /// One parent's list for one reaction kind, as the converter recorded it.
-pub(crate) struct ListRule<'a> {
+pub(crate) struct ListRule {
     pub(crate) parent: String,
     pub(crate) kind: String,
     /// The transport MT whose cross section is the list's total.
@@ -202,19 +202,16 @@ pub(crate) struct ListRule<'a> {
     /// The list names the product's ground state.
     pub(crate) complete: bool,
     pub(crate) denominator: Denominator,
-    /// The listed curves, in the order the branching table holds them:
-    /// borrowed from the table on the multigroup path, owned by the tally.
-    pub(crate) curves: Vec<Cow<'a, BranchCurve>>,
+    /// The listed curves, in the order the branching table holds them, and
+    /// shared with it.
+    pub(crate) curves: Vec<Arc<BranchCurve>>,
     /// Whether each curve makes a product: every curve but the `(n,n')`
     /// ground self row, which leaves the parent as it was.
     pub(crate) produces: Vec<bool>,
     /// MF=9 curves passed over because the same reaction has MF=10 partials.
-    pub(crate) passed_over: Vec<Cow<'a, BranchCurve>>,
+    pub(crate) passed_over: Vec<Arc<BranchCurve>>,
     /// The union of the curves' grids, ascending and deduplicated.
     pub(crate) nodes: Vec<f64>,
-    /// The lowest first energy and the lowest last energy over the curves.
-    first: f64,
-    last: f64,
     /// Where the listed values most exceed the evaluation's own total
     /// (`mf3_cross_section`), for a list whose values are not normalised:
     /// `(energy [eV], ratio)`. `None` when nowhere above it, or unstated.
@@ -295,7 +292,7 @@ pub(crate) fn well_formed(c: &BranchCurve) -> bool {
     !c.energy.is_empty() && c.energy.len() == c.values.len()
 }
 
-impl<'a> ListRule<'a> {
+impl ListRule {
     /// The list for `(parent, kind)`, or `None` when it has no usable curve.
     ///
     /// Refuses a list whose curves carry no converter facts, since what a
@@ -305,13 +302,13 @@ impl<'a> ListRule<'a> {
     pub(crate) fn new(
         parent: &str,
         kind: &str,
-        curves: &'a [BranchCurve],
-    ) -> Result<Option<ListRule<'a>>, String> {
-        let partials: Vec<&BranchCurve> = curves
+        curves: &[Arc<BranchCurve>],
+    ) -> Result<Option<ListRule>, String> {
+        let partials: Vec<&Arc<BranchCurve>> = curves
             .iter()
             .filter(|c| well_formed(c) && c.quantity == BranchQuantity::CrossSection)
             .collect();
-        let yields: Vec<&BranchCurve> = curves
+        let yields: Vec<&Arc<BranchCurve>> = curves
             .iter()
             .filter(|c| well_formed(c) && c.quantity == BranchQuantity::Yield)
             .collect();
@@ -354,7 +351,7 @@ impl<'a> ListRule<'a> {
         }
         let complete = complete.unwrap_or(false);
         let held = if is_yield && kind != ANYTHING {
-            even_split_end(&chosen)
+            even_split_end(&chosen.iter().map(|c| Arc::as_ref(c)).collect::<Vec<_>>())
         } else {
             None
         };
@@ -402,14 +399,9 @@ impl<'a> ListRule<'a> {
             .collect();
         nodes.sort_by(f64::total_cmp);
         nodes.dedup();
-        let first = chosen
-            .iter()
-            .map(|c| c.energy[0])
-            .fold(f64::INFINITY, f64::min);
-        let last = chosen
-            .iter()
-            .map(|c| c.energy[c.energy.len() - 1])
-            .fold(f64::INFINITY, f64::min);
+        // The curves mostly share one grid, so the union is a small part of
+        // what was collected: TENDL-2017's lists would keep some 90 MiB spare.
+        nodes.shrink_to_fit();
         let bounds = chosen
             .iter()
             .map(|c| {
@@ -430,15 +422,13 @@ impl<'a> ListRule<'a> {
             curves: chosen
                 .into_iter()
                 .map(|c| match held {
-                    Some(k) => Cow::Owned(held_below(c, k)),
-                    None => Cow::Borrowed(c),
+                    Some(k) => Arc::new(held_below(c, k)),
+                    None => Arc::clone(c),
                 })
                 .collect(),
             produces,
-            passed_over: passed_over.into_iter().map(Cow::Borrowed).collect(),
+            passed_over: passed_over.into_iter().map(Arc::clone).collect(),
             nodes,
-            first,
-            last,
             own_total_excess: None,
             emits: false,
             bounds,
@@ -464,9 +454,9 @@ impl<'a> ListRule<'a> {
     pub(crate) fn particles(
         parent: &str,
         kind: &str,
-        curves: &'a [BranchCurve],
-    ) -> Option<ListRule<'a>> {
-        let chosen: Vec<&BranchCurve> = curves
+        curves: &[Arc<BranchCurve>],
+    ) -> Option<ListRule> {
+        let chosen: Vec<&Arc<BranchCurve>> = curves
             .iter()
             .filter(|c| well_formed(c) && c.quantity == BranchQuantity::Multiplicity)
             .collect();
@@ -479,14 +469,7 @@ impl<'a> ListRule<'a> {
             .collect();
         nodes.sort_by(f64::total_cmp);
         nodes.dedup();
-        let first = chosen
-            .iter()
-            .map(|c| c.energy[0])
-            .fold(f64::INFINITY, f64::min);
-        let last = chosen
-            .iter()
-            .map(|c| c.energy[c.energy.len() - 1])
-            .fold(f64::INFINITY, f64::min);
+        nodes.shrink_to_fit();
         Some(ListRule {
             parent: parent.to_string(),
             kind: kind.to_string(),
@@ -499,11 +482,9 @@ impl<'a> ListRule<'a> {
                 .map(|c| nucleon_bound(parent, &c.target))
                 .collect(),
             produces: vec![true; chosen.len()],
-            curves: chosen.into_iter().map(Cow::Borrowed).collect(),
+            curves: chosen.into_iter().map(Arc::clone).collect(),
             passed_over: Vec::new(),
             nodes,
-            first,
-            last,
             own_total_excess: None,
             emits: true,
             source: None,
@@ -517,10 +498,10 @@ impl<'a> ListRule<'a> {
     pub(crate) fn all(
         parent: &str,
         kind: &str,
-        curves: &'a [BranchCurve],
+        curves: &[Arc<BranchCurve>],
         source: Option<ListSource>,
-    ) -> Result<Vec<ListRule<'a>>, String> {
-        let mut out: Vec<ListRule<'a>> = ListRule::new(parent, kind, curves)?.into_iter().collect();
+    ) -> Result<Vec<ListRule>, String> {
+        let mut out: Vec<ListRule> = ListRule::new(parent, kind, curves)?.into_iter().collect();
         if kind == ANYTHING {
             out.extend(ListRule::particles(parent, kind, curves));
         }
@@ -610,33 +591,6 @@ impl<'a> ListRule<'a> {
         worst
     }
 
-    /// The same list, owning its curves, for a holder that outlives the
-    /// branching table it was read from.
-    pub(crate) fn into_owned(self) -> ListRule<'static> {
-        let own = |v: Vec<Cow<'a, BranchCurve>>| -> Vec<Cow<'static, BranchCurve>> {
-            v.into_iter().map(|c| Cow::Owned(c.into_owned())).collect()
-        };
-        ListRule {
-            parent: self.parent,
-            kind: self.kind,
-            mt: self.mt,
-            yields: self.yields,
-            complete: self.complete,
-            denominator: self.denominator,
-            curves: own(self.curves),
-            produces: self.produces,
-            passed_over: own(self.passed_over),
-            nodes: self.nodes,
-            first: self.first,
-            last: self.last,
-            own_total_excess: self.own_total_excess,
-            emits: self.emits,
-            bounds: self.bounds,
-            source: self.source,
-            placeholder: self.placeholder,
-        }
-    }
-
     /// Each curve's share of the transport total at its last point, which an
     /// absolute partial keeps above that point: `None` for a share list, and
     /// where there is no total to share (the partial is then held flat, as a
@@ -660,13 +614,13 @@ impl<'a> ListRule<'a> {
 }
 
 /// A [`ListRule`] with its transport total and its [`ListRule::tails`] for it.
-pub(crate) struct Bound<'r, 'a> {
-    pub(crate) rule: &'r ListRule<'a>,
+pub(crate) struct Bound<'r> {
+    pub(crate) rule: &'r ListRule,
     pub(crate) total: Option<&'r Reaction>,
     pub(crate) tail: &'r [Option<f64>],
 }
 
-impl Bound<'_, '_> {
+impl Bound<'_> {
     /// The transport total at `e` [barns], zero where there is none.
     pub(crate) fn total_at(&self, e: f64) -> f64 {
         self.total
@@ -894,15 +848,15 @@ pub(crate) fn curve_interp(energy: &[f64], values: &[f64], e: f64) -> f64 {
 
 /// Every list of a branching table for the parents a solve can drive, built
 /// once and refused as a whole on the first list that cannot be read.
-pub(crate) type Lists<'a> = HashMap<String, Vec<ListRule<'a>>>;
+pub(crate) type Lists = HashMap<String, Vec<ListRule>>;
 
 /// Build the lists of `branch` whose parent is in `chain`, sorted by kind so
 /// every walk over them is in one order.
-pub(crate) fn build_lists<'a>(
+pub(crate) fn build_lists(
     chain: &HashMap<String, yani::ChainNuclide>,
-    branch: &'a yani::BranchTable,
-) -> Result<Lists<'a>, String> {
-    let mut out: Lists<'a> = HashMap::new();
+    branch: &yani::BranchTable,
+) -> Result<Lists, String> {
+    let mut out: Lists = HashMap::new();
     for (parent, kinds) in branch.curves() {
         if !chain.contains_key(parent) {
             continue;
@@ -1064,7 +1018,7 @@ impl BranchingReport {
 
 /// The list a reported channel was resolved from: its parent's first list of
 /// its kind that is not emitted particles.
-fn list_of<'l, 'a>(lists: &'l Lists<'a>, channel: &BranchingChannel) -> Option<&'l ListRule<'a>> {
+fn list_of<'l>(lists: &'l Lists, channel: &BranchingChannel) -> Option<&'l ListRule> {
     lists
         .get(&channel.parent)?
         .iter()
@@ -1073,7 +1027,7 @@ fn list_of<'l, 'a>(lists: &'l Lists<'a>, channel: &BranchingChannel) -> Option<&
 
 /// The branching sources `channels` took their splits from, in the run's
 /// order of sources.
-pub(crate) fn sources_used(channels: &[BranchingChannel], lists: &Lists<'_>) -> Vec<String> {
+pub(crate) fn sources_used(channels: &[BranchingChannel], lists: &Lists) -> Vec<String> {
     let mut used: Vec<&ListSource> = channels
         .iter()
         .filter_map(|c| list_of(lists, c)?.source.as_ref())
@@ -1090,7 +1044,7 @@ pub(crate) fn sources_used(channels: &[BranchingChannel], lists: &Lists<'_>) -> 
 /// from, `None` where the caller does not know.
 pub(crate) fn mark_mixing(
     report: &mut BranchingReport,
-    lists: &Lists<'_>,
+    lists: &Lists,
     library_of: &dyn Fn(&str) -> Option<String>,
 ) {
     use yamc_nuclide::storage::url_cache::library_keyword;
@@ -1527,7 +1481,7 @@ mod tests {
         BranchCurve {
             target: target.to_string(),
             quantity,
-            energy: e.to_vec(),
+            energy: e.into(),
             values: v.to_vec(),
             states: std::sync::Arc::from(vec![BranchState {
                 mt: 102,
@@ -1544,8 +1498,13 @@ mod tests {
         }
     }
 
+    /// The curves as a branching table holds them.
+    fn shared(curves: &[BranchCurve]) -> Vec<Arc<BranchCurve>> {
+        curves.iter().cloned().map(Arc::new).collect()
+    }
+
     fn point(curves: &[BranchCurve], kind: &str, e: f64, t: f64) -> (Vec<f64>, Point) {
-        let rule = ListRule::new("X", kind, curves).unwrap().unwrap();
+        let rule = ListRule::new("X", kind, &shared(curves)).unwrap().unwrap();
         let bound = Bound {
             rule: &rule,
             total: None,
@@ -1668,7 +1627,9 @@ mod tests {
                 true,
             ),
         ];
-        let rule = ListRule::new("X", "(n,n')", &partials).unwrap().unwrap();
+        let rule = ListRule::new("X", "(n,n')", &shared(&partials))
+            .unwrap()
+            .unwrap();
         assert!(rule.is_absolute());
         assert_eq!(rule.produces, vec![false, true]);
         let (out, _) = point(&partials, "(n,n')", 5.0, 1.0);
@@ -1862,7 +1823,7 @@ mod tests {
     #[test]
     fn an_even_split_under_the_evaluations_own_is_held_at_it() {
         let curves = ta181_jeff40();
-        let rule = ListRule::new("Ta181", "(n,gamma)", &curves)
+        let rule = ListRule::new("Ta181", "(n,gamma)", &shared(&curves))
             .unwrap()
             .unwrap();
         let p = rule.placeholder.as_ref().expect("a placeholder");
@@ -1979,7 +1940,9 @@ mod tests {
         let [ground, isomer] = ta181_jeff40();
         assert_eq!(even_split_end(&[&isomer]), None);
         let mut regridded = isomer.clone();
-        regridded.energy[2] = 950.0;
+        let mut grid = regridded.energy.to_vec();
+        grid[2] = 950.0;
+        regridded.energy = grid.into();
         assert_eq!(even_split_end(&[&ground, &regridded]), None);
         let mut other_mt = isomer.clone();
         other_mt.states = std::sync::Arc::from(vec![BranchState {
@@ -1995,7 +1958,7 @@ mod tests {
                 ..c
             })
             .collect();
-        let rule = ListRule::new("Ta181", "(n,gamma)", &partials)
+        let rule = ListRule::new("Ta181", "(n,gamma)", &shared(&partials))
             .unwrap()
             .unwrap();
         assert!(rule.placeholder.is_none());

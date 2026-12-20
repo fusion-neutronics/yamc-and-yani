@@ -189,15 +189,15 @@ fn facts(mt: i32, lfs: i32, complete: bool) -> Arc<[BranchState]> {
     }])
 }
 
-fn flat(target: &str, mt: i32, lfs: i32, value: f64, complete: bool) -> BranchCurve {
-    BranchCurve {
+fn flat(target: &str, mt: i32, lfs: i32, value: f64, complete: bool) -> Arc<BranchCurve> {
+    Arc::new(BranchCurve {
         target: target.to_string(),
         quantity: BranchQuantity::CrossSection,
-        energy: vec![LOW, HIGH],
+        energy: vec![LOW, HIGH].into(),
         values: vec![value, value],
         states: facts(mt, lfs, complete),
         normalisation: None,
-    }
+    })
 }
 
 /// One MF=40 sub-subsection of In115: state `(mt, lfs)` of `target` with

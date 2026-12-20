@@ -70,7 +70,7 @@ fn load(chain: &[String; 3], sources: &[&str]) -> yani::LoadedChain {
 fn curves(loaded: &yani::LoadedChain, parent: &str, kind: &str) -> Vec<(Vec<f64>, Vec<f64>)> {
     loaded.branch.curves()[parent][kind]
         .iter()
-        .map(|c| (c.energy.clone(), c.values.clone()))
+        .map(|c| (c.energy.to_vec(), c.values.clone()))
         .collect()
 }
 

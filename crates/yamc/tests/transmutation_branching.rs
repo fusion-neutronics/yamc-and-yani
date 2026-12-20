@@ -159,22 +159,22 @@ fn synthetic_branch() -> Arc<BranchTable> {
         .insert(
             "(n,gamma)".to_string(),
             vec![
-                BranchCurve {
+                Arc::new(BranchCurve {
                     target: "Li7".to_string(),
                     quantity: BranchQuantity::CrossSection,
-                    energy: vec![1.0e-5, 1.0e9],
+                    energy: vec![1.0e-5, 1.0e9].into(),
                     values: vec![3.0, 3.0],
                     states: facts("Li7", true),
                     normalisation: None,
-                },
-                BranchCurve {
+                }),
+                Arc::new(BranchCurve {
                     target: "Li7_m1".to_string(),
                     quantity: BranchQuantity::CrossSection,
-                    energy: vec![1.0e-5, 1.0e9],
+                    energy: vec![1.0e-5, 1.0e9].into(),
                     values: vec![1.0, 1.0],
                     states: facts("Li7_m1", true),
                     normalisation: None,
-                },
+                }),
             ],
         );
     Arc::new(branch)
@@ -250,22 +250,22 @@ fn coupled_branching_exact_for_ramp_partials() {
         .insert(
             "(n,gamma)".to_string(),
             vec![
-                BranchCurve {
+                Arc::new(BranchCurve {
                     target: "Li7".to_string(),
                     quantity: BranchQuantity::CrossSection,
-                    energy: vec![1.0e2, 5.0e5, 2.0e6],
+                    energy: vec![1.0e2, 5.0e5, 2.0e6].into(),
                     values: vec![0.0, 3.0, 1.5],
                     states: facts("Li7", true),
                     normalisation: None,
-                },
-                BranchCurve {
+                }),
+                Arc::new(BranchCurve {
                     target: "Li7_m1".to_string(),
                     quantity: BranchQuantity::CrossSection,
-                    energy: vec![1.0e2, 5.0e5, 2.0e6],
+                    energy: vec![1.0e2, 5.0e5, 2.0e6].into(),
                     values: vec![0.0, 1.0, 0.5],
                     states: facts("Li7_m1", true),
                     normalisation: None,
-                },
+                }),
             ],
         );
     let f = meta_fraction(&run(synthetic_chain(), Arc::new(branch)));
@@ -288,22 +288,22 @@ fn coupled_branching_scores_mf9_yields() {
         .insert(
             "(n,gamma)".to_string(),
             vec![
-                BranchCurve {
+                Arc::new(BranchCurve {
                     target: "Li7".to_string(),
                     quantity: BranchQuantity::Yield,
-                    energy: vec![1.0e-5, 1.0e9],
+                    energy: vec![1.0e-5, 1.0e9].into(),
                     values: vec![0.75, 0.75],
                     states: facts("Li7", true),
                     normalisation: None,
-                },
-                BranchCurve {
+                }),
+                Arc::new(BranchCurve {
                     target: "Li7_m1".to_string(),
                     quantity: BranchQuantity::Yield,
-                    energy: vec![1.0e-5, 1.0e9],
+                    energy: vec![1.0e-5, 1.0e9].into(),
                     values: vec![0.25, 0.25],
                     states: facts("Li7_m1", true),
                     normalisation: None,
-                },
+                }),
             ],
         );
     let f = meta_fraction(&run(synthetic_chain(), Arc::new(branch)));
@@ -388,14 +388,14 @@ fn coupled_branching_folds_parents_outside_material() {
         .or_default()
         .insert(
             "(n,n')".to_string(),
-            vec![BranchCurve {
+            vec![Arc::new(BranchCurve {
                 target: "Li7_m1".to_string(),
                 quantity: BranchQuantity::CrossSection,
-                energy: vec![1.0e-5, 1.0e9],
+                energy: vec![1.0e-5, 1.0e9].into(),
                 values: vec![0.5, 0.5], // flat 0.5 b
                 states: facts("Li7_m1", true),
                 normalisation: None,
-            }],
+            })],
         );
 
     let nuclides = run(Arc::clone(&chain), Arc::new(branch));
@@ -432,7 +432,7 @@ fn only_the_isomer(curve: BranchCurve) -> Arc<BranchTable> {
         .curves_mut()
         .entry("Li6".to_string())
         .or_default()
-        .insert("(n,gamma)".to_string(), vec![curve]);
+        .insert("(n,gamma)".to_string(), vec![Arc::new(curve)]);
     Arc::new(branch)
 }
 
@@ -446,7 +446,7 @@ fn coupled_isomer_only_yield_is_a_share_of_the_tallied_total() {
     let branch = only_the_isomer(BranchCurve {
         target: "Li7_m1".to_string(),
         quantity: BranchQuantity::Yield,
-        energy: vec![1.0e-5, 1.0e9],
+        energy: vec![1.0e-5, 1.0e9].into(),
         values: vec![0.2, 0.2],
         states: facts("Li7_m1", false),
         normalisation: None,
@@ -487,7 +487,7 @@ fn fifth_of_the_capture(top: f64) -> BranchCurve {
     BranchCurve {
         target: "Li7_m1".to_string(),
         quantity: BranchQuantity::CrossSection,
-        energy,
+        energy: energy.into(),
         values,
         states: facts("Li7_m1", false),
         normalisation: None,
@@ -624,7 +624,7 @@ fn coupled_bound_keeps_grafted_metastable_reactions() {
         .unwrap()
     {
         if c.target == "Li7_m1" {
-            c.target = "Li7_m2".to_string();
+            Arc::make_mut(c).target = "Li7_m2".to_string();
         }
     }
 

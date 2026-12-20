@@ -221,7 +221,7 @@ const OTHER_SOURCE: &str =
     "the partner state's reaction takes its isomeric split from another branching source";
 
 /// Where `block`'s own state sits in `rules`.
-fn place(block: &BranchingCovarianceBlock, rules: &[ListRule<'_>]) -> Placement {
+fn place(block: &BranchingCovarianceBlock, rules: &[ListRule]) -> Placement {
     let (Some(target), Some(reaction), Some(quantity)) = (
         block.target.as_deref(),
         block.reaction.as_deref(),
@@ -281,7 +281,7 @@ impl IsomerCovariance {
     /// partner of its own source. Parents with no list in `lists` (not in the
     /// chain) are left out. A block that cannot be used is counted against its
     /// parent rather than dropped without a word.
-    pub(crate) fn new(blocks: &[(usize, BranchingCovarianceBlock)], lists: &Lists<'_>) -> Self {
+    pub(crate) fn new(blocks: &[(usize, BranchingCovarianceBlock)], lists: &Lists) -> Self {
         let mut by_parent: BTreeMap<&str, Vec<(usize, &BranchingCovarianceBlock)>> =
             BTreeMap::new();
         for (source, b) in blocks {
@@ -313,10 +313,7 @@ impl IsomerCovariance {
     /// and from no other: a source's blocks for a `(parent, reaction)` another
     /// source supplied are that other evaluation's account of curves this run
     /// does not use, so they are passed over (see [`yani::BranchTable`]).
-    pub(crate) fn from_table(
-        branch: &yani::BranchTable,
-        lists: &Lists<'_>,
-    ) -> Result<Self, String> {
+    pub(crate) fn from_table(branch: &yani::BranchTable, lists: &Lists) -> Result<Self, String> {
         let mut blocks = Vec::new();
         for (index, source) in branch.sources().iter().enumerate() {
             let Some(batches) = source.covariance() else {
@@ -357,7 +354,7 @@ impl IsomerCovariance {
 
 /// Whether some other source than `source` supplies the list a partner state
 /// of MT `mt1` would sit on.
-fn partner_elsewhere(rules: &[ListRule<'_>], mt1: i32, source: usize) -> bool {
+fn partner_elsewhere(rules: &[ListRule], mt1: i32, source: usize) -> bool {
     rules.iter().any(|r| {
         !r.emits && r.mt == Some(mt1) && r.source.as_ref().is_some_and(|s| s.index != source)
     })
@@ -370,7 +367,7 @@ type SourcedKey = (usize, StateKey);
 /// not used, by reason.
 fn parent_field(
     blocks: &[(usize, &BranchingCovarianceBlock)],
-    rules: &[ListRule<'_>],
+    rules: &[ListRule],
 ) -> (Option<ParentField>, BTreeMap<String, usize>) {
     let mut not_used: BTreeMap<String, usize> = BTreeMap::new();
     let mut skip = |reason: &str| *not_used.entry(reason.to_string()).or_insert(0) += 1;
@@ -622,12 +619,7 @@ pub(crate) enum IsomerSpectrum<'a> {
 impl IsomerSpectrum<'_> {
     /// `state`'s production on each of its intervals, and the curve of `rule`
     /// whose nominal production they are parts of.
-    fn weights(
-        &self,
-        parent: &str,
-        state: &State,
-        rule: &ListRule<'_>,
-    ) -> Option<(usize, Vec<f64>)> {
+    fn weights(&self, parent: &str, state: &State, rule: &ListRule) -> Option<(usize, Vec<f64>)> {
         match self {
             IsomerSpectrum::Groups { lists, boundaries } => {
                 let list = lists.get(parent)?.get(state.list)?.as_ref()?;
@@ -724,7 +716,7 @@ pub(crate) struct IntervalState {
 impl IsomerCovariance {
     /// Every placed state, for a transport tally to score per interval.
     /// `lists` must be the lists the covariance was placed on.
-    pub(crate) fn interval_states(&self, lists: &Lists<'_>) -> Vec<IntervalState> {
+    pub(crate) fn interval_states(&self, lists: &Lists) -> Vec<IntervalState> {
         let mut out = Vec::new();
         for (parent, field) in &self.fields {
             let Some(rules) = lists.get(parent) else {
@@ -762,7 +754,7 @@ pub(crate) type StatedCurves = BTreeMap<String, Vec<CurveTerms>>;
 /// state weights `s` gives, for the parents in `reachable`.
 fn stated_curves(
     covariance: &IsomerCovariance,
-    lists: &Lists<'_>,
+    lists: &Lists,
     s: &IsomerSpectrum<'_>,
     nominal: &HashMap<String, Vec<Option<ListRates>>>,
     reachable: &BTreeSet<String>,
@@ -823,7 +815,7 @@ fn stated_curves(
 /// so the weights `w_j / P` are the ones that replica's flux gives.
 pub(crate) fn tallied_curves(
     covariance: &IsomerCovariance,
-    lists: &Lists<'_>,
+    lists: &Lists,
     nominal: &HashMap<String, Vec<Option<ListRates>>>,
     productions: &IsomerIntervalProductions,
     reachable: &BTreeSet<String>,
@@ -843,7 +835,7 @@ impl IsomerRun {
     /// took before this source existed. The report is returned either way.
     pub(crate) fn new(
         covariance: &IsomerCovariance,
-        lists: &Lists<'_>,
+        lists: &Lists,
         spectra: &[IsomerSpectrum<'_>],
         reachable: &BTreeSet<String>,
     ) -> (Option<Self>, IsomerReport) {
@@ -1001,7 +993,7 @@ impl IsomerRun {
         &self,
         idx: usize,
         draw: &IsomerDraw,
-        lists: &Lists<'_>,
+        lists: &Lists,
         base: &HashMap<String, Vec<Option<ListRates>>>,
         curves: Option<&StatedCurves>,
         total_ratio: &dyn Fn(&str, &str) -> f64,
@@ -1250,7 +1242,7 @@ impl CoupledIsomer {
                 let curve: &yani::BranchCurve = &rule.curves[state.curve];
                 let index = branch.curves()[parent][&rule.kind]
                     .iter()
-                    .position(|c| std::ptr::eq(c, curve))
+                    .position(|c| std::ptr::eq(&**c, curve))
                     .ok_or_else(|| {
                         format!(
                             "{parent} {}: the MF=40 state {:?} lies on no curve of the \
@@ -1303,7 +1295,7 @@ impl CoupledIsomer {
                     .get_mut(parent)
                     .and_then(|k| k.get_mut(&kind))
                     .expect("placed on the table's own curves");
-                let curve = &mut curves[index];
+                let curve = std::sync::Arc::make_mut(&mut curves[index]);
                 let moves: Vec<StateMove<'_>> = states
                     .iter()
                     .map(|s| {
@@ -1315,7 +1307,7 @@ impl CoupledIsomer {
                     })
                     .collect();
                 let (energy, values) = moved_curve(&curve.energy, &curve.values, &moves);
-                curve.energy = energy;
+                curve.energy = energy.into();
                 curve.values = values;
             }
         }
@@ -1437,7 +1429,7 @@ mod tests {
         BranchCurve {
             target: target.to_string(),
             quantity: BranchQuantity::CrossSection,
-            energy: vec![1.0e6, 2.0e7],
+            energy: vec![1.0e6, 2.0e7].into(),
             values: vec![1.0, 1.0],
             states: Arc::from(vec![BranchState {
                 list_complete: complete,
@@ -1504,8 +1496,9 @@ mod tests {
         vec![curve("Nb92", 16, 0, true), curve("Nb92_m1", 16, 1, true)]
     }
 
-    fn lists_for<'a>(parent: &str, kind: &str, curves: &'a [BranchCurve]) -> Lists<'a> {
-        let rule = ListRule::new(parent, kind, curves)
+    fn lists_for(parent: &str, kind: &str, curves: &[BranchCurve]) -> Lists {
+        let curves: Vec<Arc<BranchCurve>> = curves.iter().cloned().map(Arc::new).collect();
+        let rule = ListRule::new(parent, kind, &curves)
             .expect("rule")
             .expect("a list");
         HashMap::from([(parent.to_string(), vec![rule])])
@@ -1707,13 +1700,13 @@ mod tests {
 
     /// One flat group, a share list of two states, each with one interval.
     /// Returns the run and its list.
-    fn run_on<'a>(
-        curves: &'a [BranchCurve],
+    fn run_on(
+        curves: &[BranchCurve],
         kind: &str,
         sigmas: (f64, f64),
         correlation: f64,
-        terms: &'a mut crate::flux_uncertainty::PerGroupLists,
-    ) -> (IsomerRun, Lists<'a>) {
+        terms: &mut crate::flux_uncertainty::PerGroupLists,
+    ) -> (IsomerRun, Lists) {
         let lists = lists_for("Nb93", kind, curves);
         let grid = vec![1.0e-5, 2.0e7];
         let (a, b) = sigmas;
@@ -1936,8 +1929,7 @@ mod tests {
     #[test]
     fn an_unstated_list_keeps_its_shares() {
         let curves = vec![curve("Nb92", 16, 0, false), curve("Nb92_m1", 16, 1, false)];
-        let rules = vec![ListRule::new("Nb93", "(n,2n)", &curves).unwrap().unwrap()];
-        let lists: Lists<'_> = HashMap::from([("Nb93".to_string(), rules)]);
+        let lists = lists_for("Nb93", "(n,2n)", &curves);
         let run = IsomerRun {
             parents: Vec::new(),
             spectra: vec![SpectrumTerms {

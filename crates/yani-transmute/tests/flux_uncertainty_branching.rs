@@ -168,25 +168,25 @@ fn branch() -> BranchTable {
     let kinds = branch.curves_mut().entry("In115".to_string()).or_default();
     kinds.insert(
         "(n,n')".to_string(),
-        vec![BranchCurve {
+        vec![Arc::new(BranchCurve {
             target: "In115_m1".to_string(),
             quantity: BranchQuantity::CrossSection,
-            energy: vec![1.0e5, 1.0e6, 1.0e7, 2.0e7],
+            energy: vec![1.0e5, 1.0e6, 1.0e7, 2.0e7].into(),
             values: vec![0.1, 0.3, 0.3, 0.3],
             states: isomer_only(4),
             normalisation: None,
-        }],
+        })],
     );
     kinds.insert(
         "(n,2n)".to_string(),
-        vec![BranchCurve {
+        vec![Arc::new(BranchCurve {
             target: "In114_m1".to_string(),
             quantity: BranchQuantity::CrossSection,
-            energy: vec![1.0e6, BOUNDARIES[1], 2.0e7],
+            energy: vec![1.0e6, BOUNDARIES[1], 2.0e7].into(),
             values: vec![0.0, 0.0, 0.5],
             states: isomer_only(16),
             normalisation: None,
-        }],
+        })],
     );
     branch
 }

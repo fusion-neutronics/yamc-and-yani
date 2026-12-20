@@ -451,7 +451,7 @@ pub(crate) struct ListGroup {
 /// denominator. Without a total (an `(n,n')` parent with no MT=4) the walk
 /// covers the whole group.
 pub(crate) fn walk_list_group(
-    bound: &Bound<'_, '_>,
+    bound: &Bound<'_>,
     e_lo: f64,
     e_hi: f64,
     shape: Option<&FluxShape>,
@@ -615,7 +615,7 @@ pub(crate) fn walk_list_group(
 /// the parent's transport rates are collapsed with, so a list and its total
 /// see one spectrum under one weight.
 pub(crate) fn fold_list(
-    bound: &Bound<'_, '_>,
+    bound: &Bound<'_>,
     multigroup_flux: &[f64],
     group_boundaries: &[f64],
     groups: impl Iterator<Item = usize>,
@@ -637,7 +637,7 @@ pub(crate) fn fold_list(
 /// they are summed, so a caller can keep the per-group terms of exactly the
 /// fold the nominal run took.
 fn fold_list_by_group(
-    bound: &Bound<'_, '_>,
+    bound: &Bound<'_>,
     multigroup_flux: &[f64],
     group_boundaries: &[f64],
     groups: impl Iterator<Item = usize>,
@@ -1117,7 +1117,7 @@ pub(crate) struct Collapsed {
 pub(crate) fn collapse_with_lists(
     material: &Material,
     chain: &HashMap<String, ChainNuclide>,
-    lists: &Lists<'_>,
+    lists: &Lists,
     multigroup_flux: &[f64],
     group_boundaries: &[f64],
     source_rate: f64,
@@ -1566,7 +1566,7 @@ impl Collapse<'_> {
         &self,
         nuclide_name: &str,
         chain_nuclide: &ChainNuclide,
-        lists: Option<&Vec<crate::branching_rule::ListRule<'_>>>,
+        lists: Option<&Vec<crate::branching_rule::ListRule>>,
     ) -> Option<NuclideCollapse> {
         if chain_nuclide.reactions.is_empty() {
             return None;
@@ -2003,7 +2003,7 @@ pub fn per_group_reaction_rates(
 pub(crate) fn per_group_list_rates(
     material: &Material,
     chain: &HashMap<String, ChainNuclide>,
-    lists: &Lists<'_>,
+    lists: &Lists,
     multigroup_flux: &[f64],
     group_boundaries: &[f64],
     shielding: Option<&Shielding>,
@@ -2018,43 +2018,42 @@ pub(crate) fn per_group_list_rates(
         .filter(|&g| multigroup_flux[g] != 0.0)
         .collect();
 
-    let fold = |bound: &Bound<'_, '_>,
-                groups: &mut dyn Iterator<Item = usize>,
-                shape: Option<&FluxShape>| {
-        let keep = terms_for(&bound.rule.parent);
-        let (curves, n) = if keep {
-            (bound.rule.curves.len(), n_groups)
-        } else {
-            (0, 0)
+    let fold =
+        |bound: &Bound<'_>, groups: &mut dyn Iterator<Item = usize>, shape: Option<&FluxShape>| {
+            let keep = terms_for(&bound.rule.parent);
+            let (curves, n) = if keep {
+                (bound.rule.curves.len(), n_groups)
+            } else {
+                (0, 0)
+            };
+            let mut production = vec![vec![0.0; n]; curves];
+            let mut total = vec![0.0; n];
+            let folded = fold_list_by_group(
+                bound,
+                multigroup_flux,
+                group_boundaries,
+                groups,
+                shape,
+                1.0,
+                |g, group, phi| {
+                    if !keep {
+                        return;
+                    }
+                    for (k, p) in group.production.iter().enumerate() {
+                        production[k][g] = p * phi;
+                    }
+                    total[g] = group.total * phi;
+                },
+            );
+            crate::flux_uncertainty::ListTerms {
+                folded,
+                production,
+                total,
+            }
         };
-        let mut production = vec![vec![0.0; n]; curves];
-        let mut total = vec![0.0; n];
-        let folded = fold_list_by_group(
-            bound,
-            multigroup_flux,
-            group_boundaries,
-            groups,
-            shape,
-            1.0,
-            |g, group, phi| {
-                if !keep {
-                    return;
-                }
-                for (k, p) in group.production.iter().enumerate() {
-                    production[k][g] = p * phi;
-                }
-                total[g] = group.total * phi;
-            },
-        );
-        crate::flux_uncertainty::ListTerms {
-            folded,
-            production,
-            total,
-        }
-    };
 
-    let entries: Vec<(&String, &Vec<crate::branching_rule::ListRule<'_>>)> = lists.iter().collect();
-    let one = |&(parent, rules): &(&String, &Vec<crate::branching_rule::ListRule<'_>>)| {
+    let entries: Vec<(&String, &Vec<crate::branching_rule::ListRule>)> = lists.iter().collect();
+    let one = |&(parent, rules): &(&String, &Vec<crate::branching_rule::ListRule>)| {
         // Walked exactly when the collapse walks the parent: it is in the
         // chain with a reaction to drive, and has transport data.
         let walked = context.as_ref().and_then(|context| {
