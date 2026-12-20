@@ -16,6 +16,11 @@ print(result.standard_deviation)  # list of standard deviations
 print(result.relative_error)      # list of relative errors
 ```
 
+Each bin's relative error is its standard error divided by the absolute
+value of its mean, so a negative net current has a positive relative error
+when its standard error is nonzero. A zero mean is reported with zero
+relative error and cannot be used to project a time to precision.
+
 ### Units
 
 Transport scores per source particle, so a raw result is in units such as

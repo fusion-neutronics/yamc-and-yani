@@ -1299,8 +1299,8 @@ impl PyTally {
             .map(|c| c.chunks(n).map(|row| row.to_vec()).collect())
     }
 
-    /// Per-bin relative error (``standard_deviation / mean``, 0 where the
-    /// mean is not positive), flat in the same bin order as :attr:`mean`.
+    /// Per-bin relative error (``standard_deviation / abs(mean)``, 0 for a
+    /// zero mean), flat in the same bin order as :attr:`mean`.
     ///
     /// Returns:
     ///     list[float]: Relative error per bin.

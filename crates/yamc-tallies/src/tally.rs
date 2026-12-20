@@ -2527,14 +2527,7 @@ impl Tally {
 
     /// Get relative error for each bin
     pub fn get_rel_error(&self) -> Vec<f64> {
-        let means = self.get_mean();
-        let standard_deviations = self.get_standard_deviation();
-
-        means
-            .iter()
-            .zip(standard_deviations.iter())
-            .map(|(&m, &s)| if m > 0.0 { s / m } else { 0.0 })
-            .collect()
+        crate::result::relative_errors(&self.get_mean(), &self.get_standard_deviation())
     }
 
     /// Total score per bin summed over all source histories
@@ -2566,11 +2559,13 @@ impl Tally {
     /// can hold a back-reference to the config without copying.
     pub fn finalize(self: &Arc<Self>) -> crate::TallyResult {
         let (shape, dim_labels) = crate::result::compute_shape_and_dims(self);
+        let mean = self.get_mean();
+        let standard_deviation = self.get_standard_deviation();
         crate::TallyResult {
             tally: Arc::clone(self),
-            mean: self.get_mean(),
-            standard_deviation: self.get_standard_deviation(),
-            relative_error: self.get_rel_error(),
+            relative_error: crate::result::relative_errors(&mean, &standard_deviation),
+            mean,
+            standard_deviation,
             m2: self.get_m2(),
             m3: self.get_higher(|s| &s.m3),
             m4: self.get_higher(|s| &s.m4),

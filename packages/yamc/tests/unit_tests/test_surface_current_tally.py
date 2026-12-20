@@ -36,13 +36,18 @@ def test_leakage_from_a_void_sphere_is_one_per_source_particle():
     assert tally.surfaces == [inner.surface_id, outer.surface_id]
 
 
-def test_above_below_and_net_currents_through_a_plane():
+def _plane_geometry():
     plane = yamc.Plane(axis="x", offset=2.0)
     world = yamc.Sphere(radius=10.0, boundary="vacuum")
     geometry = yamc.Geometry([
         yamc.Cell(region=world.below & plane.below),
         yamc.Cell(region=world.below & plane.above),
     ])
+    return plane, geometry
+
+
+def test_above_below_and_net_currents_through_a_plane():
+    plane, geometry = _plane_geometry()
     tally = yamc.Tally(scores=["current-net", "current-above", "current-below"], surfaces=plane)
     # From x = 5 (above the plane) every crossing is towards .below.
     net, above, below = _run(geometry, [tally], position=(5.0, 0.0, 0.0))[tally].mean
@@ -50,6 +55,24 @@ def test_above_below_and_net_currents_through_a_plane():
     assert below == pytest.approx((1 - 3 / math.sqrt(105)) / 2, abs=0.03)
     assert net == pytest.approx(above - below, abs=1e-12)
     assert tally.scores == ["current-net", "current-above", "current-below"]
+
+
+def test_negative_current_keeps_its_error_and_projects_more_histories():
+    plane, geometry = _plane_geometry()
+    tally = yamc.Tally(name="net", scores=["current-net"], surfaces=plane)
+    source = yamc.NeutronSource(position=(5, 0, 0), energy=1e6)
+    model = yamc.Model(geometry=geometry, source=source, tallies=[tally], verbose=[])
+    runs = [model.simulate_transport(total_particles=1000, seed=i, threads=1) for i in (1, 2)]
+    assert tally.relative_error == runs[-1]["net"].relative_error
+    for results in (runs[0], yamc.combine_results(*runs)):
+        net = results["net"]
+        assert net.mean[0] < 0
+        error = net.standard_deviation[0] / abs(net.mean[0])
+        assert error > 0.01
+        assert net.relative_error == pytest.approx([error])
+        assert net.aggregate_relative_error == pytest.approx(error)
+        projection = results.time_to_error("net", 0.01)
+        assert projection["histories"] == math.ceil(net.n_histories * (error / 0.01) ** 2)
 
 
 def test_cosine_bins_split_crossings_by_angle_to_the_normal():
