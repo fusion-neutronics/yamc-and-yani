@@ -298,6 +298,7 @@ fn irradiate(
         .map(|curves| {
             curves
                 .iter()
+                .map(|c| &**c)
                 .filter(|c| c.quantity == yani::BranchQuantity::Multiplicity)
                 .collect()
         })
@@ -516,6 +517,7 @@ fn an_isomer_split_from_lip_matches_the_evaluation() {
     let curves = &loaded.branch.curves()["Ni58"][yani::reactions::ANYTHING];
     let residuals: Vec<&yani::BranchCurve> = curves
         .iter()
+        .map(|c| &**c)
         .filter(|c| c.quantity == yani::BranchQuantity::Yield)
         .collect();
     let sum: f64 = residuals.iter().map(|c| multiplicity_at(c, E)).sum();

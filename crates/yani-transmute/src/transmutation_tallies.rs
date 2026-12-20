@@ -87,7 +87,7 @@ struct ScoredList {
     /// The transport MT of its total.
     mt: i32,
     /// The list, owning its curves.
-    rule: ListRule<'static>,
+    rule: ListRule,
     /// Its [`ListRule::tails`] against the material's cross section.
     tails: Vec<Option<f64>>,
     /// The `YieldChannel` of each producing curve, `None` for the `(n,n')`
@@ -471,7 +471,7 @@ fn build_moment_curves(
                 parent: parent.clone(),
                 kind: INELASTIC.to_string(),
                 target: c.target.clone(),
-                energy: c.energy.clone(),
+                energy: c.energy.to_vec(),
                 values: c.values.clone(),
             });
         }
@@ -564,7 +564,6 @@ fn build_lists(
                         continue;
                     };
                     let tails = rule.tails(Some(total));
-                    let rule = rule.into_owned();
                     let listed = rule
                         .curves
                         .iter()
@@ -2673,13 +2672,15 @@ mod tests {
     /// the full piecewise-linear machinery: a ramp with a threshold and a flat
     /// curve, plus a second parent so union-grid points interleave.
     fn moment_branch() -> BranchTable {
-        let partial = |target: &str, energy: Vec<f64>, values: Vec<f64>| yani::BranchCurve {
-            target: target.to_string(),
-            quantity: BranchQuantity::CrossSection,
-            energy,
-            values,
-            states: Default::default(),
-            normalisation: None,
+        let partial = |target: &str, energy: Vec<f64>, values: Vec<f64>| {
+            std::sync::Arc::new(yani::BranchCurve {
+                target: target.to_string(),
+                quantity: BranchQuantity::CrossSection,
+                energy: energy.into(),
+                values,
+                states: Default::default(),
+                normalisation: None,
+            })
         };
         let mut branch = BranchTable::new();
         branch
@@ -2889,7 +2890,7 @@ mod tests {
         let curve = yani::BranchCurve {
             target: "X".to_string(),
             quantity: BranchQuantity::CrossSection,
-            energy: vec![1.0, 8.0],
+            energy: vec![1.0, 8.0].into(),
             values: vec![2.0, 2.0],
             states: Default::default(),
             normalisation: None,
@@ -2939,13 +2940,15 @@ mod tests {
     /// those being scored against the tallied total they split.
     #[test]
     fn curve_selection_policy() {
-        let partial = |target: &str, energy: Vec<f64>, values: Vec<f64>| yani::BranchCurve {
-            target: target.to_string(),
-            quantity: BranchQuantity::CrossSection,
-            energy,
-            values,
-            states: Default::default(),
-            normalisation: None,
+        let partial = |target: &str, energy: Vec<f64>, values: Vec<f64>| {
+            std::sync::Arc::new(yani::BranchCurve {
+                target: target.to_string(),
+                quantity: BranchQuantity::CrossSection,
+                energy: energy.into(),
+                values,
+                states: Default::default(),
+                normalisation: None,
+            })
         };
         let mut branch = BranchTable::new();
         branch
@@ -3539,23 +3542,25 @@ mod tests {
                 decay_energy_components: Default::default(),
             },
         );
-        let curve = |target: &str, values: Vec<f64>| yani::BranchCurve {
-            target: target.to_string(),
-            quantity: BranchQuantity::CrossSection,
-            energy: vec![1.0e7, 2.0e7],
-            values,
-            states: std::sync::Arc::from(vec![yani::BranchState {
-                mt: 16,
-                lfs: if target.contains("_m") { 1 } else { 0 },
-                lmf: Some(10),
-                list_complete: ground,
-                level_route: "energy".to_string(),
-                level_energy: 0.0,
-                level_energy_difference: Some(0.0),
-                match_energy: None,
-                mf3_cross_section: None,
-            }]),
-            normalisation: None,
+        let curve = |target: &str, values: Vec<f64>| {
+            std::sync::Arc::new(yani::BranchCurve {
+                target: target.to_string(),
+                quantity: BranchQuantity::CrossSection,
+                energy: vec![1.0e7, 2.0e7].into(),
+                values,
+                states: std::sync::Arc::from(vec![yani::BranchState {
+                    mt: 16,
+                    lfs: if target.contains("_m") { 1 } else { 0 },
+                    lmf: Some(10),
+                    list_complete: ground,
+                    level_route: "energy".to_string(),
+                    level_energy: 0.0,
+                    level_energy_difference: Some(0.0),
+                    match_energy: None,
+                    mf3_cross_section: None,
+                }]),
+                normalisation: None,
+            })
         };
         let mut curves = vec![curve("In114_m1", vec![1.0, 1.6])];
         if ground {
@@ -3723,7 +3728,7 @@ mod tests {
             .get_mut("(n,2n)")
             .unwrap()
         {
-            c.values = vec![3.0, 3.0];
+            std::sync::Arc::make_mut(c).values = vec![3.0, 3.0];
         }
         let t = one_material_tally(&material, &chain, &branch);
         t.score(7, 1.4e7, 2.0, &material, None);

@@ -125,7 +125,7 @@ pub(crate) struct ShieldedReplicas<'a> {
     seed: u64,
     shielding: &'a Shielding,
     chain: &'a Arc<HashMap<String, ChainNuclide>>,
-    lists: &'a Lists<'a>,
+    lists: &'a Lists,
     spectra: &'a [MultigroupSpectrum],
     /// Per collapse, the composition it was shielded at, with no cached
     /// lookup, which each replica copies and perturbs.
@@ -154,7 +154,7 @@ impl<'a> ShieldedReplicas<'a> {
         composition: &[&Material],
         spectra: &'a [MultigroupSpectrum],
         chain: &'a Arc<HashMap<String, ChainNuclide>>,
-        lists: &'a Lists<'a>,
+        lists: &'a Lists,
         shielding: &'a Shielding,
         whole: &WholeNuclides,
         draw_field: &'f dyn Fn(&str) -> Option<&'f CellField>,

@@ -221,22 +221,22 @@ fn branch() -> Arc<BranchTable> {
         .insert(
             "(n,gamma)".to_string(),
             vec![
-                BranchCurve {
+                Arc::new(BranchCurve {
                     target: "In116".to_string(),
                     quantity: BranchQuantity::Yield,
-                    energy: energy.clone(),
+                    energy: energy.clone().into(),
                     values: isomer.iter().map(|y| 1.0 - y).collect(),
                     states: facts(0),
                     normalisation: None,
-                },
-                BranchCurve {
+                }),
+                Arc::new(BranchCurve {
                     target: "In116_m1".to_string(),
                     quantity: BranchQuantity::Yield,
-                    energy,
+                    energy: energy.into(),
                     values: isomer,
                     states: facts(1),
                     normalisation: None,
-                },
+                }),
             ],
         );
     Arc::new(branch)

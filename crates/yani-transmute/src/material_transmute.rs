@@ -1219,7 +1219,7 @@ fn collapse_one(
     material: &Material,
     s: &MultigroupSpectrum,
     chain: &Arc<HashMap<String, ChainNuclide>>,
-    lists: &Lists<'_>,
+    lists: &Lists,
     activation: &HashSet<i32>,
     shielding: Option<&Shielding>,
     memo: Option<&CollapseMemo>,
@@ -1292,7 +1292,7 @@ struct Replicas<'a> {
     shielding: Option<&'a Shielding>,
     /// The branching lists the nominal fold applied, which a flux replica
     /// re-folds under its own perturbation.
-    lists: &'a Lists<'a>,
+    lists: &'a Lists,
     /// The run's cross-material covariance, over every material.
     cross: &'a CrossMaterial,
     /// The MF=40 covariance placed on `lists`, when the isomer source is on.
@@ -1313,7 +1313,7 @@ struct Replicas<'a> {
 struct Recollapse<'a> {
     /// The spectra, indexed as the shared collapses.
     spectra: &'a [MultigroupSpectrum],
-    lists: &'a Lists<'a>,
+    lists: &'a Lists,
     activation: &'a HashSet<i32>,
     shielding: &'a Shielding,
 }
@@ -1926,7 +1926,7 @@ fn screen_case(
     spectra: &[MultigroupSpectrum],
     steps: &[TransmuteStep],
     chain: &Arc<HashMap<String, ChainNuclide>>,
-    lists: &Lists<'_>,
+    lists: &Lists,
     activation: &HashSet<i32>,
     parts: yani::ChainParts,
     uncertainty: Option<&DataUncertainty>,
@@ -2689,7 +2689,7 @@ fn run_replicas(
     stepper: &ForwardEulerStepper,
     request: &DataUncertainty,
     shielding: Option<&Shielding>,
-    lists: &Lists<'_>,
+    lists: &Lists,
     isomer: Option<&IsomerCovariance>,
     statistical: Option<&TransportStatistics<'_>>,
     transport_isomer: Option<&TransportIsomer<'_>>,
@@ -4927,7 +4927,7 @@ pub(crate) fn collapse_and_fold(
     material: &Material,
     spectrum: &MultigroupSpectrum,
     chain: &Arc<HashMap<String, ChainNuclide>>,
-    lists: &Lists<'_>,
+    lists: &Lists,
     shielding: Option<&Shielding>,
     memo: Option<&CollapseMemo>,
 ) -> Result<(PerSpectrum, ShieldingInfo, BranchingReport), String> {
@@ -4993,7 +4993,7 @@ pub(crate) fn collapse_and_fold_unchecked(
     material: &Material,
     spectrum: &MultigroupSpectrum,
     chain: &Arc<HashMap<String, ChainNuclide>>,
-    lists: &Lists<'_>,
+    lists: &Lists,
     shielding: Option<&Shielding>,
     memo: Option<&CollapseMemo>,
 ) -> Result<
@@ -5089,7 +5089,7 @@ fn library_of(material: &Material, nuclide: &str) -> Option<String> {
 /// against the material (see [`refuse_clipped_or_held`]).
 pub(crate) fn fold_branching_into_chain(
     chain: &Arc<HashMap<String, ChainNuclide>>,
-    lists: &Lists<'_>,
+    lists: &Lists,
     folded: &HashMap<String, Vec<Option<ListRates>>>,
     rates: &mut ReactionRates,
 ) -> Result<(Arc<HashMap<String, ChainNuclide>>, BranchingReport), String> {
@@ -5151,7 +5151,7 @@ struct Resolved {
 
 /// Turn one folded list into its split, its report and whatever it drops.
 fn resolve_list(
-    rule: &ListRule<'_>,
+    rule: &ListRule,
     folded: &ListRates,
     nuc: &ChainNuclide,
     rates: &mut ReactionRates,
@@ -5592,7 +5592,7 @@ impl CoupledDiagnostics {
 /// on its first producing curve, so the per-target sum in `resolve_list`
 /// counts it once, beside the tallied total it is a split of.
 fn coupled_list(
-    rule: &ListRule<'_>,
+    rule: &ListRule,
     per_target: &[(String, f64)],
     rates: &ReactionRates,
     diagnostics: Option<&CoupledDiagnostics>,
@@ -5638,7 +5638,7 @@ fn coupled_list(
 /// partial for is `None`, which the re-fold passes over as the coupled fold
 /// leaves it out. `rates` are the tallied totals before any fold.
 fn coupled_list_rates(
-    lists: &Lists<'_>,
+    lists: &Lists,
     partial_rates: &PartialRates,
     rates: &ReactionRates,
     diagnostics: Option<&CoupledDiagnostics>,
@@ -5682,7 +5682,7 @@ pub fn apply_coupled_branching(
     rates: &mut ReactionRates,
     diagnostics: Option<&CoupledDiagnostics>,
 ) -> Result<(Arc<HashMap<String, ChainNuclide>>, BranchingReport), String> {
-    let mut lists: Lists<'_> = HashMap::new();
+    let mut lists: Lists = HashMap::new();
     let mut folded: HashMap<String, Vec<Option<ListRates>>> = HashMap::new();
     let mut parents: Vec<&String> = partial_rates.keys().collect();
     parents.sort();
@@ -5781,16 +5781,16 @@ mod tests {
         energy: &[f64],
         values: &[f64],
         complete: bool,
-    ) -> BranchCurve {
+    ) -> Arc<BranchCurve> {
         let lfs = if target.contains("_m") { 1 } else { 0 };
-        BranchCurve {
+        Arc::new(BranchCurve {
             target: target.to_string(),
             quantity,
-            energy: energy.to_vec(),
+            energy: energy.into(),
             values: values.to_vec(),
             states: facts(0, lfs, complete),
             normalisation: None,
-        }
+        })
     }
 
     /// The rates, the folded chain and the report of one collapse.
@@ -5962,7 +5962,7 @@ mod tests {
             &[0.0, 1.5],
             false,
         );
-        legacy.states = Arc::from(Vec::new());
+        Arc::make_mut(&mut legacy).states = Arc::from(Vec::new());
         branch
             .curves_mut()
             .entry("In115".to_string())
@@ -6324,7 +6324,7 @@ mod tests {
             .branching
     }
 
-    fn indium_branch(kind: &str, curves: Vec<BranchCurve>) -> BranchTable {
+    fn indium_branch(kind: &str, curves: Vec<Arc<BranchCurve>>) -> BranchTable {
         let mut branch = BranchTable::new();
         branch
             .curves_mut()
@@ -6626,12 +6626,12 @@ mod tests {
         let e = [1.0e7, 2.0e7];
         let residual = |t: &str, v: f64| {
             let mut c = curve(t, BranchQuantity::Yield, &e, &[v, v], true);
-            c.states = facts(5, 0, true);
+            Arc::make_mut(&mut c).states = facts(5, 0, true);
             c
         };
         let particle = |t: &str, v: &[f64]| {
             let mut c = curve(t, BranchQuantity::Multiplicity, &e, v, true);
-            c.states = facts(5, 0, true);
+            Arc::make_mut(&mut c).states = facts(5, 0, true);
             c
         };
         indium_branch(

@@ -491,7 +491,7 @@ pub(crate) fn perturb_lists(
 pub(crate) fn rates_without_terms(
     rates: &ReactionRates,
     per_group: &PerGroupRates,
-    lists: &crate::branching_rule::Lists<'_>,
+    lists: &crate::branching_rule::Lists,
     list_terms: &PerGroupLists,
 ) -> std::collections::BTreeSet<(String, String)> {
     let mut out = std::collections::BTreeSet::new();
