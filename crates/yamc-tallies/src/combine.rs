@@ -22,6 +22,8 @@
 //! - **GPU results**: carry no Welford merge state.
 //! - **Non-root MPI results**: every rank holds the same folded
 //!   statistics, so merging a non-root result counts the run twice.
+//! - **Conflicting tally ids**: distinct tallies cannot share an id in
+//!   the combined result, even when they came from different runs.
 //! - **Same-name tallies with different configuration**: a structural
 //!   mismatch (scores, filters, bins, estimator, ...) means the merge
 //!   would pool different physical quantities. A material filter's bins
@@ -222,7 +224,20 @@ pub fn combine_results(
     let mut by_id: HashMap<u32, usize> = HashMap::new();
     let mut by_ptr: HashMap<usize, usize> = HashMap::new();
     for (i, entry) in entries.into_iter().enumerate() {
-        let result = finish_entry(entry, &mut by_name, &mut by_id, i);
+        if let Some(id) = entry.tally.tally_id
+            && let Some(previous) = by_id.insert(id, i)
+        {
+            return Err(format!(
+                "cannot combine: duplicate tally id {id} for {:?} and {:?}; \
+                 give distinct tallies different ids",
+                results[previous].tally.display_name(),
+                entry.tally.display_name()
+            ));
+        }
+        if let Some(name) = &entry.tally.name {
+            by_name.insert(name.clone(), i);
+        }
+        let result = finish_entry(entry);
         by_ptr.insert(Arc::as_ptr(&result.tally) as usize, i);
         results.push(Arc::new(result));
     }
@@ -520,18 +535,7 @@ fn merge_into(
 /// derived quantities from the merged Welford state. The FOM uses the
 /// summed elapsed time of exactly the runs that contributed to this
 /// tally (so pass-through tallies keep their own run's time).
-fn finish_entry(
-    entry: Entry,
-    by_name: &mut HashMap<String, usize>,
-    by_id: &mut HashMap<u32, usize>,
-    index: usize,
-) -> TallyResult {
-    if let Some(name) = &entry.tally.name {
-        by_name.insert(name.clone(), index);
-    }
-    if let Some(id) = entry.tally.tally_id {
-        by_id.insert(id, index);
-    }
+fn finish_entry(entry: Entry) -> TallyResult {
     let standard_deviation = entry.stats.std_err();
     let relative_error = crate::result::relative_errors(&entry.stats.mean, &standard_deviation);
     // Figure of merit is filled centrally by `TransportResults::from_parts`

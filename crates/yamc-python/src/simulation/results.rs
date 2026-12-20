@@ -1974,6 +1974,8 @@ pub(crate) fn combine_inner(
 /// - tallies with the same name must have identical configurations. Material,
 ///   cell and surface filters are matched by the objects their ids name,
 ///   not by the ids, so rebuilding a model with new ids still works;
+/// - distinct tallies must have distinct tally ids, including tallies
+///   scored by different runs;
 /// - GPU-produced results are refused (no Welford merge state), as are
 ///   non-root MPI results (every rank holds the same statistics, so a
 ///   non-root result would count the run twice).

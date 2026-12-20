@@ -273,6 +273,7 @@ This also allows cluster runs without MPI: launch N jobs with seeds 1..N, save e
 The following are checked before combining, and any failure is a hard error:
 
 - distinct seeds across all contributing runs;
+- an explicit tally id must identify only one tally across all runs, even when different names keep the tallies separate;
 - same model: geometry, materials, source, physics settings and per-nuclide nuclear-data libraries (a library mismatch is reported per nuclide, e.g. ``n:Co58: "endf-b8.1" vs "fendl-3.2d"``);
 - same-name tallies must have identical configurations. Material, cell and surface filters are matched by the geometry objects their ids name, in bin order. Rebuilding the model with new ids still works. Surface tallies saved without surface-slot information cannot be pooled safely;
 - GPU-produced results are refused (the GPU path does not record the exact merge state).
