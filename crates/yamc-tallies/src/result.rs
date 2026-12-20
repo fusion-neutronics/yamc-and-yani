@@ -74,7 +74,7 @@ pub struct TallyResult {
     pub mean: Vec<f64>,
     /// Standard error of the mean per bin (Bessel-corrected, divided by sqrt(n)).
     pub standard_deviation: Vec<f64>,
-    /// `standard_deviation / mean`, clamped to 0 when `mean == 0`.
+    /// `standard_deviation / |mean|`, reported as 0 when `mean == 0`.
     pub relative_error: Vec<f64>,
     /// Raw per-bin Welford sum of squared deviations: the exact merge
     /// state from which `standard_deviation` is derived. Carried so
@@ -185,6 +185,14 @@ pub struct Normalisation {
 /// bin. Transmutation outputs are flagged at the same share
 /// (`yani_transmute::uncertainty::NOISE_FLAG_FRACTION`).
 pub const NOISE_FLAG_FRACTION: f64 = 0.25;
+
+pub(crate) fn relative_errors(means: &[f64], standard_deviations: &[f64]) -> Vec<f64> {
+    means
+        .iter()
+        .zip(standard_deviations)
+        .map(|(&m, &s)| if m == 0.0 { 0.0 } else { s / m.abs() })
+        .collect()
+}
 
 impl TallyResult {
     /// This result with `strength` applied, replacing any strength it had.

@@ -533,14 +533,7 @@ fn finish_entry(
         by_id.insert(id, index);
     }
     let standard_deviation = entry.stats.std_err();
-    // Mirrors `Tally::get_rel_error`: zero when the mean is non-positive.
-    let relative_error: Vec<f64> = entry
-        .stats
-        .mean
-        .iter()
-        .zip(standard_deviation.iter())
-        .map(|(&m, &s)| if m > 0.0 { s / m } else { 0.0 })
-        .collect();
+    let relative_error = crate::result::relative_errors(&entry.stats.mean, &standard_deviation);
     // Figure of merit is filled centrally by `TransportResults::from_parts`
     // from each result's `elapsed_secs` (set below).
     TallyResult {

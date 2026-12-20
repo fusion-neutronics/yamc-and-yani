@@ -142,7 +142,7 @@ impl PyTallyResult {
             .map_err(pyo3::exceptions::PyValueError::new_err)
     }
 
-    /// Relative error (standard_deviation / mean) per bin.
+    /// Relative error per bin: ``standard_deviation / abs(mean)``, zero for a zero mean.
     #[getter]
     pub fn relative_error(&self) -> Vec<f64> {
         self.inner.relative_error.clone()
