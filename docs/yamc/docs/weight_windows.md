@@ -1769,9 +1769,9 @@ dose = yamc.simulate_decay_photons(machine, schedule, tallies=[worker],
                                    max_runtime=(1, "h"))
 ```
 
-Only that run uses them: ``simulate_transport`` refuses a model that carries
-them, as only the dose run knows the schedule a decay photon's weight counts
-for, and so, for now, does ``method="r2s"``. For one model that never changes,
+Only that run uses them, by either method: ``simulate_transport`` refuses a
+model that carries them, as only the dose run knows the schedule a decay
+photon's weight counts for. For one model that never changes,
 ``simulate_decay_photons`` gives what a single-model run
 (``use_decay_photons=True``) and ``schedule.time_correct_tally`` give, with
 the same standard error, so it is the run to make windows for.
@@ -1898,7 +1898,12 @@ machine.variance_reduction = windows
 
 The dose run refuses windows made for another schedule (other steps, or a
 body placed, moved or taken out otherwise in a step), and the model refuses
-them beside windows for one geometry (``WeightWindowBounds``). Each tally's result says what the
+them beside windows for one geometry (``WeightWindowBounds``). With
+``method="r2s"`` the neutron transport runs under the neutron window of the
+irradiated layout and each step's photon transport under the photon window of
+the step's layout, scaled to that step's decay photons, which start at unit
+weight (see
+[Rigorous two-step](simulate_decay_photons.md#rigorous-two-step-r2s)). Each tally's result says what the
 windows did in the run and which steps a few histories carry, with what to
 change (``dose["worker"].diagnose()``; see
 [Is the result to be trusted?](simulate_decay_photons.md#is-the-result-to-be-trusted)).
@@ -2019,6 +2024,30 @@ Neutron lobes as well gave 0.96 to 1.00 times the figure of merit of the
 photon lobes alone on the ducted slabs, and the sums cost memory: on the
 maintenance example on 16 threads the pass took 3.7 GB with the photon
 bins' sums, 4.2 GB with every bin's and 2.3 GB without any.
+
+With ``method="r2s"`` the same windows serve both transports. On the steel
+slab above (two years at 1e14 n/s, the dose at shutdown and 1 d, 1e6 s, 1 a
+and 10 a after; the steel activated on a 6 x 6 x 20 mesh), two four-minute
+generations on 16 threads and eight seeds of 200 s on 16 threads each gave
+these figures of merit per CPU second, taken from the spread of the dose
+over the seeds (``standard_deviation`` leaves out the neutron transport's
+noise, which dominates here):
+
+| | shutdown | 1 d | 1e6 s | 1 a | 10 a |
+|---|---|---|---|---|---|
+| analog | 0.29 | 0.082 | 0.081 | 0.026 | 0.021 |
+| shutdown dose windows | 0.33 | 0.45 | 0.53 | 0.18 | 0.10 |
+| photon window only | 0.41 | 0.088 | 0.077 | 0.033 | 0.022 |
+
+With eight seeds each figure is good to about a factor of two, but the
+windows gained 4.7 to 7 times at every step after shutdown, and the means
+agreed with analog's within 1.7% (under one standard error). Most of that is
+the neutron window's: the photon window alone cut the reported error about
+fourfold and left the spread over seeds where analog's was. At shutdown
+neither gained. Scaling each step's photon window by the geometric mean of
+its source's importance in place of the arithmetic one (as CADIS takes it)
+gave the same spread and nearly twice the reported error, so the
+arithmetic mean stays.
 
 ## Notes
 

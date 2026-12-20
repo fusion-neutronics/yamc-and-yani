@@ -417,8 +417,9 @@ same relative error. The mean is unchanged; only the error and the cost per
 history change. ``max_runtime`` (or ``total_particles``) is the generation's
 whole budget: a few minutes, more for a large model. Windows serve only a
 schedule whose steps sit in the same layouts, not beside windows for one
-geometry, and N1S only: ``simulate_transport`` and ``method="r2s"`` refuse a
-model that carries them.
+geometry, and only ``simulate_decay_photons`` runs under them, by either method
+(R2S: see [Rigorous two-step (R2S)](#rigorous-two-step-r2s));
+``simulate_transport`` refuses a model that carries them.
 
 Whether the budget was enough shows in
 ``windows.generation["importance"]["resolved_score_share"]``: per window (its
@@ -572,12 +573,34 @@ solved inventories, and does not include the neutron transport's.
 ``total_particles`` sets the neutron histories and each step's photon
 histories, so R2S runs one neutron transport and one photon transport per step.
 
-Both transports play the model's own weight windows (``model.variance_reduction``):
-neutron windows in the neutron transport, photon windows in each step's. A
-step's decay photons start at unit weight and its results are multiplied by
-the photons it emits per second, so photon windows made with a photon source
-of unit weight (``yamc.PhotonSource`` over the activated parts, aimed at the
-same tallies) fit them.
+The windows that ``model.generate_weight_windows(schedule=..., tallies=...)``
+makes for the schedule serve R2S as they do N1S (see
+[Weight windows](#weight-windows)): put them on the model
+(``model.variance_reduction = windows``). The neutron transport runs under the neutron window of the irradiated layout,
+aimed at the dose through the activation it makes, and each step's photon
+transport under the photon window of the step's layout. A step's decay
+photons start at unit weight and its results are multiplied by the photons
+it emits per second, so that photon window is scaled to them: a photon born
+where the importance (one over the window) is its mean over the step's
+source starts at its survival weight. Each decay photon is aimed at the
+tally regions in sight, or into its bin's direction lobe, and meets the
+window where it is born, as N1S decay photons do. The class factors of N1S
+do not apply: each step's source is already the inventory of that step.
+A step whose decay photons are all born where its layout's photon window
+has none runs analog, as there is nothing to scale the window by, and the
+tally's ``diagnose()`` says so (``r2s_step_without_windows``).
+Since ``standard_deviation`` leaves out the neutron transport's noise,
+judge what the windows gain by the spread of the dose over a few seeds: on a
+steel slab the photon window alone cut the reported error fourfold and left
+that spread where analog's was, while both windows gained 4.7 to 7 times
+from a day after shutdown on (see
+[Shutdown dose windows](weight_windows.md#shutdown-dose-windows-simulate_decay_photons)).
+
+Without them, both transports play the model's own weight windows for one
+geometry, if it carries any: neutron windows in the
+neutron transport, photon windows in each step's, unscaled. Photon windows
+made with a photon source of unit weight (``yamc.PhotonSource`` over the
+activated parts, aimed at the same tallies) fit them.
 
 ``max_runtime`` (seconds, or a ``(value, unit)`` tuple) is a wall-time budget
 for the whole calculation, with either method, in place of or beside
@@ -591,7 +614,7 @@ early scores the histories it reached.
 - ``yamc.Pulse(rate, duration, source=None, flux_standard_deviation=None, flux_covariance=None, layout=None)``: an irradiation campaign. ``duration`` is seconds or a ``(value, unit)`` tuple (units: s and its prefixes such as ms, min, h, d, and a for a year, the annum; the same time units tally results take). ``source`` is the NeutronSource for transport and SDR. ``Model.simulate_transmutation`` may omit it and transports the model's source; ``Material.transmute`` needs one whose energy is a ``Histogram``, and there ``rate`` is the total flux in n/cm^2/s, and ``flux_standard_deviation`` or ``flux_covariance`` its uncertainty (see [Materials](materials.md)).
   ``layout`` places the model's bodies during the pulse, for ``simulate_decay_photons``: ``{body or name: None, (dx, dy, dz) or a 4x4 matrix}``, relative to where each body was built; ``None`` keeps the previous step's. ``.layout`` returns it as ``{name: None or 4x4 matrix}``.
 - ``yamc.Cooldown(duration, layout=None)``: a cooling step (no source); ``layout`` as for ``Pulse``.
-- ``yamc.simulate_decay_photons(model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, data_uncertainty=None)``: what the decay photons of ``model`` score (a dose, flux, spectrum, heating) over a schedule whose steps may move or take out its bodies, in ``tallies`` that each have ``particle="photon"``; returns ``{tally name: DoseResult}`` with one row per step; with N1S, each has ``.variance_of_variance`` and ``.diagnose()`` ([Is the result to be trusted?](#is-the-result-to-be-trusted)). ``method="n1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s). With N1S it runs under the model's ``variance_reduction``, windows made for the schedule included ([Weight windows](#weight-windows)). ``data_uncertainty`` adds ``.data_standard_deviation`` / ``.total_standard_deviation`` / ``.data_uncertainty_info`` ([Nuclear-data uncertainty on the dose](#nuclear-data-uncertainty-on-the-dose)).
+- ``yamc.simulate_decay_photons(model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, data_uncertainty=None)``: what the decay photons of ``model`` score (a dose, flux, spectrum, heating) over a schedule whose steps may move or take out its bodies, in ``tallies`` that each have ``particle="photon"``; returns ``{tally name: DoseResult}`` with one row per step; with N1S, each has ``.variance_of_variance`` and ``.diagnose()`` ([Is the result to be trusted?](#is-the-result-to-be-trusted)). ``method="n1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s). Either method runs under the model's ``variance_reduction``, windows made for the schedule included ([Weight windows](#weight-windows)). ``data_uncertainty`` adds ``.data_standard_deviation`` / ``.total_standard_deviation`` / ``.data_uncertainty_info`` ([Nuclear-data uncertainty on the dose](#nuclear-data-uncertainty-on-the-dose)).
 - ``model.generate_weight_windows(schedule=schedule, tallies=tallies, total_particles=None, seed=1, threads=None, max_runtime=None)``: a ``DecayPhotonWeightWindows``, to put on the model (``model.variance_reduction = windows``) for ``simulate_decay_photons``; ``.generation``, ``.diagnose()``, ``.step_weights``, ``.window(particle, step)``, ``.to_arrow(path)``, ``DecayPhotonWeightWindows.from_arrow(source)``.
 - ``yamc.PulseSchedule([steps...])``: the timeline; ``.sources`` lists its distinct sources, ``len(schedule)`` its step count.
 - ``schedule.time_correct_tally(results, steps=None, data_uncertainty=None)``: returns a ``DoseResult`` with ``.mean`` / ``.standard_deviation`` / ``.by_nuclide`` / ``.times``, and ``.data_standard_deviation`` / ``.total_standard_deviation`` / ``.data_uncertainty_info`` when ``data_uncertainty`` is given.

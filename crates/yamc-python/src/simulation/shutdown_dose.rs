@@ -99,7 +99,11 @@ use crate::variance_reduction::PyWeightWindowBounds;
 ///         the ``DecayPhotonWeightWindows`` that
 ///         ``model.generate_weight_windows(schedule=schedule, tallies=tallies)``
 ///         made for this schedule, or windows for one geometry, or none
-///         (analog).
+///         (analog). Under the schedule's windows, R2S runs its neutron
+///         transport under the neutron window of the irradiated layout, and
+///         each step's photon transport under the photon window of its
+///         layout, scaled to the step's photons, each of which is aimed and
+///         meets that window where it is born.
 ///     schedule: A ``PulseSchedule`` of ``Pulse`` and ``Cooldown`` steps.
 ///     tallies: Tallies of the decay photons, each with
 ///         ``particle="photon"`` (or photon ``dose_coefficients``) and without

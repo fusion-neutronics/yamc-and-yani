@@ -925,6 +925,39 @@ pub fn check_dose_generation(windows: &crate::shutdown_dose_windows::DoseWindows
     out
 }
 
+/// `r2s_step_without_windows`: the R2S `steps` whose photon transport ran
+/// without the shutdown dose windows given, because none of the step's decay
+/// photons drawn to scale its layout's photon window was born in a bin of
+/// it (or the layout has none), so there was nothing to scale it by. The
+/// step is then analog: its dose is right, only slower to converge. `None`
+/// when every step ran under its window.
+pub(crate) fn r2s_steps_without_windows(steps: &[usize]) -> Option<Finding> {
+    if steps.is_empty() {
+        return None;
+    }
+    let list: Vec<String> = steps.iter().map(usize::to_string).collect();
+    Some(
+        Finding::new(
+            "r2s_step_without_windows",
+            Severity::Warning,
+            Some(ParticleType::Photon),
+        )
+        .message(format!(
+            "the photon transport of step{} {} ran without weight windows: its layout's \
+             photon window has none where the step's decay photons are born, so there is \
+             nothing to scale it to them by, and the step ran analog.",
+            if steps.len() == 1 { "" } else { "s" },
+            list.join(", ")
+        ))
+        .suggest(
+            "Generate the windows longer (max_runtime= or total_particles=), until \
+             resolved_score_share in generation[\"importance\"] is well above half for \
+             that layout's photon windows.",
+        )
+        .value("steps", steps.len() as f64),
+    )
+}
+
 /// The windows a shutdown dose run ran under, for [`check_dose_run`].
 #[derive(Debug, Clone, Copy)]
 pub enum DoseRunWindows<'a> {

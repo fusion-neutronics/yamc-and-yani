@@ -1,4 +1,4 @@
-"""Model.generate_weight_windows(schedule=...) and simulate_decay_photons under its windows.
+"""Model.generate_weight_windows(schedule=...) and simulate_decay_photons under its windows, N1S and R2S.
 
 An iron ball (the body "rod") in a void hall is irradiated by 14 MeV neutrons
 at the origin and scored in a box just above it; one step moves it 200 cm up.
@@ -230,14 +230,53 @@ def test_the_model_carries_the_windows(windows):
         model.variance_reduction = [windows, windows]
 
 
-def test_only_the_n1s_shutdown_dose_runs_under_them(windows):
+def test_only_the_shutdown_dose_runs_under_them(windows):
     model = _model(tallies=[_tally()])
     model.variance_reduction = windows
     with pytest.raises(ValueError, match="only yamc.simulate_decay_photons runs under them"):
         model.simulate_transport(total_particles=10)
-    with pytest.raises(ValueError, match="R2S does not run under weight windows made for"):
-        yamc.simulate_decay_photons(model, _schedule(), tallies=[_tally()], total_particles=10,
-                                    method="r2s")
+
+
+@pytest.fixture(scope="module")
+def r2s_runs(windows):
+    """R2S analog and under the windows, 20,000 neutron histories and as many
+    photons a step each."""
+    schedule, tally = _schedule(), _tally()
+    analog = yamc.simulate_decay_photons(_model(), schedule, tallies=[tally], method="r2s",
+                                         total_particles=20_000, seed=21, threads=2)["dose"]
+    windowed = yamc.simulate_decay_photons(_windowed(windows), schedule, tallies=[tally],
+                                           method="r2s", total_particles=20_000, seed=22,
+                                           threads=2)["dose"]
+    return analog, windowed
+
+
+def test_r2s_under_the_windows_matches_the_analog(r2s_runs):
+    analog, windowed = r2s_runs
+    a, w = np.array(analog.mean)[:, 0], np.array(windowed.mean)[:, 0]
+    sigma = np.hypot(np.array(analog.standard_deviation)[:, 0],
+                     np.array(windowed.standard_deviation)[:, 0])
+    assert np.all(w > 0)
+    assert np.all(np.abs(w - a) < 5 * sigma), (a, w, sigma)
+    # What the photon transports' windows did, over the steps they ran in.
+    # The generation resolved no photon window where the rod sits in step
+    # 3's layout, 200 cm up, so that step ran analog, and the run says so.
+    assert analog.weight_window_stats is None
+    stats = windowed.weight_window_stats
+    assert stats["histories"] == 3 * 20_000
+    assert stats["split_events"] + stats["roulette_kills"] + stats["roulette_survivals"] > 0
+    (finding,) = [f for f in windowed.diagnose() if f["code"] == "r2s_step_without_windows"]
+    assert "step 3 ran without weight windows" in finding["message"]
+    assert not [f for f in analog.diagnose() if f["code"] == "r2s_step_without_windows"]
+
+
+def test_r2s_takes_windows_for_its_schedule_only(windows):
+    other = yamc.PulseSchedule([
+        yamc.Pulse(rate=1e12, duration=(1, "h")),
+        yamc.Cooldown(duration=(1, "h"), layout={"rod": (0, 0, 200)}),
+    ])
+    with pytest.raises(ValueError, match="made for a schedule"):
+        yamc.simulate_decay_photons(_windowed(windows), other, tallies=[_tally()],
+                                    total_particles=10, method="r2s")
 
 
 def test_generation_does_not_use_the_models_windows(windows):
