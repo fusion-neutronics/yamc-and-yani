@@ -1225,6 +1225,13 @@ fn spacing(surface: &Surface, wires: &[Vec<SceneFaceEdge>], lin: f64, ang: f64) 
             }
         }
     }
+    // Each cell of the grid is split into two triangles along a diagonal, which spans both
+    // directions: on a surface curved both ways it sags as much as a step each way together, and
+    // turns through the angles of both. Steps shorter by √2 hold the diagonal to one step's
+    // allowance.
+    if step[0] < extent[0] && step[1] < extent[1] {
+        step = step.map(|h| h * std::f64::consts::FRAC_1_SQRT_2);
+    }
     [0, 1].map(|k| step[k].min(extent[k]).max(extent[k] / MAX_GRID as f64))
 }
 
