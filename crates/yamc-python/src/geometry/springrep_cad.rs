@@ -689,12 +689,11 @@ impl SpringrepModel {
             .map(|(&(p, e), &(l, a))| {
                 let edge = self.parts[p].edge(e);
                 match &edge.curve {
-                    Some(curve) if l.is_finite() => edge_params(
-                        curve,
-                        edge.range.0,
-                        edge.range.1,
-                        &MeshOptions::new(l / self.cm_per_file_mm, a),
-                    ),
+                    Some(curve) if l.is_finite() => {
+                        let lin =
+                            (l / self.cm_per_file_mm).min(a * tightest_radius(curve, edge.range));
+                        edge_params(curve, edge.range.0, edge.range.1, &MeshOptions::new(lin, a))
+                    }
                     _ => Vec::new(),
                 }
             })
@@ -1415,6 +1414,26 @@ fn match_chain(
         })
         .collect::<Option<Vec<u32>>>()?;
     fvm.is_chain(&chain).then_some(chain)
+}
+
+/// The smallest radius of curvature of `curve` over `range`, sampled as a face's grid spacing is,
+/// or infinity where it is straight.
+///
+/// springrep's edge sampler lets a chord no longer than the deflection turn through any angle, so
+/// an edge whose radius is under the deflection over the angle was sampled further apart than the
+/// grid of its faces, which honours the angle. The faces then fanned from a pole along a column of
+/// their grid, in slivers lying on one meridian. With the deflection held to the angle times this
+/// radius, the angle binds on the edges as on the faces.
+fn tightest_radius(curve: &Curve, (t0, t1): (f64, f64)) -> f64 {
+    let n = SPACING_SAMPLES;
+    let curvature = (0..=n)
+        .map(|i| {
+            let (_, d1, d2) = curve.d2(t0 + (t1 - t0) * i as f64 / n as f64);
+            d1.cross(d2).norm() / d1.norm().powi(3)
+        })
+        .filter(|k| k.is_finite())
+        .fold(0.0, f64::max);
+    1.0 / curvature
 }
 
 /// The unit vector away from the centre of curvature of `curve` at `t`, or None where it is
