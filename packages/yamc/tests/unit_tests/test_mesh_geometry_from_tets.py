@@ -102,6 +102,30 @@ def test_transport_matches_csg():
         assert got == pytest.approx(want, abs=5 * sd + 1e-12)
 
 
+def test_pooling_checks_mesh_shape_and_material_not_just_bounds_and_names():
+    def run(seed, density=0.1, mirror=False):
+        iron = yamc.Material({"Fe56": 1.0}, density=density, temperature=294, name="iron")
+        iron.read_nuclear_data({"Fe56": "tests/Fe56.arrow"})
+        vertices = [[0, 0, 0], [30, 0, 0], [0, 30, 0], [0, 0, 30]]
+        if mirror:
+            vertices = [[30 - x, y, z] for x, y, z in vertices]
+        geometry = yamc.MeshGeometry.from_tets(
+            vertices, [[0, 1, 2, 3]], ["part"], {"part": iron}, graveyard_offset=1.0
+        )
+        source = yamc.NeutronSource(
+            position=(12, 2, 2), direction=yamc.sources.Monodirectional([1, 0, 0]), energy=1e6
+        )
+        tally = yamc.Tally(name="flux", scores=["flux"], materials=iron)
+        model = yamc.Model(geometry=geometry, source=source, tallies=[tally], verbose=[])
+        return model.simulate_transport(total_particles=100, seed=seed, threads=1)
+
+    first = run(1)
+    assert yamc.combine_results(first, run(2))["flux"].n_histories == 200
+    for changed in (run(3, mirror=True), run(4, density=7.87)):
+        with pytest.raises(ValueError, match="different models"):
+            yamc.combine_results(first, changed)
+
+
 def test_round_trip():
     vertices, tets, names = _box()
     mats = _materials()

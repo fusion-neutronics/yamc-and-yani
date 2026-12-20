@@ -272,6 +272,12 @@ Results saved by yamc 0.16.2 still load and combine with each other. They do not
 
 Runs under weight windows saved by versions that hashed the windows' bounds as text do not combine with runs from later versions, which hash them as raw numbers, and the window fingerprints they recorded differ from what later versions compute for the same windows.
 
+For a mesh geometry, matching bounds, volumes and material names are not
+enough. The fingerprint includes vertex coordinates, connectivity, boundary
+conditions, material assignments and properties. Keep mesh ordering the same
+between runs. Results saved before these mesh inputs were recorded do not
+combine with new mesh runs.
+
 Tallies present in only some runs are carried through unchanged with a ``UserWarning``. Their statistics come from the runs that scored them, and their FOM uses those runs' time only. ``results.runs`` lists the provenance (seed, history count, elapsed time, fingerprint, data libraries) of every contributing run.
 
 

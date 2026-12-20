@@ -280,8 +280,7 @@ impl Model {
 /// the slots that share an id (a mesh body's copy of a material the model
 /// also holds elsewhere) stay part of the identity.
 fn label_materials_by_slot(geometry: &mut serde_json::Value) {
-    // `{"Csg": {"materials": [...], ...}}`, keyed by the geometry's kind. A
-    // mesh geometry serializes no materials.
+    // `{"Csg": {"materials": [...], ...}}` or the same store under `Mesh`.
     let Some(kinds) = geometry.as_object_mut() else {
         return;
     };

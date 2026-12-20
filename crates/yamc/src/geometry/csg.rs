@@ -79,8 +79,10 @@ pub struct BodyFingerprint {
     /// A CSG body's cells in its local frame.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<CellSerde>,
-    /// A mesh body's summary: its bounding box, and each volume's measure
-    /// and material name.
+    /// A mesh body's topology and tracking inputs, without the BVHs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_digest: Option<String>,
+    /// The mesh bounding box, and each volume's measure and material name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub global_aabb: Option<[f64; 6]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -105,6 +107,7 @@ impl From<&crate::geometry::body::Body> for BodyFingerprint {
                 .map(|p| p.map(|p| p.matrix()))
                 .collect(),
             cells: Vec::new(),
+            mesh_digest: None,
             global_aabb: None,
             volume_measures: Vec::new(),
             volume_materials: Vec::new(),
@@ -116,6 +119,7 @@ impl From<&crate::geometry::body::Body> for BodyFingerprint {
             #[cfg(feature = "mesh")]
             BodyContent::Mesh(m) => {
                 let topo = &m.topology;
+                fp.mesh_digest = Some(super::mesh::mesh_digest(m));
                 fp.global_aabb = Some(topo.global_aabb);
                 fp.volume_measures = topo.volume_measures.clone();
                 fp.volume_materials = (0..topo.num_volumes)
