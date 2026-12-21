@@ -259,10 +259,10 @@ impl PyTallyResult {
         self.inner.scaled_squared(&self.inner.variance())
     }
 
-    /// Total score per bin over all histories, per source particle times
-    /// the history count; not scaled by a source strength or units.
+    /// Signed sum of scores per bin over all histories, including fractional
+    /// contributions. Not scaled by source strength or unit conversions.
     #[getter]
-    pub fn total_count(&self) -> Vec<u64> {
+    pub fn total_count(&self) -> Vec<f64> {
         self.inner.total_count.clone()
     }
 

@@ -90,7 +90,7 @@ pub struct TallyResult {
     /// Exact total source-history count.
     pub n_histories: u64,
     /// Total score per bin over all histories: `mean * n_histories`.
-    pub total_count: Vec<u64>,
+    pub total_count: Vec<f64>,
     /// Figure of merit per bin: `1 / (relative_error² × elapsed_secs)`. The
     /// standard Monte Carlo metric for "convergence rate": higher = faster
     /// convergence of THIS bin's mean estimate. Bins with zero

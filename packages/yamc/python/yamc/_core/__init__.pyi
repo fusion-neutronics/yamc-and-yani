@@ -7022,10 +7022,10 @@ class TallyResult:
         of the reported uncertainty.
         """
     @property
-    def total_count(self) -> builtins.list[builtins.int]:
+    def total_count(self) -> builtins.list[builtins.float]:
         r"""
-        Total score per bin over all histories, per source particle times
-        the history count; not scaled by a source strength or units.
+        Signed sum of scores per bin over all histories, including fractional
+        contributions. Not scaled by source strength or unit conversions.
         """
     @property
     def shape(self) -> builtins.list[builtins.int]:

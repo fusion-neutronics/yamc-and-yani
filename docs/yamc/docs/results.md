@@ -21,6 +21,11 @@ value of its mean, so a negative net current has a positive relative error
 when its standard error is nonzero. A zero mean is reported with zero
 relative error and cannot be used to project a time to precision.
 
+``result.total_count`` and ``result.to_numpy("count")`` give the signed
+sum of scores over histories, not an integer event count. They retain
+fractional weights and are independent of source strength and unit conversions.
+``result.n_histories`` is the integer number of source histories.
+
 When a mesh slice, plot or VTK-HDF export sums several energy or parent
 bins, its uncertainty needs the correlations between those bins. Request
 ``covariance=True`` on the tally. Without recorded covariance (including

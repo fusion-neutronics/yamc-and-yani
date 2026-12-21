@@ -55,7 +55,7 @@ const META_N_TALLIES: &str = "n_tallies";
 const META_RUNS: &str = "runs";
 
 /// Current on-disk format version. Readers refuse anything else.
-const FORMAT_VERSION: &str = "4";
+const FORMAT_VERSION: &str = "5";
 
 fn tally_schema() -> Schema {
     Schema::new(vec![
@@ -66,7 +66,7 @@ fn tally_schema() -> Schema {
         Field::new(COL_M2, DataType::Float64, false),
         Field::new(COL_M3, DataType::Float64, false),
         Field::new(COL_M4, DataType::Float64, false),
-        Field::new(COL_COUNT, DataType::UInt64, false),
+        Field::new(COL_COUNT, DataType::Float64, false),
     ])
 }
 
@@ -93,7 +93,7 @@ fn tally_record_batch(result: &TallyResult) -> Result<RecordBatch, String> {
     // Likewise the per-bin higher moments, which GPU runs do not keep.
     let m3 = padded(&result.m3);
     let m4 = padded(&result.m4);
-    let count = UInt64Array::from_iter_values(result.total_count.iter().copied());
+    let count = Float64Array::from_iter_values(result.total_count.iter().copied());
 
     RecordBatch::try_new(
         schema,
@@ -355,15 +355,7 @@ fn read_transport_results_ipc<R: std::io::Read + std::io::Seek>(
         let m2_raw = f64_col(COL_M2)?;
         let m3_raw = f64_col(COL_M3)?;
         let m4_raw = f64_col(COL_M4)?;
-        let count_arr = col(COL_COUNT)?;
-        let total_count: Vec<u64> = count_arr
-            .as_any()
-            .downcast_ref::<UInt64Array>()
-            .ok_or_else(|| format!("column {COL_COUNT} is not UInt64"))?
-            .values()
-            .iter()
-            .copied()
-            .collect();
+        let total_count = f64_col(COL_COUNT)?;
 
         // Restore `m2: vec![]` faithfully for results that had no
         // Welford state (the column itself is zero-padded).
