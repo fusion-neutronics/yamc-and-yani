@@ -18,15 +18,12 @@ pub fn validate_fraction_type(input: &str) -> Result<(), String> {
     }
 }
 
-/// Validate that a nuclide name contains a mass number (at least one digit).
-///
-/// Valid formats: Fe56, U235, Am241m, H3, etc.
-/// Invalid formats: Fe, U, Li (element symbols without mass numbers).
+/// Material keys must match the names used for exact chain and data lookups.
 pub fn validate_nuclide_name(name: &str) -> Result<(), String> {
-    if !name.chars().any(|c| c.is_ascii_digit()) {
+    if !endf::zam(name).is_ok_and(|(z, a, m)| endf::gnds_name(z, a, m) == name) {
         return Err(format!(
-            "Invalid nuclide name '{name}'. Nuclide names must include mass number \
-             (e.g., 'Fe56', 'U235m'). Use expand_element() for natural element composition."
+            "Invalid nuclide name '{name}'. Use an element symbol and mass number, \
+             such as 'Fe56', or a metastable state such as 'Tc99_m1'."
         ));
     }
     Ok(())

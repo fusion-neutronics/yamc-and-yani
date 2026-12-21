@@ -23,6 +23,7 @@ iron = yamc.Material(
 ### Composition keys
 
 Composition keys can be nuclide names, element symbols, or chemical formulas. Elements are automatically expanded to their natural isotopic distribution and formulas are parsed into their constituent nuclides.
+Use the full isomer name from the chain, e.g. ``Tc99_m1``, not ``Tc99m``.
 
 ```python
 # Nuclide names (explicit isotopes)

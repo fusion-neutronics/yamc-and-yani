@@ -58,31 +58,6 @@ pub struct PyMaterial {
     pub internal: Material,
 }
 
-/// Check if a string matches the nuclide naming pattern (e.g. Fe56, U235, Am241m).
-///
-/// Pattern: 1-2 letters (uppercase + optional lowercase) + 1+ digits + optional 'm'.
-fn looks_like_nuclide(s: &str) -> bool {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.is_empty() || !chars[0].is_ascii_uppercase() {
-        return false;
-    }
-    let mut i = 1;
-    if i < chars.len() && chars[i].is_ascii_lowercase() {
-        i += 1;
-    }
-    let digit_start = i;
-    while i < chars.len() && chars[i].is_ascii_digit() {
-        i += 1;
-    }
-    if i == digit_start {
-        return false;
-    }
-    if i < chars.len() && chars[i] == 'm' {
-        i += 1;
-    }
-    i == chars.len()
-}
-
 /// Process a single composition entry, classifying the key as element/nuclide/formula.
 /// Returns a map of nuclides to add to the composition.
 fn expand_composition_entry(
@@ -108,14 +83,14 @@ fn expand_composition_entry(
             None => composition::expand_element(key, fraction, fraction_type)
                 .map_err(PyValueError::new_err),
         }
-    } else if looks_like_nuclide(key) {
-        // Nuclide (e.g. Fe56, U235, Am241m)
+    } else if endf::zam(key.strip_suffix('m').unwrap_or(key)).is_ok() {
+        // Diagnose a trailing 'm' as a malformed isomer, not a chemical formula.
+        composition::validate_nuclide_name(key).map_err(PyValueError::new_err)?;
         if enrichment.is_some() {
             return Err(PyValueError::new_err(format!(
                 "enrichment is not supported for nuclide '{key}' -- enrich the parent element instead"
             )));
         }
-        composition::validate_nuclide_name(key).map_err(PyValueError::new_err)?;
         Ok(HashMap::from([(key.to_string(), fraction)]))
     } else {
         // Formula (e.g. H2O, Li4SiO4) -- expand_formula normalizes to sum=1.0,

@@ -1802,7 +1802,7 @@ mod tests {
             HashMap::from([
                 ("Fe56".into(), 1.0),
                 ("U235".into(), 0.5),
-                ("Am241m".into(), 0.3),
+                ("Am241_m1".into(), 0.3),
                 ("H3".into(), 0.1),
             ]),
             "atom",
@@ -1814,7 +1814,7 @@ mod tests {
         // Verify nuclides were added
         assert!(mat.nuclides.contains_key("Fe56"));
         assert!(mat.nuclides.contains_key("U235"));
-        assert!(mat.nuclides.contains_key("Am241m"));
+        assert!(mat.nuclides.contains_key("Am241_m1"));
         assert!(mat.nuclides.contains_key("H3"));
     }
 
