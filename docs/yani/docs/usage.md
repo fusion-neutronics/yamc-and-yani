@@ -819,7 +819,9 @@ atom fractions, normalized internally. Absolute feed units such as `g/s`,
 `kg/d`, `mol/h` and `atoms/s` need the receiving material's volume.
 
 `steps` selects zero-based schedule steps. Omitted, a term applies to every
-step, including cooldowns. Rates can also be tables of `(times, rates)`, and
+step, including cooldowns. Rates can also be tables of `(times, rates)`.
+Each rate applies from its listed time until the next, with zero before
+the first entry. A change inside a step splits that step at the listed time.
 `proportional_to="Li6"` makes a feed follow a nuclide's current inventory with
 rate units such as `1/s`; the full forms are in the
 [API reference](api.md#continuous-processing).
