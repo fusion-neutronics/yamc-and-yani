@@ -823,6 +823,7 @@ reuse the same material object. An element name selects every isotope,
 and omitting `component` transfers the whole composition. Feed compositions are
 atom fractions, normalized internally. Absolute feed units such as `g/s`,
 `kg/d`, `mol/h` and `atoms/s` need the receiving material's volume.
+If `add_feed` or `add_transfer` rejects a term, the processing plan is unchanged.
 
 `steps` selects zero-based schedule steps. Omitted, a term applies to every
 step, including cooldowns. Rates can also be tables of `(times, rates)`.

@@ -54,11 +54,10 @@ pub struct PyProcessing {
 }
 
 impl PyProcessing {
-    fn remember(&mut self, material: &Bound<'_, PyMaterial>) -> PyResult<u32> {
+    fn remember(&mut self, material: &Bound<'_, PyMaterial>) {
         if !self.materials.iter().any(|m| m.is(material)) {
             self.materials.push(material.clone().unbind());
         }
-        material.borrow().material_id()
     }
 
     /// The processing with the materials it names, skipping the ones in
@@ -147,11 +146,18 @@ impl PyProcessing {
         steps: Option<Vec<usize>>,
     ) -> PyResult<()> {
         let rate = parse_rate(rate, rate_units.trim() == "half-time")?;
-        let source = self.remember(material)?;
-        let destination = destination.map(|d| self.remember(d)).transpose()?;
+        let source = material.try_borrow()?.material_id()?;
+        let destination_id = destination
+            .map(|d| d.try_borrow()?.material_id())
+            .transpose()?;
         self.inner
-            .add_transfer(source, component, rate, rate_units, destination, steps)
-            .map_err(PyValueError::new_err)
+            .add_transfer(source, component, rate, rate_units, destination_id, steps)
+            .map_err(PyValueError::new_err)?;
+        self.remember(material);
+        if let Some(tank) = destination {
+            self.remember(tank);
+        }
+        Ok(())
     }
 
     /// Feed ``composition`` into ``material`` continuously.
@@ -180,10 +186,12 @@ impl PyProcessing {
         steps: Option<Vec<usize>>,
     ) -> PyResult<()> {
         let rate = parse_rate(rate, false)?;
-        let id = self.remember(material)?;
+        let id = material.try_borrow()?.material_id()?;
         self.inner
             .add_feed(id, &composition, rate, rate_units, proportional_to, steps)
-            .map_err(PyValueError::new_err)
+            .map_err(PyValueError::new_err)?;
+        self.remember(material);
+        Ok(())
     }
 
     /// The ids of every material a term names.
