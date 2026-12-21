@@ -68,8 +68,8 @@ fn expand_composition_entry(
 ) -> PyResult<HashMap<String, f64>> {
     use yamc_nuclide::composition;
 
-    if key.chars().all(|c| c.is_alphabetic()) {
-        // Element (symbol like "Fe" or name like "lithium")
+    // A second capital starts another element even without subscripts (SiC, CO).
+    if key.chars().all(char::is_alphabetic) && key.chars().skip(1).all(char::is_lowercase) {
         match enrichment {
             Some((percent, target, etype)) => composition::expand_element_enriched(
                 key,

@@ -40,7 +40,8 @@ mat = yamc.Material(
     density=7.874,
 )
 
-# Chemical formulas
+# Chemical formulas (an omitted count is one)
+silicon_carbide = yamc.Material({"SiC": 1.0}, density=3.21)
 mat = yamc.Material(
     composition={"H2O": 1.0},
     density=1.0,
