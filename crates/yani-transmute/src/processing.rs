@@ -435,16 +435,15 @@ impl Processing {
         extra: &[f64],
     ) -> Vec<(f64, f64, Vec<f64>, Vec<f64>)> {
         let t1 = t0 + dt;
-        let tolerance = 1e-12 * t1.abs().max(1.0);
-        let transfers: Vec<&Transfer> = self.transfers.iter().collect();
-        let mut cuts: Vec<f64> = transfers
+        let mut cuts: Vec<f64> = self
+            .transfers
             .iter()
             .map(|t| &t.rate)
             .chain(self.feeds.iter().map(|f| &f.rate))
             .flat_map(Rate::breakpoints)
             .chain(extra)
             .copied()
-            .filter(|&t| t > t0 + tolerance && t < t1 - tolerance)
+            .filter(|&t| t > t0 && t < t1)
             .collect();
         cuts.sort_by(f64::total_cmp);
         cuts.dedup();
@@ -458,7 +457,9 @@ impl Processing {
                 let mid = 0.5 * (w[0] + w[1]);
                 let at = |rate: &Rate, steps: &Option<BTreeSet<usize>>| {
                     if Self::active(steps, step) {
-                        rate.at(mid)
+                        // Tables are right-continuous. A narrow interval's
+                        // midpoint can round up to the next breakpoint.
+                        rate.at(w[0])
                     } else {
                         0.0
                     }
@@ -1066,6 +1067,30 @@ mod tests {
         .unwrap();
         let out = &run(&p, &[&material(1, &[("Li7", 1.0)], 1.0)], 0, 0.0, 10.0)[0];
         close(get(out, "Li6"), 1e-2);
+    }
+
+    #[test]
+    fn a_short_feed_keeps_its_duration_after_a_long_cooldown() {
+        let m = material(1, &[("Pb208", 1.0)], 1.0);
+        let dt = 2_f64.powi(-14);
+        let delay = dt / 4.0;
+        for start in [0.0, 2_f64.powi(25)] {
+            let mut p = Processing::new();
+            p.add_feed(
+                1,
+                &HashMap::from([("Li6".into(), 1.0)]),
+                Rate::Table {
+                    times: vec![start + delay],
+                    values: vec![1e20],
+                },
+                "atoms/s",
+                None,
+                None,
+            )
+            .unwrap();
+            let out = run(&p, &[&m], 0, start, dt);
+            close(get(&out[0], "Li6"), 1e20 * (dt - delay) / 1e24);
+        }
     }
 
     #[test]
