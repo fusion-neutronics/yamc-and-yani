@@ -362,6 +362,9 @@ impl Material {
             return Err("At least one material is required".into());
         }
         for (i, &f) in fractions.iter().enumerate() {
+            if !f.is_finite() {
+                return Err(format!("Fraction at index {i} must be finite"));
+            }
             if f < 0.0 {
                 return Err(format!("Fraction at index {i} is negative ({f})"));
             }

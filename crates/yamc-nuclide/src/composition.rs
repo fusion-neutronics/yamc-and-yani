@@ -102,8 +102,8 @@ pub fn expand_element(
     fraction_type: &str,
 ) -> Result<HashMap<String, f64>, String> {
     validate_fraction_type(fraction_type)?;
-    if fraction <= 0.0 {
-        return Err("Fraction must be positive".into());
+    if !fraction.is_finite() || fraction <= 0.0 {
+        return Err("Fraction must be positive and finite".into());
     }
 
     let element_sym = resolve_element_symbol(element)?;
@@ -174,10 +174,10 @@ pub fn expand_element_enriched(
 ) -> Result<HashMap<String, f64>, String> {
     validate_fraction_type(enrichment_type)?;
     validate_fraction_type(fraction_type)?;
-    if fraction <= 0.0 {
-        return Err("Fraction must be positive".into());
+    if !fraction.is_finite() || fraction <= 0.0 {
+        return Err("Fraction must be positive and finite".into());
     }
-    if enrichment <= 0.0 || enrichment > 100.0 {
+    if !enrichment.is_finite() || enrichment <= 0.0 || enrichment > 100.0 {
         return Err(format!(
             "Enrichment must be between 0 (exclusive) and 100 (inclusive), got {enrichment}"
         ));
