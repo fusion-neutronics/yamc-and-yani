@@ -161,7 +161,9 @@ by each step's `rate`, rather than recollapsed every step.
 ## Materials
 
 A composition dict plus a density. Element symbols expand over natural
-abundance, nuclide names are taken literally, and chemical formulas are parsed:
+abundance, nuclide names are taken literally, and chemical formulas are parsed.
+Use the chain's spelling for isomers, such as `Tc99_m1` (not `Tc99m`), in
+both `Material` and `Material.from_atom_densities`.
 
 <!-- doctest: skip -->
 ```python

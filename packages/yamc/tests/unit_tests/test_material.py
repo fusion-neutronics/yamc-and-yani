@@ -276,6 +276,16 @@ def test_from_atom_densities():
     assert apbc["Li7"] == 0.03
 
 
+def test_isomer_keys_match_the_decay_chain_in_both_constructors():
+    relative = Material({"Tc99_m1": 1}, density=1e-15, density_units="atom/barn-cm", volume=1)
+    absolute = Material.from_atom_densities({"Tc99_m1": 1e-15}, volume=1)
+    assert relative.activity() == absolute.activity() > 0
+    with pytest.raises(ValueError, match="Tc99_m1"):
+        Material({"Tc99m": 1}, density=1)
+    with pytest.raises(ValueError, match="Tc99_m1"):
+        Material.from_atom_densities({"Tc99m": 1e-15})
+
+
 def test_decay_heat_total_from_atom_densities():
     mat = Material.from_atom_densities({"Mn56": 1.0e-12}, volume=2.0)
     heat = mat.decay_heat()
