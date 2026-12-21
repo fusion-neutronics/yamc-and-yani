@@ -26,6 +26,8 @@ Composition keys can be nuclide names, element symbols, or chemical formulas. El
 Use the full isomer name from the chain, e.g. ``Tc99_m1``, not ``Tc99m``.
 Density and volume must be finite and positive. Relative fractions must be
 finite and non-negative, with a positive sum.
+For ``fraction_type="mass"`` the formula's isotope masses are summed in
+name order, so rebuilding a material gives identical fractions for pooling runs.
 
 ```python
 # Nuclide names (explicit isotopes)
