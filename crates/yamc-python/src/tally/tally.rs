@@ -1330,6 +1330,7 @@ impl PyTally {
     ///
     /// Raises:
     ///     ValueError: If the tally has no mesh or parameters are invalid
+    ///     NotImplementedError: If summing errors without recorded covariance.
     #[pyo3(signature = (basis="xy", slice_coord=None, score_index=0, energy_index=None, value="mean"))]
     pub fn extract_mesh_slice(
         &self,
@@ -1342,7 +1343,7 @@ impl PyTally {
         let values = self
             .inner
             .extract_mesh_slice(basis, slice_coord, score_index, energy_index, value)
-            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+            .map_err(super::mesh_error)?;
         super::mesh_slice::mesh_slice_data(&self.inner, values, basis)
     }
 
@@ -1485,7 +1486,7 @@ impl PyTally {
                 energy_index,
                 display_value,
             )
-            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+            .map_err(super::mesh_error)?;
 
         // Extract slices for extra values (tooltip only)
         let mut extra_value_slices: Vec<(String, Vec<(usize, Vec<f64>)>)> = Vec::new();
@@ -1493,7 +1494,7 @@ impl PyTally {
             let extra = self
                 .inner
                 .extract_mesh_slices(basis, &slice_indices, score_index, energy_index, v)
-                .map_err(pyo3::exceptions::PyValueError::new_err)?;
+                .map_err(super::mesh_error)?;
             extra_value_slices.push((v.clone(), extra));
         }
 

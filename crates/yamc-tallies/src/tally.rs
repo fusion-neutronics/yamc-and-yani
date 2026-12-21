@@ -208,6 +208,8 @@ pub struct Tally {
 /// (a 709-group structure is 2 MB), not for meshes.
 pub const MAX_COVARIANCE_BINS: usize = 2048;
 
+pub const MISSING_MESH_COVARIANCE: &str = "uncertainty for summed mesh bins requires recorded covariance; use covariance=True, select individual bins, or request only the mean";
+
 /// On-disk shape of [`Tally`] -- only the user-supplied configuration.
 #[derive(PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TallySerde {

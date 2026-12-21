@@ -192,8 +192,7 @@ def mesh_tally_to_vtkhdf(
     _write_mesh_tally(
         filename,
         tally,
-        tally.mean,
-        tally.standard_deviation,
+        tally,
         units=None,
         scores=scores,
         datasets=datasets,
@@ -244,8 +243,7 @@ def tally_result_to_vtkhdf(
     _write_mesh_tally(
         filename,
         result.tally,
-        result.mean,
-        result.standard_deviation,
+        result,
         units=result.units,
         scores=scores,
         datasets=datasets,
@@ -260,8 +258,7 @@ def tally_result_to_vtkhdf(
 def _write_mesh_tally(
     filename,
     tally,
-    mean,
-    standard_deviation,
+    stats,
     *,
     units,
     scores,
@@ -322,7 +319,7 @@ def _write_mesh_tally(
 
     # --- Fetch and reshape raw data to 4-D ----------------------------------
     # Flat layout: [score][parent][energy][mesh]  (mesh fastest)
-    raw_mean = np.array(mean)
+    raw_mean = np.array(stats.mean)
     expected_bins = n_scores * n_parent_bins * n_energy_bins * n_mesh_bins
     if raw_mean.size != expected_bins:
         raise ValueError(
@@ -334,9 +331,9 @@ def _write_mesh_tally(
     raw_mean = raw_mean.reshape(
         n_scores, n_parent_bins, n_energy_bins, n_mesh_bins
     )
-    raw_std = np.array(standard_deviation).reshape(
-        n_scores, n_parent_bins, n_energy_bins, n_mesh_bins
-    )
+    raw_std = None
+    if "standard_deviation" in datasets or "relative_error" in datasets:
+        raw_std = np.array(stats.standard_deviation).reshape(raw_mean.shape)
 
     # --- Iteration labels for parent / energy dimensions --------------------
     parent_nuclide_names = tally.parent_nuclides
@@ -367,7 +364,7 @@ def _write_mesh_tally(
             vol = np.asarray(tally.mesh_element_volumes())
 
     # --- Build CellData dict ------------------------------------------------
-    # The numeric reduction (sum over parent/energy bins in quadrature, volume
+    # The numeric reduction (sum over parent/energy bins with covariance, volume
     # normalization, scaling, relative error) runs in the Rust core; Python
     # keeps the dataset naming and the file layout. The whole score block
     # crosses the boundary once per score.
@@ -382,7 +379,7 @@ def _write_mesh_tally(
         # raw_mean[si] is (n_parent, n_energy, n_mesh); flatten C-order so the
         # layout matches the Rust reducer's [parent][energy][mesh] expectation.
         block_mean = raw_mean[si].reshape(-1).tolist()
-        block_std = raw_std[si].reshape(-1).tolist()
+        block_std = None if raw_std is None else raw_std[si].reshape(-1).tolist()
 
         reductions = reduce_mesh_tally_block(
             block_mean,
@@ -394,6 +391,8 @@ def _write_mesh_tally(
             energy_indices,
             vol_arg,
             scaling_factor,
+            source=stats,
+            score_index=si,
         )
 
         red_idx = 0

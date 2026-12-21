@@ -7,6 +7,14 @@ use pyo3::types::PyAny;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yamc_tallies::tally::Score;
 
+pub(crate) fn mesh_error(message: String) -> PyErr {
+    if message == yamc_tallies::tally::MISSING_MESH_COVARIANCE {
+        pyo3::exceptions::PyNotImplementedError::new_err(message)
+    } else {
+        pyo3::exceptions::PyValueError::new_err(message)
+    }
+}
+
 /// Rich return type for ``Tally.extract_mesh_slice()`` and
 /// ``TallyResult.extract_mesh_slice()``.
 ///
