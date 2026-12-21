@@ -1,6 +1,82 @@
 use super::*;
 
 impl Tally {
+    /// Standard and relative errors for a sum over energy or parent bins,
+    /// separately for each voxel. A snapshot must never read a later run.
+    pub fn mesh_sum_errors(
+        &self,
+        result: Option<&crate::TallyResult>,
+        score: usize,
+        parent: Option<usize>,
+        energy: Option<usize>,
+    ) -> Result<(Vec<f64>, Vec<f64>), String> {
+        let range = |bin: Option<usize>, count| bin.map_or(0..count, |i| i..i + 1);
+        let mut offsets = Vec::new();
+        for p in range(parent, self.num_parent_nuclide_bins()) {
+            for e in range(energy, self.num_energy_bins()) {
+                offsets.push(
+                    self.get_bin_index_7d(score, 0, 0, 0, p, e, 0)
+                        .ok_or("mesh sum bin index out of range")?,
+                );
+            }
+        }
+        let live_mean;
+        let live_products;
+        let (means, products, histories, agg) = match result {
+            Some(r) => (&r.mean, r.comoment.as_ref(), r.n_histories, r.agg),
+            None => {
+                live_mean = self.get_mean();
+                live_products = self.get_comoment();
+                (
+                    &live_mean,
+                    live_products.as_ref(),
+                    self.get_n_histories(),
+                    self.get_agg(),
+                )
+            }
+        };
+        let products = products.ok_or(MISSING_MESH_COVARIANCE)?;
+        if means.len() != self.num_bins()
+            || products.len() != crate::welford::packed_row(means.len(), means.len())
+        {
+            return Err("mesh covariance does not match the tally bins".into());
+        }
+        if histories < 2 {
+            return Err("a mesh uncertainty needs at least two histories".into());
+        }
+        let n = histories as f64;
+        let scale = result.map_or(&[][..], |r| r.normalisation.scale.as_slice());
+        let mut std = Vec::with_capacity(self.num_mesh_bins());
+        let mut rel = Vec::with_capacity(self.num_mesh_bins());
+        for voxel in 0..self.num_mesh_bins() {
+            let mean = offsets.iter().map(|i| means[i + voxel]).sum::<f64>();
+            let m2 = if offsets.len() == means.len() && agg.n == histories {
+                // The whole-tally moment avoids cancellation for nearly constant totals.
+                agg.m2
+            } else {
+                let mut squares = 0.0;
+                for (k, &i) in offsets.iter().enumerate() {
+                    let row = crate::welford::packed_row(i + voxel, means.len());
+                    squares += products[row];
+                    for &j in &offsets[k + 1..] {
+                        squares += 2.0 * products[row + j - i];
+                    }
+                }
+                squares - n * mean * mean
+            };
+            let error = (m2 / ((n - 1.0) * n)).max(0.0).sqrt();
+            // At fixed score and voxel all parent/energy bins share a scale.
+            let factor = match scale {
+                [] => 1.0,
+                [s] => *s,
+                _ => scale[offsets[0] + voxel],
+            };
+            std.push(error * factor.abs());
+            rel.push(if mean == 0.0 { 0.0 } else { error / mean.abs() });
+        }
+        Ok((std, rel))
+    }
+
     /// Extract a 2D slice of mesh tally data for a given basis plane.
     ///
     /// Returns a 2D grid where `values_2d[row][col]` contains the tally value
@@ -28,20 +104,25 @@ impl Tally {
         energy_index: Option<usize>,
         value_type: &str,
     ) -> Result<Vec<Vec<f64>>, String> {
-        let data = self.slice_values(value_type)?;
-        self.extract_mesh_slice_from(&data, basis, slice_coord, score_index, energy_index)
+        self.extract_mesh_slice_from(
+            None,
+            basis,
+            slice_coord,
+            score_index,
+            energy_index,
+            value_type,
+        )
     }
 
-    /// [`Self::extract_mesh_slice`] on `data`, a flat array in this tally's
-    /// bin order, such as the means of a finalized `TallyResult` of it (which
-    /// may be scaled to a source strength or converted to other units).
+    /// Slice a finalized, possibly scaled result, or the tally's last run.
     pub fn extract_mesh_slice_from(
         &self,
-        data: &[f64],
+        result: Option<&crate::TallyResult>,
         basis: &str,
         slice_coord: Option<f64>,
         score_index: usize,
         energy_index: Option<usize>,
+        value_type: &str,
     ) -> Result<Vec<Vec<f64>>, String> {
         let mesh_filter = self.get_mesh_filter().ok_or("Tally has no MeshFilter")?;
         let mesh = mesh_filter
@@ -76,8 +157,14 @@ impl Tally {
         // Reuse the multi-slice extractor (single slice) and reshape the
         // flat row-major buffer into the `Vec<Vec<f64>>` grid this
         // function's callers expect.
-        let slices =
-            self.extract_mesh_slices_from(data, basis, &[fixed_index], score_index, energy_index)?;
+        let slices = self.extract_mesh_slices_from(
+            result,
+            basis,
+            &[fixed_index],
+            score_index,
+            energy_index,
+            value_type,
+        )?;
         let (_, flat) = slices
             .into_iter()
             .next()
@@ -119,32 +206,41 @@ impl Tally {
         energy_index: Option<usize>,
         value_type: &str,
     ) -> Result<Vec<(usize, Vec<f64>)>, String> {
-        let data = self.slice_values(value_type)?;
-        self.extract_mesh_slices_from(&data, basis, slice_indices, score_index, energy_index)
+        self.extract_mesh_slices_from(
+            None,
+            basis,
+            slice_indices,
+            score_index,
+            energy_index,
+            value_type,
+        )
     }
 
     /// The tally's own statistic a slice reads: `"mean"`,
     /// `"standard_deviation"` or `"relative_error"`.
-    fn slice_values(&self, value_type: &str) -> Result<Vec<f64>, String> {
+    fn slice_values(
+        &self,
+        result: Option<&crate::TallyResult>,
+        value_type: &str,
+    ) -> Result<Vec<f64>, String> {
         match value_type {
-            "mean" => Ok(self.get_mean()),
-            "standard_deviation" => Ok(self.get_standard_deviation()),
-            "relative_error" => Ok(self.get_rel_error()),
+            "mean" => Ok(result.map_or_else(|| self.get_mean(), |r| r.scaled(&r.mean))),
+            "standard_deviation" => Ok(result.map_or_else(|| self.get_standard_deviation(), |r| r.scaled(&r.standard_deviation))),
+            "relative_error" => Ok(result.map_or_else(|| self.get_rel_error(), |r| r.relative_error.clone())),
             _ => Err(format!(
-                "Invalid value_type '{value_type}', must be 'mean', 'standard_deviation', or 'relative_error'"
+                "Invalid value_type '{value_type}': value must be 'mean', 'standard_deviation', or 'relative_error'"
             )),
         }
     }
 
-    /// [`Self::extract_mesh_slices`] on `data`, a flat array in this tally's
-    /// bin order (see [`Self::extract_mesh_slice_from`]).
-    pub fn extract_mesh_slices_from(
+    fn extract_mesh_slices_from(
         &self,
-        data: &[f64],
+        snapshot: Option<&crate::TallyResult>,
         basis: &str,
         slice_indices: &[usize],
         score_index: usize,
         energy_index: Option<usize>,
+        value_type: &str,
     ) -> Result<Vec<(usize, Vec<f64>)>, String> {
         let mesh_filter = self.get_mesh_filter().ok_or("Tally has no MeshFilter")?;
         let mesh = mesh_filter
@@ -166,7 +262,24 @@ impl Tally {
         }
 
         let num_energy_bins = self.num_energy_bins();
-        let num_bins = self.num_bins();
+        let collapsed = energy_index.is_none()
+            && num_energy_bins > 1
+            && matches!(value_type, "standard_deviation" | "relative_error");
+        let data = if collapsed {
+            let (std, rel) = self.mesh_sum_errors(snapshot, score_index, Some(0), None)?;
+            if value_type == "standard_deviation" {
+                std
+            } else {
+                rel
+            }
+        } else {
+            self.slice_values(snapshot, value_type)?
+        };
+        let num_bins = if collapsed {
+            self.num_mesh_bins()
+        } else {
+            self.num_bins()
+        };
         if data.len() != num_bins {
             return Err(format!(
                 "slice data has {} values but the tally has {num_bins} bins",
@@ -206,7 +319,9 @@ impl Tally {
                     // open-coding `(iz * ny + iy) * nx + ix` here.
                     let mesh_bin = mesh.get_bin_from_indices([ix, iy, iz]);
 
-                    let val = if let Some(e_idx) = energy_index {
+                    let val = if collapsed {
+                        data[mesh_bin]
+                    } else if let Some(e_idx) = energy_index {
                         if e_idx >= num_energy_bins {
                             return Err(format!(
                                 "energy_index {e_idx} out of range (tally has {num_energy_bins} energy bins)"

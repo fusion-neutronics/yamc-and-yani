@@ -6876,6 +6876,7 @@ class Tally:
         
         Raises:
             ValueError: If the tally has no mesh or parameters are invalid
+            NotImplementedError: If summing errors without recorded covariance.
         """
     def __repr__(self) -> builtins.str: ...
     def __str__(self) -> builtins.str: ...
@@ -7234,6 +7235,7 @@ class TallyResult:
         Raises:
             ValueError: If the tally has no rectangular mesh or an argument is
                 out of range.
+            NotImplementedError: If summing errors without recorded covariance.
         
         Examples:
             >>> s = results[flux].extract_mesh_slice(basis="xz")
@@ -11807,20 +11809,20 @@ def read_photonuclear_from_arrow(path: builtins.str) -> typing.Any:
     (MF, MT) section keys. Does not invoke neutron or photoatomic transport.
     """
 
-def reduce_mesh_tally_block(block_mean: typing.Sequence[builtins.float], block_std: typing.Sequence[builtins.float], n_parent: builtins.int, n_energy: builtins.int, n_mesh: builtins.int, parent_iter: typing.Sequence[typing.Optional[builtins.int]], energy_iter: typing.Sequence[typing.Optional[builtins.int]], vol: typing.Optional[typing.Sequence[builtins.float]] = None, scaling: builtins.float = 1.0) -> builtins.list[tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]]:
+def reduce_mesh_tally_block(block_mean: typing.Sequence[builtins.float], block_std: typing.Optional[typing.Sequence[builtins.float]], n_parent: builtins.int, n_energy: builtins.int, n_mesh: builtins.int, parent_iter: typing.Sequence[typing.Optional[builtins.int]], energy_iter: typing.Sequence[typing.Optional[builtins.int]], vol: typing.Optional[typing.Sequence[builtins.float]] = None, scaling: builtins.float = 1.0, source: typing.Optional[typing.Any] = None, score_index: builtins.int = 0) -> builtins.list[tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]]:
     r"""
     Reduce one score block of a mesh tally over parent/energy bins.
     
     The block is laid out `[parent][energy][mesh]` (mesh fastest), matching the
     tally's flat result order. For every `(parent_index, energy_index)` pair in
     the cartesian product of `parent_iter` x `energy_iter` (parent outer, energy
-    inner), the mesh-length mean is summed over the collapsed axes and the
-    standard deviation is combined in quadrature (`sqrt(sum(std^2))`). A `None`
-    index means "sum over that whole axis"; a `Some(i)` selects a single bin.
+    inner), a `None` index sums that axis. Summed errors require the original
+    tally or result as `source` with recorded covariance. Pass `block_std=None`
+    for means only; the two error arrays are then empty.
     
     When `vol` is given (length `n_mesh`), mean and std are divided by the
     per-voxel volume; `scaling` then multiplies both. Relative error is
-    `std/mean` where mean is non-zero, else 0 (both volume and scaling cancel in
+    `std/abs(mean)` where mean is non-zero, else 0 (both volume and scaling cancel in
     the ratio, matching the pure-numpy path).
     
     Returns one `(mean, std, relative_error)` triple per combination, in the

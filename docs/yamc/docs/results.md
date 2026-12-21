@@ -21,6 +21,14 @@ value of its mean, so a negative net current has a positive relative error
 when its standard error is nonzero. A zero mean is reported with zero
 relative error and cannot be used to project a time to precision.
 
+When a mesh slice, plot or VTK-HDF export sums several energy or parent
+bins, its uncertainty needs the correlations between those bins. Request
+``covariance=True`` on the tally. Without recorded covariance (including
+after an Arrow reload), asking for a summed error raises
+``NotImplementedError``. You can still select an individual energy bin,
+export separate bins with ``sum_energy=False`` and ``sum_nuclides=False``,
+or export just the summed mean with ``datasets=["mean"]``.
+
 ### Units
 
 Transport scores per source particle, so a raw result is in units such as

@@ -481,6 +481,7 @@ impl PyTallyResult {
     /// Raises:
     ///     ValueError: If the tally has no rectangular mesh or an argument is
     ///         out of range.
+    ///     NotImplementedError: If summing errors without recorded covariance.
     ///
     /// Examples:
     ///     >>> s = results[flux].extract_mesh_slice(basis="xz")
@@ -494,21 +495,18 @@ impl PyTallyResult {
         energy_index: Option<usize>,
         value: &str,
     ) -> PyResult<crate::tally::PyMeshSliceData> {
-        let data = match value {
-            "mean" => self.mean(),
-            "standard_deviation" => self.standard_deviation(),
-            "relative_error" => self.relative_error(),
-            _ => {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "value must be 'mean', 'standard_deviation' or 'relative_error', got {value:?}"
-                )))
-            }
-        };
         let values = self
             .inner
             .tally
-            .extract_mesh_slice_from(&data, basis, slice_coord, score_index, energy_index)
-            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+            .extract_mesh_slice_from(
+                Some(&self.inner),
+                basis,
+                slice_coord,
+                score_index,
+                energy_index,
+                value,
+            )
+            .map_err(crate::tally::mesh_error)?;
         crate::tally::mesh_slice_data(&self.inner.tally, values, basis)
     }
 

@@ -402,7 +402,9 @@ def test_values_subset(tmp_path, simple_tally):
 def test_energy_summed(tmp_path, energy_tally):
     """With sum_energy=True (default), energy bins are summed."""
     path = tmp_path / "test.vtkhdf"
-    mesh_tally_to_vtkhdf(str(path), energy_tally)
+    with pytest.raises(NotImplementedError, match="covariance"):
+        mesh_tally_to_vtkhdf(str(path), energy_tally)
+    mesh_tally_to_vtkhdf(str(path), energy_tally, datasets=["mean"])
 
     mean_4d = np.array(energy_tally.mean).reshape(1, 1, 3, 24)
     expected = mean_4d.sum(axis=2).reshape(4, 3, 2)

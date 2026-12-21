@@ -80,6 +80,57 @@ def test_scaled_result_slices_in_its_units():
     np.testing.assert_allclose(scaled, plain * 1e10)
 
 
+def _spectrum(covariance, nx=1):
+    world = yamc.Sphere(radius=1, boundary="vacuum")
+    mesh = yamc.RegularRectangularMesh(lower_left=(-2, -2, -2), upper_right=(2, 2, 2), shape=(nx, 1, 1))
+    tally = yamc.Tally(name="flux", scores=["flux"], mesh=mesh, energy_bins=[0, 2e5, 4e5], covariance=covariance)
+    source = yamc.NeutronSource(energy=yamc.sources.Discrete([1e5, 3e5], [1, 1]))
+    model = yamc.Model(geometry=yamc.Geometry([yamc.Cell(region=world.below)]),
+                       tallies=[tally], source=source, verbose=[])
+    return tally, model.simulate_transport(total_particles=1000, seed=1, threads=1)[tally]
+
+
+def test_summed_slices_preserve_energy_bin_anticorrelation():
+    tally, result = _spectrum(True)
+    for source in (tally, result):
+        for value in ("standard_deviation", "relative_error"):
+            assert source.extract_mesh_slice(value=value).values[0][0] == pytest.approx(0, abs=1e-14)
+
+
+def test_scaled_voxel_errors_include_cross_energy_covariance():
+    _, result = _spectrum(True, nx=2)
+    scaled = result.with_source_strength(1e10).to("1/(cm2 s)")
+    cov = np.array(scaled.covariance).reshape(2, 2, 2, 2)
+    std = np.sqrt(np.diag(cov.sum(axis=(0, 2))))
+    mean = np.array(scaled.mean).reshape(2, 2).sum(axis=0)
+    np.testing.assert_allclose(scaled.extract_mesh_slice(value="standard_deviation").values[0], std)
+    np.testing.assert_allclose(scaled.extract_mesh_slice(value="relative_error").values[0], std / mean)
+
+
+def test_summed_mesh_errors_without_covariance_are_not_implemented(tmp_path):
+    tally, result = _spectrum(False)
+    for source in (tally, result):
+        with pytest.raises(NotImplementedError, match="covariance"):
+            source.extract_mesh_slice(value="relative_error")
+        with pytest.raises(NotImplementedError, match="covariance"):
+            source.to_vtkhdf(tmp_path / "errors.vtkhdf")
+        assert source.extract_mesh_slice().values[0][0] == pytest.approx(1)
+        single = source.extract_mesh_slice(energy_index=1, value="standard_deviation")
+        assert single.values[0][0] == source.standard_deviation[1]
+
+
+def test_summed_vtkhdf_keeps_the_uncertainty_of_the_total(tmp_path):
+    h5py = pytest.importorskip("h5py")
+    _, result = _spectrum(True)
+    path = tmp_path / "spectrum.vtkhdf"
+    result.to_vtkhdf(path)
+    with h5py.File(path) as f:
+        data = f["VTKHDF/CellData"]
+        assert data["flux_mean"][()].item() == pytest.approx(1)
+        for field in ("standard_deviation", "relative_error"):
+            assert data[f"flux_{field}"][()].item() == pytest.approx(0, abs=1e-14)
+
+
 def test_bad_arguments_raise():
     tally, _, results = _run(seed=1)
     with pytest.raises(ValueError, match="value must be"):
