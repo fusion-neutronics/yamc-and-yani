@@ -157,6 +157,19 @@ def test_a_circulating_liquid_fills_a_pool_with_n16():
     assert results.get_material(2, 1).contact_dose() > 0.0
 
 
+def test_rejected_terms_do_not_add_receivers_to_the_next_run():
+    processing = yamc.Processing()
+    other = _water(2, 10)
+    tank = yamc.Material.from_atom_densities({}, volume=1, id=3)
+    with pytest.raises(ValueError, match="not a feed rate"):
+        processing.add_feed(other, {"Fe56": 1}, rate=1, rate_units="invalid")
+    with pytest.raises(ValueError, match="not a removal rate"):
+        processing.add_transfer(other, rate=1, rate_units="invalid", destination=tank)
+    schedule = yamc.PulseSchedule([yamc.Cooldown(1)])
+    results = yamc.transmute([_iron()], schedule, processing=processing)
+    assert results.material_ids == [1]
+
+
 def test_what_cannot_be_solved_is_refused():
     processing = yamc.Processing()
     with pytest.raises(ValueError, match="not a removal rate"):
