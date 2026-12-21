@@ -230,6 +230,8 @@ flux_high = da.isel(energy=1)
 ```
 
 `to_dataset()` exports mean, standard deviation and relative error together.
+`to_xarray("vov")` exports the relative variance of the variance with
+`units="1"`, independent of the tally's physical units or source strength.
 For manual array handling, `to_numpy()` and the flat arrays remain available.
 
 ### Plotting mesh tallies

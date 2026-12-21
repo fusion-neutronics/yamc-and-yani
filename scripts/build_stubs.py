@@ -169,7 +169,7 @@ INJECTED_METHODS: dict[str, list[tuple[str, str]]] = {
     ],
     "TallyResult": [
         ("to_xarray", _m(
-            'to_xarray(self, field: typing.Literal["mean", "standard_deviation", "rel_err", "variance", "count"] = "mean") -> typing.Any',
+            'to_xarray(self, field: typing.Literal["mean", "standard_deviation", "rel_err", "variance", "count", "vov"] = "mean") -> typing.Any',
             "Return one tally field as a labelled xarray.DataArray, its unit in attrs['units']. Requires xarray (pip install yamc[xarray]).")),
         ("to_dataset", _m(
             "to_dataset(self) -> typing.Any",

@@ -7265,7 +7265,7 @@ class TallyResult:
         """
     def __repr__(self) -> builtins.str: ...
     def __str__(self) -> builtins.str: ...
-    def to_xarray(self, field: typing.Literal["mean", "standard_deviation", "rel_err", "variance", "count"] = "mean") -> typing.Any:
+    def to_xarray(self, field: typing.Literal["mean", "standard_deviation", "rel_err", "variance", "count", "vov"] = "mean") -> typing.Any:
         r"""Return one tally field as a labelled xarray.DataArray, its unit in attrs['units']. Requires xarray (pip install yamc[xarray])."""
     def to_dataset(self) -> typing.Any:
         r"""Return mean/standard_deviation/rel_err as one labelled xarray.Dataset, each with attrs['units']. Requires xarray."""

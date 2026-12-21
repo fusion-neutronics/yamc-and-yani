@@ -423,7 +423,8 @@ def _tallyresult_to_xarray(self, field="mean"):
 
     Args:
         field (str): which field -- ``"mean"`` (default), ``"standard_deviation"``,
-            ``"rel_err"``, ``"variance"``, or ``"count"``.
+            ``"rel_err"``, ``"variance"``, ``"count"``, or ``"vov"`` (the
+            dimensionless relative variance of the variance).
     """
     try:
         import xarray as xr
@@ -436,7 +437,7 @@ def _tallyresult_to_xarray(self, field="mean"):
     dims = list(self.dim_labels)
     coords = _tally_axis_coords(self.tally, dims, self.shape)
     attrs = _units_attrs(self)
-    if field in ("rel_err", "count"):
+    if field in ("rel_err", "count", "vov"):
         attrs["units"] = "1"
     elif field == "variance" and "units" in attrs:
         attrs["units"] = f"({attrs['units']})2"
