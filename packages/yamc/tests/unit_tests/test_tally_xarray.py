@@ -106,13 +106,18 @@ def test_xarray_units_follow_strength_and_conversion():
     yamc.set_neutron_cross_section_data_entry("fendl-3.2d")
     tally = yamc.Tally(scores=["flux"], energy_bins=[0.0, 1e3, 1e6, 2e7], name="flux")
     model, run_kwargs = _make_model(tally)
-    result = model.simulate_transport(**run_kwargs).with_source_strength(1e10)[tally]
+    raw = model.simulate_transport(**run_kwargs)[tally]
+    result = raw.with_source_strength(1e10)
 
     da = result.to_xarray()
     assert da.attrs["units"] == "cm/s"
     assert da.attrs["source_strength"] == 1e10
     assert da.attrs["source_strength_per"] == "second"
     assert result.to_xarray("rel_err").attrs["units"] == "1"
+    for q in (raw, result):
+        vov = q.to_xarray("vov")
+        assert vov.attrs["units"] == "1"
+        assert vov.values == pytest.approx(raw.to_numpy("vov"))
     metres = result.to("m/s").to_xarray()
     assert metres.attrs["units"] == "m/s"
     assert float(metres.sum()) == pytest.approx(float(da.sum()) / 100)
