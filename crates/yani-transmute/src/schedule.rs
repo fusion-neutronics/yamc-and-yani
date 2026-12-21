@@ -22,6 +22,14 @@ pub fn duration_to_seconds(value: f64, unit: &str) -> Result<f64, String> {
     Ok(value * per_unit)
 }
 
+/// Validate a source strength or standalone flux magnitude before the solve.
+pub fn check_pulse_rate(rate: f64) -> Result<(), String> {
+    if !rate.is_finite() || rate < 0.0 {
+        return Err(format!("rate must be non-negative and finite, got {rate}"));
+    }
+    Ok(())
+}
+
 /// One step of an irradiation/cooling timeline.
 #[derive(Clone, Debug)]
 pub struct ScheduleStep {
@@ -48,6 +56,9 @@ impl Schedule {
     pub fn new(steps: Vec<ScheduleStep>) -> Result<Self, String> {
         if steps.is_empty() {
             return Err("schedule must have at least one step".to_string());
+        }
+        for (i, step) in steps.iter().enumerate() {
+            check_pulse_rate(step.rate).map_err(|e| format!("step {i}: {e}"))?;
         }
         Ok(Self { steps })
     }

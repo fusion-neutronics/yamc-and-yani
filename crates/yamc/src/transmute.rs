@@ -419,12 +419,6 @@ impl Model {
                 return Err(format!("timestep[{i}] must be positive, got {dt}").into());
             }
         }
-        for (i, &sr) in source_rates.iter().enumerate() {
-            if sr < 0.0 {
-                return Err(format!("source_rate[{i}] must be non-negative, got {sr}").into());
-            }
-        }
-
         // Independent mode requires at least one non-zero source rate for the initial transport
         if is_independent && !source_rates.iter().any(|&sr| sr > 0.0) {
             return Err(

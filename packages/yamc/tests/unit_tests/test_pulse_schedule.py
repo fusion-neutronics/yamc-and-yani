@@ -105,9 +105,15 @@ def test_pulse_rejects_non_neutron_source():
         yamc.Pulse(source="not a source", rate=1.0, duration=(1, "h"))
 
 
-def test_pulse_rejects_negative_rate():
-    with pytest.raises(ValueError, match="rate must be non-negative"):
-        yamc.Pulse(source=_dt_source(), rate=-1.0, duration=(1, "h"))
+@pytest.mark.parametrize("rate", [-1.0, np.nan, np.inf, -np.inf])
+def test_pulse_rejects_invalid_rate(rate):
+    with pytest.raises(ValueError, match="rate must be non-negative and finite"):
+        yamc.Pulse(source=_dt_source(), rate=rate, duration=(1, "h"))
+
+
+def test_zero_rate_pulse_has_zero_fluence():
+    pulse = yamc.Pulse(source=_dt_source(), rate=0, duration=1)
+    assert yamc.PulseSchedule([pulse]).fluence == 0
 
 
 def test_pulse_source_optional_roundtrip():

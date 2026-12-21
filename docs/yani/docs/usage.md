@@ -37,7 +37,8 @@ schedule = yani.PulseSchedule(steps=[
 ```
 
 Each pulse gets its own `rate` and its own `source`, so a campaign whose spectrum
-or magnitude changes between phases is expressed directly. The results carry one
+or magnitude changes between phases is expressed directly. A rate must be
+finite and non-negative; a zero rate adds no fluence. The results carry one
 material per step, so the number of results is the number of steps.
 
 A decay curve wants points at cumulative times, while `Cooldown` takes the

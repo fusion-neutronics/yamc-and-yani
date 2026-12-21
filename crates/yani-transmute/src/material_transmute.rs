@@ -977,9 +977,7 @@ fn validate_case(
                 )
                 .into());
             }
-            if rate < 0.0 {
-                return Err(format!("step {i}: rate = {rate} is negative").into());
-            }
+            crate::check_pulse_rate(rate).map_err(|e| format!("step {i}: {e}"))?;
         }
     }
     Ok(())

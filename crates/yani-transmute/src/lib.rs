@@ -199,7 +199,9 @@ pub use results::{
     CollapseInputs, CollapseReuse, DominantNuclide, RateSpectrum, TransmutationResults,
     UncertaintyBreakdown,
 };
-pub use schedule::{cooldown_durations, duration_to_seconds, Schedule, ScheduleStep};
+pub use schedule::{
+    check_pulse_rate, cooldown_durations, duration_to_seconds, Schedule, ScheduleStep,
+};
 pub use screening::{ProductScreening, DEFAULT_PRODUCT_THRESHOLD};
 pub use self_shielding::{Shape, Shielding, ShieldingInfo};
 pub use step_estimate::{estimate_step, RateNoise, StepErrorEstimate};
