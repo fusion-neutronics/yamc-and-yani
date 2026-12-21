@@ -91,6 +91,24 @@ def test_an_empty_tank_holds_only_what_it_receives():
     assert processed.get_material(9, 1).contact_dose() > 0.0
 
 
+def test_distinct_receivers_cannot_share_an_id_but_transfers_can_share_a_tank():
+    source = yamc.Material.from_atom_densities({"Fe56": 0.08, "Fe57": 0.02}, volume=1, id=1)
+    tank = yamc.Material.from_atom_densities({}, volume=1, id=2)
+    schedule = yamc.PulseSchedule([yamc.Cooldown(1)])
+
+    def run(second):
+        processing = yamc.Processing()
+        processing.add_transfer(source, "Fe56", rate=1, destination=tank)
+        processing.add_transfer(source, "Fe57", rate=1, destination=second)
+        return yamc.transmute([source], schedule, processing=processing)
+
+    with pytest.raises(ValueError, match="duplicate material id 2"):
+        run(yamc.Material.from_atom_densities({}, volume=10, id=2))
+    results = run(tank)
+    assert len(results.step_materials(2)) == len(results.get_material_times(2)) == 2
+    assert set(results.get_material_nuclides(2, 1)) == {"Fe56", "Fe57"}
+
+
 def test_a_rate_of_zero_changes_nothing():
     processing = yamc.Processing()
     processing.add_transfer(_iron(), "Mn", rate=0.0, destination=_water(9, 4.0))
