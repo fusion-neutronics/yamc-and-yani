@@ -323,8 +323,11 @@ pub fn expand_formula(
     }
 
     if fraction_type == "mass" {
+        // A last-bit change in the divisor changes the model fingerprint.
+        let mut ordered: Vec<_> = nuclides.iter_mut().collect();
+        ordered.sort_unstable_by_key(|(name, _)| *name);
         let mut total_mass = 0.0;
-        for (nuc, frac) in nuclides.iter_mut() {
+        for (nuc, frac) in ordered {
             *frac *= atomic_mass(nuc)?;
             total_mass += *frac;
         }
@@ -507,6 +510,17 @@ mod tests {
         let expected = 6.015 * 0.6 / (6.015 * 0.6 + 7.016 * 0.4);
         assert!((li6 / (li6 + li7) - expected).abs() < 1e-3);
         assert!((enr.values().sum::<f64>() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn formula_mass_fractions_are_reproducible_across_materials() {
+        for formula in ["H2O", "Li4SiO4"] {
+            let expand = || expand_formula(formula, "mass", None, None, None).unwrap();
+            let first = expand();
+            for _ in 0..32 {
+                assert_eq!(expand(), first);
+            }
+        }
     }
 
     #[test]
