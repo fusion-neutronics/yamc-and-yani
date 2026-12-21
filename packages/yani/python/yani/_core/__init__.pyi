@@ -5056,17 +5056,18 @@ class TransmutationResults:
         
         Args:
             material_id: Material ID number.
-            step: The step, indexed as ``times``: ``step`` ``i`` is the step
-                that ends at ``times[i]``, from 1 to ``num_steps``. Step 0 is
-                the initial composition, which no step led to, and is refused.
+            step: The step ending at ``get_material_times(material_id)[step]``.
+                Step 0 is the initial composition, which no step led to.
         
         Returns:
             dict[str, dict[str, list[tuple[str | None, float]]]] | None: parent
             nuclide -> reaction kind -> [(target, rate [1/s])]. A ``target`` of
             ``None`` is a channel naming no single product, which in practice
             means fission, whose products come from the yields rather than from
-            an edge. Empty for a decay-only step, and ``None`` if the material
-            or the step is unknown.
+            an edge. Empty for a decay-only step, and ``None`` for an unknown material.
+        
+        Raises:
+            IndexError: For step 0 or a step past this material's last state.
         
         Examples:
             >>> rates = results.get_reaction_rates(material_id=1, step=1)

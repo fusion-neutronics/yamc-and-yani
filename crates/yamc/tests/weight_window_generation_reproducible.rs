@@ -141,3 +141,28 @@ fn generation_with_importance_gives_the_same_windows_every_run() {
         assert_same(run, &lower_bounds_from(&generator), &first);
     }
 }
+
+/// The optical-depth estimate that picks the density reduction traces its
+/// rays in parallel (on the full-density tokamak of #196 one core took 50 s
+/// for each estimate). It gives the same depth on any number of threads.
+#[test]
+fn the_optical_depth_estimate_is_the_same_on_any_number_of_threads() {
+    let mut generator = generator();
+    generator.mesh =
+        RegularRectangularMesh::new([-20.0, -20.0, -20.0], [20.0, 20.0, 20.0], [12, 12, 12]);
+    generator.density_reduction = None;
+    let model = iron_sphere_model();
+    let on = |threads: usize| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("a thread pool")
+            .install(|| model.estimate_density_reduction(&generator))
+            .expect("an optical-depth estimate")
+    };
+    let (n, tau) = on(1);
+    assert!(tau > 0.0, "the iron sphere has some depth, got {tau}");
+    for threads in [2, 4, 7] {
+        assert_eq!(on(threads), (n, tau), "on {threads} threads");
+    }
+}

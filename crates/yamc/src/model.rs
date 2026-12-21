@@ -2623,35 +2623,31 @@ impl Model {
         // Cap candidate targets on very fine meshes (a strided scan still spans
         // the depth distribution).
         let stride = (nv / 30_000).max(1);
-        let mut taus: Vec<f64> = Vec::new();
-        let mut flat = 0usize;
-        for iz in 0..nz {
-            for iy in 0..ny {
-                for ix in 0..nx {
-                    let take = flat.is_multiple_of(stride);
-                    flat += 1;
-                    if !take {
-                        continue;
-                    }
-                    let center = [
-                        ll[0] + (ix as f64 + 0.5) * w[0],
-                        ll[1] + (iy as f64 + 0.5) * w[1],
-                        ll[2] + (iz as f64 + 0.5) * w[2],
-                    ];
-                    let dv = [
-                        center[0] - src_pos[0],
-                        center[1] - src_pos[1],
-                        center[2] - src_pos[2],
-                    ];
-                    let l = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
-                    if l <= 0.0 {
-                        continue;
-                    }
-                    let dir = [dv[0] / l, dv[1] / l, dv[2] / l];
-                    taus.push(self.integrate_optical_depth(src_pos, dir, l, energy, photon));
+        // The rays are independent, so they are traced in parallel: on the
+        // full-density tokamak of #196 one core took 50 s for each estimate.
+        let mut taus: Vec<f64> = (0..nv)
+            .into_par_iter()
+            .step_by(stride)
+            .filter_map(|flat| {
+                let (ix, iy, iz) = (flat % nx, (flat / nx) % ny, flat / (nx * ny));
+                let center = [
+                    ll[0] + (ix as f64 + 0.5) * w[0],
+                    ll[1] + (iy as f64 + 0.5) * w[1],
+                    ll[2] + (iz as f64 + 0.5) * w[2],
+                ];
+                let dv = [
+                    center[0] - src_pos[0],
+                    center[1] - src_pos[1],
+                    center[2] - src_pos[2],
+                ];
+                let l = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
+                if l <= 0.0 {
+                    return None;
                 }
-            }
-        }
+                let dir = [dv[0] / l, dv[1] / l, dv[2] / l];
+                Some(self.integrate_optical_depth(src_pos, dir, l, energy, photon))
+            })
+            .collect();
         // Use a high percentile of the per-voxel optical depth, not the raw max.
         // For a box shield the single deepest voxel is a far corner reached by a
         // grazing oblique ray through several wall-thicknesses, which
@@ -2726,6 +2722,19 @@ impl Model {
         best.ok_or_else(|| {
             "WeightWindowGeneratorDeGVR requires at least one particle type".to_string()
         })
+    }
+
+    /// [`Self::estimate_density_reduction`] on `threads` threads (a
+    /// generation's own), or on all of them when `None`.
+    fn estimate_density_reduction_on(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        threads: Option<usize>,
+    ) -> Result<(f64, f64), String> {
+        match threads.and_then(|n| rayon::ThreadPoolBuilder::new().num_threads(n).build().ok()) {
+            Some(pool) => pool.install(|| self.estimate_density_reduction(generator)),
+            None => self.estimate_density_reduction(generator),
+        }
     }
 
     /// The particles generation makes windows for when a generator names
@@ -2909,7 +2918,7 @@ impl Model {
             // model: the generator's own mesh is a placeholder here.
             let mut whole = generator.clone();
             whole.mesh = self.default_window_mesh(generator)?;
-            let (_, tau) = self.estimate_density_reduction(&whole)?;
+            let (_, tau) = self.estimate_density_reduction_on(&whole, settings.threads)?;
             if tau > DENSITY_RAMP_OPTICAL_DEPTH {
                 return self.generate_weight_windows_by_density_ramp(
                     generator,
@@ -3321,7 +3330,7 @@ impl Model {
         let (n, optical_depth) = match generator.density_reduction {
             Some(explicit) => (explicit, None),
             None => {
-                let (n, tau) = self.estimate_density_reduction(generator)?;
+                let (n, tau) = self.estimate_density_reduction_on(generator, settings.threads)?;
                 eprintln!(
                     "DeGVR auto density_reduction: N = {n:.2} (estimated optical depth tau = {tau:.2})"
                 );

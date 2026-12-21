@@ -6707,8 +6707,8 @@ class Tally:
     @property
     def relative_error(self) -> builtins.list[builtins.float]:
         r"""
-        Per-bin relative error (``standard_deviation / mean``, 0 where the
-        mean is not positive), flat in the same bin order as :attr:`mean`.
+        Per-bin relative error (``standard_deviation / abs(mean)``, 0 for a
+        zero mean), flat in the same bin order as :attr:`mean`.
         
         Returns:
             list[float]: Relative error per bin.
@@ -6933,7 +6933,7 @@ class TallyResult:
     @property
     def relative_error(self) -> builtins.list[builtins.float]:
         r"""
-        Relative error (standard_deviation / mean) per bin.
+        Relative error per bin: ``standard_deviation / abs(mean)``, zero for a zero mean.
         """
     @property
     def nuclear_data_standard_deviation(self) -> typing.Optional[builtins.list[builtins.float]]:
@@ -7094,9 +7094,8 @@ class TallyResult:
         r"""
         Figure of merit of the tally total, ``1 / (aggregate_relative_error**2
         * elapsed_secs)``, so it keeps the correlation between bins that one
-        history scores together. Results without the per-history total
-        (results read back with ``from_arrow``) sum the per-bin variances
-        instead, which overstates it for a mesh tally.
+        history scores together. Results without the per-history total sum
+        the per-bin variances instead, which overstates it for a mesh tally.
         """
     @property
     def aggregate_mean(self) -> builtins.float:
@@ -8894,17 +8893,18 @@ class TransmutationResults:
         
         Args:
             material_id: Material ID number.
-            step: The step, indexed as ``times``: ``step`` ``i`` is the step
-                that ends at ``times[i]``, from 1 to ``num_steps``. Step 0 is
-                the initial composition, which no step led to, and is refused.
+            step: The step ending at ``get_material_times(material_id)[step]``.
+                Step 0 is the initial composition, which no step led to.
         
         Returns:
             dict[str, dict[str, list[tuple[str | None, float]]]] | None: parent
             nuclide -> reaction kind -> [(target, rate [1/s])]. A ``target`` of
             ``None`` is a channel naming no single product, which in practice
             means fission, whose products come from the yields rather than from
-            an edge. Empty for a decay-only step, and ``None`` if the material
-            or the step is unknown.
+            an edge. Empty for a decay-only step, and ``None`` for an unknown material.
+        
+        Raises:
+            IndexError: For step 0 or a step past this material's last state.
         
         Examples:
             >>> rates = results.get_reaction_rates(material_id=1, step=1)
@@ -9467,7 +9467,7 @@ class TransportResults:
         Provenance of the run(s) behind these results: a list of dicts
         with ``seed``, ``n_histories``, ``elapsed_secs``, ``fingerprint``,
         ``data_libraries``, ``data_releases``, ``material_slots``,
-        ``cell_slots``, ``weight_windows``, ``compute``, ``yamc_version``,
+        ``cell_slots``, ``surface_slots``, ``weight_windows``, ``compute``, ``yamc_version``,
         ``mpi_size`` and ``mpi_rank``. One entry per ``simulate_transport``
         run; concatenated by ``combine_results``.
         
@@ -9475,7 +9475,9 @@ class TransportResults:
         of the geometry's material store holding it, which is how
         ``combine_results`` tells which material a material filter's id names.
         ``cell_slots`` does the same for cells: each geometry cell's id mapped
-        to its slot in the geometry's cell list.
+        to its slot in the geometry's cell list. For surface tallies,
+        ``surface_slots`` maps each surface id to its first occurrence in
+        the geometry's cell regions.
         
         ``weight_windows`` maps each particle with weight windows
         (``"neutron"``, ``"photon"``) to the ``fingerprint`` of the windows it
@@ -9518,7 +9520,9 @@ class TransportResults:
         many histories at this run's transport seconds per history, which
         leaves out loading data and setting up, so a short trial run and a long
         run of the same model project the same time (a figure of merit with
-        the setup in it rises with run length). It is a projection: it trusts
+        the setup in it rises with run length). For combined results, only
+        runs that scored this tally contribute time and histories.
+        It is a projection: it trusts
         the error estimate, so check ``variance_of_variance`` and the
         statistical checks of the bins it rests on.
         
@@ -9538,8 +9542,8 @@ class TransportResults:
             has not scored); ``bin``, the selected bin needing the most, and
             its ``relative_error``; ``unscored``, the selected bins that have
             not scored; ``seconds_per_history``; and ``time_basis``,
-            ``"transport"``, or ``"elapsed"`` (the whole run's wall time) for
-            results that did not record their transport time.
+            ``"transport"``, or ``"elapsed"`` (the contributing runs' wall
+            time) if any of those runs did not record transport time.
         
         Raises:
             KeyError: No such tally.
@@ -9655,12 +9659,12 @@ class TransportResults:
         Save to an Arrow IPC file at ``path``, or return the file's bytes
         when ``path`` is None (for a browser or Pyodide session).
         
-        The round trip is lossless: numeric data, the raw Welford merge
-        state (per-bin ``m2`` and history counts), shapes, the full
-        ``Tally`` configurations and the run provenance all survive, so a
-        reloaded result remains fully combinable via ``combine_results``.
-        The file is plain Arrow IPC, directly readable with
-        pyarrow/polars. Captured particle tracks are NOT serialized.
+        The file preserves per-bin and aggregate moments, the score PDF,
+        convergence history, tally configurations and run provenance. A
+        reloaded tally keeps the correlations in its total when pooled with
+        ``combine_results``. The file is plain Arrow IPC, directly readable
+        with pyarrow/polars. Captured tracks, covariance products and
+        nuclear-data replica sums are not serialized.
         
         Args:
             path (str | os.PathLike | None): Where to write.
@@ -10819,11 +10823,11 @@ def combine_results(*results: typing.Any) -> TransportResults:
     - all runs must come from the **same model** (geometry, materials,
       source, physics settings and nuclear-data libraries -- library
       mismatches are reported per nuclide);
-    - tallies with the same name must have identical configurations. A
-      material filter's bins are matched by the geometry material each id
-      names, not by the id, so runs of a model built anew (whose materials
-      get new ids) still combine, and filters naming different materials
-      under the same ids do not;
+    - tallies with the same name must have identical configurations. Material,
+      cell and surface filters are matched by the objects their ids name,
+      not by the ids, so rebuilding a model with new ids still works;
+    - distinct tallies must have distinct tally ids, including tallies
+      scored by different runs;
     - GPU-produced results are refused (no Welford merge state), as are
       non-root MPI results (every rank holds the same statistics, so a
       non-root result would count the run twice).
