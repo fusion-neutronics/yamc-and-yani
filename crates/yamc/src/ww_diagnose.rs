@@ -582,6 +582,80 @@ fn unreached_suggestion(report: &crate::model::DeGVRReport) -> &'static str {
     }
 }
 
+/// `density_ramp_cut_short`: the first generation of a density ramp (see
+/// `Model::generate_weight_windows_by_density_ramp`) stopped on its time or
+/// histories before every credited tally's bins reached
+/// [`crate::model::WINDOW_MESH_IMPORTANCE_TARGET`]. Every later step starts
+/// from its windows, carried up. On the full-density tokamak of #196, a
+/// 30-minute generation stopped there at 0.036 and its windows read the
+/// neutron dose 4x low (two seeds), while the runs' own statistics looked
+/// sound. 1- and 2-hour generations reached the target and agreed.
+fn density_ramp_cut_short(report: &crate::model::DeGVRReport, p: ParticleType) -> Option<Finding> {
+    use crate::model::StopReason;
+    let (density, first) = report.density_ramp.as_ref()?.first()?;
+    if !matches!(
+        first.stop_reason,
+        StopReason::TotalParticles | StopReason::MaxRuntime
+    ) {
+        return None;
+    }
+    let target = crate::model::WINDOW_MESH_IMPORTANCE_TARGET;
+    // The stage stops once every credited tally's bins are there, so the
+    // worst tally is the one it waited on. Unscored is infinite.
+    let reached = first
+        .bin_relative_error
+        .iter()
+        .map(|&r| if r.is_nan() { f64::INFINITY } else { r })
+        .fold(0.0f64, f64::max);
+    if reached <= target {
+        return None;
+    }
+    let by_particles = first.stop_reason == StopReason::TotalParticles;
+    let (knob, share, unit) = if by_particles {
+        ("total_particles=", "", "as many histories")
+    } else {
+        (
+            "max_runtime=",
+            " the first generation gets a fifth of it, and",
+            "as long",
+        )
+    };
+    // Relative errors fall as the square root of the histories.
+    let more = if reached.is_finite() {
+        format!(
+            "about {:.1}x {unit} would let it reach its target",
+            (reached / target).powi(2)
+        )
+    } else {
+        "its tallies were not yet scored, so much more is needed".to_string()
+    };
+    let state = if reached.is_finite() {
+        format!("with 95% of its tallies' bins at a relative error of {reached:.3}")
+    } else {
+        "before every tally it credits had scored".to_string()
+    };
+    let finding = Finding::new("density_ramp_cut_short", Severity::Warning, Some(p))
+        .message(format!(
+            "the density ramp's first generation, at {:.0}% of the model's density, stopped \
+             on {} after {} histories {state}, short of its target of {target}. Every later \
+             step starts from its windows. \
+             On a full-density tokamak (optical depth 118), windows from such a ramp read \
+             the neutron dose 4x low while the runs under them showed a 10% to 15% error \
+             and a variance of the variance below 0.2.",
+            100.0 * density,
+            first.stop_reason.name(),
+            first.n_histories,
+        ))
+        .suggest(format!("Generate with a larger {knob}:{share} {more}."))
+        .value("density_factor", *density)
+        .value("n_histories", first.n_histories as f64);
+    Some(if reached.is_finite() {
+        finding.value("bin_relative_error", reached)
+    } else {
+        finding
+    })
+}
+
 /// Findings from how windows were generated: `report` is the generation's,
 /// and `field` the index of `ww`'s particle in it.
 pub fn check_generation(
@@ -627,6 +701,7 @@ pub fn check_generation(
             );
         }
     }
+    out.extend(density_ramp_cut_short(report, p));
     if report.importance.is_some() {
         if !report.importance_unreached.is_empty() {
             out.push(
@@ -2467,6 +2542,108 @@ mod tests {
             windowed: run(windowed.0, windowed.1, secs_w),
         });
         report
+    }
+
+    /// A density ramp's report whose first generation's importance pass
+    /// stopped on `stop` with its tallies at `errors`.
+    fn ramp_report(stop: crate::model::StopReason, errors: &[f64]) -> crate::model::DeGVRReport {
+        let mut report = break_even_report((&[1.0], &[0.01]), 1.0, None, 1.0);
+        let pass = |stop, errors: &[f64]| crate::model::DeGVRPass {
+            n_histories: 659_770,
+            stop_reason: stop,
+            transport_secs: 210.0,
+            bin_relative_error: errors.to_vec(),
+            weight_window_counts: None,
+        };
+        report.density_ramp = Some(vec![
+            (0.255, pass(stop, errors)),
+            (
+                0.505,
+                pass(crate::model::StopReason::MaxRuntime, &[1.0, 1.0]),
+            ),
+            (1.0, pass(crate::model::StopReason::MaxRuntime, &[1.0, 1.0])),
+        ]);
+        report
+    }
+
+    #[test]
+    fn density_ramp_cut_short_flags_a_first_generation_short_of_its_target() {
+        use crate::model::StopReason::{ConvergenceTargets, MaxRuntime, TotalParticles};
+        // The tokamak's 30-minute generation of #196: the first step stopped
+        // on time with its worst tally at 0.0356.
+        let f = density_ramp_cut_short(
+            &ramp_report(MaxRuntime, &[0.0356, 0.02]),
+            ParticleType::Neutron,
+        )
+        .expect("a first generation short of its target");
+        assert_eq!(f.code, "density_ramp_cut_short");
+        assert_eq!(f.severity, Severity::Warning);
+        assert!((f.values["bin_relative_error"] - 0.0356).abs() < 1e-12);
+        assert!((f.values["density_factor"] - 0.255).abs() < 1e-12);
+        assert!(
+            f.message.contains("at 26% of the model's density"),
+            "{}",
+            f.message
+        );
+        assert!(
+            f.message
+                .contains("stopped on max_runtime after 659770 histories"),
+            "{}",
+            f.message
+        );
+        assert!(
+            f.message
+                .contains("relative error of 0.036, short of its target of 0.03"),
+            "{}",
+            f.message
+        );
+        // (0.0356 / 0.03)^2 = 1.41.
+        assert!(f.suggest.contains("max_runtime="), "{}", f.suggest);
+        assert!(
+            f.suggest
+                .contains("gets a fifth of it, and about 1.4x as long"),
+            "{}",
+            f.suggest
+        );
+        assert!(!f.message.contains("  ") && !f.suggest.contains("  "));
+
+        // A history budget: the first generation gets all of it, and an
+        // unscored tally leaves no error to scale from.
+        let f = density_ramp_cut_short(
+            &ramp_report(TotalParticles, &[f64::INFINITY, 0.02]),
+            ParticleType::Photon,
+        )
+        .expect("an unscored first generation");
+        assert!(!f.values.contains_key("bin_relative_error"));
+        assert!(
+            f.message
+                .contains("before every tally it credits had scored"),
+            "{}",
+            f.message
+        );
+        assert!(
+            f.suggest
+                .starts_with("Generate with a larger total_particles=: its tallies"),
+            "{}",
+            f.suggest
+        );
+        assert!(!f.suggest.contains("fifth"), "{}", f.suggest);
+        assert!(!f.message.contains("  ") && !f.suggest.contains("  "));
+
+        // Reached its target, or stopped there on time: nothing to say.
+        assert!(density_ramp_cut_short(
+            &ramp_report(ConvergenceTargets, &[0.0297]),
+            ParticleType::Neutron
+        )
+        .is_none());
+        assert!(density_ramp_cut_short(
+            &ramp_report(MaxRuntime, &[0.03, 0.01]),
+            ParticleType::Neutron
+        )
+        .is_none());
+        // No ramp.
+        let plain = break_even_report((&[1.0], &[0.01]), 1.0, None, 1.0);
+        assert!(density_ramp_cut_short(&plain, ParticleType::Neutron).is_none());
     }
 
     #[test]

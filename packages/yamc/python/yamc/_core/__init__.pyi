@@ -10128,8 +10128,10 @@ class WeightWindowBounds:
         above some windows, steps larger than ``max_split`` between neighbouring
         voxels or energy groups, bins without a window) and, for windows
         ``Model.generate_weight_windows`` returned, how the generation went: a
-        pass cut short before it converged (``generation_cut_short``) and
-        window bins whose extrapolated flux is uncertain by more than 100%
+        pass cut short before it converged (``generation_cut_short``), a
+        density ramp whose first generation stopped before its tallies reached
+        its target (``density_ramp_cut_short``), window bins whose
+        extrapolated flux is uncertain by more than 100%
         (``noisy_windows``), photon windows a decay-photon model's generation
         aimed at every emitter before time correction
         (``decay_photons_not_time_corrected``), and a tally an analog run

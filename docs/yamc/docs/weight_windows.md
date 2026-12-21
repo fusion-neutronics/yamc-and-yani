@@ -458,6 +458,26 @@ dose reads low, but the tails are still heavy: the variance of the variance
 is above 0.4 in five of the eight doses (up to 0.97), so a dose this deep
 needs a longer run than 900 s, or several, before its error can be trusted.
 
+A shorter budget gives windows that read low, and below some length nothing
+in the run shows it. Windows from generations of each ``max_runtime`` on 16
+threads, with two 900 s runs under each (seeds 741 and 742):
+
+| ``max_runtime`` | Neutron dose | Photon dose |
+|---|---|---|
+| 7200 s | 7.4e-14 (11%), 7.6e-14 (14%) | 7.2e-12 (9%), 7.1e-12 (11%) |
+| 3600 s | 6.5e-14 (5%), 6.6e-14 (4%) | 8.4e-12 (24%), 7.5e-12 (13%) |
+| 1800 s | 1.6e-14 (10%), 2.1e-14 (15%) | 3.8e-12 (33%), 3.1e-12 (27%) |
+| 900 s | 1.4e-15 (86%), 1.4e-15 (56%) | 4.7e-14 (99%), 9.7e-14 (100%) |
+
+The 15-minute windows fail where it shows, with errors near 100%. The
+30-minute ones read the neutron dose 4 times low and the photon dose 2 times
+low with errors of 10% to 33%, and the neutron dose's variance of the
+variance stayed below 0.2. What tells them apart is the ramp's first
+generation: under the 1- and 2-hour budgets it reached the 0.03 relative
+error it stops on, and under the 30-minute one it ran out of time at 0.036.
+``windows.diagnose()`` warns of that (``density_ramp_cut_short``), with about
+how much longer would have reached it.
+
 ### What generation did
 
 The windows ``generate_weight_windows`` returns carry a ``generation`` dict
@@ -509,6 +529,11 @@ for f in windows.diagnose():
 It reports:
 
 - a pass that stopped on its budget before converging (``generation_cut_short``);
+- for windows from a density ramp, a first generation that stopped on its
+  budget before its tallies reached its target (``density_ramp_cut_short``):
+  every later step starts from its windows, and on the tokamak such windows
+  read the dose 4 times low with errors that looked sound (see [Shields too
+  deep for one generation](#shields-too-deep-for-one-generation));
 - window bins uncertain by more than 100% (``noisy_windows``, worst first in ``bins``);
 - for windows from importances, the model's tallies the importance pass never
   scored, so the windows do not aim at them (``importance_unreached``, with
