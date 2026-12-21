@@ -256,9 +256,7 @@ pub fn expand_element_enriched(
 /// Supports formulas like `"H2O"`, `"Li4SiO4"`, `"(NH4)2SO4"`.
 /// Nested parentheses are supported.
 ///
-/// Enrichment parameters, if provided, are forwarded to the matching
-/// element only (the element whose symbol matches `enrichment_target`'s
-/// element prefix).
+/// Enrichment requires a target isotope of one of the formula's elements.
 ///
 /// The returned fractions sum to 1.0 and are atom fractions when
 /// `fraction_type` is `"atom"`, mass fractions when it is `"mass"`.
@@ -288,13 +286,19 @@ pub fn expand_formula(
         return Err("Formula produced no elements".into());
     }
 
-    // Determine which element gets enrichment (if any)
-    let enrichment_element: Option<String> = enrichment_target.map(|target| {
-        target
-            .chars()
-            .take_while(|c| c.is_alphabetic())
-            .collect::<String>()
-    });
+    let enriched = match (enrichment, enrichment_target) {
+        (Some(percent), Some(target)) => {
+            let symbol = endf::data::ATOMIC_SYMBOL[atomic_number(target)? as usize];
+            if !counts.contains_key(symbol) {
+                return Err(format!(
+                    "enrichment target '{target}' is not in formula '{formula}'"
+                ));
+            }
+            Some((symbol, target, percent))
+        }
+        (None, None) => None,
+        _ => return Err("formula enrichment needs both a percentage and a target isotope".into()),
+    };
 
     validate_fraction_type(fraction_type)?;
 
@@ -304,17 +308,16 @@ pub fn expand_formula(
 
     for (element, &count) in &counts {
         let frac = count / total;
-        let is_enrichment_target = enrichment_element.as_ref() == Some(element);
-
-        let element_nuclides = if is_enrichment_target {
-            if let (Some(enr), Some(target)) = (enrichment, enrichment_target) {
-                let et = enrichment_type.unwrap_or("atom");
-                expand_element_enriched(element, frac, enr, target, et, "atom")?
-            } else {
-                expand_element(element, frac, "atom")?
-            }
-        } else {
-            expand_element(element, frac, "atom")?
+        let element_nuclides = match enriched {
+            Some((symbol, target, percent)) if symbol == element => expand_element_enriched(
+                element,
+                frac,
+                percent,
+                target,
+                enrichment_type.unwrap_or("atom"),
+                "atom",
+            )?,
+            _ => expand_element(element, frac, "atom")?,
         };
 
         for (nuc, frac_val) in element_nuclides {

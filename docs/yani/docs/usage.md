@@ -169,6 +169,8 @@ finite and non-negative, with a positive total for relative fractions.
 Use `Material.from_atom_densities({}, volume=...)` for an empty tank.
 Formula counts of one can be omitted: `SiC` means `Si1C1`. Capitalization
 matters: `CO` is carbon monoxide, whereas `Co` is cobalt.
+An enrichment target must name an isotope of an element in the formula;
+a typo or missing element raises `ValueError` rather than giving natural abundances.
 
 <!-- doctest: skip -->
 ```python

@@ -204,8 +204,13 @@ def test_enriched_formula():
     nuclides = dict(mat.nuclides)
     li6 = nuclides.get("Li6", 0)
     li7 = nuclides.get("Li7", 0)
-    # Li is 4/9 of formula; 60% of that is Li6
-    assert li6 > li7
+    assert li6 / (li6 + li7) == pytest.approx(0.6)
+
+
+@pytest.mark.parametrize("target", ["li6", "B10"])
+def test_enriched_formula_rejects_a_target_it_cannot_apply(target):
+    with pytest.raises(ValueError, match=target):
+        Material({"Li4SiO4": enriched(1, target=target, percent=60)}, density=2.4)
 
 
 def test_enriched_nuclide_error():
