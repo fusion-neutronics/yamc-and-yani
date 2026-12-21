@@ -175,6 +175,19 @@ def _void_flux_run(seed, name, tally_id):
     return model.simulate_transport(total_particles=seed * 1000, seed=seed, threads=1)
 
 
+def test_fractional_totals_survive_pooling_and_arrow():
+    world = yamc.Sphere(radius=0.375, boundary="vacuum")
+    geometry = yamc.Geometry([yamc.Cell(region=world.below)])
+    tally = yamc.Tally(name="flux", scores=["flux"])
+    model = yamc.Model(geometry=geometry, source=yamc.NeutronSource(energy=1e6),
+                       tallies=[tally], verbose=[])
+    a, b = (model.simulate_transport(total_particles=2, seed=i, threads=1) for i in (1, 2))
+    assert a["flux"].total_count == pytest.approx([0.75])
+    pooled = yamc.combine_results(a, b)
+    loaded = yamc.TransportResults.from_arrow(pooled.to_arrow())
+    assert loaded.with_source_strength(10)["flux"].total_count == pytest.approx([1.5])
+
+
 def test_distinct_pass_through_tallies_cannot_share_an_id():
     a = _void_flux_run(1, "A", 5)
     b = _void_flux_run(2, "B", 5)

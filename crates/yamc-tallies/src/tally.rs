@@ -2532,9 +2532,8 @@ impl Tally {
         crate::result::relative_errors(&self.get_mean(), &self.get_standard_deviation())
     }
 
-    /// Total score per bin summed over all source histories
-    /// (`mean * n_histories`, truncated to an integer).
-    pub fn total_count(&self) -> Vec<u64> {
+    /// Signed total score per bin (`mean * n_histories`), not an event count.
+    pub fn total_count(&self) -> Vec<f64> {
         let means = self.get_mean();
         // Prefer the exact u64 history count: the u32 `n_realizations`
         // mirror saturates above ~4.29e9 (reachable via the MPI rank
@@ -2547,7 +2546,7 @@ impl Tally {
         };
 
         // mean is per source history, so the total is mean * n_histories
-        means.iter().map(|&m| (m * n) as u64).collect()
+        means.into_iter().map(|m| m * n).collect()
     }
 
     /// Snapshot the currently-accumulated statistics into a `TallyResult`.
@@ -3106,7 +3105,7 @@ impl fmt::Display for Tally {
             let mean = means.get(i).copied().unwrap_or(0.0);
             let standard_deviation = standard_deviations.get(i).copied().unwrap_or(0.0);
             let rel_error = rel_errors.get(i).copied().unwrap_or(0.0);
-            let total = total_counts.get(i).copied().unwrap_or(0);
+            let total = total_counts.get(i).copied().unwrap_or(0.0);
             let unit = units.get(i).map(|u| u.as_str()).unwrap_or("per particle");
 
             writeln!(f, "    Mean: {mean:.6e} [{unit}]")?;

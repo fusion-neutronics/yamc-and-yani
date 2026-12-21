@@ -217,7 +217,8 @@ FEniCSx.
 ### Saving and loading results
 
 A ``TransportResults`` object can be written to a single Arrow file and read
-back in a later session. Format 4 preserves per-bin and aggregate moments,
+back in a later session. Format 5 stores signed, fractional score totals
+in the floating-point ``count`` column and preserves per-bin and aggregate moments,
 the score histogram and tail samples, convergence history and run provenance.
 The error of a tally total keeps the correlations between bins, including
 when [combining](#combining-results-from-separate-runs) saved and fresh runs.

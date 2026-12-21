@@ -67,6 +67,10 @@ def test_negative_current_keeps_its_error_and_projects_more_histories():
     for results in (runs[0], yamc.combine_results(*runs)):
         net = results["net"]
         assert net.mean[0] < 0
+        expected_total = net.mean[0] * net.n_histories
+        assert net.total_count == pytest.approx([expected_total])
+        loaded = yamc.TransportResults.from_arrow(results.to_arrow())["net"]
+        assert loaded.to_numpy("count").item() == pytest.approx(expected_total)
         error = net.standard_deviation[0] / abs(net.mean[0])
         assert error > 0.01
         assert net.relative_error == pytest.approx([error])

@@ -121,7 +121,7 @@ struct Entry {
     tally: Arc<Tally>,
     key: Option<TallyKey>,
     stats: WelfordTallyStats,
-    total_count: Vec<u64>,
+    total_count: Vec<f64>,
     shape: Vec<usize>,
     dim_labels: Vec<String>,
     elapsed_secs: f64,
@@ -524,7 +524,7 @@ fn merge_into(
     }
     acc.stats.combine(&incoming.stats)?;
     for (a, b) in acc.total_count.iter_mut().zip(incoming.total_count.iter()) {
-        *a = a.saturating_add(*b);
+        *a += *b;
     }
     acc.elapsed_secs += incoming.elapsed_secs;
     acc.run_indices.extend(incoming.run_indices);
@@ -617,7 +617,7 @@ mod tests {
             m3: Vec::new(),
             m4: Vec::new(),
             n_histories: samples.len() as u64,
-            total_count: vec![samples.len() as u64],
+            total_count: vec![samples.iter().sum()],
             figure_of_merit: Vec::new(),
             aggregate_figure_of_merit: 0.0,
             agg: crate::welford::AggMoments::ZERO,
@@ -672,8 +672,7 @@ mod tests {
         assert!((r.standard_deviation[0] - (0.5_f64).sqrt()).abs() < 1e-12);
         // FOM uses the summed elapsed time of the contributing runs.
         assert!((r.elapsed_secs - 5.0).abs() < 1e-12);
-        // total counts add.
-        assert_eq!(r.total_count[0], 5);
+        assert_eq!(r.total_count[0], 15.0);
         // run provenance concatenates and the tally points at both runs.
         assert_eq!(c.runs.len(), 2);
         assert_eq!(r.run_indices, vec![0, 1]);
@@ -934,7 +933,7 @@ mod tests {
         r2.m2 = vec![0.5, 0.1];
         r2.standard_deviation = vec![0.0, 0.0];
         r2.relative_error = vec![0.0, 0.0];
-        r2.total_count = vec![2, 2];
+        r2.total_count = vec![7.0, 2.0];
         r2.shape = vec![2];
 
         let a = sim(
@@ -1159,7 +1158,7 @@ mod tests {
             r.m2 = vec![m20, m21];
             r.standard_deviation = vec![0.0, 0.0];
             r.relative_error = vec![0.0, 0.0];
-            r.total_count = vec![n as u64, n as u64];
+            r.total_count = vec![samples0.iter().sum(), samples1.iter().sum()];
             r.shape = vec![2];
             r.n_histories = n as u64;
             sim(vec![Arc::new(r)], vec![run(seed, "fp")])
