@@ -667,7 +667,8 @@ impl TallyResult {
     /// when `None`) need before each reaches `target` relative error, from the
     /// 1/sqrt(N) fall of the error. A bin that has not scored has no error to
     /// project, so any such bin leaves `histories_needed` `None` and is
-    /// counted in `unscored`.
+    /// counted in `unscored`. At least two histories are required to
+    /// distinguish a measured zero variance from an undefined one.
     pub fn histories_to_error(
         &self,
         target: f64,
@@ -697,7 +698,13 @@ impl TallyResult {
                 &all
             }
         };
-        let n = self.n_histories.max(1) as f64;
+        if self.n_histories < 2 {
+            return Err(format!(
+                "a precision projection needs at least two histories to estimate variance, got {}",
+                self.n_histories
+            ));
+        }
+        let n = self.n_histories as f64;
         let mut worst: Option<(usize, f64)> = None;
         let mut unscored = 0;
         for &bin in selected {

@@ -1020,8 +1020,8 @@ impl PyTransportResults {
     ///
     /// Raises:
     ///     KeyError: No such tally.
-    ///     ValueError: ``relative_error`` not positive, a bin out of range, or
-    ///         results with no recorded time.
+    ///     ValueError: ``relative_error`` not positive, a bin out of range,
+    ///         fewer than two histories, or no recorded time.
     #[pyo3(signature = (tally, relative_error, bins=None))]
     fn time_to_error<'py>(
         &self,

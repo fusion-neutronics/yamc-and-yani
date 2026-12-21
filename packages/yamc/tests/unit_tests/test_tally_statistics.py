@@ -152,6 +152,21 @@ def test_statistical_checks_verdict():
     assert "statistical checks" in repr(_tbr_result())
 
 
+def test_precision_projection_needs_a_variance_estimate():
+    world = yamc.Sphere(radius=10, boundary="vacuum")
+    geometry = yamc.Geometry([yamc.Cell(region=world.below)])
+    flux = yamc.Tally(name="flux", scores=["flux"])
+    leakage = yamc.Tally(name="leakage", scores=["current-net"], surfaces=world)
+    source = yamc.NeutronSource(position=(5, 0, 0), energy=1e6)
+    model = yamc.Model(geometry=geometry, source=source, tallies=[flux, leakage], verbose=[])
+    a, b = (model.simulate_transport(total_particles=1, seed=i, threads=1) for i in (1, 2))
+    with pytest.raises(ValueError, match="at least two histories"):
+        a.time_to_error("flux", 0.001)
+    pooled = yamc.combine_results(a, b)
+    assert pooled.time_to_error("flux", 0.001)["histories"] > 2
+    assert pooled.time_to_error("leakage", 0.001)["histories"] == 2
+
+
 def test_unscored_tally_does_not_claim_reliability():
     model, arguments = _build_model(particles=100, score_void=True)
     checks = model.simulate_transport(**arguments)["tbr"].statistical_checks

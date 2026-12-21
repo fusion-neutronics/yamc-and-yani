@@ -1656,6 +1656,8 @@ data and setting up, so a short trial run projects the same time as a long
 one, and it is the one number to compare windows, meshes and settings by: the
 smaller, the better. Add the generation's ``transport_time`` (above) to
 compare the whole cost. It returns ``inf`` while a chosen bin has not scored.
+With fewer than two histories there is no variance estimate, so the call
+raises ``ValueError`` rather than reporting that the target has been met.
 It trusts the error estimates, so check the bins' ``variance_of_variance`` too.
 
 Otherwise, compare the per-bin ``relative_error`` and ``figure_of_merit`` in the region you care about, not the ``aggregate_figure_of_merit``, which the bins near the source dominate. The tally's ``worst_bin`` names the voxel projected to need the most histories, and a per-bin ``variance_of_variance`` above 0.10 marks voxels whose error is itself unreliable. The figure of merit drifts with run length, because each run has a fixed overhead: in a test model it rose about four times from 10,000 to a million histories. So compare runs of similar length, on the same machine.
