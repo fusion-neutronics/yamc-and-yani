@@ -100,6 +100,8 @@ mat = yamc.Material(
 ### Enrichment
 
 The ``enriched()`` helper lets you specify isotopic enrichment for elements and formulas.
+The target is case-sensitive and must be an isotope of an element present
+in the formula. An unmatched target raises ``ValueError``.
 
 ```python
 # Lithium enriched to 60% Li6
