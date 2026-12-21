@@ -9543,8 +9543,8 @@ class TransportResults:
         
         Raises:
             KeyError: No such tally.
-            ValueError: ``relative_error`` not positive, a bin out of range, or
-                results with no recorded time.
+            ValueError: ``relative_error`` not positive, a bin out of range,
+                fewer than two histories, or no recorded time.
         """
     def __contains__(self, key: typing.Any) -> builtins.bool:
         r"""
