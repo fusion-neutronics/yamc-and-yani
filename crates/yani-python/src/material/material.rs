@@ -342,6 +342,11 @@ impl PyMaterial {
         #[gen_stub(override_type(type_repr = "str | list[str] | dict[str, float] | None"))]
         s_alpha_beta: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
+        if composition.is_empty() {
+            return Err(PyValueError::new_err(
+                "Relative fractions must have a positive sum; for an empty tank use Material.from_atom_densities({})",
+            ));
+        }
         // Build nuclides map from composition dict using composition module.
         // Also track nuclide insertion order: each user-input key contributes
         // its expanded nuclides (sorted alphabetically within the key) to a

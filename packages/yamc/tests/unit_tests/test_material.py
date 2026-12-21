@@ -214,6 +214,30 @@ def test_enriched_nuclide_error():
 # Density
 # ---------------------------------------------------------------------------
 
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_nonfinite_material_inputs_are_rejected(value):
+    with pytest.raises(ValueError, match="finite"):
+        Material({"Co60": value}, density=7.87)
+    with pytest.raises(ValueError, match="finite"):
+        Material({"Co": value, "Fe56": 1}, density=7.87)
+    with pytest.raises(ValueError, match="finite"):
+        Material.from_atom_densities({"Co60": value})
+    with pytest.raises(ValueError, match="Density must be finite"):
+        Material({"Co60": 1}, density=value)
+    m = Material.from_atom_densities({"Co60": 1e-15}, volume=1)
+    with pytest.raises(ValueError, match="Volume must be finite"):
+        m.volume = value
+    assert m.volume == 1
+
+
+def test_relative_fractions_need_a_positive_total_but_absolute_tanks_can_be_empty():
+    for composition in ({}, {"Co60": 0}):
+        with pytest.raises(ValueError, match="positive sum"):
+            Material(composition, density=7.87)
+    assert Material({"Co60": 0, "Fe56": 1}, density=7.87).get_atoms_per_barn_cm()["Co60"] == 0
+    assert Material.from_atom_densities({}, volume=10).nuclides == []
+
+
 def test_density_float():
     mat = Material(composition={"W184": 0.5}, density=19.3)
     assert mat.density == 19.3

@@ -651,7 +651,7 @@ impl TryFrom<MaterialSerde> for Material {
             m.set_material_id(id);
         }
         m.nuclide_input_order = spec.nuclide_input_order;
-        m.volume = spec.volume;
+        m.volume(spec.volume)?;
         m.reference_mass_density = spec.reference_mass_density;
         m.set_temperature(&spec.temperature);
         m.transmutable = spec.transmutable;
@@ -676,53 +676,47 @@ impl Material {
     ) -> Result<Material, String> {
         let fraction_type = FractionType::parse(fraction_type)?;
 
-        // Validate each nuclide name and fraction
+        let mut total = 0.0;
         for (name, &fraction) in &nuclides {
             yamc_nuclide::composition::validate_nuclide_name(name)?;
+            if !fraction.is_finite() {
+                return Err(format!(
+                    "Composition value for nuclide '{name}' must be finite"
+                ));
+            }
             if fraction < 0.0 {
                 return Err(format!("Fraction for nuclide '{name}' cannot be negative"));
             }
+            total += fraction;
         }
 
-        // Validate density
         let density_units = DensityUnits::parse(density_unit)?;
-        let density = match density_units {
-            DensityUnits::Sum => {
-                if let Some(v) = density_value
-                    && v <= 0.0
-                {
-                    return Err("Density must be positive".into());
-                }
-                density_value
+        if density_units == DensityUnits::AtomPerBarnCm && fraction_type == FractionType::Mass {
+            return Err(
+                "density_units='atom/barn-cm' requires fraction_type='atom' (a total atom \
+                 density is incoherent with mass fractions)"
+                    .into(),
+            );
+        }
+        if let Some(v) = density_value {
+            if !v.is_finite() {
+                return Err("Density must be finite".into());
             }
-            DensityUnits::AtomPerBarnCm => {
-                // Total atom density + relative atom fractions; mass fractions
-                // are incoherent with an absolute atom-density total.
-                if fraction_type == FractionType::Mass {
-                    return Err(
-                        "density_units='atom/barn-cm' requires fraction_type='atom' (a total atom \
-                         density is incoherent with mass fractions)"
-                            .into(),
-                    );
-                }
-                let v = density_value.ok_or_else(|| {
-                    format!("Density value is required for unit '{density_unit}'")
-                })?;
-                if v <= 0.0 {
-                    return Err("Density must be positive".into());
-                }
-                Some(v)
+            if v <= 0.0 {
+                return Err("Density must be positive".into());
             }
-            DensityUnits::GramsPerCc | DensityUnits::KgPerM3 => {
-                let v = density_value.ok_or_else(|| {
-                    format!("Density value is required for unit '{density_unit}'")
-                })?;
-                if v <= 0.0 {
-                    return Err("Density must be positive".into());
-                }
-                Some(v)
-            }
-        };
+        } else if density_units != DensityUnits::Sum {
+            return Err(format!(
+                "Density value is required for unit '{density_unit}'"
+            ));
+        }
+        // Arrow restores the nuclides of an empty material record separately.
+        if !nuclides.is_empty()
+            && density_units != DensityUnits::Sum
+            && (!total.is_finite() || total <= 0.0)
+        {
+            return Err("Relative fractions must have a finite, positive sum".into());
+        }
 
         Ok(Material {
             name: None,
@@ -730,7 +724,7 @@ impl Material {
             nuclides,
             nuclide_input_order: None,
             fraction_type,
-            density,
+            density: density_value,
             density_units,
             volume: None,
             reference_mass_density: None,
@@ -1845,6 +1839,9 @@ impl Material {
 
     pub fn volume(&mut self, value: Option<f64>) -> Result<Option<f64>, String> {
         if let Some(v) = value {
+            if !v.is_finite() {
+                return Err("Volume must be finite".into());
+            }
             if v <= 0.0 {
                 return Err(String::from("Volume must be positive"));
             }
