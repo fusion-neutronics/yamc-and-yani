@@ -130,6 +130,13 @@ def test_composition_with_formula():
     assert abs(o_total - 1.0 / 3.0) < 1e-3
 
 
+@pytest.mark.parametrize("formula,explicit", [("SiC", "Si1C1"), ("NaCl", "Na1Cl1"), ("LiF", "Li1F1"), ("CO", "C1O1")])
+def test_formula_with_implicit_counts(formula, explicit):
+    actual = Material({formula: 1}, density=1)
+    expected = Material({explicit: 1}, density=1)
+    assert dict(actual.nuclides) == pytest.approx(dict(expected.nuclides))
+
+
 def test_composition_formula_mass_fraction():
     """With fraction_type="mass" a formula splits into elements by mass."""
     water = Material(composition={"H2O": 1.0}, density=1.0, fraction_type="mass")

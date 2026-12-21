@@ -167,6 +167,8 @@ both `Material` and `Material.from_atom_densities`.
 Density and volume must be finite and positive. Composition values must be
 finite and non-negative, with a positive total for relative fractions.
 Use `Material.from_atom_densities({}, volume=...)` for an empty tank.
+Formula counts of one can be omitted: `SiC` means `Si1C1`. Capitalization
+matters: `CO` is carbon monoxide, whereas `Co` is cobalt.
 
 <!-- doctest: skip -->
 ```python
