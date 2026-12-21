@@ -343,10 +343,17 @@ impl Processing {
     /// Refuse terms the run cannot solve: a material not in it, a volume a
     /// term needs and the material lacks, or a step past the schedule's end.
     pub fn check(&self, materials: &[&Material], n_steps: usize) -> Result<(), String> {
-        let by_id: HashMap<u32, &Material> = materials
-            .iter()
-            .filter_map(|m| m.get_material_id().map(|id| (id, *m)))
-            .collect();
+        let mut by_id = HashMap::new();
+        for &material in materials {
+            if let Some(id) = material.get_material_id()
+                && by_id.insert(id, material).is_some()
+            {
+                return Err(format!(
+                    "duplicate material id {id} in processing: give each receiving material \
+                     a distinct id, or reuse the same material for transfers into one tank"
+                ));
+            }
+        }
         let volume = |id: u32, why: &str| -> Result<(), String> {
             let m = by_id.get(&id).ok_or_else(|| {
                 format!("processing names material {id}, which is not in this transmutation run")
