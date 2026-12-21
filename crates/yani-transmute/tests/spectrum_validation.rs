@@ -55,9 +55,13 @@ fn iron() -> Material {
 }
 
 fn run(spectrum: MultigroupSpectrum) -> Result<(), String> {
+    run_at_rate(spectrum, 1.0e14)
+}
+
+fn run_at_rate(spectrum: MultigroupSpectrum, rate: f64) -> Result<(), String> {
     let steps = vec![TransmuteStep {
         dt: 3600.0,
-        irradiation: Some((0, 1.0e14)),
+        irradiation: Some((0, rate)),
     }];
     transmute_material(
         &mut iron(),
@@ -77,6 +81,17 @@ fn spectrum(boundaries: Vec<f64>, masses: Vec<f64>) -> MultigroupSpectrum {
         boundaries,
         masses,
         flux_error: None,
+    }
+}
+
+#[test]
+fn nonfinite_pulse_rates_are_refused_before_loading_cross_sections() {
+    for rate in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let err = run_at_rate(spectrum(vec![1.0, 2e7], vec![1.0]), rate).unwrap_err();
+        assert!(
+            err.contains("step 0: rate") && err.contains("finite"),
+            "{err}"
+        );
     }
 }
 

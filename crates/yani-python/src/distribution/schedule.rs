@@ -224,9 +224,7 @@ impl PyPulse {
         {
             return Err(PyTypeError::new_err("Pulse source must be a NeutronSource"));
         }
-        if rate < 0.0 {
-            return Err(PyValueError::new_err("rate must be non-negative"));
-        }
+        yani_transmute::check_pulse_rate(rate).map_err(PyValueError::new_err)?;
         if flux_standard_deviation.is_some() && flux_covariance.is_some() {
             return Err(PyValueError::new_err(
                 "give flux_standard_deviation or flux_covariance, not both: the covariance's \
