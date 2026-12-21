@@ -13,7 +13,8 @@
 //! to fail it again later has not met it.
 //!
 //! The search samples the decay at [`PER_DECADE`] times per decade of time,
-//! from [`FIRST`] until every radionuclide has decayed through
+//! starting before the shortest reachable half-life and running until
+//! every radionuclide has decayed through
 //! [`HALF_LIVES`] of its half-life, finds the last sample that is over the
 //! limit, and bisects the interval after it. A quantity that dips below the
 //! limit and back between two samples, an eighth of a decade apart, is the one
@@ -29,8 +30,6 @@ use yani::{build_matrix_triplets, ChainNuclide, ChainParts, FissionYieldWeights,
 use crate::quantity::Quantity;
 use crate::transmutation_stepper::{reachable, solve_exact_where_unfed};
 
-/// The earliest time sampled after zero [s].
-const FIRST: f64 = 1.0;
 /// Samples per decade of decay time.
 const PER_DECADE: f64 = 8.0;
 /// How many of the longest half-life the search runs to: 2^-200 of any
@@ -45,7 +44,8 @@ pub struct Decay<'a> {
     names: Vec<String>,
     n0: Vec<f64>,
     triplets: Vec<(usize, usize, f64)>,
-    /// The longest half-life of a nuclide present or reachable [s].
+    /// Range of half-lives of nuclides present or reachable [s].
+    shortest_half_life: f64,
     longest_half_life: f64,
 }
 
@@ -63,11 +63,13 @@ impl<'a> Decay<'a> {
         };
         let (triplets, _) =
             build_matrix_triplets(chain, &names, &rates, &FissionYieldWeights::new(), parts)?;
-        let longest_half_life = names
+        let (shortest_half_life, longest_half_life) = names
             .iter()
             .filter_map(|name| chain.get(name)?.half_life)
             .filter(|t| t.is_finite() && *t > 0.0)
-            .fold(0.0, f64::max);
+            .fold((f64::INFINITY, 0.0_f64), |(lo, hi), t| {
+                (lo.min(t), hi.max(t))
+            });
         Ok(Decay {
             chain,
             n0: names
@@ -76,6 +78,7 @@ impl<'a> Decay<'a> {
                 .collect(),
             names,
             triplets,
+            shortest_half_life,
             longest_half_life,
         })
     }
@@ -103,12 +106,13 @@ impl<'a> Decay<'a> {
         &self,
         holds: impl Fn(&HashMap<String, f64>) -> Result<bool, E>,
     ) -> Result<f64, E> {
-        let end = (HALF_LIVES * self.longest_half_life).max(FIRST);
-        let decades = (end / FIRST).log10();
+        // A daughter can grow in and decay away before the first second.
+        let first = (self.shortest_half_life / 10.0).min(1.0);
+        let end = (HALF_LIVES * self.longest_half_life).max(first);
+        let decades = (end / first).log10();
         let count = (decades * PER_DECADE).ceil() as usize;
-        // When the whole search fits in the first second, there are no log intervals.
-        let mut times = vec![0.0, FIRST];
-        times.extend((1..=count).map(|i| FIRST * 10f64.powf(decades * i as f64 / count as f64)));
+        let mut times = vec![0.0, first];
+        times.extend((1..=count).map(|i| first * 10f64.powf(decades * i as f64 / count as f64)));
 
         let mut last_failing = None;
         for (i, &t) in times.iter().enumerate().rev() {
@@ -291,6 +295,18 @@ mod tests {
             .unwrap();
         let expected = 3600.0 * 1000f64.log2();
         assert!((t / expected - 1.0).abs() < 1e-5, "{t} against {expected}");
+    }
+
+    #[test]
+    fn finds_the_last_crossing_of_a_subsecond_daughter_peak() {
+        let chain = chain(&[("A", Some(0.44), Some("B")), ("B", Some(0.2), None)]);
+        let n0 = HashMap::from([("A".to_string(), 1.0)]);
+        let decay = Decay::new(&n0, &chain).unwrap();
+        let limit = 1.1 * activity(&n0, &chain);
+        let t = decay
+            .time_until(|n| Ok::<_, String>(activity(n, &chain) < limit))
+            .unwrap();
+        assert!((0.33..0.35).contains(&t), "last crossing at {t}");
     }
 
     #[test]
