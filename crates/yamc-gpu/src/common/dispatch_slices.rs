@@ -12,8 +12,9 @@
 //! That makes the slice size free to follow wall time. A driver resets a
 //! context whose job runs past its watchdog (10 s for amdgpu, 2 s for the
 //! default Windows TDR), so each dispatch is sized to take about
-//! [`TARGET_DISPATCH_SECS`]: the first from what the previous launches of the
-//! same kernel achieved, the rest from the rate the last slice measured. A
+//! [`TARGET_DISPATCH_SECS`]: the first from what the run's previous launches
+//! of the same kernel achieved ([`FIRST_SLICE`] in its first launch), the rest
+//! from the rate the last slice measured. A
 //! launch of short histories goes in one dispatch; a launch of long ones goes
 //! in several, and the results are the same either way.
 //!
@@ -48,6 +49,22 @@ const MAX_STEP: f64 = 4.0;
 pub static NEUTRON_SLICE: AtomicUsize = AtomicUsize::new(FIRST_SLICE);
 /// The slice size the photon transport kernel last settled on.
 pub static PHOTON_SLICE: AtomicUsize = AtomicUsize::new(FIRST_SLICE);
+
+/// Start the next run's kernels from [`FIRST_SLICE`] again. A slice learned
+/// on one model says nothing about another's histories: a model whose
+/// histories end quickly teaches a slice that takes a model of long ones far
+/// past the watchdog on its first dispatch (a thin beryllium sphere before a
+/// thick one, or a source on a plane before a 35 cm hydrogen sphere, did in
+/// one test process), and the driver then resets the context. So each run
+/// learns its slice from its own launches.
+pub fn forget_learned_slices() {
+    forget(&NEUTRON_SLICE);
+    forget(&PHOTON_SLICE);
+}
+
+fn forget(learned: &AtomicUsize) {
+    learned.store(FIRST_SLICE, Ordering::Relaxed);
+}
 
 /// Walks one launch of `n` histories in slices.
 pub struct DispatchSlices<'a> {
@@ -133,6 +150,16 @@ mod tests {
             s.record(y - x, Duration::from_secs_f64(TARGET_DISPATCH_SECS));
         }
         assert_eq!(covered, 10_000);
+    }
+
+    #[test]
+    fn a_run_starts_from_the_first_slice() {
+        // A local counter: the shared ones are in use by the GPU tests
+        // running beside this one.
+        let learned = AtomicUsize::new(1_000_000);
+        forget(&learned);
+        let mut s = DispatchSlices::new(&learned, 100_000);
+        assert_eq!(s.next_range(), Some((0, FIRST_SLICE)));
     }
 
     #[test]
