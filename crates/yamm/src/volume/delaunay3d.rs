@@ -5,7 +5,7 @@ use super::predicates3d::{in_sphere, orient_3d};
 ///
 /// Uses an infinite vertex approach (INFINITE = usize::MAX). Hull tets always
 /// have INFINITE at vertex position 3. The visibility test for hull tets is
-/// orient_3d(v0, v1, v2, p) < 0 (TetGen convention).
+/// orient_3d(v0, v1, v2, p) < 0.
 ///
 /// Sentinel for the infinite (ghost) vertex.
 pub const INFINITE: usize = usize::MAX;
@@ -226,7 +226,7 @@ impl Delaunay3D {
         // Since INFINITE is at position 3 and represents exterior (same side as... hmm,
         // we can't compute orient_3d with INFINITE).
         //
-        // TetGen convention: orient_3d(v0, v1, v2, p) < 0 means p is visible (exterior).
+        // Convention: orient_3d(v0, v1, v2, p) < 0 means p is visible (exterior).
         // So for hull tet [v0, v1, v2, INFINITE], we need interior points to have
         // orient_3d(v0, v1, v2, interior_point) > 0.
         // The interior point is rv[fi] (the real tet's vertex opposite this face).

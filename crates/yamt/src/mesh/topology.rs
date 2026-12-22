@@ -217,10 +217,9 @@ pub fn build_tet_volume_ids(
 /// reasons. Silently repairing a mesh hides the producer's bug, so the same
 /// broken file keeps circulating and only the symptom is patched. And the
 /// producers have since been narrowed: yamm, yamc's own mesher, guarantees
-/// positive orientation at its output boundary, and the gmsh input route is
-/// gone, so Arrow IPC is the only way a mesh enters. A negatively oriented tet
-/// therefore means a broken or third-party writer, which is worth saying out
-/// loud.
+/// positive orientation at its output boundary, and Arrow IPC is the only way a
+/// mesh enters. A negatively oriented tet therefore means a broken or
+/// third-party writer, which is worth saying out loud.
 ///
 /// Only a strictly negative signed volume is an orientation error; an exactly
 /// degenerate (zero-volume) tet has no orientation to correct and is out of

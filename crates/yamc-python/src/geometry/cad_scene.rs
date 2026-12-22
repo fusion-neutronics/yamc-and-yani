@@ -1,5 +1,5 @@
 //! Bindings over the `yamm` meshing core: the scene surface mesher (replacing
-//! OCC `BRepMesh`) and the Rust tet mesher (replacing netgen).
+//! OCC `BRepMesh`) and the Rust tet mesher.
 //!
 //! yamc owns its OCP extraction in Python. It dedups edges and
 //! discretizes them once (in OCP), then evaluates each face's pcurve at the
@@ -149,8 +149,8 @@ pub fn mesh_faces_scene_resolved(
 // unchanged apart from a constant per-solid vertex offset
 // (`yamt::mesh::cad_build::flatten_tet_blocks`), so the invariant survives
 // export.
-/// Tetrahedralize a solid from its conformal boundary surface mesh (replaces
-/// netgen). Returns `(interior_vertices, tetrahedra)`. Boundary vertices are
+/// Tetrahedralize a solid from its conformal boundary surface mesh.
+/// Returns `(interior_vertices, tetrahedra)`. Boundary vertices are
 /// preserved exactly (tet indices `0..len(boundary_vertices)` reference them,
 /// `>=` reference the returned interior vertices), and tets are pre-oriented
 /// to positive volume - so no winding swap or face remapping is needed. The

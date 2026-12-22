@@ -917,7 +917,7 @@ geometry.to_vtkhdf("geometry.vtkhdf")
 
 ### A tet mesh from another code
 
-A tet mesh from FEniCSx, gmsh or any other mesher can be the geometry itself.
+A tet mesh from FEniCSx or any other mesher can be the geometry itself.
 The volumes are the names in ``tet_materials``, and their surfaces are built
 from the faces where the material changes, so a field on those tets (a
 temperature or a density from a thermal or CFD solve) needs no mapping:
