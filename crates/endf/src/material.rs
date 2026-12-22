@@ -9,9 +9,8 @@ use crate::records::{field, Reader};
 
 /// A parsed section, one variant per MF/MT family.
 ///
-/// [`Section::Unparsed`] covers the files not yet ported to Rust. Their text is
-/// still kept in [`Material::section_text`], so a consumer can fall back to the
-/// Python reader for them while the port proceeds file by file.
+/// [`Section::Unparsed`] covers the files with no parser. Their text is still
+/// kept in [`Material::section_text`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Section {
     /// MF=1 MT=451, descriptive data and the section directory.
@@ -172,8 +171,7 @@ impl Material {
     /// opens it, if it has one.
     ///
     /// Not `std::str::FromStr`: that trait's `Err` would have to be this
-    /// crate's error type anyway, and the inherent method keeps the name the
-    /// Python reader uses.
+    /// crate's error type anyway.
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(text: &str) -> Result<Material> {
         let lines: Vec<&str> = text.lines().collect();

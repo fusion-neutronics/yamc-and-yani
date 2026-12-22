@@ -147,9 +147,6 @@ pub fn parse_mf5(reader: &mut Reader) -> Result<Mf5> {
                 efh: c2,
                 t_m: reader.tab1_record()?.table,
             },
-            // The Python reader leaves `dist` unbound here and raises
-            // UnboundLocalError; this reports the same failure with a usable
-            // message.
             _ => {
                 return Err(Error::Unsupported {
                     what: "an unrecognised MF=5 energy distribution law",
@@ -357,8 +354,7 @@ pub fn ace_outgoing_energy(xss: &[f64], idx: usize, n_cols: usize) -> Result<Ace
     // discrete lines are present the stored value is 10*n_lines + INTT.
     let packed = at(idx) as i64;
     let (n_discrete_lines, intt) = (packed.div_euclid(10), packed.rem_euclid(10));
-    // Anything else is read as linear-linear, which is what the Python reader
-    // falls back to after warning.
+    // Anything else is read as linear-linear.
     let interpolation = match intt {
         1 => Interpolation::Histogram,
         _ => Interpolation::LinearLinear,

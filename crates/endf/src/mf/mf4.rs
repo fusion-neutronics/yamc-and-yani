@@ -51,7 +51,7 @@ pub struct Mf4 {
     /// Present for LTT=2 and LTT=3.
     pub tabulated: Option<TabulatedAngles>,
     /// True when the obsolete energy transformation matrix was present and
-    /// skipped. The Python reader warns here.
+    /// skipped.
     pub had_transformation_matrix: bool,
 }
 
@@ -65,7 +65,7 @@ fn parse_legendre(reader: &mut Reader) -> Result<LegendreAngles> {
     for _ in 0..n_energy {
         let list = reader.list_record()?;
         // T and LT are per incident energy in the format but only one slot is
-        // kept, so the last wins. Mirrors the Python reader.
+        // kept, so the last wins.
         data.t = list.cont.c1;
         data.lt = list.cont.l1;
         data.energy.push(list.cont.c2);
@@ -281,11 +281,7 @@ impl AngleDistribution {
     /// Used for the removal cross sections of point-kernel shielding, where a
     /// forward-scattered neutron counts as still in the uncollided beam.
     ///
-    /// Every shape is handled, including the two an ACE table produces. The
-    /// Python reader fills only the Legendre and tabulated entries and returns
-    /// whatever `np.empty` gave it for the rest, so its answer for ACE data is
-    /// not merely different but changes between calls. There is no behaviour
-    /// to match, so this computes them.
+    /// Every shape is handled, including the two an ACE table produces.
     pub fn forward_fraction(&self, mu_cutoff: f64) -> Vec<f64> {
         let mut fractions = vec![0.0; self.energy.len()];
         for (i, mu_i) in self.mu.iter().enumerate() {

@@ -155,8 +155,7 @@ impl DecayMode {
 
         for mode in &self.modes {
             let (_, changes) = DECAY_MODES.iter().find(|(name, _)| name == mode)?;
-            // A mode with no single daughter leaves the numbers alone, which
-            // is what the Python reader does.
+            // A mode with no single daughter leaves the numbers alone.
             if let Some((delta_a, delta_z)) = changes {
                 a += delta_a;
                 z += delta_z;

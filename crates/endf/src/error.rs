@@ -41,8 +41,7 @@ pub enum Error {
     UnknownElement {
         symbol: String,
     },
-    /// A representation the reader does not implement, matching where the
-    /// Python reader raises `NotImplementedError`.
+    /// A representation the reader does not implement.
     Unsupported {
         what: &'static str,
     },

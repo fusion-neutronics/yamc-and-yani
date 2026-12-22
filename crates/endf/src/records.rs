@@ -316,8 +316,7 @@ impl<'a> Reader<'a> {
     ///
     /// The format sometimes puts the flag that says how to read a record
     /// inside the record itself (MF=33's LB is the case here) so the reader
-    /// has to look before it leaps. The Python reader does the same with
-    /// `tell` and `seek`.
+    /// has to look before it leaps.
     pub fn peek_cont_record(&mut self) -> Result<Cont> {
         let mark = self.pos;
         let cont = self.cont_record();
@@ -446,11 +445,10 @@ impl<'a> Reader<'a> {
                 }
                 let o = 11 + width * j;
                 let element = int_endf(field(line, o, o + width));
-                // NOTE: the column written to is `jj`, not `jj + j`. This
-                // mirrors endf-python's reader exactly, including what looks
-                // like an upstream indexing bug, so the two agree while the
-                // port is validated against it. Revisit against ENDF-102 §33
-                // before this crate is the only reader.
+                // NOTE: the column written to is `jj`, not `jj + j`, which
+                // looks like an indexing bug against ENDF-102 section 33. The
+                // goldens record this behaviour. [`Reader::intg_line`] reads
+                // every field into its own column.
                 let (i, k) = (ii as usize, jj as usize);
                 if element > 0 {
                     corr.set(i, k, (element as f64 + 0.5) / factor);
@@ -465,8 +463,7 @@ impl<'a> Reader<'a> {
 
     /// One line of an INTG record, read without interpretation.
     ///
-    /// Unlike [`Reader::intg_record`], which keeps endf-python's layout so the
-    /// two readers agree, this follows the FORMAT statements in ENDF-102
+    /// Unlike [`Reader::intg_record`], this follows the FORMAT statements in ENDF-102
     /// section 32.2.3 for every NDIGIT, and drops nothing: a row index outside
     /// the matrix is returned as written for the caller to judge.
     pub fn intg_line(&mut self, ndigit: i64) -> Result<IntgLine> {
