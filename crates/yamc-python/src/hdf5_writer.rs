@@ -39,8 +39,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use hdf5_pure::{
-    AttrValue, CreationOrder, DatasetBlock, DatasetBuilder, DatasetDataProducer, Datatype, File,
-    FileAccessProperties, FileBuilder, FileLocking, FormatError, GroupBuilder, SyncPolicy,
+    AttrValue, CreationOrder, DatasetBlock, DatasetBuilder, DatasetDataProducer, File,
+    FileAccessProperties, FileBuilder, FileLocking, FormatError, GroupBuilder, H5Element,
+    SyncPolicy,
 };
 use numpy::{Element, PyArray1, PyArrayDyn, PyArrayMethods, PyUntypedArray, PyUntypedArrayMethods};
 use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
@@ -110,67 +111,62 @@ fn extend_le<T: bytemuck::Pod>(out: &mut Vec<u8>, elements: &[T]) {
     }
 }
 
-/// Generates [`ArrayData`], one variant per element type a dataset can have.
-macro_rules! array_data {
-    ($($variant:ident: $ty:ty => $datatype:ident,)*) => {
-        /// A C-contiguous numpy array kept alive until it is written.
-        enum ArrayData {
-            $($variant(Py<PyArrayDyn<$ty>>),)*
-        }
-
-        impl ArrayData {
-            /// Wraps `array` if its dtype is one a dataset can be written as.
-            fn from_array(array: &Bound<'_, PyAny>) -> Option<Self> {
-                $(
-                    if let Ok(typed) = array.cast::<PyArrayDyn<$ty>>() {
-                        return Some(Self::$variant(typed.clone().unbind()));
-                    }
-                )*
-                None
-            }
-
-            /// Has `builder` read the array while the file is written.
-            fn stage(self, py: Python<'_>, builder: &mut DatasetBuilder) -> Result<(), FormatError> {
-                match self {
-                    $(
-                        Self::$variant(array) => {
-                            let shape: Vec<u64> =
-                                array.bind(py).shape().iter().map(|&n| n as u64).collect();
-                            let block = NonZeroU64::new(
-                                (BLOCK_BYTES / std::mem::size_of::<$ty>()) as u64,
-                            )
-                            .expect("an element is smaller than a block");
-                            builder.with_data_producer(
-                                Datatype::$datatype(),
-                                &shape,
-                                block,
-                                Box::new(ArrayProducer { array }),
-                            )?;
-                        }
-                    )*
-                }
-                Ok(())
-            }
-        }
-    };
+/// A numpy array kept alive until it is written, whatever its element type.
+trait PendingArray: Send {
+    /// Has `builder` read the array while the file is written.
+    fn stage(
+        self: Box<Self>,
+        py: Python<'_>,
+        builder: &mut DatasetBuilder,
+    ) -> Result<(), FormatError>;
 }
 
-array_data! {
-    F64: f64 => f64,
-    F32: f32 => f32,
-    I64: i64 => i64,
-    I32: i32 => i32,
-    I16: i16 => i16,
-    I8: i8 => i8,
-    U64: u64 => u64,
-    U32: u32 => u32,
-    U16: u16 => u16,
-    U8: u8 => u8,
+impl<T: Element + H5Element + bytemuck::Pod> PendingArray for Py<PyArrayDyn<T>> {
+    fn stage(
+        self: Box<Self>,
+        py: Python<'_>,
+        builder: &mut DatasetBuilder,
+    ) -> Result<(), FormatError> {
+        let shape: Vec<u64> = self.bind(py).shape().iter().map(|&n| n as u64).collect();
+        let block = NonZeroU64::new((BLOCK_BYTES / std::mem::size_of::<T>()) as u64)
+            .expect("an element is smaller than a block");
+        // Written as the HDF5 type `hdf5-pure` gives `T`.
+        let producer = Box::new(ArrayProducer { array: *self });
+        builder.with_data_producer(T::datatype()?, &shape, block, producer)?;
+        Ok(())
+    }
+}
+
+/// Wraps `array` if its elements are `T`s.
+fn pending<T: Element + H5Element + bytemuck::Pod>(
+    array: &Bound<'_, PyAny>,
+) -> Option<Box<dyn PendingArray>> {
+    let typed = array.cast::<PyArrayDyn<T>>().ok()?;
+    Some(Box::new(typed.clone().unbind()))
+}
+
+/// Wraps `array` if its dtype is one a dataset can be written as: float64,
+/// float32, or an 8, 16, 32 or 64-bit signed or unsigned integer.
+fn pending_array(array: &Bound<'_, PyAny>) -> Option<Box<dyn PendingArray>> {
+    type Wrap = fn(&Bound<'_, PyAny>) -> Option<Box<dyn PendingArray>>;
+    const TYPES: [Wrap; 10] = [
+        pending::<f64>,
+        pending::<f32>,
+        pending::<i64>,
+        pending::<i32>,
+        pending::<i16>,
+        pending::<i8>,
+        pending::<u64>,
+        pending::<u32>,
+        pending::<u16>,
+        pending::<u8>,
+    ];
+    TYPES.iter().find_map(|wrap| wrap(array))
 }
 
 /// A dataset waiting to be written.
 struct DatasetNode {
-    data: ArrayData,
+    data: Box<dyn PendingArray>,
     attrs: Vec<(String, AttrValue)>,
 }
 
@@ -663,7 +659,7 @@ impl PyHdf5Group {
             Some(dtype) => numpy.call_method1("ascontiguousarray", (data, dtype))?,
             None => numpy.call_method1("ascontiguousarray", (data,))?,
         };
-        let Some(data) = ArrayData::from_array(&array) else {
+        let Some(data) = pending_array(&array) else {
             return Err(PyTypeError::new_err(format!(
                 "dataset {name:?} has unsupported dtype {}: expected float64, float32, \
                  or an 8, 16, 32 or 64-bit signed or unsigned integer in native byte order",
