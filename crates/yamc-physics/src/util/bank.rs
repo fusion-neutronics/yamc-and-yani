@@ -101,9 +101,7 @@ impl WeightWindowCounts {
 /// Per-history bank of secondary particles produced during transport
 /// (e.g. from (n,2n)/(n,3n) and secondary-photon production).
 ///
-/// Internally a `Vec` used as a stack (LIFO), the same discipline OpenMC's
-/// per-particle secondary bank uses (`Particle::secondary_bank`, drained with
-/// `back()` / `pop_back()`).
+/// Internally a `Vec` used as a stack (LIFO).
 ///
 /// # Why the order does not matter
 ///

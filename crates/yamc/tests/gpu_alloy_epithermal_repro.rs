@@ -4,7 +4,7 @@
 //! and asserts the INTEGRATED flux matches. The dual-grid build (union grid for
 //! the collision / nuclide-selection cross sections, coarse grid for the per-MT
 //! inelastic buffers) is now applied, so the GPU cross sections are bit-exact to
-//! the CPU's union-grid lookups (and to OpenMC). A SEPARATE, pre-existing GPU
+//! the CPU's union-grid lookups. A SEPARATE, pre-existing GPU
 //! transport bug still leaves the deep-epithermal per-bin ratios high (SS316
 //! 1-300 eV ~1.45x, reproduces single-isotope), so this test asserts only the
 //! integrated flux for now; that per-bin residual is a CPU/GPU transport-parity

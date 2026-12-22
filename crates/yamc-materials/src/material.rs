@@ -589,7 +589,7 @@ pub struct UrrMacroXs {
     /// MT 27 (= disappearance + fission). Disappearance rather than capture,
     /// so this stays what MT 27 means: the URR nuclides' share is the same
     /// perturbed value (the tables' capture factor multiplies the smooth
-    /// disappearance, as OpenMC's does), and the rest contribute MT 101.
+    /// disappearance), and the rest contribute MT 101.
     pub absorption: f64,
     /// The base random the flight sampled the bands with. Each URR nuclide's
     /// band derives from it, so a per-nuclide bin scores the same band.
@@ -1576,13 +1576,11 @@ impl Material {
                 // The same perturbed value on both accumulators. Inside the
                 // band the table's capture factor multiplies the smooth
                 // DISAPPEARANCE (`urr.sample` is handed
-                // `smooth_absorption - smooth_fission`, which is what
-                // OpenMC's `capture *= (micro.absorption - micro.fission)`
-                // does), and OpenMC scores an (n,gamma) tally from exactly
-                // that for a nuclide whose tables are in range. The
-                // charged-particle channels it folds in are negligible for
-                // the heavy nuclides that have tables, which is the
-                // approximation both codes make.
+                // `smooth_absorption - smooth_fission`), and an (n,gamma)
+                // tally scores exactly that for a nuclide whose tables are in
+                // range. The charged-particle channels it folds in are
+                // negligible for the heavy nuclides that have tables, which is
+                // the approximation made here.
                 macro_capture += n_density * band.capture;
                 macro_disappearance += n_density * band.capture;
                 any_urr = true;
@@ -1600,20 +1598,18 @@ impl Material {
                 macro_fission += n_density * fission;
                 // Two accumulators, because the two scores want different
                 // things from a nuclide whose tables are not in range. MT 27
-                // is built below as `disappearance + fission`, OpenMC's
-                // `micro.absorption = capture + fission` where its `capture` is
-                // `absorption - fission`; asking MT 102 for that would drop the
+                // is built below as `disappearance + fission`; asking MT 102
+                // for that would drop the
                 // charged-particle absorption channels. An (n,gamma)
-                // tally wants MT 102 itself: OpenMC substitutes disappearance
-                // only for the nuclide whose `use_ptable` is set, so a Be9 or a
+                // tally wants MT 102 itself: disappearance stands in for it
+                // only on the nuclide whose tables are in range, so a Be9 or a
                 // Cr52 beside a URR nuclide keeps its own capture rather than
                 // donating its (n,alpha) to the material's.
                 //
                 // MT 102 is the library's own radiative-capture column. It used
-                // to be derived as `(absorption - fission).max(0.0)`, which is
-                // OpenMC's expression but not OpenMC's input: `absorption` here
-                // is the disappearance partial, which already excludes fission,
-                // so that read zero for every fissile nuclide (U235 at 10 keV:
+                // to be derived as `(absorption - fission).max(0.0)`, but
+                // `absorption` here is the disappearance partial, which already
+                // excludes fission, so that read zero for every fissile nuclide (U235 at 10 keV:
                 // 1.06 b against fission 2.91 b) and, without fission, still
                 // counted the charged-particle channels as capture (149x high
                 // for Fe56 at 14 MeV). A library without an MT 102 column

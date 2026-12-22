@@ -2,16 +2,15 @@
 //! production.
 //!
 //! A fission releases photons from the fission products' decay as well as promptly,
-//! and the evaluation's prompt photon production does not include them. OpenMC
-//! covers this by scaling fission photon production by
-//! `f = (prompt_photons + delayed_photons) / prompt_photons`
-//! (`settings::delayed_photon_scaling`, on by default, `physics.cpp`).
+//! and the evaluation's prompt photon production does not include them. They are
+//! covered by scaling fission photon production by
+//! `f = (prompt_photons + delayed_photons) / prompt_photons`.
 //!
 //! yamc had the consuming code on both backends but the Arrow reader hardcoded the
 //! scaling to empty ("not in Arrow format yet"), so every consumer took its
 //! `f = 1.0` branch and the feature was inert for every nuclide. That showed up in
 //! the V&V as a 1.4 to 2.6% secondary-photon flux deficit on Ac225/226/227 (which
-//! have `fission_energy_release` data, so OpenMC scales them by 1.37 to 1.38) while
+//! have `fission_energy_release` data, and scale by 1.37 to 1.38) while
 //! Fe56 (which does not) was clean.
 //!
 //! No published file carries the columns yet, so these tests drive the arithmetic
@@ -24,8 +23,8 @@ fn poly(coeffs: &[f64], e: f64) -> f64 {
 
 /// The scaling is `(prompt + delayed) / prompt`, evaluated per energy point. Pinned
 /// against the real Ac226 coefficients' magnitude: prompt ~7.06 MeV and delayed
-/// ~2.70 MeV per fission at 14.06 MeV give f ~ 1.38, which is the factor OpenMC
-/// applies and yamc was missing entirely.
+/// ~2.70 MeV per fission at 14.06 MeV give f ~ 1.38, the factor yamc
+/// was missing entirely.
 #[test]
 fn scaling_matches_the_prompt_plus_delayed_ratio() {
     // Constant-term-only polynomials standing in for a real evaluation.

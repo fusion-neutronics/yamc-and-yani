@@ -7,7 +7,7 @@
 //! The polar axis is the incident photon's direction, on both, so `mu` is the
 //! direction's component along it and the rest carries the azimuth. The
 //! incident direction here is off every axis, so a sampler that took `mu`
-//! about lab +x (as OpenMC does), or that gave the photoelectron the parent
+//! about lab +x, or that gave the photoelectron the parent
 //! photon's direction, cannot produce this distribution.
 //!
 //!   cargo test -p yamc-gpu --release --test integration gpu_sauter_direction:: -- --nocapture

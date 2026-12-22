@@ -42,7 +42,7 @@
 //! Broadening stops where BROADR stops: above `thnmax` the PENDF carries the
 //! 0 K cross section and `w_T` is the flux itself. Every library yani reads
 //! is processed with BROADR's card 3 giving only `errthn` (the deck
-//! `endf::njoy` writes, and OpenMC's, which it mirrors), so `thnmax` is
+//! `endf::njoy` writes), so `thnmax` is
 //! BROADR's default since NJOY2012.75: the top of the resolved range, or the
 //! bottom of the unresolved one where nothing is resolved, and at most
 //! 6.5 MeV ([`thnmax`]). That is per nuclide, and read off its own MF=2.

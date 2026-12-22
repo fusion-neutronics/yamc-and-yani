@@ -1,7 +1,7 @@
 //! Matched-stream LOCALIZATION harness.
 //!
 //! Generalizes the Fe56-only `matched_stream_diff` to any endf-b8.1 cache
-//! nuclide, to pin down WHERE the production CPU (the OpenMC-validated path,
+//! nuclide, to pin down WHERE the production CPU (the reference path,
 //! still on the legacy `FastRng` tabulated sampler for continuum / correlated /
 //! Kalbach secondary energy) diverges from the GPU twin (the shared flat
 //! sampler). The twin is bit-identical to the cubecl kernel, so a production-CPU
@@ -531,7 +531,7 @@ fn run_case_with(
             Some(k) => {
                 diverged += 1;
                 // Describe the divergence using the CPU collision at k (the
-                // OpenMC-validated reference). If the CPU ran out first (length
+                // reference). If the CPU ran out first (length
                 // mismatch), fall back to the twin collision.
                 let (cls, mt, dist, c_eout, t_eout, e_in) = if k < c.len() && k < t.len() {
                     (

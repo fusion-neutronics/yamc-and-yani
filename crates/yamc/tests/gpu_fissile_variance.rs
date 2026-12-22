@@ -262,7 +262,7 @@ fn fissile_gpu_cpu_per_history_standard_deviation_parity() {
         (0.7..=1.4).contains(&median),
         "fissile median GPU/CPU standard_deviation ratio {median:.3} outside [0.7, 1.4] (per-source grouping broken)"
     );
-    // The mean must match the CPU (== OpenMC) within MC noise (dropping the
+    // The mean must match the CPU within MC noise (dropping the
     // (n,xn) progeny weight reads ~4-5% low).
     assert!(
         worst_mean_dev < 0.03,
@@ -312,7 +312,7 @@ fn fissile_total_particles_invariance() {
 /// weight 1.0 in `fission_source_inputs`) biases the fixed-source fissile flux
 /// ~3.5% low for a 14 MeV source (above the ~5.3 MeV (n,2n) threshold). The
 /// dispatch relaunches each banked progeny once at its banked weight. yamc-CPU
-/// (analog (n,2n) banking) is the reference and matches OpenMC; both integrated
+/// (analog (n,2n) banking) is the reference; both integrated
 /// flux and the MT18 fission rate must agree to within Monte-Carlo noise.
 #[test]
 fn fissile_nxn_progeny_weight_carried() {

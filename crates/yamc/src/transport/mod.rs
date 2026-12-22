@@ -765,8 +765,8 @@ pub(crate) fn transport_particle<T: Tracker>(
             // Store URR random on particle for correlated reaction sampling.
             // Only update when a URR band was actually sampled; otherwise LEAVE
             // any held band intact so it survives a void / non-URR excursion at
-            // the same energy. This matches OpenMC, whose URR seed
-            // advances only when the energy changes: a neutron that backscatters
+            // the same energy. The band is redrawn
+            // only when the energy changes: a neutron that backscatters
             // through a void and re-enters the same material at the same energy
             // must reuse its band, not redraw. The `urr_energy == energy` guard
             // on the next lookup invalidates the held band as soon as a collision
@@ -1567,8 +1567,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
             } else {
                 // Only update when a URR band was sampled; otherwise hold any
                 // band from a URR excursion at the same energy (mirrors the
-                // surface-tracking path and OpenMC's seed-advances-
-                // on-energy-change rule).
+                // surface-tracking path).
                 if let Some((_, _, _, Some(band), _)) = &collision_data {
                     particle.urr_random = yamc_particle::particle::urr_from_option(Some(*band));
                     particle.urr_energy = particle.energy;
@@ -3015,10 +3014,10 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
         // Under survival biasing the denominator is the SCATTER cross section
         // rather than the total, so the survivor always scatters and the weight
         // carries the capture-and-fission fraction away. Fission progeny are
-        // banked from the pre-discount weight below. That is OpenMC's scheme
-        // (`physics.cpp`: fission sites first, then
+        // banked from the pre-discount weight below. The order
+        // (fission sites first, then
         // `wgt -= wgt * absorption/total` with fission inside `absorption`,
-        // then the survivor scatters), and the GPU kernel runs the same scheme
+        // then the survivor scatters) is also what the GPU kernel runs
         // whenever its fission bank is on; with
         // the bank off the kernel keeps its legacy weight-multiply fission
         // analog alongside scatter, which coincides with this for a
@@ -3095,9 +3094,9 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                     if survival_on {
                         // Record it; the weight reduction and the fission
                         // banking happen after secondary-photon sampling below,
-                        // so photons inherit the PRE-discount weight. That is
-                        // OpenMC's order (`sample_neutron_reaction`: fission
-                        // sites, then photons, then the absorption discount).
+                        // so photons inherit the PRE-discount weight. The
+                        // order is fission sites, then photons, then the
+                        // absorption discount.
                         // Deferring costs no stream alignment, because neither
                         // consumes a draw the GPU also makes here.
                         survival_capture = Some((sigma_scatter / sigma_t, p.sigma_f / sigma_t));
@@ -3274,8 +3273,8 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
             }
 
             // Implicit capture, applied here so the collision estimator and the
-            // secondary photons above both saw the pre-discount weight, which is
-            // OpenMC's order. Fission progeny are banked from that same
+            // secondary photons above both saw the pre-discount
+            // weight. Fission progeny are banked from that same
             // pre-discount weight, scaled by the nuclide's fission fraction,
             // because with survival biasing on fission never "happens" to the
             // survivor -- it is part of the absorbed weight.

@@ -359,8 +359,7 @@ Model.to_html = _model_to_html
 # yamc knows the coordinate values for every tally axis (score names, nuclide
 # names, energy bin edges, ...) at result-construction time. These helpers
 # attach them to an xarray object so results are self-describing and
-# n-dimensional-native -- the modern replacement for OpenMC's pandas
-# MultiIndex, with no hard xarray dependency (imported lazily).
+# n-dimensional-native, with no hard xarray dependency (imported lazily).
 from yamc._core import TallyResult as _TallyResult  # noqa: E402
 
 

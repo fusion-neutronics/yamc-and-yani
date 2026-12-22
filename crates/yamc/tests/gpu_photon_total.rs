@@ -2,7 +2,7 @@
 //!
 //! `ReactionRate(MT=TOTAL)` is a particle-agnostic total interaction
 //! rate. On the photon path it must mean the photon total macroscopic XS
-//! (Σ_total,photon · flux), matching OpenMC's photon `total`. The GPU
+//! (Σ_total,photon · flux). The GPU
 //! routes it through the photon kernel's `SCORE_TOTAL` fast path (which
 //! already uses the photon total XS). The CPU previously routed *all*
 //! `ReactionRate(mt)` through the NEUTRON `macro_xs_by_mt` table -- a

@@ -41,8 +41,7 @@ use yamc_geo::birth::birth_step;
 ///
 /// The cubecl kernel is [`Lifo`](PendDrain::Lifo) and has no runtime choice: it
 /// runs the same stack discipline as the production CPU bank
-/// (`yamc_physics::util::bank::ParticleBank`) and OpenMC's per-particle
-/// secondary bank. [`Fifo`](PendDrain::Fifo) exists on the CPU twin only, as a
+/// (`yamc_physics::util::bank::ParticleBank`). [`Fifo`](PendDrain::Fifo) exists on the CPU twin only, as a
 /// verification instrument. Since every queued secondary carries its own
 /// identity-derived collision seed, the drain order cannot change a history's
 /// physics, and yamc's
@@ -56,8 +55,8 @@ use yamc_geo::birth::birth_step;
 pub enum PendDrain {
     /// Oldest queued secondary first.
     Fifo,
-    /// Newest queued secondary first. What the kernel, the production CPU bank
-    /// and OpenMC's per-particle secondary bank do.
+    /// Newest queued secondary first. What the kernel and the production CPU
+    /// bank do.
     Lifo,
 }
 
@@ -1675,8 +1674,8 @@ pub(super) fn transport_one_particle(
                 state = s_xi2.wrapping_mul(PCG_MULT).wrapping_add(PCG_INCR);
                 let xi2 = (r_xi2 as f64 + 1.0) * (1.0 / 4_294_967_297.0);
                 // Survival biasing (implicit capture): exact twin of the
-                // kernel branch. With the fission bank on this is OpenMC's
-                // scheme: fission sites first from
+                // kernel branch. With the fission bank on, the order is:
+                // fission sites first from
                 // the PRE-discount weight scaled by `sigma_f / sigma_t`, then
                 // the weight discounted by absorption including fission, then
                 // the survivor always scatters. With the bank off the legacy

@@ -5032,8 +5032,8 @@ type CoupledTallyGroups = (Vec<Arc<Tally>>, Vec<Arc<Tally>>, Vec<Arc<Tally>>);
 /// A tally's `ParticleType` filter selects which particles it scores. **A
 /// tally with NO particle filter means ALL particles** -- in a coupled
 /// neutron->photon run its flux / total-interaction rate is the SUM of the
-/// neutron and photon contributions (the same total-particle quantity OpenMC
-/// and the CPU report). Such unfiltered Flux / total tallies go in `dual` and
+/// neutron and photon contributions (the same total-particle quantity the
+/// CPU reports). Such unfiltered Flux / total tallies go in `dual` and
 /// are scored by the neutron kernel AND the photon sub-pass, then summed per
 /// batch.
 ///

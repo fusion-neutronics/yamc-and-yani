@@ -250,7 +250,7 @@ def test_simulate_transport_gpu_vacuum_kills_particles_at_surface():
     """`BoundaryType::Vacuum` on GPU must actually kill the particle
     AT the surface crossing -- not just be accepted by the translation.
 
-    Ground truth is the CPU transport (the OpenMC-validated path): if
+    Ground truth is the CPU transport: if
     the GPU failed to terminate particles at the vacuum surface, the
     escaping particles would keep accumulating in-cell track length
     (the pre-implicit-complement AABB behaviour inflated the flux ~6x
