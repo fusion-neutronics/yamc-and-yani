@@ -65,7 +65,9 @@ pub struct WeightWindowCounts {
     /// Roulette games lost and won.
     pub roulette_kills: u64,
     pub roulette_survivals: u64,
-    /// Roulettes played below the weight floor, and the particles they killed.
+    /// Roulettes played below a weight floor above the particle's window, and
+    /// the particles they killed. Below a floor that is below the window, the
+    /// floor's roulette stands for the window's and counts as one.
     pub weight_floor_roulettes: u64,
     pub weight_floor_kills: u64,
 }
