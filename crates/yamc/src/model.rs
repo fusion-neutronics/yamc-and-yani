@@ -2193,12 +2193,31 @@ impl Model {
                     {
                         let mut sums = [0.0; yamc_tallies::importance::DIRECTION_SUMS];
                         let (mut e, mut n) = (0u64, 0u64);
-                        for &b in &fine {
-                            for (a, x) in sums.iter_mut().zip(&dt.sums[b]) {
-                                *a += x;
+                        let add = |voxel: usize,
+                                   sums: &mut [f64; yamc_tallies::importance::DIRECTION_SUMS],
+                                   e: &mut u64,
+                                   n: &mut u64| {
+                            for g in a..z {
+                                let b = offset + g * nv + voxel;
+                                for (s, x) in sums.iter_mut().zip(&dt.sums[b]) {
+                                    *s += x;
+                                }
+                                *e += dt.entries[b];
+                                *n += dt.scored[b];
                             }
-                            e += dt.entries[b];
-                            n += dt.scored[b];
+                        };
+                        add(v, &mut sums, &mut e, &mut n);
+                        // Too few scores for a lobe of its own: pool its
+                        // face neighbours' in the same group. The importance
+                        // by direction changes little from one voxel to the
+                        // next, and a bin left without a lobe beside ones
+                        // that have them rouletts the particles heading the
+                        // way that matters against the window for all
+                        // directions (#195).
+                        if e < IMPORTANCE_MIN_ENTRIES || n < IMPORTANCE_LOBE_MIN_SCORED {
+                            for w in face_neighbours(generator.mesh.shape(), v) {
+                                add(w, &mut sums, &mut e, &mut n);
+                            }
                         }
                         if e >= IMPORTANCE_MIN_ENTRIES && n >= IMPORTANCE_LOBE_MIN_SCORED {
                             to_fit.push((m * nv + v, sums));
@@ -8518,9 +8537,26 @@ pub(crate) const IMPORTANCE_MIN_ENTRIES: u64 = 20;
 /// See [`IMPORTANCE_MIN_ENTRIES`].
 pub(crate) const IMPORTANCE_MIN_SCORED: u64 = 10;
 
+/// The voxels sharing a face with voxel `v` of a mesh of `shape` (x fastest).
+fn face_neighbours(shape: [usize; 3], v: usize) -> impl Iterator<Item = usize> {
+    let ijk = [
+        v % shape[0],
+        (v / shape[0]) % shape[1],
+        v / (shape[0] * shape[1]),
+    ];
+    let stride = [1, shape[0], shape[0] * shape[1]];
+    (0..3).flat_map(move |axis| {
+        let below = (ijk[axis] > 0).then(|| v - stride[axis]);
+        let above = (ijk[axis] + 1 < shape[axis]).then(|| v + stride[axis]);
+        below.into_iter().chain(above)
+    })
+}
+
 /// Bins whose entries and turns went on to score fewer times than this get
-/// no direction lobe: the direction of a mean resultant from a few scores
-/// is mostly noise, and a lobe from it would turn windows the wrong way.
+/// no direction lobe of their own: the direction of a mean resultant from a
+/// few scores is mostly noise, and a lobe from it would turn windows the
+/// wrong way. Such a bin's sums are pooled with its face neighbours', and it
+/// gets a lobe from those when they together reach this many.
 pub(crate) const IMPORTANCE_LOBE_MIN_SCORED: u64 = 30;
 
 /// Fine bins whose entries went on to score fewer times than this take no
@@ -9096,6 +9132,18 @@ fn summed_over_emitters(tally: &yamc_tallies::Tally, mean: Vec<f64>) -> Vec<f64>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn face_neighbours_stay_inside_the_mesh() {
+        let shape = [3, 2, 2];
+        let mut corner: Vec<usize> = super::face_neighbours(shape, 0).collect();
+        corner.sort();
+        assert_eq!(corner, vec![1, 3, 6]);
+        // The voxel at (1, 1, 1): x neighbours 9 and 11, y 7, z 4.
+        let mut inner: Vec<usize> = super::face_neighbours(shape, 10).collect();
+        inner.sort();
+        assert_eq!(inner, vec![4, 7, 9, 11]);
+    }
 
     #[test]
     fn emitters_of_one_bin_share_their_summed_mean() {
