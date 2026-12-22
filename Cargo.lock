@@ -5403,8 +5403,9 @@ dependencies = [
 
 [[package]]
 name = "springrep"
-version = "2.5.0"
-source = "git+https://github.com/springcraft-ai/springrep?rev=8e3eeedf1deb40fa18d398f320d7965b2ff9550b#8e3eeedf1deb40fa18d398f320d7965b2ff9550b"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "492a14fd0cd6528f430eaff9c80067c4f86f1c549cd4434722d75b4eb05092a9"
 
 [[package]]
 name = "stable_deref_trait"
