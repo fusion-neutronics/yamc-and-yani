@@ -9,8 +9,8 @@
 //! and so does this.
 //!
 //! Three files in `crates/yamc-convert/data`, one per tabulation, each named for what
-//! it holds and where it came from. All plain text, so this crate stays
-//! dependency-free. See `crates/yamc-convert/data/README.md` for provenance.
+//! it holds and where it came from. All plain text, so this crate needs
+//! no reader for them. See `crates/yamc-convert/data/README.md` for provenance.
 //!
 //! * `compton_profiles_biggs1975.txt`
 //! * `density_effect_sternheimer1982.txt`

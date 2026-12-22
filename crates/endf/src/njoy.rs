@@ -1158,7 +1158,7 @@ fn program(njoy_exec: &str) -> Result<PathBuf> {
 /// Dropping it removes it: on success, on an early return and on a panic.
 /// Only a process that is killed leaves one behind.
 ///
-/// Hand-rolled because the crate has no dependencies.
+/// Hand-rolled to save a dependency.
 #[derive(Debug)]
 pub struct Scratch {
     path: PathBuf,
