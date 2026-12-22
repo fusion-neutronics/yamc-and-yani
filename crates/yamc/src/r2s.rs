@@ -7,23 +7,25 @@
 //! of the parents are missed. R2S solves the inventory of activated regions
 //! instead:
 //!
-//! 1. **Activation.** The neutrons are transported once in the irradiation
-//!    model and every region's inventory is solved through the whole schedule.
-//!    - Cells: every material-filled cell is a region with its own material,
-//!      solved with its own continuous-energy rates (`Model::transmute`,
-//!      independent method).
+//! 1. **Activation.** The neutrons are transported in the irradiation model
+//!    and every region's inventory is solved through the whole schedule.
+//!    - Cells: every material-filled cell is a region, with its material and
+//!      its volume (the user's, or estimated by sampling its box).
 //!    - Cell-under-mesh: every (element, material-filled cell) overlap is a
 //!      region with the cell's material and the overlap's volume. On a
 //!      rectangular or cylindrical mesh the volume is estimated by jittered
 //!      sampling of the element (uniform in volume); a tet lies in one cell,
-//!      so it is one region, its volume exact. A first transport tallies each
-//!      region's spectrum on [`GROUPS`], which decides which products it
-//!      carries; a second scores its rates as the cell path does, `sigma(E) *
-//!      TL` of the flights inside it at the energies they flew at, a flight
-//!      in a cell being split between the elements it crosses
-//!      (`yani_transmute::RegionSplit`). So there is no group structure in the
-//!      rates: a group flux collapsed afterwards has no flux dip across a
-//!      resonance, and over-produced capture products by up to 90% (#28).
+//!      so it is one region, its volume exact.
+//!
+//!    A first transport tallies each region's spectrum on [`GROUPS`], which
+//!    decides which products it carries; a second scores its rates,
+//!    `sigma(E) * TL` of the flights inside it at the energies they flew at,
+//!    a flight going to the region of its cell, or on a mesh being split
+//!    between the elements it crosses (`yani_transmute::RegionSplit`). So
+//!    there is no group structure in the rates: a group flux collapsed
+//!    afterwards has no flux dip across a resonance, and over-produced
+//!    capture products by up to 90% (#28). Each region is solved as
+//!    `Model::transmute`'s independent method solves a material.
 //! 2. **Decay photons.** At the end of every step, each region emits the decay
 //!    photons of its inventory then (lines and continua, photons/s), uniformly
 //!    over its volume, in the step's configuration. A photon transport per
@@ -38,12 +40,15 @@
 //! irradiate one configuration with one source. Voxels no neutron reaches are
 //! not activated.
 //!
-//! Standard deviations are the photon transport's; the neutron transport's
-//! noise, carried into the inventories, is not propagated.
+//! Standard deviations carry the neutron transport's noise as well as the
+//! photon transport's: each region is also solved from each of
+//! [`NEUTRON_GROUPS`] groups of the rates transport's chunks, and each decay
+//! photon carries its emission in every group over the nominal one, as it
+//! does a data replica's below.
 //!
 //! With nuclear-data uncertainty, the activation is solved per replica as
-//! `Model::transmute` solves it, a mesh's regions each from the replica rates
-//! the transport tallied in them, and each decay photon is born
+//! `Model::transmute` solves it, each region from the replica rates the
+//! transport tallied in it, and each decay photon is born
 //! carrying, per replica, its (region, emitter)'s emission rate in that
 //! replica over the nominal one (its atoms, and its decay constant where the
 //! half-life was drawn): a likelihood ratio, so one photon transport per step
@@ -104,6 +109,18 @@ const MAX_REJECTIONS: usize = 1_000_000;
 /// Decay photons drawn per step to scale shutdown dose windows' photon
 /// window for the step's photons (see [`CellDecaySource::scaled`]).
 const SCALE_BIRTHS: usize = 4096;
+/// Groups the activation transport's chunks are split into to measure its
+/// noise in the dose. Each group's rates are an estimate from histories of
+/// its own, every region's solved from them gives the activation that group
+/// alone would have made, and each decay photon carries its emission in each
+/// group over the nominal one, so one photon transport scores every group's
+/// dose. Their spread over the groups, divided by the groups, is the dose's
+/// variance from the activation transport, the correlation between regions
+/// scored by the same histories included. Ten resolve it to about a quarter.
+const NEUTRON_GROUPS: usize = 10;
+/// The most memory the photon transports' per-group sums may take, over every
+/// tally bin and thread, before the groups are left out.
+const NEUTRON_GROUP_BYTES: f64 = 2.0 * 1024.0 * 1024.0 * 1024.0;
 
 /// A radionuclide's decay photons: one spectrum per continuum and one for its
 /// lines, picked by their share of its emission rate per atom.
@@ -365,6 +382,9 @@ struct Activated {
     atoms: Vec<HashMap<String, f64>>,
     /// The replicas' inventories, and the atoms per unit of their density.
     replicas: Option<(yani_transmute::uncertainty::Ensemble, f64)>,
+    /// Per group of [`NEUTRON_GROUPS`], the radionuclides' atoms at every
+    /// composition, solved from that group's rates.
+    groups: Option<Vec<Vec<HashMap<String, f64>>>>,
 }
 
 impl Activated {
@@ -401,6 +421,27 @@ impl Activated {
                 .collect(),
         )
     }
+
+    /// Per group, the emission rate of each radionuclide at composition `k`
+    /// over the nominal one. `None` without groups, or at the initial
+    /// composition, which every group shares.
+    fn group_ratios(&self, k: usize) -> Option<Vec<HashMap<&str, f64>>> {
+        let groups = self.groups.as_ref().filter(|_| k > 0)?;
+        let nominal = &self.atoms[k];
+        Some(
+            groups
+                .iter()
+                .map(|g| {
+                    g[k].iter()
+                        .filter_map(|(name, &atoms)| {
+                            let &n = nominal.get(name)?;
+                            (n > 0.0).then_some((name.as_str(), atoms / n))
+                        })
+                        .collect()
+                })
+                .collect(),
+        )
+    }
 }
 
 /// Atoms of `m` in `volume` cm^3.
@@ -412,89 +453,6 @@ fn atoms_in(
         .into_iter()
         .map(|(n, v)| (n, v * BARN_PER_CM_SQ * volume))
         .collect())
-}
-
-/// Every material-filled cell of `model` with its own transmutable material,
-/// its volume estimated by sampling where the user gave none, solved through
-/// `schedule`.
-fn activate_cells(
-    model: &mut Model,
-    schedule: &yani_transmute::Schedule,
-    loaded: yani::LoadedChain,
-    settings: &TransportSettings,
-    data: Option<&DataUncertainty>,
-) -> Result<Vec<Activated>, String> {
-    let mut cells = Vec::new();
-    for cell in 0..model.geometry.num_cells() {
-        let c = &model.geometry.cells()[cell];
-        let Some(material) = model.geometry.material_for(c) else {
-            continue;
-        };
-        let volume = match c.volume {
-            Some(v) => v,
-            None => {
-                let b = cell_box(&model.geometry, cell)?;
-                let g = &model.geometry;
-                let v = crate::stochastic_volume::estimate_volume(
-                    &b,
-                    crate::stochastic_volume::StopConditions {
-                        samples: Some(VOLUME_SAMPLES),
-                        ..Default::default()
-                    },
-                    settings.seed.wrapping_add(cell as u64),
-                    |p| g.find_cell_index(p) == Some(cell),
-                );
-                if v.num_hits == 0 {
-                    return Err(format!(
-                        "cell {} is too thin to estimate its volume; give it a volume",
-                        describe(g, cell)
-                    ));
-                }
-                v.volume
-            }
-        };
-        let mut m = (**material).clone();
-        m.transmutable = true;
-        m.volume = Some(volume);
-        let material_id = m.assign_material_id(None)?;
-        let slot = model.geometry.materials().len() as u32;
-        model.geometry.materials_mut().push(Arc::new(m));
-        model.geometry.cells_mut()[cell].material_idx = Some(slot);
-        cells.push((cell, material_id, volume));
-    }
-    if cells.is_empty() {
-        return Err("the irradiation model has no material-filled cell to activate".into());
-    }
-    let mut results = model
-        .transmute(
-            "independent",
-            schedule,
-            loaded.chain,
-            loaded.branch,
-            loaded.parts,
-            settings,
-            data,
-            yani_transmute::DEFAULT_PRODUCT_THRESHOLD,
-            None,
-        )
-        .map_err(|e| e.to_string())?;
-    cells
-        .into_iter()
-        .map(|(cell, id, volume)| {
-            Ok(Activated {
-                cell,
-                element: None,
-                atoms: results.materials[&id]
-                    .iter()
-                    .map(|m| atoms_in(m, volume))
-                    .collect::<Result<_, String>>()?,
-                replicas: results
-                    .uncertainty
-                    .remove(&id)
-                    .map(|e| (e, BARN_PER_CM_SQ * volume)),
-            })
-        })
-        .collect()
 }
 
 /// The mesh cell-under-mesh R2S activates on, its elements numbered as a
@@ -636,55 +594,81 @@ fn tet_cell(
         .map(|c| (c, tet.volume())))
 }
 
-/// Every (element, material-filled cell) overlap of `model` the neutrons
-/// reach, with the cell's material, solved through `steps` on the element's
-/// tallied spectrum.
-fn activate_mesh(
+/// The regions R2S activates: the parts of the material-filled cells in each
+/// element of a mesh, or the cells whole.
+#[derive(Clone, Copy)]
+enum Regions<'a> {
+    Mesh(&'a R2sMesh),
+    Cells,
+}
+
+/// Every region of `model` the neutrons reach, with its cell's material,
+/// solved through `steps` on the rates the flights inside it scored.
+///
+/// With `neutron_groups` and no `data`, each region is also solved per group of
+/// [`NEUTRON_GROUPS`].
+fn activate(
     model: &mut Model,
-    mesh: &R2sMesh,
+    regions_of: Regions<'_>,
     steps: &[yani_transmute::ScheduleStep],
     loaded: yani::LoadedChain,
     settings: &TransportSettings,
     data: Option<(&crate::model::TransportDataUncertainty, &DataUncertainty)>,
+    neutron_groups: bool,
 ) -> Result<Vec<Activated>, String> {
     let groups = yamc_nuclide::group_structures::get_group_structure(GROUPS)?.to_vec();
     // The (element, material-filled cell) parts, found before transport so
     // the spectra are tallied per part: an element over void and two
     // materials gives each material the flux it sees, not the element's
-    // average over all three.
+    // average over all three. On cells, each material-filled cell whole, its
+    // volume estimated by sampling where the user gave none.
     let geometry = &model.geometry;
-    let parts_of = |v: usize| -> Result<Vec<(usize, usize, f64)>, String> {
-        let element = mesh.element(v);
-        Ok(match element {
-            Element::Tetrahedron(_) => tet_cell(geometry, v, &element)?.into_iter().collect(),
-            _ => cells_under(
-                geometry,
-                &element,
-                settings.seed ^ (v as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
-            ),
+    let parts: Vec<(usize, usize, f64)> = match regions_of {
+        Regions::Mesh(mesh) => {
+            let parts_of = |v: usize| -> Result<Vec<(usize, usize, f64)>, String> {
+                let element = mesh.element(v);
+                Ok(match element {
+                    Element::Tetrahedron(_) => {
+                        tet_cell(geometry, v, &element)?.into_iter().collect()
+                    }
+                    _ => cells_under(
+                        geometry,
+                        &element,
+                        settings.seed ^ (v as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                    ),
+                }
+                .into_iter()
+                .map(|(c, vol)| (v, c, vol))
+                .collect())
+            };
+            (0..mesh.len())
+                .into_par_iter()
+                .map(parts_of)
+                .collect::<Result<Vec<_>, String>>()?
+                .into_iter()
+                .flatten()
+                .collect()
         }
-        .into_iter()
-        .map(|(c, vol)| (v, c, vol))
-        .collect())
+        Regions::Cells => (0..geometry.num_cells())
+            .filter(|&c| geometry.material_for(&geometry.cells()[c]).is_some())
+            .map(|c| Ok((c, c, cell_volume(geometry, c, settings.seed)?)))
+            .collect::<Result<_, String>>()?,
     };
-    let parts: Vec<(usize, usize, f64)> = (0..mesh.len())
-        .into_par_iter()
-        .map(parts_of)
-        .collect::<Result<Vec<_>, String>>()?
-        .into_iter()
-        .flatten()
-        .collect();
-    let no_part = || {
-        "no material-filled cell under the mesh sees a neutron; the mesh must cover the \
-         activated components"
-            .to_string()
+    let no_part = || match regions_of {
+        Regions::Mesh(_) => "no material-filled cell under the mesh sees a neutron; the mesh \
+                             must cover the activated components"
+            .to_string(),
+        Regions::Cells => "no material-filled cell of the irradiation model sees a neutron".into(),
     };
     if parts.is_empty() {
-        return Err(
-            "no material-filled cell under the mesh; the mesh must cover the activated \
-             components"
+        return Err(match regions_of {
+            Regions::Mesh(_) => "no material-filled cell under the mesh; the mesh must cover \
+                                 the activated components"
                 .into(),
-        );
+            Regions::Cells => {
+                "the irradiation model has no material-filled cell to activate".into()
+            }
+        });
     }
     let keys = parts
         .iter()
@@ -699,13 +683,25 @@ fn activate_mesh(
         })
         .collect::<Result<Vec<_>, String>>()?;
     let mut t = Tally::new();
-    t.name = Some("R2S element part neutron spectra".into());
+    t.name = Some("R2S region neutron spectra".into());
     t.scores = vec![Score::Flux(FluxScore)];
-    t.filters = vec![
-        Filter::Energy(EnergyFilter::new(groups.clone())),
-        mesh.filter()?,
-    ];
-    t.mesh_parts = Some(Arc::new(yamc_tallies::MeshParts::new(keys)));
+    match regions_of {
+        Regions::Mesh(mesh) => {
+            t.filters = vec![
+                Filter::Energy(EnergyFilter::new(groups.clone())),
+                mesh.filter()?,
+            ];
+            t.mesh_parts = Some(Arc::new(yamc_tallies::MeshParts::new(keys)));
+        }
+        Regions::Cells => {
+            t.filters = vec![
+                Filter::Energy(EnergyFilter::new(groups.clone())),
+                Filter::Cell(yamc_tallies::CellFilter::from_ids(
+                    keys.iter().map(|&(_, id)| id).collect(),
+                )),
+            ];
+        }
+    }
     t.reset_accumulation();
     let t = Arc::new(t);
     model.tallies = vec![Arc::clone(&t)];
@@ -743,8 +739,8 @@ fn activate_mesh(
     }
 
     // Which products each region carries, screened on its tallied spectrum
-    // as the cell path screens on its scouting one: the spectrum only has to
-    // say which products are worth a cross section.
+    // as `Model::transmute` screens on its scouting one: the spectrum only has
+    // to say which products are worth a cross section.
     let screened: Vec<BTreeSet<String>> = regions
         .par_iter()
         .map(|&(p, _, c, volume)| {
@@ -861,11 +857,20 @@ fn activate_mesh(
         .enumerate()
         .map(|(r, keep)| (r as u32, keep.into_iter().collect()))
         .collect();
-    let split = MeshRegions {
-        filter: mesh.filter()?,
-        parts: yamc_tallies::MeshParts::new(
-            regions.iter().map(|&(_, v, c, _)| (v as u32, cell_id(c))),
-        ),
+    let split: Arc<dyn yani_transmute::RegionSplit> = match regions_of {
+        Regions::Mesh(mesh) => Arc::new(MeshRegions {
+            filter: mesh.filter()?,
+            parts: yamc_tallies::MeshParts::new(
+                regions.iter().map(|&(_, v, c, _)| (v as u32, cell_id(c))),
+            ),
+        }),
+        Regions::Cells => Arc::new(CellRegions(
+            regions
+                .iter()
+                .enumerate()
+                .map(|(r, &(_, _, c, _))| (cell_id(c), r as u32))
+                .collect(),
+        )),
     };
     let mut tallies = yani_transmute::TransmutationTallies::new(
         &region_cells,
@@ -874,8 +879,8 @@ fn activate_mesh(
         &loaded.branch,
         &carried,
     )?;
-    // What each source of the data uncertainty resamples, in the order the
-    // cell path's `Model::transmute` configures it.
+    // What each source of the data uncertainty resamples, in the order
+    // `Model::transmute` configures it.
     if let Some((weights, request)) = data {
         use yani_transmute::uncertainty::Source;
         if request.wants(Source::Statistical) {
@@ -888,7 +893,12 @@ fn activate_mesh(
             tallies = tallies.with_replicas(weights.replicas, weights.seed);
         }
     }
-    let tallies = Arc::new(tallies.with_region_split(Arc::new(split)));
+    // Without data uncertainty the photons carry the activation transport's
+    // groups instead, for its noise in the dose.
+    if data.is_none() && neutron_groups {
+        tallies = tallies.with_batch_groups(NEUTRON_GROUPS);
+    }
+    let tallies = Arc::new(tallies.with_region_split(split));
     let cell_materials: HashMap<usize, Arc<yamc_materials::material::Material>> = regions
         .iter()
         .map(|&(_, _, c, _)| {
@@ -937,6 +947,26 @@ fn activate_mesh(
         .iter()
         .map(|s| if s.is_pulse { s.rate } else { 0.0 })
         .collect();
+    // The groups with histories, each with the factor its deviation from the
+    // nominal rates is scaled by: `sqrt(n_g G / N)`, which makes a group of
+    // `n_g` of the `N` histories spread as one of `N / G` would, so the
+    // groups' spread over `G` is the nominal rates' variance whatever their
+    // sizes. Fewer than two leave no spread to measure.
+    let live: Vec<(usize, f64)> = tallies
+        .batch_group_particles()
+        .map(|particles| {
+            let live: Vec<(usize, usize)> = particles
+                .into_iter()
+                .enumerate()
+                .filter(|&(_, n)| n > 0)
+                .collect();
+            let total: usize = live.iter().map(|&(_, n)| n).sum();
+            live.iter()
+                .map(|&(g, n)| (g, (n as f64 * live.len() as f64 / total as f64).sqrt()))
+                .collect()
+        })
+        .filter(|live: &Vec<(usize, f64)>| live.len() >= 2)
+        .unwrap_or_default();
 
     // In batches: a region's branching is folded into its own copy of the
     // chain at each pulse, so the whole mesh at once would hold one per
@@ -948,6 +978,7 @@ fn activate_mesh(
             .enumerate()
             .map(|(k, &(_, v, c, volume))| {
                 let region = (b * TRANSMUTE_BATCH + k) as u32;
+                let nominal = tallies.get_reaction_rates(region, volume, 1.0);
                 let atoms = region_inventories(
                     &tallies,
                     region,
@@ -956,8 +987,47 @@ fn activate_mesh(
                     volume,
                     steps,
                     &loaded,
+                    &nominal,
+                    None,
                 )
                 .map_err(|e| format!("cell-under-mesh inventories: {e}"))?;
+                // Each group's activation, its radionuclides alone: the
+                // others emit nothing.
+                let groups = (!live.is_empty())
+                    .then(|| {
+                        live.iter()
+                            .map(|&(g, scale)| {
+                                let own = tallies.get_group_reaction_rates(region, volume, 1.0, g);
+                                let rates = group_rates(&nominal, &own, scale);
+                                let atoms = region_inventories(
+                                    &tallies,
+                                    region,
+                                    &templates[&c],
+                                    &cell_materials[&c],
+                                    volume,
+                                    steps,
+                                    &loaded,
+                                    &rates,
+                                    Some(&nominal),
+                                )
+                                .map_err(|e| format!("cell-under-mesh group inventories: {e}"))?;
+                                Ok(atoms
+                                    .into_iter()
+                                    .map(|a| {
+                                        a.into_iter()
+                                            .filter(|(n, _)| {
+                                                loaded
+                                                    .chain
+                                                    .get(n)
+                                                    .is_some_and(|c| c.half_life.is_some())
+                                            })
+                                            .collect()
+                                    })
+                                    .collect())
+                            })
+                            .collect::<Result<Vec<_>, String>>()
+                    })
+                    .transpose()?;
                 // A region the second transport left unscored has no rates
                 // to resample: its photons keep the nominal emission.
                 let tallied = replica_data.as_ref().and_then(|(request, ..)| {
@@ -994,9 +1064,13 @@ fn activate_mesh(
                 };
                 Ok(Activated {
                     cell: c,
-                    element: Some(mesh.element(v)),
+                    element: match regions_of {
+                        Regions::Mesh(mesh) => Some(mesh.element(v)),
+                        Regions::Cells => None,
+                    },
                     atoms,
                     replicas,
+                    groups,
                 })
             })
             .collect();
@@ -1024,10 +1098,11 @@ fn unit_steps(
 
 /// The atoms of region `region` at the start and after each of `steps`,
 /// solved from `template`'s composition on the rates `tallies` scored for it,
-/// as the cell path's independent method solves a cell: each pulse takes the
+/// as `Model::transmute`'s independent method solves a cell: each pulse takes the
 /// rates per source neutron times its source rate, with the isomeric
 /// branching folded at that rate against `material`, the cell's transport
 /// material.
+#[allow(clippy::too_many_arguments)]
 fn region_inventories(
     tallies: &yani_transmute::TransmutationTallies,
     region: u32,
@@ -1036,12 +1111,13 @@ fn region_inventories(
     volume: f64,
     steps: &[yani_transmute::ScheduleStep],
     loaded: &yani::LoadedChain,
+    micro: &yani_transmute::ReactionRates,
+    nominal: Option<&yani_transmute::ReactionRates>,
 ) -> Result<Vec<HashMap<String, f64>>, String> {
     use yani_transmute::TransmutationStepper;
     let (chain, branch) = (&loaded.chain, &loaded.branch);
     let mut state = initial_state(template)?;
     state.volume = Some(volume);
-    let micro = tallies.get_reaction_rates(region, volume, 1.0);
     let yields = tallies.get_fission_yield_weights(region);
     let mut atoms = vec![atoms_in(&state, volume)?];
     for s in steps {
@@ -1056,20 +1132,25 @@ fn region_inventories(
                     (nuclide.clone(), scaled)
                 })
                 .collect();
-            let partials = if branch.curves().is_empty() {
+            let mut partials = if branch.curves().is_empty() {
                 HashMap::new()
             } else {
                 tallies.get_partial_rates(region, volume, s.rate)
             };
+            if let Some(nominal) = nominal {
+                scale_partials(&mut partials, micro, nominal);
+            }
             let diagnostics = tallies
                 .get_branching_diagnostics(region, volume, s.rate)
                 .with_material(material);
+            // A group's rates come from a nominal already guarded, as a
+            // statistical replica's do.
             let (folded, _) = yani_transmute::apply_coupled_branching(
                 chain,
                 branch,
                 &partials,
                 &mut rates,
-                Some(&diagnostics),
+                nominal.is_none().then_some(&diagnostics),
             )?;
             (rates, (!partials.is_empty()).then_some(folded))
         } else {
@@ -1088,6 +1169,53 @@ fn region_inventories(
         atoms.push(atoms_in(&state, volume)?);
     }
     Ok(atoms)
+}
+
+/// A group's rates: `nominal` moved `scale` times the group's own
+/// deviation from it (`own`, which has no entry where the group scored
+/// nothing), floored at zero.
+fn group_rates(
+    nominal: &yani_transmute::ReactionRates,
+    own: &yani_transmute::ReactionRates,
+    scale: f64,
+) -> yani_transmute::ReactionRates {
+    nominal
+        .iter()
+        .map(|(nuclide, reactions)| {
+            let mine = own.get(nuclide);
+            let moved = reactions
+                .iter()
+                .map(|(kind, &rate)| {
+                    let g = mine.and_then(|m| m.get(kind)).copied().unwrap_or(0.0);
+                    (kind.clone(), (rate + scale * (g - rate)).max(0.0))
+                })
+                .collect();
+            (nuclide.clone(), moved)
+        })
+        .collect()
+}
+
+/// Each reaction's partials scaled as its total moved from `nominal` to
+/// `rates`, so a group keeps the nominal split between the states.
+fn scale_partials(
+    partials: &mut yani_transmute::PartialRates,
+    rates: &yani_transmute::ReactionRates,
+    nominal: &yani_transmute::ReactionRates,
+) {
+    for (nuclide, reactions) in partials.iter_mut() {
+        for (kind, states) in reactions.iter_mut() {
+            let ratio = match (
+                rates.get(nuclide).and_then(|r| r.get(kind)),
+                nominal.get(nuclide).and_then(|r| r.get(kind)),
+            ) {
+                (Some(&r), Some(&n)) if n > 0.0 => r / n,
+                _ => 1.0,
+            };
+            for (_, rate) in states.iter_mut() {
+                *rate *= ratio;
+            }
+        }
+    }
 }
 
 /// `template`'s composition as an inventory solve starts from: atoms per
@@ -1186,6 +1314,53 @@ impl yani_transmute::RegionSplit for MeshRegions {
         }?;
         self.parts.bin(bin, cell_id).map(|r| r as u32)
     }
+}
+
+/// The cells R2S activates whole, as [`yani_transmute::RegionSplit`] sees
+/// them: a flight goes whole to the region of its cell, by cell id.
+struct CellRegions(HashMap<u32, u32>);
+
+impl yani_transmute::RegionSplit for CellRegions {
+    fn segment(
+        &self,
+        cell_id: Option<u32>,
+        _start: [f64; 3],
+        _end: [f64; 3],
+        _direction: [f64; 3],
+        each: &mut dyn FnMut(u32, f64, f64),
+    ) {
+        if let Some(&region) = cell_id.and_then(|id| self.0.get(&id)) {
+            each(region, 0.0, 1.0);
+        }
+    }
+
+    fn point(&self, cell_id: Option<u32>, _point: [f64; 3]) -> Option<u32> {
+        cell_id.and_then(|id| self.0.get(&id).copied())
+    }
+}
+
+/// The volume of cell `cell`: the user's, or estimated by sampling its box.
+fn cell_volume(geometry: &GeometryKind, cell: usize, seed: u64) -> Result<f64, String> {
+    if let Some(v) = geometry.cells()[cell].volume {
+        return Ok(v);
+    }
+    let b = cell_box(geometry, cell)?;
+    let v = crate::stochastic_volume::estimate_volume(
+        &b,
+        crate::stochastic_volume::StopConditions {
+            samples: Some(VOLUME_SAMPLES),
+            ..Default::default()
+        },
+        seed.wrapping_add(cell as u64),
+        |p| geometry.find_cell_index(p) == Some(cell),
+    );
+    if v.num_hits == 0 {
+        return Err(format!(
+            "cell {} is too thin to estimate its volume; give it a volume",
+            describe(geometry, cell)
+        ));
+    }
+    Ok(v.volume)
 }
 
 /// Simulate the shutdown dose rate over `steps` by R2S, on the cells of the
@@ -1340,23 +1515,21 @@ fn r2s(
     ))
     .map_err(|e| format!("Failed to load the transmutation chain for R2S: {e}"))?;
     let chain = Arc::clone(&loaded.chain);
-    let activated = match mesh {
-        None => activate_cells(
-            &mut model,
-            &yani_transmute::Schedule::new(timed)?,
-            loaded,
-            &activation_settings,
-            data.as_ref(),
-        )?,
-        Some(mesh) => activate_mesh(
-            &mut model,
-            mesh,
-            &timed,
-            loaded,
-            &activation_settings,
-            weights.as_ref().zip(data.as_ref()),
-        )?,
-    };
+    // The activation transport's groups, unless their sums would not fit in
+    // the photon transports.
+    let threads = rayon::current_num_threads() as f64;
+    let bins: usize = tallies.iter().map(|t| t.num_bins()).sum();
+    let group_bytes = bins as f64 * (2 * NEUTRON_GROUPS + 2) as f64 * 8.0 * threads;
+    let groups_fit = group_bytes <= NEUTRON_GROUP_BYTES;
+    let activated = activate(
+        &mut model,
+        mesh.map_or(Regions::Cells, Regions::Mesh),
+        &timed,
+        loaded,
+        &activation_settings,
+        weights.as_ref().zip(data.as_ref()),
+        data.is_none() && groups_fit,
+    )?;
     // The emitters among the regions' nuclides.
     let names: BTreeSet<&String> = activated
         .iter()
@@ -1379,7 +1552,14 @@ fn r2s(
 
     // 2. One photon transport per step, in its configuration, each tally
     // folded by emitter onto one row.
-    let replicas = data.as_ref().and_then(|d| d.samples);
+    let data_replicas = data.as_ref().and_then(|d| d.samples);
+    // Without data replicas, the photons carry the activation transport's
+    // groups in their place.
+    let groups = activated
+        .iter()
+        .find_map(|a| a.groups.as_ref().map(Vec::len))
+        .filter(|_| data_replicas.is_none());
+    let replicas = data_replicas.or(groups);
     let mut boxes: HashMap<usize, BoundingBox> = HashMap::new();
     let mut out: Vec<DoseTally> = tallies
         .iter()
@@ -1388,7 +1568,8 @@ fn r2s(
                 .iter()
                 .map(|p| (p.clone(), vec![vec![0.0; t.num_bins()]; steps.len()]))
                 .collect(),
-            data_standard_deviation: replicas.map(|_| Vec::new()),
+            data_standard_deviation: data_replicas.map(|_| Vec::new()),
+            activation_standard_deviation: groups.map(|_| Vec::new()),
             ..DoseTally::default()
         })
         .collect();
@@ -1451,13 +1632,18 @@ fn r2s(
                 within,
             });
             let ratios = a.ratios(at_end[i], &chain);
+            let group_ratios = groups.and_then(|_| a.group_ratios(at_end[i]));
             for (name, em, r) in rates {
                 total += r;
                 src.entries.push((s, em, total));
                 if let Some(n) = replicas {
-                    src.ratios.push(match &ratios {
-                        Some(per) => per.iter().map(|m| m[name]).collect(),
-                        None => vec![1.0; n].into_boxed_slice(),
+                    src.ratios.push(match (&ratios, &group_ratios) {
+                        (Some(per), _) => per.iter().map(|m| m[name]).collect(),
+                        (None, Some(per)) => per
+                            .iter()
+                            .map(|m| m.get(name.as_str()).copied().unwrap_or(1.0))
+                            .collect(),
+                        (None, None) => vec![1.0; n].into_boxed_slice(),
                     });
                 }
             }
@@ -1512,6 +1698,9 @@ fn r2s(
             let Some(run) = run.as_ref() else {
                 d.mean.push(vec![0.0; w]);
                 d.standard_deviation.push(vec![0.0; w]);
+                if let Some(a) = d.activation_standard_deviation.as_mut() {
+                    a.push(vec![0.0; w]);
+                }
                 if let Some(data) = d.data_standard_deviation.as_mut() {
                     data.push(vec![0.0; w]);
                 }
@@ -1520,7 +1709,30 @@ fn r2s(
             let stats = &run.per_tally[k];
             let scaled = |v: &[f64]| v.iter().map(|x| x * rate).collect::<Vec<f64>>();
             d.mean.push(scaled(&stats.mean));
-            d.standard_deviation.push(scaled(&stats.std_err()));
+            // The photons' own error, and with groups the activation
+            // transport's: the variance of the groups' doses over their
+            // number, the photon noise in their differences removed.
+            let photons = stats.std_err();
+            let sd = match (groups, &stats.replicas) {
+                (Some(g), Some(r)) => {
+                    let activation: Vec<f64> = r
+                        .nuclear_data_variance(stats.n_histories)
+                        .iter()
+                        .map(|(v, _)| (v.max(0.0) / g as f64).sqrt())
+                        .collect();
+                    let sd = photons
+                        .iter()
+                        .zip(&activation)
+                        .map(|(s, a)| s.hypot(*a))
+                        .collect();
+                    if let Some(rows) = d.activation_standard_deviation.as_mut() {
+                        rows.push(scaled(&activation));
+                    }
+                    sd
+                }
+                _ => photons,
+            };
+            d.standard_deviation.push(scaled(&sd));
             if let (Some(data), Some(r)) = (d.data_standard_deviation.as_mut(), &stats.replicas) {
                 let sd: Vec<f64> = r
                     .nuclear_data_variance(stats.n_histories)
@@ -1541,10 +1753,22 @@ fn r2s(
             }
         }
     }
-    let findings: Vec<_> = crate::ww_diagnose::r2s_steps_without_windows(&unwindowed)
+    let mut findings: Vec<_> = crate::ww_diagnose::r2s_steps_without_windows(&unwindowed)
         .into_iter()
         .inspect(|f| eprintln!("WARNING: {}", f.printed()))
         .collect();
+    // Why the error leaves the activation transport's noise out, if it does.
+    use crate::ww_diagnose::ActivationNoise;
+    let left_out = if data_replicas.is_some() {
+        Some(ActivationNoise::DataUncertainty)
+    } else if !groups_fit {
+        Some(ActivationNoise::Memory(group_bytes / 1024f64.powi(3)))
+    } else if groups.is_none() {
+        Some(ActivationNoise::OneBatch)
+    } else {
+        None
+    };
+    findings.extend(left_out.map(crate::ww_diagnose::r2s_error_without_activation_noise));
     Ok(ShutdownDose {
         times: step_times(steps),
         tallies: out,
@@ -1720,12 +1944,14 @@ mod tests {
             seed: 5,
             ..Default::default()
         };
-        let cells = activate_cells(
+        let cells = activate(
             &mut model.clone(),
-            &yani_transmute::Schedule::new(steps.clone()).unwrap(),
+            Regions::Cells,
+            &steps,
             loaded.clone(),
             &settings,
             None,
+            false,
         )
         .expect("cells");
         let mesh = R2sMesh::Rectangular(RegularRectangularMesh::new(
@@ -1733,8 +1959,16 @@ mod tests {
             [16.0; 3],
             [2, 2, 2],
         ));
-        let by_mesh = activate_mesh(&mut model.clone(), &mesh, &steps, loaded, &settings, None)
-            .expect("mesh");
+        let by_mesh = activate(
+            &mut model.clone(),
+            Regions::Mesh(&mesh),
+            &steps,
+            loaded,
+            &settings,
+            None,
+            false,
+        )
+        .expect("mesh");
         assert_eq!(by_mesh.len(), 8, "one region per element");
         for nuclide in ["Fe59", "Mn56", "Mn54"] {
             let (a, b) = (total(&by_mesh, nuclide), total(&cells, nuclide));
@@ -1747,6 +1981,76 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Each region is also solved from each group of the activation
+    /// transport's chunks. With 4000 histories in ten equal chunks the
+    /// groups' rates average to the nominal ones exactly, and the activation
+    /// is linear in them at this fluence, so the groups' atoms average to the
+    /// nominal atoms while each group's differ: they carry the noise.
+    #[test]
+    fn mesh_regions_solved_per_group_average_to_the_nominal() {
+        let (Some(loaded), Some(model)) = (chain(), model()) else {
+            eprintln!("skipping: nuclear-data fixtures missing");
+            return;
+        };
+        let steps = vec![
+            yani_transmute::ScheduleStep {
+                rate: 1.0e12,
+                dt: 30.0 * 86_400.0,
+                is_pulse: true,
+            },
+            yani_transmute::ScheduleStep {
+                rate: 0.0,
+                dt: 86_400.0,
+                is_pulse: false,
+            },
+        ];
+        let settings = TransportSettings {
+            total_particles: Some(4000),
+            seed: 5,
+            ..Default::default()
+        };
+        let mesh = R2sMesh::Rectangular(RegularRectangularMesh::new(
+            [-16.0; 3],
+            [16.0; 3],
+            [2, 2, 2],
+        ));
+        let activated = activate(
+            &mut model.clone(),
+            Regions::Mesh(&mesh),
+            &steps,
+            loaded,
+            &settings,
+            None,
+            true,
+        )
+        .expect("mesh");
+        let mut moved = 0.0_f64;
+        for a in &activated {
+            let groups = a.groups.as_ref().expect("groups were asked for");
+            assert_eq!(groups.len(), NEUTRON_GROUPS, "ten chunks, ten groups");
+            for nuclide in ["Mn56", "Fe59"] {
+                for k in 1..=steps.len() {
+                    let nominal = a.atoms[k][nuclide];
+                    let per_group: Vec<f64> = groups.iter().map(|g| g[k][nuclide]).collect();
+                    let mean = per_group.iter().sum::<f64>() / per_group.len() as f64;
+                    assert!(
+                        (mean / nominal - 1.0).abs() < 1e-6,
+                        "{nuclide} step {k}: groups average {mean:e}, nominal {nominal:e}"
+                    );
+                    for x in per_group {
+                        moved = moved.max((x / nominal - 1.0).abs());
+                    }
+                }
+            }
+            // Stable nuclides are no group's to carry.
+            assert!(groups[0][1].keys().all(|n| !n.starts_with("Fe56")));
+            let ratios = a.group_ratios(1).expect("past the initial composition");
+            assert_eq!(ratios.len(), NEUTRON_GROUPS);
+            assert!(a.group_ratios(0).is_none());
+        }
+        assert!(moved > 0.01, "the groups carry the noise: {moved}");
     }
 
     /// A copy of the cached W186 directory with the converter's covariance
@@ -1848,23 +2152,26 @@ mod tests {
             ..Default::default()
         };
         let (weights, request) = dose_data_uncertainty(&request).expect("request");
-        let cells = activate_cells(
+        let cells = activate(
             &mut model.clone(),
-            &yani_transmute::Schedule::new(steps.clone()).unwrap(),
+            Regions::Cells,
+            &steps,
             loaded.clone(),
             &settings,
-            Some(&request),
+            Some((&weights, &request)),
+            false,
         )
         .expect("cells");
         let mesh =
             R2sMesh::Rectangular(RegularRectangularMesh::new([-6.0; 3], [6.0; 3], [3, 3, 3]));
-        let by_mesh = activate_mesh(
+        let by_mesh = activate(
             &mut model,
-            &mesh,
+            Regions::Mesh(&mesh),
             &steps,
             loaded,
             &settings,
             Some((&weights, &request)),
+            false,
         )
         .expect("mesh");
         assert!(by_mesh.len() > 1, "the mesh splits the ball");

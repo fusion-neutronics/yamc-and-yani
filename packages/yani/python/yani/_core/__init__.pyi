@@ -730,7 +730,8 @@ class DoseResult:
     def standard_deviation(self) -> typing.Any:
         r"""
         Standard error on `mean`, same shape: the transport's statistical
-        uncertainty alone.
+        uncertainty alone (with R2S, the photon transport's and the activation
+        transport's together; see ``activation_standard_deviation``).
         """
     @property
     def data_standard_deviation(self) -> typing.Optional[typing.Any]:
@@ -744,6 +745,17 @@ class DoseResult:
         lower end of the range ``data_standard_deviation_correlated`` closes.
         From ``simulate_decay_photons``, the cross sections as well (see
         there).
+        """
+    @property
+    def activation_standard_deviation(self) -> typing.Optional[typing.Any]:
+        r"""
+        The part of ``standard_deviation`` from the noise of the neutron
+        transport that made the activation, same shape, from
+        ``yamc.simulate_decay_photons(method="r2s")``: ``standard_deviation``
+        is it and the photon transport's error in quadrature, so comparing the
+        two says which transport to give more histories or better windows.
+        ``None`` for N1S, whose histories carry both together, and for R2S with
+        ``data_uncertainty``.
         """
     @property
     def data_standard_deviation_standard_error(self) -> typing.Optional[typing.Any]:

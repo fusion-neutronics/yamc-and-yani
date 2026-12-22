@@ -548,6 +548,8 @@ pub struct PyDoseResult {
     total_standard_deviation: Option<Py<PyAny>>,
     total_standard_deviation_correlated: Option<Py<PyAny>>,
     data_uncertainty_info: Option<Py<PyAny>>,
+    /// R2S's part of `standard_deviation` from the activation transport.
+    activation_standard_deviation: Option<Py<PyAny>>,
     /// The unit of each score's values, e.g. `"pSv·cm²·cm/s"`.
     units: Vec<String>,
     /// The volume in cm³ of each bin of one score, mesh fastest, when known:
@@ -589,6 +591,7 @@ impl PyDoseResult {
             total_standard_deviation: None,
             total_standard_deviation_correlated: None,
             data_uncertainty_info: None,
+            activation_standard_deviation: None,
             units,
             volumes,
             single: false,
@@ -640,6 +643,14 @@ impl PyDoseResult {
         Ok(self)
     }
 
+    /// This result with the part of its standard deviation from the noise of
+    /// the neutron transport that made the activation (rows as `mean`), as
+    /// R2S measures it.
+    pub fn with_activation(mut self, py: Python<'_>, rows: Vec<Vec<f64>>) -> PyResult<Self> {
+        self.activation_standard_deviation = Some(shape_rows(py, rows, false)?);
+        Ok(self)
+    }
+
     /// The number of values in a row.
     fn row_len(&self, py: Python<'_>) -> PyResult<usize> {
         let shape: Vec<usize> = self.mean.bind(py).getattr("shape")?.extract()?;
@@ -657,7 +668,8 @@ impl PyDoseResult {
     }
 
     /// Standard error on `mean`, same shape: the transport's statistical
-    /// uncertainty alone.
+    /// uncertainty alone (with R2S, the photon transport's and the activation
+    /// transport's together; see ``activation_standard_deviation``).
     #[getter]
     fn standard_deviation(&self, py: Python<'_>) -> Py<PyAny> {
         self.standard_deviation.clone_ref(py)
@@ -675,6 +687,20 @@ impl PyDoseResult {
     #[getter]
     fn data_standard_deviation(&self, py: Python<'_>) -> Option<Py<PyAny>> {
         self.data_standard_deviation
+            .as_ref()
+            .map(|v| v.clone_ref(py))
+    }
+
+    /// The part of ``standard_deviation`` from the noise of the neutron
+    /// transport that made the activation, same shape, from
+    /// ``yamc.simulate_decay_photons(method="r2s")``: ``standard_deviation``
+    /// is it and the photon transport's error in quadrature, so comparing the
+    /// two says which transport to give more histories or better windows.
+    /// ``None`` for N1S, whose histories carry both together, and for R2S with
+    /// ``data_uncertainty``.
+    #[getter]
+    fn activation_standard_deviation(&self, py: Python<'_>) -> Option<Py<PyAny>> {
+        self.activation_standard_deviation
             .as_ref()
             .map(|v| v.clone_ref(py))
     }
@@ -861,6 +887,7 @@ impl PyDoseResult {
             total_standard_deviation: opt(&self.total_standard_deviation)?,
             total_standard_deviation_correlated: opt(&self.total_standard_deviation_correlated)?,
             data_uncertainty_info: self.data_uncertainty_info.as_ref().map(|v| v.clone_ref(py)),
+            activation_standard_deviation: opt(&self.activation_standard_deviation)?,
             units: targets,
             volumes: self.volumes.clone(),
             single: self.single,
@@ -1359,6 +1386,7 @@ impl PyPulseSchedule {
             total_standard_deviation,
             total_standard_deviation_correlated,
             data_uncertainty_info,
+            activation_standard_deviation: None,
             units,
             volumes,
             single,

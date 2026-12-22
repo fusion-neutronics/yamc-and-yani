@@ -568,8 +568,34 @@ activated. The mesh is laid over the machine in the layout the pulses
 irradiate in, and a voxel part of a body's cell moves with its body. ``mesh``
 is for R2S only and is refused with ``method="n1s"``.
 
-With R2S, ``standard_deviation`` is the photon transport's statistical error given the
-solved inventories, and does not include the neutron transport's.
+R2S's ``standard_deviation`` includes the noise of the neutron transport that
+made the activation as well as the photon transport's. The neutron
+transport's chunks of histories are split into ten groups, each region (a
+cell, or a cell's part in a mesh element) is solved again from each group's
+rates alone, and each decay photon
+carries its emission in every group over the nominal one, so the one photon
+transport scores every group's dose. Their spread over the groups, divided by
+the number of groups, is the dose's variance from the activation, the
+correlation between regions scored by the same histories included, and it
+adds to the photon transport's in quadrature. Ten groups know it to about a
+quarter. ``dose.activation_standard_deviation`` is that part alone, so
+comparing it with ``standard_deviation`` says which transport to give more
+histories or better windows. The extra solves cost about ten times the regions' inventory solves:
+on a 40 cm steel slab activated on 720 regions, a run 15% longer. That noise
+can dominate. On that slab, with the photon flux over the whole slab, the
+dose's spread over eight seeds was 1.7% at shutdown and 4.2% ten years on,
+where the photon error alone read 0.8% and 1.4%, and the error now reads
+1.9% and 3.3%. For an iron ball 20 cm from the source, where few neutrons
+reach it, the spread over twelve seeds was 15%, the photon error 0.2%, and
+the error now reads 11%.
+
+With ``data_uncertainty`` (whose replicas the decay photons carry in place of
+the groups), or when the groups' sums over the photon tallies' bins and
+threads would pass 2 GiB, ``standard_deviation`` is the photon transport's
+error alone. The tally's ``diagnose()`` then says so
+(``r2s_error_without_activation_noise``): judge the error by the dose's spread
+over a few seeds there.
+
 ``total_particles`` sets the neutron histories and each step's photon
 histories, so R2S runs one neutron transport and one photon transport per step.
 
@@ -589,11 +615,10 @@ do not apply: each step's source is already the inventory of that step.
 A step whose decay photons are all born where its layout's photon window
 has none runs analog, as there is nothing to scale the window by, and the
 tally's ``diagnose()`` says so (``r2s_step_without_windows``).
-Since ``standard_deviation`` leaves out the neutron transport's noise,
-judge what the windows gain by the spread of the dose over a few seeds: on a
-steel slab the photon window alone cut the reported error fourfold and left
-that spread where analog's was, while both windows gained 4.7 to 7 times
-from a day after shutdown on (see
+Judge what the windows gain by ``standard_deviation``, which carries the
+neutron transport's noise: on a steel slab the photon window alone cut the photon
+transport's error fourfold and left that spread where analog's was, while
+both windows gained 4.7 to 7 times from a day after shutdown on (see
 [Shutdown dose windows](weight_windows.md#shutdown-dose-windows-simulate_decay_photons)).
 
 Without them, both transports play the model's own weight windows for one

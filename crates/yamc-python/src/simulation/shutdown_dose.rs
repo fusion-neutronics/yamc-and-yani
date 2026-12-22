@@ -74,8 +74,13 @@ use crate::variance_reduction::PyWeightWindowBounds;
 /// parts' volumes are estimated by sampling each voxel. Voxels no neutron
 /// reaches are not activated.
 ///
-/// With R2S, ``standard_deviation`` is the photon transport's statistical error given
-/// the solved inventories; the neutron transport's is not included.
+/// With R2S, ``standard_deviation`` carries the noise of the neutron transport
+/// that made the activation as well as the photon transport's: each region is
+/// also solved from each of ten groups of the neutron histories, and the
+/// spread of the groups' doses joins the photon error in quadrature. With
+/// ``data_uncertainty`` the decay photons carry its replicas instead, and
+/// ``standard_deviation`` is the photon transport's alone (``diagnose()``
+/// says so).
 ///
 /// With ``data_uncertainty``, the dose's nuclear-data uncertainty is drawn
 /// too, ``samples`` replicas (32 when not set) in the one run, and reported
@@ -265,6 +270,7 @@ pub fn simulate_decay_photons(
             let data = d
                 .data_standard_deviation
                 .map(|rows| (rows, d.standard_deviation.clone()));
+            let activation = d.activation_standard_deviation;
             PyDoseResult::from_rows(
                 py,
                 d.mean,
@@ -293,6 +299,10 @@ pub fn simulate_decay_photons(
                     r.with_data_uncertainty(py, rows, &standard_deviation, data_info(py, info)?)
                 }
                 _ => Ok(r),
+            })
+            .and_then(|r| match activation {
+                Some(rows) => r.with_activation(py, rows),
+                None => Ok(r),
             })
             .map(|r| (name, r))
         })

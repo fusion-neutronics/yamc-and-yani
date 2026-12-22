@@ -297,6 +297,10 @@ struct MaterialTransmutationData {
     fy_batch: Vec<AtomicU64>,
     /// Running per-tabulated-energy sums across all CPU chunks.
     fy_sums: Mutex<Vec<f64>>,
+    /// The raw reaction-rate sums of each group of chunks, group-major in
+    /// `sum_means`' layout, when asked for with
+    /// [`TransmutationTallies::with_batch_groups`]; empty otherwise.
+    group_sums: Mutex<Vec<f64>>,
     /// The MF=40 interval productions, when asked for with
     /// [`TransmutationTallies::with_isomer_intervals`].
     isomer: Option<IsomerTally>,
@@ -439,6 +443,22 @@ pub struct TransmutationTallies {
     /// ranks: the batches the rates' statistical uncertainty is estimated
     /// from.
     batches: AtomicUsize,
+    /// The groups of chunks the reaction rates are also summed by, when asked
+    /// for with [`TransmutationTallies::with_batch_groups`].
+    groups: Option<BatchGroups>,
+}
+
+/// Groups of transport chunks, each a batch of whole histories: chunk `c`
+/// joins group `c % n`. Each group's rates are an estimate of their own from
+/// histories no other group has, so the groups' spread measures the rates'
+/// statistical error across every material together, the correlation of two
+/// regions scored by the same histories included.
+#[derive(Debug)]
+struct BatchGroups {
+    /// Source histories behind each group, every rank's share included.
+    particles: Mutex<Vec<usize>>,
+    /// Chunks folded since the last reset, which picks the next one's group.
+    chunks: AtomicUsize,
 }
 
 /// Collect the `(n,n')` MF=10 partials of every chain parent for the moment
@@ -852,6 +872,7 @@ impl TransmutationTallies {
                     fy_mt_idx,
                     fy_batch: (0..n_fy_slots).map(|_| AtomicU64::new(0)).collect(),
                     fy_sums: Mutex::new(vec![0.0; n_fy_slots]),
+                    group_sums: Mutex::new(Vec::new()),
                     isomer: None,
                 },
             );
@@ -867,7 +888,77 @@ impl TransmutationTallies {
             isomer: None,
             split: None,
             batches: AtomicUsize::new(0),
+            groups: None,
         })
+    }
+
+    /// Also sum the reaction rates by group of chunks, `n` groups: chunk `c`
+    /// of the transport joins group `c % n`. See
+    /// [`get_group_reaction_rates`](Self::get_group_reaction_rates).
+    pub fn with_batch_groups(mut self, n: usize) -> Self {
+        let n = n.max(1);
+        for mat_data in self.materials.values_mut() {
+            let bins = mat_data.batch_accum.len();
+            *mat_data
+                .group_sums
+                .get_mut()
+                .unwrap_or_else(|p| p.into_inner()) = vec![0.0; n * bins];
+        }
+        self.groups = Some(BatchGroups {
+            particles: Mutex::new(vec![0; n]),
+            chunks: AtomicUsize::new(0),
+        });
+        self
+    }
+
+    /// Source histories behind each group of
+    /// [`with_batch_groups`](Self::with_batch_groups), `None` without them.
+    pub fn batch_group_particles(&self) -> Option<Vec<usize>> {
+        let groups = self.groups.as_ref()?;
+        Some(
+            groups
+                .particles
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone(),
+        )
+    }
+
+    /// [`get_reaction_rates`](Self::get_reaction_rates) from the chunks of
+    /// group `group` of [`with_batch_groups`](Self::with_batch_groups) alone:
+    /// an estimate from that group's histories. Empty for a group with no
+    /// histories, or without groups.
+    pub fn get_group_reaction_rates(
+        &self,
+        material_id: u32,
+        volume: f64,
+        source_rate: f64,
+        group: usize,
+    ) -> ReactionRates {
+        let (Some(mat_data), Some(particles)) = (
+            self.materials.get(&material_id),
+            self.batch_group_particles(),
+        ) else {
+            return HashMap::new();
+        };
+        let Some(&n) = particles.get(group).filter(|&&n| n > 0) else {
+            return HashMap::new();
+        };
+        if volume <= 0.0 {
+            return HashMap::new();
+        }
+        let sums = mat_data
+            .group_sums
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let bins = mat_data.batch_accum.len();
+        rates_of_sums(
+            mat_data,
+            &sums[group * bins..(group + 1) * bins],
+            1.0 / n as f64,
+            volume,
+            source_rate,
+        )
     }
 
     /// Key each scored flight by the regions `split` puts it in rather than by
@@ -1564,6 +1655,14 @@ impl TransmutationTallies {
     /// Must be called single-threaded at chunk boundaries.
     pub fn accumulate_batch(&self, chunk_particles: usize, local_particles: usize) {
         let local = local_particles as f64;
+        // The group this chunk joins. Every rank folds every chunk, so the
+        // ranks agree on it.
+        let group = self.groups.as_ref().map(|g| {
+            let mut particles = g.particles.lock().unwrap_or_else(|p| p.into_inner());
+            let k = g.chunks.fetch_add(1, Ordering::Relaxed) % particles.len();
+            particles[k] += chunk_particles;
+            k
+        });
         for mat_data in self.materials.values() {
             let mut sum_means = mat_data
                 .sum_means
@@ -1573,12 +1672,20 @@ impl TransmutationTallies {
                 .sum_squares
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut group_sums = mat_data
+                .group_sums
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let bins = sum_means.len();
 
             for (i, sum_mean) in sum_means.iter_mut().enumerate() {
                 let raw = f64::from_bits(mat_data.batch_accum[i].load(Ordering::Relaxed));
                 *sum_mean += raw;
                 if local_particles > 0 {
                     sum_squares[i] += raw * raw / local;
+                }
+                if let Some(g) = group {
+                    group_sums[g * bins + i] += raw;
                 }
                 // Reset for the next chunk
                 mat_data.batch_accum[i].store(0, Ordering::Relaxed);
@@ -1880,12 +1987,25 @@ impl TransmutationTallies {
             if let Some(tally) = &mat_data.isomer {
                 tally.reset();
             }
+            mat_data
+                .group_sums
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .fill(0.0);
         }
         if let Some(stats) = &self.statistics {
             stats.reset();
         }
         if let Some(replicas) = &self.replicas {
             replicas.reset();
+        }
+        if let Some(groups) = &self.groups {
+            groups
+                .particles
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .fill(0);
+            groups.chunks.store(0, Ordering::Relaxed);
         }
         self.batches.store(0, Ordering::Relaxed);
     }
@@ -1919,7 +2039,8 @@ impl TransmutationTallies {
         // Pack: per material, sum_means ++ [flux_sum_means] ++ moment_s0 ++
         // moment_s1 ++ yield_sums ++ fy_sums ++ diagnostic_sums ++ the MF=40
         // interval productions when they are on, then the history
-        // statistics' raw sums when they are on.
+        // statistics' raw sums when they are on, then the batch groups' sums
+        // (empty without them).
         // Those are sums of per-history products, so they add across ranks
         // like everything else here.
         let mut packed: Vec<f64> = Vec::new();
@@ -1992,6 +2113,14 @@ impl TransmutationTallies {
             if let Some(stats) = &self.statistics {
                 stats.pack(*id, &mut packed);
             }
+            // Each rank's share of every group's chunks; the groups' history
+            // counts are global already, like `total_particles`.
+            packed.extend_from_slice(
+                &mat_data
+                    .group_sums
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()),
+            );
         }
 
         // The per-replica sums, when the transport carried replica weights.
@@ -2083,6 +2212,15 @@ impl TransmutationTallies {
             }
             if let Some(stats) = &self.statistics {
                 off = stats.unpack(*id, &packed, off);
+            }
+            {
+                let mut g = mat_data
+                    .group_sums
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                let n = g.len();
+                g.copy_from_slice(&packed[off..off + n]);
+                off += n;
             }
         }
         if let Some(replicas) = &self.replicas {
@@ -2506,6 +2644,7 @@ mod tests {
                 fy_mt_idx: None,
                 fy_batch: Vec::new(),
                 fy_sums: Mutex::new(Vec::new()),
+                group_sums: Mutex::new(Vec::new()),
                 isomer: None,
             },
         );
@@ -2519,7 +2658,58 @@ mod tests {
             replicas: None,
             split: None,
             batches: AtomicUsize::new(0),
+            groups: None,
         }
+    }
+
+    /// Each group's rate is what a tally fed only that group's chunks
+    /// reports, the groups' histories sum to the run's, and their rates
+    /// weighted by histories give the nominal rate back. `reset` empties them.
+    #[test]
+    fn batch_groups_are_rates_of_their_own_chunks() {
+        let chunks: [(usize, f64); 7] = [
+            (100, 3.0),
+            (120, 5.0),
+            (90, 1.5),
+            (100, 2.5),
+            (110, 4.0),
+            (100, 2.0),
+            (80, 1.0),
+        ];
+        let (volume, rate) = (10.0, 1.0e12);
+        let t = one_bin_tally().with_batch_groups(3);
+        for &(n, sum) in &chunks {
+            atomic_add_f64(&t.materials[&7].batch_accum[0], sum);
+            t.accumulate_batch(n, n);
+        }
+        let particles = t.batch_group_particles().unwrap();
+        assert_eq!(particles, vec![100 + 100 + 80, 120 + 110, 90 + 100]);
+        assert_eq!(particles.iter().sum::<usize>(), t.histories());
+        let nominal = t.get_reaction_rates(7, volume, rate)["U238"]["(n,gamma)"];
+        let mut weighted = 0.0;
+        for (g, &n) in particles.iter().enumerate() {
+            let own = one_bin_tally();
+            for &(m, sum) in chunks.iter().skip(g).step_by(3) {
+                atomic_add_f64(&own.materials[&7].batch_accum[0], sum);
+                own.accumulate_batch(m, m);
+            }
+            let expected = own.get_reaction_rates(7, volume, rate)["U238"]["(n,gamma)"];
+            let got = t.get_group_reaction_rates(7, volume, rate, g)["U238"]["(n,gamma)"];
+            assert!(
+                (got - expected).abs() <= 1e-12 * expected,
+                "{got} {expected}"
+            );
+            weighted += got * n as f64;
+        }
+        weighted /= t.histories() as f64;
+        assert!((weighted - nominal).abs() <= 1e-12 * nominal);
+        assert!(t.get_group_reaction_rates(7, volume, rate, 3).is_empty());
+        assert!(one_bin_tally()
+            .get_group_reaction_rates(7, volume, rate, 0)
+            .is_empty());
+        t.reset();
+        assert_eq!(t.batch_group_particles().unwrap(), vec![0, 0, 0]);
+        assert!(t.get_group_reaction_rates(7, volume, rate, 0).is_empty());
     }
 
     /// The CPU transport chunk count is statistics-neutral: splitting the same
@@ -3289,6 +3479,43 @@ mod tests {
             }
         }
         fn broadcast_f64(&self, _data: &mut [f64], _root: i32) {}
+    }
+
+    /// Each rank sums its share of every chunk into the chunk's group, and
+    /// counts the chunk's global histories: reduced, every group's rates are
+    /// those of one rank running them all.
+    #[test]
+    fn batch_groups_reduce_across_ranks() {
+        let chunks: [(usize, f64); 5] = [(100, 3.0), (90, 5.0), (110, 2.0), (100, 4.0), (80, 1.0)];
+        let (volume, rate) = (10.0, 1.0e12);
+        let whole = one_bin_tally().with_batch_groups(2);
+        let rank0 = one_bin_tally().with_batch_groups(2);
+        let rank1 = one_bin_tally().with_batch_groups(2);
+        for &(n, sum) in &chunks {
+            atomic_add_f64(&whole.materials[&7].batch_accum[0], sum);
+            whole.accumulate_batch(n, n);
+            let mine = n * 2 / 5;
+            atomic_add_f64(&rank0.materials[&7].batch_accum[0], 0.4 * sum);
+            rank0.accumulate_batch(n, mine);
+            atomic_add_f64(&rank1.materials[&7].batch_accum[0], 0.6 * sum);
+            rank1.accumulate_batch(n, n - mine);
+        }
+        let ops = TwoRanks {
+            other: Mutex::new(Vec::new()),
+            record: true,
+        };
+        rank1.reduce_across_ranks(&ops);
+        let ops = TwoRanks {
+            other: ops.other,
+            record: false,
+        };
+        rank0.reduce_across_ranks(&ops);
+        assert_eq!(rank0.batch_group_particles(), whole.batch_group_particles());
+        for g in 0..2 {
+            let a = whole.get_group_reaction_rates(7, volume, rate, g)["U238"]["(n,gamma)"];
+            let b = rank0.get_group_reaction_rates(7, volume, rate, g)["U238"]["(n,gamma)"];
+            assert!((a - b).abs() <= 1e-12 * a, "group {g}: {a} {b}");
+        }
     }
 
     /// Histories split across two ranks and reduced must give the statistics

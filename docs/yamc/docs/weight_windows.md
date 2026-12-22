@@ -2064,8 +2064,8 @@ slab above (two years at 1e14 n/s, the dose at shutdown and 1 d, 1e6 s, 1 a
 and 10 a after; the steel activated on a 6 x 6 x 20 mesh), two four-minute
 generations on 16 threads and eight seeds of 200 s on 16 threads each gave
 these figures of merit per CPU second, taken from the spread of the dose
-over the seeds (``standard_deviation`` leaves out the neutron transport's
-noise, which dominates here):
+over the seeds (the runs predate ``standard_deviation`` carrying the neutron
+transport's noise, which dominates here):
 
 | | shutdown | 1 d | 1e6 s | 1 a | 10 a |
 |---|---|---|---|---|---|

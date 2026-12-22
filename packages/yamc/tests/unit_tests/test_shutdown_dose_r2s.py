@@ -88,6 +88,53 @@ def test_r2s_agrees_with_n1s_on_single_step_activation():
     assert np.allclose(by_nuc, a)
 
 
+def _far_ball():
+    """An iron ball of radius 2 at the origin, 20 cm from an isotropic 14 MeV source: few
+    neutrons reach it, so its activation is noisy, while its decay photons scored in a
+    box around it are not."""
+    world = yamc.Sphere(radius=400.0, boundary="vacuum")
+    ball = yamc.Sphere(radius=2.0)
+    cells = [yamc.Cell(name="rod", region=ball.below, material=_iron()),
+             yamc.Cell(name="space", region=ball.above & world.below)]
+    source = yamc.NeutronSource(position=(20, 0, 0),
+                                energy=yamc.sources.Discrete([14.06e6], [1.0]))
+    return yamc.Model(geometry=yamc.Geometry(cells), source=source, verbose=[])
+
+
+def _leaves_out(dose):
+    return [f for f in dose.diagnose() if f["code"] == "r2s_error_without_activation_noise"]
+
+
+@pytest.mark.parametrize("on_mesh", [False, True])
+def test_r2s_error_carries_the_activation_noise(on_mesh):
+    """standard_deviation carries the noise of the neutron transport that made the
+    activation, on whole cells and on a mesh. On a ball few neutrons reach it matches the
+    dose's spread over twelve seeds (15%), where the photon transport's error alone read
+    0.2%: activation_standard_deviation, its part from the activation, carries nearly all
+    of it."""
+    box = yamc.RegularRectangularMesh(lower_left=[-10] * 3, upper_right=[10] * 3, shape=[1, 1, 1])
+    mesh = (yamc.RegularRectangularMesh(lower_left=[-2] * 3, upper_right=[2] * 3, shape=[2] * 3)
+            if on_mesh else None)
+    steps = [yamc.Pulse(rate=1e12, duration=(1, "h")), yamc.Cooldown(duration=(1, "h"))]
+    means, sds, activation = [], [], []
+    for seed in range(1, 13):
+        tally = yamc.Tally(scores=["flux"], name="dose", mesh=box, particle="photon")
+        dose = yamc.simulate_decay_photons(
+            _far_ball(), yamc.PulseSchedule(steps), tallies=[tally], total_particles=20_000,
+            seed=seed, method="r2s", mesh=mesh)["dose"]
+        means.append(np.array(dose.mean)[1, 0])
+        sds.append(np.array(dose.standard_deviation)[1, 0])
+        activation.append(np.array(dose.activation_standard_deviation)[1, 0])
+        assert activation[-1] <= sds[-1]
+        assert not _leaves_out(dose)
+    spread = np.std(means, ddof=1)
+    reported = np.sqrt(np.mean(np.square(sds)))
+    assert spread / np.mean(means) > 0.05
+    assert 0.6 < reported / spread < 1.6, (reported, spread)
+    assert np.sqrt(np.mean(np.square(activation))) > 0.95 * reported
+    assert dose.to("cm/s/cm3").activation_standard_deviation is not None
+
+
 def test_photon_windows_made_for_a_unit_source_fit_the_decay_photons(capfd):
     """Each step's decay photons start at unit weight and its results are multiplied by
     the photons emitted per second, so photon windows made for a photon source of unit
@@ -403,6 +450,15 @@ def test_data_uncertainty_leaves_the_dose_and_adds_its_sigma(method, sources):
     plain = run()
     drawn = run(data_uncertainty=yamc.DataUncertainty(seed=1, samples=8, sources=sources))
     assert plain.data_standard_deviation is None
+    assert drawn.activation_standard_deviation is None
+    assert (plain.activation_standard_deviation is None) == (method == "n1s")
+    # The decay photons carry the data replicas in place of the activation transport's
+    # groups, so the R2S error leaves the activation noise out, and says so.
+    assert not _leaves_out(plain)
+    if method != "n1s":
+        (finding,) = _leaves_out(drawn)
+        assert finding["severity"] == "info"
+        assert "nuclear-data replicas" in finding["message"]
     assert np.allclose(drawn.mean, plain.mean, rtol=1e-12, atol=0)
     data, total = np.array(drawn.data_standard_deviation), np.array(drawn.total_standard_deviation)
     assert data.shape == np.array(drawn.mean).shape

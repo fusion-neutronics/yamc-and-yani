@@ -94,6 +94,11 @@ pub struct DoseTally {
     /// The nuclear-data standard deviation of `mean`, as `mean`, when the
     /// run drew the data.
     pub data_standard_deviation: Option<Vec<Vec<f64>>>,
+    /// The part of `standard_deviation` from the noise of the neutron
+    /// transport that made the activation, as `mean`: R2S's, when it carried
+    /// the activation's groups. `standard_deviation` holds it and the photon
+    /// transport's in quadrature.
+    pub activation_standard_deviation: Option<Vec<Vec<f64>>>,
 }
 
 /// What [`simulate_decay_photons`] returns.
@@ -1289,6 +1294,7 @@ fn assemble(run: DoseRun, steps: &[Step], tallies: &[Arc<Tally>]) -> ShutdownDos
                 rows(&vov)
             },
             data_standard_deviation: data,
+            activation_standard_deviation: None,
         });
     }
     let mut radionuclides: Vec<String> = scored

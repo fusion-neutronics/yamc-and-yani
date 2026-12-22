@@ -1065,6 +1065,58 @@ pub(crate) fn r2s_steps_without_windows(steps: &[usize]) -> Option<Finding> {
     )
 }
 
+/// Why an R2S run's `standard_deviation` leaves out the noise of the neutron
+/// transport that made the activation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ActivationNoise {
+    /// The photons carried the data replicas instead.
+    DataUncertainty,
+    /// The groups' sums would have taken this many GiB.
+    Memory(f64),
+    /// The activation transport ran too few chunks to split into groups.
+    OneBatch,
+}
+
+/// An R2S run whose `standard_deviation` is the photon transports' error
+/// alone (see `r2s::NEUTRON_GROUPS`).
+pub(crate) fn r2s_error_without_activation_noise(why: ActivationNoise) -> Finding {
+    let (reason, suggest) = match why {
+        ActivationNoise::DataUncertainty => (
+            "the decay photons carried the nuclear-data replicas in place of the activation \
+             transport's groups"
+                .to_string(),
+            "Judge the error by the dose's spread over a few seeds, or run once without \
+             data_uncertainty, whose standard_deviation includes it."
+                .to_string(),
+        ),
+        ActivationNoise::OneBatch => (
+            "its activation transport ran too few chunks of histories to split into groups"
+                .to_string(),
+            "Run more histories.".to_string(),
+        ),
+        ActivationNoise::Memory(gib) => (
+            format!(
+                "its groups would have kept {gib:.1} GiB of sums over the photon tallies' bins \
+                 and threads"
+            ),
+            "Score fewer tally bins or run on fewer threads, or judge the error by the dose's \
+             spread over a few seeds."
+                .to_string(),
+        ),
+    };
+    let mut f = Finding::new("r2s_error_without_activation_noise", Severity::Info, None)
+        .message(format!(
+            "standard_deviation is the photon transports' error alone: it leaves out the noise \
+             of the neutron transport that made the activation, because {reason}. On a 40 cm \
+             steel slab that noise was 2x to 6x the photon error."
+        ))
+        .suggest(suggest);
+    if let ActivationNoise::Memory(gib) = why {
+        f = f.value("gib", gib);
+    }
+    f
+}
+
 /// The windows a shutdown dose run ran under, for [`check_dose_run`].
 #[derive(Debug, Clone, Copy)]
 pub enum DoseRunWindows<'a> {
