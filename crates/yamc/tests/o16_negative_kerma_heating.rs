@@ -5,8 +5,8 @@
 //! is negative across roughly 7.4-13 MeV: the dominant fast-neutron
 //! charged-particle channels ((n,alpha) Q = -2.2 MeV, (n,p), (n,d),
 //! (n,t)) are endothermic, so the KERMA they contribute is negative
-//! there, turning positive again only near the 14 MeV source. OpenMC
-//! and the yamc GPU kernel fold these negatives. Guarding the fold with
+//! there, turning positive again only near the 14 MeV source. The
+//! CPU and the GPU kernel both fold these negatives. Guarding the fold with
 //! `heating_xs > 0.0` silently drops the negative window and over-counts
 //! neutron heating (+18.4% on a single-collision spectral average).
 //!
@@ -211,8 +211,8 @@ fn o16_cpu_heating_folds_negative_kerma() {
     );
 }
 
-/// The yamc GPU kernel folds the negative MT 301 KERMA (it matches
-/// OpenMC), and so does the CPU, so CPU and GPU O16 heating must agree. Gated on `gpu`; skipped on the CPU CI.
+/// The yamc GPU kernel folds the negative MT 301 KERMA, and
+/// so does the CPU, so CPU and GPU O16 heating must agree. Gated on `gpu`; skipped on the CPU CI.
 #[cfg(all(feature = "gpu", not(target_os = "macos")))]
 #[test]
 fn o16_cpu_matches_gpu_heating() {

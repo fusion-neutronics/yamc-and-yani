@@ -11,9 +11,7 @@ import pytest
 
 import yamc
 
-# A EU-DEMO-like plasma, the parameter set the openmc-plasma-source examples
-# use, so a comparison between the two codes starts from the same numbers.
-# Its five shape arguments make up a TokamakShape here.
+# A EU-DEMO-like plasma. Its five shape arguments make up a TokamakShape here.
 SHAPE = dict(
     major_radius=906.0,
     minor_radius=292.258,
@@ -147,7 +145,7 @@ def test_invalid_shapes_are_rejected(override, message):
 
 
 def test_the_shape_is_one_argument():
-    """openmc-plasma-source's five shape arguments are a TokamakShape here."""
+    """The five shape arguments are given as one TokamakShape."""
     profiles = {name: value for name, value in COARSE.items() if name != "shape"}
     with pytest.raises(TypeError, match="unexpected keyword argument 'major_radius'"):
         yamc.sources.tokamak_source(**SHAPE, **profiles)

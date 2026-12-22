@@ -7,7 +7,7 @@
 //! fission bank follows the true chain: stochastically round nu_bar to N,
 //! continue one progeny, bank the other N-1, and transport them in subsequent
 //! generations -- the GPU twin of the CPU `sample_fission_neutrons` ->
-//! `bank_secondary` recursion. yamc-CPU is the reference (it matches OpenMC).
+//! `bank_secondary` recursion. yamc-CPU is the reference.
 //!
 //! [`gpu_fission_bank_recovers_chain`] (the default test) runs convergent
 //! sub-critical spheres -- Pu239 r=3 cm (legacy biased ~0.91 -> bank ~1.0,
@@ -186,7 +186,7 @@ struct Scores {
     thermal: f64,
 }
 
-/// One CPU reference run (always banks the fission chain, matches OpenMC).
+/// One CPU reference run (always banks the fission chain).
 fn run_cpu(nuclide: &str, r: f64) -> Scores {
     let (geometry, cell_id) = fissile_sphere(nuclide, r, 1);
     let (fission, flux, thermal) = make_scores(cell_id);
@@ -253,7 +253,7 @@ fn ratio(g: f64, c: f64) -> f64 {
 enum Mode {
     /// Convergent (low-to-moderate multiplication): the track-length fission
     /// estimator converges tightly, so the bank-ON ratio must land within 5%
-    /// of the CPU/OpenMC reference. The clean correctness proof.
+    /// of the CPU reference. The clean correctness proof.
     Tight,
     /// Strongly multiplying (the issue's headline regime): the legacy path is
     /// dramatically biased low, and the bank recovers most of the gap. The
@@ -307,7 +307,7 @@ fn check_nuclide(nuclide: &str, r: f64, mode: Mode) {
     match mode {
         Mode::Tight => {
             // Bank ON must recover the fission score AND total flux to within
-            // 6% of the CPU/OpenMC reference, and the legacy path must already
+            // 6% of the CPU reference, and the legacy path must already
             // be biased low here (the cap truncates the chain) -- so the bank
             // is demonstrably closing a real gap.
             assert!(

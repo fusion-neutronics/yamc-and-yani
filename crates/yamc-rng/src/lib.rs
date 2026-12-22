@@ -133,11 +133,9 @@ pub const SECONDARY_SEED_MIX_B: u32 = 0xC2B2_AE35;
 /// sampled depended on WHEN it was scheduled: the two backends drained in
 /// different orders and so produced different physics from the same collision.
 ///
-/// Every secondary now gets a stream keyed on its IDENTITY instead. This is the
-/// same architecture OpenMC uses (`init_particle_seeds` in `src/random_lcg.cpp`
-/// derives a particle's streams from its id by skip-ahead), which is why OpenMC
-/// can offer both a per-particle LIFO secondary bank and a shared flat bank
-/// drained by offset and get identical results from either.
+/// Every secondary now gets a stream keyed on its IDENTITY instead, so a
+/// per-particle LIFO bank and a shared flat bank drained by offset give
+/// identical results.
 ///
 /// # Identity
 ///

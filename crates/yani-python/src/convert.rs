@@ -55,7 +55,7 @@ fn detached<T: Send>(
 ///     Timestamp recorded in the provenance. Supply one for a reproducible
 ///     directory; left unset, the current time is used.
 /// branch_ratios : str, optional
-///     Path to a JSON branching table in ``openmc_data`` shape,
+///     Path to a JSON branching table of the shape
 ///     ``{reaction: {parent: {target: fraction}}}``. Splits a reaction between
 ///     a ground state and its metastable partners. Without it every
 ///     ``(n,gamma)`` gives its whole rate to the ground state and the

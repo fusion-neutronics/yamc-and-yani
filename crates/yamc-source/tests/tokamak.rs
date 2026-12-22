@@ -10,9 +10,7 @@ use yamc_source::tokamak::{
     neutron_source_density, reactivity, ConfinementMode, FuelIon, TokamakPlasma, TokamakShape,
 };
 
-/// The shape of a EU-DEMO-like plasma, the parameter set used in the
-/// `openmc-plasma-source` examples, so the two implementations can be
-/// compared directly.
+/// The shape of a EU-DEMO-like plasma.
 fn demo_shape() -> TokamakShape {
     TokamakShape::new(906.0, 292.258, 1.557, 0.270, 0.44789).unwrap()
 }

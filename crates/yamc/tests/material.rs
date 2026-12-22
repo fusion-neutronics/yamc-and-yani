@@ -838,8 +838,8 @@ mod tests {
     /// A temperature the file cannot bracket is still refused, with the list.
     ///
     /// The half of the old test worth keeping. A failure means the out-of-range
-    /// rule became a silent clamp onto the nearest rung, which is what OpenMC
-    /// does and what this design deliberately does not.
+    /// rule became a silent clamp onto the nearest rung, which this
+    /// design deliberately does not do.
     #[test]
     fn test_out_of_range_temperature_load_be9_3000() {
         yamc_nuclide::nuclide::clear_nuclide_cache();

@@ -1720,8 +1720,7 @@ class Material:
         below 10 keV or above 20 MeV take the table's value at its end.
         
         With ``build_up`` a number it is that constant instead, the
-        FISPACT-II estimate (UKAEA-CCFE-RE(21)02, Appendix C.7.1); for photon
-        lines that agrees with OpenMC's ``Material.get_photon_contact_dose_rate``.
+        FISPACT-II estimate (UKAEA-CCFE-RE(21)02, Appendix C.7.1).
         The constant 2 the FISPACT-II manual suggests is 16 to 18% high for
         Co60 in steel. A photon continuum is integrated exactly under its
         evaluated interpolation law either way.
@@ -3470,10 +3469,8 @@ class TokamakShape:
     ``shift = shafranov_factor * (1 - rho**2)`` moves the magnetic axis out by
     ``shafranov_factor`` and falls to zero on the boundary.
     
-    These are the five shape arguments of the ``openmc-plasma-source``
-    package's ``tokamak_source``, with the same names and units, made into the
-    one ``shape`` argument of ``tokamak_source`` here, as ``StellaratorShape``
-    is for ``stellarator_source``.
+    This is the ``shape`` argument of ``tokamak_source``, as
+    ``StellaratorShape`` is for ``stellarator_source``.
     
     Args:
         major_radius: Plasma major radius (cm).
@@ -5861,7 +5858,7 @@ def convert_transmutation(decay_files: typing.Sequence[builtins.str], fpy_files:
         Timestamp recorded in the provenance. Supply one for a reproducible
         directory; left unset, the current time is used.
     branch_ratios : str, optional
-        Path to a JSON branching table in ``openmc_data`` shape,
+        Path to a JSON branching table of the shape
         ``{reaction: {parent: {target: fraction}}}``. Splits a reaction between
         a ground state and its metastable partners. Without it every
         ``(n,gamma)`` gives its whole rate to the ground state and the
@@ -6260,9 +6257,7 @@ def group_structure_names() -> builtins.list[builtins.str]:
     r"""
     Names of the built-in group structures.
     
-    Neutron structures first by increasing group count, then photon. Every name
-    except ``"CCFE-24-PHOTON"`` carries the same boundaries as OpenMC's
-    ``openmc.mgxs.GROUP_STRUCTURES`` entry of that name.
+    Neutron structures first by increasing group count, then photon.
     
     Returns:
         list[str]: The names accepted by :func:`group_structure`, and anywhere
@@ -6741,8 +6736,7 @@ def tokamak_ion_temperature(*, r: typing.Any, mode: builtins.str, pedestal_radiu
     that sets the neutron spectrum across the plasma. Pass a float or a
     sequence of floats for ``r``; the return keeps that shape.
     
-    Unlike the ``openmc-plasma-source`` helper of the same name, which takes
-    keV and returns eV, every temperature here is in eV.
+    Every temperature here is in eV.
     
     Args:
         r: Local minor radius (cm), from 0 to ``minor_radius``.
@@ -6802,19 +6796,13 @@ def tokamak_source(*, shape: TokamakShape, mode: builtins.str, ion_density_centr
     
     The shape and profile models are from Fausser et al., 'Tokamak D-T neutron
     source models for different plasma physics confinement modes', Fus. Eng.
-    Des. 87 (2012) 787, and the arguments are those of the
-    ``openmc-plasma-source`` package's ``tokamak_source``, with the same
-    names, units and defaults, so the two can be compared. The exception is
-    the shape: its five arguments (``major_radius``, ``minor_radius``,
-    ``elongation``, ``triangularity`` and ``shafranov_factor``) are given here
-    as one ``TokamakShape``, as ``stellarator_source`` takes a
-    ``StellaratorShape``.
+    Des. 87 (2012) 787. The shape is given as one ``TokamakShape``, as
+    ``stellarator_source`` takes a ``StellaratorShape``.
     
-    Two physics differences to expect in such a comparison: T(t,2n)4He is not
-    included, since yani has no T-T neutron spectrum model, where
-    ``openmc-plasma-source`` takes one from NeSST (for D-T fuel the T-T yield
-    is a small fraction of the D-T yield); and the birth peaks sit a few tens
-    of keV apart, because yani's Ballabio spectrum takes the zero-temperature
+    Two differences to expect against other tokamak sources: T(t,2n)4He is not
+    included, since yani has no T-T neutron spectrum model (for D-T fuel the
+    T-T yield is a small fraction of the D-T yield); and the birth peaks can
+    sit a few tens of keV apart, because yani's Ballabio spectrum takes the zero-temperature
     neutron energy from the reaction Q value rather than from Ballabio's
     tabulated 14.021 / 2.4495 MeV.
     

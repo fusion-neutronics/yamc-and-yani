@@ -4,7 +4,7 @@
 //! `beta(E) = nu_d(E) / nu_t(E)` share of the progeny from the delayed spectrum,
 //! which is far softer than the prompt one. Drawing every progeny from the PROMPT
 //! spectrum makes the fission source too hard, and the slowing-down flux then reads
-//! low against OpenMC (U238 -1.5%, U235 -0.65%, Pu239 -0.21%, in beta order).
+//! low (U238 -1.5%, U235 -0.65%, Pu239 -0.21%, in beta order).
 //!
 //! To keep one spectrum for both backends to sample, the six ENDF delayed groups
 //! are folded once into a single yield-weighted spectrum. That fold is EXACT rather

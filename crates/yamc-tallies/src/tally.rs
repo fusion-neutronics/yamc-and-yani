@@ -984,7 +984,7 @@ impl Tally {
             // ReactionRate scores on the photon path. MT=TOTAL is the
             // particle-agnostic total interaction rate -- the photon total
             // macroscopic XS (Σ_total,photon · track length), matching the
-            // GPU SCORE_TOTAL fast path and OpenMC's photon `total`. A
+            // GPU SCORE_TOTAL fast path. A
             // specific neutron MT is a category error for a photon (it does
             // not undergo a neutron reaction), so it scores nothing -- the
             // GPU rejects it at validation; here it is silently skipped.
@@ -1346,7 +1346,7 @@ impl Tally {
                             // total interaction rate. On the photon path it is
                             // the photon total macroscopic XS (Σ_total,photon ·
                             // track length), matching the GPU SCORE_TOTAL fast
-                            // path and OpenMC's photon `total`. A specific
+                            // path. A specific
                             // neutron MT is a category error for a photon, so it
                             // scores nothing (the GPU rejects it at validation).
                             // Per-nuclide photon totals are not split out, so we
@@ -1964,7 +1964,7 @@ impl Tally {
                 // ReactionRate(MT=TOTAL) is a particle-agnostic total
                 // interaction rate. On the photon path it means the photon
                 // total macroscopic XS (Σ_total,photon · flux), matching the
-                // GPU SCORE_TOTAL fast path and OpenMC's photon `total`. A
+                // GPU SCORE_TOTAL fast path. A
                 // *specific* neutron MT on a photon is a category error: a
                 // photon does not undergo a neutron reaction, so it scores 0
                 // (the GPU likewise rejects it at validation -- see

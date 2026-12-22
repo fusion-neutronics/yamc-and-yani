@@ -1,4 +1,4 @@
-//! Survival biasing on a fissile material: the GPU runs the CPU / OpenMC
+//! Survival biasing on a fissile material: the GPU runs the CPU's
 //! scheme.
 //!
 //! Under implicit capture the CPU banks fission progeny from the pre-discount

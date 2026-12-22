@@ -9,7 +9,7 @@
 //!   * the four partials sum to the total and match the `collision_xs`
 //!     scatter/fission breakdown (the survival-biasing path's XS source), so
 //!     the analog `xi2` boundaries carry the same marginal channel
-//!     probabilities the legacy two-step selection did (OpenMC parity);
+//!     probabilities the legacy two-step selection did;
 //!   * `sigma_e` equals the elastic (MT 2) column;
 //!   * the inelastic constituent selector never returns elastic;
 //!   * the selector's cumulative walk visits candidates in the canonical

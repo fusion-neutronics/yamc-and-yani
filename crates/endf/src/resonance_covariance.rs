@@ -23,7 +23,7 @@
 //! parameters per resonance, `NNN = NRSA * MPAR`: ER, GN and GG, then GF (or
 //! GFA and GFB) where the evaluation has fission, in that order, whether or
 //! not a given uncertainty is zero. Reading it instead as "the parameters with
-//! non-zero uncertainty", as OpenMC 0.15 does, misplaces every correlation
+//! non-zero uncertainty" misplaces every correlation
 //! after the first zero: across ENDF/B-VIII.1 and JEFF-4.0 that is 4 and 174
 //! compact ranges whose order is not their count of non-zero uncertainties,
 //! where every one of the 558 has `NNN` a whole multiple of `NRSA`. For
@@ -1612,9 +1612,9 @@ mod tests {
     }
 
     /// Every field of a compact correlation line lands in its own column, so
-    /// the matrix has one non-zero correlation per non-zero field. OpenMC
-    /// writes every field of a line to the line's first column, keeping only
-    /// the last, which on Th232 loses most of them.
+    /// the matrix has one non-zero correlation per non-zero field. Writing
+    /// every field of a line to the line's first column would keep only the
+    /// last, which on Th232 loses most of them.
     #[test]
     fn every_compact_correlation_field_has_its_own_column() {
         let (m, v) = read(TH232);

@@ -409,7 +409,7 @@ fn read_compton(
     // Compton-profile shell -> constituent relaxation subshells (CSR layout).
     // Shipped by the data generator (occupancy grouping). Absent on pre-map data,
     // in which case the map is empty and no Compton fluorescence is banked (the
-    // conservative behaviour that matches OpenMC on the same data).
+    // conservative behaviour).
     let map_offsets = get_i32_list(&batch, "subshell_map_offsets", 0).unwrap_or_default();
     let map_indices = get_i32_list(&batch, "subshell_map_indices", 0).unwrap_or_default();
     let map_weights = get_f64_list(&batch, "subshell_map_weights", 0).unwrap_or_default();

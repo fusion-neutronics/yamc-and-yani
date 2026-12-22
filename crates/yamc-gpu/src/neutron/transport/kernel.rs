@@ -1216,9 +1216,9 @@ pub struct BankedProgeny {
 /// Two callers share it. The analog fission branch continues progeny 0 as the
 /// current walk and banks the other N-1. The survival-biased collision banks
 /// all N before the reaction split, because under implicit capture fission
-/// never happens to the survivor: OpenMC's `sample_neutron_reaction` creates
-/// the fission sites from the un-discounted weight first, then discounts by
-/// absorption including fission, then the survivor scatters.
+/// never happens to the survivor: the fission sites are created from the
+/// un-discounted weight first, then the weight is discounted by absorption
+/// including fission, then the survivor scatters.
 /// The loop is comptime-bounded at
 /// `FISSION_BANK_PROGENY_CAP` and guarded by `k < n_to_bank`, so its draw
 /// schedule (one chi draw, one mu draw, one azimuth draw per progeny) is the
@@ -2275,9 +2275,8 @@ pub(crate) fn multi_cell_transport_kernel(
     let mut walk_secondaries = 0u32;
 
     // Held URR probability-table band for this walk. The base
-    // uniform is drawn ONCE per energy, not once per step: OpenMC advances its
-    // URR seed only when the energy changes (`physics.cpp:164`) and the CPU
-    // does the same (`Particle.urr_energy` / `urr_random`), so the
+    // uniform is drawn ONCE per energy, not once per step, as on the CPU
+    // (`Particle.urr_energy` / `urr_random`), so the
     // same isotope keeps one resonance realisation across boundary crossings
     // and void excursions until a collision moves the neutron off that energy.
     // `urr_held` is the CPU's `NO_URR` sentinel in flag form. The two f64
@@ -2334,8 +2333,7 @@ pub(crate) fn multi_cell_transport_kernel(
     // transporting. Every secondary of the history stays in this thread, so
     // per-history variance, per-source-direct mesh scoring, and every dispatch
     // path see one complete history exactly like the CPU's in-history bank.
-    // Same LIFO discipline as `yamc_physics::util::bank::ParticleBank` and as
-    // OpenMC's per-particle secondary bank.
+    // Same LIFO discipline as `yamc_physics::util::bank::ParticleBank`.
     //
     // `pend_n` is the number of secondaries OUTSTANDING, and a pop reclaims its
     // slot, so `PEND_SLOTS` bounds the emission tree's DFS depth rather than
@@ -4393,8 +4391,7 @@ pub(crate) fn multi_cell_transport_kernel(
                 state = d_xi2.state;
                 let xi2 = d_xi2.xi;
                 // Survival biasing (implicit capture). With the device fission
-                // bank on this is OpenMC's scheme (`sample_neutron_reaction`):
-                // fission sites first, from the PRE-discount weight and scaled
+                // bank on, the order is: fission sites first, from the PRE-discount weight and scaled
                 // by `sigma_f / sigma_t`, since under implicit capture fission
                 // never happens to the survivor; then the weight is discounted
                 // by absorption INCLUDING fission,

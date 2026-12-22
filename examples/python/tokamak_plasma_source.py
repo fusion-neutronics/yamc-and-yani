@@ -7,10 +7,8 @@ the profiles it is built from, and shows where the neutrons come from.
 No nuclear data is needed: this only samples the source. Drop the returned
 list into ``yamc.Model(source=...)`` to transport it.
 
-The parameters are those of the openmc-plasma-source package's
-``tokamak_source``, with the same names and units, so the same numbers describe
-the same plasma in both codes. The five that describe the shape make up a
-``TokamakShape`` here, passed as ``shape``.
+The five parameters that describe the shape make up a ``TokamakShape``, passed
+as ``shape``.
 """
 import math
 

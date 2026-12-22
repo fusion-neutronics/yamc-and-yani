@@ -1180,7 +1180,7 @@ const ENDF_INTERP_HISTOGRAM: i32 = 1;
 /// declaring a histogram incident-energy region was silently sampled lin-lin on
 /// both the CPU and GPU paths.
 ///
-/// The rule is OpenMC's, in `ContinuousTabular::sample`: histogram only for a
+/// The rule: histogram only for a
 /// single region whose code says histogram. A multi-region distribution samples
 /// lin-lin whatever its first code is.
 fn continuous_histogram_interp(interp_flat: &[i32], row: usize) -> Result<bool, Box<dyn Error>> {
@@ -2072,7 +2072,7 @@ mod tests {
         }
     }
 
-    /// OpenMC samples multi-region distributions lin-lin whatever the first
+    /// Multi-region distributions are sampled lin-lin whatever the first
     /// code says: fendl-3.2d Cu63/Cu65 are `[2, 7, 9]` with `[1, 2, 1]`, and
     /// jeff-4.0 N15 has `[9, 10]` with `[1, 2]`.
     #[test]

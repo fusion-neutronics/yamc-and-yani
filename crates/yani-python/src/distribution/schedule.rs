@@ -1,9 +1,7 @@
 //! `PulseSchedule`: an irradiation/cooling timeline plus the single
 //! post-processing entry point for decay-photon shutdown-dose-rate (SDR).
 //!
-//! This replaces the three free `decay_photons` functions (the verbatim
-//! `openmc.deplete.d1s` names) with one object that owns the irradiation
-//! history. Each `Pulse` carries its own neutron source + rate + duration, so
+//! One object owns the irradiation history. Each `Pulse` carries its own neutron source + rate + duration, so
 //! a mixed DD/DT campaign with cooling in between is one schedule. The
 //! per-nuclide time-correction maths stays in the `yamc-physics` core; this
 //! module is the orchestration + typed result wrapper.
