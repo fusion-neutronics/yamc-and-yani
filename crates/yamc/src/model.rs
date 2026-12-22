@@ -1971,6 +1971,14 @@ impl Model {
             report.transport_secs = seconds;
             (report, pooled.expect("pooled after the stages"))
         };
+        // The run that measured the tally means is part of the pass: its
+        // histories and time count in the report (17% of a density ramp
+        // step's budget on the full-density tokamak of #196).
+        let mut report = report;
+        if let Some(m) = &means_pass {
+            report.n_histories += m.n_histories;
+            report.transport_secs += m.transport_secs;
+        }
         match self.windows_from_importance(
             generator,
             single,

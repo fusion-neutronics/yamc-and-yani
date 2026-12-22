@@ -9945,7 +9945,8 @@ class WeightWindowBounds:
           (``tally_disagrees_with_generation``), and
           ``tally_means_from_probe``, whether the bin means its scores were
           weighted by came from the adapted mesh's probe rather than a first
-          quarter of the pass; ``None`` otherwise.
+          quarter of the pass (whose histories and time its ``n_histories``
+          and ``transport_time`` count); ``None`` otherwise.
         - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
           passes scored this particle in (two per decade), or with
           ``importance=True`` the groups its importance was estimated in (one

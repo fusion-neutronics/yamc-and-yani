@@ -939,7 +939,9 @@ def test_chosen_mesh_keeps_its_flux_passes_after_a_cut_short_probe():
     """A particle budget too small for the probe's flux passes to converge
     leaves its windows too thin to stand in for the chosen mesh's: the chosen
     mesh runs its own flux passes, and the importance pass shares the budget
-    among its stages, measuring the tally means itself."""
+    among its stages, measuring the tally means itself. Its report counts the
+    histories of the run that measured them: up to a quarter of the budget,
+    the stages' three quarters besides."""
     model, _ = _degvr_rod_model()
     windows = model.generate_weight_windows(total_particles=3000, seed=1)
     g = windows.generation
@@ -948,7 +950,7 @@ def test_chosen_mesh_keeps_its_flux_passes_after_a_cut_short_probe():
         assert g[name]["stop_reason"] == "total_particles"
         assert g[name]["n_histories"] == 3000
     assert g["importance"]["tallies"] == ["flux"]
-    assert 0 < g["importance"]["n_histories"] <= 3000
+    assert 2250 < g["importance"]["n_histories"] <= 3000
     assert g["importance"]["known_share"] > 0.5
     assert g["importance"]["tally_means_from_probe"] is False
 
