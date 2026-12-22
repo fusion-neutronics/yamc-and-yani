@@ -688,6 +688,8 @@ pub fn run_on_gpu_with_device(
     model.last_weight_window_counts = None;
     // GPU runs do not record why they stopped.
     model.last_stop_reason = None;
+    // Each run learns its dispatch slice from its own launches.
+    yamc_gpu::common::dispatch_slices::forget_learned_slices();
     let result = run_on_gpu_dispatch(model, device, settings);
     match result {
         Ok(mut run) => {
