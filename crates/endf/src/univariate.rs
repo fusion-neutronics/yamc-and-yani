@@ -4,9 +4,8 @@
 //! values with probabilities, a tabulated density, a uniform range, and a
 //! weighted mixture of any of those.
 //!
-//! XML serialisation is deliberately absent. The Python module reads and writes
-//! these as OpenMC XML elements; adding that here would mean an XML dependency
-//! in a crate that has none, for a format the Arrow path never touches.
+//! XML serialisation is deliberately absent: it would mean an XML dependency
+//! for a format the Arrow path never touches.
 
 use crate::error::{Error, Result};
 
@@ -382,9 +381,8 @@ impl Mixture {
 /// [`Mixture`]. A `Mixture` in the input is flattened first, so the result is
 /// never nested.
 ///
-/// [`Uniform`] is not accepted: the Python reader type-checks it out, and
-/// nothing produces one here. It is folded into a [`Tabular`] by
-/// [`Uniform::to_tabular`] if a caller needs it combined.
+/// [`Uniform`] is not accepted, since nothing produces one here. It is folded
+/// into a [`Tabular`] by [`Uniform::to_tabular`] if a caller needs it combined.
 pub fn combine_distributions(dists: &[Univariate], probs: &[f64]) -> Result<Univariate> {
     if dists.len() != probs.len() {
         return Err(Error::Mismatched {

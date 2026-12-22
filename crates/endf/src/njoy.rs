@@ -148,8 +148,8 @@ pub fn ace_deck(filename: &Path, material: &Material, options: &AceOptions) -> R
         what: "an evaluation with no MF=1 MT=451 to process",
     })?;
     let mat = material.mat;
-    // The Python reader leaves ZSYMAM as the file wrote it, padding and all,
-    // and NJOY takes it that way.
+    // ZSYMAM stays as the file wrote it, padding and all, and NJOY takes it
+    // that way.
     let zsymam = metadata.zsymam.clone().unwrap_or_default();
     let library = format!(
         "{}-{}.{}",

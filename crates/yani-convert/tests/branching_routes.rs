@@ -10,9 +10,7 @@ macro_rules! fixture {
 }
 
 /// A fixture kept beside these tests rather than in the `endf` crate's set,
-/// every one of which must have a golden dump from the Python reader. That
-/// reader has the IZAP bug the Al27 test below is about, so a golden made
-/// from it would pin the bug.
+/// every one of which must have a golden dump.
 macro_rules! local_fixture {
     ($name:literal) => {
         include_bytes!(concat!("fixtures/", $name))

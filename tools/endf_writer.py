@@ -128,7 +128,7 @@ def descriptive(
     zsymam: str,
     lines: list[str],
     *,
-    author: str = "endf-python tools",
+    author: str = "yamc tools",
     lrp: int = -1,
     lfi: int = 0,
     emax: float = 2.0e7,

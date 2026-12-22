@@ -188,8 +188,7 @@ impl IncidentNeutron {
         for mt in photon_mts {
             if data.contains(mt) || sum_rule(mt).is_none() {
                 // Photon production for a reaction with neither a cross
-                // section nor a sum rule has nowhere to go. The Python reader
-                // warns; there is nothing else to do with it.
+                // section nor a sum rule has nowhere to go.
                 continue;
             }
             let mts = data.reaction_components(mt);
@@ -266,7 +265,7 @@ impl IncidentNeutron {
         let data = IncidentNeutron::from_ace(table, scheme)?;
         let t = data.temperatures().remove(0);
         if self.temperatures().contains(&t) {
-            // Already present. The Python reader warns and returns.
+            // Already present.
             return Ok(());
         }
         if data.name() != self.name() {

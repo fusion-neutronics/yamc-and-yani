@@ -56,8 +56,7 @@ pub struct Mf12 {
     pub lp: i64,
     pub nt: i64,
     pub transitions: Vec<Transition>,
-    /// True when LO was neither 1 nor 2, which the Python reader warns about
-    /// and otherwise ignores.
+    /// True when LO was neither 1 nor 2.
     pub unrecognised_lo: bool,
 }
 
@@ -179,7 +178,7 @@ pub struct PhotonAngle {
     /// Incident energies.
     pub energy: Vec<f64>,
     /// LTT=1: the number of Legendre coefficients at each incident energy.
-    /// Held as floats because the Python reader stores them in a float array.
+    /// Held as floats, as the goldens record them.
     pub nl: Vec<f64>,
     /// LTT=1: the Legendre coefficients at each incident energy.
     pub a_lk: Vec<Vec<f64>>,

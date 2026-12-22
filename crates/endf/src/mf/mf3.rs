@@ -79,8 +79,7 @@ mod tests {
         // MF=3 values are written in 11-character fields, so the evaluation
         // carries six significant figures and its own total is rounded: here
         // 146212.0 against 146211.6223 summed. The agreement to ~3e-6 is the
-        // format's, not the reader's, and the Python reader gives the same two
-        // numbers.
+        // format's, not the reader's.
         assert!(
             (got - parts).abs() <= 1e-5 * got.abs(),
             "total {got} != sum of parts {parts}"

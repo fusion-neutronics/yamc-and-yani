@@ -60,13 +60,9 @@ evaluations happen to use.
 ## Correctness
 
 This is a port of [`endf-python`](https://github.com/paulromano/endf-python),
-and it was held to it rather than to the ENDF-102 manual alone: the Python
-reader dumped every value it produced for each fixture, the Rust reader built
-the same `path -> value` map, and the two were compared whole. When the Python
-reader was retired they agreed on all 70,260 values across 58 evaluations, ACE
-tables and a depletion chain, exactly except for two last-bit differences in
-computed values. The goldens are now written by this reader and kept as
-snapshots, MF=32 included, so any change in what it returns for a real
+used under its MIT license ([LICENSE-endf-python](LICENSE-endf-python)). Every
+value this crate returns for 58 evaluations, ACE tables and a depletion chain is kept as a
+golden snapshot, MF=32 included, so any change in what it returns for a real
 evaluation shows up as a diff to review.
 
 See `tests/golden/README.md` for what is covered and what is not.
