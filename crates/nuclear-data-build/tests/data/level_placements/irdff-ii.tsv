@@ -1,0 +1,15 @@
+parent	reaction	level	energy_keV	endf-b8.1	jeff-4.0	jendl-5.0	ukdd-2012	ukdd-2020
+Ag109	(n,gamma)	2	117.600	Ag110_m1 energy	Ag110_m1 energy	Ag110_m1 energy	Ag110_m1 energy	Ag110_m1 energy
+Al27	(n,2n)	1	228.400	Al26_m1 energy	Al26_m1 energy	Al26_m1 energy	Al26_m1 energy	Al26_m1 energy
+Hg199	(n,n')	1	532.480	Hg199_m1 energy	Hg199_m1 energy	Hg199_m1 energy	Hg199_m1 energy	Hg199_m1 energy
+In113	(n,gamma)	1	190.268	In114_m1 energy	In114_m1 energy	In114_m1 energy	In114_m1 energy	In114_m1 energy
+In113	(n,n')	1	391.692	In113_m1 energy	In113_m1 energy	In113_m1 energy	In113_m1 energy	In113_m1 energy
+In115	(n,2n)	1	190.268	In114_m1 energy	In114_m1 energy	In114_m1 energy	In114_m1 energy	In114_m1 energy
+In115	(n,gamma)	1	127.260	In116_m1 energy	In116_m1 energy	In116_m1 energy	In116_m1 energy	In116_m1 energy
+In115	(n,n')	1	336.240	In115_m1 energy	In115_m1 energy	In115_m1 energy	In115_m1 near_energy	In115_m1 energy
+Mo92	(n,p)	1	-	Nb92_m1 energy	Nb92_m1 energy	Nb92_m1 energy	Nb92_m1 energy	Nb92_m1 energy
+Nb93	(n,2n)	1	135.500	Nb92_m1 energy	Nb92_m1 energy	Nb92_m1 energy	Nb92_m1 energy	Nb92_m1 energy
+Nb93	(n,gamma)	1	40.940	Nb94_m1 energy	Nb94_m1 energy	Nb94_m1 energy	Nb94_m1 energy	Nb94_m1 energy
+Nb93	(n,n')	1	30.770	Nb93_m1 energy	Nb93_m1 energy	Nb93_m1 energy	Nb93_m1 energy	Nb93_m1 energy
+Pb204	(n,n')	1	2185.790	Pb204_m1 energy	Pb204_m1 energy	Pb204_m1 energy	Pb204_m1 energy	Pb204_m1 energy
+Rh103	(n,n')	1	39.756	Rh103_m1 energy	Rh103_m1 energy	Rh103_m1 energy	Rh103_m1 energy	Rh103_m1 energy
