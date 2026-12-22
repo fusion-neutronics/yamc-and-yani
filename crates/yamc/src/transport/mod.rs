@@ -3685,7 +3685,8 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
             }
             // Weight-window check: split high-weight particles and roulette
             // low-weight ones toward the per-voxel target band. Independent
-            // of survival biasing; composes after it. CPU-only.
+            // of survival biasing; composes after it. The GPU neutron kernel
+            // plays the same check at its collisions.
             if particle.alive && !ctx.weight_windows.is_empty() {
                 apply_weight_window(
                     ctx.weight_windows,

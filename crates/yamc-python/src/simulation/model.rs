@@ -1049,10 +1049,9 @@ impl PyModel {
         // supported".
         if compute.trim() != "cpu" {
             return Err(pyo3::exceptions::PyValueError::new_err(
-                "generate_weight_windows only supports compute='cpu': the GPU kernels do not \
-                 honour weight windows yet, and generation is ordinary transport under a \
-                 window, so it cannot run there before they do. Track it on the GPU feature \
-                 gaps epic.",
+                "generate_weight_windows only supports compute='cpu'. The windows it makes \
+                 can then run on the GPU checked at collisions only (windows.checks = \
+                 ['collision']); see 'On the GPU' in the weight windows docs.",
             ));
         }
         self.check_mesh_boundary(py)?;
@@ -1544,7 +1543,8 @@ impl PyModel {
         };
         if weight_window_maps && compute != "cpu" {
             return Err(pyo3::exceptions::PyValueError::new_err(
-                "weight_window_maps is CPU only: the GPU applies no weight windows.",
+                "weight_window_maps is CPU only: the GPU keeps no per-voxel counts of what \
+                 the windows did.",
             ));
         }
         self.check_mesh_boundary(py)?;

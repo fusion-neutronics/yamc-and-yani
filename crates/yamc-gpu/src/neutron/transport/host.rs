@@ -170,12 +170,13 @@ pub fn run_multi_cell_transport(
     urr_atom_density: &[f64],
     tallies: &TalliesPack,
     xs_score_per_mt: &[f64],
-    // Survival biasing (implicit capture). Pass `SurvivalBiasingInputs::off()`
-    // (gate flag 0.0) to keep the neutron transport byte-identical to the
-    // analog kernel; pass `SurvivalBiasingInputs::on(..)` (gate flag 1.0) to
-    // enable implicit capture (never terminate on capture, discount weight by
-    // the scatter+fission fraction). The buffer is always length 3.
-    survival: &SurvivalBiasingInputs,
+    // Survival biasing and weight windows. Pass `VarianceReductionInputs::off()`
+    // (both gate flags 0.0) to keep the neutron transport byte-identical to
+    // the analog kernel; `VarianceReductionInputs::survival(..)` enables
+    // implicit capture (never terminate on capture, discount weight by the
+    // scatter+fission fraction), and `.with_weight_windows(..)` windows
+    // checked at collisions.
+    vr: &VarianceReductionInputs,
     // Coupled neutron->photon production (S4b). Pass
     // `CoupledPhotonInputs::coupled_off(n_materials, n_grid)` to keep the
     // neutron path byte-identical to a neutron-only run; pass
@@ -207,7 +208,7 @@ pub fn run_multi_cell_transport(
     max_steps: u32,
     // Free-gas resonance/thermal cutoff multiplier (model option, default
     // 400.0); the regime boundary is `free_gas_threshold * kT`. Uploaded as a
-    // 1-element f64 buffer (the `survival_params` pattern) and read by the
+    // 1-element f64 buffer (the `vr_params` pattern) and read by the
     // kernel as `free_gas_threshold[0]`; the CPU twin reads the same value from
     // `TransportInputs`. At the default 400.0 both paths are byte-identical to
     // the previous hardcode.
@@ -1185,13 +1186,13 @@ pub fn run_multi_cell_transport(
     };
     let xs_score_h = client.create_from_slice(bytemuck::cast_slice(xs_score_slice));
 
-    // Survival biasing (implicit capture): a single length-3 f64 buffer
-    // `[enable, weight_cutoff, weight_survive]`. The gate flag (slot 0) is
-    // 0.0 when off, keeping the kernel byte-identical to the analog run.
-    let survival_h = client.create_from_slice(bytemuck::cast_slice(&survival.params));
+    // Survival biasing and weight windows: one f64 buffer, its gate flags
+    // (slots 0 and 3) 0.0 when off, keeping the kernel byte-identical to the
+    // analog run (layout in `neutron::variance_reduction`).
+    let vr_h = client.create_from_slice(bytemuck::cast_slice(&vr.params));
 
     // Free-gas resonance/thermal cutoff multiplier: a single-
-    // element f64 buffer mirroring `survival_h`. The kernel reads
+    // element f64 buffer mirroring `vr_h`. The kernel reads
     // `free_gas_threshold[0]` for its free-gas regime boundary. A buffer (not a
     // comptime arg) because cubecl comptime values must be `Hash` and `f64` is
     // not. At the default 400.0 this is byte-identical to the old hardcode.
@@ -1622,8 +1623,8 @@ pub fn run_multi_cell_transport(
             BufferArg::from_raw_parts(tally_efunc_params_h.clone(), efunc_params_padded.len()),
             // ---- surface currents ----
             BufferArg::from_raw_parts(tally_surface_to_bin_h.clone(), surface_to_bin_padded.len()),
-            // ---- survival biasing (implicit capture) ----
-            BufferArg::from_raw_parts(survival_h.clone(), survival.params.len()),
+            // ---- survival biasing and weight windows ----
+            BufferArg::from_raw_parts(vr_h.clone(), vr.params.len()),
             // ---- free-gas threshold ----
             BufferArg::from_raw_parts(free_gas_threshold_h.clone(), free_gas_threshold_slice.len(),),
             // ---- coupled neutron->photon (S4b) ----

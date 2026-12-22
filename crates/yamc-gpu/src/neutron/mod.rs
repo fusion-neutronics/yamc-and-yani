@@ -13,8 +13,8 @@ pub mod xs;
 /// the kernel modules below are `#[cfg(not(target_os = "macos"))]`-gated.
 pub mod fission_bank_inputs;
 pub mod nuclide_select_inputs;
-pub mod survival_biasing;
 pub mod thermal_inputs;
+pub mod variance_reduction;
 
 /// On-device collision-nuclide selection (the per-nuclide sampling walk;
 /// prerequisite for per-nuclide secondary-photon production and N1S).

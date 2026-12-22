@@ -114,11 +114,16 @@ pub enum GpuDispatchError {
         tally_index: usize,
         reason: String,
     },
-    /// `model.variance_reduction` is non-empty. The kernel runs analog
-    /// transport (fixed 1:1 particle map, no weight game); refusing
-    /// keeps the requested technique honest instead of silently
-    /// ignoring it.
+    /// `model.variance_reduction` holds a technique the kernels do not play
+    /// (a shutdown dose's windows); refusing keeps the requested technique
+    /// honest instead of silently ignoring it.
     VarianceReductionUnsupported,
+    /// Weight windows the kernel cannot honour: it checks neutron windows at
+    /// collisions only, without interpolation or direction lobes. `reason`
+    /// names what these windows ask for and how to turn it off.
+    WeightWindowsUnsupported {
+        reason: String,
+    },
     /// A tally asked for its covariance, which needs per-history state the
     /// GPU kernels do not keep.
     TallyCovarianceUnsupported {
@@ -157,6 +162,13 @@ pub enum GpuDispatchError {
         overflow: u64,
         count: u64,
         capacity: usize,
+    },
+    /// Banked neutrons were still waiting after the drain's last launch:
+    /// transporting them would take more launches than `launches`, and
+    /// dropping them would bias every tally low, so the run stops.
+    BankNotDrained {
+        pending: usize,
+        launches: usize,
     },
     /// A mixed neutron+photon primary source combined with N1S decay photons
     /// (`use_decay_photons`). Secondary-photon production
@@ -264,9 +276,15 @@ impl std::fmt::Display for GpuDispatchError {
             }
             Self::VarianceReductionUnsupported => write!(
                 f,
-                "compute='gpu' does not support variance_reduction (the kernel runs \
-                 analog transport). Remove the variance_reduction entries or run on \
-                 the CPU."
+                "compute='gpu' supports survival biasing and neutron weight windows \
+                 only; a shutdown dose's windows run on the CPU. Remove that \
+                 variance_reduction entry or run on the CPU."
+            ),
+            Self::WeightWindowsUnsupported { reason } => write!(
+                f,
+                "compute='gpu' checks neutron weight windows at collisions only, \
+                 without interpolation or direction lobes: {reason}. Or run on the \
+                 CPU."
             ),
             Self::TallyCovarianceUnsupported { tally_index } => write!(
                 f,
@@ -289,6 +307,13 @@ impl std::fmt::Display for GpuDispatchError {
             Self::PhotonDataPrep(msg) => write!(f, "{msg}"),
             Self::InvalidSource(msg) => write!(f, "{msg}"),
             Self::NeutronDataPrep(msg) => write!(f, "{msg}"),
+            Self::BankNotDrained { pending, launches } => write!(
+                f,
+                "compute='gpu': {pending} banked neutrons were still waiting after {launches} \
+                 launches draining the bank. With weight windows, windows that split far more \
+                 than they roulette do this; check them with check_weight_windows, or run on \
+                 the CPU."
+            ),
             Self::PhotonBankOverflow {
                 overflow,
                 count,
@@ -605,6 +630,13 @@ const FISSION_PROGENY_PER_NEUTRON: usize = 8;
 /// runs) so it never silently truncates a converging chain.
 const MAX_FISSION_GENERATIONS: usize = 50;
 
+/// The most launches one chunk's bank drain may take when weight windows
+/// split neutrons into it. Each launch transports up to a chunk of banked
+/// copies and banks the copies they split off in turn, so a deep shield needs
+/// far more than a fission chain's generations; windows whose population
+/// grows without bound would never finish, and this stops them with an error.
+const MAX_WINDOW_DRAIN_LAUNCHES: usize = 10_000;
+
 /// Device-bank slots reserved per source neutron for (n,xn) secondaries that
 /// overflow a thread's in-thread pending stack.
 ///
@@ -684,10 +716,13 @@ pub fn run_on_gpu_with_device(
     device: Option<&str>,
     settings: &crate::model::TransportSettings,
 ) -> Result<GpuRunResult, GpuDispatchError> {
-    // The GPU runs no weight windows, so no earlier CPU run's counts carry over.
+    // The GPU keeps no counts of what weight windows did, so no earlier CPU
+    // run's counts carry over.
     model.last_weight_window_counts = None;
     // GPU runs do not record why they stopped.
     model.last_stop_reason = None;
+    // Each run learns its dispatch slice from its own launches.
+    yamc_gpu::common::dispatch_slices::forget_learned_slices();
     let result = run_on_gpu_dispatch(model, device, settings);
     match result {
         Ok(mut run) => {
@@ -763,16 +798,31 @@ fn run_on_gpu_dispatch(
     model
         .check_source_in_geometry()
         .map_err(GpuDispatchError::InvalidSource)?;
-    // The neutron kernel supports survival biasing (implicit capture); any
-    // other variance-reduction technique is rejected rather than silently
-    // ignored. Iterate so an added variant (e.g. weight windows) fails fast
-    // until its GPU path lands.
+    // The neutron kernel plays survival biasing and neutron weight windows
+    // checked at collisions; anything else is refused rather than silently
+    // ignored.
     for vr in &model.variance_reduction {
         match vr {
             crate::variance_reduction::VarianceReduction::SurvivalBiasing(_) => {}
-            #[allow(unreachable_patterns)]
-            _ => return Err(GpuDispatchError::VarianceReductionUnsupported),
+            crate::variance_reduction::VarianceReduction::WeightWindowBounds(w) => {
+                if let Some(reason) = gpu_window_refusal(w, model.tracking_mode)
+                    .or_else(|| gpu_window_path_refusal(model))
+                {
+                    return Err(GpuDispatchError::WeightWindowsUnsupported { reason });
+                }
+            }
+            crate::variance_reduction::VarianceReduction::DoseWindows(_) => {
+                return Err(GpuDispatchError::VarianceReductionUnsupported)
+            }
         }
+    }
+    // The kernel keeps no per-bin counts of what the windows did.
+    if settings.weight_window_maps {
+        return Err(GpuDispatchError::WeightWindowsUnsupported {
+            reason: "weight_window_maps=True needs the per-bin counts only the CPU keeps; \
+                     leave it off"
+                .into(),
+        });
     }
     if let Some(tally_index) = model.tallies.iter().position(|t| t.covariance) {
         return Err(GpuDispatchError::TallyCovarianceUnsupported { tally_index });
@@ -930,7 +980,7 @@ fn run_on_gpu_dispatch(
     };
 
     let max_steps = model.gpu_max_steps_per_particle;
-    let survival = survival_inputs(model);
+    let vr = vr_inputs(model);
     let ctx = GpuContext::with_device(device)?;
     if model.verbose.summary {
         println!("GPU: {}", ctx.adapter_info());
@@ -956,6 +1006,13 @@ fn run_on_gpu_dispatch(
     // neutron, so a mesh contribution from a fission descendant folds into its
     // source's sample exactly as a cell-bin one does.
     if has_fission_xs && model.gpu_fission_bank {
+        if vr.weight_windows_enabled() {
+            return Err(GpuDispatchError::WeightWindowsUnsupported {
+                reason: "fission progeny share the bank split copies use; set \
+                         gpu_fission_bank=False"
+                    .into(),
+            });
+        }
         return run_neutron_per_history_fissile(
             model,
             settings,
@@ -963,7 +1020,7 @@ fn run_on_gpu_dispatch(
             &mut inputs,
             &pack,
             &xs_score_per_mt,
-            &survival,
+            &vr,
             &ctx,
             max_steps,
             n_cells,
@@ -976,22 +1033,121 @@ fn run_on_gpu_dispatch(
         &mut inputs,
         &pack,
         &xs_score_per_mt,
-        &survival,
+        &vr,
         &ctx,
         max_steps,
         n_cells,
     )
 }
 
-/// Build the kernel's survival-biasing input buffer from the model's
-/// variance-reduction config. Off when survival biasing is not requested
-/// (gate flag 0.0 -> the kernel is byte-identical to the analog run).
-fn survival_inputs(model: &Model) -> yamc_gpu::neutron::survival_biasing::SurvivalBiasingInputs {
-    use yamc_gpu::neutron::survival_biasing::SurvivalBiasingInputs;
-    match model.survival_biasing() {
-        Some(sb) => SurvivalBiasingInputs::on(sb.weight_cutoff, sb.weight_survive),
-        None => SurvivalBiasingInputs::off(),
+/// Why the kernel cannot honour weight windows `w`, naming the setting to
+/// change, or `None` when it can: neutron windows checked at collisions only
+/// (under `tracking`, the model's mode, as the CPU decides it), not
+/// interpolated and without direction lobes. Scatters go unaimed on the GPU
+/// whatever `scatter_aim` says, as they do under delta tracking.
+fn gpu_window_refusal(
+    w: &crate::variance_reduction::WeightWindowBounds,
+    tracking: crate::options::TrackingMode,
+) -> Option<String> {
+    use crate::variance_reduction::WindowChecks;
+    if w.particle != ParticleType::Neutron {
+        return Some(format!(
+            "these are {:?} windows, and only the neutron kernel plays windows",
+            w.particle
+        ));
     }
+    if w.checks_for(tracking) != WindowChecks::COLLISIONS {
+        return Some(
+            "these are also checked between collisions; set windows.checks = \
+             [\"collision\"]"
+                .into(),
+        );
+    }
+    if w.interpolated {
+        return Some("these are interpolated; set windows.interpolated = False".into());
+    }
+    if w.direction_lobes
+        .as_ref()
+        .is_some_and(|l| l.iter().any(Option::is_some))
+    {
+        return Some("these have direction lobes; set windows.direction_lobes = None".into());
+    }
+    None
+}
+
+/// Why the GPU cannot play weight windows on `model`'s transport path, or
+/// `None` when it can: they run on the neutron-only path, not alongside
+/// secondary or decay photons or a photon source, whose banks the split copies
+/// would share. (The device fission bank is refused where the dispatch finds
+/// fission, as it routes.)
+fn gpu_window_path_refusal(model: &Model) -> Option<String> {
+    if model.transport_secondary_photons || model.use_decay_photons {
+        return Some(
+            "secondary and decay photons share the bank split copies use; set \
+             transport_secondary_photons=False and use_decay_photons=False"
+                .into(),
+        );
+    }
+    if model
+        .sources
+        .iter()
+        .any(|s| s.particle_type() != ParticleType::Neutron)
+    {
+        return Some("the source emits photons; use a neutron source".into());
+    }
+    None
+}
+
+/// Build the kernel's variance-reduction input buffer from the model's
+/// config: survival biasing, and the first neutron weight windows (the
+/// ones the CPU plays for a neutron). Each is off when not requested (gate
+/// flags 0.0 -> the kernel is byte-identical to the analog run). The gate
+/// has already refused windows the kernel cannot honour.
+fn vr_inputs(model: &Model) -> yamc_gpu::neutron::variance_reduction::VarianceReductionInputs {
+    use yamc_gpu::neutron::variance_reduction::{NeutronWeightWindows, VarianceReductionInputs};
+    let inputs = match model.survival_biasing() {
+        Some(sb) => VarianceReductionInputs::survival(sb.weight_cutoff, sb.weight_survive),
+        None => VarianceReductionInputs::off(),
+    };
+    let windows = model.variance_reduction.iter().find_map(|vr| match vr {
+        crate::variance_reduction::VarianceReduction::WeightWindowBounds(w)
+            if w.particle == ParticleType::Neutron =>
+        {
+            Some(w)
+        }
+        _ => None,
+    });
+    let Some(w) = windows else {
+        return inputs;
+    };
+    let (ll, ur, width, shape) = (
+        w.mesh.lower_left(),
+        w.mesh.upper_right(),
+        w.mesh.width(),
+        w.mesh.shape(),
+    );
+    let mut mesh = [0.0; 15];
+    mesh[..3].copy_from_slice(&ll);
+    mesh[3..6].copy_from_slice(&ur);
+    mesh[6..9].copy_from_slice(&[1.0 / width[0], 1.0 / width[1], 1.0 / width[2]]);
+    mesh[9..12].copy_from_slice(&width);
+    mesh[12..].copy_from_slice(&[shape[0] as f64, shape[1] as f64, shape[2] as f64]);
+    // One group over every energy when the windows have no binning, as
+    // `WeightWindowBounds::group` puts every energy in group 0.
+    let edges = match &w.energy_bins {
+        Some(bins) if bins.len() >= 2 => bins.clone(),
+        _ => vec![-f64::MAX, f64::MAX],
+    };
+    inputs.with_weight_windows(&NeutronWeightWindows {
+        mesh,
+        edges,
+        lower: w.lower_bounds.clone(),
+        upper: w.upper_bounds.clone(),
+        survival_factor: w.survival_factor,
+        max_split: w.max_split,
+        weight_floor: w.weight_floor,
+        split_budget: crate::transport::WW_SPLIT_BUDGET_PER_HISTORY as u32,
+    })
 }
 
 fn csg_geometry(model: &Model) -> &Geometry {
@@ -2595,7 +2751,7 @@ fn run_neutron_per_history(
     inputs: &mut super::translate::GpuTransportInputs,
     pack: &TalliesPack,
     xs_score_per_mt: &[f64],
-    survival: &yamc_gpu::neutron::survival_biasing::SurvivalBiasingInputs,
+    vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
     ctx: &GpuContext,
     max_steps: u32,
     n_cells: usize,
@@ -2626,6 +2782,9 @@ fn run_neutron_per_history(
     // a track-length mesh tally O(1) per crossing. `flat_scales` unpacks the
     // fixed-point `src_acc` back to physical units.
     let has_mesh = pack.mesh_kind.iter().any(|&k| k != MESH_NONE);
+    // Weight-window copies spill to the device bank (see the variance mode
+    // and bank size below).
+    let windows = vr.weight_windows_enabled();
     let flat_scales = flat_bin_scales(pack);
 
     // Per-tally per-bin accumulators (physical units), summed across launches.
@@ -2690,7 +2849,10 @@ fn run_neutron_per_history(
         inputs.weights = vec![1.0; inputs.seeds.len()];
 
         // Per-history variance is only meaningful with real tallies; with none,
-        // run the per-step path. A mesh model uses the per-source direct path.
+        // run the per-step path. A mesh model uses the per-source direct path,
+        // and so does a model with weight windows, whose split copies spill
+        // to the bank in nearly every launch (so would otherwise redo nearly
+        // every launch below).
         let variance = if validated.is_empty() {
             TallyVarianceMode::PerStep
         } else if has_mesh {
@@ -2699,11 +2861,20 @@ fn run_neutron_per_history(
                 total_bins: total_out_len as u32,
                 source_idx: None,
             }
+        } else if windows {
+            per_source_variance(false, launch_n as u32, total_out_len as u32, None)
         } else {
             TallyVarianceMode::PerHistory
         };
-        // Slots for (n,xn) secondaries that overflow a thread's in-thread stack.
-        let spill_capacity = launch_n.saturating_mul(NXN_SPILL_SLOTS_PER_SOURCE).max(1);
+        // Slots for (n,xn) secondaries that overflow a thread's in-thread
+        // stack, and for weight-window copies that do.
+        let slots_per_source = NXN_SPILL_SLOTS_PER_SOURCE
+            + if windows {
+                yamc_gpu::neutron::variance_reduction::WW_BANK_SLOTS_PER_SOURCE as usize
+            } else {
+                0
+            };
+        let spill_capacity = launch_n.saturating_mul(slots_per_source).max(1);
 
         let mut kernel = run_kernel_path(
             ctx,
@@ -2711,7 +2882,7 @@ fn run_neutron_per_history(
             launch_n,
             pack,
             xs_score_per_mt,
-            survival,
+            vr,
             &fission_bank,
             spill_capacity,
             max_steps,
@@ -2740,12 +2911,13 @@ fn run_neutron_per_history(
         // 14 MeV fixtures available, so the common case pays only the
         // `bank_count` read.
         //
-        // A mesh model is already `PerSourceDirect`, which is per-source
-        // accumulation, so it drains without redoing anything. A model with no
-        // GPU tallies scores nothing at all, so whether a spilled secondary is
-        // transported cannot change any output; it is left in the bank.
-        let per_history = !validated.is_empty() && !has_mesh;
-        let escalated = per_history && kernel.bank_count > 0;
+        // A mesh model is already `PerSourceDirect`, and a model with weight
+        // windows `PerSource`, both per-source accumulation, so they drain
+        // without redoing anything. A model with no GPU tallies scores
+        // nothing at all, so whether a spilled secondary is transported
+        // cannot change any output; it is left in the bank.
+        let per_source = !validated.is_empty() && (has_mesh || windows);
+        let escalated = !validated.is_empty() && !per_source && kernel.bank_count > 0;
         if escalated {
             kernel = run_kernel_path(
                 ctx,
@@ -2753,7 +2925,7 @@ fn run_neutron_per_history(
                 launch_n,
                 pack,
                 xs_score_per_mt,
-                survival,
+                vr,
                 &fission_bank,
                 spill_capacity,
                 max_steps,
@@ -2781,7 +2953,7 @@ fn run_neutron_per_history(
             model.max_lost_particles,
         )?;
 
-        if has_mesh || escalated {
+        if per_source || escalated {
             // Fold each source's per-bin grand total as one variance sample
             // (`T -> sum += T`, `sum_sq += T^2`), unpacking the fixed-point
             // `src_acc` to physical units first (mirrors the fissile fold).
@@ -2800,7 +2972,7 @@ fn run_neutron_per_history(
                 inputs,
                 pack,
                 xs_score_per_mt,
-                survival,
+                vr,
                 &fission_bank,
                 max_steps,
                 has_mesh,
@@ -2813,6 +2985,11 @@ fn run_neutron_per_history(
                     u32s: kernel.bank_u32,
                     src: kernel.bank_source_idx,
                     count: kernel.bank_count as usize,
+                },
+                if windows {
+                    MAX_WINDOW_DRAIN_LAUNCHES
+                } else {
+                    MAX_FISSION_GENERATIONS
                 },
                 &mut lost,
                 &mut per_source_total,
@@ -2997,7 +3174,7 @@ fn run_neutron_per_history_fissile(
     inputs: &mut super::translate::GpuTransportInputs,
     pack: &TalliesPack,
     xs_score_per_mt: &[f64],
-    survival: &yamc_gpu::neutron::survival_biasing::SurvivalBiasingInputs,
+    vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
     ctx: &GpuContext,
     max_steps: u32,
     n_cells: usize,
@@ -3106,7 +3283,7 @@ fn run_neutron_per_history_fissile(
             chunk_sources,
             pack,
             xs_score_per_mt,
-            survival,
+            vr,
             &fission_bank,
             bank_capacity,
             max_steps,
@@ -3155,7 +3332,7 @@ fn run_neutron_per_history_fissile(
             inputs,
             pack,
             xs_score_per_mt,
-            survival,
+            vr,
             &fission_bank,
             max_steps,
             has_mesh,
@@ -3169,6 +3346,7 @@ fn run_neutron_per_history_fissile(
                 src: kernel.bank_source_idx,
                 count: kernel.bank_count as usize,
             },
+            MAX_FISSION_GENERATIONS,
             &mut lost,
             &mut per_source_total,
         )?;
@@ -3285,7 +3463,7 @@ fn drain_banked_neutrons(
     inputs: &super::translate::GpuTransportInputs,
     pack: &TalliesPack,
     xs_score_per_mt: &[f64],
-    survival: &yamc_gpu::neutron::survival_biasing::SurvivalBiasingInputs,
+    vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
     fission_bank: &yamc_gpu::neutron::fission_bank_inputs::FissionBankInputs,
     max_steps: u32,
     has_mesh: bool,
@@ -3294,6 +3472,7 @@ fn drain_banked_neutrons(
     total_out_len: usize,
     flat_scales: &[f64],
     bank: BankedNeutrons,
+    max_launches: usize,
     lost: &mut LostTracker,
     per_source_total: &mut [f64],
 ) -> Result<(u64, u64), GpuDispatchError> {
@@ -3303,7 +3482,7 @@ fn drain_banked_neutrons(
     let mut pending_u32 = bank.u32s;
     let mut pending_src = bank.src;
     let mut pending_count = bank.count;
-    for _launch in 0..MAX_FISSION_GENERATIONS {
+    for _launch in 0..max_launches {
         if pending_count == 0 {
             break;
         }
@@ -3320,7 +3499,7 @@ fn drain_banked_neutrons(
             n_launch,
             pack,
             xs_score_per_mt,
-            survival,
+            vr,
             fission_bank,
             gen_cap,
             max_steps,
@@ -3372,6 +3551,12 @@ fn drain_banked_neutrons(
         pending_u32 = next_u32;
         pending_src = next_src;
         pending_count = leftover + new_n;
+    }
+    if pending_count > 0 {
+        return Err(GpuDispatchError::BankNotDrained {
+            pending: pending_count,
+            launches: max_launches,
+        });
     }
     Ok((spilled, relaunched))
 }
@@ -3440,7 +3625,7 @@ fn drain_banked_neutrons_coupled(
     inputs: &super::translate::GpuTransportInputs,
     pack: &TalliesPack,
     xs_score_per_mt: &[f64],
-    survival: &yamc_gpu::neutron::survival_biasing::SurvivalBiasingInputs,
+    vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
     coupled: &yamc_gpu::neutron::transport::CoupledPhotonInputs,
     decay: &yamc_gpu::neutron::transport::DecayPhotonInputs,
     max_steps: u32,
@@ -3483,7 +3668,7 @@ fn drain_banked_neutrons_coupled(
             &gen_inputs,
             pack,
             xs_score_per_mt,
-            survival,
+            vr,
             coupled,
             decay,
             gen_cap,
@@ -3634,7 +3819,7 @@ fn run_neutron_per_history(
     _inputs: &mut super::translate::GpuTransportInputs,
     _pack: &TalliesPack,
     _xs_score_per_mt: &[f64],
-    _survival: &yamc_gpu::neutron::survival_biasing::SurvivalBiasingInputs,
+    _vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
     _ctx: &GpuContext,
     _max_steps: u32,
     _n_cells: usize,
@@ -3653,7 +3838,7 @@ fn run_neutron_per_history_fissile(
     _inputs: &mut super::translate::GpuTransportInputs,
     _pack: &TalliesPack,
     _xs_score_per_mt: &[f64],
-    _survival: &yamc_gpu::neutron::survival_biasing::SurvivalBiasingInputs,
+    _vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
     _ctx: &GpuContext,
     _max_steps: u32,
     _n_cells: usize,
@@ -4080,7 +4265,7 @@ fn run_on_gpu_coupled(
     }
 
     let max_steps = model.gpu_max_steps_per_particle;
-    let survival = survival_inputs(model);
+    let vr = vr_inputs(model);
     let ctx = GpuContext::with_device(device)?;
     if model.verbose.summary {
         println!("GPU (coupled n->photon): {}", ctx.adapter_info());
@@ -4207,7 +4392,7 @@ fn run_on_gpu_coupled(
             &inputs,
             &pack_n,
             &xs_score_per_mt,
-            &survival,
+            &vr,
             &coupled,
             &decay,
             bank_capacity,
@@ -4238,7 +4423,7 @@ fn run_on_gpu_coupled(
             &inputs,
             &pack_n,
             &xs_score_per_mt,
-            &survival,
+            &vr,
             &coupled,
             &decay,
             max_steps,
@@ -4580,7 +4765,7 @@ fn run_on_gpu_mixed(
     } else {
         build_tallies_pack(&validated_n, geometry, n_cells, &score_mts, &per_mt_scales)?
     };
-    let survival = survival_inputs(model);
+    let vr = vr_inputs(model);
     // Prompt secondary-photon production from the neutron share. No N1S here
     // (rejected above), so decay-off. The bank is sized per source neutron.
     let coupled =
@@ -4747,7 +4932,7 @@ fn run_on_gpu_mixed(
                 &n_inputs,
                 &pack_n,
                 &xs_score_per_mt,
-                &survival,
+                &vr,
                 &coupled,
                 &decay,
                 bank_capacity,
@@ -4776,7 +4961,7 @@ fn run_on_gpu_mixed(
                 &n_inputs,
                 &pack_n,
                 &xs_score_per_mt,
-                &survival,
+                &vr,
                 &coupled,
                 &decay,
                 max_steps,
@@ -5493,7 +5678,7 @@ fn run_coupled_kernel_path(
     inputs: &super::translate::GpuTransportInputs,
     pack: &TalliesPack,
     xs_score_per_mt: &[f64],
-    survival: &yamc_gpu::neutron::survival_biasing::SurvivalBiasingInputs,
+    vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
     coupled: &yamc_gpu::neutron::transport::CoupledPhotonInputs,
     decay: &yamc_gpu::neutron::transport::DecayPhotonInputs,
     photon_bank_capacity: usize,
@@ -5509,7 +5694,7 @@ fn run_coupled_kernel_path(
         inputs,
         pack,
         xs_score_per_mt,
-        survival,
+        vr,
         coupled,
         decay,
         // The coupled photon path does not (yet) also branch the fission chain;
@@ -5529,7 +5714,7 @@ fn run_kernel_path(
     _n_particles: usize,
     pack: &TalliesPack,
     xs_score_per_mt: &[f64],
-    survival: &yamc_gpu::neutron::survival_biasing::SurvivalBiasingInputs,
+    vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
     fission_bank: &yamc_gpu::neutron::fission_bank_inputs::FissionBankInputs,
     fission_bank_capacity: usize,
     max_steps: u32,
@@ -5556,7 +5741,7 @@ fn run_kernel_path(
         inputs,
         pack,
         xs_score_per_mt,
-        survival,
+        vr,
         &coupled,
         &decay,
         fission_bank,
@@ -5578,7 +5763,7 @@ fn run_kernel_path_impl(
     inputs: &super::translate::GpuTransportInputs,
     pack: &TalliesPack,
     xs_score_per_mt: &[f64],
-    survival: &yamc_gpu::neutron::survival_biasing::SurvivalBiasingInputs,
+    vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
     coupled: &yamc_gpu::neutron::transport::CoupledPhotonInputs,
     decay: &yamc_gpu::neutron::transport::DecayPhotonInputs,
     fission_bank: &yamc_gpu::neutron::fission_bank_inputs::FissionBankInputs,
@@ -5725,7 +5910,7 @@ fn run_kernel_path_impl(
         // Survival biasing (implicit capture). `off()` (gate flag 0.0) keeps
         // the neutron transport byte-identical to the analog kernel; the
         // survival path passes `on(..)` (gate flag 1.0).
-        survival,
+        vr,
         // Coupled neutron->photon production. `coupled_off` (gate flag 0)
         // keeps neutron transport byte-identical to a neutron-only run; the
         // coupled path passes `from_materials(..)` (gate flag 1) to emit
@@ -5954,7 +6139,7 @@ fn run_kernel_path(
     _n_particles: usize,
     _pack: &TalliesPack,
     _xs_score_per_mt: &[f64],
-    _survival: &yamc_gpu::neutron::survival_biasing::SurvivalBiasingInputs,
+    _vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
     _fission_bank: &yamc_gpu::neutron::fission_bank_inputs::FissionBankInputs,
     _fission_bank_capacity: usize,
     _max_steps: u32,
@@ -6071,6 +6256,129 @@ mod tests {
             !matches!(err, GpuDispatchError::VarianceReductionUnsupported),
             "survival biasing must be accepted by the VR gate, got {err:?}"
         );
+    }
+
+    /// Neutron windows over two voxels, with every setting the kernel
+    /// cannot play turned on, as generation makes them.
+    fn generated_windows() -> crate::variance_reduction::WeightWindowBounds {
+        crate::variance_reduction::WeightWindowBounds {
+            mesh: yamc_tallies::RegularRectangularMesh::new([0.0; 3], [2.0, 1.0, 1.0], [2, 1, 1]),
+            particle: ParticleType::Neutron,
+            energy_bins: Some(vec![0.0, 1.0e6, 2.0e7]),
+            lower_bounds: vec![0.1, -1.0, 1.0, 0.01],
+            upper_bounds: vec![0.5, -1.0, 5.0, 0.05],
+            survival_factor: 3.0,
+            max_split: 10,
+            weight_floor: 1e-38,
+            checks: None,
+            crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
+            interpolated: true,
+            scatter_aim: true,
+            direction_lobes: Some(vec![
+                Some(crate::variance_reduction::DirectionLobe {
+                    mean: [0.0, 0.0, 1.0],
+                    concentration: 4.0,
+                    scale: 2.0,
+                    share: 0.5,
+                }),
+                None,
+                None,
+                None,
+            ]),
+        }
+    }
+
+    #[test]
+    fn gpu_windows_name_each_setting_the_kernel_cannot_play() {
+        use crate::options::TrackingMode;
+        let mut w = generated_windows();
+        let refusal = |w: &crate::variance_reduction::WeightWindowBounds| {
+            gpu_window_refusal(w, TrackingMode::Surface).unwrap_or_default()
+        };
+        assert!(refusal(&w).contains("windows.checks"), "{}", refusal(&w));
+        w.checks = Some(crate::variance_reduction::WindowChecks::COLLISIONS);
+        assert!(refusal(&w).contains("windows.interpolated"));
+        w.interpolated = false;
+        assert!(refusal(&w).contains("windows.direction_lobes"));
+        w.direction_lobes = None;
+        // Aimed scatters are not refused: the GPU scatters unaimed.
+        assert!(w.scatter_aim);
+        assert_eq!(gpu_window_refusal(&w, TrackingMode::Surface), None);
+        // Under delta tracking the default checks are at collisions already.
+        let mut d = w.clone();
+        d.checks = None;
+        assert_eq!(gpu_window_refusal(&d, TrackingMode::Woodcock), None);
+        w.particle = ParticleType::Photon;
+        assert!(refusal(&w).contains("Photon windows"));
+    }
+
+    #[test]
+    fn gpu_windows_run_on_the_neutron_only_path() {
+        let geometry = crate::geometry::Geometry::new(Vec::new(), Vec::new()).unwrap();
+        let mut model = Model::new(geometry, Vec::new(), Vec::new());
+        assert_eq!(gpu_window_path_refusal(&model), None);
+        model.transport_secondary_photons = true;
+        assert!(gpu_window_path_refusal(&model)
+            .unwrap()
+            .contains("transport_secondary_photons=False"));
+        model.transport_secondary_photons = false;
+        model.use_decay_photons = true;
+        assert!(gpu_window_path_refusal(&model)
+            .unwrap()
+            .contains("use_decay_photons=False"));
+    }
+
+    #[test]
+    fn gpu_windows_pack_as_the_kernel_reads_them() {
+        use yamc_gpu::neutron::variance_reduction as vrk;
+        let mut w = generated_windows();
+        (w.interpolated, w.direction_lobes) = (false, None);
+        w.checks = Some(crate::variance_reduction::WindowChecks::COLLISIONS);
+        let geometry = crate::geometry::Geometry::new(Vec::new(), Vec::new()).unwrap();
+        let mut model = Model::new(geometry, Vec::new(), Vec::new());
+        model.variance_reduction.push(
+            crate::variance_reduction::VarianceReduction::WeightWindowBounds(Box::new(w.clone())),
+        );
+        let p = vr_inputs(&model).params;
+        assert!(p[vrk::VR_SURVIVAL_ON] == 0.0 && p[vrk::VR_WW_ON] == 1.0);
+        // Each (position, energy) gets the window the CPU gives it.
+        for (pos, energy) in [
+            ([0.5, 0.5, 0.5], 1.0e3),
+            ([1.5, 0.5, 0.5], 1.0e3),
+            ([0.5, 0.5, 0.5], 5.0e6),
+            ([1.5, 0.5, 0.5], 5.0e6),
+            ([2.5, 0.5, 0.5], 5.0e6),
+            ([0.5, 0.5, 0.5], 3.0e7),
+        ] {
+            let voxel = yamc_gpu::common::tallies::rect_mesh_bin_at(
+                &p[vrk::VR_WW_MESH..vrk::VR_WW_MESH + 15],
+                pos,
+            )
+            .map(|v| v as usize);
+            for weight in [1.0e-40, 0.005, 0.05, 0.3, 3.0, 40.0] {
+                let gpu = vrk::window_action(&p, voxel, energy, weight, 0);
+                let cpu = match w.window(pos, energy) {
+                    None => vrk::WindowAction::Leave,
+                    Some(_) if weight < w.weight_floor => {
+                        vrk::WindowAction::Roulette(w.weight_floor)
+                    }
+                    Some((_, upper)) if weight > upper => {
+                        vrk::WindowAction::Split(((weight / upper).ceil() as u32).min(w.max_split))
+                    }
+                    Some((lower, _)) if weight <= lower => vrk::WindowAction::Roulette(
+                        (weight * w.max_split as f64).min(w.survival_factor * lower),
+                    ),
+                    Some(_) => vrk::WindowAction::Leave,
+                };
+                assert_eq!(gpu, cpu, "{pos:?} {energy} {weight}");
+            }
+        }
+        // Survival biasing beside them keeps its slots.
+        model.variance_reduction.push(
+            crate::variance_reduction::VarianceReduction::SurvivalBiasing(Default::default()),
+        );
+        let p = vr_inputs(&model).params;
+        assert!(p[vrk::VR_SURVIVAL_ON] == 1.0 && p[vrk::VR_WW_ON] == 1.0);
     }
 
     /// A one-cell tally scoring `scores` into the nuclide bins `nuclides`.

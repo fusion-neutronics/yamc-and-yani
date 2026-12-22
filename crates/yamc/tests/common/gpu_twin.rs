@@ -13,7 +13,7 @@
 use yamc_gpu::common::tallies::TalliesPack;
 use yamc_gpu::neutron::transport::{
     run_multi_cell_transport_cpu, CollisionRecord, FissionBankInputs, MultiCellResult, PendDrain,
-    SurvivalBiasingInputs,
+    VarianceReductionInputs,
 };
 
 /// Run the twin over `inputs`, scoring into `pack`.
@@ -158,7 +158,7 @@ pub fn run_twin(
         &inputs.urr_atom_density,
         pack,
         &[],
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
         &inputs.nuclide_select,
         &FissionBankInputs::off(),
         max_steps,

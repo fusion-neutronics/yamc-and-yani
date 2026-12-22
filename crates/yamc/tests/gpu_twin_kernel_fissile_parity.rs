@@ -29,7 +29,7 @@ use yamc::model::{Model, TrackingMode, Verbose};
 use yamc_gpu::common::tallies::{TalliesPack, TallyVarianceMode};
 use yamc_gpu::neutron::transport::{
     run_multi_cell_transport, run_multi_cell_transport_cpu, CoupledPhotonInputs, DecayPhotonInputs,
-    FissionBankInputs, PendDrain, SurvivalBiasingInputs,
+    FissionBankInputs, PendDrain, VarianceReductionInputs,
 };
 use yamc_materials::Material;
 use yamc_source::distribution::angular::AngularDistribution;
@@ -281,7 +281,7 @@ fn compare(
         &inputs.urr_atom_density,
         &pack,
         &[],
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
         &inputs.nuclide_select,
         &FissionBankInputs::off(),
         MAX_STEPS,
@@ -421,7 +421,7 @@ fn compare(
         &inputs.urr_atom_density,
         &pack,
         &[],
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(n_materials, n_grid),
         &DecayPhotonInputs::decay_off(n_materials, n_grid),
         &inputs.nuclide_select,
@@ -571,7 +571,7 @@ fn compare(
         &inputs.urr_atom_density,
         &pack,
         &[],
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(n_materials, n_grid),
         &DecayPhotonInputs::decay_off(n_materials, n_grid),
         &inputs.nuclide_select,
@@ -864,7 +864,7 @@ fn compare_bank_on(nuclide: &str, density: f64, radius: f64, energy_ev: f64, n: 
             &inputs.urr_atom_density,
             &pack,
             &[],
-            &SurvivalBiasingInputs::off(),
+            &VarianceReductionInputs::off(),
             &inputs.nuclide_select,
             &FissionBankInputs::on(),
             MAX_STEPS,
@@ -1086,7 +1086,7 @@ fn compare_cpu_vs_twin(nuclide: &str, density: f64, radius: f64, energy_ev: f64,
             &inputs.urr_atom_density,
             &pack,
             &[],
-            &SurvivalBiasingInputs::off(),
+            &VarianceReductionInputs::off(),
             &inputs.nuclide_select,
             &FissionBankInputs::on(),
             MAX_STEPS,
