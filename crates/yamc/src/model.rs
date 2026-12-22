@@ -2211,7 +2211,7 @@ impl Model {
                         // face neighbours' in the same group. The importance
                         // by direction changes little from one voxel to the
                         // next, and a bin left without a lobe beside ones
-                        // that have them rouletts the particles heading the
+                        // that have them roulettes the particles heading the
                         // way that matters against the window for all
                         // directions (#195).
                         if e < IMPORTANCE_MIN_ENTRIES || n < IMPORTANCE_LOBE_MIN_SCORED {

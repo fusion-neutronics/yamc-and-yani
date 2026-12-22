@@ -1123,8 +1123,12 @@ The mean alone cannot tell the share from the concentration: a wide lobe
 carrying all the importance and a narrow one carrying part of it move the
 scores' mean alike, and the spread about it tells them apart. The share is
 measured per bin, between 0.1 and 0.9. A bin whose lobe would carry less
-than a tenth of its importance, whose importance is nearly even over
-directions, or which fewer than 30 scores credited, gets no lobe.
+than a tenth of its importance, or whose importance is nearly even over
+directions, gets no lobe. A bin with fewer than 20 entries or 30 credited
+scores of its own pools its sums with its face neighbours' in the same
+energy group, and gets a lobe from those if together they reach both: a
+sparse bin beside bins with lobes would otherwise roulette the particles
+heading the way that matters as hard as those heading away.
 
 A lobe acts in two ways.
 
