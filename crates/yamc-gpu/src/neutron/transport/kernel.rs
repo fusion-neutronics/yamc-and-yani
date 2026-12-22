@@ -5994,7 +5994,7 @@ pub(crate) fn multi_cell_transport_kernel(
                             let ww_max_split = vr_params[5];
                             // Runtime-typed zero (see rt_zero): the survivor
                             // weight, 0 for no roulette.
-                            let mut ww_survive = weight - weight;
+                            let mut ww_survive = weight * 0.0;
                             let mut ww_copies = 1u32;
                             if weight < vr_params[6] {
                                 ww_survive = vr_params[6];

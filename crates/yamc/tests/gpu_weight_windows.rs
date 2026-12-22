@@ -244,9 +244,9 @@ fn gpu_refuses_windows_checked_between_collisions() {
     let mut w = windows();
     w.checks = None;
     model.variance_reduction = vec![VarianceReduction::WeightWindowBounds(Box::new(w))];
-    let err = yamc::gpu::run_on_gpu(&mut model, &settings)
-        .err()
-        .expect("windows checked at entries too must be refused")
-        .to_string();
+    let err = match yamc::gpu::run_on_gpu(&mut model, &settings) {
+        Ok(_) => panic!("windows checked at entries too must be refused"),
+        Err(e) => e.to_string(),
+    };
     assert!(err.contains("windows.checks"), "{err}");
 }
