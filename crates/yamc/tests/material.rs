@@ -715,11 +715,11 @@ mod tests {
         let mts = material.reaction_mts().expect("Failed to get reaction MTs");
         // The expected list should match the actual list from the HDF5, including hierarchical MTs
         // endf-b8.1 Li6/Li7 add MT 32 (n,n'd) and MT 41 (n,2np) vs the prior
-        // VIII.0 fixtures.
+        // VIII.0 fixtures. MT 33 is Li7's (n,n't), summed from its LR=33 levels.
         let expected = vec![
-            1, 2, 3, 4, 16, 24, 25, 27, 32, 41, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
-            64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 101, 102,
-            103, 104, 105, 203, 204, 205, 207, 301, 444, 901,
+            1, 2, 3, 4, 16, 24, 25, 27, 32, 33, 41, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62,
+            63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 101,
+            102, 103, 104, 105, 203, 204, 205, 207, 301, 444, 901,
         ];
         assert_eq!(
             mts, expected,

@@ -336,11 +336,12 @@ try {
 
   // -- Transmutation ---------------------------------------------------------
   // Values from the native wheel, which gives the same to the printed digit.
+  // Li7's tritium includes its (n,n't), which the data sums from the LR=33 levels as MT 33.
   const before = new Set((await app(() => window.yamcOnline.fetched)).map((f) => `${f.kind}/${f.name}`));
   out = await runCode(examples["Lithium activation"]);
-  check(out.includes("Tritium made: 392.0 appm, helium-4: 399.9 appm"), "lithium activation: gas production", out);
-  check(out.includes("30 days of irradiation     5.1970e+13    H3 62.3%"), "lithium activation: activity at shutdown");
-  check(out.includes("1 year more                3.0607e+13    H3 100.0%"), "lithium activation: activity after a year");
+  check(out.includes("Tritium made: 425.1 appm, helium-4: 433.0 appm"), "lithium activation: gas production", out);
+  check(out.includes("30 days of irradiation     5.4701e+13    H3 64.2%"), "lithium activation: activity at shutdown");
+  check(out.includes("1 year more                3.3188e+13    H3 100.0%"), "lithium activation: activity after a year");
   // What this run fetched: the earlier examples already hold Li6, Li7 and H1.
   fetched = (await app(() => window.yamcOnline.fetched)).filter((f) => !before.has(`${f.kind}/${f.name}`));
   const chain = fetched.filter((f) => f.kind === "transmutation").map((f) => f.name).sort().join(",");
@@ -350,9 +351,9 @@ try {
   check((await app(() => window.yamcOnline.plots)) === 1, "lithium activation drew its results");
 
   out = await runCode(examples["Activated sphere"]);
-  check(out.includes("Tritium bred in a year: 6.83 g"), "activated sphere: tritium bred", out);
-  check(out.includes("1 year of operation          3.1120e+15     2.0615e+02"), "activated sphere: activity and decay heat at shutdown");
-  check(out.includes("10 years more                1.3842e+15     1.2619e+00"), "activated sphere: activity and decay heat after cooling");
+  check(out.includes("Tritium bred in a year: 11.40 g"), "activated sphere: tritium bred", out);
+  check(out.includes("1 year of operation          4.7114e+15     2.0439e+02"), "activated sphere: activity and decay heat at shutdown");
+  check(out.includes("10 years more                2.3120e+15     2.1077e+00"), "activated sphere: activity and decay heat after cooling");
   const shown = await app(() => [...document.querySelectorAll("#plots figcaption span")].map((s) => s.textContent));
   check(shown.join(",") === "ModelTransmutationResults", "activated sphere drew its results", shown.join(", "));
 
