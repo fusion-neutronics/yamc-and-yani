@@ -189,7 +189,6 @@ fn build(keyword: &str, work: &Path, downloads: &Path) -> PathBuf {
         parts: Some(&parts),
         nuclides: None,
         temperatures: None,
-        njoy_exec: "njoy",
         downloads: Some(&own),
         carry: None,
         builder: BuildIdentity {
