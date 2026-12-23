@@ -109,10 +109,10 @@ pub(super) enum CoplanarOutcome {
     /// A region vertex `at` lies EXACTLY on the open surface segment `seg`
     /// (2-D collinear and strictly between its endpoints), so `seg` can never
     /// be an edge of any triangulation. The caller must split `seg` at `at`
-    /// (the in-plane analogue of the AcrossVert / vertex-on-edge resolutions)
+    /// (the in-plane analogue of the HitsVertex / vertex-on-edge resolutions)
     /// and re-attempt. Typical source: a BCC interior point that landed
     /// exactly on the flat cap plane AND on the segment's line - invisible to
-    /// `finddirection` because the in-plane march exits the hull.
+    /// `first_obstruction` because the in-plane march exits the hull.
     SplitSegment { seg: (usize, usize), at: usize },
     /// Analysis or 2-D recovery failed; fall through to the Steiner path.
     Failed,

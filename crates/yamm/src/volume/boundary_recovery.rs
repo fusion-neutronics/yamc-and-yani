@@ -6,12 +6,26 @@ use super::delaunay3d::{self, Delaunay3D, Tet, INFINITE};
 /// Delaunay tet mesh may not contain all boundary edges and faces from
 /// the input surface mesh. This module recovers missing boundary edges
 /// via local flip operations (2-to-3 and 3-to-2 flips).
+///
+/// References:
+/// - George, Hecht and Saltel, "Automatic mesh generator with specified
+///   boundary", Comput. Methods Appl. Mech. Eng. 92 (1991): recovering boundary
+///   edges and faces by flips and added points.
+/// - Si and Gaertner, "Meshing piecewise linear complexes by constrained
+///   Delaunay tetrahedralizations", 14th Int. Meshing Roundtable (2005):
+///   segment splitting and cavity retetrahedralization.
+/// - Joe, "Construction of three-dimensional Delaunay triangulations using
+///   local transformations", Comput. Aided Geom. Des. 8 (1991): Lawson flips
+///   in three dimensions.
+/// - Shewchuk, "Two discrete optimization algorithms for the topological
+///   improvement of tetrahedral meshes" (2002): removing an edge by
+///   retriangulating its ring.
 use super::dethash::{HashMap, HashSet};
 use super::predicates3d::{in_sphere, orient_3d, orient_3d_sos};
 
 // ── Recovery instrumentation ──
 // Counts how often the O(#tets) crossing-scan FALLBACKS actually fire during
-// segment recovery (the primary path is `finddirection`, O(degree)). Reported
+// segment recovery (the primary path is `first_obstruction`, O(degree)). Reported
 // under YAMM_CARVE_DBG; the counter increments are unconditional but negligible.
 // These confirmed the fallbacks fire ~0× on the casing - i.e. they are NOT the
 // O(#tets) bottleneck (that was `lawson_restore`, since fixed). Kept for the
@@ -595,7 +609,7 @@ fn first_segment_crossing_point_past_graze(
 /// the segment lies within fp dust of a mesh face's plane and crosses that
 /// face IN-PLANE - so the elementary obstruction is a mesh EDGE (u, v)
 /// crossing the open segment at near-zero separation, exactly the
-/// coplanar `AcrossEdge` with `orient_3d(a,b,u,v) ≈ 1e-16` instead of an
+/// coplanar `CrossesEdge` with `orient_3d(a,b,u,v) ≈ 1e-16` instead of an
 /// exact zero. The march cannot see it (no transversal crossing exists) and
 /// every flip is rejected by the volume guards (near-zero children).
 ///
@@ -621,7 +635,7 @@ fn first_segment_crossing_point_past_graze(
 /// dust standard (`dist² ≤ |uv|²·1e-24`, the vertex-on-edge tolerance), with
 /// the projection strictly interior. This is exactly the voe class - but the
 /// march never reports it here (the surrounding configuration is the
-/// near-tangent plane where `finddirection` dead-ends), so it needs a direct
+/// near-tangent plane where `first_obstruction` dead-ends), so it needs a direct
 /// scan. The caller resolves it topologically via `split_edge_at_vertex`
 /// (no Steiner point, the same machinery as the vertex-on-edge class,
 /// including the sliver-cluster surgery for rings already containing the
@@ -794,7 +808,7 @@ fn reference_point_on_segment(tets: &Delaunay3D, a: usize, b: usize) -> Option<[
 /// Like [`first_segment_crossing_point`] but INCLUDES endpoint-incident tets
 /// (does NOT skip tets containing `a` or `b`). The first crossing along the
 /// march from `a` can lie on a face of an endpoint-incident tet - exactly the
-/// case the skip-endpoint scan (and `finddirection`, when the chord exits the
+/// case the skip-endpoint scan (and `first_obstruction`, when the chord exits the
 /// hull at a reflex vertex) cannot see. Faces touching BOTH endpoints are still
 /// skipped (a face through `a` or `b` is not a true interior obstruction unless
 /// the opposite endpoint is off it, which the strict-straddle test enforces).
@@ -1539,8 +1553,7 @@ fn edge_ring_cycle(tets: &Delaunay3D, p: usize, q: usize) -> Option<Vec<usize>> 
     }
 }
 
-/// Hull-aware edge-star reducer, specialized to the cases boundary recovery
-/// needs.
+/// Hull-aware edge-star reducer, for the cases boundary recovery needs.
 ///
 /// Given an interior edge (p, q) whose star is a single closed ring of tets -
 /// possibly including hull tets (the boundary-quad case: 2 interior + 2 hull
@@ -1562,7 +1575,7 @@ fn edge_ring_cycle(tets: &Delaunay3D, p: usize, q: usize) -> Option<Vec<usize>> 
 ///
 /// Returns the indices of the new tets on success, or `None` (mesh unchanged)
 /// otherwise.
-pub fn flip_nm(
+pub fn remove_edge_by_flips(
     tets: &mut Delaunay3D,
     p: usize,
     q: usize,
@@ -1893,7 +1906,7 @@ fn lifted_orient_sos(tets: &Delaunay3D, wi: usize, wj: usize, wk: usize, apex: u
 }
 
 /// Hull-aware GENERAL edge remover for a ring of size n >= 4 - the
-/// n-generalisation of [`flip_ring4`]/[`flip_nm`], realised as a single cavity
+/// n-generalisation of [`flip_ring4`]/[`remove_edge_by_flips`], realised as a single cavity
 /// rebuild (Shewchuk's edge removal). The ring tets of edge (p, q) fill the
 /// bipyramid over the link polygon `W = [w_0 .. w_{n-1}]` (cyclic apices; one or
 /// two may be INFINITE for the hull pair). Removing (p, q) means re-triangulating
@@ -1940,7 +1953,8 @@ fn flip_ring_general(
         if ring_flip_destroys_protected(tets, p, q, protect) {
             return false;
         }
-        return flip_nm(tets, p, q, &protect.active).is_some() && !edge_exists_in_tets(tets, p, q);
+        return remove_edge_by_flips(tets, p, q, &protect.active).is_some()
+            && !edge_exists_in_tets(tets, p, q);
     }
     // Bound the polygon DP (O(n^3)) - the flat fans are small (n <= ~12).
     if n > 24 {
@@ -2255,7 +2269,7 @@ fn relink_external(
 /// diagonal connects the third face vertex `w` to the 4th corner `x`, and is
 /// the edge currently present in the mesh. That wrong-diagonal edge (w, x) is
 /// shared by a ring of tets; on a cube boundary the ring is 2 interior + 2 hull
-/// tets. Flipping (w, x) → (d0, d1) with the hull-aware [`flip_nm`] makes both
+/// tets. Flipping (w, x) → (d0, d1) with the hull-aware [`remove_edge_by_flips`] makes both
 /// the interior and the hull adopt the wanted diagonal, so the carve no longer
 /// leaks. Returns true iff (a, b, c) exists afterwards. A failed flip is a
 /// no-op (transactional), so this never regresses the mesh.
@@ -2300,7 +2314,7 @@ fn recover_face_by_ring_flip(tets: &mut Delaunay3D, a: usize, b: usize, c: usize
             continue;
         }
         // The flip must not pierce the wanted boundary face; guard with it.
-        if flip_nm(tets, p, q, &Constraint::Face(face)).is_some()
+        if remove_edge_by_flips(tets, p, q, &Constraint::Face(face)).is_some()
             && face_exists_in_tets(tets, a, b, c)
         {
             return true;
@@ -2358,7 +2372,7 @@ fn recover_face_by_diagonal_swap(
     // diagonal is shared by a 4-tet ring spanning the interior AND the hull
     // (the cube-face case - 2 interior + 2 hull tets), a plain 2-2 swap only
     // fixes the interior pair and leaves the hull on the old diagonal (the
-    // carve then leaks). Flipping the wrong-diagonal EDGE with `flip_nm` makes
+    // carve then leaks). Flipping the wrong-diagonal EDGE with `remove_edge_by_flips` makes
     // both the interior and the hull adopt the wanted diagonal.
     if use_ring_flip && recover_face_by_ring_flip(tets, a, b, c) {
         return true;
@@ -2465,7 +2479,7 @@ fn recover_face_by_diagonal_swap(
 ///
 /// This recovers the facet by repeatedly removing such an obstruction: find an
 /// interior edge (d, e) that pierces the interior of triangle (a, b, c) and
-/// reduce its star with the hull-aware [`flip_nm`], guarded by
+/// reduce its star with the hull-aware [`remove_edge_by_flips`], guarded by
 /// `Constraint::Face([a, b, c])` so no flip may itself cross the wanted facet
 /// (which would push the mesh further from the boundary). Repeat until the
 /// facet is present or no piercing edge can be flipped.
@@ -2623,7 +2637,7 @@ fn recover_face_by_edge_flips(tets: &mut Delaunay3D, a: usize, b: usize, c: usiz
             if !edge_exists_in_tets(tets, d, e) {
                 continue; // an earlier flip this pass already removed it
             }
-            if flip_nm(tets, d, e, &Constraint::Face(face)).is_some() {
+            if remove_edge_by_flips(tets, d, e, &Constraint::Face(face)).is_some() {
                 made_progress = true;
                 break; // re-scan: the mesh (and the set of piercing edges) changed
             }
@@ -2649,21 +2663,21 @@ enum Obstruction {
     /// a→b passes through the INTERIOR of the face (the face OPPOSITE `a` in the
     /// current `a`-incident tet `ti`). `face` are that face's three vertices.
     /// This is the obstruction shared with the tet on the far side of the ray.
-    AcrossFace { ti: usize, face: [usize; 3] },
+    CrossesFace { ti: usize, face: [usize; 3] },
     /// a→b passes through the interior of an edge `(u, v)` of the exit face - an
     /// interior mesh edge crossing the segment.
-    AcrossEdge { u: usize, v: usize },
+    CrossesEdge { u: usize, v: usize },
     /// a→b passes through an existing vertex `v` lying ON the open segment (a, b):
     /// split the segment at v (free - no Steiner point needed).
-    AcrossVert { v: usize },
+    HitsVertex { v: usize },
     /// The march reached the convex-hull boundary (a hull tet) or could not make
     /// progress (degenerate / non-manifold local configuration). Treated as an
     /// obstruction the local flips cannot clear from this vertex.
     Boundary,
 }
 
-/// Find the first obstruction the ray `a`→`b` meets as it leaves vertex `a`
-/// (a direct scan of `a`'s tet star).
+/// Find the first obstruction the ray `a`→`b` meets as it leaves vertex `a`,
+/// by a direct scan of `a`'s tet star.
 ///
 /// Crucially - and unlike [`first_segment_crossing_point`], which SKIPS
 /// endpoint-incident tets - this
@@ -2674,18 +2688,18 @@ enum Obstruction {
 ///
 /// The ray a→b enters exactly one finite `a`-incident tet through the solid
 /// angle at `a` subtended by that tet's face opposite `a`. We find it by
-/// orientation tests: for a tet `(a, p, q, r)` oriented so
+/// orientation signs: for a tet `(a, p, q, r)` oriented so
 /// `orient_3d(a, p, q, r) > 0`, the three faces through `a` -
 /// `(a,p,q)` [opp r], `(a,q,r)` [opp p], `(a,r,p)` [opp q] - each have their
 /// opposite vertex on the strictly-positive side, so `b` is on the INTERIOR
 /// side of a through-face (toward the exit face `(p,q,r)`) iff
 /// `orient_3d(face..., b) > 0`. The ray enters this tet iff `b` is interior to
 /// all three (each side value `>= 0`); the exact-zero pattern then distinguishes
-/// `AcrossFace` (no zero), `AcrossEdge` (one zero) and `AcrossVert` (two zeros).
+/// `CrossesFace` (no zero), `CrossesEdge` (one zero) and `HitsVertex` (two zeros).
 /// Walking the whole finite star (rather than a hull-crossing march) keeps the
 /// routine robust against reflex/non-convex vertices and never dead-ends in a
 /// hull tet. Direct interior face crossings win over edge/vertex grazes.
-fn finddirection(tets: &Delaunay3D, a: usize, b: usize) -> Obstruction {
+fn first_obstruction(tets: &Delaunay3D, a: usize, b: usize) -> Obstruction {
     // A direct hit (edge already present) short-circuits.
     if edge_exists_in_tets(tets, a, b) {
         return Obstruction::Recovered;
@@ -2776,11 +2790,11 @@ fn finddirection(tets: &Delaunay3D, a: usize, b: usize) -> Obstruction {
         let zq = sq == 0.0;
 
         // Two zeros ⇒ a→b collinear with edge a→(shared vertex of the two zero
-        // planes). Record as a candidate ACROSSVERT (only used if no interior or
+        // planes). Record as a candidate HitsVertex (only used if no interior or
         // edge hit is found).
         if zr && zp {
             if best_vert.is_none()
-                && let Obstruction::AcrossVert { v } = acrossvert_or_edge(tets, a, b, q)
+                && let Obstruction::HitsVertex { v } = vertex_on_segment(tets, a, b, q)
             {
                 best_vert = Some(v);
             }
@@ -2788,7 +2802,7 @@ fn finddirection(tets: &Delaunay3D, a: usize, b: usize) -> Obstruction {
         }
         if zr && zq {
             if best_vert.is_none()
-                && let Obstruction::AcrossVert { v } = acrossvert_or_edge(tets, a, b, p)
+                && let Obstruction::HitsVertex { v } = vertex_on_segment(tets, a, b, p)
             {
                 best_vert = Some(v);
             }
@@ -2796,7 +2810,7 @@ fn finddirection(tets: &Delaunay3D, a: usize, b: usize) -> Obstruction {
         }
         if zp && zq {
             if best_vert.is_none()
-                && let Obstruction::AcrossVert { v } = acrossvert_or_edge(tets, a, b, r)
+                && let Obstruction::HitsVertex { v } = vertex_on_segment(tets, a, b, r)
             {
                 best_vert = Some(v);
             }
@@ -2804,7 +2818,7 @@ fn finddirection(tets: &Delaunay3D, a: usize, b: usize) -> Obstruction {
         }
         // One zero ⇒ a→b crosses an EDGE of the exit face (the edge not
         // containing the zero through-face's opposite vertex). Record as a
-        // candidate ACROSSEDGE.
+        // candidate CrossesEdge.
         if zr || zp || zq {
             let (u, w) = if zr {
                 (p, q)
@@ -2820,7 +2834,7 @@ fn finddirection(tets: &Delaunay3D, a: usize, b: usize) -> Obstruction {
         }
         // No zero ⇒ a→b pierces the INTERIOR of the exit face - the cleanest
         // obstruction; return immediately.
-        return Obstruction::AcrossFace {
+        return Obstruction::CrossesFace {
             ti,
             face: [p, q, r],
         };
@@ -2828,19 +2842,19 @@ fn finddirection(tets: &Delaunay3D, a: usize, b: usize) -> Obstruction {
 
     // No strict interior face crossing. Prefer an edge crossing, then a vertex.
     if let Some((u, w)) = best_edge {
-        return Obstruction::AcrossEdge { u, v: w };
+        return Obstruction::CrossesEdge { u, v: w };
     }
     if let Some(v) = best_vert {
-        return Obstruction::AcrossVert { v };
+        return Obstruction::HitsVertex { v };
     }
     Obstruction::Boundary
 }
 
-/// Helper for the ACROSSVERT case: vertex `v` lies on the line a→b past `a`. It
+/// Helper for the HitsVertex case: vertex `v` lies on the line a→b past `a`. It
 /// is only a usable split point if it lies STRICTLY inside the open segment
 /// (a, b); otherwise the collinear vertex is beyond `b` (or behind `a`) and the
 /// real obstruction is elsewhere - return `Boundary` so the caller falls back.
-fn acrossvert_or_edge(tets: &Delaunay3D, a: usize, b: usize, v: usize) -> Obstruction {
+fn vertex_on_segment(tets: &Delaunay3D, a: usize, b: usize, v: usize) -> Obstruction {
     if v == a || v == b {
         return Obstruction::Boundary;
     }
@@ -2855,14 +2869,14 @@ fn acrossvert_or_edge(tets: &Delaunay3D, a: usize, b: usize, v: usize) -> Obstru
     }
     let t = (av[0] * ab[0] + av[1] * ab[1] + av[2] * ab[2]) / len2;
     if t > 1e-9 && t < 1.0 - 1e-9 {
-        Obstruction::AcrossVert { v }
+        Obstruction::HitsVertex { v }
     } else {
         Obstruction::Boundary
     }
 }
 
 /// The point where segment (a, b) crosses the obstruction face `face`
-/// (the first exit face returned by [`finddirection`], which - unlike
+/// (the first exit face returned by [`first_obstruction`], which - unlike
 /// [`first_segment_crossing_point`] - is found even when the crossed face is
 /// shared with an endpoint-incident tet). Returns the crossing strictly between
 /// `a` and `b`, or `None` if the segment is (numerically) parallel to / grazes
@@ -2901,7 +2915,7 @@ fn segment_face_crossing_point(
 }
 
 /// The point where segment (a, b) crosses the (coplanar) edge (u, v) - the
-/// ACROSSEDGE obstruction from [`finddirection`]. The two segments are coplanar
+/// CrossesEdge obstruction from [`first_obstruction`]. The two segments are coplanar
 /// (the edge lies on the exit-face plane the ray pierces), so they meet at a
 /// point; return it as the parameter along (a, b), strictly interior, or `None`
 /// if numerically degenerate.
@@ -3009,7 +3023,7 @@ pub fn recover_edge_by_flips_protected(
 /// MARCH budget for ONE top-level flip recovery (see the per-iteration charge in
 /// `recover_edge_by_flips_budgeted`).
 ///
-/// The `AcrossVert` arm recurses on BOTH sub-segments, so a segment carrying a
+/// The `HitsVertex` arm recurses on BOTH sub-segments, so a segment carrying a
 /// chain of `d` collinear vertices costs O(2^d) invocations - effectively
 /// unbounded, and a stack-overflow risk as well as a time one. Measured: a
 /// `BlanketModule` tet boundary refined to target leaves ~32 collinear vertices
@@ -3052,7 +3066,7 @@ fn recover_edge_by_flips_budgeted(
         return false;
     }
     // Maximum iterations to prevent infinite loops. Each iteration makes
-    // progress (one flip removes one obstruction, or an AcrossVert split
+    // progress (one flip removes one obstruction, or an HitsVertex split
     // reduces the segment); a non-converging configuration bails to the gate.
     let max_iters = 500;
 
@@ -3061,7 +3075,7 @@ fn recover_edge_by_flips_budgeted(
         // first version of this bound) still permitted BUDGET × max_iters marches
         // - up to 1e7 - and each march is a walk over a mesh that can be 150k
         // tets, which is exactly the multi-minute wedge the bound was meant to
-        // stop. Shared across the whole AcrossVert recursion, so it caps total
+        // stop. Shared across the whole HitsVertex recursion, so it caps total
         // marches per top-level recovery however the tree is shaped.
         if *budget == 0 {
             return false; // exhausted - caller falls back to Steiner / the gate
@@ -3079,20 +3093,20 @@ fn recover_edge_by_flips_budgeted(
             faces: pfaces,
         };
 
-        // ── finddirection-driven recovery ──
+        // ── first_obstruction-driven recovery ──
         // March from `a` toward `b`. The march examines `a`-incident tets, so it
         // SEES the obstruction even when it is the face shared with a
         // `b`-incident tet (the dominant "none" class the old skip-endpoint
         // scans missed). Try the symmetric march from `b` if `a`'s march hits a
         // boundary/degenerate dead end.
-        let obs = match finddirection(tets, a, b) {
-            Obstruction::Boundary => finddirection(tets, b, a),
+        let obs = match first_obstruction(tets, a, b) {
+            Obstruction::Boundary => first_obstruction(tets, b, a),
             other => other,
         };
 
         match obs {
             Obstruction::Recovered => return true,
-            Obstruction::AcrossVert { v } => {
+            Obstruction::HitsVertex { v } => {
                 // The collinear vertex `v` lies ON segment (a, b). Recover the
                 // two sub-segments instead - no Steiner point needed.
                 let left = edge_exists_in_tets(tets, a, v)
@@ -3103,20 +3117,20 @@ fn recover_edge_by_flips_budgeted(
                 // interior vertex `v`; success here means BOTH halves exist.
                 return left && right;
             }
-            Obstruction::AcrossEdge { u, v } => {
+            Obstruction::CrossesEdge { u, v } => {
                 // An interior mesh edge (u, v) crosses the segment in its
-                // interior. Reduce its star with the hull-aware flip_nm, guarded
+                // interior. Reduce its star with the hull-aware remove_edge_by_flips, guarded
                 // by the segment we are recovering so no flip pierces it - and
                 // refuse the reduction if it would destroy a protected boundary
                 // element (else recovering this segment clobbers a neighbour).
                 if !ring_flip_destroys_protected(tets, u, v, &protect)
-                    && flip_nm(tets, u, v, &protect.active).is_some()
+                    && remove_edge_by_flips(tets, u, v, &protect.active).is_some()
                 {
                     continue; // re-march from a
                 }
                 return false;
             }
-            Obstruction::AcrossFace { ti, face } => {
+            Obstruction::CrossesFace { ti, face } => {
                 // The segment pierces the interior of `face`, shared between `ti`
                 // (incident to a) and its neighbor across that face. A 2-3 flip
                 // of that pair removes the obstructing face.
@@ -3147,7 +3161,7 @@ fn recover_edge_by_flips_budgeted(
                 let mut flipped = false;
                 for &(u, v) in &[(face[0], face[1]), (face[1], face[2]), (face[2], face[0])] {
                     if !ring_flip_destroys_protected(tets, u, v, &protect)
-                        && flip_nm(tets, u, v, &protect.active).is_some()
+                        && remove_edge_by_flips(tets, u, v, &protect.active).is_some()
                     {
                         flipped = true;
                         break;
@@ -4378,7 +4392,7 @@ pub fn recover_faces_no_bail(
 // ---------------------------------------------------------------------------
 //
 // Flip-only recovery plateaus on curved / thin / non-convex solids: a boundary
-// SEGMENT can be crossed by a large edge-star (ring size > 4) that `flip_nm`
+// SEGMENT can be crossed by a large edge-star (ring size > 4) that `remove_edge_by_flips`
 // cannot reduce, and a FACET cannot close while one of its edges is missing.
 //
 // KEY INSIGHT - splitting a boundary segment at a point ON it, or a boundary
@@ -4562,7 +4576,7 @@ fn tet_owns_link_face(
 /// point cannot be inside a hull tet's degenerate circumsphere here - the carve
 /// handles the hull boundary), so a hull link face is never flipped by this
 /// pass. The actual flips reuse the existing transactional, hull-aware
-/// [`flip_2_to_3`] (convex case) and [`flip_nm`] (3-2 / 4-4 reductions), each of
+/// [`flip_2_to_3`] (convex case) and [`remove_edge_by_flips`] (3-2 / 4-4 reductions), each of
 /// which independently re-validates orientation and topology and is a true no-op
 /// on rejection.
 ///
@@ -4756,7 +4770,7 @@ pub fn lawson_restore(
             } else {
                 // Reflex/flat edge: pick the shared-face edge (a', b') whose
                 // orient(a', b', d, e) <= 0 and reduce its star with the hull-aware
-                // flip_nm (3-2 when the ring has 3 tets, 4-4 when 4).
+                // remove_edge_by_flips (3-2 when the ring has 3 tets, 4-4 when 4).
                 let edge_opt = if s01 <= 0.0 {
                     Some((f0, f1))
                 } else if s12 <= 0.0 {
@@ -4768,7 +4782,7 @@ pub fn lawson_restore(
                 };
                 if let Some((pp, qq)) = edge_opt
                     && !ring_flip_destroys_protected(tets, pp, qq, protect)
-                    && let Some(new_idx) = flip_nm(tets, pp, qq, &protect.active)
+                    && let Some(new_idx) = remove_edge_by_flips(tets, pp, qq, &protect.active)
                 {
                     push_new_link_faces(tets, &new_idx, new_vertex, &mut stack);
                     did_flip = true;
@@ -4917,11 +4931,10 @@ fn protected_sets_from_faces(cur_faces: &[[usize; 3]]) -> ProtectedSets {
     (segs, faces, inc)
 }
 
-/// The clamp applied to a segment split parameter to avoid creating a
-/// near-degenerate sub-segment when the exact midpoint is geometrically
-/// problematic: the split point is restricted to `[CLAMP, 1-CLAMP]` of the
-/// segment.
-const STEINER_SEG_CLAMP: f64 = 0.2;
+/// Where to split a missing segment when nothing blocking it gives a position:
+/// the midpoint, then, if no point can be inserted there, a third of the way
+/// from either end, which keeps the shorter piece at half the longer.
+const FALLBACK_SPLITS: [f64; 3] = [0.5, 1.0 / 3.0, 2.0 / 3.0];
 
 /// Point at parameter `t` along segment (pa, pb): pa + t*(pb-pa).
 fn lerp(pa: [f64; 3], pb: [f64; 3], t: f64) -> [f64; 3] {
@@ -4934,8 +4947,8 @@ fn lerp(pa: [f64; 3], pb: [f64; 3], t: f64) -> [f64; 3] {
 
 /// Recover a missing boundary segment (a, b) that is blocked by a COPLANAR
 /// wrong-diagonal edge - the flat-reflex-face case (LShaped). After the normal
-/// flip recovery has failed, the segment's obstruction (from `finddirection`)
-/// is an `AcrossEdge {u, v}` where (u, v) is COPLANAR with (a, b)
+/// flip recovery has failed, the segment's obstruction (from `first_obstruction`)
+/// is an `CrossesEdge {u, v}` where (u, v) is COPLANAR with (a, b)
 /// (`orient_3d(a, b, u, v) == 0`) and the two segments cross in their interior -
 /// i.e. they are the two diagonals of a flat-face quad and (u, v) is the wrong
 /// one. The non-degenerate flips reject the larger (n > 4) wrong-diagonal rings
@@ -4970,12 +4983,12 @@ fn recover_segment_coplanar_ring(
             return true;
         }
         // Locate the obstruction, marching from a, then b.
-        let obs = match finddirection(tets, a, b) {
-            Obstruction::Boundary => finddirection(tets, b, a),
+        let obs = match first_obstruction(tets, a, b) {
+            Obstruction::Boundary => first_obstruction(tets, b, a),
             other => other,
         };
         let (u, v) = match obs {
-            Obstruction::AcrossEdge { u, v } => (u, v),
+            Obstruction::CrossesEdge { u, v } => (u, v),
             _ => return false, // not an edge obstruction - not our case
         };
         // The crossing edge must be COPLANAR with the wanted segment and cross
@@ -5063,18 +5076,18 @@ pub fn recover_segments_with_steiner(
                 continue;
             }
             n_missing += 1;
-            // Classify by what `finddirection` (the recovery driver) actually
+            // Classify by what `first_obstruction` (the recovery driver) actually
             // sees - marching from `a`, and from `b` if `a` dead-ends. The
-            // columns map: vertex_on=AcrossVert, face_cross=AcrossFace,
-            // edge_cross=AcrossEdge, none=Boundary (unmarchable / hull).
-            let obs = match finddirection(tets, a, b) {
-                Obstruction::Boundary => finddirection(tets, b, a),
+            // columns map: vertex_on=HitsVertex, face_cross=CrossesFace,
+            // edge_cross=CrossesEdge, none=Boundary (unmarchable / hull).
+            let obs = match first_obstruction(tets, a, b) {
+                Obstruction::Boundary => first_obstruction(tets, b, a),
                 other => other,
             };
             match obs {
-                Obstruction::AcrossVert { .. } => n_vertex_on += 1,
-                Obstruction::AcrossFace { .. } => n_face_cross += 1,
-                Obstruction::AcrossEdge { .. } => n_edge_cross += 1,
+                Obstruction::HitsVertex { .. } => n_vertex_on += 1,
+                Obstruction::CrossesFace { .. } => n_face_cross += 1,
+                Obstruction::CrossesEdge { .. } => n_edge_cross += 1,
                 // Recovered should be impossible (we filtered present edges) but
                 // bucket it as resolvable; Boundary is the unmarchable residue.
                 Obstruction::Recovered => {}
@@ -5423,7 +5436,7 @@ pub fn recover_segments_with_steiner(
     // Protected boundary sets (all refined surface segments/faces). Threaded into
     // every flip-based recovery so recovering one segment cannot destroy an
     // already-recovered neighbour. Rebuilt only when `cur_faces`
-    // changes (a Steiner / AcrossVert split) - O(#faces) per split, not per call.
+    // changes (a Steiner / HitsVertex split) - O(#faces) per split, not per call.
     let (mut psegs, mut pfaces, mut pinc) = protected_sets_from_faces(cur_faces);
 
     while let Some((a, b, depth)) = queue.pop_front() {
@@ -5501,7 +5514,7 @@ pub fn recover_segments_with_steiner(
         // COPLANAR FLAT-FACE recovery (LShaped reflex faces): the segment (a, b)
         // is blocked by a wrong-diagonal edge (u, v) that is COPLANAR with it
         // (the two diagonals of a flat-face quad) and whose ring is larger than
-        // the n==3/4 `flip_nm` can reduce. Clear it with the general hull-aware
+        // the n==3/4 `remove_edge_by_flips` can reduce. Clear it with the general hull-aware
         // ring reducer, protecting every already-recovered boundary element
         // (built from the refined `cur_faces`) so the reduction never destroys a
         // recovered segment/face. Runs AFTER the normal flip recovery and BEFORE
@@ -5526,14 +5539,14 @@ pub fn recover_segments_with_steiner(
         // An existing vertex `v` may lie ON the open segment (a, b) (a T-junction
         // in the refined surface, or a vertex the chord passes through). No
         // Steiner point is needed: split the segment at v and recover the two
-        // halves. `finddirection` reports this as ACROSSVERT, marching from a and
+        // halves. `first_obstruction` reports this as HitsVertex, marching from a and
         // then b. This must run BEFORE the crossing-point Steiner path, which
         // would otherwise find no usable crossing (the obstruction is a vertex,
         // not a face/edge) and degenerate into non-converging midpoint halving.
-        let av = match finddirection(tets, a, b) {
-            Obstruction::AcrossVert { v } => Some(v),
-            Obstruction::Boundary => match finddirection(tets, b, a) {
-                Obstruction::AcrossVert { v } => Some(v),
+        let av = match first_obstruction(tets, a, b) {
+            Obstruction::HitsVertex { v } => Some(v),
+            Obstruction::Boundary => match first_obstruction(tets, b, a) {
+                Obstruction::HitsVertex { v } => Some(v),
                 _ => None,
             },
             _ => None,
@@ -5559,7 +5572,7 @@ pub fn recover_segments_with_steiner(
                     queue.push_back((u.min(w), u.max(w), depth + 1));
                 }
             }
-            volprobe!("acrossvert", a, b);
+            volprobe!("hits-vertex", a, b);
             continue;
         }
         // COPLANAR-REGION recovery (the endgame): a segment in the
@@ -5591,7 +5604,7 @@ pub fn recover_segments_with_steiner(
                 super::coplanar::CoplanarOutcome::SplitSegment { seg: (u, v), at: w } => {
                     // A region vertex lies exactly ON surface segment (u, v)
                     // (often (a, b) itself): split it there - the in-plane
-                    // analogue of the AcrossVert resolution above - and
+                    // analogue of the HitsVertex resolution above - and
                     // re-attempt (a, b) once the blocker is gone.
                     let opp_w = split_incident_faces_on_edge(cur_faces, u, v, w);
                     let (ns, nf, ni) = protected_sets_from_faces(cur_faces);
@@ -5623,8 +5636,7 @@ pub fn recover_segments_with_steiner(
         // mesh face/edge, so the corresponding LOCAL split is conformal and -
         // crucially - REMOVES that crossing. This is the convergent move: each
         // insertion eliminates one face-crossing of the segment, so the segment
-        // becomes recoverable after finitely many splits (the reference-point
-        // scheme). A pure midpoint split does NOT
+        // becomes recoverable after finitely many splits. A pure midpoint split does NOT
         // remove crossings and degenerates into endless halving.
         if splits >= max_splits {
             if dbg {
@@ -5643,13 +5655,13 @@ pub fn recover_segments_with_steiner(
         let pa = tets.vertices[a];
         let pb = tets.vertices[b];
         let seg_len2 = (pa[0] - pb[0]).powi(2) + (pa[1] - pb[1]).powi(2) + (pa[2] - pb[2]).powi(2);
-        // Find the Steiner crossing point via `finddirection` FIRST: it returns
+        // Find the Steiner crossing point via `first_obstruction` FIRST: it returns
         // the obstruction face even when that face is shared with an
         // endpoint-incident tet (the dominant "none" class), where the legacy
         // `first_segment_crossing_point` (which skips endpoint tets) finds
         // nothing. Fall back to the legacy scan only if the march hits a
         // boundary/degenerate dead end.
-        let mut ff_obs = timed!(t_crossing, finddirection(tets, a, b));
+        let mut ff_obs = timed!(t_crossing, first_obstruction(tets, a, b));
         if matches!(ff_obs, Obstruction::Boundary) {
             FINDDIR_BOUNDARY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             // The march from `a` exits the hull (reflex chord / hull-adjacent
@@ -5658,16 +5670,16 @@ pub fn recover_segments_with_steiner(
             // segment either way; the vertex-on-edge resolution below is
             // endpoint-symmetric (flat-cap class - half its
             // members are only marchable from one side).
-            let rev = finddirection(tets, b, a);
+            let rev = first_obstruction(tets, b, a);
             if !matches!(rev, Obstruction::Boundary) {
                 ff_obs = rev;
             }
         }
         let ff_pt = match ff_obs {
-            Obstruction::AcrossFace { face, .. } => segment_face_crossing_point(tets, a, b, face),
-            Obstruction::AcrossEdge { u, v } => edge_segment_crossing_point(tets, a, b, u, v)
+            Obstruction::CrossesFace { face, .. } => segment_face_crossing_point(tets, a, b, face),
+            Obstruction::CrossesEdge { u, v } => edge_segment_crossing_point(tets, a, b, u, v)
                 .or_else(|| edge_segment_crossing_point(tets, b, a, u, v)),
-            // Recovered / AcrossVert are handled by the flip path above; Boundary
+            // Recovered / HitsVertex are handled by the flip path above; Boundary
             // falls back to the legacy scan.
             _ => None,
         };
@@ -5682,7 +5694,7 @@ pub fn recover_segments_with_steiner(
         // unless (u, v) is itself a protected boundary segment. Re-queue and
         // continue - a productive step that consumes no split budget.
         if ff_pt.is_none()
-            && let Obstruction::AcrossEdge { u, v } = ff_obs
+            && let Obstruction::CrossesEdge { u, v } = ff_obs
         {
             let key = (u.min(v), u.max(v));
             if dbg && psegs.contains(&key) {
@@ -5748,7 +5760,7 @@ pub fn recover_segments_with_steiner(
         }
         if cp.is_none() {
             // Last resort (reflex chord exits the hull at an endpoint, so neither
-            // finddirection nor the skip-endpoint scan sees the obstruction):
+            // first_obstruction nor the skip-endpoint scan sees the obstruction):
             // scan ALL finite faces, endpoint-incident tets included, for the
             // first interior crossing along the ray. Splitting there carves the
             // chord back into the meshed region.
@@ -5831,8 +5843,8 @@ pub fn recover_segments_with_steiner(
             // Sample the first few unproductive segments (the hull-chord
             // class): what does the march actually see?
             if dbg && n_grazed + n_no_cross <= 8 {
-                let obs_ab = finddirection(tets, a, b);
-                let obs_ba = finddirection(tets, b, a);
+                let obs_ab = first_obstruction(tets, a, b);
+                let obs_ba = first_obstruction(tets, b, a);
                 eprintln!(
                     "    [seg DBG] UNPRODUCTIVE ({a},{b}) len={:.4} grazed={grazed} depth={depth} obs(a->b)={obs_ab:?} obs(b->a)={obs_ba:?} pa={pa:?} pb={pb:?}",
                     seg_len2.sqrt()
@@ -5968,7 +5980,7 @@ pub fn recover_segments_with_steiner(
                 // Obstructing-face anatomy (layer 4): geometry of
                 // the blocking face and its two supports.
                 for obs in [&obs_ab, &obs_ba] {
-                    let Obstruction::AcrossFace { ti, face } = obs else {
+                    let Obstruction::CrossesFace { ti, face } = obs else {
                         continue;
                     };
                     let (p0, p1, p2) = (
@@ -6040,8 +6052,8 @@ pub fn recover_segments_with_steiner(
                 // Most specific first: a mesh edge crossing the
                 // segment in-plane at dust distance (layer 4 - split the
                 // blocking edge at the crossing point, exactly the convergent
-                // 2-D constrained-insertion move). Then the
-                // vertex reference point. Clamped midpoints only as the last
+                // 2-D constrained-insertion move). Then the vertex
+                // reference point. Fixed fractions only as the last
                 // resort; the depth/unproductive caps still bound everything.
                 let ec = timed!(
                     t_fallback,
@@ -6081,7 +6093,7 @@ pub fn recover_segments_with_steiner(
                 }
                 if got.is_none() {
                     n_midpoint += 1;
-                    for &t in &[0.5_f64, STEINER_SEG_CLAMP, 1.0 - STEINER_SEG_CLAMP] {
+                    for &t in &FALLBACK_SPLITS {
                         if let Some(m) =
                             timed!(t_insert, tets.insert_steiner_local(lerp(pa, pb, t)))
                         {
@@ -7150,7 +7162,7 @@ mod tests {
 
     /// Build the LShaped-style coplanar sliver ring: a flat-face quad whose
     /// WRONG diagonal (1,3) is shared by a ring of FIVE tets (> 4, so the n==4
-    /// `flip_ring4`/`flip_nm` cannot touch it). The quad corners 0,1,2,3 lie in
+    /// `flip_ring4`/`remove_edge_by_flips` cannot touch it). The quad corners 0,1,2,3 lie in
     /// z=0; the wanted diagonal (0,2) and the wrong diagonal (1,3) are the two
     /// in-plane diagonals (they cross at the origin, orient_3d(0,2,1,3)==0). The
     /// ring of (1,3) walks the apices [0, 4, 2, 6, 5] - one apex above (4) and
@@ -7308,7 +7320,8 @@ mod tests {
             let ring = edge_ring_cycle(&dt, 1, 3).expect("closed ring");
             assert_eq!(ring.len(), 5, "wrong-diagonal ring must be a 5-cycle");
             assert!(
-                flip_nm(&mut coplanar_sliver_ring(), 1, 3, &Constraint::None).is_none()
+                remove_edge_by_flips(&mut coplanar_sliver_ring(), 1, 3, &Constraint::None)
+                    .is_none()
                     || ring.len() == 5
             );
         }
@@ -7603,7 +7616,7 @@ mod tests {
         //     wrong diagonal is shared by a 3-tet RING (an interior edge with
         //     three incident tets), not by exactly two tets. A 2-2 flip cannot
         //     swap such a diagonal - that requires the edge-star reducer
-        //     (flip_nm) scheduled for the next phase (P2/P3). We document this
+        //     (remove_edge_by_flips) scheduled for the next phase (P2/P3). We document this
         //     here rather than asserting full cross-ordering closure, which is
         //     out of scope for P0/P1. The canonical-ordering cube DOES reach
         //     failed==0 (see test_cube_quad_diagonal_swap_milestone).
@@ -8053,7 +8066,7 @@ mod tests {
     /// original P0/P1 unit test was missing: it checked face *presence* but not
     /// that the hull adopted the same diagonal, so the cube passed the unit test
     /// yet leaked end-to-end (the carve flooded the interior). The fix routes the
-    /// wrong-diagonal edge through the hull-aware `flip_nm` so both the interior
+    /// wrong-diagonal edge through the hull-aware `remove_edge_by_flips` so both the interior
     /// and the hull adopt the wanted diagonal.
     #[test]
     fn test_cube_with_interior_all_faces_are_hull_interfaces() {
