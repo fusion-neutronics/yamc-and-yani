@@ -2212,10 +2212,13 @@ fn constituent_is_discrete_level(reaction: &Reaction) -> bool {
         .unwrap_or(false)
 }
 
-/// Per-history budget on weight-window split copies. Splitting stops once this
-/// many copies have been created within one source history, leaving further
-/// particles intact (their weight conserved) rather than growing the population
-/// without bound. This caps the cost of a deep, heavily-splitting history while
+/// Per-history budget on weight-window split copies. Splitting stops once a
+/// source history holds this many more copies than weight-window roulette has
+/// killed (see `ParticleBank::ww_budget_used`), leaving further particles
+/// intact (their weight conserved) rather than growing the population without
+/// bound. Counting the copies held, not every copy made, lets a history that
+/// splits on the way in and is rouletted on the way back keep splitting where
+/// it is still too heavy. This caps the cost of a deep, heavily-splitting history while
 /// keeping tallies unbiased: unlike a hard per-history particle cap (which
 /// dropped still-queued split particles and destroyed their weight, biasing
 /// DeGVR flux low), the budget never discards a particle -- the bank always
@@ -2911,7 +2914,7 @@ pub(crate) fn apply_window_at<T: Tracker>(
         let needed = (w / upper).ceil();
         let n_target = (needed as u64).clamp(1, ww.max_split as u64);
         let budget_left =
-            WW_SPLIT_BUDGET_PER_HISTORY.saturating_sub(particle_bank.ww_splits()) as u64;
+            WW_SPLIT_BUDGET_PER_HISTORY.saturating_sub(particle_bank.ww_budget_used()) as u64;
         let n = n_target.min(1 + budget_left); // total copies including the original
         if n >= 2 {
             let split_weight = w / n as f64;
@@ -4577,10 +4580,28 @@ mod tests {
         assert_eq!(c.split_events, splits as u64 + 3);
         assert_eq!(c.splits_capped_at_max_split, splits as u64 + 2);
 
+        // Roulette kills give budget back: a history that has made the whole
+        // budget's copies and then lost some to roulette splits again, as far
+        // as the kills allow.
+        bank.clear();
+        for _ in 0..splits + 2 {
+            hit(100.0, inside, &mut bank);
+        }
+        assert_eq!(bank.ww_budget_used(), WW_SPLIT_BUDGET_PER_HISTORY);
+        for _ in 0..5 {
+            bank.record_ww_roulette(false);
+        }
+        hit(100.0, inside, &mut bank);
+        assert_eq!(bank.ww_splits(), WW_SPLIT_BUDGET_PER_HISTORY + 5);
+        assert_eq!(bank.ww_budget_used(), WW_SPLIT_BUDGET_PER_HISTORY);
+        bank.finish_history(1);
+        let c = bank.ww_counts();
+        assert_eq!(c.max_split_copies_per_history, made + 5);
+
         // Merging adds the counts and keeps the larger maxima.
         let mut total = c;
         total.merge(&c);
-        assert_eq!(total.histories, 4);
-        assert_eq!(total.max_split_copies_per_history, made);
+        assert_eq!(total.histories, 6);
+        assert_eq!(total.max_split_copies_per_history, made + 5);
     }
 }

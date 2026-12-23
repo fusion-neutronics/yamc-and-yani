@@ -1507,9 +1507,12 @@ mesh run analog.
 
 Three things also print a warning, whatever the ``verbose`` setting:
 
-- **The split budget.** A history stops splitting once it has made 10,000
-  split copies. The tallies stay unbiased, but what the history reaches last
-  gets fewer, heavier particles. A few such histories is normal and there is
+- **The split budget.** A history stops splitting once it holds 10,000 split
+  copies: the copies it has made, less the particles weight-window roulette has
+  killed. So a history that splits on the way into a shield and is rouletted on
+  the way back can still split where it arrives too heavy. The tallies stay
+  unbiased, but what the history reaches last gets fewer, heavier particles.
+  A few such histories is normal and there is
   nothing to change: with DeGVR windows on 3D concrete, steel and air models,
   up to 1.5% of histories reached the budget, and a budget a hundred times
   larger cut the deepest tally's error per history by up to a quarter but
