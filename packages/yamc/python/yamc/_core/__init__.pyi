@@ -2689,8 +2689,7 @@ class Material:
         below 10 keV or above 20 MeV take the table's value at its end.
         
         With ``build_up`` a number it is that constant instead, the
-        FISPACT-II estimate (UKAEA-CCFE-RE(21)02, Appendix C.7.1); for photon
-        lines that agrees with OpenMC's ``Material.get_photon_contact_dose_rate``.
+        FISPACT-II estimate (UKAEA-CCFE-RE(21)02, Appendix C.7.1).
         The constant 2 the FISPACT-II manual suggests is 16 to 18% high for
         Co60 in steel. A photon continuum is integrated exactly under its
         evaluated interpolation law either way.
@@ -3536,8 +3535,8 @@ class MeshGeometry:
     @classmethod
     def from_tets(cls, vertices: typing.Sequence[typing.Sequence[builtins.float]], tets: typing.Sequence[typing.Sequence[builtins.int]], tet_materials: typing.Sequence[builtins.str], materials: dict, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, length_unit: builtins.str = 'cm') -> MeshGeometry:
         r"""
-        A geometry from another code's tet mesh, such as FEniCSx's or
-        gmsh's: every volume is tet-filled.
+        A geometry from another code's tet mesh, such as
+        FEniCSx's: every volume is tet-filled.
         
         The volumes are the distinct names in *tet_materials*, in order of
         first appearance. Their boundary surfaces are built from the tet faces
@@ -9710,7 +9709,7 @@ class UnstructuredMesh:
     r"""
     An unstructured mesh for tallies, apart from the transport geometry.
     
-    Like an OpenMC/XDG unstructured mesh: any number of them, at any
+    There can be any number of them, at any
     resolution, conformal with the geometry or not, from any mesher. A tally
     on it (``Tally(mesh=mesh)``) scores in each cell the track
     length through it, walking the mesh alongside the transport, so a fine
@@ -11141,7 +11140,7 @@ def convert_transmutation(decay_files: typing.Sequence[builtins.str], fpy_files:
         Timestamp recorded in the provenance. Supply one for a reproducible
         directory; left unset, the current time is used.
     branch_ratios : str, optional
-        Path to a JSON branching table in ``openmc_data`` shape,
+        Path to a JSON branching table of the shape
         ``{reaction: {parent: {target: fraction}}}``. Splits a reaction between
         a ground state and its metastable partners. Without it every
         ``(n,gamma)`` gives its whole rate to the ground state and the
@@ -11514,9 +11513,7 @@ def group_structure_names() -> builtins.list[builtins.str]:
     r"""
     Names of the built-in group structures.
     
-    Neutron structures first by increasing group count, then photon. Every name
-    except ``"CCFE-24-PHOTON"`` carries the same boundaries as OpenMC's
-    ``openmc.mgxs.GROUP_STRUCTURES`` entry of that name.
+    Neutron structures first by increasing group count, then photon.
     
     Returns:
         list[str]: The names accepted by :func:`group_structure`, and anywhere
@@ -11625,8 +11622,8 @@ def mesh_to_arrow(path: builtins.str, vertices: typing.Sequence[builtins.float],
 
 def mesh_volume_rs(boundary_vertices: typing.Sequence[typing.Sequence[builtins.float]], boundary_triangles: typing.Sequence[typing.Sequence[builtins.int]], target_edge_length: builtins.float, threads: typing.Optional[builtins.int] = None) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.list[builtins.int]]]:
     r"""
-    Tetrahedralize a solid from its conformal boundary surface mesh (replaces
-    netgen). Returns `(interior_vertices, tetrahedra)`. Boundary vertices are
+    Tetrahedralize a solid from its conformal boundary surface mesh.
+    Returns `(interior_vertices, tetrahedra)`. Boundary vertices are
     preserved exactly (tet indices `0..len(boundary_vertices)` reference them,
     `>=` reference the returned interior vertices), and tets are pre-oriented
     to positive volume - so no winding swap or face remapping is needed. The

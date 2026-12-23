@@ -1,8 +1,6 @@
 """PulseSchedule: decay-photon shutdown-dose-rate post-processing.
 
-PulseSchedule replaces the three verbatim openmc.deplete.d1s free functions
-(get_radionuclides_from_chain / time_correction_factors / apply_time_correction)
-with one object that owns the irradiation history. Each Pulse carries its own
+One object owns the irradiation history. Each Pulse carries its own
 source + rate + (value, unit) duration; one method, time_correct_tally, returns
 a named DoseResult. Mixed-spectrum schedules are handled exactly (one transport
 run per distinct source, summed).

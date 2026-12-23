@@ -1,7 +1,7 @@
 //! Matched-stream LOCALIZATION harness.
 //!
 //! Generalizes the Fe56-only `matched_stream_diff` to any endf-b8.1 cache
-//! nuclide, to pin down WHERE the production CPU (the OpenMC-validated path,
+//! nuclide, to pin down WHERE the production CPU (the reference path,
 //! still on the legacy `FastRng` tabulated sampler for continuum / correlated /
 //! Kalbach secondary energy) diverges from the GPU twin (the shared flat
 //! sampler). The twin is bit-identical to the cubecl kernel, so a production-CPU
@@ -36,7 +36,7 @@ use yamc::track::{HistorySelection, TrackEventType};
 use yamc_gpu::common::tallies::TalliesPack;
 use yamc_gpu::neutron::transport::{
     run_multi_cell_transport_cpu, CollisionRecord, FissionBankInputs, PendDrain,
-    SurvivalBiasingInputs,
+    VarianceReductionInputs,
 };
 use yamc_materials::Material;
 use yamc_source::distribution::angular::AngularDistribution;
@@ -440,9 +440,9 @@ fn run_case_with(
         &[],
         &if survival {
             let sb = yamc::variance_reduction::SurvivalBiasing::default();
-            SurvivalBiasingInputs::on(sb.weight_cutoff, sb.weight_survive)
+            VarianceReductionInputs::survival(sb.weight_cutoff, sb.weight_survive)
         } else {
-            SurvivalBiasingInputs::off()
+            VarianceReductionInputs::off()
         },
         &inputs.nuclide_select,
         // Fission bank ON, which is what a fissile model runs on the GPU
@@ -531,7 +531,7 @@ fn run_case_with(
             Some(k) => {
                 diverged += 1;
                 // Describe the divergence using the CPU collision at k (the
-                // OpenMC-validated reference). If the CPU ran out first (length
+                // reference). If the CPU ran out first (length
                 // mismatch), fall back to the twin collision.
                 let (cls, mt, dist, c_eout, t_eout, e_in) = if k < c.len() && k < t.len() {
                     (

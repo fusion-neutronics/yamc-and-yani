@@ -1,6 +1,6 @@
 //! A solid cut into parts by internal faces: surfaces with the solid on both
 //! sides (`[v, v]` in `surface_volumes`), as a file from another writer can
-//! have (a MOAB surface with sense both ways, or a gmsh model converted with
+//! have (a MOAB surface with sense both ways, or a model converted with
 //! one volume per material group). An internal face bounds nothing, so it
 //! must change neither which volume a point is in nor where a ray leaves it.
 //!

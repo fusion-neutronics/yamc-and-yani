@@ -459,8 +459,7 @@ impl Surface {
     /// A surface tally names the surfaces it scores on by id, so every
     /// surface a user builds needs one without having to choose it. Ids are
     /// handed out from one process-wide counter that always moves past the
-    /// largest id seen, explicit or automatic, the same convention OpenMC
-    /// uses. An explicit id chosen below an automatic one can still collide;
+    /// largest id seen, explicit or automatic. An explicit id chosen below an automatic one can still collide;
     /// building the geometry then fails with the duplicate id named.
     pub fn with_auto_id(mut self) -> Self {
         use std::sync::atomic::Ordering;

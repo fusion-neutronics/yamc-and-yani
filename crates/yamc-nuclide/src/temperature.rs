@@ -58,7 +58,7 @@ pub const SNAP_TOLERANCE_K: f64 = 1e-6;
 
 /// The interpolation variable, and the only place it is chosen.
 ///
-/// Linear in T, which is what OpenMC uses. The argument for
+/// Linear in T. The argument for
 /// `sqrt(T)` is that the Doppler width scales that way, so it might track
 /// resonance broadening better across a gap as wide as 294 K to 600 K; the
 /// argument against is that a pointwise comparison against NJOY-broadened data
@@ -98,8 +98,8 @@ pub enum TemperatureSource {
 
 /// Why a temperature could not be resolved.
 ///
-/// Out of range is an error and never a silent clamp. OpenMC snaps a request
-/// outside the loaded range to the nearest bound; doing that here would answer
+/// Out of range is an error and never a silent clamp. Snapping a request
+/// outside the loaded range to the nearest bound would answer
 /// a question about 1500 K with data at 2500 K and say nothing, and the
 /// difference would show up as an unexplained discrepancy rather than as a
 /// message.

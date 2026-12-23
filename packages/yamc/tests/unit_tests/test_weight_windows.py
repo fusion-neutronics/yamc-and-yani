@@ -315,7 +315,9 @@ def test_weight_window_stats():
     assert s["split_budget"] == 10_000
     assert s["histories_at_split_budget"] > 0
     assert s["splits_cut_short"] > 0
-    assert s["max_split_copies_per_history"] == s["split_budget"]
+    # The budget counts the copies a history holds: roulette kills give copies
+    # back, so a history at the budget can have made more than it.
+    assert s["max_split_copies_per_history"] >= s["split_budget"]
     assert s["split_copies"] >= s["split_events"] > 0
     assert s["particles"] >= s["histories"] + s["split_copies"]
     assert s["weight_floor_roulettes"] == 0

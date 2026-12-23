@@ -32,6 +32,7 @@ use crate::common::geometry::surface_distance::{
 use crate::common::pcg32::pcg_out;
 use crate::common::rng::{expand_seed, secondary_seed, PCG_INCR, PCG_MULT};
 use crate::common::tallies::TalliesPack;
+use crate::neutron::variance_reduction::{window_action, WindowAction, VR_WW_MESH, VR_WW_ON};
 use crate::neutron::xs::{
     EOUT_KIND_CONTINUOUS_TABULAR, EOUT_KIND_EVAPORATION, EOUT_KIND_MAXWELL, MT_INELASTIC_COUNT,
 };
@@ -41,8 +42,7 @@ use yamc_geo::birth::birth_step;
 ///
 /// The cubecl kernel is [`Lifo`](PendDrain::Lifo) and has no runtime choice: it
 /// runs the same stack discipline as the production CPU bank
-/// (`yamc_physics::util::bank::ParticleBank`) and OpenMC's per-particle
-/// secondary bank. [`Fifo`](PendDrain::Fifo) exists on the CPU twin only, as a
+/// (`yamc_physics::util::bank::ParticleBank`). [`Fifo`](PendDrain::Fifo) exists on the CPU twin only, as a
 /// verification instrument. Since every queued secondary carries its own
 /// identity-derived collision seed, the drain order cannot change a history's
 /// physics, and yamc's
@@ -56,8 +56,8 @@ use yamc_geo::birth::birth_step;
 pub enum PendDrain {
     /// Oldest queued secondary first.
     Fifo,
-    /// Newest queued secondary first. What the kernel, the production CPU bank
-    /// and OpenMC's per-particle secondary bank do.
+    /// Newest queued secondary first. What the kernel and the production CPU
+    /// bank do.
     Lifo,
 }
 
@@ -337,16 +337,19 @@ pub(super) struct TransportInputs<'a> {
     pub n_grid: usize,
     pub max_steps: u32,
     /// Survival biasing (implicit capture + weight-cutoff roulette) enable
-    /// flag, mirroring the kernel's `survival_params[0] != 0.0` gate. When
+    /// flag, mirroring the kernel's `vr_params[0] != 0.0` gate. When
     /// `false` the reaction-selection block is byte-identical to the analog
     /// twin and no roulette draw fires.
     pub survival_enabled: bool,
-    /// Weight-cutoff roulette trigger (kernel `survival_params[1]`). Only
+    /// Weight-cutoff roulette trigger (kernel `vr_params[1]`). Only
     /// read when `survival_enabled`.
     pub weight_cutoff: f64,
-    /// Roulette survivor weight (kernel `survival_params[2]`). Only read
+    /// Roulette survivor weight (kernel `vr_params[2]`). Only read
     /// when `survival_enabled`.
     pub weight_survive: f64,
+    /// The kernel's whole `vr_params` buffer, for the weight windows it
+    /// carries after `[3]` (see `neutron::variance_reduction`).
+    pub vr_params: &'a [f64],
     /// Device-fission-bank gate, mirroring the kernel's
     /// `fission_bank_enabled[0] == 1`. When `false` the fission branch keeps
     /// the legacy `weight *= nu_bar` + `FISSION_WEIGHT_CAP` terminator; when
@@ -1036,6 +1039,9 @@ pub(super) fn transport_one_particle(
     // never multiplies pays nothing.
     let mut pend: Vec<PendEntry> = Vec::new();
     let mut n_pend_nxn = 0usize;
+    // Weight-window split copies this history has made, the kernel's
+    // `ww_splits`.
+    let mut ww_splits = 0u32;
     let mut n_spilled = 0u32;
     let mut max_pend_depth = 0u32;
     let mut peak_pend_depth = 0u32;
@@ -1675,8 +1681,8 @@ pub(super) fn transport_one_particle(
                 state = s_xi2.wrapping_mul(PCG_MULT).wrapping_add(PCG_INCR);
                 let xi2 = (r_xi2 as f64 + 1.0) * (1.0 / 4_294_967_297.0);
                 // Survival biasing (implicit capture): exact twin of the
-                // kernel branch. With the fission bank on this is OpenMC's
-                // scheme: fission sites first from
+                // kernel branch. With the fission bank on, the order is:
+                // fission sites first from
                 // the PRE-discount weight scaled by `sigma_f / sigma_t`, then
                 // the weight discounted by absorption including fission, then
                 // the survivor always scatters. With the bank off the legacy
@@ -2270,6 +2276,61 @@ pub(super) fn transport_one_particle(
                     );
                     if weight == 0.0 {
                         alive = 0;
+                    }
+                }
+
+                // Weight windows: exact twin of the kernel block, through the
+                // plain-Rust reference the kernel follows. A split copy holds
+                // a register slot as an (n,xn) secondary does, so it counts
+                // toward the same depth and spill diagnostics. The twin's
+                // queue has no bound, so it never keeps a copy with its
+                // parent as the kernel does when the device bank has no room;
+                // the two agree on runs whose copies fit.
+                if inputs.vr_params[VR_WW_ON] != 0.0 && alive == 1 {
+                    let voxel = crate::common::tallies::rect_mesh_bin_at(
+                        &inputs.vr_params[VR_WW_MESH..VR_WW_MESH + 15],
+                        [px, py, pz],
+                    )
+                    .map(|v| v as usize);
+                    match window_action(inputs.vr_params, voxel, energy, weight, ww_splits) {
+                        WindowAction::Leave => {}
+                        WindowAction::Roulette(survive) => {
+                            let (xi, new_state) = crate::common::pcg32::draw_uniform_cpu(state);
+                            state = new_state;
+                            weight =
+                                super::roulette::weight_cutoff_roulette_cpu(weight, survive, xi);
+                            if weight == 0.0 {
+                                alive = 0;
+                            }
+                        }
+                        WindowAction::Split(n) => {
+                            weight /= n as f64;
+                            ww_splits += n - 1;
+                            for _ in 1..n {
+                                if n_pend_nxn as u32 + 1 > peak_pend_depth {
+                                    peak_pend_depth = n_pend_nxn as u32 + 1;
+                                }
+                                if n_pend_nxn >= PEND_SLOTS {
+                                    n_spilled += 1;
+                                } else if n_pend_nxn as u32 + 1 > max_pend_depth {
+                                    max_pend_depth = n_pend_nxn as u32 + 1;
+                                }
+                                n_pend_nxn += 1;
+                                pend.push(PendEntry {
+                                    seed: secondary_seed(walk_seed, walk_secondaries),
+                                    nxn: true,
+                                    energy,
+                                    px,
+                                    py,
+                                    pz,
+                                    dx,
+                                    dy,
+                                    dz,
+                                    weight,
+                                });
+                                walk_secondaries += 1;
+                            }
+                        }
                     }
                 }
 

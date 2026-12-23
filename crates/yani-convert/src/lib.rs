@@ -1004,8 +1004,8 @@ fn decay_inconsistency_record(decay: &[Material]) -> serde_json::Value {
 /// Without this every `(n,gamma)` gives its whole rate to the ground state, and
 /// the metastable product simply is not in the network: 101 of the 5175
 /// reaction rows in ENDF/B-VIII.1 are metastable targets that exist only
-/// because a branching table put them there. The file is the `openmc_data`
-/// shape, `{reaction: {parent: {target: fraction}}}`.
+/// because a branching table put them there. The file has the
+/// shape `{reaction: {parent: {target: fraction}}}`.
 fn apply_branch_ratios(chain: &mut Chain, path: &Path) -> Result<(), Box<dyn Error>> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let all: BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>> =

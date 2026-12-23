@@ -129,7 +129,7 @@ def test_source_in_implicit_complement_locates_correctly():
     almost any point for the first tested volume. Every history whose
     source was NOT inside volume 0 was born in the wrong cell, and the
     adjacency walk stayed one volume out of phase forever (2.1x flux
-    error against OpenMC on the reactor radial build). All older tests
+    error on the reactor radial build). All older tests
     sourced inside the first volume, which is why this went unseen.
     """
     path = os.path.join(tempfile.mkdtemp(prefix="yamc_verify_"), "gap.arrow")

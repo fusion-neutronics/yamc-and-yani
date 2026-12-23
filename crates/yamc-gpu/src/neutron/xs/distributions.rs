@@ -679,7 +679,7 @@ where
 mod corr_parity {
     //! Statistical parity of the SHARED flat correlated angle-energy sampler
     //! (`CorrSlot::from_reaction` -> `sample_correlated_angle_energy`, used by
-    //! the GPU kernel + its CPU twin) against the OpenMC-validated legacy
+    //! the GPU kernel + its CPU twin) against the reference
     //! `ReactionProduct::sample` (which draws an applicability uniform and
     //! picks among the product's distributions when `n_dist > 1`).
     //!
@@ -793,7 +793,7 @@ mod corr_parity {
             };
             let n_dist = product.distribution.len();
 
-            // Legacy reference: the OpenMC-validated product sampler.
+            // Reference: the product sampler.
             let mut rng = StdRng::seed_from_u64(0xF19_0000 + mt as u64);
             let (mut lsum, mut lsq) = (0.0f64, 0.0f64);
             for _ in 0..n_samples {

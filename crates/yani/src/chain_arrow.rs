@@ -667,12 +667,12 @@ fn should_graft(
 /// `replace_missing` walked to from an absent one (Ds279_m1 sf -> Fm259). Read
 /// as an edge, the first put the branch back on the parent's own diagonal, so
 /// Cf252 was removed at 0.969 of its decay constant; the rest made atoms that
-/// fission does not make. OpenMC's matrix skips every mode containing `sf`.
+/// fission does not make. So every mode containing `sf` is skipped.
 ///
 /// Any other mode naming its own parent is a `replace_missing` artifact too:
 /// Es258's EC daughter Cf258 has no decay data, and the walk from it by beta-
 /// lands back on Es258. A decay cannot return a nucleus to itself, so that edge
-/// goes the same way, where OpenMC keeps it.
+/// goes the same way.
 ///
 /// A target that is not a nuclide name names no product either. He5's alpha
 /// leaves a free neutron, which a chain build that counts Z down to zero

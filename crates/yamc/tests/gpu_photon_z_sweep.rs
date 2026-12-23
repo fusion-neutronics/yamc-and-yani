@@ -16,7 +16,7 @@
 //! histories still real (Pb 6.6 sigma).
 //!
 //! The cause was the photoelectron's bremsstrahlung direction: the GPU gave the
-//! brem the parent photon's direction, where the CPU and OpenMC both give it a
+//! brem the parent photon's direction, where the CPU gives it a
 //! Sauter-sampled one. The photoelectron carries nearly the whole photon
 //! energy, so in a high-Z medium that brem is a large share of the secondary
 //! flux, and aiming it along the parent's flight out of a central point source

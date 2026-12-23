@@ -1186,13 +1186,11 @@ jobs:
         id: benchmarks
         run: echo "tag=$(python -c 'import sys; sys.path.insert(0, "vv"); import benchmarks; print(benchmarks.TAG)')" >> "$GITHUB_OUTPUT"
 
-      # The benchmarks repository is private, so this needs a token that can read it.
       - name: Check out the benchmarks at that tag
         uses: actions/checkout@v7
         with:
           repository: fusion-neutronics/yamc-and-yani-verification-and-validation
           ref: ${{ steps.benchmarks.outputs.tag }}
-          token: ${{ secrets.VV_BENCHMARKS_TOKEN }}
           path: vv/.benchmarks/${{ steps.benchmarks.outputs.tag }}
 
       - name: Download wheels
@@ -1237,7 +1235,6 @@ jobs:
         with:
           repository: fusion-neutronics/yamc-and-yani-verification-and-validation
           ref: ${{ steps.benchmarks.outputs.tag }}
-          token: ${{ secrets.VV_BENCHMARKS_TOKEN }}
           path: vv/.benchmarks/${{ steps.benchmarks.outputs.tag }}
 
       - name: Download the yani wheel

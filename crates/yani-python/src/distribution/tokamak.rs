@@ -1,8 +1,6 @@
 //! Python bindings for the parametric tokamak plasma source and its shape.
 //!
-//! The profile arguments keep the `openmc-plasma-source` package's names,
-//! units and defaults, so its plasma parameters carry over as they are. The
-//! shape is the exception: its five arguments (`major_radius`,
+//! The shape's five arguments (`major_radius`,
 //! `minor_radius`, `elongation`, `triangularity`, `shafranov_factor`) make up
 //! a `TokamakShape`, passed to `tokamak_source` as `shape`, as a
 //! `StellaratorShape` is to `stellarator_source`. The names and units are
@@ -144,10 +142,8 @@ pub(crate) fn parse_fuel(fuel: Option<HashMap<String, f64>>) -> PyResult<Vec<(Fu
 /// ``shift = shafranov_factor * (1 - rho**2)`` moves the magnetic axis out by
 /// ``shafranov_factor`` and falls to zero on the boundary.
 ///
-/// These are the five shape arguments of the ``openmc-plasma-source``
-/// package's ``tokamak_source``, with the same names and units, made into the
-/// one ``shape`` argument of ``tokamak_source`` here, as ``StellaratorShape``
-/// is for ``stellarator_source``.
+/// This is the ``shape`` argument of ``tokamak_source``, as
+/// ``StellaratorShape`` is for ``stellarator_source``.
 ///
 /// Args:
 ///     major_radius: Plasma major radius (cm).
@@ -314,19 +310,13 @@ impl PyTokamakShape {
 ///
 /// The shape and profile models are from Fausser et al., 'Tokamak D-T neutron
 /// source models for different plasma physics confinement modes', Fus. Eng.
-/// Des. 87 (2012) 787, and the arguments are those of the
-/// ``openmc-plasma-source`` package's ``tokamak_source``, with the same
-/// names, units and defaults, so the two can be compared. The exception is
-/// the shape: its five arguments (``major_radius``, ``minor_radius``,
-/// ``elongation``, ``triangularity`` and ``shafranov_factor``) are given here
-/// as one ``TokamakShape``, as ``stellarator_source`` takes a
-/// ``StellaratorShape``.
+/// Des. 87 (2012) 787. The shape is given as one ``TokamakShape``, as
+/// ``stellarator_source`` takes a ``StellaratorShape``.
 ///
-/// Two physics differences to expect in such a comparison: T(t,2n)4He is not
-/// included, since yamc has no T-T neutron spectrum model, where
-/// ``openmc-plasma-source`` takes one from NeSST (for D-T fuel the T-T yield
-/// is a small fraction of the D-T yield); and the birth peaks sit a few tens
-/// of keV apart, because yamc's Ballabio spectrum takes the zero-temperature
+/// Two differences to expect against other tokamak sources: T(t,2n)4He is not
+/// included, since yamc has no T-T neutron spectrum model (for D-T fuel the
+/// T-T yield is a small fraction of the D-T yield); and the birth peaks can
+/// sit a few tens of keV apart, because yamc's Ballabio spectrum takes the zero-temperature
 /// neutron energy from the reaction Q value rather than from Ballabio's
 /// tabulated 14.021 / 2.4495 MeV.
 ///
@@ -545,8 +535,7 @@ pub fn py_tokamak_ion_density(
 /// that sets the neutron spectrum across the plasma. Pass a float or a
 /// sequence of floats for ``r``; the return keeps that shape.
 ///
-/// Unlike the ``openmc-plasma-source`` helper of the same name, which takes
-/// keV and returns eV, every temperature here is in eV.
+/// Every temperature here is in eV.
 ///
 /// Args:
 ///     r: Local minor radius (cm), from 0 to ``minor_radius``.

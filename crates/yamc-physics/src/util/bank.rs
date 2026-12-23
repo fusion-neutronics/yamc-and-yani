@@ -103,9 +103,7 @@ impl WeightWindowCounts {
 /// Per-history bank of secondary particles produced during transport
 /// (e.g. from (n,2n)/(n,3n) and secondary-photon production).
 ///
-/// Internally a `Vec` used as a stack (LIFO), the same discipline OpenMC's
-/// per-particle secondary bank uses (`Particle::secondary_bank`, drained with
-/// `back()` / `pop_back()`).
+/// Internally a `Vec` used as a stack (LIFO).
 ///
 /// # Why the order does not matter
 ///
@@ -143,6 +141,13 @@ pub struct ParticleBank {
     /// deep, heavily-splitting history cannot explode the population; reset by
     /// [`ParticleBank::clear`] at the start of each history.
     ww_splits: usize,
+    /// Split copies the current history holds against its split budget: each
+    /// copy made adds one, and each particle that weight-window roulette kills
+    /// gives one back (never below zero). So a history that splits on the way
+    /// in and is rouletted on the way back can still split where it arrives
+    /// too heavy, while the population the windows add stays bounded. Reset by
+    /// [`ParticleBank::clear`].
+    ww_budget_used: usize,
     /// Cumulative count of fission neutrons produced during the current
     /// history, across every generation of its chain. Unlike
     /// [`ww_splits`](Self::ww_splits) it bounds nothing: the guard against a
@@ -185,6 +190,7 @@ impl ParticleBank {
             walk_secondaries: 0,
             walk_configuration: 0,
             ww_splits: 0,
+            ww_budget_used: 0,
             fission_progeny: 0,
             extra_lineages: 0,
             ww_cut: 0,
@@ -197,6 +203,13 @@ impl ParticleBank {
         self.ww_splits
     }
 
+    /// Split copies this history holds against its split budget: the copies
+    /// made, less the particles weight-window roulette has killed.
+    #[inline]
+    pub fn ww_budget_used(&self) -> usize {
+        self.ww_budget_used
+    }
+
     /// Record a weight-window check that split a particle into `copies` extra
     /// copies, that the split budget refused `refused` more, and whether the
     /// split needed more copies than `max_split` allows (counted only when it
@@ -206,6 +219,7 @@ impl ParticleBank {
         self.ww_counts.checks += 1;
         if copies > 0 {
             self.ww_splits += copies;
+            self.ww_budget_used += copies;
             self.ww_counts.split_events += 1;
             self.ww_counts.split_copies += copies as u64;
             if capped {
@@ -232,6 +246,7 @@ impl ParticleBank {
             self.ww_counts.roulette_survivals += 1;
         } else {
             self.ww_counts.roulette_kills += 1;
+            self.ww_budget_used = self.ww_budget_used.saturating_sub(1);
         }
     }
 
@@ -242,6 +257,7 @@ impl ParticleBank {
         self.ww_counts.weight_floor_roulettes += 1;
         if !survived {
             self.ww_counts.weight_floor_kills += 1;
+            self.ww_budget_used = self.ww_budget_used.saturating_sub(1);
         }
     }
 
@@ -437,6 +453,7 @@ impl ParticleBank {
         self.walk_secondaries = 0;
         self.walk_configuration = 0;
         self.ww_splits = 0;
+        self.ww_budget_used = 0;
         self.ww_cut = 0;
         self.fission_progeny = 0;
         self.extra_lineages = 0;
@@ -475,5 +492,28 @@ mod tests {
         bank.clear();
         assert_eq!(bank.extra_lineages(), 0);
         assert!(bank.past_drain_ceiling(cap + 1));
+    }
+
+    #[test]
+    fn roulette_kills_give_split_budget_back() {
+        let mut bank = ParticleBank::new();
+        bank.record_ww_split(9, 0, false);
+        bank.record_ww_split(4, 0, false);
+        bank.record_ww_roulette(false);
+        bank.record_ww_roulette(true);
+        bank.record_ww_floor_roulette(false);
+        // 13 copies made, 2 particles killed: 11 held. Survivors give nothing back.
+        assert_eq!(bank.ww_splits(), 13);
+        assert_eq!(bank.ww_budget_used(), 11);
+        // Kills past every copy made leave the count at zero, banking no credit.
+        for _ in 0..20 {
+            bank.record_ww_roulette(false);
+        }
+        assert_eq!(bank.ww_budget_used(), 0);
+        bank.record_ww_split(3, 0, false);
+        assert_eq!(bank.ww_budget_used(), 3);
+        // Both counts are per history.
+        bank.clear();
+        assert_eq!((bank.ww_splits(), bank.ww_budget_used()), (0, 0));
     }
 }

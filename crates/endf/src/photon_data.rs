@@ -341,8 +341,7 @@ mod tests {
         }
     }
 
-    /// Attaching the data to an element gives it what the Python reader's
-    /// `from_endf` attaches at the end of its own read.
+    /// Attaching the data to an element fills in its photon tabulations.
     #[test]
     fn attaches_to_an_incident_photon() {
         let data = load();

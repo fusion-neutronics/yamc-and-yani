@@ -61,8 +61,7 @@ pub struct AtomicProduct {
 /// The distribution of an electro-atomic product, by law.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ElectroAtomicDistribution {
-    /// A law the reader does not recognise, which the Python reader warns
-    /// about and otherwise ignores.
+    /// A law the reader does not recognise.
     None,
     /// LAW=1, shared with MF=6.
     ContinuumEnergyAngle(Box<ContinuumEnergyAngle>),

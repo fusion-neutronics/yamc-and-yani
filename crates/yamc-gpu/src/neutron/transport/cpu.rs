@@ -19,9 +19,11 @@ use crate::common::tallies::TalliesPack;
 /// same fixed-point u64 tally accumulation. Sequential per-particle.
 ///
 /// `pend_drain` selects the in-thread (n,xn) queue's drain order. Production
-/// callers pass `PendDrain::Fifo`, the kernel's order; the alternative exists
+/// callers pass `PendDrain::Lifo`, the kernel's order; the alternative exists
 /// only so the order-independence test can prove that the per-secondary
-/// identity seeding makes the order unobservable.
+/// identity seeding makes the order unobservable. The tallies agree either
+/// way; the exit diagnostics (`alive`, `n_steps`, `final_energies`), which
+/// describe a history's last walk, match the kernel's only under `Lifo`.
 ///
 /// `capture_trace` drives the matched-stream diff harness: when
 /// `true`, the returned `Vec<Vec<CollisionRecord>>` holds one per-particle
@@ -172,7 +174,7 @@ pub fn run_multi_cell_transport_cpu(
     urr_atom_density: &[f64],
     tallies: &TalliesPack,
     xs_score_per_mt: &[f64],
-    survival: &super::SurvivalBiasingInputs,
+    vr: &super::VarianceReductionInputs,
     nuclide_select: &NuclideSelectInputs,
     fission_bank: &super::FissionBankInputs,
     max_steps: u32,
@@ -182,9 +184,8 @@ pub fn run_multi_cell_transport_cpu(
     free_gas_threshold: f64,
     capture_trace: bool,
     // Drain order of the in-thread (n,xn) queue. Production and the kernel are
-    // `PendDrain::Fifo`; `Lifo` is the verification instrument (see
-    // `PendDrain`), which the order-independence test and the matched-stream
-    // harness use.
+    // `PendDrain::Lifo`; `Fifo` is the verification instrument (see
+    // `PendDrain`), which the order-independence test uses.
     pend_drain: PendDrain,
 ) -> (MultiCellResult, Vec<Vec<CollisionRecord>>) {
     let n = seeds.len();
@@ -447,9 +448,10 @@ pub fn run_multi_cell_transport_cpu(
         cell_surfaces: &cell_surfaces,
         n_grid,
         max_steps,
-        survival_enabled: survival.enabled(),
-        weight_cutoff: survival.weight_cutoff(),
-        weight_survive: survival.weight_survive(),
+        survival_enabled: vr.survival_enabled(),
+        weight_cutoff: vr.weight_cutoff(),
+        weight_survive: vr.weight_survive(),
+        vr_params: &vr.params,
         fission_bank_enabled: fission_bank.is_on(),
         free_gas_threshold,
         urr_meta,

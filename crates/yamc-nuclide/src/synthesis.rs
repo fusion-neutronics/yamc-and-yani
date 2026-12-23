@@ -184,8 +184,7 @@ pub fn on_grid(values: &[f64], threshold_idx: usize, n_energy: usize) -> Vec<f64
 ///
 /// One nuclide in 240 published files trips it, which is why a diff against
 /// published data could not find it: the Python converter does the same thing,
-/// so both were wrong together. OpenMC is immune because it skips redundant
-/// reactions before summing (`src/nuclide.cpp`, `if (rx->redundant_) continue`).
+/// so both were wrong together.
 fn covered_by_its_own_levels(mt: i32, partials: &BTreeMap<i32, Vec<f64>>) -> bool {
     match sum_rule(mt) {
         Some(rule) => rule.iter().any(|c| partials.contains_key(c)),

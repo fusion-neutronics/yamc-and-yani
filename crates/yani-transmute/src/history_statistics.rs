@@ -52,8 +52,7 @@
 //!
 //! The cost of that form is cancellation when a bin's per-history score barely
 //! varies, which in Monte Carlo transport it does not: a history's score in any
-//! one bin ranges from zero to many mean free paths. This is the estimator
-//! OpenMC uses for every tally.
+//! one bin ranges from zero to many mean free paths.
 //!
 //! # Threads
 //!

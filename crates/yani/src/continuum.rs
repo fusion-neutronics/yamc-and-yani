@@ -70,7 +70,7 @@ impl Interpolation {
         }
     }
 
-    /// The name the endf crate and OpenMC use, e.g. `"linear-linear"`.
+    /// The name the endf crate uses, e.g. `"linear-linear"`.
     pub fn name(self) -> &'static str {
         match self {
             Interpolation::Histogram => "histogram",

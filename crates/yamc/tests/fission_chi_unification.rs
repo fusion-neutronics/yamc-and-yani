@@ -4,7 +4,7 @@
 //!
 //! A subcritical U235 sphere (1 MeV point source, 5 cm) so fission fires
 //! heavily. Prints the per-bin flux spectrum + integrated flux. yamc-CPU is the
-//! OpenMC-validated reference; this captures its spectrum so a pre-vs-post-Stage-B
+//! reference; this captures its spectrum so a pre-vs-post-Stage-B
 //! run confirms the fission-chi migration preserves the spectrum (statistical),
 //! and (with a GPU) checks GPU-vs-CPU agreement now that both sample the fission
 //! chi through the flat path. Run:
@@ -129,7 +129,7 @@ fn cpu_u235_fission_spectrum_matches_baseline() {
             c[i] / total * 100.0
         );
     }
-    // Pre-Stage-B (OpenMC-validated) CPU integrated flux baseline, captured by
+    // Pre-Stage-B CPU integrated flux baseline, captured by
     // stashing the fission-chi migration and re-running (15.524; post-migration
     // 15.463, a 0.4% MC-noise shift). 5% band: well above MC noise at 200k
     // histories, below a real spectrum shift.

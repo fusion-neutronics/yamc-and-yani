@@ -54,9 +54,9 @@ impl Nuclide {
             .unwrap_or(0.0);
         let xs_inelastic = (xs_scattering - xs_elastic).max(0.0);
         // `xs_absorption` is `FastXSGrid::lookup`'s disappearance PARTIAL, which
-        // already excludes fission (the four partials sum to the total). OpenMC
-        // writes `capture *= (micro.absorption - micro.fission)` because ITS
-        // absorption includes fission; importing that expression here would
+        // already excludes fission (the four partials sum to the total).
+        // Scaling capture by `absorption - fission`, which is right for an
+        // absorption that includes fission, would here
         // subtract fission a second time, clamping in-band capture to zero for
         // every nuclide whose fission exceeds its capture. In-band that would
         // make a capture tally read zero and an absorption tally (built as
@@ -770,8 +770,7 @@ impl Nuclide {
     /// partials sum to the (URR-adjusted) total, so a single uniform `xi2`
     /// partitions the channels with the same marginal probabilities the
     /// two-step `sample_reaction_type` + `sample_scattering_constituent`
-    /// selection produces (OpenMC parity preserved; only the draw's cumulative
-    /// ordering changes).
+    /// selection produces (only the draw's cumulative ordering changes).
     ///
     /// Fast path only: returns `None` when `temperature` has no `fast_xs` grid
     /// or the total cross-section vanishes. The transport caller falls back to

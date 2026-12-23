@@ -4,10 +4,10 @@
 //!
 //! Runs the production CPU neutron transport on single-isotope Cr52/Mn55/Mo98
 //! spheres + an SS316 sphere (14 MeV point source, 20 cm sphere) and asserts
-//! the integrated flux stays within 5% of the pre-refactor, OpenMC-validated
-//! CPU baseline. The pre-refactor CPU matched OpenMC; this confirms routing
-//! elastic through the shared samplers preserves that agreement (the
-//! OpenMC-regression localizer for the GPU multi-isotope epithermal residual on
+//! the integrated flux stays within 5% of the pre-refactor
+//! CPU baseline. This confirms routing
+//! elastic through the shared samplers preserves that result (the
+//! localizer for the GPU multi-isotope epithermal residual on
 //! alloys: a break here would mean the elastic orchestration is its cause). Prints the full spectrum with `--nocapture`.
 //! Self-skips when the cached isotope data is absent (e.g. CI).
 
@@ -144,7 +144,7 @@ fn report(name: &str, comp: &[(&str, f64)], density: f64, baseline_sum: f64) {
             frac * 100.0
         );
     }
-    // Pre-refactor (OpenMC-validated) CPU integrated flux. A 5% band is far
+    // Pre-refactor CPU integrated flux. A 5% band is far
     // above the ~0.15% Monte-Carlo noise at 400k histories but well below a
     // real spectrum shift, so it catches a broken elastic orchestration.
     let ratio = total_c / baseline_sum;

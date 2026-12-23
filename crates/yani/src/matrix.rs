@@ -1729,8 +1729,7 @@ mod tests {
     fn fold_at_a_tabulated_energy_reproduces_that_yield_vector_exactly() {
         // A delta spectrum on a tabulated point must select that point's
         // vector alone. With the delta at 0.0253 eV this is bit-identical to
-        // the single-energy `yields.first()` choice, which also pins equivalence
-        // to OpenMC's ConstantFissionYieldHelper default without a mode knob.
+        // the single-energy `yields.first()` choice.
         let chain = two_energy_fission_chain();
         let names = vec!["B".to_string(), "C".to_string(), "U".to_string()];
         let rate = 1e-5;

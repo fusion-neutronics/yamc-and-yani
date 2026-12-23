@@ -2,9 +2,8 @@
 //!
 //! A fission releases photons from the fission products' decay as well as
 //! promptly, and an evaluation's prompt photon production does not include them.
-//! OpenMC covers this by scaling fission photon production by
-//! `f(E) = (prompt_photons(E) + delayed_photons(E)) / prompt_photons(E)`
-//! (`settings::delayed_photon_scaling`, on by default, `physics.cpp`).
+//! They are covered by scaling fission photon production by
+//! `f(E) = (prompt_photons(E) + delayed_photons(E)) / prompt_photons(E)`.
 //!
 //! Both terms come from ENDF MF=1/MT=458 and are `Function1D` objects, so they
 //! are NOT always polynomials. Across ENDF/B-VIII.1, 79 of 557 nuclides carry
@@ -83,10 +82,9 @@ impl ReleaseFunction {
         Ok(Self::LinLinTable { x, y })
     }
 
-    /// Evaluate at incident energy `e`, matching OpenMC's `Function1D` call.
+    /// Evaluate at incident energy `e`.
     ///
-    /// Off the ends the table is held flat, which is what OpenMC's `Tabulated1D`
-    /// does outside its range.
+    /// Off the ends the table is held flat.
     pub fn eval(&self, e: f64) -> f64 {
         match self {
             // Horner, so a high-order term cannot lose the low-order ones.

@@ -8,9 +8,7 @@
 //!
 //! INSIDE a band it takes `u.capture` / `u.absorption` from the URR sample. The
 //! pitfall there is deriving capture as `(xs_absorption - xs_fission).max(0.0)`.
-//! That is OpenMC's expression but not OpenMC's input: `nuclide.cpp` computes
-//! `capture *= (micro.absorption - micro.fission)` on an absorption that INCLUDES
-//! fission, whereas `FastXSGrid::lookup` returns a disappearance partial that
+//! That is right for an absorption that INCLUDES fission, whereas `FastXSGrid::lookup` returns a disappearance partial that
 //! excludes it (its four partials sum to the total). Applied to that partial,
 //! in-band capture clamps to zero for every nuclide whose fission exceeds its
 //! capture (U235 at 10 keV: absorption 1.06 b against fission 2.91 b), an MT 102
@@ -18,8 +16,7 @@
 //! macro_fission` -- reports just the fission rate, the two agreeing to every
 //! digit. The transport side has the same pitfall.
 //!
-//! The convention is OpenMC's: `micro.absorption = capture + fission`
-//! (`nuclide.cpp`), scored as `macro_xs().absorption * flux`, so MT 27 includes
+//! The convention is `absorption = capture + fission`, so MT 27 includes
 //! fission and MT 102 is the library's own radiative-capture column.
 
 use std::collections::HashMap;

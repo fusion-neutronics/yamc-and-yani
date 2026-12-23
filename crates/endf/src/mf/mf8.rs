@@ -60,9 +60,8 @@ pub struct FissionYields {
     pub nn: i64,
     pub nfp: i64,
     /// LE for the first energy (the HEAD holds LE+1), the interpolation
-    /// scheme from the previous energy for the rest. The format overloads the
-    /// same field, and so does the Python reader, which keys it `LE` on the
-    /// first entry and `I` on the others.
+    /// scheme from the previous energy (I) for the rest. The format overloads
+    /// the same field.
     pub le_or_interpolation: i64,
     pub products: Vec<FissionProduct>,
 }
@@ -177,7 +176,7 @@ pub struct DiscreteCovariance {
     pub nerp: i64,
     pub ek: Vec<f64>,
     /// Packed upper-triangular covariance; the format's packing order is not
-    /// unpacked here, matching the Python reader.
+    /// unpacked here.
     pub fkk: Vec<f64>,
 }
 
@@ -192,9 +191,8 @@ fn pair(values: &[f64], i: usize) -> WithUncertainty {
 ///
 /// MF=8 MT=457 discrete records are written with NT = 6 or NT = 12 depending
 /// on whether the internal conversion coefficients were evaluated, and the two
-/// lengths appear within a single spectrum. The Python reader slices, so a
-/// missing coefficient comes back as an empty tuple rather than as a zero;
-/// this keeps that distinction.
+/// lengths appear within a single spectrum. A missing coefficient is therefore
+/// kept distinct from a zero.
 fn opt_pair(values: &[f64], i: usize) -> Option<WithUncertainty> {
     (values.len() >= i + 2).then(|| pair(values, i))
 }

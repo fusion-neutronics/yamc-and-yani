@@ -15,8 +15,8 @@ the variance is reduced.
 
 Weight windows are checked at collisions and, under surface tracking, as
 particles enter window voxels (see [where windows are
-checked](#where-windows-are-checked)). They run on the CPU only
-(``compute='gpu'`` refuses a model carrying them). They compose with the rest
+checked](#where-windows-are-checked)). ``compute='gpu'`` runs neutron windows
+checked at collisions only (see [On the GPU](#on-the-gpu)). They compose with the rest
 of the ``variance_reduction`` list; see [Models](models.md) for that list and
 for survival biasing.
 
@@ -1507,9 +1507,12 @@ mesh run analog.
 
 Three things also print a warning, whatever the ``verbose`` setting:
 
-- **The split budget.** A history stops splitting once it has made 10,000
-  split copies. The tallies stay unbiased, but what the history reaches last
-  gets fewer, heavier particles. A few such histories is normal and there is
+- **The split budget.** A history stops splitting once it holds 10,000 split
+  copies: the copies it has made, less the particles weight-window roulette has
+  killed. So a history that splits on the way into a shield and is rouletted on
+  the way back can still split where it arrives too heavy. The tallies stay
+  unbiased, but what the history reaches last gets fewer, heavier particles.
+  A few such histories is normal and there is
   nothing to change: with DeGVR windows on 3D concrete, steel and air models,
   up to 1.5% of histories reached the budget, and a budget a hundred times
   larger cut the deepest tally's error per history by up to a quarter but
@@ -2088,6 +2091,47 @@ its source's importance in place of the arithmetic one (as CADIS takes it)
 gave the same spread and nearly twice the reported error, so the
 arithmetic mean stays.
 
+## On the GPU
+
+``compute='gpu'`` plays neutron windows checked at collisions, as the CPU
+does there: below the weight floor or at or below the window a neutron plays
+roulette, and above it it splits into copies of the same state, each on its
+own random-number stream. Copies beyond the kernel's four in-thread slots go
+to the device bank and finish in later launches, still counted in their own
+history's variance. The bank holds 16 copies per source neutron; a copy with
+no room left stays with its parent, which keeps its weight, as the CPU leaves
+a particle whole once its split budget is spent. No weight is lost either
+way, so the tallies stay unbiased, though the windows can then gain less than
+on the CPU. The split budget counts each thread's copies rather than each
+history's, and a bank that is still not empty after 10,000 launches of copies
+stops the run with an error.
+
+What the kernel does not play is refused before the run, naming the setting
+to change: windows also checked between collisions (the default under
+surface tracking; set ``windows.checks = ["collision"]``), interpolated
+windows (``windows.interpolated = False``), direction lobes
+(``windows.direction_lobes = None``), photon windows, and
+``weight_window_maps=True``. The windows run on the neutron-only path, so
+they are refused beside secondary or decay photons, a photon source, and the
+device fission bank (``gpu_fission_bank=False`` runs fissile models without
+it). Scatters go unaimed on the GPU whatever ``scatter_aim`` says, as under
+delta tracking. A shutdown dose's windows run on the CPU only, and so does
+generating windows.
+
+<!-- doctest: skip -->
+```python
+windows = model.generate_weight_windows(max_runtime=(5, "min"))
+windows.checks = ["collision"]
+windows.interpolated = False
+windows.direction_lobes = None
+model.variance_reduction = [windows]
+result = model.simulate_transport(total_particles=10_000_000, compute="gpu")
+```
+
+Checked at collisions only, windows act less often than with the entry
+checks too, so expect a lower figure of merit than the same windows give on
+the CPU by default.
+
 ## Notes
 
 - With or without windows the tally means agree within statistics;
@@ -2101,8 +2145,6 @@ arithmetic mean stays.
 - A weight-window history can be expensive (it can process thousands of split
   copies), so a timed run stops on ``max_runtime`` at the end of a chunk and may
   overrun the budget by up to one chunk; read the run's measured ``elapsed``.
-- Both applying and generating windows are CPU only. ``compute='gpu'``
-  rejects a model carrying weight windows, and ``generate_weight_windows`` takes
-  a ``compute`` argument that accepts only ``'cpu'`` (the default). Generation is
-  ordinary transport under a window, so it cannot move to the GPU before the
-  kernels honour windows at all; asking for it raises ``ValueError`` saying so.
+- Generating windows is CPU only: ``generate_weight_windows`` takes a
+  ``compute`` argument that accepts only ``'cpu'`` (the default). Applying
+  them runs on the GPU in part (see [On the GPU](#on-the-gpu)).

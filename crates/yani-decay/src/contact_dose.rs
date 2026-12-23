@@ -23,8 +23,7 @@
 //! scatter in the slab and still arrive.
 //!
 //! This follows the FISPACT-II manual (UKAEA-CCFE-RE(21)02, Appendix C.7.1) for
-//! the absorbed-air quantity. For photon lines it matches what OpenMC's
-//! `Material.get_photon_contact_dose_rate` computes. A continuum is integrated
+//! the absorbed-air quantity. A continuum is integrated
 //! exactly under its evaluated interpolation law.
 //!
 //! Two things it does not model: bremsstrahlung from decay electrons, which

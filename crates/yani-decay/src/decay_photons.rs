@@ -157,7 +157,7 @@ pub fn apply_time_correction(
         // every corrected step is identically zero. The tally collapses the
         // absent parent dimension to a single bin, so n_total_bins ==
         // n_scores * n_em_bins. Return zeros shaped like a normal result rather
-        // than erroring, matching OpenMC's D1S.
+        // than erroring.
         if !n_total_bins.is_multiple_of(n_scores) {
             return Err(format!(
                 "Total bins ({}) is not evenly divisible by scores ({})",

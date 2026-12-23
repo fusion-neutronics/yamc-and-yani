@@ -1,7 +1,7 @@
 """A point source sitting exactly on a surface.
 
-A particle born on a surface belongs to the cell it is heading into, as in
-OpenMC. Its position alone cannot say which: a CSG point on a surface is in
+A particle born on a surface belongs to the cell it is heading into.
+Its position alone cannot say which: a CSG point on a surface is in
 neither half-space, so the particle was lost at birth, and a mesh point on a
 facet was put on one side of it whatever the particle's direction, so the
 particles heading the other way carried the wrong material until their next

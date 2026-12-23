@@ -122,7 +122,7 @@ def test_the_transmutation_surface_is_intact():
 
 
 def test_the_readback_gate_is_on_this_wheel_too():
-    """The pair that replaced the Python reader, on the wheel that also writes.
+    """The pair that reads a conversion back, on the wheel that also writes.
 
     A conversion is checked by reading it back, and these two bind the real
     Rust loaders so the gate is the consumer rather than a second
