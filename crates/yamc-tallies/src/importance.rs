@@ -58,14 +58,47 @@ struct Entry {
 /// [`HistoryLedger::uncounted`]).
 const NO_BIN: u32 = u32::MAX;
 
+/// The most entries one history's ledger holds (about 235 MB of them).
+///
+/// A ledger keeps an entry for every bin each of its history's tracks
+/// enters, until the history ends. Split budgets bound the copies a history
+/// holds at once, not those it makes: on a density-ramp generation for a
+/// 5 m aluminium rod, a history whose splitting and roulette churned through
+/// over a million copies, each crossing hundreds of bins, held a ledger of
+/// about 30 GB, and the kernel killed the run. Past this many entries a
+/// track enters no new bin: its scores go to its latest entry, so every
+/// entry before it still receives them, and only the bins entered after go
+/// without that history's share of weight and score.
+pub const MAX_LEDGER_ENTRIES: usize = 1 << 22;
+
 /// One history's ledger, kept by a transport thread and reused from history
 /// to history.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct HistoryLedger {
     entries: Vec<Entry>,
+    /// The most entries it holds ([`MAX_LEDGER_ENTRIES`]).
+    limit: usize,
+}
+
+impl Default for HistoryLedger {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            limit: MAX_LEDGER_ENTRIES,
+        }
+    }
 }
 
 impl HistoryLedger {
+    /// A ledger that holds at most `limit` entries.
+    #[cfg(test)]
+    fn with_limit(limit: usize) -> Self {
+        Self {
+            entries: Vec::new(),
+            limit,
+        }
+    }
+
     /// Record that a track whose latest entry is `previous` (or
     /// [`NO_ENTRY`]) entered `bin` with `weight`; returns the new entry,
     /// which the track carries from here on.
@@ -76,7 +109,8 @@ impl HistoryLedger {
 
     /// Record that a track whose latest entry is `previous` entered `bin`
     /// heading in unit `direction` with `weight` (`into_bin` false: it was
-    /// in `bin` already and turned to `direction`); returns the new entry.
+    /// in `bin` already and turned to `direction`); returns the new entry,
+    /// or `previous` when the ledger is full (see [`MAX_LEDGER_ENTRIES`]).
     #[inline]
     pub fn enter_toward(
         &mut self,
@@ -86,6 +120,9 @@ impl HistoryLedger {
         into_bin: bool,
         weight: f64,
     ) -> u32 {
+        if self.entries.len() >= self.limit {
+            return previous;
+        }
         let counted = self
             .entries
             .get(previous as usize)
@@ -108,8 +145,12 @@ impl HistoryLedger {
     /// of a particle whose first copy is counted, so a bin is judged by the
     /// particles that entered it, not by their copies. Returns the node the
     /// track carries as its latest entry; it is no bin's entry and passes
-    /// its scores on to `previous`.
+    /// its scores on to `previous`. A full ledger (see
+    /// [`MAX_LEDGER_ENTRIES`]) returns `previous` itself.
     pub fn uncounted(&mut self, previous: u32) -> u32 {
+        if self.entries.len() >= self.limit {
+            return previous;
+        }
         let id = self.entries.len() as u32;
         self.entries.push(Entry {
             bin: NO_BIN,
@@ -539,6 +580,25 @@ impl ImportanceState {
 #[cfg(test)]
 mod tests {
     use super::{HistoryLedger, ImportanceState, ImportanceTally, NO_ENTRY};
+
+    #[test]
+    fn a_full_ledger_credits_its_latest_entry_and_grows_no_further() {
+        let mut ledger = HistoryLedger::with_limit(2);
+        let a = ledger.enter(NO_ENTRY, 0, 1.0);
+        let b = ledger.enter(a, 1, 0.5);
+        // Full: entering bin 2 keeps the track on its latest entry, and a
+        // copy of it shares that entry.
+        assert_eq!(ledger.enter(b, 2, 0.25), b);
+        assert_eq!(ledger.uncounted(b), b);
+        ledger.credit(b, 0, 4.0);
+        let mut tally = ImportanceTally::new(3);
+        ledger.finish(&mut tally);
+        // Every entry before the cap still gets the score; bin 2 gets
+        // nothing from this history.
+        assert_eq!(tally.score[0], vec![4.0, 4.0, 0.0]);
+        assert_eq!(tally.weight, vec![1.0, 0.5, 0.0]);
+        assert_eq!(tally.entries, vec![1, 1, 0]);
+    }
 
     #[test]
     fn a_state_credits_only_its_tallies_and_enters_each_bin_once() {
