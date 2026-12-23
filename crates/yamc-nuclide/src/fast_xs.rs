@@ -47,7 +47,7 @@ use crate::fission_photon::FissionPhotonRelease;
 use crate::nuclide::{flatten_row_major, is_fission_mt, FastXSGrid};
 use crate::particle_type::ParticleType;
 use crate::reaction::Reaction;
-use crate::synthesis::{non_elastic_scattering, on_grid, synthesize, FISSION_MTS, SYNTHETIC_MTS};
+use crate::synthesis::{is_partial, non_elastic_scattering, on_grid, synthesize, FISSION_MTS};
 
 /// Whether a reaction puts a neutron into the transport.
 ///
@@ -120,15 +120,16 @@ impl FastXSGrid {
         mts.sort_unstable();
 
         // The partials, on the full grid: every MT except the synthesised
-        // sums. Redundant rows STAY (MT 16 beside its own MT 875 to 890): the
+        // sums and the converter's own sums of levels ([`is_partial`]). Other
+        // redundant rows STAY (MT 16 beside its own MT 875 to 890): the
         // double-count defence inside the sums is the summation rules, not the
         // flag, and the two are not the same set.
         let mut partials: BTreeMap<i32, Vec<f64>> = BTreeMap::new();
         for &mt in &mts {
-            if SYNTHETIC_MTS.contains(&mt) {
+            let reaction = &reactions[&mt];
+            if !is_partial(mt, reaction.redundant) {
                 continue;
             }
-            let reaction = &reactions[&mt];
             partials.insert(
                 mt,
                 on_grid(
@@ -515,6 +516,24 @@ mod tests {
             built.energy.shares_with(&g),
             "the grid is shared, not copied"
         );
+    }
+
+    /// Li7's MT 33 is the converter's sum of the levels that break up into a
+    /// triton, kept so a rate of (n,n't) can be tallied. The levels are in the
+    /// total already, so the sum must not be added to it again.
+    #[test]
+    fn a_sum_of_breakup_levels_is_not_in_the_total() {
+        let g = grid();
+        let n = g.len();
+        let mut reactions: HashMap<i32, Arc<Reaction>> = HashMap::new();
+        reactions.insert(2, reaction(2, vec![10.0; n], 0, &g, false, neutron_out()));
+        reactions.insert(52, reaction(52, vec![1.0; 2], 2, &g, false, neutron_out()));
+        reactions.insert(53, reaction(53, vec![0.5; 2], 2, &g, false, neutron_out()));
+        reactions.insert(33, reaction(33, vec![1.5; 2], 2, &g, true, neutron_out()));
+
+        let built = FastXSGrid::build(&g, &reactions, None, "test").unwrap();
+        assert_eq!(built.scatter_mt_numbers, vec![2, 52, 53]);
+        assert_eq!(built.xs[3], [11.5, 0.0, 11.5, 0.0]);
     }
 
     #[test]
