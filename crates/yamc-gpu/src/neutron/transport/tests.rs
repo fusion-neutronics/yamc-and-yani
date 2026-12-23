@@ -1641,7 +1641,10 @@ fn cpu_gpu_equivalence_survival_roulette() {
 /// stack and nothing spills to the bank, which this single launch would not
 /// drain. Splits and roulettes are integer PCG and f64 compare, divide and
 /// select on planes, so the GPU and CPU twins agree bit for bit; a run
-/// without the windows confirms they changed the histories.
+/// without the windows confirms they changed the histories. A second pair of
+/// runs holds each history to one split copy: a history splits again only
+/// once window roulette has killed one of its particles and given the copy's
+/// place back, so the twins must count that alike.
 #[test]
 fn cpu_gpu_equivalence_weight_windows() {
     use crate::neutron::variance_reduction::NeutronWeightWindows;
@@ -1686,20 +1689,22 @@ fn cpu_gpu_equivalence_weight_windows() {
     }
     let n_surf = surface_types.len();
     let n_cell = cell_aabbs.len() / 6;
-    let windows = VarianceReductionInputs::off().with_weight_windows(&NeutronWeightWindows {
-        // Two voxels along x over the cube: [0, 1) and [1, 2).
-        mesh: [
-            0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 1.0, 0.5, 0.5, 1.0, 2.0, 2.0, 2.0, 1.0, 1.0,
-        ],
-        edges: vec![-f64::MAX, f64::MAX],
-        lower: vec![0.3, 0.6],
-        upper: vec![0.8, 1.5],
-        survival_factor: 3.0,
-        max_split: 2,
-        weight_floor: 1e-38,
-        split_budget: 10_000,
-    });
-    let run = |vr: &VarianceReductionInputs| {
+    let windows = |split_budget| {
+        VarianceReductionInputs::off().with_weight_windows(&NeutronWeightWindows {
+            // Two voxels along x over the cube: [0, 1) and [1, 2).
+            mesh: [
+                0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 1.0, 0.5, 0.5, 1.0, 2.0, 2.0, 2.0, 1.0, 1.0,
+            ],
+            edges: vec![-f64::MAX, f64::MAX],
+            lower: vec![0.3, 0.6],
+            upper: vec![0.8, 1.5],
+            survival_factor: 3.0,
+            max_split: 2,
+            weight_floor: 1e-38,
+            split_budget,
+        })
+    };
+    let run = |vr: &VarianceReductionInputs, xs_a: &[f64]| {
         run_equiv(
             &ctx,
             seeds.clone(),
@@ -1714,14 +1719,14 @@ fn cpu_gpu_equivalence_weight_windows() {
             vec![0u32; n_cell + 1],
             log_grid.clone(),
             xs_e_per_mat.clone(),
-            xs_a_per_mat.clone(),
+            xs_a.to_vec(),
             vec![12.0],
             4,
             500,
             vr,
         )
     };
-    let (gpu, cpu) = run(&windows);
+    let (gpu, cpu) = run(&windows(10_000), &xs_a_per_mat);
     assert_eq!(
         gpu.n_spilled_secondaries, 0,
         "a split copy spilled to the bank"
@@ -1736,11 +1741,23 @@ fn cpu_gpu_equivalence_weight_windows() {
         cpu.max_pend_depth >= 2,
         "window splits never stacked two copies"
     );
-    let (plain, _) = run(&VarianceReductionInputs::off());
+    let (plain, _) = run(&VarianceReductionInputs::off(), &xs_a_per_mat);
     assert_ne!(
         gpu.absorption_per_cell_energy(),
         plain.absorption_per_cell_energy(),
         "the windows left every history as it was"
+    );
+    // A tenth of the absorption, so a history collides often enough to be
+    // rouletted and then to split again.
+    let xs_a_scarce: Vec<f64> = std::iter::repeat_n(1.0, n_grid).collect();
+    let (gpu_one, cpu_one) = run(&windows(1), &xs_a_scarce);
+    assert_eq!(gpu_one.n_spilled_secondaries, 0, "a split copy spilled");
+    assert_gpu_cpu_equiv(&gpu_one, &cpu_one, n);
+    let (gpu_many, _) = run(&windows(10_000), &xs_a_scarce);
+    assert_ne!(
+        gpu_one.absorption_per_cell_energy(),
+        gpu_many.absorption_per_cell_energy(),
+        "a budget of one held copy changed no history"
     );
 }
 

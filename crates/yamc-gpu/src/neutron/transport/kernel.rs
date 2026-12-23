@@ -2365,8 +2365,10 @@ pub(crate) fn multi_cell_transport_kernel(
     let mut pend_dz = Array::<f64>::new(PEND_SLOTS);
     let mut pend_w = Array::<f64>::new(PEND_SLOTS);
     let mut pend_n = 0u32;
-    // Weight-window split copies this history has made, against the split
-    // budget per history (`vr_params[7]`), as the CPU's bank counts them.
+    // Weight-window split copies this history holds, against the split
+    // budget per history (`vr_params[7]`), as the CPU's bank counts them:
+    // each copy made adds one, and each particle a window or floor roulette
+    // kills gives one back.
     let mut ww_splits = 0u32;
     // Per-thread base into the global spill buffers. `spill_cap` is comptime,
     // so this is a constant stride multiply. `usize` to match the kernel's
@@ -6033,6 +6035,7 @@ pub(crate) fn multi_cell_transport_kernel(
                                 weight = weight_cutoff_roulette(weight, ww_survive, d_ww.xi);
                                 if weight == 0.0 {
                                     alive = 0u32;
+                                    ww_splits = ww_splits.saturating_sub(1u32);
                                 }
                             }
                             if ww_copies >= 2u32 {

@@ -23,7 +23,7 @@
 //!     `[1]` `weight_cutoff`; `[2]` `weight_survive`.
 //!   - `[3]` weight windows on or off. With them off the buffer ends here.
 //!   - `[4]` `survival_factor`, `[5]` `max_split`, `[6]` `weight_floor`,
-//!     `[7]` the split budget per history (copies), `[8]` the number of
+//!     `[7]` the split budget per history (copies held), `[8]` the number of
 //!     energy groups `G`, `[9]` the number of voxels `V`.
 //!   - `[10..25)` the window mesh, packed as a rectangular tally mesh is:
 //!     `lower_left[3]`, `upper_right[3]`, `inv_width[3]`, `width[3]`,
@@ -84,7 +84,8 @@ pub struct NeutronWeightWindows {
     pub survival_factor: f64,
     pub max_split: u32,
     pub weight_floor: f64,
-    /// The most split copies one history may make (the CPU's
+    /// The most split copies one history may hold: the copies it has made,
+    /// less the particles window roulette has killed (the CPU's
     /// `WW_SPLIT_BUDGET_PER_HISTORY`).
     pub split_budget: u32,
 }
@@ -198,8 +199,8 @@ pub fn window_group(params: &[f64], energy: f64) -> Option<usize> {
 }
 
 /// The action of the windows in `params` on a particle in voxel `voxel`
-/// (`None` outside the mesh) with `energy` and `weight`, whose history has
-/// made `splits` copies so far.
+/// (`None` outside the mesh) with `energy` and `weight`, whose history holds
+/// `splits` split copies (made, less those window roulette killed).
 pub fn window_action(
     params: &[f64],
     voxel: Option<usize>,
