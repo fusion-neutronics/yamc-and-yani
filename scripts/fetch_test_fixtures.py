@@ -22,6 +22,7 @@ Usage::
     python scripts/fetch_test_fixtures.py --force          # re-download everything
     python scripts/fetch_test_fixtures.py --print-release  # print the current release id
     python scripts/fetch_test_fixtures.py --release 2026-12-10  # a staged release
+    python scripts/fetch_test_fixtures.py --hold-pointer   # resolve endf-b8.1 to the staged release
 
 A cached file whose sha256 matches the manifest is left alone, so re-running
 is cheap: the pointer is one request, the manifest is read back from the cache
@@ -43,6 +44,15 @@ reads the fixtures against the staged release; promote it by moving
 check its manifest against, so the manifest is taken as the origin serves it,
 checked for naming this library, release and format, and its sha256 printed
 to compare with the one the publish reported.
+
+The yani wheel's tests read no fixtures: they set ``endf-b8.1`` and download
+through the package, which asks ``latest.json``. ``--hold-pointer`` points
+them at the staged release too. It files the staged release's pointer where
+the release cache keeps the pointer it fetched, ``latest.<window>.json``
+beside the library's release folders, for this hour's window and the next,
+and the cache uses a held pointer in place of asking the origin. With no
+staged release named it does nothing, so the keyword resolves as it does for
+a user.
 """
 
 from __future__ import annotations
@@ -372,6 +382,28 @@ def staged_pointer(release: str) -> tuple[dict, bytes]:
     return pointer, payload
 
 
+# The release cache files a pointer it fetched as latest.<window>.json, the
+# window being the hour it was fetched in, and uses it instead of asking the
+# origin while its clock is in that window (pointer_window and
+# held_pointer_name in crates/yamc-nuclide/src/storage/release.rs).
+POINTER_WINDOW_SECONDS = 3600
+
+
+def hold_pointer(pointer: dict, cache: pathlib.Path) -> list[pathlib.Path]:
+    """File ``pointer`` as the release cache's held pointer for this window
+    and the next, so a run that starts within the next hour resolves the
+    library to its release without asking for ``latest.json``. Two windows,
+    so a run that starts just before the hour turns still finds one."""
+    window = int(time.time()) // POINTER_WINDOW_SECONDS
+    payload = json.dumps(pointer, sort_keys=True).encode()
+    held = []
+    for w in (window, window + 1):
+        dest = cache / LIBRARY / f"latest.{w}.json"
+        write_atomically(dest, payload)
+        held.append(dest)
+    return held
+
+
 def release_files(
     pointer: dict, cache: pathlib.Path, check: bool, fetched: bytes | None = None
 ) -> dict:
@@ -523,9 +555,29 @@ def main() -> int:
         help=f"a staged release to fetch instead of the one latest.json names "
         f"(default: ${RELEASE_ENV}, if set)",
     )
+    parser.add_argument(
+        "--hold-pointer",
+        action="store_true",
+        help=f"make {LIBRARY} resolve to the staged release in the release cache "
+        f"for the next hour, and exit; nothing to do when no staged release is named",
+    )
     args = parser.parse_args()
 
     staged = chosen_release(args.release)
+    if args.hold_pointer:
+        if staged is None:
+            print(f"no staged release named: {LIBRARY} resolves through latest.json")
+            return 0
+        release, source = staged
+        pointer, _ = staged_pointer(release)
+        if pointer["format_version"] not in FORMAT_VERSIONS:
+            raise SystemExit(
+                f"release {release} is at format_version {pointer['format_version']}, "
+                f"and this build reads {FORMAT_VERSIONS}"
+            )
+        for path in hold_pointer(pointer, cache_root()):
+            print(f"{LIBRARY} resolves to release {release} (from {source}) through {path}")
+        return 0
     if staged is not None:
         release, source = staged
         if args.print_release:
