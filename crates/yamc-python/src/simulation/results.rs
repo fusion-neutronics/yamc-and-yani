@@ -1438,8 +1438,11 @@ impl PyTransportResults {
     /// ``tally_undersampled`` for each tally whose scored bins show signs of
     /// under-sampling (a variance of the variance above 0.10, or a large-score
     /// tail slope below 3): a few large scores carry them, and their means can
-    /// sit well below the truth however small their errors look. A run
-    /// without windows gets only these, suggesting windows. An empty list for
+    /// sit well below the truth however small their errors look. With one,
+    /// ``arrive_too_heavy`` and ``unchecked_heavy_crossings`` are warnings
+    /// even where few checks see them: rare heavy arrivals are a likely
+    /// source of the large scores. A run without windows gets only these,
+    /// suggesting windows. An empty list for
     /// combined, reloaded or transmutation-step results.
     fn diagnose<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
         // Only one run's own results: combined and reloaded ones carry no
@@ -1449,9 +1452,8 @@ impl PyTransportResults {
         } else {
             Vec::new()
         };
-        self.weight_window_findings
+        yamc::ww_diagnose::with_tallies(&self.weight_window_findings, &tallies)
             .iter()
-            .chain(&tallies)
             .map(|f| finding_dict(py, f))
             .collect()
     }

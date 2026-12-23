@@ -1422,6 +1422,31 @@ pub fn check_tallies(
     out
 }
 
+/// The run's findings `run` followed by its tallies' `tallies`, with heavy
+/// arrivals raised to warnings when a tally is under-sampled.
+/// `arrive_too_heavy` and `unchecked_heavy_crossings` weigh their bins by
+/// their share of the checks, so rare arrivals there are only info; but a
+/// few particles far above their windows are what carry an under-sampled
+/// tally's large scores, so with `tally_undersampled` they are the lead.
+pub fn with_tallies(run: &[Finding], tallies: &[Finding]) -> Vec<Finding> {
+    let undersampled = tallies.iter().any(|f| f.code == "tally_undersampled");
+    run.iter()
+        .cloned()
+        .map(|mut f| {
+            let heavy = f.code == "arrive_too_heavy" || f.code == "unchecked_heavy_crossings";
+            if undersampled && heavy && f.severity == Severity::Info {
+                f.severity = Severity::Warning;
+                f.message.push_str(
+                    " A tally is under-sampled (tally_undersampled), and rare particles far \
+                     above their windows are a likely source of its large scores.",
+                );
+            }
+            f
+        })
+        .chain(tallies.iter().cloned())
+        .collect()
+}
+
 /// Particles the model transports and its tallies score, that none of the
 /// windows is for (`particles_without_windows`): they run analog. `needed`
 /// is what generation would make windows for (see
@@ -2062,7 +2087,10 @@ fn check_map(ww: &WeightWindowBounds, m: &WeightWindowMap) -> Vec<Finding> {
                 .suggest(
                     "A finer window mesh there, smoother windows, or (for streaming paths) \
                      checks as particles cross voxels: entry checks (the default under surface \
-                     tracking) with a lower crossing_factor, or exit checks too.",
+                     tracking) with a lower crossing_factor, or exit checks too. Where windows \
+                     fall through a thick shield faster than one split can follow, a larger \
+                     max_split (100) lets each check correct more; it can cost elsewhere, so \
+                     compare runs.",
                 )
                 .value("bins", heavy.len() as f64)
                 .value("check_share", share)
@@ -2134,6 +2162,40 @@ mod tests {
 
     fn codes(f: &[Finding]) -> Vec<&str> {
         f.iter().map(|f| f.code.as_str()).collect()
+    }
+
+    #[test]
+    fn heavy_arrivals_are_warnings_when_a_tally_is_undersampled() {
+        let run = vec![
+            Finding::new(
+                "arrive_too_heavy",
+                Severity::Info,
+                Some(ParticleType::Neutron),
+            ),
+            Finding::new("unchecked_heavy_crossings", Severity::Info, None),
+            Finding::new("arrive_too_light", Severity::Info, None),
+        ];
+        let undersampled = vec![Finding::new("tally_undersampled", Severity::Warning, None)];
+        let severities = |f: &[Finding]| f.iter().map(|f| f.severity).collect::<Vec<_>>();
+
+        // Without an under-sampled tally the run's findings pass unchanged.
+        let quiet = with_tallies(&run, &[]);
+        assert_eq!(quiet, run);
+
+        let both = with_tallies(&run, &undersampled);
+        assert_eq!(
+            codes(&both),
+            [
+                "arrive_too_heavy",
+                "unchecked_heavy_crossings",
+                "arrive_too_light",
+                "tally_undersampled"
+            ]
+        );
+        use Severity::{Info, Warning};
+        assert_eq!(severities(&both), [Warning, Warning, Info, Warning]);
+        assert!(both[0].message.contains("tally_undersampled"));
+        assert!(!both[2].message.contains("tally_undersampled"));
     }
 
     /// A steel ball in a void sphere, under a 8x8x8 box of 5 cm window voxels
