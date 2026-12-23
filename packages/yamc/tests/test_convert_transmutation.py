@@ -94,7 +94,7 @@ def test_the_output_carries_its_provenance(converted):
     manifest = json.loads((out / "manifest.json").read_text())
     assert manifest["library"] == "endf-b8.1"
     assert manifest["data_version"] == "2026-08-09.1"
-    assert manifest["format_version"] == 2
+    assert manifest["format_version"] == 3
     assert set(manifest["subsections"]) == {"decay", "reactions", "fission_yields"}
 
     for subsection in ("decay", "reactions", "fission_yields"):
