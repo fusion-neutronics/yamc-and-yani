@@ -39,11 +39,10 @@ Compton data at 350 MB instead of 25 MB. The pin is recorded with its reason so
 it can be revisited if that stops being true. Newer is not the same as different.
 
 A second, independent route exists as a check. `tools/convert_photon_data.py`
-rebuilds the same values from the HDF5 that OpenMC ships in its Python package
-(`openmc/data`), and compares rather than writing a rival copy:
+rebuilds the same values from an HDF5 copy of the tables, and compares rather than writing a rival copy:
 
 ```sh
-python tools/convert_photon_data.py --from <site-packages>/openmc/data
+python tools/convert_photon_data.py --from <directory holding the HDF5 files>
 ```
 
 The two agree line for line. That agreement is what establishes the HDF5 held
