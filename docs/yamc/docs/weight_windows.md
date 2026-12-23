@@ -1525,9 +1525,14 @@ Three things also print a warning, whatever the ``verbose`` setting:
   the windows split far more than the flux falls: they drop faster than the
   flux from voxel to voxel, or sit far below the source weight.
 - **The weight floor.** A particle below ``weight_floor`` plays a roulette with
-  the floor as its survival weight, which keeps the tallies unbiased; but a
-  floor that plays at all sits above some windows and overrides them there.
-  Keep ``weight_floor`` below every lower bound, as the default (1e-38) is.
+  the floor as its survival weight, which keeps the tallies unbiased. Where
+  the floor is below the particle's window, that roulette stands for the
+  window's own (which would raise the weight at most ``max_split`` times in
+  one step) and is counted with the window's roulettes: a weight can fall far
+  below its window between two checks. Where the floor is above the window it
+  overrides the window there, and only those roulettes count as
+  ``weight_floor_roulettes``. Keep ``weight_floor`` below every lower bound,
+  as the default (1e-38) is.
 - **No window acting at any collision**, for example energy bins that miss
   the source: the windows then do nothing.
 

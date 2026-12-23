@@ -2846,6 +2846,12 @@ pub(crate) fn apply_window_at<T: Tracker>(
     // `bounds_at` returned a window, so the bin is known.
     let bin = bin.unwrap_or_default();
     let w = particle.weight;
+    // Whether the floor reaches above this window, where it overrides it.
+    // Below the window, a weight under the floor is one the window would
+    // roulette anyway: the floor's roulette then stands for the window's
+    // (in one step, where the window's would raise the weight at most
+    // max_split times) and is counted as the window's.
+    let floor_above_window = ww.weight_floor > lower;
     // A photon an aimed scatter sent streaming toward a tally region is not
     // rouletted until its next collision: the windows cannot see where it
     // heads. Above its window it splits as any other, so one crossing
@@ -2855,9 +2861,10 @@ pub(crate) fn apply_window_at<T: Tracker>(
     }
     if let Some(map) = map {
         map.add(MapField::Checks, bin, 1);
-        // The weight floor plays before the window, so only a weight above
-        // it reaches the window's split or roulette.
-        if let Some((side, efolds)) = (w >= ww.weight_floor)
+        // The weight floor plays before the window, so where it is above the
+        // window only a weight above it reaches the window's split or
+        // roulette.
+        if let Some((side, efolds)) = (w >= ww.weight_floor || !floor_above_window)
             .then(|| log_distance_outside(w, lower, upper))
             .flatten()
         {
@@ -2876,9 +2883,18 @@ pub(crate) fn apply_window_at<T: Tracker>(
     if w < ww.weight_floor {
         let xi: f64 = rng.random();
         let survived = weight_cutoff_roulette(w, ww.weight_floor, xi);
-        particle_bank.record_ww_floor_roulette(survived.is_some());
+        if floor_above_window {
+            particle_bank.record_ww_floor_roulette(survived.is_some());
+        } else {
+            particle_bank.record_ww_roulette(survived.is_some());
+        }
         if let Some(map) = map {
-            map.add(MapField::WeightFloorEvents, bin, 1);
+            let field = match (floor_above_window, survived.is_some()) {
+                (true, _) => MapField::WeightFloorEvents,
+                (false, true) => MapField::RouletteSurvivals,
+                (false, false) => MapField::RouletteKills,
+            };
+            map.add(field, bin, 1);
         }
         match survived {
             Some(surviving_weight) => {
@@ -4539,7 +4555,9 @@ mod tests {
         hit(100.0, inside, &mut bank); // needs 20, capped at max_split: 9 copies
         hit(3.0, inside, &mut bank); // in its window
         hit(0.5, inside, &mut bank); // below it: roulette
-        let floored = hit(0.0099, inside, &mut bank); // below the floor: survives (p = 0.99)
+                                     // Below the floor, which is below the window: the floor's roulette,
+                                     // counted as the window's. Survives (p = 0.99).
+        let floored = hit(0.0099, inside, &mut bank);
         hit(3.0, [50.0, 5.0, 5.0], &mut bank); // outside the mesh: no window
         bank.finish_history(6);
         let c = bank.ww_counts();
@@ -4549,8 +4567,8 @@ mod tests {
         assert_eq!(c.no_window, 1);
         assert_eq!((c.split_events, c.split_copies), (2, 12));
         assert_eq!(c.splits_capped_at_max_split, 1);
-        assert_eq!(c.roulette_kills + c.roulette_survivals, 1);
-        assert_eq!(c.weight_floor_roulettes, 1);
+        assert_eq!(c.roulette_kills + c.roulette_survivals, 2);
+        assert_eq!(c.weight_floor_roulettes, 0);
         assert_eq!(c.weight_floor_kills, 0);
         assert!(floored.alive);
         assert_eq!(floored.weight, 0.01); // the floor is the survivor weight
@@ -4601,5 +4619,52 @@ mod tests {
         total.merge(&c);
         assert_eq!(total.histories, 6);
         assert_eq!(total.max_split_copies_per_history, made + 5);
+    }
+
+    #[test]
+    fn floor_roulettes_count_where_the_floor_is_above_the_window() {
+        use crate::track::NoOpTracker;
+        use crate::variance_reduction::WeightWindowBounds;
+        use yamc_particle::ParticleType;
+        use yamc_tallies::mesh::RegularRectangularMesh;
+        // The window [0.001, 0.005] under a floor of 0.01.
+        let ww = WeightWindowBounds {
+            mesh: RegularRectangularMesh::new([0.0; 3], [10.0; 3], [1, 1, 1]),
+            particle: ParticleType::Neutron,
+            energy_bins: None,
+            lower_bounds: vec![0.001],
+            upper_bounds: vec![0.005],
+            survival_factor: 3.0,
+            max_split: 10,
+            weight_floor: 0.01,
+            checks: None,
+            crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
+            interpolated: false,
+            scatter_aim: true,
+            direction_lobes: None,
+        };
+        let windows = [&ww];
+        let cell = make_cell(1);
+        let mut rng = FastRng::new(7);
+        let mut tracker = NoOpTracker::new();
+        let mut bank = ParticleBank::new();
+        // In its window, but below the floor: the floor overrides the window.
+        let mut p = Particle::new([5.0; 3], [1.0, 0.0, 0.0], 1.0e6);
+        p.weight = 0.003;
+        apply_weight_window(
+            &windows,
+            None,
+            1.0,
+            &mut p,
+            &cell,
+            &mut rng,
+            &mut bank,
+            &mut tracker,
+        );
+        bank.finish_history(1);
+        let c = bank.ww_counts();
+        assert_eq!(c.weight_floor_roulettes, 1);
+        assert_eq!(c.roulette_kills + c.roulette_survivals, 0);
+        assert!(p.weight == 0.0 || p.weight == 0.01);
     }
 }

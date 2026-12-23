@@ -9416,9 +9416,11 @@ class TransportResults:
           particles.
         - ``roulette_kills`` and ``roulette_survivals``.
         - ``weight_floor_roulettes`` and ``weight_floor_kills``: roulettes played
-          below ``weight_floor``, and the particles they killed. The roulette
-          keeps tallies unbiased, but a floor that plays at all sits above some
-          windows and overrides them there.
+          below a ``weight_floor`` above the particle's window, and the particles
+          they killed. The roulette keeps tallies unbiased, but the floor
+          overrides those windows. A floor below the window plays its roulette
+          in the window's place, counted under ``roulette_kills`` and
+          ``roulette_survivals``.
         - ``coverage``: for each particle with a window, the fraction of the
           geometry's bounding box its mesh covers and the axes it stops short
           on, e.g. ``{"neutron": {"fraction": 0.5, "short_on": ["x"]}}``.
@@ -9446,7 +9448,8 @@ class TransportResults:
         - ``split_events`` and ``split_copies``: splits, and the copies they
           made;
         - ``roulette_kills`` and ``roulette_survivals``;
-        - ``weight_floor_events``: roulettes against ``weight_floor``;
+        - ``weight_floor_events``: roulettes against a ``weight_floor`` above the
+          bin's window;
         - ``splits_cut_short``: copies the history's split budget refused;
         - ``no_window``: collisions in a voxel with no window (collisions
           outside the mesh or the energy bins have no voxel, so only
