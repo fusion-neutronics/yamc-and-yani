@@ -6,7 +6,7 @@
 # crates/yamc-python/src/{cad,cad_scene}.rs.
 #
 # Sync point: cad-to-dagmc-mesher 0.3.3 (3f728c2). `src/` differs from
-# upstream in leaving out what yamc never calls: whole modules (`meshadapt`,
+# upstream in leaving out what yamc never calls: whole modules (the surface remesher,
 # `mesh3d`, `volume/{advancing_front,refine3d}.rs`), the anisotropic size
 # field, and unused functions in `utils.rs`, `cdt/refine.rs` and
 # `volume/{aabb_bvh,boundary_recovery,cdt2d,delaunay3d,mod,optimize,predicates3d}.rs`.
