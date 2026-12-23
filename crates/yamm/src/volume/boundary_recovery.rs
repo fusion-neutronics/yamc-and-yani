@@ -6,9 +6,6 @@ use super::delaunay3d::{self, Delaunay3D, Tet, INFINITE};
 /// Delaunay tet mesh may not contain all boundary edges and faces from
 /// the input surface mesh. This module recovers missing boundary edges
 /// via local flip operations (2-to-3 and 3-to-2 flips).
-///
-/// Reference: Si, H. "TetGen, a Delaunay-Based Quality Tetrahedral Mesh
-/// Generator", ACM TOMS 2015. Section 4: Boundary Recovery.
 use super::dethash::{HashMap, HashSet};
 use super::predicates3d::{in_sphere, orient_3d, orient_3d_sos};
 
@@ -750,12 +747,12 @@ fn nearest_inplane_edge_crossing(
     best.map(|(_, p)| p)
 }
 
-/// TetGen-style REFERENCE-POINT split position for a segment with no usable
+/// REFERENCE-POINT split position for a segment with no usable
 /// face crossing (the near-tangent class: the blocking face is almost
 /// parallel to the segment, so the plane-crossing parameter is ill-defined
 /// or outside the segment). The obstruction is then governed by the mesh
 /// vertex closest to the OPEN segment: split at that vertex's projection.
-/// This keys each split to a concrete blocking feature (TetGen's `refpt`),
+/// This keys each split to a concrete blocking feature,
 /// unlike blind midpoint halving which never converges here. Returns the
 /// projection point for the nearest vertex with projection parameter inside
 /// the grazing band and a strictly-positive (not-on-segment) distance; the
@@ -916,7 +913,7 @@ pub fn flip_2_to_3(
     let e = tets.tets[t2].verts[fi2];
 
     // ── VALIDATION PHASE (no mutation) ──
-    // TOPOLOGICAL VALIDITY (TetGen's `getedge` guard): the new shared edge
+    // TOPOLOGICAL VALIDITY: the new shared edge
     // (d, e) must NOT already exist. If it does, the three new tets would
     // coincide with / overlap existing tets (a non-simplicial result), so the
     // flip is invalid - reject as a no-op. Without this guard a 2-3 flip on a
@@ -1327,7 +1324,7 @@ pub fn flip_2_to_2(
     }
     let (f_i, f_j, f_k) = chosen?;
 
-    // TOPOLOGICAL VALIDITY (TetGen's `getedge` guard): the new diagonal (d, e)
+    // TOPOLOGICAL VALIDITY: the new diagonal (d, e)
     // must NOT already exist as a mesh edge. If it does, the two new tets we are
     // about to create would coincide with / overlap an existing tet (a
     // non-simplicial result), so reject as a no-op. Without this guard the swap
@@ -1542,8 +1539,8 @@ fn edge_ring_cycle(tets: &Delaunay3D, p: usize, q: usize) -> Option<Vec<usize>> 
     }
 }
 
-/// Hull-aware edge-star reducer (TetGen's `flipnm`, specialized to the cases
-/// boundary recovery needs).
+/// Hull-aware edge-star reducer, specialized to the cases boundary recovery
+/// needs.
 ///
 /// Given an interior edge (p, q) whose star is a single closed ring of tets -
 /// possibly including hull tets (the boundary-quad case: 2 interior + 2 hull
@@ -1556,8 +1553,7 @@ fn edge_ring_cycle(tets: &Delaunay3D, p: usize, q: usize) -> Option<Vec<usize>> 
 /// the negative side. We never call `orient_3d` with INFINITE. Instead, when a
 /// ring apex is INFINITE we (a) reject any candidate finite tet that would be
 /// degenerate/inverted using only finite vertices, and (b) reconstruct hull
-/// tets symbolically with the fixed convention. This mirrors TetGen's
-/// `dummypoint` reconfiguration in `flip23`/`flip32`.
+/// tets symbolically with the fixed convention.
 ///
 /// Currently implements the n == 4 reduction (the 4-to-4 flip, which subsumes
 /// the 2-interior + 2-hull boundary-quad ring) and the n == 3 reduction (a
@@ -1659,7 +1655,7 @@ fn flip_ring4(
         return None;
     }
 
-    // TOPOLOGICAL VALIDITY (TetGen's `getedge` guard): the new edge (d0, d1)
+    // TOPOLOGICAL VALIDITY: the new edge (d0, d1)
     // must NOT already exist in the mesh. If it does, the four tets we are about
     // to create would coincide with / overlap existing tets (a non-simplicial
     // result), so the flip is invalid - reject as a no-op. This is exactly the
@@ -2643,9 +2639,9 @@ fn recover_face_by_edge_flips(tets: &mut Delaunay3D, a: usize, b: usize, c: usiz
     face_exists_in_tets(tets, a, b, c)
 }
 
-/// The obstruction the ray a→b first meets while marching out of vertex `a`
-/// (TetGen's `finddirection` result). Each variant carries enough information
-/// to either remove the obstruction by a flip or place a Steiner point on it.
+/// The obstruction the ray a→b first meets while marching out of vertex `a`.
+/// Each variant carries enough information to either remove the obstruction
+/// by a flip or place a Steiner point on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Obstruction {
     /// The ray reached `b`: edge (a, b) is present (or the next hop lands on b).
@@ -2667,7 +2663,7 @@ enum Obstruction {
 }
 
 /// Find the first obstruction the ray `a`→`b` meets as it leaves vertex `a`
-/// (TetGen's `finddirection`, realized as a direct scan of `a`'s tet star).
+/// (a direct scan of `a`'s tet star).
 ///
 /// Crucially - and unlike [`first_segment_crossing_point`], which SKIPS
 /// endpoint-incident tets - this
@@ -2677,8 +2673,8 @@ enum Obstruction {
 /// identified in the diagnosis).
 ///
 /// The ray a→b enters exactly one finite `a`-incident tet through the solid
-/// angle at `a` subtended by that tet's face opposite `a`. We find it by the
-/// TetGen orientation logic, specialized: for a tet `(a, p, q, r)` oriented so
+/// angle at `a` subtended by that tet's face opposite `a`. We find it by
+/// orientation tests: for a tet `(a, p, q, r)` oriented so
 /// `orient_3d(a, p, q, r) > 0`, the three faces through `a` -
 /// `(a,p,q)` [opp r], `(a,q,r)` [opp p], `(a,r,p)` [opp q] - each have their
 /// opposite vertex on the strictly-positive side, so `b` is on the INTERIOR
@@ -3704,7 +3700,7 @@ fn collect_tri_local_candidates(tets: &Delaunay3D, a: usize, b: usize, c: usize)
 }
 
 /// Recover a missing face via cavity re-triangulation with iterative
-/// cavity enlargement (TetGen-style delaunizecavity).
+/// cavity enlargement.
 ///
 /// 1. Find the cavity: the tets the open triangle [a,b,c] passes through -
 ///    edge-piercing tets, plus (for an UNOBSTRUCTED missing facet)
@@ -4388,7 +4384,7 @@ pub fn recover_faces_no_bail(
 // KEY INSIGHT - splitting a boundary segment at a point ON it, or a boundary
 // facet at a point IN its plane, produces a FINER TRIANGULATION OF THE SAME
 // GEOMETRIC SURFACE. The enclosed volume is unchanged. We therefore recover by
-// conforming refinement (TetGen's segment/facet recovery): place Steiner points
+// conforming refinement: place Steiner points
 // on the boundary until every (refined) segment and facet is present, tracking
 // the evolving refined boundary-triangle set `cur_faces` so the carve flood is
 // blocked by the actual present faces. The volume gate references the ORIGINAL
@@ -4398,7 +4394,7 @@ pub fn recover_faces_no_bail(
 // a segment / facet, and the total length / area is bounded.
 
 // ---------------------------------------------------------------------------
-// Hull-aware Lawson flip restoration (TetGen's lawsonflip3d after insertion)
+// Hull-aware Lawson flip restoration after insertion
 // ---------------------------------------------------------------------------
 //
 // The Steiner LOCAL SPLITS (split_edge_on_constraint 1→2, split_face_on_constraint
@@ -4409,8 +4405,8 @@ pub fn recover_faces_no_bail(
 // without converging.
 //
 // `lawson_restore` re-establishes local Delaunay-ness around the freshly
-// inserted vertex by Lawson flips (standard incremental-Delaunay; TetGen's
-// lawsonflip3d). After it runs, the boundary sub-elements through the new vertex
+// inserted vertex by Lawson flips (standard incremental Delaunay). After it
+// runs, the boundary sub-elements through the new vertex
 // become real Delaunay edges/faces and refinement converges.
 
 /// The set of boundary elements a Lawson flip must never destroy: the segment /
@@ -4556,12 +4552,12 @@ fn tet_owns_link_face(
 }
 
 /// Re-establish local Delaunay-ness around the freshly-inserted vertex
-/// `new_vertex` by Lawson flips (TetGen's `lawsonflip3d`), so the boundary
+/// `new_vertex` by Lawson flips, so the boundary
 /// sub-elements through `new_vertex` become real Delaunay edges/faces and
 /// conforming refinement converges.
 ///
 /// HULL-AWARE: a hull tet (apex INFINITE) is never used as the tet that owns the
-/// tested face (TetGen skips `ishulltet(fliptets[0])`); and the in_sphere test
+/// tested face; and the in_sphere test
 /// against a hull neighbor (apex INFINITE) is treated as "outside" (the finite
 /// point cannot be inside a hull tet's degenerate circumsphere here - the carve
 /// handles the hull boundary), so a hull link face is never flipped by this
@@ -4625,7 +4621,7 @@ pub fn lawson_restore(
     let mut iters = 0usize;
     let max_iters = max_flips.saturating_mul(8).max(4096);
 
-    // Outer round loop (TetGen's `while (flippool->items != 0l)`): a non-Delaunay
+    // Outer round loop: a non-Delaunay
     // face that is unflippable RIGHT NOW (its reflex edge has a ring this flip
     // layer can't reduce yet) often becomes flippable after a neighboring flip.
     // After the stack drains, if this round made progress, re-seed from ALL of
@@ -4684,8 +4680,8 @@ pub fn lawson_restore(
                 // Hull neighbor: the link face is on the convex hull. A finite point
                 // is "inside a hull tet's circumsphere" iff it is OUTSIDE the hull
                 // face - but new_vertex was inserted conformally on/inside the
-                // domain, so we never flip a hull link face here. (TetGen handles
-                // hull slivers separately; the carve handles the hull boundary.)
+                // domain, so we never flip a hull link face here. (The carve
+                // handles the hull boundary.)
                 continue;
             }
 
@@ -4727,7 +4723,7 @@ pub fn lawson_restore(
 
             // ── Non-Delaunay: decide which flip restores it ──
             // The shared face is `linkface` = (a, b, c); d = new_vertex (apex of T),
-            // e = p (apex of N). TetGen's convexity test: a 2-3 flip is valid iff the
+            // e = p (apex of N). Convexity test: a 2-3 flip is valid iff the
             // new edge (d, e) pierces the interior of the shared triangle, i.e. the
             // three orient(face_edge, d, e) share one sign. Otherwise the offending
             // shared-face edge (a', b') is reflex/flat and must be reduced by a
@@ -4921,7 +4917,7 @@ fn protected_sets_from_faces(cur_faces: &[[usize; 3]]) -> ProtectedSets {
     (segs, faces, inc)
 }
 
-/// The clamp TetGen applies to a segment split parameter to avoid creating a
+/// The clamp applied to a segment split parameter to avoid creating a
 /// near-degenerate sub-segment when the exact midpoint is geometrically
 /// problematic: the split point is restricted to `[CLAMP, 1-CLAMP]` of the
 /// segment.
@@ -5627,8 +5623,8 @@ pub fn recover_segments_with_steiner(
         // mesh face/edge, so the corresponding LOCAL split is conformal and -
         // crucially - REMOVES that crossing. This is the convergent move: each
         // insertion eliminates one face-crossing of the segment, so the segment
-        // becomes recoverable after finitely many splits (TetGen's
-        // `splitsegment` reference-point scheme). A pure midpoint split does NOT
+        // becomes recoverable after finitely many splits (the reference-point
+        // scheme). A pure midpoint split does NOT
         // remove crossings and degenerates into endless halving.
         if splits >= max_splits {
             if dbg {
@@ -6044,7 +6040,7 @@ pub fn recover_segments_with_steiner(
                 // Most specific first: a mesh edge crossing the
                 // segment in-plane at dust distance (layer 4 - split the
                 // blocking edge at the crossing point, exactly the convergent
-                // 2-D constrained-insertion move). Then the TetGen-style
+                // 2-D constrained-insertion move). Then the
                 // vertex reference point. Clamped midpoints only as the last
                 // resort; the depth/unproductive caps still bound everything.
                 let ec = timed!(
@@ -6149,7 +6145,7 @@ pub fn recover_segments_with_steiner(
         }
 
         // Re-establish local Delaunay-ness around the new vertex `m` by Lawson
-        // flips (TetGen's lawsonflip3d). Without this the sub-segments/sub-facets
+        // flips. Without this the sub-segments/sub-facets
         // through `m` are usually NOT mesh edges/faces, recovery cannot close
         // them, and the split recurses without converging. Protect the boundary:
         // the active constraint is the segment line (a,b) that `m` lies on, plus
@@ -6162,8 +6158,7 @@ pub fn recover_segments_with_steiner(
             // guard) would stall the restoration and prevent the sub-segments
             // from becoming Delaunay. Boundary integrity is instead protected by
             // the segment/face SET membership checks below (a flip is rejected
-            // only if it would DESTROY an already-present recovered element),
-            // mirroring TetGen's issubseg/issubface guards in lawsonflip3d.
+            // only if it would DESTROY an already-present recovered element).
             let protect = ProtectedBoundary {
                 active: Constraint::None,
                 segments: &psegs,
@@ -6320,7 +6315,7 @@ pub fn recover_facets_with_steiner(tets: &mut Delaunay3D, cur_faces: &mut Vec<[u
             final_faces.push(f);
             continue;
         }
-        // Constrained cavity re-triangulation (TetGen delaunizecavity) for a
+        // Constrained cavity re-triangulation for a
         // facet flips cannot close - in particular the UNOBSTRUCTED missing
         // facet (all edges present, nothing piercing its interior; the local
         // fan straddles the plane but never closes the base). All
