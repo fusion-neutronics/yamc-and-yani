@@ -10,8 +10,8 @@ Three kinds of check, each aimed at a fault that has happened:
   the library's own MT 1. The same double count put it 20% high.
 - The libraries against each other: Be9 (n,2n), Li6 (n,t), Li7's tritium
   production and the leakage of a beryllium sphere, each within a band around
-  the median of the libraries. JEFF-4.0's Be9, whose (n,2n) came as both MT 16
-  and its levels, put a total 35% too high. A library's known gap is named
+  the median of the libraries. JEFF-4.0's Be9, whose (n,2n) was summed both
+  as MT 16 and as its levels, put a total 35% too high. A library's known gap is named
   below rather than widening the band for everyone.
 """
 
@@ -34,9 +34,9 @@ KNOWN_GAPS = {
     ("tendl-2025", "Li6 (n,t)"): "TENDL-2025's Li6 has no (n,t)",
     ("tendl-2025", "Li6 H3-production"): "TENDL-2025's Li6 has no triton channel",
     ("tendl-2025", "Li7 H3-production"): "TENDL-2025's Li7 has no triton channel",
-    # Its Be9 MT 3 is larger than the partials it lists (by 8% of MT 1 at
-    # 10 MeV), and processing keeps only the partials, so the total and the
-    # fast leakage come out low.
+    # Its Be9 total at 14.06 MeV is 18% above the other libraries', and its
+    # elastic at 5 MeV 38% above ENDF/B-VIII.1's, so the sphere leaks 1.47 neutrons
+    # per source neutron against 1.60 to 1.61 (nuclear_data_libraries.md).
     ("tendl-2025", "Be9 sphere leakage"): "TENDL-2025's Be9 MT 3 exceeds its partials",
 }
 
