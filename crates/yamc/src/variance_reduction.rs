@@ -817,17 +817,31 @@ impl WindowChecks {
     }
 }
 
-/// A window check at a voxel face along a flight; see
-/// [`WeightWindowBounds::next_crossing_check`].
+/// A window check along a flight, at a voxel face or between two where the
+/// windows fall steeply; see [`WeightWindowBounds::next_crossing_check`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CrossingCheck {
-    /// Distance along the flight to the face.
+    /// Distance along the flight to the check.
     pub distance: f64,
     /// The bin of the voxel left, `None` when the flight enters the mesh here.
+    /// A check between faces has the bin the flight is in here when the
+    /// windows check at exits only, else `None`.
     pub left: Option<usize>,
     /// The bin of the voxel entered, `None` when the flight leaves the mesh here.
+    /// A check between faces has the bin the flight is in here when the
+    /// windows check at entries, else `None`.
     pub entered: Option<usize>,
 }
+
+/// Halvings of a steep stretch of flight when looking for where a check
+/// between faces acts (see [`WeightWindowBounds::check_between_faces`]):
+/// 2^-24 of the stretch, far finer than the windows change on.
+const BETWEEN_FACES_HALVINGS: u32 = 24;
+
+/// How far past acting a check between faces is placed, relative to the
+/// window, so it still acts where the particle lands after the floating-point
+/// move there.
+const BETWEEN_FACES_MARGIN: f64 = 1.0 + 1e-9;
 
 impl WeightWindowBounds {
     /// The checks in force under `tracking`: [`Self::checks`] when set, else
@@ -907,6 +921,14 @@ impl WeightWindowBounds {
     /// [`Self::crossing_acts`]). `None` when the windows check only at
     /// collisions, the energy is outside the energy bins, or no face within
     /// the distance needs a check.
+    ///
+    /// With [`Self::interpolated`] windows and `split`, a flight is also
+    /// checked between two faces where the windows fall too steeply for one
+    /// check at the far face to follow (see [`Self::check_between_faces`]).
+    /// Where such a check falls depends on the ray alone, not on
+    /// `max_distance`: the walk looks on to the face beyond it to judge the
+    /// last stretch. Stopping there only when the check comes first keeps the
+    /// flight memoryless, so the result stays unbiased.
     pub fn next_crossing_check(
         &self,
         position: [f64; 3],
@@ -920,8 +942,35 @@ impl WeightWindowBounds {
         if !c.at_crossings() {
             return None;
         }
+        let between = split && self.interpolated;
+        // The stretch of flight up to the next face: where it starts, and
+        // the bin it is in (`None` outside the mesh, or when no check is made
+        // between faces).
+        let mut start = 0.0;
+        let mut bin = if between {
+            self.locate(position, energy)
+        } else {
+            None
+        };
+        let walk_to = if between { f64::INFINITY } else { max_distance };
         let mut found = None;
-        self.walk_faces(position, direction, energy, max_distance, |face| {
+        self.walk_faces(position, direction, energy, walk_to, |face| {
+            if let Some(b) = bin
+                && let Some(distance) =
+                    self.check_between_faces(b, position, direction, weight, start, face.distance)
+            {
+                if distance < max_distance {
+                    found = Some(CrossingCheck {
+                        distance,
+                        left: (!c.entry).then_some(b),
+                        entered: c.entry.then_some(b),
+                    });
+                }
+                return false;
+            }
+            if face.distance >= max_distance {
+                return false;
+            }
             let at = [0, 1, 2].map(|i| position[i] + direction[i] * face.distance);
             let exit_acts = c.exit
                 && face
@@ -935,10 +984,67 @@ impl WeightWindowBounds {
                 found = Some(face);
                 false
             } else {
+                start = face.distance;
+                bin = face.entered.filter(|_| between);
                 true
             }
         });
         found
+    }
+
+    /// Where, between `start` and `end` along the flight from `position` in
+    /// `direction`, both within bin `bin`, a particle of `weight` is checked
+    /// before the face at `end`, if anywhere: only where the interpolated
+    /// upper bound falls by more than `max_split` over the stretch, so that one
+    /// check at the far face could not split the particle down to its window.
+    /// There it is checked where it first comes to be `crossing_factor` above
+    /// the window, as a check at a face would act; already that far above at
+    /// `start` (an earlier check could split it only `max_split` ways), where
+    /// the window has fallen by another `crossing_factor`. Its copies, flown
+    /// on from there, are checked again further on the same way, so the
+    /// weight follows the window down the stretch. A particle that never
+    /// comes that far above it within the stretch is not checked in it.
+    pub fn check_between_faces(
+        &self,
+        bin: usize,
+        position: [f64; 3],
+        direction: [f64; 3],
+        weight: f64,
+        start: f64,
+        end: f64,
+    ) -> Option<f64> {
+        let upper_at = |t: f64| {
+            let at = [0, 1, 2].map(|i| position[i] + direction[i] * t);
+            self.bounds_toward(bin, at, direction)
+                .map(|(_, upper)| upper)
+        };
+        let upper_start = upper_at(start)?;
+        let upper_end = upper_at(end)?;
+        if upper_start <= upper_end * self.max_split as f64 {
+            return None;
+        }
+        let f = self.crossing_factor;
+        let heavy_at_start = weight > upper_start * f;
+        let acts = |upper: f64| {
+            if heavy_at_start {
+                upper * f * BETWEEN_FACES_MARGIN < upper_start
+            } else {
+                weight > upper * f * BETWEEN_FACES_MARGIN
+            }
+        };
+        if !acts(upper_end) {
+            return None;
+        }
+        let (mut before, mut after) = (start, end);
+        for _ in 0..BETWEEN_FACES_HALVINGS {
+            let mid = 0.5 * (before + after);
+            if upper_at(mid).is_some_and(acts) {
+                after = mid;
+            } else {
+                before = mid;
+            }
+        }
+        Some(after)
     }
 
     /// Visit, in order, every window-voxel face a flight crosses within
@@ -3357,6 +3463,78 @@ mod tests {
         assert_eq!(
             ww.next_crossing_check([0.5, 5.0, 0.5], [1.0, 0.0, 0.0], 1e6, 1.0, 10.0, true),
             None
+        );
+    }
+
+    #[test]
+    fn steep_interpolated_windows_are_checked_between_faces() {
+        use super::{CrossingCheck, WindowChecks};
+        // Windows falling a thousandfold per unit voxel, blended between
+        // voxel centres: from a centre to the next face the upper bound falls
+        // about 32 times, more than one check (max_split 10) can follow.
+        let mut ww = falling_row(WindowChecks::COLLISIONS_AND_ENTRY, 3.0);
+        ww.lower_bounds = vec![1.0, 1e-3, 1e-6, 1e-9];
+        ww.upper_bounds = ww.lower_bounds.iter().map(|l| l * 5.0).collect();
+        ww.interpolated = true;
+        let at = |ww: &WeightWindowBounds, x: f64, w: f64, max: f64, split: bool| {
+            ww.next_crossing_check([x, 0.5, 0.5], [1.0, 0.0, 0.0], 1e6, w, max, split)
+        };
+        // From voxel 1's centre, at the top of its window (upper 5e-3), the
+        // weight is three times the window where it has fallen threefold:
+        // ln 3 / ln 1000 of a voxel on, before the face at x = 2.
+        let first = (3f64.ln() / 1000f64.ln(), 1e-6);
+        let check = at(&ww, 1.5, 5e-3, 10.0, true).unwrap();
+        assert!((check.distance - first.0).abs() < first.1, "{check:?}");
+        assert_eq!((check.left, check.entered), (None, Some(1)));
+        // There the check acts.
+        let x = 1.5 + check.distance;
+        assert!(ww.crossing_acts(1, [x, 0.5, 0.5], [1.0, 0.0, 0.0], 5e-3, true));
+        // Where it falls does not depend on how far the flight goes, so
+        // stopping there only when the collision comes later keeps flights
+        // memoryless.
+        for max in [0.2, 0.5, 3.0] {
+            assert_eq!(at(&ww, 1.5, 5e-3, max, true), Some(check));
+        }
+        assert_eq!(at(&ww, 1.5, 5e-3, 0.1, true), None);
+        // A particle already three times above it (a check before split it
+        // only max_split ways) is checked again where the window has fallen
+        // threefold more, whatever its weight.
+        let heavy = at(&ww, 1.5, 1.0, 10.0, true).unwrap();
+        assert!((heavy.distance - first.0).abs() < first.1, "{heavy:?}");
+        // With exit checks only, the check names the voxel as the one left.
+        let mut exit = ww.clone();
+        exit.checks = Some(WindowChecks {
+            exit: true,
+            ..WindowChecks::COLLISIONS
+        });
+        let e = at(&exit, 1.5, 5e-3, 10.0, true).unwrap();
+        assert_eq!((e.left, e.entered), (Some(1), None));
+        // Without splits (a void) only faces are checked, and a heavy
+        // particle is not rouletted.
+        assert_eq!(at(&ww, 1.5, 5e-3, 10.0, false), None);
+        // Without interpolation the window steps at the face, where the
+        // check stays.
+        let mut stepped = ww.clone();
+        stepped.interpolated = false;
+        assert_eq!(
+            at(&stepped, 1.5, 5e-3, 10.0, true),
+            Some(CrossingCheck {
+                distance: 0.5,
+                left: Some(1),
+                entered: Some(2)
+            })
+        );
+        // Windows falling tenfold per voxel fall no more than max_split over
+        // a stretch, so the checks stay at the faces.
+        let mut gentle = falling_row(WindowChecks::COLLISIONS_AND_ENTRY, 3.0);
+        gentle.interpolated = true;
+        assert_eq!(
+            at(&gentle, 0.5, 1.0, 10.0, true),
+            Some(CrossingCheck {
+                distance: 1.5,
+                left: Some(1),
+                entered: Some(2)
+            })
         );
     }
 
