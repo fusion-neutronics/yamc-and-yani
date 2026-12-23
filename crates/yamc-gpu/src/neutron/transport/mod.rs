@@ -108,7 +108,7 @@ pub use crate::neutron::nuclide_select_inputs::{
     NUC_PARTIAL_ELASTIC, NUC_PARTIAL_FISSION, NUC_PARTIAL_INELASTIC, NUC_YIELD_BETA,
     NUC_YIELD_COLS, NUC_YIELD_NU_BAR,
 };
-pub use crate::neutron::survival_biasing::SurvivalBiasingInputs;
+pub use crate::neutron::variance_reduction::VarianceReductionInputs;
 // The `permt_meta` layout constants moved to the always-built
 // `neutron::xs::constants` so the yamc translate layer can use them on the
 // macOS stub build; re-exported here for the kernel-side users.

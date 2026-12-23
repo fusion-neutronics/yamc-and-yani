@@ -34,7 +34,7 @@ pub enum Yield {
 }
 
 impl Default for Yield {
-    /// One particle per reaction, the constant the Python reader defaults to.
+    /// One particle per reaction.
     fn default() -> Self {
         Yield::Polynomial(Polynomial::new(vec![1.0]))
     }

@@ -688,12 +688,11 @@ impl TokamakPlasma {
     /// T(t,2n)4He is not included: yamc has no T-T neutron spectrum model,
     /// where D(d,n)3He and T(d,n)4He both have Ballabio spectra. For D-T fuel
     /// the T-T yield is a small fraction of the D-T yield, but the omission is
-    /// a real difference from `openmc-plasma-source`, which carries a T-T
-    /// component from NeSST. The other difference to expect when comparing
-    /// the two is a birth peak a few tens of keV apart:
+    /// a real difference from a source that carries a T-T component.
     /// [`fusion_neutron_spectrum`] takes the zero-temperature neutron energy
-    /// from relativistic two-body kinematics (14.0284 / 2.4487 MeV), where
-    /// `openmc-plasma-source` uses Ballabio's tabulated 14.021 / 2.4495 MeV.
+    /// from relativistic two-body kinematics (14.0284 / 2.4487 MeV), so its
+    /// birth peak sits a few tens of keV from a source that uses Ballabio's
+    /// tabulated 14.021 / 2.4495 MeV.
     pub fn reactions(&self) -> Result<Vec<(FusionReactants, f64)>, String> {
         fusion_reactions(&self.fuel)
     }

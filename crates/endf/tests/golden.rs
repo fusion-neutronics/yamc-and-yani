@@ -2,12 +2,7 @@
 //!
 //! Every file in `tests/golden/` is a dump of what the reader returns for one
 //! fixture: every value, as a `path -> value` map. This test reads each
-//! fixture again, builds the same map, and compares the two whole. The goldens
-//! were first written by the Python endf reader this crate was ported from, and
-//! the port was held to that reader value for value; once it matched (70,260
-//! values across 58 goldens, all exact but two last-bit differences in computed
-//! values) the goldens were rewritten by this reader and the Python one was
-//! retired. From then on they are snapshots this crate owns.
+//! fixture again, builds the same map, and compares the two whole.
 //!
 //! Comparing maps rather than walking records is what makes this scale to the
 //! whole package: a field that is renamed, dropped or added shows up as a path
@@ -1086,10 +1081,8 @@ fn dump_incident_neutron_ace(d: &mut Dump, path: &str, t: &ace::Table) {
         );
     }
 
-    // The removal cross section is not dumped here. It folds the elastic
-    // angular distribution into the total, and the Python reader the goldens
-    // were first held to returned uninitialized memory for it from ACE data,
-    // so it was left out; it is dumped on the ENDF path.
+    // The removal cross section, which folds the elastic angular distribution
+    // into the total, is not dumped here; it is dumped on the ENDF path.
 
     // Only the reactions this type synthesises are dumped in full; the ones
     // `Reaction::from_ace` builds are compared elsewhere.
@@ -2454,10 +2447,8 @@ fn is_interpolated(path: &str) -> bool {
         || path.ends_with("/decay_constant")
         || path.ends_with("/decay_energy")
         // The forward-scattered fraction, and the removal cross section that
-        // folds it into the total. Both integrate a Legendre series; the
-        // Python reader the goldens were first held to gave last-bit
-        // differences here between NumPy versions, and the tolerance is kept
-        // rather than tightened.
+        // folds it into the total. Both integrate a Legendre series, whose
+        // last bit depends on the order of the sums.
         || path.contains("/forward_fraction/")
         || path.contains("/removal_xs/")
 }

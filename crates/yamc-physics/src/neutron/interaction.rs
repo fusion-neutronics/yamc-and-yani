@@ -473,7 +473,7 @@ pub fn sample_fission_neutrons<R: Rng>(
 /// the source spectrum right is that a `beta(E)` fraction of those neutrons are
 /// born from the DELAYED spectrum, which is far softer (~0.5 MeV mean against
 /// ~2.0 MeV prompt). Sampling every progeny from the prompt spectrum made yamc's
-/// fission source too hard and its slowing-down flux low against OpenMC, by an
+/// fission source too hard and its slowing-down flux low, by an
 /// amount that tracked `beta` across the actinides (U238 -1.5%, U235 -0.65%,
 /// Pu239 -0.21%).
 ///

@@ -5,8 +5,8 @@
 //! allowed interval, and solve the bound-electron Compton kinematics for the
 //! broadened `E_out` on the branch the sign of `pz` selects.
 //!
-//! The procedure is Kaltiaisenaho (2016, Sec. 3.4.8) as adopted by OpenMC and
-//! by the CPU `PhotonInteraction::compton_doppler`; the two are the same algorithm on the same
+//! The procedure is Kaltiaisenaho (2016, Sec. 3.4.8), as in
+//! the CPU `PhotonInteraction::compton_doppler`; the two are the same algorithm on the same
 //! normalised tables, so the GPU is tested against the CPU distribution rather
 //! than byte for byte. Extracted from the inline block in
 //! `multi_cell_photon_transport` so the mega kernel calls it (single source of

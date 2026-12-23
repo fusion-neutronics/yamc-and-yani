@@ -53,11 +53,9 @@ pub enum ResonanceParameters {
     Unresolved(Box<Unresolved>),
     /// Nothing was read for this range.
     ///
-    /// Reached for an unresolved range with LRF=1, which the Python reader
-    /// dispatches past without reading (it tests LRF where the format uses
-    /// LRU). [`Unresolved`] below implements those cases already, so
-    /// correcting the dispatch is a one-line change once that is settled
-    /// upstream.
+    /// Reached for an unresolved range with LRF=1: the dispatch tests LRF where
+    /// the format uses LRU. [`Unresolved`] below implements those cases
+    /// already, so correcting the dispatch is a one-line change.
     Absent,
 }
 
@@ -392,8 +390,7 @@ fn parse_r_matrix_limited(reader: &mut Reader) -> Result<RMatrixLimited> {
         let width = (nch.max(0) as usize + 1).div_ceil(6) * 6;
         group.er = column(v, 0, width);
         group.er.truncate(group.nrs.max(0) as usize);
-        // Stored resonance-major; transposed to channel-major here, matching
-        // what the Python reader returns.
+        // Stored resonance-major; transposed to channel-major here.
         let nrs = group.nrs.max(0) as usize;
         let nch_u = nch.max(0) as usize;
         let mut gam = vec![Vec::with_capacity(nrs); nch_u];

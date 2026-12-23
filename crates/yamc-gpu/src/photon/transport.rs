@@ -470,7 +470,7 @@ fn multi_cell_photon_transport_kernel(
     // coherent/incoherent scatters) keeps `parent_id`; every transport-born
     // SECONDARY (fluorescence / Auger / annihilation / brem, drained from the
     // cascade stack below) is a fresh photon with NO radionuclide parent -- the
-    // CPU/OpenMC reference does not attribute these to the source nuclide, so
+    // CPU reference does not attribute these to the source nuclide, so
     // they must not be binned into the parent's flux (attributing
     // them over-predicted the N1S irradiation-phase photon flux by ~2% in the
     // thick sphere, where the secondary fraction is appreciable). Set to 0 when
@@ -1829,10 +1829,8 @@ fn multi_cell_photon_transport_kernel(
                             // Commun. 252, 107143, 2020, Eqns 3.19-3.20), about
                             // the photon's direction `dx/dy/dz` as on the CPU
                             // (`photon_photoelectric`). The brem photons inherit
-                            // it. OpenMC takes the polar axis along lab +x
-                            // instead, which aims this brem towards +x whatever
-                            // way the photon was going; both depart from it on
-                            // purpose.
+                            // it. A polar axis fixed in the lab would aim this
+                            // brem along it whatever way the photon was going.
                             //
                             // Sampled by the shared `sample_sauter_direction`
                             // probe, the single source of truth, unit-tested
@@ -2878,7 +2876,7 @@ fn multi_cell_photon_transport_kernel(
                             // Shared `compton_doppler_sample` helper -- single
                             // source of truth, tested against the CPU
                             // `compton_doppler` distribution. Same algorithm
-                            // (Kaltiaisenaho, as in OpenMC); returns
+                            // (Kaltiaisenaho); returns
                             // e_out_kn when no shell is accessible.
                             let e_out_kn = alpha_out * MASS_ELECTRON_EV;
                             // Doppler profiles keyed by the per-collision-

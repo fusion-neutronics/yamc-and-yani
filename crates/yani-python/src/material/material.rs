@@ -1134,8 +1134,7 @@ impl PyMaterial {
     /// below 10 keV or above 20 MeV take the table's value at its end.
     ///
     /// With ``build_up`` a number it is that constant instead, the
-    /// FISPACT-II estimate (UKAEA-CCFE-RE(21)02, Appendix C.7.1); for photon
-    /// lines that agrees with OpenMC's ``Material.get_photon_contact_dose_rate``.
+    /// FISPACT-II estimate (UKAEA-CCFE-RE(21)02, Appendix C.7.1).
     /// The constant 2 the FISPACT-II manual suggests is 16 to 18% high for
     /// Co60 in steel. A photon continuum is integrated exactly under its
     /// evaluated interpolation law either way.

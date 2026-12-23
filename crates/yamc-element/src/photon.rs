@@ -491,7 +491,7 @@ pub struct PhotonInteraction {
     /// photons. Subtracting `sum_s sigma_PE_s(E) * subshell_radiative_energy[s]`
     /// from the full-energy photoelectric heating term yields the energy actually
     /// transferred to local charged particles (photoelectron + Auger), matching
-    /// the OpenMC / NIST mu_tr convention and avoiding a double-count of the
+    /// the NIST mu_tr convention and avoiding a double-count of the
     /// separately-transported fluorescence energy. Empty (or all-zero) when the
     /// element has no atomic-relaxation data. See
     /// `compute_subshell_radiative_energy`.
@@ -818,9 +818,6 @@ impl PhotonInteraction {
         // route, and the converter is ENDF-only, where MF=23 has no MT 525. It
         // was empty in all 261 published elements across endf-b8.1, fendl-3.2d
         // and jendl-5.0, so this expression is what every run has always used.
-        // OpenMC's photon library has no heating dataset either, and OpenMC
-        // ignores the field when one is present: it scores photon heating by
-        // analog per-collision energy balance instead.
         let heating = {
             // Compton (incoherent): average electron recoil energy from the
             // Klein-Nishina formula.  α = E / (m_e c²).
@@ -863,7 +860,7 @@ impl PhotonInteraction {
             // photons, so their energy (`photoelectric_radiative_deficit`) is
             // subtracted here to avoid double-counting it (once at the absorption
             // site, again when the fluorescence photon is later reabsorbed). This
-            // is the NIST mu_tr / OpenMC (E - banked-photon-energy) convention and
+            // is the NIST mu_tr (E - banked-photon-energy) convention and
             // makes this track-length KERMA coefficient equal the expected value
             // of the analog per-collision deposit. The deficit is zero when the
             // element carries no atomic-relaxation data (nothing is banked).
@@ -1095,8 +1092,8 @@ impl PhotonInteraction {
     /// bound-electron momentum distribution.
     ///
     /// Implements the relativistic-impulse-approximation procedure of
-    /// Kaltiaisenaho (2016, Sec. 3.4.8) as adopted by OpenMC, which replaced
-    /// the LA-UR-04-0487 algorithm. It differs from that algorithm in three
+    /// Kaltiaisenaho (2016, Sec. 3.4.8). It differs from the LA-UR-04-0487
+    /// algorithm in three
     /// ways:
     ///
     /// 1. Shell selection is weighted by occupancy AND by the fraction of the
@@ -2019,7 +2016,7 @@ pub fn compton_energy_ratio(alpha: f64, mu: f64, pz: f64) -> Option<f64> {
 /// end at a finite `pz_N`, while the kinematically allowed interval of the
 /// impulse approximation runs from `-1/alpha_fs` (`-FINE_STRUCTURE`, about
 /// -137, in atomic momentum units) up to `p_z,max`,
-/// well past any grid. Following Kaltiaisenaho (2016) and OpenMC, each
+/// well past any grid. Following Kaltiaisenaho (2016), each
 /// profile is extrapolated as
 /// `J_N exp(a_i (pz - pz_N))` with `a_i` from its last two points, and the pdf
 /// and trapezoid cdf are rescaled so that the tabulated part plus the tail

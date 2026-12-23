@@ -442,8 +442,9 @@ keeps the result unbiased because flights are memoryless. In either place:
 - at or below the lower bound, it plays roulette with survival weight
   $\min(w\,n_\text{max},\; c\,w_l)$, with $c$ = `survival_factor` (default 3).
 
-Splitting stops for a history once it has made 10,000 extra particles, which
-caps the cost of a badly placed window without changing the expected result;
+Splitting stops for a history once it holds 10,000 split copies (the copies
+made, less the particles weight-window roulette has killed), which caps the
+cost of a badly placed window without changing the expected result;
 the run reports how many histories reached that budget. A particle whose
 weight falls below `weight_floor` plays a roulette with the floor as its
 survival weight, so the floor, like the windows, keeps the expected weight.

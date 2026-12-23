@@ -332,7 +332,7 @@ impl GeometryKind {
     /// along `direction`.
     ///
     /// A particle born exactly on a surface belongs to the cell it is
-    /// heading into, as in OpenMC, and the point alone does not say which:
+    /// heading into, and the point alone does not say which:
     /// a CSG point on a surface is in neither half-space, and a mesh point
     /// on a facet is put on one side of it whatever the direction, while
     /// the crossing it starts on is closer than mesh ray-fire looks. So the

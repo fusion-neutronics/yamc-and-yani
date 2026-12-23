@@ -11,13 +11,8 @@
 //! was ever produced by transmutation and every test on both sides passed.
 //! Neither side could see the other's vocabulary.
 //!
-//! The check used to live in the Python converter's test suite, where it had to
-//! parse yani's name-to-MT table out of the Rust source with a regex (the resolver is
-//! not exposed to Python) and compare it against the endf-python fork's
-//! `REACTIONS` table, which meant it only ran where the fork was installed. Now
-//! that both sides are Rust it calls the real resolver against the real table,
-//! so a rename on either side is a test failure here rather than a silent
-//! vocabulary drift.
+//! This calls the real resolver against the real table, so a rename on either
+//! side is a test failure here rather than a silent vocabulary drift.
 
 use endf::transmutation_reactions;
 

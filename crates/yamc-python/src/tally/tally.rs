@@ -738,9 +738,8 @@ impl PyTally {
             // An empty list is allowed and distinct from `None`: it is a
             // decay-photon dose tally whose material has no gamma-emitting
             // activation products (e.g. pure Li6/Li7), so it correctly scores
-            // zero. The parent dimension collapses to a single all-zero bin,
-            // matching OpenMC's D1S, which returns a zero spectrum rather than
-            // erroring. `None` still means "no parent filter" (tally all photons).
+            // zero. The parent dimension collapses to a single all-zero bin
+            // rather than an error. `None` still means "no parent filter" (tally all photons).
             filters.push(Filter::ParentNuclide(ParentNuclideFilter::new(
                 nucs.clone(),
             )));

@@ -19,127 +19,14 @@ pub fn in_sphere(a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3], e: [f64; 3]
     -insphere(a, b, c, d, e)
 }
 
-/// Simulation-of-Simplicity (SoS, Edelsbrunner-Mucke 1990) tie-break for the
-/// 5-point insphere test, faithfully ported from TetGen's `insphere_s`
-/// (tetgen.cxx:5141-5193). When the exact `in_sphere` returns exactly 0.0
-/// (cospherical degeneracy), this resolves the ambiguous sign DETERMINISTICALLY
-/// by the global vertex indices (`i*` = index into `Delaunay3D::vertices`,
-/// i.e. `Tet.verts`). The same five points with the same indices always return
-/// the same nonzero sign, which is what makes the cospherical flip decisions
-/// globally consistent (breaks the LShaped livelock).
+/// Robust 3-D orientation test with Simulation of Simplicity (Edelsbrunner and
+/// Mucke 1990).
 ///
-/// Built on the EXISTING WRAPPED (sign-negated) `in_sphere`/`orient_3d`, so it
-/// keeps the SAME convention as the rest of this module: a positive result
-/// means `e` is inside the circumsphere of the (positively-oriented) base
-/// `{a,b,c,d}`, exactly like `in_sphere`. The single global -1 from negating
-/// every cascade term does not change WHICH term is first-nonzero, only the
-/// final sign (the desired behaviour: SoS sign agrees with the float sign on
-/// non-degenerate input).
-///
-/// PRECONDITION (TetGen): the base simplex `{a,b,c,d}` (the FIRST FOUR args, NOT
-/// sorted) must be positively oriented (`orient_3d(a,b,c,d) > 0`); the caller
-/// guarantees this (or negates the result).
-//
-// NOTE: currently has no PRODUCTION caller. Wiring it into the base Delaunay /
-// lawson Delaunay test (tetgen-style cospherical tie-break) was prototyped to
-// close the LShaped coplanar sliver ring, but on the borderline thin-wall
-// models (Pipe / ThinWalledCylinder) the SoS-resolved base mesh destabilised
-// the downstream recovery and they stopped conforming reliably on the
-// conforming path (a real regression). Per the no-regression rule that wiring
-// was reverted; the validated, self-tested predicate is kept as the foundation
-// for a future attempt that also stabilises recovery. Allowed-dead until then.
-/// Robust in-sphere test with Simulation of Simplicity tie-breaking.
-///
-/// Returns whether point `e` lies inside the circumsphere of the
-/// oriented tetrahedron `(a, b, c, d)`; exact-arithmetic predicate with
-/// SoS perturbation (keyed on the vertex indices `ia..ie`) so a
-/// cospherical degeneracy resolves consistently instead of ambiguously.
-/// Currently allowed-dead - kept as the tested foundation for a future
-/// conforming-recovery attempt (see the note below).
-#[allow(dead_code)]
-pub fn in_sphere_sos(
-    a: [f64; 3],
-    ia: usize,
-    b: [f64; 3],
-    ib: usize,
-    c: [f64; 3],
-    ic: usize,
-    d: [f64; 3],
-    id: usize,
-    e: [f64; 3],
-    ie: usize,
-) -> f64 {
-    let s = in_sphere(a, b, c, d, e); // wrapped/negated exact insphere
-    if s != 0.0 {
-        return s;
-    }
-    // five (coord, gidx) pairs, sorted ASCENDING by gidx via swap-counting
-    // bubble sort (matches tetgen.cxx:5165-5177 byte-for-byte).
-    let mut pt: [([f64; 3], usize); 5] = [(a, ia), (b, ib), (c, ic), (d, id), (e, ie)];
-    let mut swaps = 0usize;
-    let mut n = 5usize;
-    loop {
-        let mut count = 0usize;
-        n -= 1;
-        for i in 0..n {
-            if pt[i].1 > pt[i + 1].1 {
-                pt.swap(i, i + 1);
-                count += 1;
-            }
-        }
-        swaps += count;
-        if count == 0 {
-            break;
-        }
-    }
-    let odd = !swaps.is_multiple_of(2);
-    // term A: drop the smallest-index point pt[0]. orient_3d is the WRAPPED
-    // (negated) one, same convention as the in_sphere above.
-    let mut a_ori = orient_3d(pt[1].0, pt[2].0, pt[3].0, pt[4].0);
-    if a_ori != 0.0 {
-        if odd {
-            a_ori = -a_ori;
-        }
-        return a_ori;
-    }
-    // term B: drop the 2nd-smallest pt[1], with an INTRINSIC leading minus
-    // applied BEFORE the parity flip.
-    let mut b_ori = -orient_3d(pt[0].0, pt[2].0, pt[3].0, pt[4].0);
-    if b_ori == 0.0 {
-        // Two of five points geometrically coincide => duplicate vertex bug.
-        // Do NOT extend the cascade / loosen (no-hide-errors). Mirror TetGen's
-        // terminatetetgen(this, 2) at tetgen.cxx:5188.
-        panic!(
-            "in_sphere_sos: degenerate term B == 0 => duplicate vertex (ids {ia},{ib},{ic},{id},{ie})"
-        );
-    }
-    if odd {
-        b_ori = -b_ori;
-    }
-    b_ori
-}
-
-/// Simulation-of-Simplicity tie-break for the 4-point orient3d test (coplanar
-/// tie-break). TetGen ships no standalone version; this is hand-derived from
-/// the same Edelsbrunner-Mucke construction (orient3d degenerate => the 4x4 det
-/// is 0 => the perturbation reduces to the leading non-vanishing 3x3/2D minor
-/// over the index-sorted points). Same negated convention as `orient_3d`, built
-/// on the wrapped `orient_3d` and the wrapped (negated) `orient2d`. Reached only
-/// when `orient_3d` returns exactly 0.0. Deterministic by global vertex index.
-//
-// NOTE: no PRODUCTION caller (see `in_sphere_sos`). Routing the flip-decision
-// predicates (lawson flip-type / 2-3 convexity / 3-2 straddle) through this to
-// close the LShaped coplanar sliver ring was prototyped, but it shifted the
-// thin-wall recovery (Pipe / ThinWalledCylinder) off the conforming path, so it
-// was reverted under the no-regression rule. Kept (allowed-dead) as the tested
-// foundation for a future attempt.
-/// Robust 3-D orientation test with Simulation of Simplicity.
-///
-/// Sign of the orientation determinant of `(a, b, c, d)` (positive =
-/// `d` above the CCW plane `abc`); exact predicate with SoS
-/// tie-breaking keyed on the vertex indices so coplanar degeneracies
-/// resolve consistently. Allowed-dead - see the in-sphere note.
-#[allow(dead_code)]
+/// Sign of the orientation determinant of `(a, b, c, d)`, in the same negated
+/// convention as [`orient_3d`]. When that is exactly 0.0 the four points are
+/// coplanar, and the symbolic perturbation reduces to the leading non-vanishing
+/// 2-D minor over the points sorted by vertex index (`ia..id`), so the same
+/// points always resolve to the same side.
 pub fn orient_3d_sos(
     a: [f64; 3],
     ia: usize,
@@ -155,23 +42,14 @@ pub fn orient_3d_sos(
         return s;
     }
     let mut pt: [([f64; 3], usize); 4] = [(a, ia), (b, ib), (c, ic), (d, id)];
-    let mut swaps = 0usize;
-    let mut n = 4usize;
-    loop {
-        let mut count = 0usize;
-        n -= 1;
-        for i in 0..n {
-            if pt[i].1 > pt[i + 1].1 {
-                pt.swap(i, i + 1);
-                count += 1;
-            }
-        }
-        swaps += count;
-        if count == 0 {
-            break;
-        }
-    }
-    let odd = !swaps.is_multiple_of(2);
+    // Sorting permutes the determinant's rows, so an odd permutation flips its
+    // sign. The parity is that of the number of out-of-order pairs.
+    let inversions = (0..4)
+        .flat_map(|i| (i + 1..4).map(move |j| (i, j)))
+        .filter(|&(i, j)| pt[i].1 > pt[j].1)
+        .count();
+    let odd = inversions % 2 == 1;
+    pt.sort_by_key(|&(_, index)| index);
     // orient2d projected onto a coordinate pair (cx,cy). Negate to stay in the
     // same wrapped convention as orient_3d.
     let o2 = |p: [f64; 3], q: [f64; 3], r: [f64; 3], cx: usize, cy: usize| -> f64 {
@@ -486,71 +364,6 @@ mod tests {
 
     // ---- Simulation-of-Simplicity (SoS) tie-break tests ----
 
-    // Helper: orient a base tet positively (orient_3d > 0) by swapping the last
-    // two coords+indices if needed. SoS's precondition is the base {a,b,c,d}
-    // must be positively oriented.
-    fn orient_base(mut p: [([f64; 3], usize); 4]) -> [([f64; 3], usize); 4] {
-        if orient_3d(p[0].0, p[1].0, p[2].0, p[3].0) < 0.0 {
-            p.swap(2, 3);
-        }
-        p
-    }
-
-    #[test]
-    fn in_sphere_sos_cospherical_nonzero_and_consistent() {
-        // Six points of a regular octahedron on the unit sphere - maximally
-        // cospherical. Any 5 of them are cospherical => exact in_sphere == 0.
-        // gidx is the array index; the SoS answer must be deterministic and
-        // CONSISTENT across input permutations (the sort canonicalizes order,
-        // parity corrects for it). Base re-oriented positive before each call.
-        let v: [[f64; 3]; 5] = [
-            [1.0, 0.0, 0.0],  // 0
-            [0.0, 1.0, 0.0],  // 1
-            [0.0, 0.0, 1.0],  // 2
-            [-1.0, 0.0, 0.0], // 3
-            [0.0, -1.0, 0.0], // 4
-        ];
-        // sanity: these are cospherical => float predicate is exactly zero
-        assert_eq!(in_sphere(v[0], v[1], v[2], v[3], v[4]), 0.0);
-
-        // Build the base tet {0,1,2,3} positively oriented, e = vertex 4.
-        let base = orient_base([(v[0], 0), (v[1], 1), (v[2], 2), (v[3], 3)]);
-        let s0 = in_sphere_sos(
-            base[0].0, base[0].1, base[1].0, base[1].1, base[2].0, base[2].1, base[3].0, base[3].1,
-            v[4], 4,
-        );
-        assert!(s0 != 0.0, "SoS must resolve the cospherical tie to nonzero");
-
-        // Permute the first four args (swap 0 and 1), re-orient base positive,
-        // keep the same five-point set and same e. The inside/outside answer
-        // must be IDENTICAL (deterministic, permutation-consistent).
-        let base2 = orient_base([(v[1], 1), (v[0], 0), (v[2], 2), (v[3], 3)]);
-        let s1 = in_sphere_sos(
-            base2[0].0, base2[0].1, base2[1].0, base2[1].1, base2[2].0, base2[2].1, base2[3].0,
-            base2[3].1, v[4], 4,
-        );
-        assert_eq!(
-            s0.signum(),
-            s1.signum(),
-            "SoS in_sphere must be permutation-consistent (same 5 pts + ids => same side)"
-        );
-
-        // A different permutation of the base ({2,0,1,3}) - still same answer.
-        let base3 = orient_base([(v[2], 2), (v[0], 0), (v[1], 1), (v[3], 3)]);
-        let s2 = in_sphere_sos(
-            base3[0].0, base3[0].1, base3[1].0, base3[1].1, base3[2].0, base3[2].1, base3[3].0,
-            base3[3].1, v[4], 4,
-        );
-        assert_eq!(s0.signum(), s2.signum());
-
-        // Determinism: identical call => identical value (bitwise).
-        let s0b = in_sphere_sos(
-            base[0].0, base[0].1, base[1].0, base[1].1, base[2].0, base[2].1, base[3].0, base[3].1,
-            v[4], 4,
-        );
-        assert_eq!(s0, s0b);
-    }
-
     #[test]
     fn orient_3d_sos_coplanar_nonzero_and_parity_flips() {
         // Four coplanar points (z=0 plane) => exact orient_3d == 0.0.
@@ -587,28 +400,12 @@ mod tests {
 
     #[test]
     fn sos_sign_agrees_with_float_on_nondegenerate() {
-        // Non-degenerate base tet (positively oriented) and points clearly
-        // inside / outside its circumsphere. SoS must return EXACTLY the float
-        // value (it short-circuits when the float predicate is nonzero).
+        // Points clearly above and below the base triangle. SoS must return
+        // EXACTLY the float value (it short-circuits when that is nonzero).
         let a = [0.0, 0.0, 0.0];
         let b = [4.0, 0.0, 0.0];
         let c = [0.0, 4.0, 0.0];
-        let d = [0.0, 0.0, 4.0];
-        assert!(orient_3d(a, b, c, d) > 0.0);
 
-        let inside = [1.0, 1.0, 1.0];
-        let f_in = in_sphere(a, b, c, d, inside);
-        let s_in = in_sphere_sos(a, 0, b, 1, c, 2, d, 3, inside, 4);
-        assert!(f_in > 0.0);
-        assert_eq!(f_in, s_in, "SoS must equal float in_sphere when nonzero");
-
-        let outside = [10.0, 10.0, 10.0];
-        let f_out = in_sphere(a, b, c, d, outside);
-        let s_out = in_sphere_sos(a, 0, b, 1, c, 2, d, 3, outside, 4);
-        assert!(f_out < 0.0);
-        assert_eq!(f_out, s_out);
-
-        // orient_3d_sos likewise agrees with orient_3d on non-coplanar input.
         let above = [0.1, 0.1, 1.0];
         let f_ori = orient_3d(a, b, c, above);
         let s_ori = orient_3d_sos(a, 0, b, 1, c, 2, above, 3);

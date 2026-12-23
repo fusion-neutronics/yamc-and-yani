@@ -194,7 +194,7 @@ pub struct CollisionXs {
 /// else (`sigma_i`: inelastic levels plus the neutron-producing (n,xn)/(n,n'x)
 /// channels) by the *smooth* elastic/scatter ratio, mirroring the existing
 /// two-step `sample_reaction_type` -> `sample_scattering_constituent` selection.
-/// That keeps the marginal channel probabilities (and thus OpenMC parity)
+/// That keeps the marginal channel probabilities
 /// identical; only the cumulative ordering of the draw changes.
 #[derive(Debug, Clone, Copy)]
 pub struct ReactionPartials {

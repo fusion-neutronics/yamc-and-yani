@@ -390,7 +390,7 @@ mod tests {
     ///
     /// The law tabulates μ AT the E_out grid points, so a sample landing
     /// strictly inside `[x_j, x_j+1]` has two candidates, and the reference
-    /// (`CorrelatedAngleEnergy::sample`, and OpenMC) takes whichever the
+    /// (`CorrelatedAngleEnergy::sample`) takes whichever the
     /// sampled CDF value is closer to. This path used to take `j` outright.
     ///
     /// Every other test in this module uses the SAME μ sub-table at every

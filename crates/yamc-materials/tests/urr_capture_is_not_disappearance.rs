@@ -8,8 +8,8 @@
 //! well, so inside the band an `(n,gamma)` tally collected every
 //! charged-particle channel of every other nuclide in the material. On the
 //! Fe58 / Be9 mixture below that reads 3.4x high, Be9's `(n,alpha)` being the
-//! whole of the excess; OpenMC substitutes disappearance for capture only on
-//! the nuclide whose own `use_ptable` is set.
+//! whole of the excess. Disappearance may stand in for capture only on the
+//! nuclide whose own tables are in range.
 //!
 //! The material is Fe58 with Be9. Fe58 has tables over [350 keV, 3 MeV] and no
 //! charged-particle channel inside them (MT 103 to MT 107 are exactly zero

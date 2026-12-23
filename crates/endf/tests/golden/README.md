@@ -5,12 +5,7 @@ every value as a `path -> value` line. `tests/golden.rs` reads every one of
 them, runs the reader over the evaluation the `SOURCE` line names, and
 compares.
 
-The goldens were first written by the Python endf reader this crate was ported
-from, and the port was held to it value for value. When the Python reader was
-retired the port matched it on all 70,260 values across 58 goldens, exactly
-except for two last-bit differences in computed values (a decay constant and
-an MF=10 yield, 1.8e-16 relative). The goldens were then rewritten by this
-reader, and are now snapshots it owns: they catch any change in what the
+The goldens are snapshots: they catch any change in what the
 reader returns for a real evaluation, and reviewing a regenerated golden's
 diff is where such a change is judged. Correctness of the physics built on top
 is checked against NJOY, not here.
@@ -92,9 +87,7 @@ useful coverage the day it is added.
 
 ## Coverage still wanted
 
-Every ENDF file with a parser is exercised by a fixture. MF 32 was the last:
-the Python reader never parsed it, so it could not have a golden until the
-goldens became this reader's own. Its fixtures cover LCOMP=0, LCOMP=1 general
+Every ENDF file with a parser is exercised by a fixture. The MF 32 fixtures cover LCOMP=0, LCOMP=1 general
 (and for R-matrix limited in W183, the one ENDF/B-VIII.1 evaluation that writes
 it), LCOMP=2 compact (Reich-Moore and R-matrix limited) and the unresolved
 range.

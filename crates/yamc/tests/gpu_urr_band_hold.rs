@@ -1,10 +1,8 @@
 //! GPU/CPU parity for the URR probability-table band-hold rule.
 //!
 //! A neutron's URR band is drawn once per ENERGY, not once per transport step:
-//! OpenMC advances its URR seed only when the energy changes
-//! (`physics.cpp:164`) and the CPU does the same via `Particle.urr_random` /
-//! `urr_energy` (holding the band is what moved a W shell from 0.919 to ~1.00
-//! against OpenMC). The kernel used to redraw the base uniform on every step,
+//! the CPU does this via `Particle.urr_random` / `urr_energy` (redrawing at
+//! each step put a W shell 8% low). The kernel used to redraw the base uniform on every step,
 //! so an isotope spanning more than one material presented a fresh, independent
 //! resonance realisation at each boundary crossing.
 //!

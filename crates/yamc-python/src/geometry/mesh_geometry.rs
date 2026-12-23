@@ -593,8 +593,8 @@ impl PyMeshGeometry {
             .map_err(Into::into)
     }
 
-    /// A geometry from another code's tet mesh, such as FEniCSx's or
-    /// gmsh's: every volume is tet-filled.
+    /// A geometry from another code's tet mesh, such as
+    /// FEniCSx's: every volume is tet-filled.
     ///
     /// The volumes are the distinct names in *tet_materials*, in order of
     /// first appearance. Their boundary surfaces are built from the tet faces

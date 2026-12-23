@@ -263,9 +263,7 @@ pub struct Reaction {
     /// Products the evaluation gives but which duplicate others, such as the
     /// total fission neutron where prompt and delayed are both present.
     ///
-    /// The Python reader computes these and then drops them, with a TODO
-    /// saying they should be stored somewhere. They are stored here: nothing
-    /// else changes, and a consumer that wants the total nu-bar of a fission
+    /// Kept because a consumer that wants the total nu-bar of a fission
     /// evaluation would otherwise have to read MF=1 MT=452 itself.
     pub derived_products: Vec<Product>,
     /// Q value of the reaction in eV.
@@ -315,9 +313,7 @@ impl Reaction {
         if let Some(mf6) = material.mf6(mt) {
             for product in mf6_products(mf6) {
                 // Fission neutrons already came from MF=1; MF=6 only adds
-                // their distributions. The emptiness check is the one place
-                // this differs from the Python reader, which indexes
-                // unconditionally and raises IndexError for a fission
+                // their distributions. The emptiness check is for a fission
                 // evaluation with no MF=1 nu-bar at all.
                 if is_fission && product.name == "neutron" && !products.is_empty() {
                     products[0].applicability = product.applicability;
@@ -420,8 +416,8 @@ fn product_name(za: i64) -> String {
 
 /// The products MF=6 lists, with their yields.
 ///
-/// The distributions are not read here, matching the Python reader, which
-/// leaves that to a consumer that needs them.
+/// The distributions are not read here; that is left to a consumer that needs
+/// them.
 fn mf6_products(mf6: &crate::mf::mf6::Mf6) -> Vec<Product> {
     mf6.products
         .iter()
@@ -709,7 +705,7 @@ impl Reaction {
             }
             // Processed files occasionally carry a small negative cross
             // section, which is a processing artefact rather than physics.
-            // The Python reader warns and zeroes; this zeroes.
+            // It is set to zero.
             for v in &mut sigma {
                 if *v < 0.0 {
                     *v = 0.0;
@@ -952,9 +948,8 @@ fn fission_products_ace(table: &Table) -> Result<(Vec<Product>, Vec<Product>)> {
         idx += 3 + 2 * nr + 2 * ne;
 
         let location_start = at(table.jxs[26] + group) as i64;
-        // No Q value is passed: the Python reader passes no reaction here
-        // either, so law 66 would fail in both. It does not arise, a delayed
-        // neutron spectrum is never N-body phase space.
+        // No Q value is passed, so law 66 would fail. It does not arise: a
+        // delayed neutron spectrum is never N-body phase space.
         let distribution = AngleEnergy::from_ace(table, table.jxs[27], location_start, None)?;
 
         products.push(Product {
@@ -1047,7 +1042,7 @@ pub(crate) fn photon_products_ace(table: &Table, rx: &Reaction) -> Result<Vec<Pr
 
         let location_start = at(table.jxs[18] + i) as i64;
         // As with the delayed spectra, no Q value: photon production is never
-        // given as N-body phase space, and the Python reader passes none.
+        // given as N-body phase space.
         let mut distribution = AngleEnergy::from_ace(table, table.jxs[19], location_start, None)?;
 
         // The angular distribution, which is separate for photons.

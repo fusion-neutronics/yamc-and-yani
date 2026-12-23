@@ -13,12 +13,11 @@
 //! is paid once per nuclide per synthesised temperature, and the hot path is
 //! untouched.
 //!
-//! # Why not sample between the two, the way OpenMC does
+//! # Why not sample between the two
 //!
-//! OpenMC treats the interpolation factor as a Bernoulli probability and picks
-//! one of the two bracketing data sets wholesale for the lookup
-//! (`src/nuclide.cpp`, `if (f > prn(...)) ++i_temp;`). That is right for
-//! OpenMC, which shares one nuclide across every cell and supports runtime
+//! The alternative treats the interpolation factor as a Bernoulli probability
+//! and picks one of the two bracketing data sets wholesale for the lookup. That
+//! suits a code that shares one nuclide across every cell and supports runtime
 //! temperature changes. It is wrong here, and not merely different: sampling
 //! sigma_t and then sampling a flight from it is not the same as sampling a
 //! flight from the mean sigma_t. For a two-point pick with half-spread `delta`
@@ -32,8 +31,8 @@
 //! here, so a deterministic blend is the only defensible choice.
 //!
 //! A consequence worth stating where a user might read it: this will not
-//! reproduce an OpenMC run bit for bit at an interpolated temperature, and will
-//! differ from it statistically at the same T. That is a chosen difference.
+//! reproduce a code that samples between data sets at an interpolated
+//! temperature, and will differ from it statistically at the same T. That is a chosen difference.
 //!
 //! # What is NOT blended
 //!

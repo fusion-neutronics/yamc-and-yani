@@ -4,10 +4,9 @@
 //! source of truth so it can be unit-tested against the CPU reference
 //! `yamc_physics::photon::photoelectron::sample_photoelectron_direction`.
 //!
-//! `mu` is taken about the incident photon's direction, as on the CPU. OpenMC
-//! takes it about the lab +x axis (`sample_photon_reaction` assigns
-//! `u.x = mu`), which sends the photoelectron's bremsstrahlung towards +x
-//! whatever way the photon was going; both depart from that on purpose.
+//! `mu` is taken about the incident photon's direction, as on the CPU. Taken
+//! about a fixed lab axis, it would send the photoelectron's bremsstrahlung
+//! along that axis whatever way the photon was going.
 //!
 //! The kernel used to give the photoelectron's brem the parent photon's
 //! direction instead. That is a Z-biased flux error: the photoelectron carries

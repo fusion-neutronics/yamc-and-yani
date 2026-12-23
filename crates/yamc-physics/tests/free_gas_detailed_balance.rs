@@ -176,7 +176,7 @@ fn equilibrium_spectrum_is_smooth_and_unimodal() {
 
 /// Above the threshold a target with `awr > 1` is treated as stationary, but H1
 /// (`awr < 1`) must keep sampling target motion at every energy -- the condition
-/// OpenMC writes as `E >= free_gas_threshold * kT && awr > 1.0`. If this regressed,
+/// is `E >= free_gas_threshold * kT && awr > 1.0`. If this regressed,
 /// H's up-scattering would vanish above 400 kT.
 #[test]
 fn hydrogen_never_falls_back_to_a_stationary_target() {

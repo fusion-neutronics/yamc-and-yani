@@ -16,12 +16,10 @@ use yamc_element::photon::MASS_ELECTRON_EV;
 /// the photon's unit direction.
 ///
 /// `mu` is the cosine of the angle to the incident photon's direction, which
-/// is what the Sauter distribution describes. OpenMC instead takes it about
-/// the lab +x axis (`sample_photon_reaction` assigns `u.x = mu`), and this did
-/// too: since the photoelectron's bremsstrahlung is emitted along it, that
-/// sent the bremsstrahlung preferentially towards +x whatever way the photon
-/// was going, so rotating the geometry changed the photon field. This departs
-/// from OpenMC on purpose.
+/// is what the Sauter distribution describes. Taking it about a fixed lab axis
+/// instead would send the photoelectron's bremsstrahlung, which is emitted
+/// along it, preferentially along that axis whatever way the photon was going,
+/// so rotating the geometry would change the photon field.
 pub fn sample_photoelectron_direction<R: rand::Rng + ?Sized>(
     electron_energy: f64,
     incident: [f64; 3],

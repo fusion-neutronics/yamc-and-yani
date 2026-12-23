@@ -227,8 +227,8 @@ impl Tabulated1D {
 ///
 /// Evaluation and integration follow `numpy.polynomial.legendre` step for
 /// step: Clenshaw recurrence for the value, the three-term relation for the
-/// antiderivative. That is because the Python reader uses it and the two have to agree
-/// to the last bit.
+/// antiderivative. The goldens were made that way, so another order of
+/// operations would differ from them in the last bit.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Legendre {
     /// Coefficients in ascending order of degree.

@@ -23,7 +23,7 @@ use yamc_gpu::common::tallies::{TalliesPack, TallyVarianceMode};
 use yamc_gpu::neutron::transport::{
     run_multi_cell_transport, run_multi_cell_transport_cpu, run_multi_cell_transport_cpu_rayon,
     CoupledPhotonInputs, DecayPhotonInputs, FissionBankInputs, NuclideSelectInputs, PendDrain,
-    SurvivalBiasingInputs, PERMT_META_COLS,
+    VarianceReductionInputs, PERMT_META_COLS,
 };
 use yamc_gpu::neutron::xs::MT_INELASTIC_COUNT;
 use yamc_gpu::{GpuContext, GpuInitError};
@@ -731,7 +731,7 @@ fn bench_one(c: &mut Criterion, name: &str, w: &Workload) {
                 &urr_atom_density,
                 &tallies,
                 &[],
-                &SurvivalBiasingInputs::off(),
+                &VarianceReductionInputs::off(),
                 &NuclideSelectInputs::single_nuclide(&w.target_mass, w.log_grid.len()),
                 &FissionBankInputs::off(),
                 MAX_STEPS,
@@ -874,7 +874,7 @@ fn bench_one(c: &mut Criterion, name: &str, w: &Workload) {
                 &urr_atom_density,
                 &tallies,
                 &[],
-                &SurvivalBiasingInputs::off(),
+                &VarianceReductionInputs::off(),
                 &NuclideSelectInputs::single_nuclide(&w.target_mass, w.log_grid.len()),
                 &FissionBankInputs::off(),
                 MAX_STEPS,
@@ -1018,7 +1018,7 @@ fn bench_one(c: &mut Criterion, name: &str, w: &Workload) {
                         &urr_atom_density,
                         &tallies,
                         &[],
-                        &SurvivalBiasingInputs::off(),
+                        &VarianceReductionInputs::off(),
                         &CoupledPhotonInputs::coupled_off(1, 1),
                         &DecayPhotonInputs::decay_off(1, 1),
                         &NuclideSelectInputs::single_nuclide(&w.target_mass, w.log_grid.len()),

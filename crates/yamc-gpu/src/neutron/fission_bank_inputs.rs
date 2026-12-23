@@ -1,6 +1,6 @@
 //! Runtime gate for the device fission particle bank.
 //!
-//! Mirrors the gate-flag idiom of [`SurvivalBiasingInputs`] and
+//! Mirrors the gate-flag idiom of [`VarianceReductionInputs`] and
 //! `CoupledPhotonInputs`: a single one-element buffer carries an enable flag so
 //! the kernel stays byte-identical to today's analog run when the flag is `0`.
 //!
@@ -10,7 +10,7 @@
 //! `translate.rs` / `dispatch.rs` layers, which build on macOS too (where the
 //! cubecl kernel module `transport` is
 //! `#[cfg(not(target_os = "macos"))]`-gated). Placing the struct here -- next
-//! to [`survival_biasing`] / [`nuclide_select_inputs`] -- keeps it
+//! to [`variance_reduction`] / [`nuclide_select_inputs`] -- keeps it
 //! reachable on every target. Several past PRs regressed the macOS wheel build
 //! by putting such a struct inside the gated kernel module.
 //!
@@ -28,8 +28,8 @@
 //!   pass, folding into the same tallies -- the GPU twin of the CPU
 //!   `sample_fission_neutrons` -> `bank_secondary` fission chain.
 //!
-//! [`SurvivalBiasingInputs`]: crate::neutron::survival_biasing::SurvivalBiasingInputs
-//! [`survival_biasing`]: crate::neutron::survival_biasing
+//! [`VarianceReductionInputs`]: crate::neutron::variance_reduction::VarianceReductionInputs
+//! [`variance_reduction`]: crate::neutron::variance_reduction
 //! [`nuclide_select_inputs`]: crate::neutron::nuclide_select_inputs
 
 /// Runtime gate for the device fission bank, ready to upload as one `&[u32]`

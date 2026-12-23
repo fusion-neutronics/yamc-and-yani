@@ -21,7 +21,7 @@ use crate::nuclide::FastXSGrid;
 /// sections to move together, inflating the variance of the macroscopic
 /// `Sigma_t` and over-transmitting neutrons through multi-isotope materials.
 ///
-/// This mirrors OpenMC's `future_prn(nuclide_index, urr_seed)`: one base seed
+/// There is one base seed
 /// per collision (redrawn only when the energy changes, so the band is stable
 /// across a flight), decorrelated per nuclide by mixing in `za`. Because the
 /// key is the nuclide's intrinsic `ZA`, the flight and the follow-up reaction
@@ -275,10 +275,7 @@ impl UrrData {
     /// `cdf[k]` is the cumulative probability up to and including band `k`, so the
     /// band containing `r` is the FIRST entry strictly greater than `r`:
     /// `r < cdf[0]` selects band 0, and `r` in `[cdf[k-1], cdf[k])` selects band
-    /// `k`. That is what OpenMC computes -- `nuclide.cpp` does
-    /// `upper_bound_index(cdf, r) + 1`, and its `upper_bound_index` is
-    /// `std::upper_bound(..) - first - 1`, so the `+ 1` cancels back to a plain
-    /// upper bound (`search.h`). There is no genuine `+1` band offset.
+    /// `k`: a plain upper bound, with no `+1` band offset.
     fn find_cdf_index(&self, i_energy: usize, r: f64) -> usize {
         let cdf = &self.cdf_values[i_energy];
 

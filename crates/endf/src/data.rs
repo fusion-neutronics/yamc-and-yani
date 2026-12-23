@@ -264,8 +264,8 @@ pub fn gnds_name(z: u32, a: u32, m: u32) -> String {
 ///
 /// The inverse of [`gnds_name`]; `"Am242_m1"` gives `(95, 242, 1)`.
 pub fn zam(name: &str) -> Result<(u32, u32, u32)> {
-    // Equivalent to the Python reader's `([A-Zn][a-z]*)(\d+)((?:_[em]\d+)?)`,
-    // matched by hand so the crate stays dependency-free.
+    // The pattern `([A-Zn][a-z]*)(\d+)((?:_[em]\d+)?)`,
+    // matched by hand rather than with a regex dependency.
     let bytes = name.as_bytes();
     let bad = || Error::BadNuclideName {
         name: name.to_string(),

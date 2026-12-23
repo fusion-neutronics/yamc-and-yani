@@ -314,7 +314,7 @@ fn three_tally_model(
 }
 
 /// In coupled mode an UNFILTERED flux tally means ALL particles, so it must
-/// score the neutron + photon SUM (matching CPU/OpenMC). The GPU two-pass
+/// score the neutron + photon SUM (matching the CPU). The GPU two-pass
 /// dispatch scores such a tally in BOTH passes and sums them per batch. This
 /// pins (1) the dual-pass sum identity -- the unfiltered tally equals the
 /// neutron-filtered + photon-filtered tallies from the SAME run -- and (2) that

@@ -42,9 +42,7 @@ pub fn group_structure(name: &str) -> PyResult<Vec<f64>> {
 
 /// Names of the built-in group structures.
 ///
-/// Neutron structures first by increasing group count, then photon. Every name
-/// except ``"CCFE-24-PHOTON"`` carries the same boundaries as OpenMC's
-/// ``openmc.mgxs.GROUP_STRUCTURES`` entry of that name.
+/// Neutron structures first by increasing group count, then photon.
 ///
 /// Returns:
 ///     list[str]: The names accepted by :func:`group_structure`, and anywhere

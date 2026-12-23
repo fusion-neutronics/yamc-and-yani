@@ -9,7 +9,7 @@ use crate::geometry::mesh_geometry::{tet_mesh_bytes, warn_on_implausible_extent}
 
 /// An unstructured mesh for tallies, apart from the transport geometry.
 ///
-/// Like an OpenMC/XDG unstructured mesh: any number of them, at any
+/// There can be any number of them, at any
 /// resolution, conformal with the geometry or not, from any mesher. A tally
 /// on it (``Tally(mesh=mesh)``) scores in each cell the track
 /// length through it, walking the mesh alongside the transport, so a fine
