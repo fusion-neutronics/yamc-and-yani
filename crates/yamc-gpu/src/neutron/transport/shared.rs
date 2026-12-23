@@ -1039,8 +1039,8 @@ pub(super) fn transport_one_particle(
     // never multiplies pays nothing.
     let mut pend: Vec<PendEntry> = Vec::new();
     let mut n_pend_nxn = 0usize;
-    // Weight-window split copies this history has made, the kernel's
-    // `ww_splits`.
+    // Weight-window split copies this history holds, the kernel's
+    // `ww_splits`: copies made less particles window roulette killed.
     let mut ww_splits = 0u32;
     let mut n_spilled = 0u32;
     let mut max_pend_depth = 0u32;
@@ -2301,6 +2301,7 @@ pub(super) fn transport_one_particle(
                                 super::roulette::weight_cutoff_roulette_cpu(weight, survive, xi);
                             if weight == 0.0 {
                                 alive = 0;
+                                ww_splits = ww_splits.saturating_sub(1);
                             }
                         }
                         WindowAction::Split(n) => {
