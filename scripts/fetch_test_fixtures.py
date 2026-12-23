@@ -23,6 +23,7 @@ Usage::
     python scripts/fetch_test_fixtures.py --print-release  # print the current release id
     python scripts/fetch_test_fixtures.py --release 2026-12-10  # a staged release
     python scripts/fetch_test_fixtures.py --hold-pointer   # resolve endf-b8.1 to the staged release
+    python scripts/fetch_test_fixtures.py --hold-pointer endf-b8.1 irdff-ii  # and IRDFF-II
 
 A cached file whose sha256 matches the manifest is left alone, so re-running
 is cheap: the pointer is one request, the manifest is read back from the cache
@@ -46,8 +47,10 @@ checked for naming this library, release and format, and its sha256 printed
 to compare with the one the publish reported.
 
 The yani wheel's tests read no fixtures: they set ``endf-b8.1`` and download
-through the package, which asks ``latest.json``. ``--hold-pointer`` points
-them at the staged release too. It files the staged release's pointer where
+through the package, which asks ``latest.json``, and one downloads IRDFF-II's
+branching the same way. ``--hold-pointer`` points them at the staged release
+too, for each library it names (``endf-b8.1`` when it names none), all under
+the one release id. It files the staged release's pointer where
 the release cache keeps the pointer it fetched, ``latest.<window>.json``
 beside the library's release folders, for this hour's window and the next,
 and the cache uses a held pointer in place of asking the origin. With no
@@ -357,22 +360,22 @@ def chosen_release(flag: str | None) -> tuple[str, str] | None:
     return None
 
 
-def staged_pointer(release: str) -> tuple[dict, bytes]:
-    """A pointer to ``release``, which ``latest.json`` need not name yet, and
-    its manifest, which it is built from.
+def staged_pointer(release: str, library: str = LIBRARY) -> tuple[dict, bytes]:
+    """A pointer to ``library``'s ``release``, which ``latest.json`` need not
+    name yet, and its manifest, which it is built from.
 
     There is no pointer to check this manifest's size and sha256 against, so it
     is taken as the origin serves it; ``release_files`` checks it names this
     library, release and format.
     """
-    url = f"{ORIGIN}/{LIBRARY}/{release}/manifest.json"
+    url = f"{ORIGIN}/{library}/{release}/manifest.json"
     payload = get(url)
     try:
         manifest = json.loads(payload)
     except ValueError as exc:
         raise SystemExit(f"{url} is not a valid release manifest: {exc}")
     pointer = {
-        "keyword": LIBRARY,
+        "keyword": library,
         "release": release,
         "manifest": f"{release}/manifest.json",
         "manifest_bytes": len(payload),
@@ -398,7 +401,7 @@ def hold_pointer(pointer: dict, cache: pathlib.Path) -> list[pathlib.Path]:
     payload = json.dumps(pointer, sort_keys=True).encode()
     held = []
     for w in (window, window + 1):
-        dest = cache / LIBRARY / f"latest.{w}.json"
+        dest = cache / pointer["keyword"] / f"latest.{w}.json"
         write_atomically(dest, payload)
         held.append(dest)
     return held
@@ -557,26 +560,31 @@ def main() -> int:
     )
     parser.add_argument(
         "--hold-pointer",
-        action="store_true",
-        help=f"make {LIBRARY} resolve to the staged release in the release cache "
-        f"for the next hour, and exit; nothing to do when no staged release is named",
+        nargs="*",
+        metavar="LIBRARY",
+        help=f"make each LIBRARY (default: {LIBRARY}) resolve to the staged "
+        f"release in the release cache for the next hour, and exit; a republish "
+        f"stages its libraries under one release id. Nothing to do when no staged "
+        f"release is named",
     )
     args = parser.parse_args()
 
     staged = chosen_release(args.release)
-    if args.hold_pointer:
+    if args.hold_pointer is not None:
+        libraries = args.hold_pointer or [LIBRARY]
         if staged is None:
-            print(f"no staged release named: {LIBRARY} resolves through latest.json")
+            print(f"no staged release named: {', '.join(libraries)} resolve through latest.json")
             return 0
         release, source = staged
-        pointer, _ = staged_pointer(release)
-        if pointer["format_version"] not in FORMAT_VERSIONS:
-            raise SystemExit(
-                f"release {release} is at format_version {pointer['format_version']}, "
-                f"and this build reads {FORMAT_VERSIONS}"
-            )
-        for path in hold_pointer(pointer, cache_root()):
-            print(f"{LIBRARY} resolves to release {release} (from {source}) through {path}")
+        for library in libraries:
+            pointer, _ = staged_pointer(release, library)
+            if pointer["format_version"] not in FORMAT_VERSIONS:
+                raise SystemExit(
+                    f"{library} release {release} is at format_version "
+                    f"{pointer['format_version']}, and this build reads {FORMAT_VERSIONS}"
+                )
+            for path in hold_pointer(pointer, cache_root()):
+                print(f"{library} resolves to release {release} (from {source}) through {path}")
         return 0
     if staged is not None:
         release, source = staged

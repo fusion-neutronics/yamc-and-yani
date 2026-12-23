@@ -638,10 +638,11 @@ jobs:
           wheel=$(ls packages/yani/dist/yani-*.whl)
           pip install "${wheel}[test]"
           python -c "import yani; print('yani', yani.__version__)"
-          # These tests download endf-b8.1 through the package rather than
-          # reading the fixtures, so a staged release is held as the cache's
-          # pointer for them to resolve to. Nothing happens with none staged.
-          python scripts/fetch_test_fixtures.py --hold-pointer
+          # These tests download endf-b8.1, and IRDFF-II's branching, through
+          # the package rather than reading the fixtures, so a staged release is
+          # held as the cache's pointer for each to resolve to. Nothing happens
+          # with none staged.
+          python scripts/fetch_test_fixtures.py --hold-pointer endf-b8.1 irdff-ii
           pytest packages/yani/tests -v
 
       - name: Upload wheel
