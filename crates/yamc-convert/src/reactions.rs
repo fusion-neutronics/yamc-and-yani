@@ -43,7 +43,8 @@ use crate::sections::*;
 use yamc_nuclide::synthesis;
 
 /// Every reaction's cross section on the nuclide's full energy grid, by MT,
-/// for one temperature. Excludes the redundant MTs, which are rebuilt.
+/// for one temperature. Excludes the synthesized MTs, which are rebuilt, and
+/// the sums of levels this converter adds (`synthesis::is_partial`).
 fn partials_on_grid(
     data: &IncidentNeutron,
     temperature: &str,
@@ -51,7 +52,7 @@ fn partials_on_grid(
 ) -> BTreeMap<i32, Vec<f64>> {
     let mut out = BTreeMap::new();
     for (&mt, rx) in &data.reactions {
-        if synthesis::SYNTHETIC_MTS.contains(&mt) {
+        if !synthesis::is_partial(mt, rx.redundant) {
             continue;
         }
         let Some(xs) = rx.xs.get(temperature) else {
@@ -267,4 +268,36 @@ pub fn rewrite_per_temperature(src: &Path, dst: &Path) -> Result<(), Box<dyn Err
         }
     }
     write_section_per_row(dst, "reactions.arrow", rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use endf::{Reaction, Tabulated1D};
+
+    /// Li7's levels that break up into a triton, and the MT 33 the converter
+    /// sums them into: MT 3 holds the levels once, not the levels and their sum.
+    #[test]
+    fn mt_3_holds_a_breakup_sum_once() {
+        let t = "294K";
+        let mut data = IncidentNeutron::new(3, 7, 0);
+        data.k_ts = vec![0.0253];
+        data.energy.insert(t.to_string(), vec![1.0, 10.0, 100.0]);
+        for (mt, value) in [(2, 10.0), (52, 1.0), (53, 0.5)] {
+            let mut rx = Reaction::new(mt);
+            rx.xs.insert(
+                t.to_string(),
+                Tabulated1D::new(vec![1.0, 10.0, 100.0], vec![value; 3]),
+            );
+            data.reactions.insert(mt, rx);
+        }
+        let nt = data.redundant_reaction(33, &[52, 53]);
+        data.reactions.insert(33, nt);
+
+        let partials = partials_on_grid(&data, t, 3);
+        assert!(!partials.contains_key(&33));
+        let sums = synthesis::synthesize(&partials, 3);
+        assert_eq!(sums[&3], vec![1.5; 3]);
+        assert_eq!(sums[&1], vec![11.5; 3]);
+    }
 }
