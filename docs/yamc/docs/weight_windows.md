@@ -918,7 +918,8 @@ last collision, however far the windows fell on the way, and nothing beyond is
 sampled the way the windows intend. At a face the flight stops, the window
 acts, and the rest of the flight is sampled afresh: flights are memoryless, so
 the tallies stay unbiased. ``weight_window_stats["crossing_checks"]`` counts
-the checks made at faces.
+the checks made between collisions: at faces, and between them where blended
+windows fall steeply (see [Between voxel centres](#between-voxel-centres)).
 
 In a void a face check plays roulette but never splits. Copies made there
 would fly the same straight line, scoring alike, until they reached material:
@@ -1012,6 +1013,20 @@ print(windows.window((x, y, z), energy))  # the blended window at that point
 A neighbour without a window drops out of the blend, and beyond the outermost
 voxel centres the window is the outermost voxel's. Crossing checks see the
 blended window at the face, the same from both sides.
+
+Where the blended window falls by more than ``max_split`` from one face of a
+voxel to the next (or from where a flight starts to the next face), one check
+at the far face could not split a particle down to it. Such a stretch of
+flight is also checked between the faces: where the weight first comes
+``crossing_factor`` above the window, as a face check would act, or, for a
+particle still that far above after its last check, where the window has
+fallen by another ``crossing_factor``. The copies fly on from there and are
+checked again further along, so the weight follows the window down the
+stretch rather than arriving at the far face many splits too heavy. Where
+these checks fall depends only on the particle's path, not on how far it flies
+before its next collision, so stopping there keeps flights memoryless and the
+tallies unbiased. In a void, and for windows that are not blended, checks stay
+at the faces.
 
 Over the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md) (the same DeGVR windows with
 the default checks, blended or not, four seeds each, figures of merit per CPU

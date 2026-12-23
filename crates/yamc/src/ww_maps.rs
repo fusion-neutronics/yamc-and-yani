@@ -45,8 +45,9 @@ pub enum MapField {
     /// Copies the history's split budget refused: splits that made fewer
     /// copies than the window asked for, counted in copies.
     SplitsCutShort,
-    /// Checks made as a particle crossed a voxel face (a subset of `Checks`),
-    /// when the windows check at crossings.
+    /// Checks made between collisions (a subset of `Checks`), when the
+    /// windows check at crossings: as a particle crossed a voxel face, and
+    /// between faces where blended windows fall steeply.
     CrossingChecks,
     /// Faces a particle crossed into this voxel more than `max_split` times
     /// above its window with no check there: between collisions, when the

@@ -386,6 +386,26 @@ def test_interpolated_windows_keep_the_flux_unbiased():
         assert abs(w - a) < 4 * sigma, voxel
 
 
+@requires_data
+def test_steep_windows_are_checked_between_faces_and_stay_unbiased():
+    """Blended windows falling tenfold per voxel, with max_split 3, fall
+    further across a voxel than one check at its far face can split a
+    particle down: a flight is also checked between the faces, where the
+    weight first comes crossing_factor above the window. The flux agrees with
+    checks at collisions only, which never stop a flight."""
+    collision, _, _ = _rod_with_falling_windows(max_split=3, interpolated=True, checks=["collision"])
+    between, _, _ = _rod_with_falling_windows(max_split=3, interpolated=True)
+    n = 4000
+    a = collision.simulate_transport(total_particles=n, seed=5)
+    b = between.simulate_transport(total_particles=n, seed=6)
+    assert a.weight_window_stats["crossing_checks"] == 0
+    assert b.weight_window_stats["crossing_checks"] > 0
+    for voxel in range(8):
+        x, y = a["flux"].mean[voxel], b["flux"].mean[voxel]
+        sigma = math.hypot(a["flux"].standard_deviation[voxel], b["flux"].standard_deviation[voxel])
+        assert abs(x - y) < 4 * sigma, (voxel, x, y)
+
+
 def _rod_with_falling_windows(groups=1, **ww):
     """The aluminium rod of ``test_weight_window_stats``, with windows falling
     tenfold per 5 cm voxel from 0.3 at the source, the same in each of

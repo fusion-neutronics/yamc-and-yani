@@ -1261,8 +1261,9 @@ impl PyTransportResults {
     ///
     /// - ``histories``, ``particles`` (sources, secondaries and split copies)
     ///   and ``max_particles_per_history``.
-    /// - ``checks``: collisions, and voxel crossings, at which a window was
-    ///   checked; ``crossing_checks`` counts the crossings among them (0
+    /// - ``checks``: collisions, and points between them, at which a window
+    ///   was checked; ``crossing_checks`` counts those between collisions, at
+    ///   voxel faces and between faces where blended windows fall steeply (0
     ///   unless the windows check at crossings, see ``checks=`` on
     ///   ``WeightWindowBounds``). ``no_window``: collisions outside the window
     ///   mesh or energy bins, or in a voxel without a window, where the
@@ -1323,8 +1324,8 @@ impl PyTransportResults {
     /// window, ``energy_bins`` (``None`` for one group), and flat lists in
     /// that shape's order (``numpy.reshape(entry[key], entry["shape"])``):
     ///
-    /// - ``checks``: collisions, and voxel crossings, at which the window was
-    ///   checked; ``crossing_checks``: the crossings among them;
+    /// - ``checks``: collisions, and points between them, at which the window
+    ///   was checked; ``crossing_checks``: those between collisions;
     /// - ``in_window``, ``above_window`` and ``below_window``: checks that
     ///   found the weight inside, above (so it splits) and at or below (so it
     ///   plays roulette) the window;

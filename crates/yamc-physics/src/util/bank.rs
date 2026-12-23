@@ -29,8 +29,9 @@ pub struct WeightWindowCounts {
     /// Collisions at which a window was checked, and voxel crossings at which
     /// one was (see `crossing_checks`).
     pub checks: u64,
-    /// The checks made as particles crossed a window voxel face between
-    /// collisions, when the windows check there.
+    /// The checks made between collisions, when the windows check at
+    /// crossings: as particles crossed a window voxel face, and between faces
+    /// where blended windows fall steeply.
     #[serde(default)]
     pub crossing_checks: u64,
     /// Collisions outside the window's mesh or energy bins, or in a voxel
