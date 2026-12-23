@@ -49,7 +49,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // that has since been deleted. A query string it has not seen is answered
   // by the origin, as core's scripts/fetch_test_fixtures.py asks. The
   // release's own files never change, so they are fetched as published.
-  const { release } = await getJson(`${ORIGIN}/latest.json?release-check=${Date.now()}`);
+  // YAMC_FIXTURES_RELEASE names a staged release instead, uploaded before
+  // latest.json names it, as that script reads it (empty counts as unset).
+  const staged = (process.env.YAMC_FIXTURES_RELEASE || "").trim();
+  if (staged && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(staged)) {
+    throw new Error(`YAMC_FIXTURES_RELEASE ${JSON.stringify(staged)} is not a release id, such as 2026-11-13`);
+  }
+  const { release } = staged
+    ? { release: staged }
+    : await getJson(`${ORIGIN}/latest.json?release-check=${Date.now()}`);
   const manifest = await getJson(`${ORIGIN}/${release}/manifest.json`);
   const listed = new Map(manifest.files.map((f) => [f.path, f]));
   const wanted = [
