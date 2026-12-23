@@ -1,7 +1,5 @@
 #![allow(clippy::needless_range_loop, clippy::type_complexity)]
 pub mod aabb_bvh;
-#[allow(dead_code)]
-mod advancing_front;
 mod bcc;
 pub mod boundary_recovery;
 #[allow(dead_code)]
@@ -14,8 +12,6 @@ pub(crate) mod dethash;
 mod mesh_improve;
 pub mod optimize;
 mod point_storage;
-#[allow(dead_code)]
-mod refine3d;
 
 use self::dethash::{HashMap, HashSet};
 use rayon::prelude::*;
@@ -849,7 +845,7 @@ fn mesh_volume_conforming(
     // requires a closed 2-manifold: every undirected edge incident to exactly 2
     // triangles. Per-element recovery (each facet present as a tet face) does
     // NOT imply separation if the INPUT surface has T-junctions / non-manifold
-    // edges (e.g. meshadapt face-junction misalignment) - the flood then leaks
+    // edges (e.g. face-junction misalignment) - the flood then leaks
     // through the defect and the gate rejects. Reports defect edge counts.
     let sep_audit = |label: &str, faces: &[[usize; 3]]| {
         if std::env::var("YAMM_SEP_AUDIT").is_err() {

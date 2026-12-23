@@ -779,7 +779,7 @@ pub fn split_long_edges(
     max_edge_length: Option<f64>,
     seam_verts: Option<&HashSet<usize>>,
 ) {
-    let split_ratio = 1.4; // gmsh's MAXE_ threshold
+    let split_ratio = 1.4; // twice the 0.7 collapse ratio, so a halved edge is not collapsed again
 
     loop {
         // Build edge-to-triangle adjacency.
@@ -928,8 +928,8 @@ const COLLAPSE_MIN_ANGLE_DEG: f64 = 20.0;
 /// are never touched.  Each collapse is validated: the resulting triangles must
 /// have positive area (no inversions or degeneracies).
 ///
-/// The collapse ratio is 0.7 of the local target edge length, matching the
-/// heuristic used by gmsh's MeshAdapt.
+/// The collapse ratio is 0.7 of the local target edge length, half the 1.4 at
+/// which an edge is split.
 pub fn collapse_short_edges(
     output: &mut CDTOutput,
     size_field: Option<&SizeField>,
