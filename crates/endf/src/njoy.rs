@@ -1274,7 +1274,8 @@ mod tests {
                 .expect("the workspace's Cargo.lock");
         let block = lock
             .split("[[package]]")
-            .find(|b| b.contains("\nname = \"rustjoy\"\n"))
+            // Line by line, as a Windows checkout ends the file's lines in CRLF.
+            .find(|b| b.lines().any(|l| l == "name = \"rustjoy\""))
             .expect("rustjoy is locked");
         let field = |name: &str| {
             block
