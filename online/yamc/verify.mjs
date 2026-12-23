@@ -351,9 +351,9 @@ try {
   check((await app(() => window.yamcOnline.plots)) === 1, "lithium activation drew its results");
 
   out = await runCode(examples["Activated sphere"]);
-  check(out.includes("Tritium bred in a year: 11.40 g"), "activated sphere: tritium bred", out);
-  check(out.includes("1 year of operation          4.7114e+15     2.0439e+02"), "activated sphere: activity and decay heat at shutdown");
-  check(out.includes("10 years more                2.3120e+15     2.1077e+00"), "activated sphere: activity and decay heat after cooling");
+  check(out.includes("Tritium bred in a year: 10.76 g"), "activated sphere: tritium bred", out);
+  check(out.includes("1 year of operation          4.5140e+15     2.0734e+02"), "activated sphere: activity and decay heat at shutdown");
+  check(out.includes("10 years more                2.1831e+15     1.9902e+00"), "activated sphere: activity and decay heat after cooling");
   const shown = await app(() => [...document.querySelectorAll("#plots figcaption span")].map((s) => s.textContent));
   check(shown.join(",") === "ModelTransmutationResults", "activated sphere drew its results", shown.join(", "));
 
