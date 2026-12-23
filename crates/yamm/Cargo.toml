@@ -6,9 +6,11 @@
 # crates/yamc-python/src/{cad,cad_scene}.rs.
 #
 # Sync point: cad-to-dagmc-mesher 0.3.3 (3f728c2). `src/` differs from
-# upstream in leaving out what yamc never calls (`meshadapt`,
-# `volume/{advancing_front,refine3d}.rs` and three helpers in
-# `volume/boundary_recovery.rs`), and otherwise only in comments -- transport-facing wording in volume/{mod,types}.rs
+# upstream in leaving out what yamc never calls: whole modules (`meshadapt`,
+# `mesh3d`, `volume/{advancing_front,refine3d}.rs`), the anisotropic size
+# field, and unused functions in `utils.rs`, `cdt/refine.rs` and
+# `volume/{aabb_bvh,boundary_recovery,cdt2d,delaunay3d,mod,optimize,predicates3d}.rs`.
+# Otherwise it differs only in comments: transport-facing wording in volume/{mod,types}.rs
 # and this repo's ASCII/banner house style -- plus extra pinched-ring tests in
 # volume/boundary_recovery.rs. To re-sync, three-way merge each file with the
 # upstream commit of the last sync point as the base, which keeps those local

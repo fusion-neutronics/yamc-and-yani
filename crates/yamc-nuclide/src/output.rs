@@ -153,6 +153,7 @@ impl Progress {
 }
 
 /// Seconds as `12.3s` or `4m 5s`, as yamc's transport progress reads.
+#[cfg(not(target_arch = "wasm32"))]
 fn clock(secs: f64) -> String {
     if secs < 60.0 {
         format!("{secs:.1}s")

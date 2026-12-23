@@ -97,11 +97,6 @@ impl CubicSpline {
         ((c3 * d + c2) * d + c1) * d + c0
     }
 
-    /// Evaluate at every point of a grid.
-    pub fn eval_all(&self, xs: &[f64]) -> Vec<f64> {
-        xs.iter().map(|&x| self.eval(x)).collect()
-    }
-
     /// The segment whose cubic applies at `x`.
     fn segment(&self, x: f64) -> usize {
         // The last index whose abscissa does not exceed `x`, clamped to a real

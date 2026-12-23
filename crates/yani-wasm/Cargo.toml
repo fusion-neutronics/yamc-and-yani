@@ -26,11 +26,9 @@ yamc-materials = { path = "../yamc-materials", default-features = false, feature
 yamc-nuclide = { path = "../yamc-nuclide", default-features = false, features = [
   "arrow",
 ] }
-yamc-source = { path = "../yamc-source" }
 yamc-units = { path = "../yamc-units" }
 serde_json = "1.0"
 wasm-bindgen = "0.2"
-js-sys = "0.3"
 console_error_panic_hook = "0.1"
 
 [dev-dependencies]

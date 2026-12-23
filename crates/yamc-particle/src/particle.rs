@@ -81,7 +81,6 @@ pub fn urr_from_option(value: Option<f64>) -> f64 {
     value.unwrap_or(NO_URR)
 }
 
-/// A collision event for history tracking
 /// No forward-importance ledger entry (see [`Particle::importance_entry`]).
 pub const NO_IMPORTANCE_ENTRY: u32 = u32::MAX;
 
@@ -89,6 +88,8 @@ pub const NO_IMPORTANCE_ENTRY: u32 = u32::MAX;
 /// dose decay photon (or one of its copies).
 pub const NO_DECAY_CLASS: u32 = u32::MAX;
 
+/// A collision event for history tracking.
+#[cfg(feature = "debug_history")]
 #[derive(Debug, Clone)]
 pub struct CollisionEvent {
     pub energy_before: f64,

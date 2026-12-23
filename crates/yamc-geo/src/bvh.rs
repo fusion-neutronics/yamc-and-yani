@@ -126,12 +126,6 @@ impl Bvh {
             .find(|&&idx| contains_fn(idx))
             .copied()
     }
-
-    /// Number of bounded primitives indexed by the BVH (excluding the
-    /// unbounded fallback list).
-    pub fn bounded_count(&self) -> usize {
-        self.prim_indices.len()
-    }
 }
 
 #[inline]

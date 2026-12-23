@@ -7680,14 +7680,12 @@ name = "yani-wasm"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
- "js-sys",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-test",
  "yamc-convert",
  "yamc-materials",
  "yamc-nuclide",
- "yamc-source",
  "yamc-units",
  "yani",
  "yani-decay",

@@ -24,12 +24,10 @@
 //! running. Nothing here can do that. A test that cannot reach its writer with
 //! vendored bytes is not written at all, rather than added as a silent skip.
 
-#![allow(dead_code)]
-
 use std::path::{Path, PathBuf};
 
 use arrow_array::{cast::AsArray, Array, RecordBatch};
-use endf::{IncidentNeutron, IncidentPhoton, Material};
+use endf::{IncidentNeutron, Material};
 
 // ---------------------------------------------------------------------------
 // The vendored fixtures.
@@ -39,8 +37,6 @@ use endf::{IncidentNeutron, IncidentPhoton, Material};
 pub const LI6_ACE: &[u8] = include_bytes!("../../../endf/fixtures/Li6.ace.xz");
 /// The only vendored source of a non-empty `IncidentNeutron::urr`.
 pub const URR_ACE: &[u8] = include_bytes!("../../../endf/fixtures/synthetic-urr.ace.xz");
-/// Denormal cross sections, for the writer's refusal paths.
-pub const DENORMAL_ACE: &[u8] = include_bytes!("../../../endf/fixtures/synthetic-denormal.ace.xz");
 /// The seven ACE energy laws, as blocks. This table has no MTR/SIG/ESZ, so
 /// `IncidentNeutron::from_ace` cannot read it; the laws are decoded per DLW
 /// locator and wrapped in a scaffold.
@@ -119,23 +115,6 @@ pub fn endf_material(compressed: &[u8]) -> Material {
 /// reach those branches of the writers.
 pub fn endf_nuclide(compressed: &[u8]) -> IncidentNeutron {
     IncidentNeutron::from_endf(&endf_material(compressed)).expect("ENDF reads")
-}
-
-/// The hydrogen photoatomic evaluation, with its relaxation data attached.
-///
-/// `tabulations` decides whether `compton_profiles` and `bremsstrahlung` come
-/// back `Some`. No evaluation carries either; they are read from the three
-/// text files that ship in the wheel, and without them `write_compton` and
-/// `write_bremsstrahlung` return early and write no file at all.
-pub fn h_photon(tabulations: bool) -> IncidentPhoton {
-    let photoatomic = endf_material(H_PHOTOAT);
-    let relaxation = endf_material(H_ATOM);
-    let mut data = IncidentPhoton::from_endf(&photoatomic, Some(&relaxation))
-        .expect("the photoatomic evaluation reads");
-    if tabulations {
-        data.add_photon_data(&photon_tabulations());
-    }
-    data
 }
 
 /// The three auxiliary tabulations, parsed.

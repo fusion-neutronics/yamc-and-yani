@@ -11,18 +11,6 @@
 use crate::ace::Table;
 use crate::data::EV_PER_MEV;
 
-/// Which quantity each row of a probability table holds.
-///
-/// The second axis of [`ProbabilityTables::table`] is indexed by these.
-pub const BAND_QUANTITIES: [&str; 6] = [
-    "cumulative probability",
-    "total",
-    "elastic",
-    "fission",
-    "capture",
-    "heating",
-];
-
 /// Probability tables for the unresolved resonance region.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProbabilityTables {

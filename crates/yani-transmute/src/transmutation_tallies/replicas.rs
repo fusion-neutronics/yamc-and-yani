@@ -632,11 +632,6 @@ impl TransmutationTallies {
         self.replicas.as_ref().map(|r| r.replicas)
     }
 
-    /// The seed [`with_replicas`](Self::with_replicas) was given, or `None`.
-    pub fn replica_seed(&self) -> Option<u64> {
-        self.replicas.as_ref().map(|r| r.seed)
-    }
-
     /// Doubles the replica sums take on `workers` threads, or zero without
     /// them, so a driver can refuse a run that would not fit before it starts.
     pub fn replica_doubles(&self, workers: usize) -> usize {

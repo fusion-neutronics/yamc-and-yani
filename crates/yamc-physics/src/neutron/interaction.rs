@@ -59,50 +59,6 @@ pub fn rotate_angle(u_cm: Vector3<f64>, mu_cm: f64, rng: &mut impl Rng) -> Vecto
     Vector3::new(result[0], result[1], result[2])
 }
 
-/// Rotate a direction vector by angle theta (cos(theta)=mu) around arbitrary axis
-/// This rotates u_old to a new direction with cosine mu relative to original
-#[inline]
-pub fn rotate_direction_3d(u_old: &Vector3<f64>, mu: f64, phi: f64) -> Vector3<f64> {
-    let result = rotate_direction_fast(u_old.x, u_old.y, u_old.z, mu, phi);
-    Vector3::new(result[0], result[1], result[2])
-}
-
-/// Sample target velocity using the CXS (Constant Cross Section) approximation
-/// Returns velocity as [f64; 3] in units consistent with neutron velocity (sqrt(eV))
-///
-/// The CXS method uses rejection sampling to properly weight the target velocity
-/// distribution by the relative velocity (collision probability).
-///
-/// # Resonance Scattering Methods (Not Implemented)
-///
-/// More accurate methods exist for resonance scattering:
-/// - **DBRC** (Doppler Broadening Rejection Correction): More accurate for
-///   resonant scatterers by accounting for the energy-dependent cross section
-///   in the target velocity sampling.
-/// - **RVS** (Relative Velocity Sampling): An alternative approach that samples
-///   the relative velocity distribution directly.
-///
-/// These methods are relevant for resonant scatterers (e.g., U-238 at low energies)
-/// where the CXS approximation may be insufficient. For non-resonant materials
-/// or energies away from resonances, CXS provides adequate accuracy.
-#[inline]
-pub fn sample_cxs_target_velocity(
-    awr: f64,
-    neutron_energy: f64,
-    neutron_direction: &[f64; 3],
-    temperature_k: f64,
-    rng: &mut impl Rng,
-) -> Vector3<f64> {
-    let [vx, vy, vz] = sample_cxs_target_velocity_array(
-        awr,
-        neutron_energy,
-        neutron_direction,
-        temperature_k,
-        rng,
-    );
-    Vector3::new(vx, vy, vz)
-}
-
 /// Sample target velocity - returns [f64; 3] array (faster, no Vector3 allocation)
 #[inline]
 pub fn sample_cxs_target_velocity_array(
@@ -262,47 +218,6 @@ pub fn elastic_scatter(particle: &mut Particle, awr: f64, temperature_k: f64, rn
             v_n_lab[2] * inv_vel_lab,
         ];
     }
-}
-
-/// DBRC (Doppler Broadening Rejection Correction) elastic scattering
-/// Uses target-at-rest approximation with tabulated angular distribution
-/// This is appropriate for the resonance region (typically ~1 eV to 210 keV)
-#[inline]
-pub fn dbrc_elastic_scatter(
-    particle: &mut Particle,
-    awr: f64,
-    // temperature_k: f64,
-    mu_cm: f64, // Scattering cosine from tabulated distribution
-    rng: &mut impl Rng,
-) {
-    // For DBRC, use target-at-rest kinematics with the tabulated angular distribution
-    // The thermal motion is already accounted for in the cross section sampling via relative energy
-
-    // Target-at-rest: transform using simple kinematics
-    // E_out = E_in * ((A^2 + 1 + 2*A*mu) / (A+1)^2) for elastic scattering
-
-    let e_in = particle.energy;
-    let a = awr;
-
-    // Scattering cosine in lab frame (from CM using target-at-rest kinematics)
-    // mu_lab = (1 + A*mu_cm) / sqrt(A^2 + 2*A*mu_cm + 1)
-    let mu_lab = (1.0 + a * mu_cm) / (a * a + 2.0 * a * mu_cm + 1.0).sqrt();
-
-    // Outgoing energy (target-at-rest kinematics)
-    let e_out = e_in * (a * a + 1.0 + 2.0 * a * mu_cm) / ((a + 1.0) * (a + 1.0));
-
-    // Update particle energy
-    particle.energy = e_out;
-
-    // Rotate direction using fast scalar math
-    let phi = 2.0 * std::f64::consts::PI * rng.random::<f64>();
-    particle.direction = rotate_direction_fast(
-        particle.direction[0],
-        particle.direction[1],
-        particle.direction[2],
-        mu_lab,
-        phi,
-    );
 }
 
 // =====================

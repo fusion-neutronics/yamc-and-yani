@@ -97,15 +97,6 @@ impl GeometryKind {
         }
     }
 
-    /// Mutable access to the cells slice (for transmutation material updates).
-    pub fn cells_mut(&mut self) -> &mut [Cell] {
-        match self {
-            GeometryKind::Csg(g) => &mut g.cells,
-            #[cfg(feature = "mesh")]
-            GeometryKind::Mesh(g) => &mut g.cells,
-        }
-    }
-
     /// Flat material store. `Cell.material_idx` is a slot index into this slice.
     pub fn materials(&self) -> &[Arc<Material>] {
         match self {

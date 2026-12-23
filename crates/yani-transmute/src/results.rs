@@ -930,14 +930,6 @@ impl TransmutationResults {
         mats.last()
     }
 
-    /// Get final compositions for all materials.
-    pub fn get_final_materials(&self) -> HashMap<u32, &Material> {
-        self.materials
-            .iter()
-            .filter_map(|(id, mats)| mats.last().map(|m| (*id, m)))
-            .collect()
-    }
-
     /// One material per schedule step, without the initial composition.
     ///
     /// Indexed as [`Self::timesteps`], so entry `i` is the state at the end of

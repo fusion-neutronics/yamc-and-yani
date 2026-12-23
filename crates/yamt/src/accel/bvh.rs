@@ -113,22 +113,6 @@ impl Aabb {
         }
     }
 
-    /// Minimum squared distance from a point to this AABB (0 if inside).
-    #[inline]
-    pub fn min_distance_sq(&self, p: [f64; 3]) -> f64 {
-        let mut dist_sq = 0.0;
-        for (pi, (lo, hi)) in p.iter().zip(self.min.iter().zip(self.max.iter())) {
-            if *pi < *lo {
-                let d = lo - pi;
-                dist_sq += d * d;
-            } else if *pi > *hi {
-                let d = pi - hi;
-                dist_sq += d * d;
-            }
-        }
-        dist_sq
-    }
-
     /// Dilate the AABB by a small factor to avoid missing primitives at boundaries.
     pub fn dilated(&self, factor: f64) -> Self {
         let dx = (self.max[0] - self.min[0]) * factor;

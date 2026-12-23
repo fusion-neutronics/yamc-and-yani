@@ -234,17 +234,6 @@ impl Matrix {
     pub fn as_slice(&self) -> &[f64] {
         &self.data
     }
-
-    /// Reflect the lower triangle onto the upper, leaving the diagonal alone.
-    fn symmetrize(&mut self) {
-        for i in 0..self.n {
-            for j in 0..i {
-                let v = self.get(i, j) + self.get(j, i);
-                self.set(i, j, v);
-                self.set(j, i, v);
-            }
-        }
-    }
 }
 
 /// A cursor over the lines of one ENDF section.
@@ -412,60 +401,11 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// An INTG record: a correlation matrix in the format's compact integer
-    /// encoding.
-    pub fn intg_record(&mut self) -> Result<Matrix> {
-        let items = self.cont_record()?;
-        let ndigit = items.l1;
-        let npar = items.l2.max(0) as usize;
-        let nlines = items.n1.max(0) as usize;
-
-        let nrow: usize = match ndigit {
-            2 => 18,
-            3 => 12,
-            4 => 11,
-            5 => 9,
-            6 => 8,
-            _ => return Err(Error::BadNdigit { ndigit }),
-        };
-        let width = (ndigit + 1) as usize;
-        let factor = 10f64.powi(ndigit as i32);
-
-        let mut corr = Matrix::identity(npar);
-        for _ in 0..nlines {
-            let line = self.next_line("the rows of an INTG record")?;
-            let ii = int_endf(field(line, 0, 5)) - 1;
-            let jj = int_endf(field(line, 5, 10)) - 1;
-            if ii < 0 || jj < 0 || ii as usize >= npar {
-                continue;
-            }
-            for j in 0..nrow {
-                if jj + j as i64 >= ii {
-                    break;
-                }
-                let o = 11 + width * j;
-                let element = int_endf(field(line, o, o + width));
-                // NOTE: the column written to is `jj`, not `jj + j`, which
-                // looks like an indexing bug against ENDF-102 section 33. The
-                // goldens record this behaviour. [`Reader::intg_line`] reads
-                // every field into its own column.
-                let (i, k) = (ii as usize, jj as usize);
-                if element > 0 {
-                    corr.set(i, k, (element as f64 + 0.5) / factor);
-                } else if element < 0 {
-                    corr.set(i, k, (element as f64 - 0.5) / factor);
-                }
-            }
-        }
-        corr.symmetrize();
-        Ok(corr)
-    }
-
     /// One line of an INTG record, read without interpretation.
     ///
-    /// Unlike [`Reader::intg_record`], this follows the FORMAT statements in ENDF-102
-    /// section 32.2.3 for every NDIGIT, and drops nothing: a row index outside
-    /// the matrix is returned as written for the caller to judge.
+    /// This follows the FORMAT statements in ENDF-102 section 32.2.3 for every
+    /// NDIGIT, and drops nothing: a row index outside the matrix is returned as
+    /// written for the caller to judge.
     pub fn intg_line(&mut self, ndigit: i64) -> Result<IntgLine> {
         let (nrow, start, width) = intg_layout(ndigit)?;
         let line = self.next_line("a line of an INTG record")?;

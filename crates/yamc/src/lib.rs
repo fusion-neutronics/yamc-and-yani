@@ -68,7 +68,7 @@ pub use wasm::reaction_wasm;
 pub mod gpu;
 
 pub use transport::debug as transport_debug;
-pub use util::{interpolate_linear, interpolate_log_log};
+pub use util::interpolate_linear;
 
 #[cfg(feature = "wasm")]
 use wasm_bindgen::prelude::*;

@@ -64,7 +64,7 @@ yamt = { path = "../yamt", features = ["arrow"] }
 # yamm meshing core (crates/yamm): the scene surface mesher + Rust tet mesher,
 # used from src/cad.rs and src/cad_scene.rs behind the `cad` feature. Shared
 # with cad-to-dagmc so the two use the same meshing algorithms.
-yamm = { path = "../yamm" }
+yamm = { path = "../yamm", optional = true }
 yani = { path = "../yani" }
 yani-transmute = { path = "../yani-transmute", features = ["arrow", "download"] }
 # Shared transmutation bindings. Its `entry-point` feature is left off, so only
@@ -111,7 +111,7 @@ download-tls = [
 # Build gate for the `stub_gen` binary (see [[bin]] above).
 stub-gen = []
 mesh = ["yamc/mesh"]
-cad = ["mesh", "yamc/cad"]
+cad = ["mesh", "yamc/cad", "dep:yamm"]
 mpi = ["yamc/mpi"]
 gpu = ["yamc/gpu", "dep:yamc-gpu"]
 debug_xs = ["yamc/debug_xs"]
@@ -119,7 +119,7 @@ debug_sampling = ["yamc/debug_sampling"]
 debug_runtime = ["yamc/debug_runtime"]
 debug_transmutation = ["yamc/debug_transmutation"]
 debug_collision = ["yamc/debug_collision"]
-debug_history = ["yamc/debug_history"]
+debug_history = ["yamc/debug_history", "yani-python/debug_history"]
 debug_timing = ["yamc/debug_timing"]
 debug_diagnostics = ["yamc/debug_diagnostics"]
 

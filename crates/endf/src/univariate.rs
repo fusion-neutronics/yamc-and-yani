@@ -290,17 +290,6 @@ impl Uniform {
         Uniform { a, b }
     }
 
-    /// The same distribution written as a two-point tabulation.
-    pub fn to_tabular(&self) -> Tabular {
-        let p = 1.0 / (self.b - self.a);
-        Tabular::with_cdf(
-            vec![self.a, self.b],
-            vec![p, p],
-            Interpolation::Histogram,
-            vec![0.0, 1.0],
-        )
-    }
-
     pub fn cdf(&self) -> Vec<f64> {
         vec![0.0, 1.0]
     }
@@ -530,15 +519,6 @@ mod tests {
         assert!((exprel(1e-20) - 1.0).abs() < 1e-15);
         // And agrees with the naive form away from zero.
         assert!((exprel(2.0) - (2.0f64.exp() - 1.0) / 2.0).abs() < 1e-12);
-    }
-
-    #[test]
-    fn uniform_becomes_a_flat_table() {
-        let u = Uniform::new(-1.0, 1.0);
-        let t = u.to_tabular();
-        assert_eq!(t.x, vec![-1.0, 1.0]);
-        assert_eq!(t.p, vec![0.5, 0.5]);
-        assert_eq!(u.integral(), 1.0);
     }
 
     #[test]

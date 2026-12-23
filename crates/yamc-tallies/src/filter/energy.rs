@@ -117,37 +117,4 @@ impl EnergyFilter {
     pub fn num_bins(&self) -> usize {
         self.bins.len() - 1
     }
-
-    /// Base-10 log width of each energy bin: `log10(E_high / E_low)`.
-    ///
-    /// Useful for plotting lethargy-normalized flux spectra.
-    pub fn lethargy_bin_width(&self) -> Vec<f64> {
-        (0..self.num_bins())
-            .map(|i| (self.bins[i + 1] / self.bins[i]).log10())
-            .collect()
-    }
-}
-
-// ----------------------------- Tests -----------------------------
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_lethargy_bin_width() {
-        // 3 bins: [1, 10), [10, 100), [100, 1000] → widths all log10(10) = 1.0
-        let f = EnergyFilter::new(vec![1.0, 10.0, 100.0, 1000.0]);
-        let w = f.lethargy_bin_width();
-        assert_eq!(w.len(), 3);
-        for &wi in &w {
-            assert!((wi - 1.0).abs() < 1e-12);
-        }
-
-        // Non-uniform: [1, 100, 1000] → [2.0, 1.0]
-        let f2 = EnergyFilter::new(vec![1.0, 100.0, 1000.0]);
-        let w2 = f2.lethargy_bin_width();
-        assert!((w2[0] - 2.0).abs() < 1e-12);
-        assert!((w2[1] - 1.0).abs() < 1e-12);
-    }
 }

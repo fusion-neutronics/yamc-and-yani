@@ -1856,6 +1856,7 @@ fn unstructured_mesh_filter(
     }))
 }
 
+#[cfg(feature = "mesh")]
 fn resolve_volume_name(mesh: &yamt::MeshGeometry, name: &str) -> PyResult<u32> {
     for vol_id in 0..mesh.topology.num_volumes {
         if mesh.material_name(vol_id) == Some(name) {

@@ -324,8 +324,8 @@ impl CDT {
         *pt = Point2::new(pos[0], pos[1]);
     }
 
-    /// Return all fixed vertex handles in the triangulation.
-    #[allow(dead_code)]
+    /// Every vertex handle, for tests that follow vertices through smoothing.
+    #[cfg(test)]
     pub fn all_vertex_handles(&self) -> Vec<FixedVertexHandle> {
         self.tri.fixed_vertices().collect()
     }

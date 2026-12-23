@@ -2983,7 +2983,6 @@ pub(crate) fn apply_window_at<T: Tracker>(
 /// particle position. Extracted from `transport_particle` so the inner loop is
 /// easier to read; behaviour is preserved verbatim.
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(feature = "debug_collision"), allow(unused_variables))]
 pub(crate) fn handle_neutron_collision<T: Tracker>(
     ctx: &TransportCtx,
     particle: &mut yamc_particle::particle::Particle,
@@ -2996,12 +2995,11 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
     pcg: &mut u64,
     tracker: &mut T,
     particle_bank: &mut ParticleBank,
-    particle_idx: usize,
+    #[cfg_attr(not(feature = "debug_collision"), allow(unused_variables))] particle_idx: usize,
 ) {
     use yamc_rng::next_xi;
     let transport_secondary_photons = ctx.transport_secondary_photons;
     let use_decay_photons = ctx.use_decay_photons;
-    let free_gas_threshold = ctx.free_gas_threshold;
     let decay_photon_nuclide_data = ctx.decay_photon_nuclide_data;
     if let Some((_, nuclide_name, nuclide, _, nuclide_id)) = collision_data {
         // Reaction-type selection.

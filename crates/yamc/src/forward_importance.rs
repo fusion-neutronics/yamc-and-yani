@@ -159,22 +159,6 @@ impl ImportanceBins {
             },
         );
     }
-
-    /// Split a flat array over all the bins into one per field, in order.
-    pub fn split<'a, T>(&self, all: &'a [T]) -> Vec<(ParticleType, &'a [T])> {
-        let mut out = Vec::with_capacity(self.fields.len());
-        for (i, (f, offset, _)) in self.fields.iter().enumerate() {
-            let end = self
-                .fields
-                .get(i + 1)
-                .map_or(self.n_bins, |(_, next, _)| *next);
-            out.push((
-                f.particle,
-                &all[(*offset).min(all.len())..end.min(all.len())],
-            ));
-        }
-        out
-    }
 }
 
 /// Forward importances to estimate in a run: over `bins`, crediting the

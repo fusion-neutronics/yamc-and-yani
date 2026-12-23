@@ -2,7 +2,6 @@ mod tests {
 
     use std::collections::HashMap;
     use yamc_materials::DensityUnits;
-    #[allow(unused_imports)]
     use yamc_materials::Material;
 
     #[test]

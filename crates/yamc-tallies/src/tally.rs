@@ -337,20 +337,6 @@ impl Tally {
         }
     }
 
-    /// Iterate over nuclide bins. Yields `(index, &NuclideBin)`.
-    /// When nuclides is empty, yields a single `(0, NuclideBin::Total)`.
-    pub fn nuclides_iter(&self) -> Vec<(usize, NuclideBin)> {
-        if self.nuclides.is_empty() {
-            vec![(0, NuclideBin::Total)]
-        } else {
-            self.nuclides
-                .iter()
-                .enumerate()
-                .map(|(i, n)| (i, n.clone()))
-                .collect()
-        }
-    }
-
     /// Default nuclide bin used when no nuclide filter is set.
     const DEFAULT_NUCLIDE_BIN: NuclideBin = NuclideBin::Total;
 
@@ -2285,16 +2271,6 @@ impl Tally {
         self.accumulator.n_realizations.store(0, Ordering::Relaxed);
     }
 
-    /// Store a single per-history bin value atomically. Used by yamc's GPU
-    /// dispatch path to fold kernel-side accumulation into the host-side
-    /// tally.
-    ///
-    /// Bin indices come from [`Tally::get_bin_index_7d`]; callers are expected
-    /// to pass a valid index.
-    pub fn store_bin_value(&self, bin_idx: usize, value: f64) {
-        self.accumulator.values[bin_idx].store(value.to_bits(), Ordering::Relaxed);
-    }
-
     /// Install the finalized per-history Welford global stats for this
     /// tally. Called once by the simulation loop after the rayon
     /// fold/reduce completes and the worker state has been finalized. The
@@ -2590,24 +2566,6 @@ impl Tally {
             elapsed_secs: 0.0,
             run_indices: Vec::new(),
             normalisation: Default::default(),
-        }
-    }
-
-    /// Create a new tally with name and units (for simulation results)
-    pub fn with_name_and_units(name: &str, units: &str) -> Self {
-        Self {
-            tally_id: None,
-            name: Some(name.to_string()),
-            scores: Vec::new(),
-            nuclides: Vec::new(),
-            filters: Vec::new(),
-            units: units.to_string(),
-            multiply_density: true,
-            overlay_material: None,
-            covariance: false,
-            mesh_parts: None,
-            estimator: crate::Estimator::default(),
-            accumulator: TallyAccumulator::new(),
         }
     }
 
@@ -3122,36 +3080,6 @@ impl fmt::Display for Tally {
     }
 }
 
-/// Initialize tallies from user tally specifications
-pub fn create_tallies_from_specs(tally_specs: &[Tally]) -> Vec<Tally> {
-    let mut tallies = Vec::new();
-
-    // Always add leakage tally as the first tally
-    tallies.push(Tally::with_name_and_units("Leakage", "particles"));
-
-    // Add user-specified tallies
-    for (i, spec) in tally_specs.iter().enumerate() {
-        let name = spec
-            .name
-            .clone()
-            .unwrap_or_else(|| format!("Tally {}", i + 1));
-
-        let mut tally = Tally::with_name_and_units(&name, "");
-        tally.tally_id = spec.tally_id;
-        tally.scores = spec.scores.clone();
-        tally.nuclides = spec.nuclides.clone();
-        tally.filters = spec.filters.clone();
-
-        if let Err(err) = tally.validate() {
-            panic!("Invalid tally configuration: {err}");
-        }
-
-        tallies.push(tally);
-    }
-
-    tallies
-}
-
 // ----------------------------- Tests -----------------------------
 
 #[cfg(test)]
@@ -3583,25 +3511,6 @@ mod tests {
             NuclideBin::Total,
         ];
         assert_eq!(tally.num_nuclide_bins(), 3);
-    }
-
-    #[test]
-    fn test_nuclides_iter_empty() {
-        let tally = Tally::new();
-        let items = tally.nuclides_iter();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].0, 0);
-        assert_eq!(items[0].1, NuclideBin::Total);
-    }
-
-    #[test]
-    fn test_nuclides_iter_with_bins() {
-        let mut tally = Tally::new();
-        tally.nuclides = vec![NuclideBin::Specific("U235".to_string()), NuclideBin::Total];
-        let items = tally.nuclides_iter();
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0], (0, NuclideBin::Specific("U235".to_string())));
-        assert_eq!(items[1], (1, NuclideBin::Total));
     }
 
     #[test]

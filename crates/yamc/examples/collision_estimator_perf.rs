@@ -178,10 +178,8 @@ fn build_tally(mesh_dim: usize, estimator: Estimator) -> Arc<Tally> {
     Arc::new(tally)
 }
 
-#[allow(dead_code)]
 struct RunStats {
     estimator: Estimator,
-    mesh_dim: usize,
     elapsed_secs: f64,
     particles: u64,
     total_mean: f64,
@@ -232,7 +230,6 @@ fn run_one(mesh_dim: usize, estimator: Estimator) -> RunStats {
     };
     RunStats {
         estimator,
-        mesh_dim,
         elapsed_secs: elapsed,
         particles: (PARTICLES_PER_BATCH * BATCHES) as u64,
         total_mean,
@@ -256,8 +253,8 @@ fn main() {
     let _warm = run_one(MESH_DIMS[0], Estimator::TrackLength);
 
     println!(
-        "{:>4}  {:>13}  {:>9}  {:>10}  {:>9}  {:>10}",
-        "dim", "estimator", "elapsed_s", "particle/s", "agg_FOM", "fom_ratio",
+        "{:>4}  {:>13}  {:>9}  {:>10}  {:>10}  {:>9}  {:>9}  {:>10}",
+        "dim", "estimator", "elapsed_s", "particle/s", "total_mean", "bins", "agg_FOM", "fom_ratio",
     );
 
     for &mesh_dim in MESH_DIMS {
@@ -277,8 +274,15 @@ fn main() {
             };
             let est_str = format!("{}", r.estimator);
             println!(
-                "{:>4}  {:>13}  {:>9.3}  {:>10.0}  {:>9.3e}  {:>9.3}x",
-                mesh_dim, est_str, r.elapsed_secs, pps, r.aggregate_fom, fom_ratio,
+                "{:>4}  {:>13}  {:>9.3}  {:>10.0}  {:>10.3e}  {:>9}  {:>9.3e}  {:>9.3}x",
+                mesh_dim,
+                est_str,
+                r.elapsed_secs,
+                pps,
+                r.total_mean,
+                r.nonzero_bins,
+                r.aggregate_fom,
+                fom_ratio,
             );
         }
     }

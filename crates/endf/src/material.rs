@@ -334,50 +334,10 @@ impl Material {
         }
     }
 
-    /// The MF=12 section for a reaction.
-    pub fn mf12(&self, mt: i32) -> Option<&mf::photon::Mf12> {
-        match self.section_data.get(&(12, mt))? {
-            Section::Mf12(s) => Some(s),
-            _ => None,
-        }
-    }
-
-    /// The MF=13 section for a reaction.
-    pub fn mf13(&self, mt: i32) -> Option<&mf::photon::Mf13> {
-        match self.section_data.get(&(13, mt))? {
-            Section::Mf13(s) => Some(s),
-            _ => None,
-        }
-    }
-
-    /// The MF=14 section for a reaction.
-    pub fn mf14(&self, mt: i32) -> Option<&mf::photon::Mf14> {
-        match self.section_data.get(&(14, mt))? {
-            Section::Mf14(s) => Some(s),
-            _ => None,
-        }
-    }
-
-    /// The MF=15 section for a reaction.
-    pub fn mf15(&self, mt: i32) -> Option<&mf::photon::Mf15> {
-        match self.section_data.get(&(15, mt))? {
-            Section::Mf15(s) => Some(s),
-            _ => None,
-        }
-    }
-
     /// The MF=23 section for a reaction.
     pub fn mf23(&self, mt: i32) -> Option<&mf::atomic::Mf23> {
         match self.section_data.get(&(23, mt))? {
             Section::Mf23(s) => Some(s),
-            _ => None,
-        }
-    }
-
-    /// The MF=26 section for a reaction.
-    pub fn mf26(&self, mt: i32) -> Option<&mf::atomic::Mf26> {
-        match self.section_data.get(&(26, mt))? {
-            Section::Mf26(s) => Some(s),
             _ => None,
         }
     }
@@ -549,14 +509,6 @@ impl Material {
     pub fn mf1_mt458(&self) -> Option<&mf::mf1::Mf1Mt458> {
         match self.section_data.get(&(1, 458))? {
             Section::Mf1Mt458(s) => Some(s),
-            _ => None,
-        }
-    }
-
-    /// The MF=1 MT=460 delayed photon data.
-    pub fn mf1_mt460(&self) -> Option<&mf::mf1::Mf1Mt460> {
-        match self.section_data.get(&(1, 460))? {
-            Section::Mf1Mt460(s) => Some(s),
             _ => None,
         }
     }

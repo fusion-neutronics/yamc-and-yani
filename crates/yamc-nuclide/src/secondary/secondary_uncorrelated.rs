@@ -29,28 +29,3 @@ pub fn sample_uncorrelated<R: Rng>(
 
     (e_out, mu)
 }
-
-/// Sample from uncorrelated angle-energy for elastic scattering
-/// Applies two-body kinematics to compute outgoing energy from angle
-pub fn sample_elastic_uncorrelated<R: Rng>(
-    incoming_energy: f64,
-    angle: &AngleDistribution,
-    awr: f64, // atomic weight ratio (target mass / neutron mass)
-    rng: &mut R,
-) -> (f64, f64) {
-    // Sample cosine of scattering angle in center-of-mass frame
-    let mu_cm = angle.sample(incoming_energy, rng);
-
-    // Two-body elastic kinematics (target at rest approximation)
-    // In CM frame: E_out/E_in = (1 + alpha + (1 - alpha)*mu_cm) / 2
-    // where alpha = ((A-1)/(A+1))^2
-    let alpha = ((awr - 1.0) / (awr + 1.0)).powi(2);
-    let e_out = incoming_energy * (1.0 + alpha + (1.0 - alpha) * mu_cm) / 2.0;
-
-    // Convert mu from CM to lab frame
-    // mu_lab = (1 + A*mu_cm) / sqrt(1 + A^2 + 2*A*mu_cm)
-    let denom = (1.0 + awr * awr + 2.0 * awr * mu_cm).sqrt();
-    let mu_lab = (1.0 + awr * mu_cm) / denom;
-
-    (e_out, mu_lab)
-}

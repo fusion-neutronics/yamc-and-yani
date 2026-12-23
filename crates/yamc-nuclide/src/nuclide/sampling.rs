@@ -17,8 +17,7 @@ struct UrrReactionXs {
     /// alone. Carried so the reaction split can use it directly.
     elastic: f64,
     fission: f64,
-    /// Only read by `debug_collision` logging at call sites.
-    #[allow(dead_code)]
+    #[cfg(feature = "debug_collision")]
     urr_random: f64,
 }
 
@@ -99,60 +98,6 @@ impl Nuclide {
         })
     }
 
-    /// Sample URR-modified cross-sections at given energy.
-    /// Returns (total, elastic, capture, fission) cross-sections after applying URR fluctuation factors.
-    /// If energy is outside URR range or no URR data exists, returns the smooth cross-sections.
-    ///
-    /// Uses URR probability table sampling for proper resonance fluctuation treatment.
-    /// The same random number should be used for all reactions in a single particle interaction
-    /// to preserve correlations between reaction channels.
-    #[inline]
-    #[allow(clippy::too_many_arguments)]
-    pub fn sample_urr_xs<R: rand::Rng + ?Sized>(
-        &self,
-        energy: f64,
-        temperature: &str,
-        smooth_elastic: f64,
-        smooth_capture: f64,
-        smooth_fission: f64,
-        smooth_inelastic: f64,
-        rng: &mut R,
-    ) -> (f64, f64, f64, f64) {
-        let smooth_total = smooth_elastic + smooth_inelastic + smooth_capture + smooth_fission;
-
-        // Get URR data for this temperature
-        let Some(urr) = self.urr_for_temp(temperature) else {
-            return (smooth_total, smooth_elastic, smooth_capture, smooth_fission);
-        };
-
-        // Check if energy is in URR bounds
-        if !urr.energy_in_bounds(energy) {
-            return (smooth_total, smooth_elastic, smooth_capture, smooth_fission);
-        }
-
-        // Sample random number for URR (should be consistent for all reactions in this interaction)
-        let r = rng.random::<f64>();
-
-        // Sample from URR probability tables
-        // The smooth_absorption passed to URR should be capture + fission
-        let smooth_absorption = smooth_capture + smooth_fission;
-        // Pass smooth_ngamma as None here - this function doesn't have access to FastXSGrid.
-        // For multiply_smooth=false nuclides, the ratio calculation may be slightly off
-        // if other_abs is significant, but material.rs::apply_urr_to_total_xs handles
-        // this properly with the xs_ngamma from FastXSGrid.
-        let (urr_total, urr_elastic, urr_capture, urr_fission, _) = urr.sample(
-            energy,
-            r,
-            smooth_elastic,
-            smooth_absorption,
-            smooth_fission,
-            smooth_inelastic,
-            None,
-        );
-
-        (urr_total, urr_elastic, urr_capture, urr_fission)
-    }
-
     /// Apply the URR probability-table adjustment to smooth reaction
     /// cross-sections, preserving the correlation with
     /// distance-to-collision sampling: `urr_random` (the per-collision
@@ -165,10 +110,7 @@ impl Nuclide {
     /// interpolation on the fast path) is only paid inside the URR
     /// window.
     ///
-    /// Shared by `sample_reaction_type_fast`, both paths of
-    /// `sample_reaction_type`, and `collision_xs`. Distinct from the
-    /// public [`Self::sample_urr_xs`], which always draws a fresh random
-    /// and serves the material-level total-XS path.
+    /// Shared by both paths of `sample_reaction_type` and `collision_xs`.
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
     fn urr_adjusted_reaction_xs<R: rand::Rng + ?Sized>(
@@ -239,6 +181,7 @@ impl Nuclide {
             scatter: (urr_total - urr_capture - urr_fission).max(0.0),
             elastic: urr_elastic,
             fission: urr_fission,
+            #[cfg(feature = "debug_collision")]
             urr_random: r,
         })
     }
@@ -314,130 +257,6 @@ impl Nuclide {
 
         // inelastic selection as fallback
         temp_reactions.get(&inelastic_mt).map(|r| r.as_ref())
-    }
-
-    /// Sample the top-level reaction type using fast pre-computed cross-sections.
-    /// This is the optimized version that uses logarithmic grid lookup instead of binary search.
-    /// Returns a ReactionType enum indicating which category of reaction was sampled.
-    /// For scattering, call sample_scattering_constituent to get the specific reaction.
-    ///
-    /// When energy is in the unresolved resonance range (URR) and URR probability tables are
-    /// available, cross-sections are sampled from the probability tables to account for
-    /// resonance fluctuations (see ENDF-102, Section 2.3.1: Unresolved Resonance Parameters).
-    ///
-    /// If `urr_random` is Some, uses that random number for URR sampling to maintain correlation
-    /// with distance-to-collision sampling. If None, samples a new URR random if needed.
-    #[inline]
-    pub fn sample_reaction_type_fast<R: rand::Rng + ?Sized>(
-        &self,
-        energy: f64,
-        temperature: &str,
-        urr_random: Option<f64>,
-        rng: &mut R,
-    ) -> Option<ReactionType> {
-        // Use fast XS lookup if available
-        let temp_idx = self.get_temp_idx(temperature)?;
-        let fast_grid = self.fast_xs.get(temp_idx)?;
-
-        let (mut total_xs, mut xs_absorption, xs_scattering, mut xs_fission) =
-            fast_grid.lookup(energy);
-
-        if total_xs <= 0.0 {
-            return None;
-        }
-
-        // Check if we're in URR range and need to apply probability table sampling
-        let mut xs_scattering_final = xs_scattering;
-        if let Some(urr_xs) = self.urr_adjusted_reaction_xs(
-            temp_idx,
-            energy,
-            || {
-                let (i_grid, f) = fast_grid.lookup_grid_index(energy);
-                fast_grid
-                    .elastic_idx
-                    .map(|idx| fast_grid.scatter_xs_interp(i_grid, f, idx))
-                    .unwrap_or(0.0)
-            },
-            xs_scattering,
-            xs_absorption,
-            xs_fission,
-            urr_random,
-            rng,
-        ) {
-            xs_scattering_final = urr_xs.scatter;
-            xs_absorption = urr_xs.capture;
-            xs_fission = urr_xs.fission;
-            total_xs = urr_xs.total;
-
-            // Debug collision logging: URR reaction sampling (fast path)
-            #[cfg(feature = "debug_collision")]
-            if is_debug_nuclide() && energy_in_debug_range_nuc(energy) {
-                let count = DEBUG_NUCLIDE_COUNT.fetch_add(1, Ordering::Relaxed);
-                if count < DEBUG_NUCLIDE_MAX {
-                    let p_abs = if total_xs > 0.0 {
-                        xs_absorption / total_xs
-                    } else {
-                        0.0
-                    };
-                    let p_scat = if total_xs > 0.0 {
-                        xs_scattering_final / total_xs
-                    } else {
-                        0.0
-                    };
-                    eprintln!(
-                        "[NUC_RXN_FAST] E={:.2}eV urr_r={:.6} xs_abs={:.4} xs_scat={:.4} total={:.4} P(abs)={:.4} P(scat)={:.4}",
-                        energy,
-                        urr_xs.urr_random,
-                        xs_absorption,
-                        xs_scattering_final,
-                        total_xs,
-                        p_abs,
-                        p_scat
-                    );
-                }
-            }
-        }
-
-        if total_xs <= 0.0 {
-            return None;
-        }
-
-        let xi = rng.random_range(0.0..total_xs);
-
-        // Debug collision logging: reaction sampling random number (fast path)
-        #[cfg(feature = "debug_collision")]
-        if is_debug_nuclide() && energy_in_debug_range_nuc(energy) {
-            let count = DEBUG_NUCLIDE_COUNT.load(Ordering::Relaxed);
-            if count < DEBUG_NUCLIDE_MAX {
-                eprintln!(
-                    "[NUC_SAMPLE_FAST] E={:.2}eV xi={:.6} total={:.4} (abs={:.4} scat={:.4} fis={:.4})",
-                    energy, xi, total_xs, xs_absorption, xs_scattering_final, xs_fission
-                );
-            }
-        }
-
-        let mut accum = 0.0;
-
-        // Absorption
-        accum += xs_absorption;
-        if xi < accum && xs_absorption > 0.0 {
-            return Some(ReactionType::Absorption);
-        }
-
-        // Scattering
-        accum += xs_scattering_final;
-        if xi < accum && xs_scattering_final > 0.0 {
-            return Some(ReactionType::Scattering);
-        }
-
-        // Fission
-        accum += xs_fission;
-        if xi < accum && xs_fission > 0.0 {
-            return Some(ReactionType::Fission);
-        }
-
-        // Fallback to scattering
-        Some(ReactionType::Scattering)
     }
 
     /// Sample the top-level reaction type without auto-loading (requires data to be pre-loaded)
@@ -1091,87 +910,6 @@ impl Nuclide {
 
         // Numerical fallback: the last channel in the walk.
         fission_rxns.last().map(|&(_, reaction, _)| reaction)
-    }
-
-    /// Sample a specific inelastic reaction from the constituent MT 50-91 reactions that make up MT 4.
-    /// This provides more detailed physics than just sampling MT 4 directly.
-    ///
-    /// # Arguments
-    /// * `energy` - Neutron energy in eV
-    /// * `temperature` - Temperature string in Kelvin (e.g., "294")
-    /// * `rng` - Random number generator
-    ///
-    /// # Returns
-    /// * `&Reaction` for the sampled constituent inelastic reaction (MT 50-91)
-    ///
-    /// # Panics
-    /// * If no inelastic constituent reactions (MT 50-91) are available
-    /// * If sampling logic fails despite having valid reactions and cross sections
-    pub fn sample_inelastic_constituent<R: rand::Rng + ?Sized>(
-        &self,
-        energy: f64,
-        temperature: &str,
-        rng: &mut R,
-    ) -> &Reaction {
-        // Get temperature index for O(1) lookup
-        let temp_idx = self
-            .get_temp_idx(temperature)
-            .expect("[sample_inelastic_constituent] Temperature not found");
-        let temp_reactions = self
-            .reactions
-            .get(temp_idx)
-            .expect("[sample_inelastic_constituent] No reaction data for temperature");
-
-        // MT 4 is composed of MT 50-91 (inelastic scattering to discrete levels)
-        let inelastic_constituent_mts: Vec<i32> = (50..92).collect();
-
-        // Filter to only the MTs that are actually available in this nuclide
-        let available_inelastic_mts: Vec<i32> = inelastic_constituent_mts
-            .into_iter()
-            .filter(|&mt| temp_reactions.contains_key(&mt))
-            .collect();
-
-        if available_inelastic_mts.is_empty() {
-            panic!(
-                "sample_inelastic_constituent: No inelastic constituent reactions (MT 50-91) available in this nuclide at temperature '{temperature}'. This indicates missing nuclear data or incorrect MT 4 sampling."
-            );
-        }
-
-        // Helper to get cross section for a given MT
-        let get_xs = |mt: i32| -> f64 {
-            temp_reactions
-                .get(&mt)
-                .and_then(|reaction| reaction.cross_section_at(energy))
-                .unwrap_or(0.0)
-        };
-
-        // Calculate total cross section for all available inelastic constituents
-        let total_inelastic_xs: f64 = available_inelastic_mts.iter().map(|&mt| get_xs(mt)).sum();
-
-        if total_inelastic_xs <= 0.0 {
-            panic!(
-                "sample_inelastic_constituent: Total inelastic cross section is zero at energy {energy} eV for temperature '{temperature}'. All constituent reactions have zero cross section."
-            );
-        }
-
-        // Sample which specific inelastic reaction occurs
-        let xi = rng.random_range(0.0..total_inelastic_xs);
-        let mut accum = 0.0;
-
-        for &mt in &available_inelastic_mts {
-            let xs = get_xs(mt);
-            accum += xs;
-            if xi < accum && xs > 0.0 {
-                return temp_reactions.get(&mt).expect(
-                    "sample_inelastic_constituent: MT not found in temp_reactions after filtering.",
-                );
-            }
-        }
-
-        // This should never be reached due to the sampling logic above
-        panic!(
-            "sample_inelastic_constituent: Failed to sample any inelastic reaction despite having available MTs and positive total cross section. This indicates a bug in the sampling logic."
-        );
     }
 
     /// Sample a specific absorption constituent reaction (MTs that make up MT 101) at a given energy and temperature.

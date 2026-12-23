@@ -155,20 +155,6 @@ impl TabulatedProbability {
         }
     }
 
-    /// Get all x (energy) values
-    pub fn get_x_values(&self) -> &[f64] {
-        match self {
-            TabulatedProbability::Tabulated { x, .. } => x,
-        }
-    }
-
-    /// Get the number of discrete lines at the beginning of the distribution
-    pub fn get_n_discrete(&self) -> usize {
-        match self {
-            TabulatedProbability::Tabulated { n_discrete, .. } => *n_discrete,
-        }
-    }
-
     /// Get the first continuous energy value (for interpolation bounds)
     /// This is `x[n_discrete]`, not `x[0]`, when discrete lines are present
     pub fn get_first_continuous_energy(&self) -> f64 {

@@ -58,9 +58,6 @@ fn face(
         metric_e: f.metric_e,
         metric_f: f.metric_f,
         metric_g: f.metric_g,
-        target_h1: Some(f.target_h1),
-        target_h2: Some(f.target_h2),
-        curvature_angle: Some(f.curvature_angle),
     };
     FaceInput {
         face_id: 0,

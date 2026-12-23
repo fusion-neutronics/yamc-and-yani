@@ -1236,19 +1236,20 @@ impl PyMeshGeometry {
         color_by: &str,
         outline: Option<&str>,
         axis_units: &str,
-        #[allow(unused_variables)] colors: Option<pyo3::prelude::Bound<'_, pyo3::types::PyDict>>,
+        colors: Option<pyo3::prelude::Bound<'_, pyo3::types::PyDict>>,
         font_size: usize,
         contour_kwargs: Option<pyo3::prelude::Bound<'_, pyo3::types::PyDict>>,
         py: pyo3::Python<'_>,
     ) -> PyResult<crate::ui::PyInteractivePlot> {
         yamc_plot::axis_unit_scale(axis_units).map_err(pyo3::exceptions::PyValueError::new_err)?;
         use crate::ui::{
-            build_interactive_html, parse_contour_kwargs, InteractiveViewParams, PyInteractivePlot,
-            SourceParams,
+            build_interactive_html, parse_colors_ids_cells_materials, parse_contour_kwargs,
+            InteractiveViewParams, PyInteractivePlot, SourceParams,
         };
         use yamc::geometry::conversion::mesh_geometry_to_geo_mesh;
 
         let contour = parse_contour_kwargs(contour_kwargs.as_ref())?;
+        let color_map = parse_colors_ids_cells_materials(colors)?;
         let source = SourceParams::default();
         let bbox = self.inner.bounding_box();
         let params = crate::id_map_helper::parse_sample_slice_params(
@@ -1311,7 +1312,7 @@ impl PyMeshGeometry {
             &view_params,
             &cell_names,
             &material_names,
-            None,
+            color_map.as_ref(),
             None,
             Some(&presampled),
             // A pure mesh geometry has no bodies; the WASM mesh sampler
@@ -1326,7 +1327,7 @@ impl PyMeshGeometry {
             &presampled,
             color_by,
             outline,
-            None,
+            color_map.as_ref(),
             params.origin,
             params.width,
             basis,

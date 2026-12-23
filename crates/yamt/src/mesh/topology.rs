@@ -12,9 +12,6 @@ use crate::types::*;
 // Constants
 // ---------------------------------------------------------------------------
 
-/// The implicit complement volume ID is always the last volume.
-pub const IMPLICIT_COMPLEMENT_MATERIAL: &str = "void";
-
 /// Canonical tet face vertex ordering.
 /// Face i is opposite to vertex i.
 /// Vertices are ordered so that the outward normal points away from the

@@ -190,9 +190,7 @@ pub use damage::{
 pub use derived::{Estimate, LineEstimate};
 pub use gas::{GAS_KEYS, GAS_NUCLIDES};
 pub use history_statistics::{HistoryCovariance, RateCovariance, RateLabel, YieldChannelLabel};
-pub use multigroup::{
-    compute_multigroup_reaction_rates, reaction_rate_spectrum, scale_rates, EnergyGroups,
-};
+pub use multigroup::{compute_multigroup_reaction_rates, reaction_rate_spectrum, scale_rates};
 pub use processing::{Member, Processing, ProcessingRun, Rate};
 pub use production_routes::{ProductionRoute, ProductionRoutes};
 pub use results::{

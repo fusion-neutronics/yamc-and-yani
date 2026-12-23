@@ -1,8 +1,6 @@
 //! Shared test helpers: scratch folders, pins of in-memory files, recipes
 //! with test URLs, and a local HTTP origin, so nothing reaches the network.
 
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;

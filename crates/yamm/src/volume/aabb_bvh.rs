@@ -214,19 +214,6 @@ impl TriangleBvh {
         count
     }
 
-    /// Generalized winding number of a point w.r.t. the closed mesh.
-    ///
-    /// Returns ~1.0 for points inside, ~0.0 for points outside.
-    /// Uses the Van Oosterom & Strackee solid angle formula per triangle.
-    /// Much more robust than ray casting for points near the boundary.
-    pub fn winding_number(&self, point: &[f64; 3]) -> f64 {
-        let mut omega = 0.0f64;
-        for tri in &self.tris {
-            omega += solid_angle_triangle(point, &tri[0], &tri[1], &tri[2]);
-        }
-        omega / (4.0 * std::f64::consts::PI)
-    }
-
     /// Test if a point is inside a closed mesh.
     ///
     /// Uses BVH-accelerated ray casting with 3 perturbed directions and
@@ -335,12 +322,6 @@ impl TriangleBvh {
             }
         }
         false
-    }
-
-    /// Test if a point is inside using the full winding number (O(n) but robust).
-    pub fn is_point_inside_winding(&self, point: &[f64; 3]) -> bool {
-        let w = self.winding_number(point).abs();
-        w > 0.5 && w < 1.5
     }
 
     /// Count segment-triangle intersections for a finite segment from `a` to `b`.
@@ -520,40 +501,6 @@ fn build_recursive(
 
     nodes[idx] = BvhNode::Internal { left, right, aabb };
     idx
-}
-
-/// Solid angle subtended by triangle (v0, v1, v2) as seen from point p.
-///
-/// Van Oosterom & Strackee (1983) formula:
-///   tan(Ω/2) = (a · (b × c)) / (|a||b||c| + (a·b)|c| + (b·c)|a| + (a·c)|b|)
-/// where a = v0-p, b = v1-p, c = v2-p.
-fn solid_angle_triangle(p: &[f64; 3], v0: &[f64; 3], v1: &[f64; 3], v2: &[f64; 3]) -> f64 {
-    let a = [v0[0] - p[0], v0[1] - p[1], v0[2] - p[2]];
-    let b = [v1[0] - p[0], v1[1] - p[1], v1[2] - p[2]];
-    let c = [v2[0] - p[0], v2[1] - p[1], v2[2] - p[2]];
-
-    let la = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
-    let lb = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
-    let lc = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt();
-
-    if la < 1e-15 || lb < 1e-15 || lc < 1e-15 {
-        return 0.0; // Point is on a vertex
-    }
-
-    // b × c
-    let bc_cross = [
-        b[1] * c[2] - b[2] * c[1],
-        b[2] * c[0] - b[0] * c[2],
-        b[0] * c[1] - b[1] * c[0],
-    ];
-
-    let numerator = a[0] * bc_cross[0] + a[1] * bc_cross[1] + a[2] * bc_cross[2];
-    let ab = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let bc = b[0] * c[0] + b[1] * c[1] + b[2] * c[2];
-    let ac = a[0] * c[0] + a[1] * c[1] + a[2] * c[2];
-    let denominator = la * lb * lc + ab * lc + bc * la + ac * lb;
-
-    2.0 * numerator.atan2(denominator)
 }
 
 /// Squared distance from point to AABB (0 if inside).

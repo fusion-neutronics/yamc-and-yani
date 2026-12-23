@@ -14,7 +14,6 @@
 
 // Helpers shared by the modules below, compiled once. Which of their items are
 // used depends on the features and the OS, since many users are `cfg`-gated.
-#[allow(dead_code)]
 mod common;
 
 #[path = "absorption_leakage_filters.rs"]

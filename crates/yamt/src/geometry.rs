@@ -858,31 +858,6 @@ impl MeshGeometry {
         Some((t, sd.surf_ids[prim as usize], inside))
     }
 
-    /// Fire a ray and also return the hit triangle ID (for ray history).
-    pub fn ray_fire_detailed(
-        &self,
-        volume: VolumeId,
-        origin: [f64; 3],
-        direction: [f64; 3],
-        history: Option<&RayHistory>,
-    ) -> Option<ray_fire::RayFireResult> {
-        if (volume as usize) >= self.surface_bvhs.len() {
-            return None;
-        }
-        let sd = &self.surface_bvhs[volume as usize];
-        ray_fire::ray_fire(
-            &sd.bvh,
-            &sd.tri_ids,
-            &sd.surf_ids,
-            &sd.precomputed.v0,
-            &sd.precomputed.edge1,
-            &sd.precomputed.edge2,
-            origin,
-            direction,
-            history,
-        )
-    }
-
     /// Nearest surface NOT bounding `volume` that intersects the open
     /// ray segment `(eps, t_max - eps)`, or `None`.
     ///
@@ -1101,59 +1076,6 @@ impl MeshGeometry {
         }
     }
 
-    /// Surface normal at a point (from the closest triangle on the surface).
-    ///
-    /// Note: This uses a per-surface BVH if the surface is part of a volume.
-    /// For surfaces not associated with volumes, it falls back to linear search.
-    pub fn surface_normal(&self, surface: SurfaceId, point: [f64; 3]) -> [f64; 3] {
-        if (surface as usize) >= self.topology.surface_tri_ranges.len() {
-            return [0.0, 0.0, 1.0];
-        }
-
-        // Try to find a volume that has this surface to use its BVH
-        for sd in &self.surface_bvhs {
-            let result = sd.bvh.closest_point_traverse(point, |bvh_prim_idx| {
-                let idx = bvh_prim_idx as usize;
-                if sd.surf_ids[idx] != surface {
-                    return f64::MAX;
-                }
-                let v0 = sd.precomputed.v0[idx];
-                let v1 = intersect::add(v0, sd.precomputed.edge1[idx]);
-                let v2 = intersect::add(v0, sd.precomputed.edge2[idx]);
-                let (_, dist) = closest::closest_point_on_triangle(point, v0, v1, v2);
-                dist * dist
-            });
-            if let Some((prim_idx, _)) = result {
-                let idx = prim_idx as usize;
-                if sd.surf_ids[idx] == surface {
-                    let e1 = sd.precomputed.edge1[idx];
-                    let e2 = sd.precomputed.edge2[idx];
-                    return intersect::normalize(intersect::cross(e1, e2));
-                }
-            }
-        }
-
-        // Fallback: linear scan
-        let range = &self.topology.surface_tri_ranges[surface as usize];
-        let mut best_dist = f64::MAX;
-        let mut best_normal = [0.0, 0.0, 1.0];
-
-        for i in range.start..range.end {
-            let tri_id = self.topology.surface_tri_indices[i as usize];
-            let tri = &self.topology.triangles[tri_id as usize];
-            let v0 = self.topology.vertices[tri[0] as usize];
-            let v1 = self.topology.vertices[tri[1] as usize];
-            let v2 = self.topology.vertices[tri[2] as usize];
-            let (_, dist) = closest::closest_point_on_triangle(point, v0, v1, v2);
-            if dist < best_dist {
-                best_dist = dist;
-                best_normal = intersect::triangle_normal(v0, v1, v2);
-            }
-        }
-
-        best_normal
-    }
-
     /// Boundary condition for a surface.
     pub fn boundary_condition(&self, surface: SurfaceId) -> BoundaryCondition {
         self.topology
@@ -1184,23 +1106,6 @@ impl MeshGeometry {
         element_walk::find_element(&self.topology, bvh, tet_ids, point)
     }
 
-    /// Walk a ray through the tet mesh, returning (tet_id, path_length) segments.
-    pub fn walk_elements(
-        &self,
-        start_element: TetrahedronId,
-        origin: [f64; 3],
-        direction: [f64; 3],
-        max_distance: f64,
-    ) -> Vec<(TetrahedronId, f64)> {
-        element_walk::walk_elements(
-            &self.topology,
-            start_element,
-            origin,
-            direction,
-            max_distance,
-        )
-    }
-
     /// The segments from start to end through the tet mesh of a volume: each
     /// tet, the distance from `start` it is entered at, and the length in it.
     pub fn segments(
@@ -1224,24 +1129,6 @@ impl MeshGeometry {
             return 0.0;
         }
         enclosed_volume(&self.topology, volume)
-    }
-
-    /// Compute the area of a mesh surface.
-    pub fn measure_surface_area(&self, surface: SurfaceId) -> f64 {
-        if (surface as usize) >= self.topology.surface_tri_ranges.len() {
-            return 0.0;
-        }
-        let range = &self.topology.surface_tri_ranges[surface as usize];
-        let mut total = 0.0;
-        for i in range.start..range.end {
-            let tri_id = self.topology.surface_tri_indices[i as usize];
-            let tri = &self.topology.triangles[tri_id as usize];
-            let v0 = self.topology.vertices[tri[0] as usize];
-            let v1 = self.topology.vertices[tri[1] as usize];
-            let v2 = self.topology.vertices[tri[2] as usize];
-            total += intersect::triangle_area(v0, v1, v2);
-        }
-        total
     }
 
     /// Compute the volume of a tetrahedron.
@@ -1804,18 +1691,6 @@ mod tests {
                 "Half-cube volume should be ~0.5, got {vol}"
             );
         }
-    }
-
-    #[test]
-    fn test_cube_surface_normal() {
-        let geom = cube_geometry();
-        // Get normal at a point on the +x face (x=1.0)
-        // This is approximate -- depends on which surface is the +x face
-        let _normal = geom.surface_normal(0, [1.0, 0.5, 0.5]);
-        // Just verify it returns a unit vector
-        let n = geom.surface_normal(0, [0.5, 0.5, 0.0]);
-        let len = intersect::length(n);
-        assert!((len - 1.0).abs() < 1e-6 || len < 1e-10);
     }
 
     #[test]
