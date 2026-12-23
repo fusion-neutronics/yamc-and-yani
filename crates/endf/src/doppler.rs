@@ -199,117 +199,6 @@ fn check_table(what: &str, energy: &[f64], value: &[f64]) -> Result<()> {
 // Special functions and quadrature
 // ---------------------------------------------------------------------------
 
-/// Complementary error function for `x >= 0`, to within an ulp or so.
-///
-/// Rust's `f64::erfc` is not yet stable, and this crate takes no dependencies,
-/// so this is the FreeBSD `s_erf.c` rational approximation, as carried by the
-/// `libm` crate, restricted to non-negative arguments:
-///
-/// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
-/// Developed at SunPro, a Sun Microsystems, Inc. business.
-/// Permission to use, copy, modify, and distribute this software is freely
-/// granted, provided that this notice is preserved.
-#[allow(clippy::excessive_precision, clippy::unreadable_literal)]
-fn erfc(x: f64) -> f64 {
-    const ERX: f64 = 8.45062911510467529297e-01;
-    const PP0: f64 = 1.28379167095512558561e-01;
-    const PP1: f64 = -3.25042107247001499370e-01;
-    const PP2: f64 = -2.84817495755985104766e-02;
-    const PP3: f64 = -5.77027029648944159157e-03;
-    const PP4: f64 = -2.37630166566501626084e-05;
-    const QQ1: f64 = 3.97917223959155352819e-01;
-    const QQ2: f64 = 6.50222499887672944485e-02;
-    const QQ3: f64 = 5.08130628187576562776e-03;
-    const QQ4: f64 = 1.32494738004321644526e-04;
-    const QQ5: f64 = -3.96022827877536812320e-06;
-    const PA0: f64 = -2.36211856075265944077e-03;
-    const PA1: f64 = 4.14856118683748331666e-01;
-    const PA2: f64 = -3.72207876035701323847e-01;
-    const PA3: f64 = 3.18346619901161753674e-01;
-    const PA4: f64 = -1.10894694282396677476e-01;
-    const PA5: f64 = 3.54783043256182359371e-02;
-    const PA6: f64 = -2.16637559486879084300e-03;
-    const QA1: f64 = 1.06420880400844228286e-01;
-    const QA2: f64 = 5.40397917702171048937e-01;
-    const QA3: f64 = 7.18286544141962662868e-02;
-    const QA4: f64 = 1.26171219808761642112e-01;
-    const QA5: f64 = 1.36370839120290507362e-02;
-    const QA6: f64 = 1.19844998467991074170e-02;
-    const RA0: f64 = -9.86494403484714822705e-03;
-    const RA1: f64 = -6.93858572707181764372e-01;
-    const RA2: f64 = -1.05586262253232909814e+01;
-    const RA3: f64 = -6.23753324503260060396e+01;
-    const RA4: f64 = -1.62396669462573470355e+02;
-    const RA5: f64 = -1.84605092906711035994e+02;
-    const RA6: f64 = -8.12874355063065934246e+01;
-    const RA7: f64 = -9.81432934416914548592e+00;
-    const SA1: f64 = 1.96512716674392571292e+01;
-    const SA2: f64 = 1.37657754143519042600e+02;
-    const SA3: f64 = 4.34565877475229228821e+02;
-    const SA4: f64 = 6.45387271733267880336e+02;
-    const SA5: f64 = 4.29008140027567833386e+02;
-    const SA6: f64 = 1.08635005541779435134e+02;
-    const SA7: f64 = 6.57024977031928170135e+00;
-    const SA8: f64 = -6.04244152148580987438e-02;
-    const RB0: f64 = -9.86494292470009928597e-03;
-    const RB1: f64 = -7.99283237680523006574e-01;
-    const RB2: f64 = -1.77579549177547519889e+01;
-    const RB3: f64 = -1.60636384855821916062e+02;
-    const RB4: f64 = -6.37566443368389627722e+02;
-    const RB5: f64 = -1.02509513161107724954e+03;
-    const RB6: f64 = -4.83519191608651397019e+02;
-    const SB1: f64 = 3.03380607434824582924e+01;
-    const SB2: f64 = 3.25792512996573918826e+02;
-    const SB3: f64 = 1.53672958608443695994e+03;
-    const SB4: f64 = 3.19985821950859553908e+03;
-    const SB5: f64 = 2.55305040643316442583e+03;
-    const SB6: f64 = 4.74528541206955367215e+02;
-    const SB7: f64 = -2.24409524465858183362e+01;
-
-    debug_assert!(x >= 0.0);
-    if x < 0.84375 {
-        if x < 1.3877787807814457e-17 {
-            return 1.0 - x;
-        }
-        let z = x * x;
-        let r = PP0 + z * (PP1 + z * (PP2 + z * (PP3 + z * PP4)));
-        let s = 1.0 + z * (QQ1 + z * (QQ2 + z * (QQ3 + z * (QQ4 + z * QQ5))));
-        let y = r / s;
-        if x < 0.25 {
-            return 1.0 - (x + x * y);
-        }
-        return 0.5 - (x - 0.5 + x * y);
-    }
-    if x < 1.25 {
-        let s = x - 1.0;
-        let p = PA0 + s * (PA1 + s * (PA2 + s * (PA3 + s * (PA4 + s * (PA5 + s * PA6)))));
-        let q = 1.0 + s * (QA1 + s * (QA2 + s * (QA3 + s * (QA4 + s * (QA5 + s * QA6)))));
-        return 1.0 - ERX - p / q;
-    }
-    if x >= 28.0 {
-        return 0.0;
-    }
-    let s = 1.0 / (x * x);
-    let (r, big_s) = if x < 1.0 / 0.35 {
-        (
-            RA0 + s * (RA1 + s * (RA2 + s * (RA3 + s * (RA4 + s * (RA5 + s * (RA6 + s * RA7)))))),
-            1.0 + s
-                * (SA1
-                    + s * (SA2
-                        + s * (SA3 + s * (SA4 + s * (SA5 + s * (SA6 + s * (SA7 + s * SA8))))))),
-        )
-    } else {
-        (
-            RB0 + s * (RB1 + s * (RB2 + s * (RB3 + s * (RB4 + s * (RB5 + s * RB6))))),
-            1.0 + s * (SB1 + s * (SB2 + s * (SB3 + s * (SB4 + s * (SB5 + s * (SB6 + s * SB7)))))),
-        )
-    };
-    // Split x into a part whose square is exact and a small remainder, so
-    // that exp(-x²) does not lose the low bits of x².
-    let z = f64::from_bits(x.to_bits() & 0xffff_ffff_0000_0000);
-    (-z * z - 0.5625).exp() * ((z - x) * (z + x) + r / big_s).exp() / x
-}
-
 /// `F_n(a) = ∫_a^∞ zⁿ exp(-z²) dz/√π` for `n = 0..=4` and `a >= 0`.
 ///
 /// Every term of the recurrence is positive, so nothing cancels.
@@ -318,7 +207,7 @@ fn f_functions(a: f64) -> [f64; 5] {
         return [0.0; 5];
     }
     let e = 0.5 * FRAC_1_SQRT_PI * (-a * a).exp();
-    let f0 = 0.5 * erfc(a);
+    let f0 = 0.5 * libm::erfc(a);
     let f1 = e;
     let f2 = a * e + 0.5 * f0;
     let f3 = a * a * e + f1;
@@ -1414,7 +1303,7 @@ mod tests {
             (7.0, 4.183_825_607_779_414e-23),
         ];
         for (x, want) in cases {
-            let got = erfc(x);
+            let got = libm::erfc(x);
             assert!(
                 ((got - want) / want).abs() < 4e-16,
                 "erfc({x}) = {got}, want {want}"
@@ -1490,7 +1379,7 @@ mod tests {
         let got = broaden(&energy, &sigma, awr, t, &at).unwrap();
         for (e, got) in at.iter().zip(got) {
             let y = (alpha * e).sqrt();
-            let erf = 1.0 - erfc(y);
+            let erf = 1.0 - libm::erfc(y);
             let want = 5.0 * ((1.0 + 0.5 / (y * y)) * erf + (-y * y).exp() * FRAC_1_SQRT_PI / y);
             assert!(
                 (got - want).abs() < 1e-13 * want,

@@ -12,7 +12,7 @@ autotests = false
 name = "yani_convert"
 path = "src/lib.rs"
 
-# endf is the parser and has no dependencies of its own; nuclear-data-schema
+# endf is the parser; nuclear-data-schema
 # declares the columns. yamc-convert is here for one thing, the MF=33-format
 # block writer that `branching/branching_covariance.arrow` shares with the
 # neutron `covariance.arrow`: MF=40 writes its blocks in MF=33's format, and a

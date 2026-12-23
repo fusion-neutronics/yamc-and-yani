@@ -15,7 +15,7 @@ path = "src/lib.rs"
 [dependencies]
 # Nuclide-name parsing (`zam`), so self-shielding reads the mass number out
 # of "Ta180_m1" the same way the rest of the workspace does rather than by
-# hand. The crate is deliberately dependency-free, so this costs nothing.
+# hand. Its only dependency is `libm`, so this costs little.
 endf = { path = "../endf" }
 yani = { path = "../yani" }
 # Activity and decay heat, so the ensemble accessors evaluate the same

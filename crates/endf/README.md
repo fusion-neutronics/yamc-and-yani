@@ -2,7 +2,7 @@
 
 A reader for ENDF-6 evaluated nuclear data files and ACE Type 1 tables.
 
-No dependencies, no `unsafe`, no Python. It describes the formats and nothing
+One small pure-Rust dependency (`libm`), no `unsafe`, no Python. It describes the formats and nothing
 more: a simulation-ready projection of the data (reconstructed resonances,
 summed reactions, unionised grids, an Arrow schema) belongs in a consumer
 built on top, which is then free to depend on whatever it needs without that

@@ -37,8 +37,8 @@ numbers.
 Fixtures and dumps are both stored xz-compressed. An evaluation is highly
 repetitive: the fixtures go 4.1 MB to 655 KB and the dumps 5.3 MB to 748 KB,
 about six and seven to one. The tests read and write them with `lzma-rust2`, a
-pure-Rust **dev-dependency**, so the `endf` crate stays dependency-free for
-anything that uses it. The comparison is on the decompressed text, never the
+pure-Rust **dev-dependency**, so it is no dependency of
+anything that uses the `endf` crate. The comparison is on the decompressed text, never the
 compressed bytes, and regenerating leaves a golden whose text is unchanged
 untouched, so the bytes do not churn.
 

@@ -3,7 +3,7 @@
 
 `compton_profiles.h5` and `density_effect.h5` are the only reason this package
 needs `h5py`, and HDF5 is the only reason the Rust crate could not read them --
-it has no dependencies at all, and an HDF5 reader would mean a C library. The
+it keeps its dependencies minimal, and an HDF5 reader would mean a C library. The
 data itself is a few thousand floats; the container is the problem, not the
 contents.
 
