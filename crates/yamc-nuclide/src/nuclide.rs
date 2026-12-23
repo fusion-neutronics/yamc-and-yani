@@ -45,24 +45,10 @@ fn is_debug_nuclide() -> bool {
     DEBUG_NUCLIDE_ENABLED.load(Ordering::Relaxed)
 }
 
-#[cfg(not(feature = "debug_collision"))]
-#[inline(always)]
-#[allow(dead_code)]
-fn is_debug_nuclide() -> bool {
-    false
-}
-
 #[cfg(feature = "debug_collision")]
 #[inline]
 fn energy_in_debug_range_nuc(energy: f64) -> bool {
     (DEBUG_ENERGY_MIN..=DEBUG_ENERGY_MAX).contains(&energy)
-}
-
-#[cfg(not(feature = "debug_collision"))]
-#[inline(always)]
-#[allow(dead_code)]
-fn energy_in_debug_range_nuc(_energy: f64) -> bool {
-    false
 }
 
 // Scattering MTs - EXCLUDING synthetic MT 4 (inelastic is represented by MT 50-91)
@@ -384,17 +370,6 @@ impl FastXSGrid {
         }
     }
 
-    /// XS at (i_energy, mt_idx) for `fission_mt_xs`; 0.0 if out of bounds.
-    #[inline]
-    pub fn fission_xs_at(&self, i_energy: usize, mt_idx: usize) -> f64 {
-        let n = self.fission_mt_numbers.len();
-        if n == 0 {
-            return 0.0;
-        }
-        let idx = i_energy * n + mt_idx;
-        self.fission_mt_xs.get(idx).copied().unwrap_or(0.0)
-    }
-
     /// Interpolated XS at (i_grid + f) for `fission_mt_xs` MT slot `mt_idx`.
     #[inline]
     pub fn fission_xs_interp(&self, i_grid: usize, f: f64, mt_idx: usize) -> f64 {
@@ -437,17 +412,6 @@ impl FastXSGrid {
                 )
             })
             .as_slice()
-    }
-
-    /// XS at (i_energy, mt_idx) for `photon_rxn_xs`; 0.0 if out of bounds.
-    #[inline]
-    pub fn photon_rxn_xs_at(&self, i_energy: usize, mt_idx: usize) -> f64 {
-        let n = self.photon_rxn_mt_numbers.len();
-        if n == 0 {
-            return 0.0;
-        }
-        let idx = i_energy * n + mt_idx;
-        self.photon_rxn_xs().get(idx).copied().unwrap_or(0.0)
     }
 
     /// Interpolated XS at (i_grid + f) for `photon_rxn_xs` MT slot `mt_idx`.
@@ -1047,7 +1011,6 @@ impl From<&str> for ReactionIdentifier {
 }
 
 /// Clear the global nuclide cache.
-#[allow(dead_code)]
 pub fn clear_nuclide_cache() {
     match GLOBAL_NUCLIDE_CACHE.lock() {
         Ok(mut cache) => cache.clear(),
@@ -1334,14 +1297,6 @@ impl Nuclide {
             .map(|idx| &self.reactions[idx])
     }
 
-    /// Get fast_xs for a temperature by string key (convenience wrapper).
-    /// For hot paths, prefer get_temp_idx + direct Vec indexing.
-    #[inline]
-    pub fn fast_xs_for_temp(&self, temperature: &str) -> Option<&FastXSGrid> {
-        self.get_temp_idx(temperature)
-            .and_then(|idx| self.fast_xs.get(idx))
-    }
-
     /// Get URR data for a temperature by string key.
     /// Returns None if no URR data exists for this temperature.
     #[inline]
@@ -1380,14 +1335,6 @@ impl Nuclide {
         }
     }
 
-    /// Check if energy is in the URR range for a given temperature.
-    /// Returns true if URR probability tables should be used for this energy.
-    #[inline]
-    pub fn energy_in_urr(&self, energy: f64, temperature: &str) -> bool {
-        self.urr_for_temp(temperature)
-            .is_some_and(|urr| urr.energy_in_bounds(energy))
-    }
-
     /// Get the element name with auto-loading if not available
     pub fn get_element(&mut self) -> Option<String> {
         if self.element.is_none()
@@ -1419,28 +1366,6 @@ impl Nuclide {
             let _ = self.auto_load_from_config(name, None);
         }
         self.mass_number
-    }
-
-    /// Get the atomic symbol with auto-loading if not available
-    pub fn get_atomic_symbol(&mut self) -> Option<String> {
-        if self.atomic_symbol.is_none()
-            && self.name.is_some()
-            && let Some(name) = &self.name.clone()
-        {
-            let _ = self.auto_load_from_config(name, None);
-        }
-        self.atomic_symbol.clone()
-    }
-
-    /// Get the neutron number with auto-loading if not available
-    pub fn get_neutron_number(&mut self) -> Option<u32> {
-        if self.neutron_number.is_none()
-            && self.name.is_some()
-            && let Some(name) = &self.name.clone()
-        {
-            let _ = self.auto_load_from_config(name, None);
-        }
-        self.neutron_number
     }
 
     /// Get available temperatures with auto-loading if not available

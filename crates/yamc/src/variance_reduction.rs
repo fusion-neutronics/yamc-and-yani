@@ -1110,18 +1110,6 @@ impl WeightWindowBounds {
         self.bounds_near(self.locate(position, energy)?, position)
     }
 
-    /// The window of a particle at `position` with `energy` heading in
-    /// `direction`: [`Self::window`] times its direction's factor (see
-    /// [`Self::direction_lobes`]).
-    pub fn window_toward(
-        &self,
-        position: [f64; 3],
-        energy: f64,
-        direction: [f64; 3],
-    ) -> Option<(f64, f64)> {
-        self.bounds_toward(self.locate(position, energy)?, position, direction)
-    }
-
     /// The flat bin (`group * num_voxels + voxel`) a particle at `position`
     /// with `energy` falls in, or `None` outside the mesh or the energy
     /// binning. A bin can still have no window (see [`Self::bounds_at`]).

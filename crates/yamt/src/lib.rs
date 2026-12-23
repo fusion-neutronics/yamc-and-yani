@@ -31,15 +31,3 @@ pub fn simd_level() -> &'static str {
 /// SIMD capability summary for diagnostics.
 #[cfg(feature = "simd")]
 pub use accel::simd::SimdInfo;
-
-/// Return a full SIMD diagnostics snapshot.
-#[cfg(feature = "simd")]
-pub fn simd_info() -> SimdInfo {
-    accel::simd::simd_info()
-}
-
-/// Print a user-friendly SIMD diagnostics summary to stderr.
-#[cfg(feature = "simd")]
-pub fn print_simd_info() {
-    accel::simd::print_simd_info()
-}

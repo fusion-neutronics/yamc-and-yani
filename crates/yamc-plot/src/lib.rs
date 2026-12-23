@@ -20,14 +20,12 @@ pub mod surfaces;
 pub mod tally_html;
 pub mod viewer_html;
 
-pub use surfaces::{
-    browser_can_sample, build_surface_table, collect_region_surfaces, SurfaceTableEntry,
-};
+pub use surfaces::{browser_can_sample, build_surface_table, SurfaceTableEntry};
 pub use tally_html::{
     build_interactive_tally_html, EmbeddedSlice, ExtraValueSlices, InteractiveTallyParams, MeshMeta,
 };
 pub use viewer_html::{
     axis_unit_scale, build_interactive_html, draw_source_overlay, escape_js, parse_hex_color,
     render_grid_rgba, render_png_rgba, ContourParams, InteractiveViewParams, PresampledGrid,
-    SourceOverlay, SourceParams, AXIS_UNITS, DISCRETE_COLORS,
+    SourceOverlay, SourceParams, DISCRETE_COLORS,
 };

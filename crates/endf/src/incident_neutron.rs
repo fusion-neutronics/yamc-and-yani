@@ -7,7 +7,6 @@ use crate::data::{gnds_name, sum_rule, temperature_str, ATOMIC_SYMBOL, EV_PER_ME
 use crate::error::{Error, Result};
 use crate::function::Tabulated1D;
 use crate::material::Material;
-use crate::mf::mf4::{AngleAtEnergy, AngleDistribution};
 use crate::reaction::{photon_products_ace, Reaction};
 use crate::urr::ProbabilityTables;
 
@@ -390,23 +389,6 @@ impl IncidentNeutron {
             .collect();
         Ok(Tabulated1D::new(energies, y))
     }
-}
-
-/// The fraction of an isotropic distribution that goes into the forward cone.
-///
-/// Only here so the meaning of the constant in [`IncidentNeutron::removal_xs`]
-/// is written down somewhere: the cosine is uniform on `[-1, 1]`, so the cone
-/// `[mu, 1]` holds `(1 - mu)/2` of it.
-pub fn isotropic_forward_fraction(mu_cutoff: f64) -> f64 {
-    (1.0 - mu_cutoff) / 2.0
-}
-
-/// Whether an angular distribution is isotropic at every energy.
-pub fn is_isotropic(angle: &AngleDistribution) -> bool {
-    angle
-        .mu
-        .iter()
-        .all(|mu| matches!(mu, AngleAtEnergy::Isotropic(_)))
 }
 
 #[cfg(test)]

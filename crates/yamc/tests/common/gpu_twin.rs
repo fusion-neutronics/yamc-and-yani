@@ -8,7 +8,6 @@
 //! The twin needs no GPU: it is pure CPU code pinned bit-equal to the kernel by
 //! the `cpu_gpu_equivalence_*` tests in `yamc-gpu`. So a twin-vs-production-CPU
 //! test runs in CI, where an on-hardware test cannot.
-#![allow(dead_code)]
 
 use yamc_gpu::common::tallies::TalliesPack;
 use yamc_gpu::neutron::transport::{

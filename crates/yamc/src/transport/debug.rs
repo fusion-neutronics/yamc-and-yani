@@ -18,6 +18,7 @@ use std::sync::atomic::AtomicU64;
 // features are on, which is what `--all-features` does.
 #[cfg(any(feature = "debug_runtime", feature = "debug_collision"))]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "debug_collision")]
 use yamc_nuclide::nuclide::ReactionType;
 
 // Collisions in the current batch, for the `debug_diagnostics` batch report in
@@ -104,11 +105,6 @@ pub(crate) fn log_elastic_scatter(_e_in: f64, _mu_cm: f64, _e_out: f64, _is_free
 pub fn get_elastic_scatter_count() -> u64 {
     TOTAL_ELASTIC_COUNT.load(Ordering::Relaxed)
 }
-#[cfg(not(feature = "debug_runtime"))]
-pub fn get_elastic_scatter_count() -> u64 {
-    0
-}
-
 /// Get all debug counters
 #[cfg(feature = "debug_runtime")]
 pub fn get_debug_counters() -> (u64, u64, u64, u64, u64, u64) {
@@ -121,11 +117,6 @@ pub fn get_debug_counters() -> (u64, u64, u64, u64, u64, u64) {
         TOTAL_SCATTER_MT_OTHER.load(Ordering::Relaxed),
     )
 }
-#[cfg(not(feature = "debug_runtime"))]
-pub fn get_debug_counters() -> (u64, u64, u64, u64, u64, u64) {
-    (0, 0, 0, 0, 0, 0)
-}
-
 /// Reset elastic scatter counters (for new simulations)
 #[cfg(feature = "debug_runtime")]
 pub fn reset_elastic_scatter_count() {
@@ -140,9 +131,6 @@ pub fn reset_elastic_scatter_count() {
     // Reset the checked flag so env var is re-read
     DEBUG_ELASTIC_CHECKED.store(false, Ordering::Relaxed);
 }
-#[cfg(not(feature = "debug_runtime"))]
-pub fn reset_elastic_scatter_count() {}
-
 // =============================================================================
 // Debug collision tracing for 2000-5000 eV energy range
 // Enabled by YAMC_DEBUG_COLLISION env var when compiled with debug_collision feature
@@ -179,47 +167,12 @@ fn is_debug_collision() -> bool {
     DEBUG_COLLISION_ENABLED.load(Ordering::Relaxed)
 }
 
-#[cfg(not(feature = "debug_collision"))]
-#[inline(always)]
-#[allow(dead_code)]
-fn is_debug_collision() -> bool {
-    false
-}
-
 /// Check if energy is in the debug range (2000-5000 eV)
 #[cfg(feature = "debug_collision")]
 #[inline]
 fn energy_in_debug_range(energy: f64) -> bool {
     (DEBUG_ENERGY_MIN..=DEBUG_ENERGY_MAX).contains(&energy)
 }
-
-#[cfg(not(feature = "debug_collision"))]
-#[inline(always)]
-#[allow(dead_code)]
-fn energy_in_debug_range(_energy: f64) -> bool {
-    false
-}
-
-/// Log when particle enters the debug energy range
-#[cfg(feature = "debug_collision")]
-#[allow(dead_code)]
-fn log_enter_debug_range(particle_idx: usize, energy: f64) {
-    if !is_debug_collision() {
-        return;
-    }
-    let count = DEBUG_COLLISION_COUNT.load(Ordering::Relaxed);
-    if count < DEBUG_COLLISION_MAX {
-        eprintln!(
-            "[COLL_ENTER] P{} entered debug range at E={:.2} eV",
-            particle_idx, energy
-        );
-    }
-}
-
-#[cfg(not(feature = "debug_collision"))]
-#[inline(always)]
-#[allow(dead_code)]
-fn log_enter_debug_range(_particle_idx: usize, _energy: f64) {}
 
 /// Log collision distance sampling
 #[cfg(feature = "debug_collision")]
@@ -243,18 +196,6 @@ pub(crate) fn log_collision_distance(
             particle_idx, energy, sigma_t, distance, urr_str
         );
     }
-}
-
-#[cfg(not(feature = "debug_collision"))]
-#[inline(always)]
-#[allow(dead_code)]
-pub(crate) fn log_collision_distance(
-    _particle_idx: usize,
-    _energy: f64,
-    _sigma_t: f64,
-    _distance: f64,
-    _urr_random: Option<f64>,
-) {
 }
 
 /// Log reaction type selection
@@ -282,17 +223,6 @@ pub(crate) fn log_reaction_selection(
     }
 }
 
-#[cfg(not(feature = "debug_collision"))]
-#[inline(always)]
-#[allow(dead_code)]
-pub(crate) fn log_reaction_selection(
-    _particle_idx: usize,
-    _energy: f64,
-    _reaction_type: &ReactionType,
-    _nuclide_name: &str,
-) {
-}
-
 /// Log scattering result (energy before and after)
 #[cfg(feature = "debug_collision")]
 pub(crate) fn log_scatter_result(particle_idx: usize, e_in: f64, e_out: f64, mt: i32) {
@@ -309,17 +239,9 @@ pub(crate) fn log_scatter_result(particle_idx: usize, e_in: f64, e_out: f64, mt:
     }
 }
 
-#[cfg(not(feature = "debug_collision"))]
-#[inline(always)]
-#[allow(dead_code)]
-pub(crate) fn log_scatter_result(_particle_idx: usize, _e_in: f64, _e_out: f64, _mt: i32) {}
-
 /// Reset collision debug counters
 #[cfg(feature = "debug_collision")]
 pub fn reset_collision_debug() {
     DEBUG_COLLISION_COUNT.store(0, Ordering::Relaxed);
     DEBUG_COLLISION_CHECKED.store(false, Ordering::Relaxed);
 }
-
-#[cfg(not(feature = "debug_collision"))]
-pub fn reset_collision_debug() {}

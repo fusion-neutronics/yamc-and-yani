@@ -68,21 +68,12 @@ impl FreeList {
         }
         None
     }
-
-    #[allow(dead_code)]
-    fn iter(&self) -> impl Iterator<Item = &usize> {
-        self.stack
-            .iter()
-            .filter(|&&idx| idx < self.is_free.len() && self.is_free[idx])
-    }
 }
 
 /// 3D Delaunay tetrahedralization.
 pub struct Delaunay3D {
     pub vertices: Vec<[f64; 3]>,
     pub tets: Vec<Tet>,
-    #[allow(dead_code)]
-    pub(super) ghost_idx: usize,
     /// A point known to be in the interior of the convex hull.
     /// Used for orienting hull tets when no neighbor reference is available.
     interior_seed: [f64; 3],
@@ -131,7 +122,6 @@ impl Delaunay3D {
         Delaunay3D {
             vertices,
             tets: vec![],
-            ghost_idx: INFINITE,
             interior_seed: [0.; 3],
             free_list: FreeList::new(),
             last_inserted_tet: 0,
@@ -275,14 +265,6 @@ impl Delaunay3D {
             },
             [i0, i1, i2, i3],
         )
-    }
-
-    #[allow(dead_code)]
-    pub(super) fn insert_steiner_point(&mut self, point: [f64; 3]) -> usize {
-        let idx = self.vertices.len();
-        self.vertices.push(point);
-        self.insert(idx);
-        idx
     }
 
     fn insert(&mut self, idx: usize) {

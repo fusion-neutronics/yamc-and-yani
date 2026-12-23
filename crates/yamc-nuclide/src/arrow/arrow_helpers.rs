@@ -227,28 +227,6 @@ pub fn borrow_f64_list(
     Ok(values.as_primitive::<Float64Type>().values().clone())
 }
 
-/// Zero-copy view of one `List<Int32>` cell, the `int32` twin of
-/// [`borrow_f64_list`].
-///
-/// Same sharing caveat: the view keeps the column's entire values buffer alive.
-/// Used where a cell is converted on the way in rather than kept as `i32`, so
-/// the intermediate `Vec<i32>` that [`get_i32_list`] would allocate is skipped.
-pub fn borrow_i32_list(
-    batch: &RecordBatch,
-    col: &str,
-    row: usize,
-) -> Result<ScalarBuffer<i32>, Box<dyn Error>> {
-    let arr = batch
-        .column_by_name(col)
-        .ok_or_else(|| format!("Missing column: {col}"))?;
-    let list_arr = arr.as_list::<i32>();
-    if list_arr.is_null(row) {
-        return Ok(Vec::new().into());
-    }
-    let values = list_arr.value(row);
-    Ok(values.as_primitive::<Int32Type>().values().clone())
-}
-
 /// Zero-copy views of the inner lists of one `List<List<Float64>>` cell.
 ///
 /// Same sharing caveat as [`borrow_f64_list`]: every returned view keeps the

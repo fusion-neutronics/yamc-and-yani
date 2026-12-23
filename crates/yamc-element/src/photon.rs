@@ -1845,19 +1845,6 @@ pub fn get_element_by_name(name: &str) -> Option<Arc<PhotonInteraction>> {
     elems.get(idx).cloned()
 }
 
-/// Clear all cached element data. Useful for testing.
-pub fn clear_element_cache() {
-    if let Ok(mut map) = ELEMENT_MAP.write()
-        && let Ok(mut elems) = ELEMENTS.write()
-    {
-        elems.clear();
-        *map = ElementCache::default();
-    }
-    if let Ok(mut pz) = COMPTON_PROFILE_PZ.write() {
-        *pz = None;
-    }
-}
-
 thread_local! {
     /// Whether a read on this thread may publish the shared grids below.
     static SHARED_GRIDS_SUPPRESSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -2229,15 +2216,6 @@ pub fn clear_ttb_grids() {
     }
 }
 
-/// Look up the 1-based SUBSHELLS index for a designator string.
-/// Returns None if the designator is not recognized.
-pub fn subshell_index(designator: &str) -> Option<usize> {
-    SUBSHELLS
-        .iter()
-        .position(|&s| s == designator)
-        .map(|i| i + 1) // 1-based
-}
-
 // ============================================================================
 // TESTS
 // ============================================================================
@@ -2292,15 +2270,6 @@ mod tests {
     /// points at `crates/yamc-element/`, so we step up and across.
     fn yamc_test_path(rel: &str) -> String {
         format!("{}/../yamc/tests/{}", env!("CARGO_MANIFEST_DIR"), rel)
-    }
-
-    #[test]
-    fn test_subshell_index() {
-        assert_eq!(subshell_index("K"), Some(1));
-        assert_eq!(subshell_index("L1"), Some(2));
-        assert_eq!(subshell_index("L3"), Some(4));
-        assert_eq!(subshell_index("Q3"), Some(39));
-        assert_eq!(subshell_index("INVALID"), None);
     }
 
     /// The index finds exactly the full binary search's partition point, on

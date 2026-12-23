@@ -95,11 +95,7 @@ pub struct FluxCoverage {
         std::collections::BTreeMap<usize, crate::covariance_sample::LognormalLimit>,
 }
 
-impl FluxCoverage {
-    pub fn has_gaps(&self) -> bool {
-        self.spectra_without_sigma > 0 || !self.rates_without_terms.is_empty()
-    }
-}
+impl FluxCoverage {}
 
 /// Turn an absolute per-bin standard deviation into the relative form the
 /// perturbation multiplies by.

@@ -2,7 +2,6 @@
 //!
 //! Compiled into every integration-test binary that declares `mod common`, so
 //! each binary uses only part of it.
-#![allow(dead_code)]
 
 use yamm::volume::{mesh_volume, VolumeInput};
 

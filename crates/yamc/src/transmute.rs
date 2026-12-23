@@ -1794,7 +1794,7 @@ impl Model {
         dep_tallies: &TransmutationTallies,
         cells: &HashMap<u32, Vec<usize>>,
         source_rate: f64,
-        #[allow(unused_variables)] step: usize,
+        #[cfg_attr(not(feature = "debug_transmutation"), allow(unused_variables))] step: usize,
         fy_weights: &mut HashMap<u32, FissionYieldWeights>,
     ) -> HashMap<u32, ReactionRates> {
         // Extract rates from transmutation tallies for each material
@@ -2278,8 +2278,8 @@ impl Model {
     /// step loaded here.
     fn update_transport_material(
         &mut self,
-        #[allow(unused_variables)] step: usize,
-        #[allow(unused_variables)] mat_id: u32,
+        #[cfg_attr(not(feature = "debug_timing"), allow(unused_variables))] step: usize,
+        #[cfg_attr(not(feature = "debug_timing"), allow(unused_variables))] mat_id: u32,
         cell_indices: &[usize],
         transmuted_material: Material,
         has_nuclide_tallies: bool,

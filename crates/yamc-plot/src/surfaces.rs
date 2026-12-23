@@ -99,26 +99,3 @@ fn display_name_for(surf: &Surface, kind_counters: &mut HashMap<&'static str, us
     *idx += 1;
     format!("{kind} #{}", *idx)
 }
-
-/// Walk a single `RegionExpr` collecting surfaces (used by the
-/// `surfaces_near` point query -- for cell-local search rather than the
-/// full geometry-wide table). Senses are dropped; the caller uses
-/// `Surface::evaluate` and compares `|f|` against the tolerance.
-pub fn collect_region_surfaces(expr: &RegionExpr, out: &mut Vec<Arc<Surface>>) {
-    match expr {
-        RegionExpr::Halfspace(hs) => {
-            let surf = match hs {
-                yamc_geo::region::HalfspaceType::Above(s) => s.clone(),
-                yamc_geo::region::HalfspaceType::Below(s) => s.clone(),
-            };
-            if !out.iter().any(|e| Arc::ptr_eq(e, &surf)) {
-                out.push(surf);
-            }
-        }
-        RegionExpr::Union(a, b) | RegionExpr::Intersection(a, b) => {
-            collect_region_surfaces(a, out);
-            collect_region_surfaces(b, out);
-        }
-        RegionExpr::Complement(inner) => collect_region_surfaces(inner, out),
-    }
-}

@@ -68,33 +68,6 @@ impl Yield {
             }
         }
     }
-
-    /// Convert yield to tabulated form (energy, values)
-    /// Used for extracting nu-bar data when total_nu is missing
-    pub fn to_tabulated(&self) -> (Vec<f64>, Vec<f64>) {
-        match self {
-            Yield::Polynomial { coefficients } => {
-                // For polynomial yield, create a tabulated version over typical energy range
-                // This handles constant yields (single coefficient) and energy-dependent yields
-                if coefficients.is_empty() {
-                    return (vec![1e-5, 2e7], vec![1.0, 1.0]);
-                }
-                if coefficients.len() == 1 {
-                    // Constant yield
-                    let val = coefficients[0];
-                    return (vec![1e-5, 2e7], vec![val, val]);
-                }
-                // Create tabulated version at several energy points
-                let energies: Vec<f64> = (0..100)
-                    .map(|i| 1e-5 * (2e7 / 1e-5_f64).powf(i as f64 / 99.0))
-                    .collect();
-                let values: Vec<f64> = energies.iter().map(|&e| self.evaluate(e)).collect();
-                (energies, values)
-            }
-            Yield::Tabulated { x, y } => (x.clone(), y.clone()),
-            Yield::Tabulated1D { x, y, .. } => (x.clone(), y.clone()),
-        }
-    }
 }
 
 #[cfg(test)]

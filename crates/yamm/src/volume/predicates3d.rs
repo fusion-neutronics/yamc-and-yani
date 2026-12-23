@@ -106,14 +106,7 @@ pub fn dist_sq_3d(a: [f64; 3], b: [f64; 3]) -> f64 {
     dx * dx + dy * dy + dz * dz
 }
 
-/// Distance between two 3D points.
-#[allow(dead_code)]
-pub fn dist_3d(a: [f64; 3], b: [f64; 3]) -> f64 {
-    dist_sq_3d(a, b).sqrt()
-}
-
 /// Cross product of (b-a) x (c-a).
-#[allow(dead_code)]
 pub fn cross(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> [f64; 3] {
     let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
@@ -125,56 +118,8 @@ pub fn cross(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> [f64; 3] {
 }
 
 /// Dot product of two 3D vectors.
-#[allow(dead_code)]
 pub fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-/// Compute circumcenter of tetrahedron (a, b, c, d).
-pub fn circumcenter_tet(a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]) -> [f64; 3] {
-    // Translate so a is at origin
-    let ba = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    let ca = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-    let da = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
-
-    let ba_sq = ba[0] * ba[0] + ba[1] * ba[1] + ba[2] * ba[2];
-    let ca_sq = ca[0] * ca[0] + ca[1] * ca[1] + ca[2] * ca[2];
-    let da_sq = da[0] * da[0] + da[1] * da[1] + da[2] * da[2];
-
-    let cross_cd = [
-        ca[1] * da[2] - ca[2] * da[1],
-        ca[2] * da[0] - ca[0] * da[2],
-        ca[0] * da[1] - ca[1] * da[0],
-    ];
-    let cross_db = [
-        da[1] * ba[2] - da[2] * ba[1],
-        da[2] * ba[0] - da[0] * ba[2],
-        da[0] * ba[1] - da[1] * ba[0],
-    ];
-    let cross_bc = [
-        ba[1] * ca[2] - ba[2] * ca[1],
-        ba[2] * ca[0] - ba[0] * ca[2],
-        ba[0] * ca[1] - ba[1] * ca[0],
-    ];
-
-    let denom = 2.0 * (ba[0] * cross_cd[0] + ba[1] * cross_cd[1] + ba[2] * cross_cd[2]);
-
-    if denom.abs() < f64::EPSILON * 1e6 {
-        // Degenerate: return centroid
-        return [
-            (a[0] + b[0] + c[0] + d[0]) / 4.0,
-            (a[1] + b[1] + c[1] + d[1]) / 4.0,
-            (a[2] + b[2] + c[2] + d[2]) / 4.0,
-        ];
-    }
-
-    let o = [
-        (ba_sq * cross_cd[0] + ca_sq * cross_db[0] + da_sq * cross_bc[0]) / denom,
-        (ba_sq * cross_cd[1] + ca_sq * cross_db[1] + da_sq * cross_bc[1]) / denom,
-        (ba_sq * cross_cd[2] + ca_sq * cross_db[2] + da_sq * cross_bc[2]) / denom,
-    ];
-
-    [o[0] + a[0], o[1] + a[1], o[2] + a[2]]
 }
 
 /// Do the INTERIORS of triangle `tri` and tetrahedron `tet` overlap?
@@ -326,20 +271,6 @@ mod tests {
         let d = [0.0, 0.0, 1.0];
         let vol = tet_volume(a, b, c, d);
         assert!((vol - 1.0 / 6.0).abs() < 1e-12);
-    }
-
-    #[test]
-    fn circumcenter_regular_tet() {
-        // Regular tet centered at origin
-        let s = 1.0;
-        let a = [s, s, s];
-        let b = [s, -s, -s];
-        let c = [-s, s, -s];
-        let d = [-s, -s, s];
-        let cc = circumcenter_tet(a, b, c, d);
-        assert!(cc[0].abs() < 1e-10);
-        assert!(cc[1].abs() < 1e-10);
-        assert!(cc[2].abs() < 1e-10);
     }
 
     #[test]

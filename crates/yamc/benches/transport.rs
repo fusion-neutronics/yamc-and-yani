@@ -40,7 +40,7 @@ use yamc_tallies::CellFilter;
 /// Build the standard tbr-like geometry and source. Same shape as
 /// `examples/tbr.rs` but with smaller particle counts for quick
 /// iterations under criterion.
-fn build_tbr_model(batches: usize) -> Model {
+fn build_tbr_model() -> Model {
     let sphere1 = Arc::new(Surface {
         surface_id: Some(1),
         kind: SurfaceKind::Sphere {
@@ -145,7 +145,7 @@ fn bench_transport(c: &mut Criterion) {
     // clone-per-iter as the setup gives criterion a fresh model each
     // run (so tally state doesn't accumulate and bias later iterations)
     // while excluding the clone cost from the timing band.
-    let template = build_tbr_model(batches);
+    let template = build_tbr_model();
 
     let settings = TransportSettings {
         total_particles: Some(particles * batches),

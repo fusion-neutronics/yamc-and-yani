@@ -2418,7 +2418,6 @@ pub fn resolve_subsection(
 
 /// WASM fallback - only supports local paths and directories, not URLs or keywords
 #[cfg(not(feature = "download"))]
-#[allow(dead_code)]
 pub fn resolve_path_or_url(
     path_url_or_keyword: &str,
     nuclide_name: &str,

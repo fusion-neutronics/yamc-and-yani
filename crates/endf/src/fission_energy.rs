@@ -84,14 +84,6 @@ impl FissionEnergyRelease {
         self.fragments.eval(e) + self.prompt_neutrons.eval(e) + self.prompt_photons.eval(e) - e
     }
 
-    pub fn q_recoverable(&self, e: f64) -> f64 {
-        self.recoverable(e) - e
-    }
-
-    pub fn q_total(&self, e: f64) -> f64 {
-        self.total(e) - e
-    }
-
     /// Read the fission energy release from an evaluation.
     ///
     /// `nu` is only consulted when the evaluation gives a single coefficient

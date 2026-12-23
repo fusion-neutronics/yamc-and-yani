@@ -2,7 +2,6 @@
 pub mod aabb_bvh;
 mod bcc;
 pub mod boundary_recovery;
-#[allow(dead_code)]
 mod cdt2d;
 mod clip;
 pub mod conform;
@@ -2318,23 +2317,6 @@ fn mesh_boundary_only(input: &VolumeInputRef<'_>) -> (VolumeOutput, usize) {
     (out, missing)
 }
 
-/// Extract unique boundary edges from boundary triangles.
-///
-/// Each triangle (a, b, c) contributes edges (a,b), (b,c), (a,c).
-/// Edges are normalized so the smaller index comes first, and duplicates
-/// are removed.
-#[allow(dead_code)]
-fn extract_boundary_edges(boundary_triangles: &[[usize; 3]]) -> Vec<(usize, usize)> {
-    let mut edge_set = HashSet::default();
-    for tri in boundary_triangles {
-        let (a, b, c) = (tri[0], tri[1], tri[2]);
-        edge_set.insert((a.min(b), a.max(b)));
-        edge_set.insert((b.min(c), b.max(c)));
-        edge_set.insert((a.min(c), a.max(c)));
-    }
-    edge_set.into_iter().collect()
-}
-
 /// Filter tets to keep only those whose centroids are inside the boundary mesh.
 fn filter_tets_inside_boundary(
     vertices: &[[f64; 3]],
@@ -2367,101 +2349,6 @@ fn filter_tets_inside_boundary(
     } else {
         tets.iter().filter(inside_test).copied().collect()
     }
-}
-
-/// Remove overlapping tets caused by incomplete Delaunay cavity expansion.
-///
-/// For each tet, checks if its centroid is inside any other tet.
-/// If so, one of the pair overlaps - remove the larger one.
-/// Classify tets via flood fill from outside.
-///
-/// Builds a tet adjacency graph, seeds from a tet whose centroid is outside
-/// the boundary, and floods through adjacencies that don't cross the boundary
-/// surface. Tets NOT reached by the flood are inside the solid.
-#[allow(dead_code)]
-fn flood_fill_classify(
-    vertices: &[[f64; 3]],
-    tets: &[[usize; 4]],
-    bvh: &aabb_bvh::TriangleBvh,
-    _tri_data: &[([f64; 3], [f64; 3], [f64; 3])],
-) -> Vec<[usize; 4]> {
-    if tets.is_empty() {
-        return vec![];
-    }
-
-    // Compute centroids
-    let centroids: Vec<[f64; 3]> = tets
-        .iter()
-        .map(|t| {
-            [
-                (vertices[t[0]][0] + vertices[t[1]][0] + vertices[t[2]][0] + vertices[t[3]][0])
-                    / 4.0,
-                (vertices[t[0]][1] + vertices[t[1]][1] + vertices[t[2]][1] + vertices[t[3]][1])
-                    / 4.0,
-                (vertices[t[0]][2] + vertices[t[1]][2] + vertices[t[2]][2] + vertices[t[3]][2])
-                    / 4.0,
-            ]
-        })
-        .collect();
-
-    // Build adjacency: map sorted face → [tet_indices sharing that face]
-    let mut face_to_tets: HashMap<[usize; 3], Vec<usize>> = HashMap::default();
-    face_to_tets.reserve(tets.len() * 2);
-    for (ti, t) in tets.iter().enumerate() {
-        for combo in &[[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]] {
-            let mut f = [t[combo[0]], t[combo[1]], t[combo[2]]];
-            f.sort();
-            face_to_tets.entry(f).or_default().push(ti);
-        }
-    }
-
-    // Build adjacency list
-    let mut adj: Vec<Vec<usize>> = vec![vec![]; tets.len()];
-    for tet_list in face_to_tets.values() {
-        if tet_list.len() == 2 {
-            adj[tet_list[0]].push(tet_list[1]);
-            adj[tet_list[1]].push(tet_list[0]);
-        }
-    }
-
-    // Find seed: a tet whose centroid is definitely outside
-    let seed = centroids
-        .iter()
-        .enumerate()
-        .find(|(_, c)| !bvh.is_point_inside(c))
-        .map(|(i, _)| i);
-
-    let Some(seed) = seed else {
-        // All centroids inside - keep all tets
-        return tets.to_vec();
-    };
-
-    // Flood fill from seed, blocking at boundary crossings
-    let mut outside: HashSet<usize> = HashSet::default();
-    let mut stack = vec![seed];
-
-    while let Some(ti) = stack.pop() {
-        if !outside.insert(ti) {
-            continue;
-        }
-
-        for &ni in &adj[ti] {
-            if outside.contains(&ni) {
-                continue;
-            }
-            // Check if the segment between centroids crosses the boundary
-            if !bvh.segment_crosses_boundary(&centroids[ti], &centroids[ni]) {
-                stack.push(ni);
-            }
-        }
-    }
-
-    // Keep tets NOT in the outside set
-    tets.iter()
-        .enumerate()
-        .filter(|(i, _)| !outside.contains(i))
-        .map(|(_, t)| *t)
-        .collect()
 }
 
 fn remove_overlapping_tets(vertices: &[[f64; 3]], tets: &mut Vec<[usize; 4]>) {
@@ -2611,85 +2498,6 @@ fn point_in_tet(p: &[f64; 3], tet: &[usize; 4], vertices: &[[f64; 3]]) -> bool {
     let eps = 1e-10;
     (o0 > eps && o1 > eps && o2 > eps && o3 > eps)
         || (o0 < -eps && o1 < -eps && o2 < -eps && o3 < -eps)
-}
-
-/// Winding number inside test. Uses abs to handle both normal orientations.
-#[allow(dead_code)]
-fn winding_number_at(point: &[f64; 3], triangles: &[([f64; 3], [f64; 3], [f64; 3])]) -> f64 {
-    let mut omega = 0.0f64;
-    for (v0, v1, v2) in triangles {
-        let a = [v0[0] - point[0], v0[1] - point[1], v0[2] - point[2]];
-        let b = [v1[0] - point[0], v1[1] - point[1], v1[2] - point[2]];
-        let c = [v2[0] - point[0], v2[1] - point[1], v2[2] - point[2]];
-        let la = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
-        let lb = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
-        let lc = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt();
-        if la < 1e-15 || lb < 1e-15 || lc < 1e-15 {
-            continue;
-        }
-        let bc = [
-            b[1] * c[2] - b[2] * c[1],
-            b[2] * c[0] - b[0] * c[2],
-            b[0] * c[1] - b[1] * c[0],
-        ];
-        let num = a[0] * bc[0] + a[1] * bc[1] + a[2] * bc[2];
-        let den = la * lb * lc
-            + (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) * lc
-            + (b[0] * c[0] + b[1] * c[1] + b[2] * c[2]) * la
-            + (a[0] * c[0] + a[1] * c[1] + a[2] * c[2]) * lb;
-        omega += 2.0 * num.atan2(den);
-    }
-    omega / (4.0 * std::f64::consts::PI)
-}
-
-#[allow(dead_code)]
-fn is_point_inside(point: &[f64; 3], triangles: &[([f64; 3], [f64; 3], [f64; 3])]) -> bool {
-    let w = winding_number_at(point, triangles).abs();
-    w > 0.5 && w < 1.5
-}
-
-/// Moller-Trumbore ray-triangle intersection (t > 0).
-#[allow(dead_code)]
-fn ray_tri_intersect(
-    origin: &[f64; 3],
-    dir: &[f64; 3],
-    v0: &[f64; 3],
-    v1: &[f64; 3],
-    v2: &[f64; 3],
-) -> bool {
-    let edge1 = [v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]];
-    let edge2 = [v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]];
-
-    let h = [
-        dir[1] * edge2[2] - dir[2] * edge2[1],
-        dir[2] * edge2[0] - dir[0] * edge2[2],
-        dir[0] * edge2[1] - dir[1] * edge2[0],
-    ];
-    let a = edge1[0] * h[0] + edge1[1] * h[1] + edge1[2] * h[2];
-
-    if a.abs() < 1e-14 {
-        return false;
-    }
-
-    let f = 1.0 / a;
-    let s = [origin[0] - v0[0], origin[1] - v0[1], origin[2] - v0[2]];
-    let u = f * (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]);
-    if !(0.0..=1.0).contains(&u) {
-        return false;
-    }
-
-    let q = [
-        s[1] * edge1[2] - s[2] * edge1[1],
-        s[2] * edge1[0] - s[0] * edge1[2],
-        s[0] * edge1[1] - s[1] * edge1[0],
-    ];
-    let v = f * (dir[0] * q[0] + dir[1] * q[1] + dir[2] * q[2]);
-    if v < 0.0 || u + v > 1.0 {
-        return false;
-    }
-
-    let t = f * (edge2[0] * q[0] + edge2[1] * q[1] + edge2[2] * q[2]);
-    t > 1e-14
 }
 
 // ----------------------------- Tests -----------------------------
@@ -2851,12 +2659,17 @@ mod tests {
 
         let mut all_verts = verts;
         all_verts.extend_from_slice(&output.interior_vertices);
-        let stats = optimize::compute_stats(&all_verts, &output.tetrahedra);
 
-        assert!(stats.num_tets > 0);
-        assert!(stats.min_quality > 0.0);
-        assert!(stats.avg_quality > 0.0);
-        assert!(stats.min_dihedral_deg > 0.0);
+        assert!(!output.tetrahedra.is_empty());
+        for t in &output.tetrahedra {
+            let q = optimize::tet_quality(
+                all_verts[t[0]],
+                all_verts[t[1]],
+                all_verts[t[2]],
+                all_verts[t[3]],
+            );
+            assert!(q > 0.0, "tet {t:?} has quality {q}");
+        }
     }
 
     #[test]

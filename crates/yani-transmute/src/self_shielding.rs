@@ -234,54 +234,6 @@ impl ShieldingInfo {
     }
 }
 
-/// An indicator of how much a nuclide's own resonances could suppress a reaction.
-///
-/// Cheap enough to run on every dilute transmutation, because it reads only the
-/// reaction already loaded: this cross section is treated as its own absorber,
-/// and no total, no elastic and no geometry are touched. The weight is
-/// `1 / (1 + N * sigma_x(E))`, so a cross section flat across a group returns 1
-/// to rounding and only real structure moves it.
-///
-/// **This is an indicator, not the correction and not a strict bound.** The unit
-/// background in the denominator stands in for a geometry the dilute run does
-/// not have, so the number scales with how strongly a nuclide's own resonances
-/// could bite without predicting what a given lump would actually see. It reads
-/// low for a strong resonance absorber and 1 for a smooth one, which is what a
-/// warning needs; it is not a factor to correct anything by.
-///
-/// On the FNS position-3 spectrum it orders the foils the way the physics does
-/// -- Al silent, Fe56 0.96, Rh103 0.91, Au197 0.82, Ta181 0.58 -- and lands at
-/// 0.54 for Re187, whose measured shielded factor at a 0.3 cm chord is 0.546.
-/// That agreement is a coincidence of this spectrum, not a promise.
-pub fn strongest_possible_suppression(
-    reaction: &Reaction,
-    number_density: f64,
-    boundaries: &[f64],
-    flux: &[f64],
-) -> f64 {
-    if number_density <= 0.0 {
-        return 1.0;
-    }
-    let mut shielded = 0.0;
-    let mut dilute = 0.0;
-    for (g, &phi) in flux.iter().enumerate() {
-        if phi <= 0.0 || g + 1 >= boundaries.len() {
-            continue;
-        }
-        let (lo, hi) = (boundaries[g], boundaries[g + 1]);
-        let terms = crate::multigroup::walk_group(reaction, lo, hi, None, Some(number_density));
-        if let Some((s, d)) = terms.bound_contribution(phi) {
-            shielded += s;
-            dilute += d;
-        }
-    }
-    if dilute > 0.0 {
-        (shielded / dilute).min(1.0)
-    } else {
-        1.0
-    }
-}
-
 /// The flux shape inside the lump, on its own lethargy grid.
 ///
 /// Held as `(energy descending, phi per unit lethargy)`. Group averaging reads

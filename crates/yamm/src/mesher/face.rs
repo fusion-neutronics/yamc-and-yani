@@ -119,9 +119,8 @@ pub fn mesh_face_with(input: &FaceInput, splits: BoundarySplits) -> Result<FaceO
         scale_size_field(sf, ku, kv);
     }
 
-    // Periodic seam exclusion is disabled - the CDT sanitize() +
-    // boundary-only merge + close_open_edges pipeline handles seam
-    // topology robustly without needing to exclude Steiner points.
+    // Periodic seam exclusion is disabled: the CDT sanitize() step handles
+    // seam topology without needing to exclude Steiner points.
     let periodic_seams = false;
 
     let cdt_input = CDTInput {
@@ -597,9 +596,6 @@ mod tests {
             metric_e: vec![len_u * len_u; grid],
             metric_f: vec![0.0; grid],
             metric_g: vec![len_v * len_v; grid],
-            target_h1: None,
-            target_h2: None,
-            curvature_angle: None,
         };
         let edge = |edge_id, uv_points| EdgeInput {
             edge_id,

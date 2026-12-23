@@ -26,9 +26,6 @@ pub type Dims = [i8; N_DIMS];
 pub const LENGTH: usize = 0;
 pub const ENERGY: usize = 1;
 pub const TIME: usize = 2;
-/// Dose equivalent (Sv), kept apart from energy per mass because a sievert
-/// is a weighted quantity that does not convert to a gray.
-pub const DOSE: usize = 3;
 pub const PULSE: usize = 4;
 pub const MASS: usize = 5;
 pub const DIM_NAMES: [&str; N_DIMS] = ["length", "energy", "time", "dose", "pulse", "mass"];

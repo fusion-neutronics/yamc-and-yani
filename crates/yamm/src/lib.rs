@@ -49,7 +49,6 @@ macro_rules! progress {
 pub mod cdt;
 pub mod curves;
 pub mod error;
-pub mod mesh3d;
 pub mod mesher;
 pub mod overlap;
 pub mod self_intersection;
@@ -59,14 +58,3 @@ pub mod utils;
 pub mod volume;
 
 pub use error::{MesherError, Result};
-
-/// Configure the number of threads used for parallel meshing.
-///
-/// Must be called before any parallel meshing function. Panics if the
-/// global thread pool has already been initialised (e.g., by a prior call).
-pub fn set_thread_count(n: usize) {
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(n)
-        .build_global()
-        .expect("rayon global thread pool already initialised");
-}

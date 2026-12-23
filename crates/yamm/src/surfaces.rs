@@ -265,8 +265,7 @@ fn eval_bspline_surface(
 ///
 /// Mirrors the Python `compute_size_field` formulas exactly (elements
 /// per 2-pi of curvature, optional chordal cap `sqrt(8 tol / kappa)`,
-/// min/max clamps, principal-direction angle in the (du, dv) tangent
-/// basis). Derivatives come from central finite differences on the
+/// min/max clamps). Derivatives come from central finite differences on the
 /// exact evaluator - a sizing HEURISTIC needs ~1% curvature accuracy
 /// and FD with span-relative steps delivers ~1e-6, uniformly for every
 /// surface kind including rational B-splines.
@@ -275,16 +274,12 @@ pub struct SizeFieldArrays {
     pub metric_e: Vec<f64>,
     pub metric_f: Vec<f64>,
     pub metric_g: Vec<f64>,
-    pub target_h1: Vec<f64>,
-    pub target_h2: Vec<f64>,
-    pub curvature_angle: Vec<f64>,
 }
 
 /// Sample a curvature-adaptive size field on an `nu x nv` UV grid.
 ///
-/// Returns per-grid-point target edge lengths (isotropic `target_h`
-/// plus the two principal-direction sizes and the direction angle) and
-/// the first-fundamental-form metric. Derivatives come from central
+/// Returns per-grid-point target edge lengths and the
+/// first-fundamental-form metric. Derivatives come from central
 /// finite differences on [`Surface3::value`] - a sizing heuristic needs
 /// ~1% curvature accuracy, which FD delivers comfortably while staying
 /// CAD-kernel-free. See [`SizeFieldArrays`] for the field layout.
@@ -308,9 +303,6 @@ pub fn size_field_from_surface(
         metric_e: Vec::with_capacity(n),
         metric_f: Vec::with_capacity(n),
         metric_g: Vec::with_capacity(n),
-        target_h1: Vec::with_capacity(n),
-        target_h2: Vec::with_capacity(n),
-        curvature_angle: Vec::with_capacity(n),
     };
     let hu = ((u1 - u0).abs() * 1e-5).max(1e-9);
     let hv = ((v1 - v0).abs() * 1e-5).max(1e-9);
@@ -402,7 +394,7 @@ pub fn size_field_from_surface(
             // Second fundamental form via the unit normal.
             let nvec = cross(du, dv);
             let nlen = dot(nvec, nvec).sqrt();
-            let (k1, k2, dir1) = if nlen > 1e-14 {
+            let (k1, k2) = if nlen > 1e-14 {
                 let un = scale(nvec, 1.0 / nlen);
                 let l = dot(duu, un);
                 let m = dot(duv, un);
@@ -419,25 +411,12 @@ pub fn size_field_from_surface(
                     let disc = (tr * tr / 4.0 - dt).max(0.0).sqrt();
                     let ka = tr / 2.0 + disc;
                     let kb = tr / 2.0 - disc;
-                    // Eigenvector of S for ka in UV coords -> 3-D direction.
-                    let (eu, ev) = if s12.abs() > 1e-14 {
-                        (s12, ka - s11)
-                    } else if s21.abs() > 1e-14 {
-                        (ka - s22, s21)
-                    } else {
-                        (1.0, 0.0)
-                    };
-                    let d3 = [
-                        eu * du[0] + ev * dv[0],
-                        eu * du[1] + ev * dv[1],
-                        eu * du[2] + ev * dv[2],
-                    ];
-                    (ka, kb, d3)
+                    (ka, kb)
                 } else {
-                    (0.0, 0.0, du)
+                    (0.0, 0.0)
                 }
             } else {
-                (0.0, 0.0, du)
+                (0.0, 0.0)
             };
 
             let kappa = k1.abs().max(k2.abs());
@@ -461,21 +440,6 @@ pub fn size_field_from_surface(
                 }
             };
             out.target_h.push(cap(base(kappa), kappa));
-            out.target_h1.push(cap(base(k1.abs()), k1.abs()));
-            out.target_h2.push(cap(base(k2.abs()), k2.abs()));
-
-            // Principal-direction angle in the (du, dv) tangent basis,
-            // matching the Python convention (per-axis normalization).
-            let du_mag = dot(du, du).sqrt();
-            let dv_mag = dot(dv, dv).sqrt();
-            let angle = if du_mag > 1e-12 && dv_mag > 1e-12 {
-                let cos_a = dot(dir1, du) / du_mag;
-                let sin_a = dot(dir1, dv) / dv_mag;
-                sin_a.atan2(cos_a)
-            } else {
-                0.0
-            };
-            out.curvature_angle.push(angle);
         }
     }
     out

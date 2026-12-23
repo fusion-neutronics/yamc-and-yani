@@ -103,12 +103,7 @@ pub struct IntervalAverage {
     pub weights: Vec<(usize, f64)>,
 }
 
-impl JointGroup {
-    /// The name the group's draw is keyed on.
-    pub fn key(&self) -> String {
-        self.members.join("+")
-    }
-}
+impl JointGroup {}
 
 impl CrossMaterial {
     /// The cross-material blocks of every nuclide in `materials` that names

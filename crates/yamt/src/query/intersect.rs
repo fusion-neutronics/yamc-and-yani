@@ -3,6 +3,7 @@
 
 /// Near-coplanar tolerance for Plucker/barycentric tests.
 /// 20 * f64::EPSILON ~ 4.44e-15  (from XDG constants.h)
+#[cfg(any(test, not(feature = "simd")))]
 pub const PLUCKER_ZERO_TOL: f64 = 20.0 * f64::EPSILON;
 
 /// Nudge distance for stepping past a surface after crossing.
@@ -212,21 +213,6 @@ pub(crate) fn ray_triangle_parity(
     ParityHit::Cross(t)
 }
 
-/// Ray-triangle intersection that also returns the outward normal.
-///
-/// Returns `Some((t, normal))` where normal = normalize(edge1 × edge2).
-pub fn ray_triangle_intersect_with_normal(
-    origin: [f64; 3],
-    direction: [f64; 3],
-    v0: [f64; 3],
-    v1: [f64; 3],
-    v2: [f64; 3],
-) -> Option<(f64, [f64; 3])> {
-    let t = ray_triangle_intersect(origin, direction, v0, v1, v2)?;
-    let normal = triangle_normal(v0, v1, v2);
-    Some((t, normal))
-}
-
 /// Compute the outward face normal of a triangle (not normalized to unit length).
 #[inline]
 pub fn triangle_normal_unnormalized(v0: [f64; 3], v1: [f64; 3], v2: [f64; 3]) -> [f64; 3] {
@@ -338,12 +324,6 @@ pub fn segment_hits_aabb(origin: [f64; 3], direction: [f64; 3], t_max: f64, bb: 
     true
 }
 
-/// Triangle area: 0.5 * ||(v1 - v0) × (v2 - v0)||
-#[inline]
-pub fn triangle_area(v0: [f64; 3], v1: [f64; 3], v2: [f64; 3]) -> f64 {
-    0.5 * length(cross(sub(v1, v0), sub(v2, v0)))
-}
-
 /// Signed volume contribution of a triangle for the divergence theorem.
 /// `v0 . ((v1 - v0) × (v2 - v0))`
 #[inline]
@@ -408,15 +388,6 @@ mod tests {
         assert!(point_in_tet([0.1, 0.1, 0.1], v0, v1, v2, v3));
         // Outside
         assert!(!point_in_tet([1.0, 1.0, 1.0], v0, v1, v2, v3));
-    }
-
-    #[test]
-    fn test_triangle_area() {
-        let v0 = [0.0, 0.0, 0.0];
-        let v1 = [1.0, 0.0, 0.0];
-        let v2 = [0.0, 1.0, 0.0];
-        let area = triangle_area(v0, v1, v2);
-        assert!((area - 0.5).abs() < 1e-10);
     }
 
     #[test]

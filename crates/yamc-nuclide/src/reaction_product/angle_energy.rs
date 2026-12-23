@@ -146,16 +146,6 @@ impl AngleEnergyDistribution {
             AngleEnergyDistribution::NBodyPhaseSpace { .. } => "NBodyPhaseSpace",
         }
     }
-
-    /// Get the energy distribution name if using UncorrelatedAngleEnergy
-    pub fn energy_distribution_name(&self) -> Option<&'static str> {
-        match self {
-            AngleEnergyDistribution::UncorrelatedAngleEnergy { energy, .. } => {
-                energy.as_ref().map(|e| e.distribution_name())
-            }
-            _ => None,
-        }
-    }
 }
 
 /// Sample from the unit-temperature Maxwell distribution (`p(x) ~ x·exp(-x)`).
