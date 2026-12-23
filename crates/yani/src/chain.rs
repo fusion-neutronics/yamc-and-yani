@@ -197,6 +197,11 @@ pub struct BranchState {
     /// The level's excitation energy as the level matching reads it: ELFS
     /// where positive, QM - QI otherwise. `None` where neither is.
     pub match_energy: Option<f64>,
+    /// Half-life in seconds of the isomer the level's own library's decay
+    /// data matches it to by energy, which a run on other decay data names its
+    /// state by. `None` for a library without decay data, a level it does not
+    /// match by energy, and in a file written before the column was.
+    pub match_half_life: Option<f64>,
     /// The evaluation's MF=3 for `mt` on the curve's `energy` nodes, in barns:
     /// the tape's value where a node is one of its points and its own law
     /// between them, not a copy of MF=3. `None` where the file has no MF=3
@@ -256,10 +261,11 @@ pub struct BranchSource {
     /// this is what says which evaluation the path holds.
     pub library: Option<String>,
     covariance: Option<Vec<RecordBatch>>,
-    /// The levels it gives as evaluated (`"Ag110@L2"`) and the states the
-    /// run's decay data names them, which its covariance rows still carry the
-    /// first of.
-    renames: HashMap<String, String>,
+    /// The levels it gives as evaluated (`"Ag110@L2"`), by the parent whose
+    /// evaluation gives them, and the states the run's decay data names them,
+    /// which its covariance rows still carry the first of. Keyed by parent
+    /// because two evaluations can number one nuclide's levels differently.
+    renames: HashMap<(String, String), String>,
 }
 
 impl BranchSource {
@@ -273,11 +279,13 @@ impl BranchSource {
         self.covariance.as_deref()
     }
 
-    /// The state a target in this source's files is named in the run: the
-    /// one the run's decay data matched it to, for a level the source gives
-    /// as evaluated, and the target itself otherwise.
-    pub fn named<'a>(&'a self, target: &'a str) -> &'a str {
-        self.renames.get(target).map_or(target, String::as_str)
+    /// The state a target of `parent`'s in this source's files is named in
+    /// the run: the one the run's decay data matched it to, for a level the
+    /// source gives as evaluated, and the target itself otherwise.
+    pub fn named<'a>(&'a self, parent: &str, target: &'a str) -> &'a str {
+        self.renames
+            .get(&(parent.to_string(), target.to_string()))
+            .map_or(target, String::as_str)
     }
 }
 
@@ -348,9 +356,11 @@ impl BranchTable {
     /// Attach source `index`'s covariance batches.
     /// Record that source `index`'s level `from`, given as evaluated, is named
     /// `to` in this run.
-    pub fn rename(&mut self, index: usize, from: &str, to: &str) {
+    pub fn rename(&mut self, index: usize, parent: &str, from: &str, to: &str) {
         if let Some(source) = self.sources.get_mut(index) {
-            source.renames.insert(from.to_string(), to.to_string());
+            source
+                .renames
+                .insert((parent.to_string(), from.to_string()), to.to_string());
         }
     }
 

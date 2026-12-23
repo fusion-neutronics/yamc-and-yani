@@ -28,12 +28,14 @@ fn material(compressed: &[u8]) -> Material {
 }
 
 /// In115's evaluation gives isomer production for (n,n'), (n,2n) and (n,gamma).
-/// With decay data for In116's two isomers only, the first two products have no
-/// isomer table and the capture level is matched by energy: In116_m1 decays by
-/// beta- alone, but its decay file's header states its 127.27 keV.
+/// Each excited level is written as evaluated, for a run to place. With decay
+/// data for In116's two isomers only, the library's own placement finds no
+/// isomer for the first two products and matches the capture level by energy:
+/// In116_m1 decays by beta- alone, but its decay file's header states its
+/// 127.27 keV.
 ///
-/// The first two are excited levels written as ground, so they are flagged by
-/// name: an excited level never reaches the ground state silently.
+/// The first two would end on the ground state, so they are flagged by name:
+/// an excited level never reaches the ground state silently.
 #[test]
 fn routes_are_counted_and_excited_levels_taken_as_ground_are_flagged() {
     let neutron = vec![material(fixture!("n-049_In-115_trimmed.endf.xz"))];
@@ -50,28 +52,32 @@ fn routes_are_counted_and_excited_levels_taken_as_ground_are_flagged() {
         )
         .expect("branching extracts");
     assert!(!rows.is_empty());
-    assert_eq!(stats.metastable_targets, vec!["In116_m1".to_string()]);
+    assert_eq!(
+        stats.metastable_targets,
+        ["In114@L1", "In115@L1", "In116@L1"]
+    );
     assert_eq!(stats.level_routes.get("energy"), Some(&1));
     assert_eq!(stats.level_routes.get("no_isomers"), Some(&2));
     assert_eq!(stats.level_routes.values().sum::<usize>(), 3);
     assert_eq!(
         stats.flagged_levels,
         [
-            "In115 MT4 -> In115: level 1 at 336.2 keV, no isomer in the decay data, taken as ground",
-            "In115 MT16 -> In114: level 1 at 190.3 keV, no isomer in the decay data, taken as ground",
+            "In115 MT4 -> In115@L1: level 1 at 336.2 keV, no isomer in the decay data, so the \
+             ground state",
+            "In115 MT16 -> In114@L1: level 1 at 190.3 keV, no isomer in the decay data, so the \
+             ground state",
         ]
     );
 }
 
-/// A level booked to a nuclide's only isomer while far from it is flagged,
-/// and still booked there. With In116_m2 the only In116 isomer in the decay
-/// data, In115's capture level at 127.3 keV (In116_m1's energy) matches no
-/// isomer by energy or by index and goes to In116_m2, 162.4 keV above it.
-/// That is the shape of ENDF/B-VIII.1's Pt194 (n,d) level at 930 keV, booked
-/// to Ir193_m1 850 keV below it, which used to be recorded only as a
-/// difference.
+/// A level paired with a nuclide's only isomer while far from it is flagged.
+/// With In116_m2 the only In116 isomer in the decay data, In115's capture
+/// level at 127.3 keV (In116_m1's energy) matches no isomer by energy and
+/// pairs with In116_m2, 162.4 keV above it. That is the shape of
+/// ENDF/B-VIII.1's Pt194 (n,d) level at 930 keV, paired with Ir193_m1 850 keV
+/// below it.
 #[test]
-fn a_level_far_from_the_only_isomer_is_flagged_and_still_booked_there() {
+fn a_level_far_from_the_only_isomer_is_flagged() {
     let neutron = vec![material(fixture!("n-049_In-115_trimmed.endf.xz"))];
     let decay = vec![material(fixture!("dec-049_In_116m2.endf.xz"))];
     let yani_convert::branching::Extracted { rows, stats, .. } =
@@ -82,27 +88,28 @@ fn a_level_far_from_the_only_isomer_is_flagged_and_still_booked_there() {
             yani_convert::branching::DEFAULT_LINEARIZE_TOL,
         )
         .expect("branching extracts");
-    assert_eq!(stats.level_routes.get("single_isomer"), Some(&1));
+    assert_eq!(stats.level_routes.get("isomer_order"), Some(&1));
     assert_eq!(
         stats.flagged_levels.last().map(String::as_str),
         Some(
-            "In115 MT102 -> In116_m2: level 1 at 127.3 keV, taken as the only isomer, \
+            "In115 MT102 -> In116@L1: level 1 at 127.3 keV, paired by order with In116_m2, \
              -162.4 keV from it"
         ),
         "{:?}",
         stats.flagged_levels
     );
 
-    // Reported, not rebooked: the row and its facts are what they were.
+    // Written as evaluated, for a run to place: its energy, and no half-life,
+    // since only an energy match names the state for other decay data.
     let capture = rows
         .iter()
         .find(|r| r.reaction == "(n,gamma)" && r.target != "In116")
-        .expect("a capture row to the isomer");
-    assert_eq!(capture.target, "In116_m2");
+        .expect("a capture row to the excited level");
+    assert_eq!(capture.target, "In116@L1");
     let state = &capture.states[0];
-    assert_eq!(state.level_route.label(), "single_isomer");
-    let difference = state.level_energy_difference.expect("both energies known");
-    assert!((difference / 1.0e3 + 162.4).abs() < 0.05, "{difference}");
+    assert_eq!(state.level_route.label(), "as_evaluated");
+    assert!((state.match_energy.expect("a stated energy") / 1.0e3 - 127.27).abs() < 0.01);
+    assert_eq!(state.match_half_life, None);
 }
 
 /// FENDL-3.2d's Al27, the JEFF-3.1.1 file of a 1997 LANL evaluation, is
@@ -138,9 +145,9 @@ fn a_zero_izap_is_named_by_mf8() {
         found,
         [
             ("(n,2n)", "Al26", "yield"),
-            ("(n,2n)", "Al26_m1", "yield"),
+            ("(n,2n)", "Al26@L1", "yield"),
             ("(n,a)", "Na24", "yield"),
-            ("(n,a)", "Na24_m1", "yield"),
+            ("(n,a)", "Na24@L1", "yield"),
         ]
     );
     assert!(rows.iter().all(|r| r.nuclide == "Al27"));
@@ -210,7 +217,7 @@ fn a_zero_izap_mf8_does_not_name_is_skipped_with_its_reason() {
         .collect();
     assert_eq!(
         found,
-        [("(n,2n)", "Al26"), ("(n,2n)", "Al26_m1"), ("(n,a)", "Na24")]
+        [("(n,2n)", "Al26"), ("(n,2n)", "Al26@L1"), ("(n,a)", "Na24")]
     );
     assert_eq!(
         stats.skipped_states,

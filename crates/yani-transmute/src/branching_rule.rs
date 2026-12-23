@@ -1492,6 +1492,7 @@ mod tests {
                 level_energy: 0.0,
                 level_energy_difference: None,
                 match_energy: None,
+                match_half_life: None,
                 mf3_cross_section: None,
             }]),
             normalisation: None,

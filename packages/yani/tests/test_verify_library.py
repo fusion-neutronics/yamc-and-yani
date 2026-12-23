@@ -28,7 +28,7 @@ def test_verify_library_rehashes_a_chain_only_library(tmp_path):
         "schema_version": 1,
         "keyword": "irdff-ii",
         "release": "2026-10-01",
-        "format_version": 2,
+        "format_version": 3,
         "converters": ["yani-convert 0.1.0"],
         "created": "2026-10-01T00:00:00Z",
         "provenance": {},

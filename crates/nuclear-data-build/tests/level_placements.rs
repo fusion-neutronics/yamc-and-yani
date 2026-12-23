@@ -3,35 +3,48 @@
 //!
 //! Seven libraries write isomeric branching (ENDF/B-VIII.1, JEFF-4.0,
 //! JENDL-5.0, FENDL-3.2d, IRDFF-II, TENDL-2025 and TENDL-2017) and five carry
-//! decay data a run can name their levels against (ENDF/B-VIII.1, JEFF-4.0,
+//! decay data a run can place their levels against (ENDF/B-VIII.1, JEFF-4.0,
 //! JENDL-5.0, UKDD-2012 and UKDD-2020). This builds the decay and branching
 //! parts of all nine with this checkout's builder, loads each of the 35
 //! pairings as a run does ([`yani::load_chain_parts`]), and checks where every
-//! excited level lands:
+//! excited level lands. A run places the levels one parent's evaluation gives
+//! one product together (see `endf::radionuclide_production::place_levels`),
+//! so that is the group checks 1 to 4 read:
 //!
-//! A library with decay data of its own names most of its levels when it is
-//! built, and a run keeps those names whatever decay data it is given. Checks 2
-//! to 4 judge a placement in the pairing that made it: those levels in the
-//! library's own pairing, and every level a run places. Check 5 is what says
-//! whether a name holds under other decay data.
-//!
-//! 1. **Placed or reported.** A level lands on an isomer, on the ground state
-//!    only when the decay data has no isomer for the product, or is a product
-//!    of unknown fate. Unknown fate is reported for review.
-//! 2. **Energy.** A level that states an energy lands on an isomer more than
-//!    3 keV from it only when that isomer is the only one within a tenth of its
-//!    own energy, the product's only isomer, or one of unknown energy.
-//! 3. **No contradiction.** A level never lands on an isomer when another
-//!    isomer of the product is closer to its stated energy.
-//! 4. **Repeated levels.** Two levels of one reaction on one state are
-//!    reported, unless both are matched to it by energy from distinct stated
-//!    energies.
-//! 5. **Same isomer whatever the decay data.** One level lands on isomers of
-//!    the same half-life, within a factor of two, in every pairing that places
-//!    it on one.
-//! 6. **Placement tables.** Where every level lands in each pairing is kept
+//! 1. **Placed or accounted for.** A level lands on an isomer the decay data
+//!    has; on the ground state only when the product has no isomer or the level
+//!    is left over below every isomer; and is a product of unknown fate only
+//!    when it is left over with every isomer taken.
+//! 2. **One to one.** No two levels of a group land on one isomer.
+//! 3. **In order.** Of two levels placed without an energy match or a
+//!    half-life to name their states, the higher never lands on the lower
+//!    isomer (by stated energy where both isomers state one, else by ordinal).
+//! 4. **Energy matches stand.** A level within 3 keV of an isomer's stated
+//!    energy lands on it, unless another level of its group is as close.
+//! 5. **The same state whatever the decay data.** Where two decay libraries
+//!    agree on a product's isomers (as many, each of the same half-life within
+//!    a factor of two, and at the same energy within 3 keV or of unknown
+//!    energy in both), a level lands on the same isomer under either.
+//! 6. **Known answers.** A level at an energy
+//!    `tests/data/level_placements/known.tsv` names (within 0.5 keV, as the
+//!    library states it) lands, in every pairing whose decay data has an
+//!    isomer of the half-life it gives (within a factor of two), on that
+//!    isomer, or another level of its group at that energy does: two levels
+//!    an evaluation gives one energy can only be one state.
+//! 7. **Placement tables.** Where every level lands in each pairing is kept
 //!    in `tests/data/level_placements/<library>.tsv`, so a rule change shows
 //!    as a diff.
+//!
+//! The report also counts, per pairing, the levels of unknown fate, those
+//! taken to the ground state, and those paired more than 3 keV from their
+//! isomer's stated energy, which two level schemes that disagree on energies
+//! make often enough (Bi198's second isomer is 248.5 keV above an unknown
+//! first one, so TENDL's 638.5 keV level is it). It lists, without failing,
+//! the levels that land on states of different half-lives under decay
+//! libraries that disagree on the product's isomers (JEFF-4.0 has Cs122's
+//! 222 s isomer at 126 keV, ENDF/B-VIII.1 at 140 keV), and the levels an
+//! evaluation gives the energy of another level of the group (JEFF-4.0's
+//! Hf178m1 inelastic level 99, at level 5's 1147.4 keV).
 //!
 //! A finding a review has accepted is listed, with its reason, in
 //! `tests/data/level_placements/reviewed.tsv`.
@@ -56,9 +69,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use endf::radionuclide_production::{
-    parse_placeholder, placeholder, ISOMER_ENERGY_RELATIVE_TOLERANCE, ISOMER_ENERGY_TOLERANCE,
-};
+use endf::radionuclide_production::{parse_placeholder, ISOMER_ENERGY_TOLERANCE};
 use nuclear_data_build::{generate, Part, Request};
 use nuclear_data_schema::BuildIdentity;
 
@@ -119,9 +130,6 @@ struct Placement {
     m: Option<u32>,
     target: String,
     route: String,
-    /// Placed by the run, from the as-evaluated level the library wrote,
-    /// rather than named when the library was built.
-    run_placed: bool,
 }
 
 impl Placement {
@@ -193,6 +201,12 @@ fn build(keyword: &str, work: &Path, downloads: &Path) -> PathBuf {
         progress: None,
     })
     .unwrap_or_else(|e| panic!("building {keyword}: {e}"));
+    // The unpacked sources are 59 GB across the nine libraries, and only the
+    // parts built from them are read from here on.
+    let sources = path.join(".build").join("sources");
+    if sources.exists() {
+        fs::remove_dir_all(&sources).unwrap();
+    }
     report.path
 }
 
@@ -221,7 +235,6 @@ fn isomers(chain: &HashMap<String, yani::ChainNuclide>) -> Isomers {
 fn placements(loaded: &yani::LoadedChain) -> Vec<Placement> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    let source = loaded.branch.sources().first();
     for (parent, kinds) in loaded.branch.curves() {
         for (reaction, curves) in kinds {
             for curve in curves {
@@ -240,9 +253,6 @@ fn placements(loaded: &yani::LoadedChain) -> Vec<Placement> {
                         .match_energy
                         .or(Some(state.level_energy))
                         .filter(|&e| e > 0.0);
-                    let written = placeholder(z as i64, a as i64, state.lfs as i64);
-                    let run_placed =
-                        m.is_none() || source.is_some_and(|s| s.named(&written) != written);
                     out.push(Placement {
                         parent: parent.clone(),
                         reaction: reaction.clone(),
@@ -253,7 +263,6 @@ fn placements(loaded: &yani::LoadedChain) -> Vec<Placement> {
                         m,
                         target: curve.target.clone(),
                         route: state.level_route.clone(),
-                        run_placed,
                     });
                 }
             }
@@ -261,6 +270,40 @@ fn placements(loaded: &yani::LoadedChain) -> Vec<Placement> {
     }
     out.sort_by_key(Placement::key);
     out
+}
+
+/// The isomers of a product as a short list, for a finding's text.
+fn list(product: &[Isomer]) -> String {
+    product
+        .iter()
+        .map(|i| {
+            let e = i
+                .energy
+                .map_or("? keV".to_string(), |e| format!("{:.1} keV", e / 1e3));
+            let t = i
+                .half_life
+                .map_or("? s".to_string(), |t| format!("{t:.3e} s"));
+            format!("m{} {e} {t}", i.m)
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The lowest energy any isomer of a product could have: a stated energy, or
+/// for an isomer of unknown energy the highest stated energy below it.
+fn lowest_isomer(product: &[Isomer]) -> f64 {
+    product
+        .iter()
+        .enumerate()
+        .map(|(j, i)| {
+            i.energy.unwrap_or_else(|| {
+                product[..j]
+                    .iter()
+                    .filter_map(|b| b.energy)
+                    .fold(0.0, f64::max)
+            })
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// Checks 1 to 4 for the placements of one pairing.
@@ -283,144 +326,155 @@ fn check_pairing(
             text,
         })
     };
-    // Whether this pairing made the placement: see the module documentation.
-    let judged = |p: &Placement| !DECAY.contains(&branching) || branching == decay || p.run_placed;
-    let none = Vec::new();
+    // One parent's levels of one product, once per level number.
+    let mut groups: BTreeMap<(String, u32, u32), BTreeMap<i32, &Placement>> = BTreeMap::new();
     for p in rows {
-        let product = isomers.get(&(p.z, p.a)).unwrap_or(&none);
-        let list = || {
-            product
-                .iter()
-                .map(|i| {
-                    let e = i
-                        .energy
-                        .map_or("? keV".to_string(), |e| format!("{:.1} keV", e / 1e3));
-                    let t = i
-                        .half_life
-                        .map_or("? s".to_string(), |t| format!("{t:.3e} s"));
-                    format!("m{} {e} {t}", i.m)
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        // 1. Placed or reported.
-        match p.m {
-            None => {
-                find(
-                    "1 unknown fate",
-                    p,
-                    format!("{} | isomers: {}", p.describe(), list()),
-                );
-                continue;
-            }
-            Some(0) if !product.is_empty() => {
-                find(
-                    "1 excited level on the ground state",
-                    p,
-                    format!("{} | isomers: {}", p.describe(), list()),
-                );
-                continue;
-            }
-            Some(m) if m > 0 && !chain.get(&p.target).is_some_and(|n| n.decay_evaluated) => {
-                find(
-                    "1 placed on a state the decay data lacks",
-                    p,
-                    format!("{} | isomers: {}", p.describe(), list()),
-                );
-                continue;
-            }
-            _ => {}
-        }
-        let (Some(m), Some(e)) = (p.m, p.energy) else {
-            continue;
-        };
-        if !judged(p) {
-            continue;
-        }
-        if m == 0 {
-            continue;
-        }
-        let Some(isomer) = product.iter().find(|i| i.m == m) else {
-            continue;
-        };
-        let Some(booked) = isomer.energy else {
-            continue;
-        };
-        let distance = (e - booked).abs();
-        // 2. Energy.
-        if distance > ISOMER_ENERGY_TOLERANCE && product.len() > 1 {
-            let near: Vec<u32> = product
-                .iter()
-                .filter(|i| {
-                    i.energy
-                        .is_some_and(|ei| (e - ei).abs() <= ISOMER_ENERGY_RELATIVE_TOLERANCE * ei)
-                })
-                .map(|i| i.m)
-                .collect();
-            if near != [m] {
-                find(
-                    "2 far from the isomer it landed on",
-                    p,
-                    format!(
-                        "{} off by {:+.1} keV | isomers: {}",
-                        p.describe(),
-                        (e - booked) / 1e3,
-                        list()
-                    ),
-                );
-            }
-        }
-        // 3. No contradiction.
-        if let Some(closer) = product
-            .iter()
-            .filter(|i| i.m != m)
-            .find(|i| i.energy.is_some_and(|ei| (e - ei).abs() < distance))
-        {
-            find(
-                "3 another isomer is closer",
-                p,
-                format!(
-                    "{} but m{} is closer | isomers: {}",
-                    p.describe(),
-                    closer.m,
-                    list()
-                ),
-            );
-        }
-    }
-    // 4. Repeated levels: two levels of one reaction on one state.
-    let mut by_state: BTreeMap<(String, String, String), Vec<&Placement>> = BTreeMap::new();
-    for p in rows.iter().filter(|p| p.m.is_some()) {
-        by_state
-            .entry((p.parent.clone(), p.reaction.clone(), p.target.clone()))
+        groups
+            .entry((p.parent.clone(), p.z, p.a))
             .or_default()
-            .push(p);
+            .entry(p.lfs)
+            .or_insert(p);
     }
-    for group in by_state
-        .values()
-        .filter(|g| g.len() > 1 && g.iter().any(|p| judged(p)))
-    {
-        let energies: Vec<Option<i64>> = group
-            .iter()
-            .map(|p| p.energy.map(|e| e.round() as i64))
+    let none = Vec::new();
+    for ((_, z, a), levels) in &groups {
+        let product = isomers.get(&(*z, *a)).unwrap_or(&none);
+        let taken: BTreeSet<u32> = levels
+            .values()
+            .filter_map(|p| p.m)
+            .filter(|&m| m > 0)
             .collect();
-        let distinct = energies.iter().collect::<BTreeSet<_>>().len() == energies.len();
-        let all_energy = group.iter().all(|p| p.route == "energy");
-        if !(distinct && all_energy) {
-            let text = group
+        let all_taken = product.iter().all(|i| taken.contains(&i.m));
+        let lowest = lowest_isomer(product);
+        for p in levels.values() {
+            let text = || format!("{} | isomers: {}", p.describe(), list(product));
+            // 1. Placed or accounted for.
+            match p.m {
+                None if !all_taken => find("1 unknown fate with an isomer free", p, text()),
+                Some(0) if !product.is_empty() => {
+                    let below = p
+                        .energy
+                        .is_some_and(|e| e < lowest - ISOMER_ENERGY_TOLERANCE);
+                    if !(below && all_taken) {
+                        find("1 on the ground state with isomers there", p, text());
+                    }
+                }
+                Some(m) if m > 0 && !chain.get(&p.target).is_some_and(|n| n.decay_evaluated) => {
+                    find("1 placed on a state the decay data lacks", p, text())
+                }
+                _ => {}
+            }
+            // 4. Energy matches stand.
+            let Some(e) = p.energy else { continue };
+            for isomer in product {
+                let Some(ei) = isomer.energy else { continue };
+                let distance = (e - ei).abs();
+                // Landing on another isomer just as close is an energy match
+                // too: decay data can give two isomers one energy (Pm152's at
+                // 150 keV in ENDF/B-VIII.1).
+                let landed_close = p.m.is_some_and(|m| {
+                    product
+                        .iter()
+                        .find(|i| i.m == m)
+                        .and_then(|i| i.energy)
+                        .is_some_and(|el| (e - el).abs() <= ISOMER_ENERGY_TOLERANCE)
+                });
+                if distance > ISOMER_ENERGY_TOLERANCE || p.m == Some(isomer.m) || landed_close {
+                    continue;
+                }
+                let rival = levels.values().any(|o| {
+                    o.lfs != p.lfs
+                        && o.m == Some(isomer.m)
+                        && o.energy.is_some_and(|oe| (oe - ei).abs() <= distance)
+                });
+                if !rival {
+                    find(
+                        "4 an energy match overridden",
+                        p,
+                        format!("{} though m{} is within 3 keV", text(), isomer.m),
+                    );
+                }
+            }
+        }
+        // 2. One to one.
+        let mut on: BTreeMap<u32, Vec<&Placement>> = BTreeMap::new();
+        for p in levels.values() {
+            if let Some(m) = p.m.filter(|&m| m > 0) {
+                on.entry(m).or_default().push(p);
+            }
+        }
+        for shared in on.values().filter(|l| l.len() > 1) {
+            let text = shared
                 .iter()
                 .map(|p| p.describe())
                 .collect::<Vec<_>>()
                 .join("; ");
-            find("4 two levels on one state", group[0], text);
+            find("2 two levels on one isomer", shared[0], text);
+        }
+        // 3. In order, for the levels nothing named but their order.
+        let mut paired: Vec<&Placement> = levels
+            .values()
+            .copied()
+            .filter(|p| {
+                p.m.is_some_and(|m| m > 0) && p.energy.is_some() && p.route == "isomer_order"
+            })
+            .collect();
+        paired.sort_by(|x, y| {
+            x.energy
+                .unwrap()
+                .total_cmp(&y.energy.unwrap())
+                .then(x.lfs.cmp(&y.lfs))
+        });
+        let energy_of = |m: Option<u32>| {
+            product
+                .iter()
+                .find(|i| Some(i.m) == m)
+                .and_then(|i| i.energy)
+        };
+        for w in paired.windows(2) {
+            let below = match (energy_of(w[1].m), energy_of(w[0].m)) {
+                (Some(high), Some(low)) => high < low,
+                _ => w[1].m < w[0].m,
+            };
+            if below {
+                find(
+                    "3 out of order",
+                    w[1],
+                    format!("{}; {}", w[0].describe(), w[1].describe()),
+                );
+            }
         }
     }
     findings
 }
 
-/// Check 5 across the pairings of one branching library.
-fn check_across(branching: &str, by_decay: &ByDecay<'_>) -> Vec<Finding> {
-    let mut half_lives: BTreeMap<LevelKey, Vec<(&str, String, f64)>> = BTreeMap::new();
+/// Whether two decay libraries agree on a product's isomers: as many, each of
+/// the same half-life within [`HALF_LIFE_FACTOR`], and at the same energy
+/// within 3 keV or of unknown energy in both.
+fn agree(x: &[Isomer], y: &[Isomer]) -> bool {
+    x.len() == y.len()
+        && x.iter().zip(y).all(|(a, b)| {
+            let half_lives = match (a.half_life, b.half_life) {
+                (Some(s), Some(t)) => s.max(t) <= HALF_LIFE_FACTOR * s.min(t),
+                (None, None) => true,
+                _ => false,
+            };
+            let energies = match (a.energy, b.energy) {
+                (Some(e), Some(f)) => (e - f).abs() <= ISOMER_ENERGY_TOLERANCE,
+                (None, None) => true,
+                _ => false,
+            };
+            half_lives && energies
+        })
+}
+
+/// Check 5 across the pairings of one branching library, and the notes on
+/// levels that land on states of different half-lives under decay libraries
+/// that disagree.
+fn check_across(branching: &str, by_decay: &ByDecay<'_>) -> (Vec<Finding>, Vec<Finding>) {
+    let within = |x: f64, y: f64| x.max(y) <= HALF_LIFE_FACTOR * x.min(y);
+    // Per level: each decay library's state, as (decay, target, half-life).
+    type Seen<'a> = Vec<(&'a str, String, f64)>;
+    let mut seen: BTreeMap<LevelKey, (u32, u32, Seen<'_>)> = BTreeMap::new();
     for (decay, (rows, isomers)) in by_decay {
         for p in rows {
             let Some(m) = p.m.filter(|&m| m > 0) else {
@@ -432,35 +486,191 @@ fn check_across(branching: &str, by_decay: &ByDecay<'_>) -> Vec<Finding> {
                 .and_then(|i| i.half_life)
                 .filter(|&t| t > 0.0);
             if let Some(t) = half_life {
-                half_lives
-                    .entry(p.key())
-                    .or_default()
+                seen.entry(p.key())
+                    .or_insert((p.z, p.a, Vec::new()))
+                    .2
                     .push((*decay, p.target.clone(), t));
             }
         }
     }
-    let mut findings = Vec::new();
-    for ((parent, reaction, lfs), seen) in half_lives {
-        let lo = seen.iter().map(|s| s.2).fold(f64::INFINITY, f64::min);
-        let hi = seen.iter().map(|s| s.2).fold(0.0, f64::max);
-        if hi > HALF_LIFE_FACTOR * lo {
-            let text = seen
-                .iter()
-                .map(|(d, target, t)| format!("{d}: {target} {t:.3e} s"))
-                .collect::<Vec<_>>()
-                .join("; ");
-            findings.push(Finding {
-                check: "5 different isomers in different decay data",
-                branching: branching.to_string(),
-                decay: "*".to_string(),
-                parent: parent.clone(),
-                reaction: reaction.clone(),
-                lfs,
-                text: format!("{parent} {reaction} level {lfs}: {text}"),
-            });
+    let none = Vec::new();
+    let (mut findings, mut notes) = (Vec::new(), Vec::new());
+    for ((parent, reaction, lfs), (z, a, placed)) in seen {
+        let product = |d: &str| by_decay[d].1.get(&(z, a)).unwrap_or(&none);
+        let mut differ = false;
+        let mut avoidable = false;
+        for (d1, _, t1) in &placed {
+            for (d2, _, t2) in &placed {
+                if !within(*t1, *t2) {
+                    differ = true;
+                    avoidable |= agree(product(d1), product(d2));
+                }
+            }
+        }
+        if !differ {
+            continue;
+        }
+        let text = placed
+            .iter()
+            .map(|(d, target, t)| format!("{d}: {target} {t:.3e} s"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        let finding = Finding {
+            check: if avoidable {
+                "5 different states in agreeing decay data"
+            } else {
+                "note: different states in disagreeing decay data"
+            },
+            branching: branching.to_string(),
+            decay: "*".to_string(),
+            parent: parent.clone(),
+            reaction: reaction.clone(),
+            lfs,
+            text: format!("{parent} {reaction} level {lfs}: {text}"),
+        };
+        if avoidable {
+            findings.push(finding);
+        } else {
+            notes.push(finding);
         }
     }
+    (findings, notes)
+}
+
+/// A level energy `known.tsv` names, in keV, matches a level within this.
+const KNOWN_WINDOW_KEV: f64 = 0.5;
+
+/// One line of `known.tsv`: a level a branching library gives a product, by
+/// its energy, and the half-life of the state it is.
+struct Known {
+    branching: String,
+    product: (u32, u32),
+    energy_kev: f64,
+    half_life: f64,
+    why: String,
+}
+
+/// The levels whose state is known: `branching`, `product`, `energy_keV` as
+/// the library states it, the state's `half_life_s`, and `why`, tab
+/// separated.
+fn known() -> Vec<Known> {
+    let Ok(text) = fs::read_to_string(data_dir().join("known.tsv")) else {
+        return Vec::new();
+    };
+    text.lines()
+        .skip(1)
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            assert!(f.len() >= 5, "known.tsv: a line needs 5 fields: {l}");
+            let (z, a, _) = endf::zam(f[1]).unwrap_or_else(|e| panic!("known.tsv: {e}: {l}"));
+            Known {
+                branching: f[0].to_string(),
+                product: (z, a),
+                energy_kev: f[2].parse().unwrap(),
+                half_life: f[3].parse().unwrap(),
+                why: f[4].to_string(),
+            }
+        })
+        .collect()
+}
+
+/// Check 6 for one branching library.
+fn check_known(branching: &str, by_decay: &ByDecay<'_>) -> Vec<Finding> {
+    let within = |x: f64, y: f64| x.max(y) <= HALF_LIFE_FACTOR * x.min(y);
+    let mut findings = Vec::new();
+    for k in known().into_iter().filter(|k| k.branching == branching) {
+        let at = |p: &Placement| {
+            (p.z, p.a) == k.product
+                && p.energy
+                    .is_some_and(|e| (e / 1e3 - k.energy_kev).abs() <= KNOWN_WINDOW_KEV)
+        };
+        let mut found_level = false;
+        for (decay, (rows, isomers)) in by_decay {
+            let product = isomers.get(&k.product).map_or(&[][..], Vec::as_slice);
+            if !product
+                .iter()
+                .any(|i| i.half_life.is_some_and(|t| within(t, k.half_life)))
+            {
+                continue;
+            }
+            let on_it = |p: &Placement| {
+                p.m.is_some_and(|m| {
+                    product
+                        .iter()
+                        .find(|i| i.m == m)
+                        .and_then(|i| i.half_life)
+                        .is_some_and(|t| within(t, k.half_life))
+                })
+            };
+            for p in rows.iter().filter(|p| at(p)) {
+                found_level = true;
+                let shared = rows
+                    .iter()
+                    .any(|o| o.parent == p.parent && o.lfs != p.lfs && at(o) && on_it(o));
+                if !on_it(p) && !shared {
+                    findings.push(Finding {
+                        check: "6 a known level on the wrong state",
+                        branching: branching.to_string(),
+                        decay: decay.to_string(),
+                        parent: p.parent.clone(),
+                        reaction: p.reaction.clone(),
+                        lfs: p.lfs,
+                        text: format!(
+                            "{} should be the {:.3e} s state ({}) | isomers: {}",
+                            p.describe(),
+                            k.half_life,
+                            k.why,
+                            list(product)
+                        ),
+                    });
+                }
+            }
+        }
+        assert!(
+            found_level,
+            "known.tsv: {branching} gives no level of {:?} at {} keV",
+            k.product, k.energy_kev
+        );
+    }
     findings
+}
+
+/// The levels of one pairing an evaluation gives the energy of another level
+/// of their group, for the report.
+fn shared_energies(branching: &str, decay: &str, rows: &[Placement]) -> Vec<Finding> {
+    let mut by_energy: BTreeMap<(String, String, u32, u32, i64), Vec<&Placement>> = BTreeMap::new();
+    for p in rows {
+        if let Some(e) = p.energy {
+            by_energy
+                .entry((
+                    p.parent.clone(),
+                    p.reaction.clone(),
+                    p.z,
+                    p.a,
+                    e.round() as i64,
+                ))
+                .or_default()
+                .push(p);
+        }
+    }
+    by_energy
+        .values()
+        .filter(|g| g.len() > 1)
+        .map(|g| Finding {
+            check: "note: two levels of one reaction at one energy",
+            branching: branching.to_string(),
+            decay: decay.to_string(),
+            parent: g[0].parent.clone(),
+            reaction: g[0].reaction.clone(),
+            lfs: g[0].lfs,
+            text: g
+                .iter()
+                .map(|p| p.describe())
+                .collect::<Vec<_>>()
+                .join("; "),
+        })
+        .collect()
 }
 
 /// The placement table of one branching library: one row per excited level,
@@ -549,7 +759,10 @@ fn every_level_of_every_pairing() {
     let accepted = reviewed();
     let bless = env_flag("YANI_LEVEL_SUITE_BLESS");
     let mut findings = Vec::new();
-    let mut summary = String::from("branching\tdecay\tlevels\tunknown fate\tfindings\n");
+    let mut notes = Vec::new();
+    let mut summary = String::from(
+        "branching\tdecay\tlevels\tunknown fate\tground\tpaired > 3 keV off\tfindings\n",
+    );
     let mut table_diffs = Vec::new();
     for branching in selected {
         let branching_dir = built[branching].join("transmutation/branching.arrow");
@@ -567,19 +780,38 @@ fn every_level_of_every_pairing() {
             let isomers = isomers(&loaded.chain);
             let found = check_pairing(branching, decay, &rows, &isomers, &loaded.chain);
             let unknown = rows.iter().filter(|p| p.m.is_none()).count();
+            let ground = rows.iter().filter(|p| p.m == Some(0)).count();
+            let far = rows
+                .iter()
+                .filter(|p| {
+                    let stated = p.m.filter(|&m| m > 0).and_then(|m| {
+                        isomers
+                            .get(&(p.z, p.a))
+                            .and_then(|l| l.iter().find(|i| i.m == m))
+                            .and_then(|i| i.energy)
+                    });
+                    matches!((p.energy, stated), (Some(e), Some(s)) if (e - s).abs() > ISOMER_ENERGY_TOLERANCE)
+                })
+                .count();
             writeln!(
                 summary,
-                "{branching}\t{decay}\t{}\t{unknown}\t{}",
+                "{branching}\t{decay}\t{}\t{unknown}\t{ground}\t{far}\t{}",
                 rows.len(),
                 found.len()
             )
             .unwrap();
             findings.extend(found);
+            if decay == DECAY[0] {
+                notes.extend(shared_energies(branching, decay, &rows));
+            }
             by_decay.insert(decay, (rows, isomers));
         }
-        findings.extend(check_across(branching, &by_decay));
+        let (across, disagreeing) = check_across(branching, &by_decay);
+        findings.extend(across);
+        notes.extend(disagreeing);
+        findings.extend(check_known(branching, &by_decay));
 
-        // 6. The placement table.
+        // 7. The placement table.
         let text = table(&by_decay);
         let path = data_dir().join(format!("{branching}.tsv"));
         if bless {
@@ -622,7 +854,11 @@ fn every_level_of_every_pairing() {
     for f in &open {
         by_check.entry(f.check).or_default().push(f);
     }
-    for (check, list) in &by_check {
+    let mut by_note: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
+    for f in &notes {
+        by_note.entry(f.check).or_default().push(f);
+    }
+    for (check, list) in by_check.iter().chain(&by_note) {
         writeln!(report, "\n## {check}: {}", list.len()).unwrap();
         for f in list {
             writeln!(report, "{} x {}: {}", f.branching, f.decay, f.text).unwrap();
@@ -630,7 +866,7 @@ fn every_level_of_every_pairing() {
     }
     fs::write(work.join("report.txt"), &report).unwrap();
     eprintln!("{summary}");
-    for (check, list) in &by_check {
+    for (check, list) in by_check.iter().chain(&by_note) {
         eprintln!("{check}: {}", list.len());
     }
     eprintln!("full report: {}", work.join("report.txt").display());

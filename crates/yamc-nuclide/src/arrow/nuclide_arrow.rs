@@ -397,12 +397,14 @@ pub fn read_nuclide_from_arrow(dir: &Path, scope: &LoadScope) -> Result<Nuclide,
             .get("format_version")
             .and_then(|v| v.as_i64())
             .unwrap_or(0);
-        if fmt_version != i64::from(FORMAT_VERSION) {
-            // Exactly the format the converters stamp, never best effort.
-            // Version 1 put the union energy grids in `nuclide.arrow`; version
-            // 2 has them in `energy.arrow`, one batch per temperature. A v1
-            // folder read here would have no grids, and every cross section
-            // would then interpolate against nothing.
+        let readable = u32::try_from(fmt_version)
+            .is_ok_and(|v| crate::storage::release::SUPPORTED_FORMAT_VERSIONS.contains(&v));
+        if !readable {
+            // Only a format whose nuclide folders this build reads, never best
+            // effort. Version 1 put the union energy grids in `nuclide.arrow`;
+            // versions 2 and 3 have them in `energy.arrow`, one batch per
+            // temperature. A v1 folder read here would have no grids, and every
+            // cross section would then interpolate against nothing.
             let hint = if fmt_version == 1 {
                 ". Data published before the energy grids moved to energy.arrow; \
                  re-download it, or migrate the folder with `split_energy`"

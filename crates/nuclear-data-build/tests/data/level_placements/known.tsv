@@ -1,0 +1,93 @@
+branching	product	energy_keV	half_life_s	why
+endf-b8.1	Ir194	370.0	1.4774e+07	Ir194's 171 d isomer, at 190 keV plus an unknown offset; evaluations put it between 190 and 470 keV
+endf-b8.1	Ir194	423.727	1.4774e+07	Ir194's 171 d isomer, at 190 keV plus an unknown offset; evaluations put it between 190 and 470 keV
+endf-b8.1	Ir192	56.72	87	Ir192's 1.45 min isomer at 56.72 keV
+endf-b8.1	Ir192	168.14	7.605e+09	Ir192's 241 y isomer at 168.14 keV
+endf-b8.1	Ir190	26.1	4032	Ir190's 1.12 h isomer at 26.1 keV
+endf-b8.1	Ir190	376.4	11113	Ir190's 3.087 h isomer at 376.4 keV
+endf-b8.1	Y88	392.0	0.000301	Y88's 0.301 ms isomer at 392.86 keV
+endf-b8.1	Y88	675.0	0.0139	Y88's 13.9 ms isomer at 674.55 keV
+endf-b8.1	Am242	48.63	4.45e+09	Am242's 141 y isomer at 48.60 keV
+endf-b8.1	Hf178	1147.4	4	Hf178's 4.0 s isomer at 1147.42 keV
+endf-b8.1	Lu177	970.17	1.3862e+07	Lu177's 160.4 d isomer at 970.18 keV
+endf-b8.1	In116	127.27	3257	In116's 54.29 min isomer at 127.27 keV
+endf-b8.1	In114	190.268	4.278e+06	In114's 49.51 d isomer at 190.27 keV
+jeff-4.0	Ir194	470.0	1.4774e+07	Ir194's 171 d isomer, at 190 keV plus an unknown offset; evaluations put it between 190 and 470 keV
+jeff-4.0	Tb156	88.4	19080	Tb156's 5.3 h isomer at 88.4 keV
+jeff-4.0	Am242	48.6	4.45e+09	Am242's 141 y isomer at 48.60 keV
+jeff-4.0	Am242	48.063	4.45e+09	Am242's 141 y isomer at 48.60 keV
+jeff-4.0	Hf178	1147.4	4	Hf178's 4.0 s isomer at 1147.42 keV
+jeff-4.0	Hf178	2446.09	9.78e+08	Hf178's 31 y isomer at 2446.09 keV
+jeff-4.0	Ir192	56.72	87	Ir192's 1.45 min isomer at 56.72 keV
+jeff-4.0	Ir192	168.14	7.605e+09	Ir192's 241 y isomer at 168.14 keV
+jeff-4.0	Ir190	26.1	4032	Ir190's 1.12 h isomer at 26.1 keV
+jeff-4.0	Ir190	378.15	11113	Ir190's 3.087 h isomer at 376.4 keV
+jeff-4.0	Lu177	970.15	1.3862e+07	Lu177's 160.4 d isomer at 970.18 keV
+jeff-4.0	Eu152	45.6	33522	Eu152's 9.31 h isomer at 45.60 keV
+jeff-4.0	Eu152	147.86	5760	Eu152's 96 min isomer at 147.86 keV
+jeff-4.0	In116	127.27	3257	In116's 54.29 min isomer at 127.27 keV
+jeff-4.0	In116	289.66	2.18	In116's 2.18 s isomer at 289.66 keV
+jeff-4.0	In114	190.27	4.278e+06	In114's 49.51 d isomer at 190.27 keV
+jendl-5.0	Ir194	147.072	0.03185	Ir194's 31.85 ms isomer at 147.07 keV
+jendl-5.0	Ir194	190.0	1.4774e+07	Ir194's 171 d isomer, at 190 keV plus an unknown offset; evaluations put it between 190 and 470 keV
+jendl-5.0	Ir194	370.0	1.4774e+07	Ir194's 171 d isomer, at 190 keV plus an unknown offset; evaluations put it between 190 and 470 keV
+jendl-5.0	Ta178	100.0	8496	Ta178's 2.36 h isomer, the only long-lived one, at an energy not measured
+jendl-5.0	Tb156	88.4	19080	Tb156's 5.3 h isomer at 88.4 keV
+jendl-5.0	Am242	48.6	4.45e+09	Am242's 141 y isomer at 48.60 keV
+jendl-5.0	Hf178	1147.42	4	Hf178's 4.0 s isomer at 1147.42 keV
+jendl-5.0	Hf178	2446.07	9.78e+08	Hf178's 31 y isomer at 2446.09 keV
+jendl-5.0	Ir192	56.72	87	Ir192's 1.45 min isomer at 56.72 keV
+jendl-5.0	Ir192	168.14	7.605e+09	Ir192's 241 y isomer at 168.14 keV
+jendl-5.0	Ir190	26.1	4032	Ir190's 1.12 h isomer at 26.1 keV
+jendl-5.0	Ir190	376.4	11113	Ir190's 3.087 h isomer at 376.4 keV
+jendl-5.0	Lu177	970.175	1.3862e+07	Lu177's 160.4 d isomer at 970.18 keV
+jendl-5.0	Eu152	45.6	33522	Eu152's 9.31 h isomer at 45.60 keV
+jendl-5.0	Eu152	147.86	5760	Eu152's 96 min isomer at 147.86 keV
+jendl-5.0	In116	127.267	3257	In116's 54.29 min isomer at 127.27 keV
+jendl-5.0	In116	289.66	2.18	In116's 2.18 s isomer at 289.66 keV
+jendl-5.0	In114	190.27	4.278e+06	In114's 49.51 d isomer at 190.27 keV
+fendl-3.2d	Ta178	300.0	8496	Ta178's 2.36 h isomer, the only long-lived one, at an energy not measured
+fendl-3.2d	Y88	392.0	0.000301	Y88's 0.301 ms isomer at 392.86 keV
+fendl-3.2d	Y88	675.0	0.0139	Y88's 13.9 ms isomer at 674.55 keV
+fendl-3.2d	Hf178	1147.4	4	Hf178's 4.0 s isomer at 1147.42 keV
+fendl-3.2d	Hf178	2446.1	9.78e+08	Hf178's 31 y isomer at 2446.09 keV
+fendl-3.2d	Ir192	56.72	87	Ir192's 1.45 min isomer at 56.72 keV
+fendl-3.2d	Ir190	26.1	4032	Ir190's 1.12 h isomer at 26.1 keV
+fendl-3.2d	Lu177	970.15	1.3862e+07	Lu177's 160.4 d isomer at 970.18 keV
+irdff-ii	In116	127.26	3257	In116's 54.29 min isomer at 127.27 keV
+irdff-ii	In114	190.268	4.278e+06	In114's 49.51 d isomer at 190.27 keV
+tendl-2025	Ir194	470.0	1.4774e+07	Ir194's 171 d isomer, at 190 keV plus an unknown offset; evaluations put it between 190 and 470 keV
+tendl-2025	Bi198	390.0	696	Bi198's 11.6 min isomer, 248.5 keV below the 7.7 s one
+tendl-2025	Bi198	638.5	7.7	Bi198's 7.7 s isomer, 248.5 keV above the 11.6 min one
+tendl-2025	Tb156	88.4	19080	Tb156's 5.3 h isomer at 88.4 keV
+tendl-2025	Am242	48.6	4.45e+09	Am242's 141 y isomer at 48.60 keV
+tendl-2025	Hf178	1147.416	4	Hf178's 4.0 s isomer at 1147.42 keV
+tendl-2025	Hf178	2446.09	9.78e+08	Hf178's 31 y isomer at 2446.09 keV
+tendl-2025	Ir192	56.72	87	Ir192's 1.45 min isomer at 56.72 keV
+tendl-2025	Ir192	168.14	7.605e+09	Ir192's 241 y isomer at 168.14 keV
+tendl-2025	Ir190	26.1	4032	Ir190's 1.12 h isomer at 26.1 keV
+tendl-2025	Ir190	378.15	11113	Ir190's 3.087 h isomer at 376.4 keV
+tendl-2025	Lu177	970.175	1.3862e+07	Lu177's 160.4 d isomer at 970.18 keV
+tendl-2025	Eu152	45.6	33522	Eu152's 9.31 h isomer at 45.60 keV
+tendl-2025	Eu152	147.86	5760	Eu152's 96 min isomer at 147.86 keV
+tendl-2025	In116	127.27	3257	In116's 54.29 min isomer at 127.27 keV
+tendl-2025	In116	289.66	2.18	In116's 2.18 s isomer at 289.66 keV
+tendl-2025	In114	190.27	4.278e+06	In114's 49.51 d isomer at 190.27 keV
+tendl-2017	Ir194	470.0	1.4774e+07	Ir194's 171 d isomer, at 190 keV plus an unknown offset; evaluations put it between 190 and 470 keV
+tendl-2017	Ta178	300.0	8496	Ta178's 2.36 h isomer, the only long-lived one, at an energy not measured
+tendl-2017	Bi198	780.0	696	Bi198's 11.6 min isomer, 248.5 keV below the 7.7 s one
+tendl-2017	Bi198	1028.5	7.7	Bi198's 7.7 s isomer, 248.5 keV above the 11.6 min one
+tendl-2017	Tb156	88.4	19080	Tb156's 5.3 h isomer at 88.4 keV
+tendl-2017	Am242	48.6	4.45e+09	Am242's 141 y isomer at 48.60 keV
+tendl-2017	Hf178	1147.42	4	Hf178's 4.0 s isomer at 1147.42 keV
+tendl-2017	Hf178	2446.09	9.78e+08	Hf178's 31 y isomer at 2446.09 keV
+tendl-2017	Ir192	56.72	87	Ir192's 1.45 min isomer at 56.72 keV
+tendl-2017	Ir192	168.14	7.605e+09	Ir192's 241 y isomer at 168.14 keV
+tendl-2017	Ir190	26.1	4032	Ir190's 1.12 h isomer at 26.1 keV
+tendl-2017	Ir190	378.15	11113	Ir190's 3.087 h isomer at 376.4 keV
+tendl-2017	Lu177	970.15	1.3862e+07	Lu177's 160.4 d isomer at 970.18 keV
+tendl-2017	Eu152	45.6	33522	Eu152's 9.31 h isomer at 45.60 keV
+tendl-2017	Eu152	147.85	5760	Eu152's 96 min isomer at 147.86 keV
+tendl-2017	In116	127.25	3257	In116's 54.29 min isomer at 127.27 keV
+tendl-2017	In116	289.6	2.18	In116's 2.18 s isomer at 289.66 keV
+tendl-2017	In114	190.25	4.278e+06	In114's 49.51 d isomer at 190.27 keV

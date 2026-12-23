@@ -6,8 +6,9 @@
 //! to know what a nuclide IS read 6.33 MB of U238 grids to find out. This
 //! rewrites each folder into the version 2 layout, copying the grids rather
 //! than recomputing them, so NJOY does not run
-//! again and every value is what it was. `version.json` is then set to
-//! `format_version: 2` and given an `energy_ranges` index.
+//! again and every value is what it was. `version.json` is then set to the
+//! current `format_version` (3, whose nuclide folders keep the version 2
+//! layout) and given an `energy_ranges` index.
 //!
 //! Each file is staged beside its target and renamed into place, and
 //! `energy.arrow` is written before `nuclide.arrow` loses its columns, so an
@@ -16,7 +17,7 @@
 //! says 1 is re-migrated correctly on a rerun.
 //!
 //! Publishing the result needs a data-version bump, and every client has to be
-//! on a build that reads version 2, since that build does not read version 1
+//! on a build that reads the version it stamps, since that build does not read version 1
 //! and vice versa. Pair it with `split_reactions` so users take one cache
 //! eviction rather than two.
 //!
@@ -43,12 +44,14 @@ use yamc_convert::energy_ranges::write_energy_ranges;
 use yamc_convert::marker;
 use yamc_convert::nuclide::migrate_energy_out_of_nuclide;
 
-// The migration produces format 2, which is what it stamps. A newer format
-// changes something this binary does not do, so it has to learn that change,
-// or be retired, before it may stamp the newer number.
+// The migration produces the format 2 layout, which format 3 keeps for
+// nuclide folders (format 3 changed only a transmutation chain's
+// `branching.arrow`), so it stamps 3. A newer format changes something this
+// binary does not do, so it has to learn that change, or be retired, before it
+// may stamp the newer number.
 const _: () = assert!(
-    FORMAT_VERSION == 2,
-    "split_energy migrates format 1 folders to format 2: extend it to the new format or retire it"
+    FORMAT_VERSION == 3,
+    "split_energy migrates format 1 folders to format 3: extend it to the new format or retire it"
 );
 
 /// The `*.arrow` folders under `root`, or `root` itself when it is one.

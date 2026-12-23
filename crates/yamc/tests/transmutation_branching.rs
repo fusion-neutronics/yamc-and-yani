@@ -32,6 +32,7 @@ fn facts(target: &str, complete: bool) -> Arc<[BranchState]> {
         level_energy: 0.0,
         level_energy_difference: Some(0.0),
         match_energy: None,
+        match_half_life: None,
         mf3_cross_section: None,
     }])
 }

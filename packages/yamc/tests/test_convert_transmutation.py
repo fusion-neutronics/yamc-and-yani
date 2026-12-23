@@ -323,7 +323,7 @@ def test_branching_subsection(tmp_path):
 
 def test_a_level_far_from_the_only_isomer_is_flagged(tmp_path):
     """With In116_m2 the only In116 isomer in the decay data, In115's capture
-    level at 127.3 keV is booked to it, 162.4 keV away, and the stats say so."""
+    level at 127.3 keV pairs with it, 162.4 keV away, and the stats say so."""
     inputs = tmp_path / "endf"
     inputs.mkdir()
     stats = yamc.convert_branching(
@@ -334,10 +334,10 @@ def test_a_level_far_from_the_only_isomer_is_flagged(tmp_path):
         data_version="2026-10-09.1",
         created_utc="2026-10-09T00:00:00+00:00",
     )
-    assert stats["level_routes"]["single_isomer"] == 1
+    assert stats["level_routes"]["isomer_order"] == 1
     assert (
-        "In115 MT102 -> In116_m2: level 1 at 127.3 keV, taken as the only isomer, "
-        "-162.4 keV from it"
+        "In115 MT102 -> In116@L1: level 1 at 127.3 keV, paired by order with "
+        "In116_m2, -162.4 keV from it"
     ) in stats["flagged_levels"], stats["flagged_levels"]
 
 

@@ -79,8 +79,8 @@ pub use material::{get_materials, materials_from_str, Interpretation, Material, 
 pub use photon_data::{ComptonProfile, PhotonData};
 pub use product::{EmissionMode, Product, Yield};
 pub use radionuclide_production::{
-    complete_by_order, isomer_table, isomer_table_from_materials, radionuclide_production,
-    resolve_level, Isomer, IsomerTable, RadionuclideProduction,
+    add_level, isomer_table, isomer_table_from_materials, place_levels, radionuclide_production,
+    EvaluatedLevel, Isomer, IsomerTable, LevelPlacement, RadionuclideProduction,
 };
 pub use reaction::{reaction_mt, reaction_name, Reaction, FISSION_MTS};
 pub use records::{float_endf, int_endf, Cont, Head, ListRecord, Matrix, Reader, Tab1, Tab2};

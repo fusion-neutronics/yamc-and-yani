@@ -78,15 +78,17 @@ fn each_row_records_the_states_it_was_summed_from() {
         .all(|r| r.normalisation.as_deref() == Some(NB93_NORMALISATION)));
 
     // (n,2n): TENDL lists both states of Nb92 in MF=10, so the list is
-    // complete, and the isomer's 135.5 keV level is the decay data's.
-    let m1 = find(&rows, "(n,2n)", "Nb92_m1");
+    // complete. The excited level is written as evaluated, for a run to place,
+    // and its 135.5 keV is the energy of the decay data's isomer.
+    let m1 = find(&rows, "(n,2n)", "Nb92@L1");
     assert_eq!(m1.states.len(), 1);
     let state = &m1.states[0];
     assert_eq!((state.mt, state.lfs, state.lmf), (16, 1, Some(10)));
     assert!(state.list_complete);
-    assert_eq!(state.level_route, LevelRoute::Energy);
+    assert_eq!(state.level_route, LevelRoute::AsEvaluated);
     assert_eq!(state.level_energy, 135_500.0);
     assert_eq!(state.level_energy_difference, Some(0.0));
+    assert_eq!(state.match_energy, Some(135_500.0));
     let mf3 = state.mf3.as_ref().expect("Nb93 has MF=3 MT=16");
     assert_eq!(**mf3, nb93().mf3(16).expect("MT=16").sigma);
 
@@ -100,28 +102,34 @@ fn each_row_records_the_states_it_was_summed_from() {
 
     // Nb93_m1 sits 1 eV below the level TENDL gives it; the difference is kept
     // to the eV, signed as level less isomer.
-    let nn = &find(&rows, "(n,n')", "Nb93_m1").states[0];
+    let nn = &find(&rows, "(n,n')", "Nb93@L1").states[0];
     assert_eq!(nn.level_energy_difference, Some(30_769.0 - 30_770.0));
 
-    // Zr90 has no isomer, so (n,2nd)'s ground and its 2.319 MeV level both
-    // land on it, and the row keeps both, in the order they were summed.
+    // Zr90 has no isomer, so the 2.319 MeV level of (n,2nd) is written as
+    // evaluated beside the ground state, a run then sending it to the ground
+    // state, and flagged: the library's own decay data ends it there.
     let zr = find(&rows, "(n,2nd)", "Zr90");
-    let levels: Vec<(i32, i64, LevelRoute)> = zr
-        .states
-        .iter()
-        .map(|s| (s.mt, s.lfs, s.level_route))
-        .collect();
     assert_eq!(
-        levels,
-        [
-            (11, 0, LevelRoute::NoIsomers),
-            (11, 3, LevelRoute::NoIsomers)
-        ]
+        zr.states
+            .iter()
+            .map(|s| (s.mt, s.lfs, s.level_route))
+            .collect::<Vec<_>>(),
+        [(11, 0, LevelRoute::Ground)]
     );
-    assert_eq!(zr.states[1].level_energy_difference, Some(2_319_001.0));
+    let excited = &find(&rows, "(n,2nd)", "Zr90@L3").states[0];
+    assert_eq!(
+        (excited.mt, excited.lfs, excited.level_route),
+        (11, 3, LevelRoute::AsEvaluated)
+    );
+    assert_eq!(excited.level_energy_difference, Some(2_319_001.0));
+    assert!(stats
+        .flagged_levels
+        .iter()
+        .any(|l| l.starts_with("Nb93 MT11 -> Zr90@L3: level 3")
+            && l.ends_with("no isomer in the decay data, so the ground state")));
 
     // Capture is an MF=9 yield list.
-    let capture = &find(&rows, "(n,gamma)", "Nb94_m1").states[0];
+    let capture = &find(&rows, "(n,gamma)", "Nb94@L1").states[0];
     assert_eq!((capture.mt, capture.lmf), (102, Some(9)));
 
     let line = stats
@@ -133,7 +141,7 @@ fn each_row_records_the_states_it_was_summed_from() {
         line,
         "Nb93 MT16 (n,2n) MF=10: ground listed, MF=3 section for MT=16; \
          LFS 0 -> Nb92 (LMF 10, ground, +0.000 keV); \
-         LFS 1 -> Nb92_m1 (LMF 10, energy, +0.000 keV); \
+         LFS 1 -> Nb92@L1 (LMF 10, energy, +0.000 keV); \
          normalised: library irdff2.0 | \
          norm mt=16 isom=1 width=0.05 emin=0. emax=20. ebeg=0. eend=16."
     );
@@ -272,13 +280,17 @@ fn the_facts_round_trip_and_a_file_without_them_is_refused() {
         "{refused}"
     );
 
+    // A run places each level written as evaluated on the decay data it reads,
+    // here ENDF/B-VIII.1's, and names its curve after the isomer.
     let with_nb = &with.curves()["Nb93"];
+    let placed = |target: &str| with.sources()[0].named("Nb93", target).to_string();
     let mut compared = 0;
     for row in &rows {
+        let target = placed(&row.target);
         let curve = with_nb[&row.reaction]
             .iter()
-            .find(|c| c.target == row.target)
-            .unwrap_or_else(|| panic!("{} -> {} read back", row.reaction, row.target));
+            .find(|c| c.target == target)
+            .unwrap_or_else(|| panic!("{} -> {} read back", row.reaction, target));
         // Bit for bit, not within a tolerance.
         let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
         assert_eq!(
@@ -302,6 +314,7 @@ fn the_facts_round_trip_and_a_file_without_them_is_refused() {
     assert_eq!(compared, rows.len(), "every written row is read back");
 
     let mf3 = nb93().mf3(16).expect("MT=16").sigma.clone();
+    assert_eq!(placed("Nb92@L1"), "Nb92_m1");
     let curve = with_nb["(n,2n)"]
         .iter()
         .find(|c| c.target == "Nb92_m1")

@@ -312,47 +312,38 @@ fn chain_isomer_energies(isomers: &BTreeMap<i64, RawIsomer>) -> BTreeMap<i64, Is
     out
 }
 
-/// Default tolerance in eV for matching a level energy to an isomer energy.
+/// Tolerance in eV within which a level's stated energy and an isomer's stated
+/// energy are taken to be the same state.
 pub const ISOMER_ENERGY_TOLERANCE: f64 = 3000.0;
 
-/// Relative tolerance of the second, looser energy pass.
-///
-/// A production level and the decay data can place the same isomer some way
-/// apart when they descend from different level schemes: TENDL-2017 puts the
-/// 5.5 s isomer of Ir191 at 2201 keV where ENDF/B-VIII.1's transition energies
-/// put it at 2046 keV. Within a tenth of the isomer's own energy, and with no
-/// other isomer that close, it is the same state.
-pub const ISOMER_ENERGY_RELATIVE_TOLERANCE: f64 = 0.10;
-
-/// How a production level was matched to an isomeric state.
+/// How a production level was placed on an isomeric state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LevelRoute {
     /// The ground state: level 0.
     Ground,
-    /// The decay data has no metastable state for this nuclide.
+    /// The decay data has no metastable state for this nuclide, so an excited
+    /// level can only end on the ground state.
     NoIsomers,
-    /// The energy matched an isomer within [`ISOMER_ENERGY_TOLERANCE`].
+    /// Paired with an isomer whose stated energy is within
+    /// [`ISOMER_ENERGY_TOLERANCE`] of the level's.
     Energy,
-    /// No isomer within the absolute tolerance, but exactly one within
-    /// [`ISOMER_ENERGY_RELATIVE_TOLERANCE`] of its own energy.
-    NearEnergy,
-    /// The level index equals an isomer's LIS.
-    LevelIndex,
-    /// The nuclide has one isomer, so the level can only mean that one.
-    SingleIsomer,
-    /// Placed by order: the levels nothing else placed went to the isomers
-    /// nothing else claimed, lowest to lowest, there being as many of each
-    /// and the result keeping the levels in order (see [`complete_by_order`]).
+    /// Paired with an isomer by the half-life the level's own library gives
+    /// it (see [`EvaluatedLevel::half_life`]), further from its energy than
+    /// [`ISOMER_ENERGY_TOLERANCE`] or with an energy unknown.
+    HalfLife,
+    /// Paired with an isomer without an energy match or a half-life to name
+    /// it: by the number of levels and isomers, their energies and their
+    /// order (see [`place_levels`]).
     IsomerOrder,
-    /// Nothing placed it. The level is not the ground state (the evaluation
-    /// says LFS > 0) and the decay data names no isomer for it, so it is a
-    /// product of unknown fate, kept under its [`placeholder`] name, never
+    /// Left over when every isomer was paired, and below every isomer of the
+    /// nuclide, so its cascade can only end on the ground state.
+    BelowIsomers,
+    /// Left over when every isomer was paired, and not below them all: a
+    /// product of unknown fate, kept under its [`placeholder`] name and never
     /// booked onto the ground state.
     Unresolved,
-    /// Not matched yet: the level as the evaluation gives it, for a library
-    /// with no decay data to name its isomers by, or one whose own decay data
-    /// does not place it. A run matches it against the decay data it is given
-    /// (see [`placeholder`]).
+    /// Not placed yet: the level as the evaluation gives it, which a run
+    /// places against the decay data it is given (see [`placeholder`]).
     AsEvaluated,
 }
 
@@ -378,183 +369,276 @@ impl LevelRoute {
             LevelRoute::Ground => "ground",
             LevelRoute::NoIsomers => "no_isomers",
             LevelRoute::Energy => "energy",
-            LevelRoute::NearEnergy => "near_energy",
-            LevelRoute::LevelIndex => "level_index",
-            LevelRoute::SingleIsomer => "single_isomer",
+            LevelRoute::HalfLife => "half_life",
             LevelRoute::IsomerOrder => "isomer_order",
+            LevelRoute::BelowIsomers => "below_isomers",
             LevelRoute::Unresolved => "unresolved",
             LevelRoute::AsEvaluated => "as_evaluated",
         }
     }
 }
 
-/// A production level resolved to an isomeric state, and how.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ResolvedLevel {
-    /// The isomeric-state ordinal; 0 is the ground state.
-    pub liso: i64,
-    pub route: LevelRoute,
-    /// The isomer the level index pointed at, when the energy picked another.
-    /// The two signals come from two level schemes and can disagree, as they
-    /// do for Pm152, where the 150 keV level carries the first isomer's index
-    /// and the second isomer's transition energy; the caller is told rather
-    /// than left to trust whichever won.
-    pub conflicting_liso: Option<i64>,
+/// One level of a product nuclide as one evaluation gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct EvaluatedLevel {
+    /// The level number (LFS); 0 is the ground state.
+    pub lfs: i64,
+    /// Excitation energy in eV, where the evaluation states one (see
+    /// [`RadionuclideProduction::excitation_energy`]).
+    pub energy: Option<f64>,
+    /// Half-life in seconds of the isomer this level is in its own library's
+    /// decay data, where the library has decay data and that placed it on an
+    /// isomer. It names the state when another decay library is used: the
+    /// energies two decay libraries give an isomer can differ by hundreds of
+    /// keV (Ir194's 171 d isomer is at 190 keV in ENDF/B-VIII.1 and 272 keV in
+    /// JEFF-4.0) where its half-life does not.
+    pub half_life: Option<f64>,
 }
 
-/// Map a production level to an isomeric-state ordinal, and say how.
+/// Where one level goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LevelPlacement {
+    /// The isomeric-state ordinal: 0 is the ground state, `None` a product of
+    /// unknown fate.
+    pub liso: Option<i64>,
+    pub route: LevelRoute,
+}
+
+/// Add one statement of a level to the levels of a product in one evaluation.
 ///
-/// The ground state, LFS = 0, maps to 0. Otherwise the level's excitation
-/// energy, when there is one, is matched against the isomer energies in
-/// `table`, first within `tol_ev` and then, for a single candidate, within a
-/// tenth of the isomer's energy; failing that, the level index is compared
-/// against LIS; failing that, a nuclide with exactly one isomer maps to it. A
-/// level that resolves to none of these comes back as 0 with
-/// [`LevelRoute::Unresolved`], which is not the ground state: the caller keeps
-/// it as a product of unknown fate, or places it by order with the other
-/// levels of its nuclide ([`complete_by_order`]). [`resolve_level`] says which
-/// of these happened.
+/// A level number is one level of one evaluation, whatever energy each
+/// reaction states for it (TENDL-2025's Ag105 level 1 is at 25460 eV in one
+/// reaction and 25468 eV in another), so a second statement merges into the
+/// first: the lowest stated energy stands, and the first half-life given.
+pub fn add_level(levels: &mut BTreeMap<i64, EvaluatedLevel>, level: EvaluatedLevel) {
+    let entry = levels.entry(level.lfs).or_insert(EvaluatedLevel {
+        lfs: level.lfs,
+        energy: None,
+        half_life: None,
+    });
+    entry.energy = match (entry.energy, level.energy) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    entry.half_life = entry.half_life.or(level.half_life);
+}
+
+/// Two half-lives within this factor of each other are not told apart: the
+/// same isomer's half-life differs this much between decay libraries
+/// (In120's is 46.2 s in JENDL-5.0 and 47.3 s in JEFF-4.0), and two isomers of
+/// one nuclide this close in half-life are told apart by energy instead.
+pub const HALF_LIFE_FACTOR: f64 = 2.0;
+
+/// Place the levels one evaluation gives a product nuclide on that nuclide's
+/// isomeric states.
 ///
-/// An excited level with no energy is still an excited level: the evaluation
-/// said LFS > 0, and the level index and the single-isomer routes do not need
-/// an energy. IRDFF-II's Mo92 (n,p) gives Nb92m with ELFS = 0 and QM = QI, and
-/// is Nb92_m1 by its level index.
-pub fn resolve_level(
-    z: i64,
-    a: i64,
-    lfs: i64,
-    excitation_energy: Option<f64>,
-    table: &IsomerTable,
+/// `levels` are the levels of one product in one evaluation, by level number
+/// (see [`add_level`]); `isomers` are the product's states in the decay data
+/// the placement is for, by isomeric-state ordinal, or `None` when it has none.
+///
+/// The ground state (level 0) is the ground state. A nuclide without isomers
+/// sends every excited level to its ground state. Otherwise each excited level
+/// is paired with one isomer and no isomer with two levels. Of the ways to
+/// pair them, the one taken is, in turn, the one:
+///
+/// 1. pairing most levels with an isomer whose stated energy is within
+///    `tol_ev` of the level's own, since a stated energy that matches says
+///    which state a level is;
+/// 2. pairing the most levels, as many as there are levels or isomers: a
+///    level and an isomer far apart in energy are still one state when the two
+///    level schemes disagree on its energy, as they do by hundreds of keV for
+///    Ir194's 171 d isomer;
+/// 3. whose isomers' half-lives are closest to the half-lives the levels carry
+///    from their own library's decay data, where they carry one, half-lives
+///    within [`HALF_LIFE_FACTOR`] counting as equal;
+/// 4. with the least energy between each level and its isomer, an isomer of
+///    unknown energy lying anywhere between its neighbours' stated energies;
+/// 5. keeping the order, a higher level on a higher isomer, wherever the
+///    criteria above leave a choice: two level schemes agree on the order of
+///    a nuclide's isomers more often than on their energies (TENDL-2017 has
+///    In118's at 60 and 200 keV where UKAEA's decay_2012 has them at 100 and
+///    140 keV), though not always (TENDL puts Tb156's 24.4 h isomer above its
+///    5.3 h one, decay data below it);
+/// 6. pairing most levels with the isomer whose level index (LIS) is the
+///    level's own number, which counts only when nothing else can tell.
+///
+/// A level left over when every isomer is paired is below every isomer (its
+/// energy more than `tol_ev` under the lowest any isomer could have), and so
+/// can only cascade to the ground state, or it is a product of unknown fate,
+/// never booked onto the ground state.
+///
+/// Every pairing is weighed, which is cheap at the sizes evaluations give: no
+/// evaluation in the nine libraries yani builds gives one product more than
+/// three excited levels, and no decay library gives a nuclide more than three
+/// isomers.
+pub fn place_levels(
+    levels: &BTreeMap<i64, EvaluatedLevel>,
+    isomers: Option<&BTreeMap<i64, Isomer>>,
     tol_ev: f64,
-) -> ResolvedLevel {
-    let resolved = |liso, route| ResolvedLevel {
-        liso,
-        route,
-        conflicting_liso: None,
-    };
-    let Some(isomers) = table.get(&(z, a)) else {
-        return resolved(0, LevelRoute::NoIsomers);
-    };
-    let metastable: Vec<(&i64, &Isomer)> = isomers.iter().filter(|&(&liso, _)| liso > 0).collect();
+) -> BTreeMap<i64, LevelPlacement> {
+    let placed = |liso, route| LevelPlacement { liso, route };
+    let mut out = BTreeMap::new();
+    if let Some(ground) = levels.get(&0) {
+        out.insert(ground.lfs, placed(Some(0), LevelRoute::Ground));
+    }
+    let metastable: Vec<(i64, &Isomer)> = isomers
+        .into_iter()
+        .flatten()
+        .filter(|&(&liso, _)| liso > 0)
+        .map(|(&liso, isomer)| (liso, isomer))
+        .collect();
+    let excited: Vec<&EvaluatedLevel> = levels.values().filter(|l| l.lfs > 0).collect();
     if metastable.is_empty() {
-        return resolved(0, LevelRoute::NoIsomers);
-    }
-    // The ground state is ground whatever energy it is given. Nothing else
-    // is: an excited level with a small or missing energy goes on to the
-    // routes below, and the energy passes are skipped when there is none.
-    if lfs == 0 {
-        return resolved(0, LevelRoute::Ground);
+        for level in excited {
+            out.insert(level.lfs, placed(Some(0), LevelRoute::NoIsomers));
+        }
+        return out;
     }
 
-    // What the level index says, read once: it decides the third step and
-    // qualifies the first two.
-    let by_index = metastable
-        .iter()
-        .find(|(_, isomer)| isomer.lis == lfs)
-        .map(|&(&liso, _)| liso);
-    let conflict = |liso: i64| by_index.filter(|&other| other != liso);
+    // Each energy as the range it could be in: a stated energy is a point, an
+    // unknown one lies between the stated energies of its neighbours, by
+    // ordinal for an isomer and by level number for a level.
+    let range = |energies: &[Option<f64>], i: usize| match energies[i] {
+        Some(e) => (e, e),
+        None => (
+            energies[..i]
+                .iter()
+                .flatten()
+                .fold(0.0, |m: f64, &e| m.max(e)),
+            energies[i + 1..]
+                .iter()
+                .flatten()
+                .fold(f64::INFINITY, |m: f64, &e| m.min(e)),
+        ),
+    };
+    let iso_energies: Vec<Option<f64>> = metastable.iter().map(|(_, i)| i.e_iso).collect();
+    let iso_range: Vec<(f64, f64)> = (0..metastable.len())
+        .map(|j| range(&iso_energies, j))
+        .collect();
+    let level_energies: Vec<Option<f64>> = excited.iter().map(|l| l.energy).collect();
+    let level_range: Vec<(f64, f64)> = (0..excited.len())
+        .map(|i| range(&level_energies, i))
+        .collect();
+    // Each level's place in energy order, the level number breaking ties.
+    let mut by_energy: Vec<usize> = (0..excited.len()).collect();
+    by_energy.sort_by(|&a, &b| {
+        level_range[a]
+            .0
+            .total_cmp(&level_range[b].0)
+            .then(excited[a].lfs.cmp(&excited[b].lfs))
+    });
+    let mut rank = vec![0; excited.len()];
+    for (r, &i) in by_energy.iter().enumerate() {
+        rank[i] = r;
+    }
 
-    if let Some(excitation_energy) = excitation_energy {
-        // 1. The energy match against the decay isomer energies.
-        let mut best: Option<(i64, f64)> = None;
-        for &(&liso, isomer) in &metastable {
-            if let Some(e_iso) = isomer.e_iso {
-                let residual = (excitation_energy - e_iso).abs();
-                match best {
-                    Some((_, r)) if r <= residual => {}
-                    _ => best = Some((liso, residual)),
+    let close = |i: usize, j: usize| {
+        matches!((excited[i].energy, metastable[j].1.e_iso),
+            (Some(e), Some(s)) if (e - s).abs() <= tol_ev)
+    };
+    let lg = |t: Option<f64>| t.map_or(40.0, |t| t.max(1.0e-30).log10());
+    let identity = |i: usize, j: usize| {
+        excited[i].half_life.map_or(0, |t| {
+            let d = (lg(Some(t)) - lg(metastable[j].1.half_life)).abs();
+            if d <= HALF_LIFE_FACTOR.log10() {
+                0
+            } else {
+                (d * 1000.0).round() as i64
+            }
+        })
+    };
+    let gap = |i: usize, j: usize| {
+        let ((lo, hi), (ilo, ihi)) = (level_range[i], iso_range[j]);
+        (ilo - hi).max(lo - ihi).max(0.0).round() as i64
+    };
+    // A pairing's score, smaller is better, criterion by criterion.
+    let score = |pairing: &[Option<usize>]| -> [i64; 6] {
+        let pairs: Vec<(usize, usize)> = pairing
+            .iter()
+            .enumerate()
+            .filter_map(|(i, j)| j.map(|j| (i, j)))
+            .collect();
+        let mut crossings = 0;
+        for &(i1, j1) in &pairs {
+            for &(i2, j2) in &pairs {
+                if rank[i1] < rank[i2] && j1 > j2 {
+                    crossings += 1;
                 }
             }
         }
-        if let Some((liso, residual)) = best
-            && residual <= tol_ev
-        {
-            return ResolvedLevel {
-                liso,
-                route: LevelRoute::Energy,
-                conflicting_liso: conflict(liso),
-            };
+        [
+            -(pairs.iter().filter(|&&(i, j)| close(i, j)).count() as i64),
+            -(pairs.len() as i64),
+            pairs.iter().map(|&(i, j)| identity(i, j)).sum(),
+            pairs.iter().map(|&(i, j)| gap(i, j)).sum(),
+            crossings,
+            -(pairs
+                .iter()
+                .filter(|&&(i, j)| metastable[j].1.lis == excited[i].lfs)
+                .count() as i64),
+        ]
+    };
+    // Every pairing, each level to one free isomer or to none. Of equal
+    // scores the first found stands, which leaves a level on the lowest
+    // isomer it can have.
+    fn each(
+        i: usize,
+        k: usize,
+        used: &mut Vec<bool>,
+        pairing: &mut Vec<Option<usize>>,
+        visit: &mut dyn FnMut(&[Option<usize>]),
+    ) {
+        if i == pairing.len() {
+            visit(pairing);
+            return;
         }
-
-        // 1b. The looser pass: one isomer, and only one, within a tenth of
-        // its own energy.
-        let near: Vec<i64> = metastable
-            .iter()
-            .filter(|(_, isomer)| {
-                isomer.e_iso.is_some_and(|e_iso| {
-                    (excitation_energy - e_iso).abs() <= ISOMER_ENERGY_RELATIVE_TOLERANCE * e_iso
-                })
-            })
-            .map(|&(&liso, _)| liso)
-            .collect();
-        if let [liso] = near[..] {
-            return ResolvedLevel {
-                liso,
-                route: LevelRoute::NearEnergy,
-                conflicting_liso: conflict(liso),
-            };
+        for j in 0..k {
+            if !used[j] {
+                used[j] = true;
+                pairing[i] = Some(j);
+                each(i + 1, k, used, pairing, visit);
+                used[j] = false;
+            }
         }
+        pairing[i] = None;
+        each(i + 1, k, used, pairing, visit);
     }
+    let mut best: Option<([i64; 6], Vec<Option<usize>>)> = None;
+    each(
+        0,
+        metastable.len(),
+        &mut vec![false; metastable.len()],
+        &mut vec![None; excited.len()],
+        &mut |pairing| {
+            let s = score(pairing);
+            if best.as_ref().is_none_or(|(b, _)| s < *b) {
+                best = Some((s, pairing.to_vec()));
+            }
+        },
+    );
+    let pairing = best.map(|(_, p)| p).unwrap_or_default();
 
-    // 2. The level index.
-    if let Some(liso) = by_index {
-        return resolved(liso, LevelRoute::LevelIndex);
+    let lowest = iso_range.iter().map(|r| r.0).fold(f64::INFINITY, f64::min);
+    for (i, level) in excited.iter().enumerate() {
+        let placement = match pairing.get(i).copied().flatten() {
+            Some(j) => {
+                let route = if close(i, j) {
+                    LevelRoute::Energy
+                } else if level.half_life.is_some() {
+                    LevelRoute::HalfLife
+                } else {
+                    LevelRoute::IsomerOrder
+                };
+                placed(Some(metastable[j].0), route)
+            }
+            None if level.energy.is_some_and(|e| e < lowest - tol_ev) => {
+                placed(Some(0), LevelRoute::BelowIsomers)
+            }
+            None => placed(None, LevelRoute::Unresolved),
+        };
+        out.insert(level.lfs, placement);
     }
-
-    // 3. A nuclide with one isomer can only mean that one.
-    if let [(&liso, _)] = metastable[..] {
-        return resolved(liso, LevelRoute::SingleIsomer);
-    }
-
-    // 4. Unresolved: the caller decides, never the ground state by default.
-    resolved(0, LevelRoute::Unresolved)
-}
-
-/// Place the levels of one nuclide that [`resolve_level`] left unresolved, by
-/// order.
-///
-/// `placed` maps each level already placed on an isomer (by energy, level
-/// index or as the only isomer, or named by the library's own converter) to
-/// that isomer's ordinal; `unresolved` lists the levels nothing placed; and
-/// `isomers` lists the decay data's metastable ordinals for the nuclide.
-///
-/// Two level schemes describe the same isomers with different energies and
-/// different level numbers often enough: UKAEA's decay_2012 puts In118's
-/// isomers at 100 keV (level 1) and 140 keV (level 2) where TENDL-2017 and
-/// ENDF/B-VIII.1 put them at 60 keV (level 1) and 200 keV (level 3). What the
-/// schemes agree on is the order. So the unresolved levels go to the isomers
-/// nothing claimed, lowest to lowest, when there are exactly as many of each
-/// and the whole placement, the levels placed before included, keeps higher
-/// levels on higher isomers. Anything else returns `None`, and the levels stay
-/// unresolved: products of unknown fate, which a run reports.
-pub fn complete_by_order(
-    placed: &BTreeMap<i64, i64>,
-    unresolved: &[i64],
-    isomers: &[i64],
-) -> Option<Vec<(i64, i64)>> {
-    let mut levels: Vec<i64> = unresolved.to_vec();
-    levels.sort_unstable();
-    levels.dedup();
-    let claimed: BTreeSet<i64> = placed.values().copied().collect();
-    let mut free: Vec<i64> = isomers
-        .iter()
-        .copied()
-        .filter(|liso| *liso > 0 && !claimed.contains(liso))
-        .collect();
-    free.sort_unstable();
-    free.dedup();
-    if levels.is_empty() || levels.len() != free.len() {
-        return None;
-    }
-    let added: Vec<(i64, i64)> = levels.into_iter().zip(free).collect();
-    let mut all: Vec<(i64, i64)> = placed
-        .iter()
-        .map(|(&lfs, &liso)| (lfs, liso))
-        .chain(added.iter().copied())
-        .collect();
-    all.sort_unstable();
-    let in_order = all.windows(2).all(|w| w[0].1 < w[1].1);
-    in_order.then_some(added)
+    out
 }
 
 #[cfg(test)]
@@ -853,204 +937,20 @@ mod tests {
         let m = one_reaction(4225, 103, 42092.0, 41092, 0.0, 1, 425_680.0, 425_680.0);
         let state = &radionuclide_production(&m)[&103][0];
         assert_eq!(state.excitation_energy(), None);
-        let table = IsomerTable::from([(
-            (41, 92),
-            BTreeMap::from([(
-                1,
-                Isomer {
-                    lis: 1,
-                    half_life: Some(8.8e5),
-                    e_iso: Some(135_500.0),
-                },
-            )]),
-        )]);
-        let level = resolve_level(
-            41,
-            92,
-            state.lfs,
-            state.excitation_energy(),
-            &table,
-            ISOMER_ENERGY_TOLERANCE,
+        // Level 1 still, which Nb92's only isomer then takes.
+        let mut levels = BTreeMap::new();
+        add_level(
+            &mut levels,
+            EvaluatedLevel {
+                lfs: state.lfs,
+                energy: state.excitation_energy(),
+                half_life: None,
+            },
         );
-        assert_eq!((level.liso, level.route), (1, LevelRoute::LevelIndex));
-    }
-
-    /// A two-isomer nuclide, as decay data would leave it: the second isomer
-    /// transitions to the first, so its energy is the sum of the two Q values.
-    /// In118 as decay_2012 has it (100 keV level 1, 140 keV level 2) against
-    /// TENDL-2017's levels (60 keV level 1, 200 keV level 3): level 1 is
-    /// placed by its index, level 3 by nothing, and order puts it on the
-    /// second isomer.
-    #[test]
-    fn order_places_what_energy_and_index_leave() {
-        let table = IsomerTable::from([(
-            (49, 118),
-            BTreeMap::from([
-                (
-                    1,
-                    Isomer {
-                        lis: 1,
-                        half_life: Some(267.0),
-                        e_iso: Some(100_000.0),
-                    },
-                ),
-                (
-                    2,
-                    Isomer {
-                        lis: 2,
-                        half_life: Some(8.5),
-                        e_iso: Some(140_000.0),
-                    },
-                ),
-            ]),
-        )]);
-        let at = |lfs: i64, e: f64| {
-            resolve_level(49, 118, lfs, Some(e), &table, ISOMER_ENERGY_TOLERANCE)
-        };
-        let first = at(1, 60_000.0);
-        assert_eq!((first.liso, first.route), (1, LevelRoute::LevelIndex));
-        let third = at(3, 200_000.0);
-        assert_eq!(third.route, LevelRoute::Unresolved);
-        let placed = BTreeMap::from([(1, 1)]);
-        assert_eq!(
-            complete_by_order(&placed, &[3], &[1, 2]),
-            Some(vec![(3, 2)])
-        );
-        // With nothing placed first, both go in order.
-        assert_eq!(
-            complete_by_order(&BTreeMap::new(), &[3, 1], &[2, 1]),
-            Some(vec![(1, 1), (3, 2)])
-        );
-    }
-
-    /// Order is not a guess of last resort: it refuses when the counts differ
-    /// and when the placement would put a higher level on a lower isomer.
-    #[test]
-    fn order_refuses_what_it_cannot_settle() {
-        // Two unresolved levels, one free isomer.
-        assert_eq!(
-            complete_by_order(&BTreeMap::from([(1, 1)]), &[2, 3], &[1, 2]),
-            None
-        );
-        // One unresolved level, two free isomers.
-        assert_eq!(complete_by_order(&BTreeMap::new(), &[4], &[1, 2]), None);
-        // Level 2 is on the first isomer, so level 1 would go to the second:
-        // out of order.
-        assert_eq!(
-            complete_by_order(&BTreeMap::from([(2, 1)]), &[1], &[1, 2]),
-            None
-        );
-        // Nothing to place.
-        assert_eq!(
-            complete_by_order(&BTreeMap::from([(1, 1)]), &[], &[1]),
-            None
-        );
-        // The ground state is never an isomer to place a level on.
-        assert_eq!(
-            complete_by_order(&BTreeMap::new(), &[1], &[0, 1]),
-            Some(vec![(1, 1)])
-        );
-    }
-
-    fn two_isomers() -> IsomerTable {
-        IsomerTable::from([(
-            (95, 242),
-            BTreeMap::from([
-                (
-                    1,
-                    Isomer {
-                        lis: 1,
-                        half_life: Some(4.4e9),
-                        e_iso: Some(48_600.0),
-                    },
-                ),
-                (
-                    2,
-                    Isomer {
-                        lis: 2,
-                        half_life: Some(1.4e4),
-                        e_iso: Some(2_200_000.0),
-                    },
-                ),
-            ]),
-        )])
-    }
-
-    #[test]
-    fn an_energy_within_tolerance_picks_its_isomer() {
-        let table = two_isomers();
-        let at = |e: f64, lfs: i64| {
-            resolve_level(95, 242, lfs, Some(e), &table, ISOMER_ENERGY_TOLERANCE).liso
-        };
-        assert_eq!(at(48_600.0, 1), 1);
-        assert_eq!(at(50_000.0, 1), 1);
-        assert_eq!(at(2_200_500.0, 2), 2);
-    }
-
-    #[test]
-    fn only_level_zero_is_ground_without_a_match() {
-        let table = two_isomers();
-        let at = |e: Option<f64>, lfs: i64| {
-            resolve_level(95, 242, lfs, e, &table, ISOMER_ENERGY_TOLERANCE)
-        };
-        let ground = (0, LevelRoute::Ground);
-        let level = at(Some(0.0), 0);
-        assert_eq!((level.liso, level.route), ground);
-        // The ground state stays ground whatever energy it carries.
-        let level = at(Some(48_600.0), 0);
-        assert_eq!((level.liso, level.route), ground);
-        let level = at(None, 0);
-        assert_eq!((level.liso, level.route), ground);
-        // An excited level with a small energy, or none, is not the ground
-        // state: it goes on to the level index, which says the first isomer.
-        let level = at(Some(500.0), 1);
-        assert_eq!((level.liso, level.route), (1, LevelRoute::LevelIndex));
-        let level = at(None, 1);
-        assert_eq!((level.liso, level.route), (1, LevelRoute::LevelIndex));
-        let level = at(None, 2);
-        assert_eq!((level.liso, level.route), (2, LevelRoute::LevelIndex));
-        // With no energy, no index match and two isomers to choose from,
-        // it is unresolved, which the caller flags, not ground.
-        let level = at(None, 7);
-        assert_eq!((level.liso, level.route), (0, LevelRoute::Unresolved));
-        // A nuclide the table has never heard of.
-        assert_eq!(
-            resolve_level(1, 1, 1, Some(1.0e6), &table, ISOMER_ENERGY_TOLERANCE).liso,
-            0
-        );
-    }
-
-    #[test]
-    fn a_level_index_resolves_what_energy_cannot() {
-        let table = two_isomers();
-        // Far from either isomer energy, but the level index says which.
-        let level = resolve_level(95, 242, 2, Some(9.0e6), &table, ISOMER_ENERGY_TOLERANCE);
-        assert_eq!((level.liso, level.route), (2, LevelRoute::LevelIndex));
-        // Neither energy nor index matches, and there are two isomers, so the
-        // level is taken to cascade to ground.
-        assert_eq!(
-            resolve_level(95, 242, 7, Some(9.0e6), &table, ISOMER_ENERGY_TOLERANCE).liso,
-            0
-        );
-    }
-
-    #[test]
-    fn a_nuclide_with_only_a_ground_state_is_ground() {
-        let table = IsomerTable::from([(
-            (26, 56),
-            BTreeMap::from([(
-                0,
-                Isomer {
-                    lis: 0,
-                    half_life: None,
-                    e_iso: Some(0.0),
-                },
-            )]),
-        )]);
-        assert_eq!(
-            resolve_level(26, 56, 3, Some(8.0e5), &table, ISOMER_ENERGY_TOLERANCE).liso,
-            0
-        );
+        let nb92 = isomers(&[(1, 1, Some(8.8e5), Some(135_500.0))]);
+        let placed = place_levels(&levels, Some(&nb92), ISOMER_ENERGY_TOLERANCE);
+        assert_eq!(placed[&1].liso, Some(1));
+        assert_eq!(placed[&1].route, LevelRoute::IsomerOrder);
     }
 
     #[test]
@@ -1136,138 +1036,354 @@ mod tests {
         assert_eq!(out[&5].e_iso, None);
     }
 
-    /// Ir191 as TENDL-2017 and ENDF/B-VIII.1 describe it: the production level
-    /// at 2201 keV is the 5.5 s isomer the decay data puts at 2046 keV.
-    #[test]
-    fn a_lone_isomer_within_a_tenth_of_its_energy_is_taken() {
-        let table = IsomerTable::from([(
-            (77, 191),
-            BTreeMap::from([
+    /// A product's isomers as decay data gives them: `(ordinal, LIS,
+    /// half-life in s, energy in eV)`.
+    fn isomers(states: &[(i64, i64, Option<f64>, Option<f64>)]) -> BTreeMap<i64, Isomer> {
+        states
+            .iter()
+            .map(|&(liso, lis, half_life, e_iso)| {
                 (
-                    1,
+                    liso,
                     Isomer {
-                        lis: 1,
-                        half_life: Some(4.94),
-                        e_iso: Some(171_290.0),
+                        lis,
+                        half_life,
+                        e_iso,
                     },
-                ),
-                (
-                    2,
-                    Isomer {
-                        lis: 2,
-                        half_life: Some(5.5),
-                        e_iso: Some(2_046_000.0),
-                    },
-                ),
-            ]),
-        )]);
-        let level = resolve_level(
-            77,
-            191,
-            30,
-            Some(2_201_000.0),
-            &table,
-            ISOMER_ENERGY_TOLERANCE,
-        );
-        assert_eq!(level.liso, 2);
-        assert_eq!(level.route, LevelRoute::NearEnergy);
-        assert_eq!(level.conflicting_liso, None);
-        // Twice the energy is not the same state.
-        let level = resolve_level(
-            77,
-            191,
-            30,
-            Some(4_000_000.0),
-            &table,
-            ISOMER_ENERGY_TOLERANCE,
-        );
-        assert_eq!((level.liso, level.route), (0, LevelRoute::Unresolved));
+                )
+            })
+            .collect()
     }
 
-    /// Pm152 as the two libraries describe it: the level index says the first
-    /// isomer, the transition energy says the second. The energy wins, as it
-    /// always did, and the disagreement is reported.
-    #[test]
-    fn a_level_index_pointing_elsewhere_is_reported() {
-        let table = IsomerTable::from([(
-            (61, 152),
-            BTreeMap::from([
-                (
-                    1,
-                    Isomer {
-                        lis: 4,
-                        half_life: Some(451.2),
-                        e_iso: None,
-                    },
-                ),
-                (
-                    2,
-                    Isomer {
-                        lis: 2,
-                        half_life: Some(828.0),
-                        e_iso: Some(150_000.0),
-                    },
-                ),
-            ]),
-        )]);
-        let level = resolve_level(61, 152, 4, Some(150_000.0), &table, ISOMER_ENERGY_TOLERANCE);
-        assert_eq!(level.liso, 2);
-        assert_eq!(level.route, LevelRoute::Energy);
-        assert_eq!(level.conflicting_liso, Some(1));
-        // The 350 keV level matches nothing and has no index match either.
-        let level = resolve_level(
-            61,
-            152,
-            10,
-            Some(350_000.0),
-            &table,
-            ISOMER_ENERGY_TOLERANCE,
-        );
-        assert_eq!((level.liso, level.route), (0, LevelRoute::Unresolved));
-        // Agreement is not a conflict.
-        let level = resolve_level(61, 152, 2, Some(150_000.0), &table, ISOMER_ENERGY_TOLERANCE);
-        assert_eq!(level.conflicting_liso, None);
-    }
-
-    #[test]
-    fn a_nuclide_with_one_isomer_resolves_to_it() {
-        let table = IsomerTable::from([(
-            (49, 116),
-            BTreeMap::from([(
-                1,
-                Isomer {
-                    lis: 1,
-                    half_life: Some(3.3e3),
-                    e_iso: None,
+    /// Where each of the levels `(LFS, energy in eV, half-life in s)` goes:
+    /// `(LFS, ordinal, route)`.
+    fn place(
+        levels: &[(i64, Option<f64>, Option<f64>)],
+        states: &BTreeMap<i64, Isomer>,
+    ) -> Vec<(i64, Option<i64>, LevelRoute)> {
+        let mut by_number = BTreeMap::new();
+        for &(lfs, energy, half_life) in levels {
+            add_level(
+                &mut by_number,
+                EvaluatedLevel {
+                    lfs,
+                    energy,
+                    half_life,
                 },
-            )]),
-        )]);
-        // No energy to match and no index to match, but only one candidate.
+            );
+        }
+        place_levels(&by_number, Some(states), ISOMER_ENERGY_TOLERANCE)
+            .into_iter()
+            .map(|(lfs, p)| (lfs, p.liso, p.route))
+            .collect()
+    }
+
+    /// Ir194 as ENDF/B-VIII.1's decay data has it: a 32 ms isomer at 147 keV
+    /// and the 171 d isomer at 190 keV.
+    fn ir194_endf() -> BTreeMap<i64, Isomer> {
+        isomers(&[
+            (1, 7, Some(0.03185), Some(147_078.0)),
+            (2, 13, Some(1.477_44e7), Some(190_000.0)),
+        ])
+    }
+
+    #[test]
+    fn the_ground_state_is_ground_and_a_nuclide_without_isomers_takes_every_level() {
+        use LevelRoute::*;
+        let levels = [(0, Some(0.0), None), (1, Some(50_000.0), None)];
         assert_eq!(
-            resolve_level(49, 116, 4, Some(9.0e5), &table, ISOMER_ENERGY_TOLERANCE).liso,
-            1
+            place(&levels, &ir194_endf()),
+            [(0, Some(0), Ground), (1, Some(1), IsomerOrder)]
         );
-        // Nor does it need an energy at all.
-        let level = resolve_level(49, 116, 4, None, &table, ISOMER_ENERGY_TOLERANCE);
-        assert_eq!((level.liso, level.route), (1, LevelRoute::SingleIsomer));
+        let mut by_number = BTreeMap::new();
+        for &(lfs, energy, half_life) in &levels {
+            add_level(
+                &mut by_number,
+                EvaluatedLevel {
+                    lfs,
+                    energy,
+                    half_life,
+                },
+            );
+        }
+        let none = place_levels(&by_number, None, ISOMER_ENERGY_TOLERANCE);
+        assert_eq!(
+            none[&1],
+            LevelPlacement {
+                liso: Some(0),
+                route: NoIsomers
+            }
+        );
+        // A ground state alone in the decay data is no isomer either.
+        let ground_only = isomers(&[(0, 0, Some(1.0), Some(0.0))]);
+        assert_eq!(place(&levels, &ground_only)[1], (1, Some(0), NoIsomers));
+    }
+
+    /// TENDL-2025 and JEFF-4.0 give Ir193 capture one excited level, 38, at
+    /// 470 keV: the 171 d isomer, which TALYS lists and the 32 ms one it does
+    /// not. ENDF/B-VIII.1 puts that isomer at 190 keV, too far for an energy
+    /// match, and the old rules left the level a product of unknown fate.
+    #[test]
+    fn the_lone_level_of_ir193_capture_is_the_171_day_isomer() {
+        assert_eq!(
+            place(&[(38, Some(470_000.0), None)], &ir194_endf()),
+            [(38, Some(2), LevelRoute::IsomerOrder)]
+        );
+    }
+
+    /// TENDL-2017 puts In118's isomers at 60 keV (level 1) and 200 keV (level
+    /// 3), UKAEA's decay_2012 at 100 and 140 keV. Neither energy matches, and
+    /// the order pairs them.
+    #[test]
+    fn levels_and_isomers_pair_in_order() {
+        use LevelRoute::*;
+        let in118 = isomers(&[
+            (1, 1, Some(267.0), Some(100_000.0)),
+            (2, 2, Some(8.5), Some(140_000.0)),
+        ]);
+        let levels = [(1, Some(60_000.0), None), (3, Some(200_000.0), None)];
+        assert_eq!(
+            place(&levels, &in118),
+            [(1, Some(1), IsomerOrder), (3, Some(2), IsomerOrder)]
+        );
+        // TENDL-2025's Bi198 levels at 390 and 638.5 keV against ENDF/B-VIII.1,
+        // which states only the second isomer's 248.5 keV, measured from the
+        // first (248.5 + x): both levels are their isomers, in order.
+        let bi198 = isomers(&[
+            (1, 1, Some(696.0), None),
+            (2, 2, Some(7.7), Some(248_500.0)),
+        ]);
+        let levels = [(3, Some(390_000.0), None), (4, Some(638_500.0), None)];
+        assert_eq!(
+            place(&levels, &bi198),
+            [(3, Some(1), IsomerOrder), (4, Some(2), IsomerOrder)]
+        );
+    }
+
+    /// JENDL-5.0 gives Ta178 one level, 2, at 100 keV. JEFF-4.0 states no
+    /// energy for the 2.36 h isomer, which therefore lies below the 58 ms
+    /// isomer's 1467 keV and takes the level.
+    #[test]
+    fn an_isomer_of_unknown_energy_lies_between_its_neighbours() {
+        let ta178 = isomers(&[
+            (1, 1, Some(8496.0), None),
+            (2, 2, Some(0.058), Some(1_467_000.0)),
+        ]);
+        assert_eq!(
+            place(&[(2, Some(100_000.0), None)], &ta178),
+            [(2, Some(1), LevelRoute::IsomerOrder)]
+        );
+    }
+
+    /// Pm152's level 4 at 150 keV: the second isomer's stated energy, and
+    /// inside the range the first isomer's unknown energy allows. The stated
+    /// energy wins, though the first isomer's LIS is the level's number.
+    #[test]
+    fn a_stated_energy_that_matches_beats_an_unknown_one_that_allows_it() {
+        let pm152 = isomers(&[
+            (1, 4, Some(451.2), None),
+            (2, 2, Some(828.0), Some(150_000.0)),
+        ]);
+        assert_eq!(
+            place(&[(4, Some(150_000.0), None)], &pm152),
+            [(4, Some(2), LevelRoute::Energy)]
+        );
+    }
+
+    /// ENDF/B-VIII.1 states the energy of neither of Tb154's isomers, so
+    /// JENDL-5.0's level 1 at 12 keV could be either; its number is the first
+    /// isomer's LIS, and that decides.
+    #[test]
+    fn the_level_number_decides_only_when_the_energies_cannot() {
+        let tb154 = isomers(&[(1, 1, Some(33_840.0), None), (2, 2, Some(81_720.0), None)]);
+        assert_eq!(
+            place(&[(1, Some(12_000.0), None)], &tb154),
+            [(1, Some(1), LevelRoute::IsomerOrder)]
+        );
+        assert_eq!(
+            place(&[(2, Some(12_000.0), None)], &tb154),
+            [(2, Some(2), LevelRoute::IsomerOrder)]
+        );
+    }
+
+    /// JENDL-5.0's Au197 (n,alpha) gives Ir194 one level, 12, at 190 keV,
+    /// which JENDL-5.0's own decay data places on the 171 d isomer. JEFF-4.0's
+    /// decay data puts that isomer at 272 keV and the 32 ms one at 147 keV, so
+    /// energy alone would pick the 32 ms one; the half-life the level carries
+    /// names the state.
+    #[test]
+    fn a_half_life_from_the_level_s_own_library_names_the_state() {
+        let ir194_jeff = isomers(&[
+            (1, 7, Some(0.03183), Some(147_072.0)),
+            (2, 12, Some(1.477_44e7), Some(272_000.0)),
+        ]);
+        assert_eq!(
+            place(&[(12, Some(190_000.0), None)], &ir194_jeff),
+            [(12, Some(1), LevelRoute::IsomerOrder)]
+        );
+        assert_eq!(
+            place(&[(12, Some(190_000.0), Some(1.477_44e7))], &ir194_jeff),
+            [(12, Some(2), LevelRoute::HalfLife)]
+        );
+        // Where the energy also matches, the route says energy.
+        assert_eq!(
+            place(&[(12, Some(190_000.0), Some(1.477_44e7))], &ir194_endf()),
+            [(12, Some(2), LevelRoute::Energy)]
+        );
+    }
+
+    /// ENDF/B-VIII.1's Y89 (n,2n) gives Y88 levels at 392.9 and 674.6 keV,
+    /// its 0.3 ms and 14 ms isomers. JEFF-4.0's decay data has the 14 ms one
+    /// only. The 392.9 keV level is then no isomer and is below the one there
+    /// is, so its cascade ends on the ground state.
+    #[test]
+    fn a_level_left_over_below_every_isomer_ends_on_the_ground_state() {
+        use LevelRoute::*;
+        let y88_jeff = isomers(&[(1, 2, Some(0.0139), Some(674_550.0))]);
+        let levels = [(2, Some(392_860.0), None), (3, Some(674_550.0), None)];
+        assert_eq!(
+            place(&levels, &y88_jeff),
+            [(2, Some(0), BelowIsomers), (3, Some(1), Energy)]
+        );
+        // Above or below an isomer of unknown energy cannot be told: with
+        // nothing to choose by, the lower level takes the isomer and the
+        // higher one is of unknown fate, not the ground state.
+        let unknown = isomers(&[(1, 5, Some(0.0139), None)]);
+        assert_eq!(
+            place(&levels, &unknown),
+            [(2, Some(1), IsomerOrder), (3, None, Unresolved)]
+        );
+    }
+
+    /// ENDF/B-VIII.1's Ir191 (n,2n) gives Ir190 levels at 26.1, 36.15 and
+    /// 376.4 keV; the decay data has isomers at the first and the last. The
+    /// 36.15 keV level, above the first isomer, could cascade to it or to the
+    /// ground state: a product of unknown fate.
+    #[test]
+    fn a_level_left_over_above_an_isomer_is_of_unknown_fate() {
+        use LevelRoute::*;
+        let ir190 = isomers(&[
+            (1, 1, Some(4032.0), Some(26_100.0)),
+            (2, 2, Some(11_113.0), Some(376_400.0)),
+        ]);
+        let levels = [
+            (1, Some(26_100.0), None),
+            (2, Some(36_154.0), None),
+            (3, Some(376_400.0), None),
+        ];
+        assert_eq!(
+            place(&levels, &ir190),
+            [
+                (1, Some(1), Energy),
+                (2, None, Unresolved),
+                (3, Some(2), Energy)
+            ]
+        );
+    }
+
+    /// JEFF-4.0's Eu152m1 (n,n') lists Eu152 levels 1 and 16 both at 45.6
+    /// keV. They are two levels of the evaluation, and two levels never share
+    /// an isomer: the second takes the next one up.
+    #[test]
+    fn two_levels_never_share_an_isomer() {
+        use LevelRoute::*;
+        let eu152 = isomers(&[
+            (1, 1, Some(33_480.0), Some(45_599.8)),
+            (2, 2, Some(5760.0), Some(147_810.0)),
+        ]);
+        let levels = [(1, Some(45_600.0), None), (16, Some(45_600.0), None)];
+        assert_eq!(
+            place(&levels, &eu152),
+            [(1, Some(1), Energy), (16, Some(2), IsomerOrder)]
+        );
+    }
+
+    /// A level the evaluation gives no energy lies between the energies of
+    /// the levels numbered either side of it.
+    #[test]
+    fn a_level_without_energy_lies_between_its_neighbours() {
+        use LevelRoute::*;
+        let two = isomers(&[
+            (1, 1, Some(10.0), Some(50_000.0)),
+            (2, 2, Some(20.0), Some(210_000.0)),
+        ]);
+        let levels = [(1, None, None), (3, Some(205_000.0), None)];
+        assert_eq!(
+            place(&levels, &two),
+            [(1, Some(1), IsomerOrder), (3, Some(2), IsomerOrder)]
+        );
     }
 
     /// U235's 76 eV isomer, which ENDF/B-VIII.1's U235 (n,n') gives as level
     /// 1 at 77 eV. A level below a keV is matched by energy like any other.
     #[test]
     fn an_isomer_below_a_kev_is_matched_by_energy() {
-        let table = IsomerTable::from([(
-            (92, 235),
-            BTreeMap::from([(
-                1,
-                Isomer {
-                    lis: 1,
-                    half_life: Some(1560.0),
-                    e_iso: Some(76.737),
-                },
-            )]),
-        )]);
-        let level = resolve_level(92, 235, 1, Some(77.0), &table, ISOMER_ENERGY_TOLERANCE);
-        assert_eq!((level.liso, level.route), (1, LevelRoute::Energy));
+        let u235 = isomers(&[(1, 1, Some(1560.0), Some(76.737))]);
+        assert_eq!(
+            place(&[(1, Some(77.0), None)], &u235),
+            [(1, Some(1), LevelRoute::Energy)]
+        );
+    }
+
+    /// One level number is one level: a second statement keeps the lowest
+    /// energy and the first half-life.
+    #[test]
+    fn add_level_keeps_one_level_per_number() {
+        let mut levels = BTreeMap::new();
+        let at = |energy, half_life| EvaluatedLevel {
+            lfs: 1,
+            energy,
+            half_life,
+        };
+        add_level(&mut levels, at(Some(25_468.0), None));
+        add_level(&mut levels, at(Some(25_460.0), Some(3.0)));
+        add_level(&mut levels, at(None, Some(4.0)));
+        assert_eq!(levels.len(), 1);
+        assert_eq!(levels[&1], at(Some(25_460.0), Some(3.0)));
+    }
+
+    /// TENDL-2025 and JEFF-4.0 give Tb156 levels at 88.4 and 200.1 keV, and
+    /// put the 24.4 h isomer above the 5.3 h one, where JEFF-4.0's decay data
+    /// has the 24.4 h isomer at 60 keV and the 5.3 h one at exactly 88.4 keV.
+    /// The energy match stands, and the other level takes the other isomer,
+    /// out of order.
+    #[test]
+    fn an_energy_match_stands_against_the_order() {
+        use LevelRoute::*;
+        let tb156 = isomers(&[
+            (1, 1, Some(87_840.0), Some(60_000.0)),
+            (2, 2, Some(18_360.0), Some(88_400.0)),
+        ]);
+        let levels = [(3, Some(88_400.0), None), (9, Some(200_100.0), None)];
+        assert_eq!(
+            place(&levels, &tb156),
+            [(3, Some(2), Energy), (9, Some(1), IsomerOrder)]
+        );
+    }
+
+    /// JEFF-4.0's decay data states Tb154's 9.4 h isomer at 12 keV. A level
+    /// at 12 keV is that isomer whatever half-life it carries from a library
+    /// that could only place it by its number.
+    #[test]
+    fn an_energy_match_stands_against_a_half_life() {
+        let tb154 = isomers(&[
+            (1, 1, Some(33_840.0), Some(12_000.0)),
+            (2, 2, Some(81_720.0), Some(200_000.0)),
+        ]);
+        assert_eq!(
+            place(&[(1, Some(12_000.0), Some(81_720.0))], &tb154),
+            [(1, Some(1), LevelRoute::Energy)]
+        );
+    }
+
+    /// JENDL-5.0 gives In120's isomers 47.3 s (energy unknown) and 46.2 s (at
+    /// 70 keV). A level carrying JEFF-4.0's 47.3 s is at 70 keV, and two
+    /// half-lives this close do not overrule its energy.
+    #[test]
+    fn half_lives_within_a_factor_of_two_are_told_apart_by_energy() {
+        let in120 = isomers(&[(1, 1, Some(47.3), None), (2, 2, Some(46.2), Some(70_000.0))]);
+        assert_eq!(
+            place(&[(1, Some(70_000.0), Some(47.3))], &in120),
+            [(1, Some(2), LevelRoute::Energy)]
+        );
     }
 }

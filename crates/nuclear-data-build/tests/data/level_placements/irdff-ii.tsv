@@ -6,8 +6,8 @@ In113	(n,gamma)	1	190.268	In114_m1 energy	In114_m1 energy	In114_m1 energy	In114_
 In113	(n,n')	1	391.692	In113_m1 energy	In113_m1 energy	In113_m1 energy	In113_m1 energy	In113_m1 energy
 In115	(n,2n)	1	190.268	In114_m1 energy	In114_m1 energy	In114_m1 energy	In114_m1 energy	In114_m1 energy
 In115	(n,gamma)	1	127.260	In116_m1 energy	In116_m1 energy	In116_m1 energy	In116_m1 energy	In116_m1 energy
-In115	(n,n')	1	336.240	In115_m1 energy	In115_m1 energy	In115_m1 energy	In115_m1 near_energy	In115_m1 energy
-Mo92	(n,p)	1	-	Nb92_m1 energy	Nb92_m1 energy	Nb92_m1 energy	Nb92_m1 energy	Nb92_m1 energy
+In115	(n,n')	1	336.240	In115_m1 energy	In115_m1 energy	In115_m1 energy	In115_m1 isomer_order	In115_m1 energy
+Mo92	(n,p)	1	-	Nb92_m1 isomer_order	Nb92_m1 isomer_order	Nb92_m1 isomer_order	Nb92_m1 isomer_order	Nb92_m1 isomer_order
 Nb93	(n,2n)	1	135.500	Nb92_m1 energy	Nb92_m1 energy	Nb92_m1 energy	Nb92_m1 energy	Nb92_m1 energy
 Nb93	(n,gamma)	1	40.940	Nb94_m1 energy	Nb94_m1 energy	Nb94_m1 energy	Nb94_m1 energy	Nb94_m1 energy
 Nb93	(n,n')	1	30.770	Nb93_m1 energy	Nb93_m1 energy	Nb93_m1 energy	Nb93_m1 energy	Nb93_m1 energy

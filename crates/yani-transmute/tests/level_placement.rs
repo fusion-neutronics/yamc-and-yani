@@ -84,6 +84,7 @@ fn level_row(level: i64, energy: f64) -> BranchingRow {
             level_energy: energy,
             level_energy_difference: None,
             match_energy: Some(energy),
+            match_half_life: None,
             mf3: None,
         }],
         normalisation: None,
@@ -131,11 +132,11 @@ fn load(dir: &Path) -> Loaded {
 }
 
 /// UKAEA's decay_2012 has In118's isomers at 100 keV (level 1) and 140 keV
-/// (level 2). Level 1 is placed by its index; level 3 matches neither energy
-/// nor index, and order puts it on the second isomer, where it was sent to the
-/// ground state before.
+/// (level 2). Neither level is within 3 keV of either, so the two pair with the
+/// two in order: level 3 goes to the second isomer, where it was once sent to
+/// the ground state.
 #[test]
-fn the_level_energy_and_index_leave_is_placed_by_order() {
+fn levels_no_energy_places_pair_with_the_isomers_in_order() {
     let tmp = tempfile::tempdir().expect("tmp");
     chain(tmp.path(), &[(1, 1.0e5, 1), (2, 1.4e5, 2)]);
     let Loaded {
@@ -147,7 +148,7 @@ fn the_level_energy_and_index_leave_is_placed_by_order() {
     assert_eq!(
         curves,
         [
-            ("In118_m1".to_string(), "level_index".to_string()),
+            ("In118_m1".to_string(), "isomer_order".to_string()),
             ("In118_m2".to_string(), "isomer_order".to_string()),
         ]
     );
@@ -157,14 +158,15 @@ fn the_level_energy_and_index_leave_is_placed_by_order() {
         .is_empty());
 }
 
-/// With a third isomer in the decay data, one unplaced level and two isomers
-/// nothing claimed is not something order can settle. The level is not the
-/// ground state either: it stays `In118@L3`, a product of unknown fate that
-/// the data gaps name, with what produces it.
+/// With only the 100 keV isomer in the decay data, the 60 keV level, nearer
+/// it, takes it, and the 200 keV level is left over above it. That is not the
+/// ground state, which a level above an isomer can cascade past: it stays
+/// `In118@L3`, a product of unknown fate that the data gaps name, with what
+/// produces it.
 #[test]
-fn a_level_order_cannot_place_is_a_product_of_unknown_fate() {
+fn a_level_left_over_above_an_isomer_is_a_product_of_unknown_fate() {
     let tmp = tempfile::tempdir().expect("tmp");
-    chain(tmp.path(), &[(1, 1.0e5, 1), (2, 1.4e5, 2), (3, 5.0e5, 7)]);
+    chain(tmp.path(), &[(1, 1.0e5, 1)]);
     let Loaded {
         chain,
         targets,
@@ -175,7 +177,7 @@ fn a_level_order_cannot_place_is_a_product_of_unknown_fate() {
         curves,
         [
             ("In118@L3".to_string(), "unresolved".to_string()),
-            ("In118_m1".to_string(), "level_index".to_string()),
+            ("In118_m1".to_string(), "isomer_order".to_string()),
         ]
     );
     let sink = &chain["In118@L3"];

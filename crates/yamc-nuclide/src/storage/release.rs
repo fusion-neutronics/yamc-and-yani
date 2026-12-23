@@ -47,14 +47,20 @@ use sha2::{Digest, Sha256};
 /// any of its files are fetched. Widen it when the reader learns a new format;
 /// a data fix that keeps the format needs no change here, and no yamc release.
 ///
-/// Format 2 is the current one: the union energy grids live in `energy.arrow`
-/// and `reactions.arrow` holds one record batch per (MT, temperature).
+/// Format 2 put the union energy grids in `energy.arrow` and one record batch
+/// per (MT, temperature) in `reactions.arrow`. Format 3, the current one, keeps
+/// that layout and changes only a transmutation chain's `branching.arrow`,
+/// which writes every excited level as evaluated, with the `match_half_life` a
+/// run places it by. A format 2 release is still read: its nuclide folders and
+/// the rest of its chain are format 3's, and its `branching.arrow`, which
+/// lacks the column, is refused when read, with the advice to fetch the
+/// library again.
 ///
 /// The range ends at [`nuclear_data_schema::FORMAT_VERSION`], the format the
 /// converters write, and the assertion below holds it there: a build reads
 /// what it writes and nothing newer. How far back it reaches is a separate
 /// decision.
-pub const SUPPORTED_FORMAT_VERSIONS: RangeInclusive<u32> = 2..=2;
+pub const SUPPORTED_FORMAT_VERSIONS: RangeInclusive<u32> = 2..=3;
 
 const _: () = assert!(
     *SUPPORTED_FORMAT_VERSIONS.start() <= nuclear_data_schema::FORMAT_VERSION

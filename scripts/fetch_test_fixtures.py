@@ -63,9 +63,9 @@ import urllib.request
 ORIGIN = "https://yamc-data.xsplot.com"
 LIBRARY = "endf-b8.1"
 USER_AGENT = "yamc-fetch-test-fixtures/2.0"
-# The release format this build reads (SUPPORTED_FORMAT_VERSIONS in
+# The release formats this build reads (SUPPORTED_FORMAT_VERSIONS in
 # crates/yamc-nuclide/src/storage/release.rs).
-FORMAT_VERSION = 2
+FORMAT_VERSIONS = (2, 3)
 
 # The variable naming a staged release to fetch instead of the one latest.json
 # names. CI sets it from the repository variable of the same name.
@@ -324,10 +324,10 @@ def fetch_pointer() -> dict:
         raise SystemExit(f"{url} is not a valid release pointer: {exc}")
     if pointer.get("keyword") != LIBRARY:
         raise SystemExit(f"{url} names keyword {pointer.get('keyword')!r}, not {LIBRARY!r}")
-    if pointer.get("format_version") != FORMAT_VERSION:
+    if pointer.get("format_version") not in FORMAT_VERSIONS:
         raise SystemExit(
             f"{url} names release {pointer.get('release')} at format_version "
-            f"{pointer.get('format_version')}, and this build reads {FORMAT_VERSION}"
+            f"{pointer.get('format_version')}, and this build reads {FORMAT_VERSIONS}"
         )
     return pointer
 
@@ -395,10 +395,15 @@ def release_files(
         if not check:
             write_atomically(cached, payload)
     manifest = json.loads(payload)
+    if pointer["format_version"] not in FORMAT_VERSIONS:
+        raise SystemExit(
+            f"manifest {pointer['manifest']} has format_version "
+            f"{pointer['format_version']!r}, and this build reads {FORMAT_VERSIONS}"
+        )
     expected = {
         "keyword": LIBRARY,
         "release": pointer["release"],
-        "format_version": FORMAT_VERSION,
+        "format_version": pointer["format_version"],
     }
     for field, value in expected.items():
         if manifest.get(field) != value:
@@ -466,12 +471,12 @@ def sync_sections(
     return changed
 
 
-def chain_manifest() -> str:
+def chain_manifest(format_version: int) -> str:
     """The manifest.json the chain loader reads, naming the subsections. The
     published layout has one directory per subsection and no such file."""
     return json.dumps(
         {
-            "format_version": FORMAT_VERSION,
+            "format_version": format_version,
             "library": LIBRARY,
             "subsections": {name: {"path": name} for name in CHAIN_SECTIONS},
         },
@@ -567,10 +572,11 @@ def main() -> int:
             )
         if name == CHAIN_FIXTURE:
             manifest = dest / "manifest.json"
-            if not manifest.is_file() or manifest.read_text() != chain_manifest():
+            text = chain_manifest(pointer["format_version"])
+            if not manifest.is_file() or manifest.read_text() != text:
                 paths.append(str(manifest))
                 if not args.check:
-                    manifest.write_text(chain_manifest())
+                    manifest.write_text(text)
         if not was_there:
             missing.append(name)
         elif paths:
