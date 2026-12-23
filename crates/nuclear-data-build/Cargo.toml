@@ -70,3 +70,8 @@ undocumented_unsafe_blocks = "deny"
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
+
+# Needs the libraries' source archives, so its one test is ignored: see the file.
+[[test]]
+name = "level_placements"
+path = "tests/level_placements.rs"

@@ -158,13 +158,13 @@ def publish(fixtures, nuclides=NUCLIDES, chain=None):
                 with open(os.path.join(folder, section), "rb") as f:
                     add(f"transmutation/{subsection}.arrow/{section}", f.read())
     manifest = json.dumps(
-        {"keyword": KEYWORD, "release": RELEASE, "format_version": 2, "files": files}
+        {"keyword": KEYWORD, "release": RELEASE, "format_version": 3, "files": files}
     ).encode()
     objects[f"{KEYWORD}/{RELEASE}/manifest.json"] = manifest
     objects[f"{KEYWORD}/latest.json"] = json.dumps(
         {
             "release": RELEASE,
-            "format_version": 2,
+            "format_version": 3,
             "manifest": f"{RELEASE}/manifest.json",
             "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
             "manifest_bytes": len(manifest),

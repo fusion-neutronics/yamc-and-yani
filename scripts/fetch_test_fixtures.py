@@ -22,6 +22,8 @@ Usage::
     python scripts/fetch_test_fixtures.py --force          # re-download everything
     python scripts/fetch_test_fixtures.py --print-release  # print the current release id
     python scripts/fetch_test_fixtures.py --release 2026-12-10  # a staged release
+    python scripts/fetch_test_fixtures.py --hold-pointer   # resolve endf-b8.1 to the staged release
+    python scripts/fetch_test_fixtures.py --hold-pointer endf-b8.1 irdff-ii  # and IRDFF-II
 
 A cached file whose sha256 matches the manifest is left alone, so re-running
 is cheap: the pointer is one request, the manifest is read back from the cache
@@ -43,6 +45,17 @@ reads the fixtures against the staged release; promote it by moving
 check its manifest against, so the manifest is taken as the origin serves it,
 checked for naming this library, release and format, and its sha256 printed
 to compare with the one the publish reported.
+
+The yani wheel's tests read no fixtures: they set ``endf-b8.1`` and download
+through the package, which asks ``latest.json``, and one downloads IRDFF-II's
+branching the same way. ``--hold-pointer`` points them at the staged release
+too, for each library it names (``endf-b8.1`` when it names none), all under
+the one release id. It files the staged release's pointer where
+the release cache keeps the pointer it fetched, ``latest.<window>.json``
+beside the library's release folders, for this hour's window and the next,
+and the cache uses a held pointer in place of asking the origin. With no
+staged release named it does nothing, so the keyword resolves as it does for
+a user.
 """
 
 from __future__ import annotations
@@ -63,9 +76,9 @@ import urllib.request
 ORIGIN = "https://yamc-data.xsplot.com"
 LIBRARY = "endf-b8.1"
 USER_AGENT = "yamc-fetch-test-fixtures/2.0"
-# The release format this build reads (SUPPORTED_FORMAT_VERSIONS in
+# The release formats this build reads (SUPPORTED_FORMAT_VERSIONS in
 # crates/yamc-nuclide/src/storage/release.rs).
-FORMAT_VERSION = 2
+FORMAT_VERSIONS = (2, 3)
 
 # The variable naming a staged release to fetch instead of the one latest.json
 # names. CI sets it from the repository variable of the same name.
@@ -324,10 +337,10 @@ def fetch_pointer() -> dict:
         raise SystemExit(f"{url} is not a valid release pointer: {exc}")
     if pointer.get("keyword") != LIBRARY:
         raise SystemExit(f"{url} names keyword {pointer.get('keyword')!r}, not {LIBRARY!r}")
-    if pointer.get("format_version") != FORMAT_VERSION:
+    if pointer.get("format_version") not in FORMAT_VERSIONS:
         raise SystemExit(
             f"{url} names release {pointer.get('release')} at format_version "
-            f"{pointer.get('format_version')}, and this build reads {FORMAT_VERSION}"
+            f"{pointer.get('format_version')}, and this build reads {FORMAT_VERSIONS}"
         )
     return pointer
 
@@ -347,22 +360,22 @@ def chosen_release(flag: str | None) -> tuple[str, str] | None:
     return None
 
 
-def staged_pointer(release: str) -> tuple[dict, bytes]:
-    """A pointer to ``release``, which ``latest.json`` need not name yet, and
-    its manifest, which it is built from.
+def staged_pointer(release: str, library: str = LIBRARY) -> tuple[dict, bytes]:
+    """A pointer to ``library``'s ``release``, which ``latest.json`` need not
+    name yet, and its manifest, which it is built from.
 
     There is no pointer to check this manifest's size and sha256 against, so it
     is taken as the origin serves it; ``release_files`` checks it names this
     library, release and format.
     """
-    url = f"{ORIGIN}/{LIBRARY}/{release}/manifest.json"
+    url = f"{ORIGIN}/{library}/{release}/manifest.json"
     payload = get(url)
     try:
         manifest = json.loads(payload)
     except ValueError as exc:
         raise SystemExit(f"{url} is not a valid release manifest: {exc}")
     pointer = {
-        "keyword": LIBRARY,
+        "keyword": library,
         "release": release,
         "manifest": f"{release}/manifest.json",
         "manifest_bytes": len(payload),
@@ -370,6 +383,28 @@ def staged_pointer(release: str) -> tuple[dict, bytes]:
         "format_version": manifest.get("format_version"),
     }
     return pointer, payload
+
+
+# The release cache files a pointer it fetched as latest.<window>.json, the
+# window being the hour it was fetched in, and uses it instead of asking the
+# origin while its clock is in that window (pointer_window and
+# held_pointer_name in crates/yamc-nuclide/src/storage/release.rs).
+POINTER_WINDOW_SECONDS = 3600
+
+
+def hold_pointer(pointer: dict, cache: pathlib.Path) -> list[pathlib.Path]:
+    """File ``pointer`` as the release cache's held pointer for this window
+    and the next, so a run that starts within the next hour resolves the
+    library to its release without asking for ``latest.json``. Two windows,
+    so a run that starts just before the hour turns still finds one."""
+    window = int(time.time()) // POINTER_WINDOW_SECONDS
+    payload = json.dumps(pointer, sort_keys=True).encode()
+    held = []
+    for w in (window, window + 1):
+        dest = cache / pointer["keyword"] / f"latest.{w}.json"
+        write_atomically(dest, payload)
+        held.append(dest)
+    return held
 
 
 def release_files(
@@ -395,10 +430,15 @@ def release_files(
         if not check:
             write_atomically(cached, payload)
     manifest = json.loads(payload)
+    if pointer["format_version"] not in FORMAT_VERSIONS:
+        raise SystemExit(
+            f"manifest {pointer['manifest']} has format_version "
+            f"{pointer['format_version']!r}, and this build reads {FORMAT_VERSIONS}"
+        )
     expected = {
         "keyword": LIBRARY,
         "release": pointer["release"],
-        "format_version": FORMAT_VERSION,
+        "format_version": pointer["format_version"],
     }
     for field, value in expected.items():
         if manifest.get(field) != value:
@@ -466,12 +506,12 @@ def sync_sections(
     return changed
 
 
-def chain_manifest() -> str:
+def chain_manifest(format_version: int) -> str:
     """The manifest.json the chain loader reads, naming the subsections. The
     published layout has one directory per subsection and no such file."""
     return json.dumps(
         {
-            "format_version": FORMAT_VERSION,
+            "format_version": format_version,
             "library": LIBRARY,
             "subsections": {name: {"path": name} for name in CHAIN_SECTIONS},
         },
@@ -518,9 +558,34 @@ def main() -> int:
         help=f"a staged release to fetch instead of the one latest.json names "
         f"(default: ${RELEASE_ENV}, if set)",
     )
+    parser.add_argument(
+        "--hold-pointer",
+        nargs="*",
+        metavar="LIBRARY",
+        help=f"make each LIBRARY (default: {LIBRARY}) resolve to the staged "
+        f"release in the release cache for the next hour, and exit; a republish "
+        f"stages its libraries under one release id. Nothing to do when no staged "
+        f"release is named",
+    )
     args = parser.parse_args()
 
     staged = chosen_release(args.release)
+    if args.hold_pointer is not None:
+        libraries = args.hold_pointer or [LIBRARY]
+        if staged is None:
+            print(f"no staged release named: {', '.join(libraries)} resolve through latest.json")
+            return 0
+        release, source = staged
+        for library in libraries:
+            pointer, _ = staged_pointer(release, library)
+            if pointer["format_version"] not in FORMAT_VERSIONS:
+                raise SystemExit(
+                    f"{library} release {release} is at format_version "
+                    f"{pointer['format_version']}, and this build reads {FORMAT_VERSIONS}"
+                )
+            for path in hold_pointer(pointer, cache_root()):
+                print(f"{library} resolves to release {release} (from {source}) through {path}")
+        return 0
     if staged is not None:
         release, source = staged
         if args.print_release:
@@ -567,10 +632,11 @@ def main() -> int:
             )
         if name == CHAIN_FIXTURE:
             manifest = dest / "manifest.json"
-            if not manifest.is_file() or manifest.read_text() != chain_manifest():
+            text = chain_manifest(pointer["format_version"])
+            if not manifest.is_file() or manifest.read_text() != text:
                 paths.append(str(manifest))
                 if not args.check:
-                    manifest.write_text(chain_manifest())
+                    manifest.write_text(text)
         if not was_there:
             missing.append(name)
         elif paths:

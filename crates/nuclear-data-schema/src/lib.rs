@@ -45,9 +45,11 @@ pub mod reaction_ranges;
 ///
 /// 2 since the union energy grids moved out of `nuclide.arrow` into
 /// `energy.arrow` and `reactions.arrow` became one record batch per (MT,
-/// temperature). Changing it changes the published format, so both binding
-/// versions move with it (`docs/developer/developer_info.md`, "Bumping a version").
-pub const FORMAT_VERSION: u32 = 2;
+/// temperature); 3 since `branching.arrow` writes every excited level as
+/// evaluated, for a run to place, and carries `match_half_life`. Changing it
+/// changes the published format, so both binding versions move with it
+/// (`docs/developer/developer_info.md`, "Bumping a version").
+pub const FORMAT_VERSION: u32 = 3;
 
 /// Every section, keyed by its path within the output directory.
 ///
@@ -328,10 +330,16 @@ pub fn branching_branching() -> Schema {
         // where it is positive, QM - QI otherwise, null where neither is (an
         // unstated excited level).
         f64s("match_energy", true),
+        // Each excited state's half-life in seconds, as the library's own
+        // decay data gives the isomer it matches the state to by energy: what
+        // a run on other decay data names the state by. Null for a ground
+        // state, a library without decay data, or a state its decay data does
+        // not match by energy.
+        f64s("match_half_life", true),
     ])
     .with_metadata(meta([
         ("filetype", "transmutation-branching"),
-        ("version", "2.0"),
+        ("version", "2.1"),
     ]))
 }
 

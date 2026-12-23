@@ -6,7 +6,9 @@
 //!
 //! The Ta181 file is JEFF-4.0's with MF=1, MF=3 MT=1 and 102, and MF=8 and 9
 //! MT=102 kept; the Ta182 isomers are JEFF-4.0's decay records. The chain and
-//! the capture cross section are made up, so this runs on any machine.
+//! the capture cross section are made up, so this runs on any machine; the
+//! chain gives the Ta182 isomers their excitation energies, which a run places
+//! the capture level by.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -127,7 +129,14 @@ fn jeff40_ta181_capture_is_read_as_published_and_solved_on_its_1_kev_split() {
             .to_vec()
     };
     assert_eq!(capture("Ta182"), [0.5, 0.5, 0.9999762]);
-    assert_eq!(capture("Ta182_m2"), [0.5, 0.5, 2.361595e-5]);
+    // The isomer's row is written as evaluated, for a run to place.
+    let level = rows
+        .iter()
+        .find(|r| r.reaction == "(n,gamma)" && r.target.starts_with("Ta182@L"))
+        .expect("an (n,gamma) row to an excited level")
+        .target
+        .clone();
+    assert_eq!(capture(&level), [0.5, 0.5, 2.361595e-5]);
 
     // Loaded as a run loads a library's branching subsection.
     let tmp = tempfile::tempdir().expect("tmp");
@@ -140,11 +149,15 @@ fn jeff40_ta181_capture_is_read_as_published_and_solved_on_its_1_kev_split() {
         evaluated_branching: None,
         multiplicity: None,
     };
+    let isomer = |name: &str, excitation_energy: f64| ChainNuclide {
+        excitation_energy: Some(excitation_energy),
+        ..nuclide(name, vec![])
+    };
     let chain: HashMap<String, ChainNuclide> = [
         nuclide("Ta181", vec![to_ground]),
         nuclide("Ta182", vec![]),
-        nuclide("Ta182_m1", vec![]),
-        nuclide("Ta182_m2", vec![]),
+        isomer("Ta182_m1", 16_263.0),
+        isomer("Ta182_m2", 519_572.0),
     ]
     .into_iter()
     .map(|n| (n.name.clone(), n))

@@ -580,11 +580,12 @@ fn a_format_this_build_cannot_read_is_refused_before_any_download() {
         .get("endf-b8.1/2027-01-01/manifest.json")
         .cloned()
         .unwrap();
-    origin.point("endf-b8.1", "2027-01-01", &manifest, 3);
+    let newer = crate::storage::release::SUPPORTED_FORMAT_VERSIONS.end() + 1;
+    origin.point("endf-b8.1", "2027-01-01", &manifest, newer);
     let root = Scratch::new("format");
     let err = fetch(&registry(&origin.url, &root), "Fe56").unwrap_err();
-    assert!(err.contains("format_version 3"), "{err}");
-    assert!(err.contains("reads format_version 2"), "{err}");
+    assert!(err.contains(&format!("format_version {newer}")), "{err}");
+    assert!(err.contains("Upgrade"), "{err}");
     assert_eq!(
         masked(&origin.hits()),
         ["endf-b8.1/latest.json?release-check=*"]

@@ -28,7 +28,7 @@ def _manifest(script, release, **overrides):
     manifest = {
         "keyword": script.LIBRARY,
         "release": release,
-        "format_version": script.FORMAT_VERSION,
+        "format_version": max(script.FORMAT_VERSIONS),
         "files": [{"path": "neutron/Li6.arrow/nuclide.arrow", "bytes": 3, "sha256": "abc"}],
     }
     manifest.update(overrides)
@@ -102,11 +102,25 @@ def test_a_staged_manifest_must_name_its_release(script, monkeypatch, tmp_path):
 
 
 def test_a_staged_manifest_must_be_a_format_this_build_reads(script, monkeypatch, tmp_path):
-    payload = _manifest(script, "2026-12-10", format_version=script.FORMAT_VERSION + 1)
+    payload = _manifest(script, "2026-12-10", format_version=max(script.FORMAT_VERSIONS) + 1)
     _serve(monkeypatch, script, {f"{script.LIBRARY}/2026-12-10/manifest.json": payload})
     pointer, fetched = script.staged_pointer("2026-12-10")
     with pytest.raises(SystemExit, match="format_version"):
         script.release_files(pointer, tmp_path, check=True, fetched=fetched)
+
+
+def test_a_held_pointer_is_filed_under_its_own_library(script, monkeypatch, tmp_path):
+    # The yani wheel's tests download IRDFF-II's branching as well as
+    # endf-b8.1, so a staged IRDFF-II release is held beside its own releases.
+    payload = _manifest(script, "2026-12-10", keyword="irdff-ii")
+    _serve(monkeypatch, script, {"irdff-ii/2026-12-10/manifest.json": payload})
+    pointer, _ = script.staged_pointer("2026-12-10", "irdff-ii")
+    assert pointer["keyword"] == "irdff-ii"
+    held = script.hold_pointer(pointer, tmp_path)
+    assert len(held) == 2
+    assert all(path.parent == tmp_path / "irdff-ii" for path in held)
+    assert json.loads(held[0].read_bytes())["manifest"] == "2026-12-10/manifest.json"
+    assert not (tmp_path / script.LIBRARY).exists()
 
 
 def test_a_release_that_is_not_there_ends_the_run(script, monkeypatch):

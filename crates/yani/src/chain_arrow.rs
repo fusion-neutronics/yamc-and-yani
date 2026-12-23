@@ -174,20 +174,26 @@ struct BranchStateColumns<'a> {
     mf3_cross_section: &'a ListArray,
     normalisation: &'a StringArray,
     match_energy: &'a ListArray,
+    /// Absent from a file written before the column was.
+    match_half_life: Option<&'a ListArray>,
 }
 
-/// The `level_route` labels the converter writes, one per
-/// `endf::radionuclide_production::LevelRoute`.
-const LEVEL_ROUTES: [&str; 9] = [
+/// The `level_route` labels a branching file can carry: one per
+/// `endf::radionuclide_production::LevelRoute`, and the three that releases
+/// built before levels were placed in order also wrote (`near_energy`,
+/// `level_index` and `single_isomer`), so a run still reads those releases.
+const LEVEL_ROUTES: [&str; 11] = [
     "ground",
+    "no_isomers",
     "energy",
+    "half_life",
+    "isomer_order",
+    "below_isomers",
+    "unresolved",
+    "as_evaluated",
     "near_energy",
     "level_index",
     "single_isomer",
-    "isomer_order",
-    "no_isomers",
-    "unresolved",
-    "as_evaluated",
 ];
 
 impl<'a> BranchStateColumns<'a> {
@@ -203,6 +209,14 @@ impl<'a> BranchStateColumns<'a> {
             mf3_cross_section: col(batch, "mf3_cross_section")?,
             normalisation: col(batch, "normalisation")?,
             match_energy: col(batch, "match_energy")?,
+            match_half_life: batch
+                .column_by_name("match_half_life")
+                .map(|c| {
+                    c.as_any()
+                        .downcast_ref::<ListArray>()
+                        .ok_or("column 'match_half_life' is not a list")
+                })
+                .transpose()?,
         })
     }
 
@@ -263,6 +277,10 @@ impl<'a> BranchStateColumns<'a> {
             None
         } else {
             Some(items(self.match_energy, i, "match_energy")?)
+        };
+        let half_lives: Option<Float64Array> = match self.match_half_life {
+            Some(list) if !list.is_null(i) => Some(items(list, i, "match_half_life")?),
+            _ => None,
         };
         let n = mt.len();
         let lengths = [
@@ -338,6 +356,10 @@ impl<'a> BranchStateColumns<'a> {
                     .as_ref()
                     .filter(|m| j < m.len() && option(*m, j))
                     .map(|m| m.value(j)),
+                match_half_life: half_lives
+                    .as_ref()
+                    .filter(|h| j < h.len() && option(*h, j))
+                    .map(|h| h.value(j)),
                 mf3_cross_section,
             });
         }
@@ -614,6 +636,7 @@ fn anything_curve(
         level_energy: 0.0,
         level_energy_difference: (lfs == 0).then_some(0.0),
         match_energy: None,
+        match_half_life: None,
         mf3_cross_section: None,
     };
     Ok(Some(BranchCurve {
@@ -1383,9 +1406,11 @@ fn overlay_branching(
             let mut target = target;
             if let Some((z, a, lfs)) = endf::radionuclide_production::parse_placeholder(&target) {
                 let placement = placements
-                    .get(&(z, a, lfs))
+                    .get(&(parent.to_string(), z, a, lfs))
                     .copied()
-                    .ok_or_else(|| format!("branching.arrow: {target} was not placed"))?;
+                    .ok_or_else(|| {
+                        format!("branching.arrow: {parent}'s {target} was not placed")
+                    })?;
                 let energy = level_match_energy(&states);
                 let booked = placement.liso.and_then(|liso| {
                     isomers
@@ -1402,7 +1427,7 @@ fn overlay_branching(
                 }
                 if let Some(liso) = placement.liso {
                     let named = endf::gnds_name(z as u32, a as u32, liso as u32);
-                    table.rename(index, &target, &named);
+                    table.rename(index, parent, &target, &named);
                     target = named;
                 }
             }
@@ -1487,15 +1512,6 @@ fn overlay_branching(
     Ok(())
 }
 
-/// Where one product level a branching source wrote as evaluated goes: the
-/// isomer it names (`None` for a level nothing placed, a product of unknown
-/// fate) and the route that placed it.
-#[derive(Debug, Clone, Copy)]
-struct LevelPlacement {
-    liso: Option<i64>,
-    route: endf::radionuclide_production::LevelRoute,
-}
-
 /// The energy a level's matching reads, as the converter stored it with the
 /// level; a file without it gives the level energy alone.
 fn level_match_energy(states: &[BranchState]) -> Option<f64> {
@@ -1505,20 +1521,21 @@ fn level_match_energy(states: &[BranchState]) -> Option<f64> {
 }
 
 /// Place every product level a branching source wrote as evaluated, against
-/// the decay data of `chain`, nuclide by nuclide.
+/// the decay data of `chain`, one parent's levels of one product at a time.
 ///
-/// A level is placed by energy, by level index or as a nuclide's only isomer
-/// ([`endf::radionuclide_production::resolve_level`]). The levels of a nuclide
-/// that none of those places then go to its isomers nothing claimed, in order
-/// ([`endf::radionuclide_production::complete_by_order`]); the levels the
-/// source's converter already named claim theirs. A level still unplaced is
-/// not the ground state: it keeps its as-evaluated name and is a product of
-/// unknown fate, which the run's data gaps report. A level the source names
-/// elsewhere (the same nuclide and level number, placed by its converter)
-/// takes that name.
+/// The levels one parent's evaluation gives one product, across all its
+/// reactions, are placed together on that product's isomers by
+/// [`endf::radionuclide_production::place_levels`]: one level to one isomer,
+/// in order, by the half-life the level carries from its own library's decay
+/// data and then by energy. Each parent's levels are placed on their own, since
+/// two evaluations can number one nuclide's levels differently (TENDL-2017
+/// gives Ir191's 2201 keV level four numbers across its parents). A level left
+/// over is not the ground state unless it is below every isomer: it keeps its
+/// as-evaluated name and is a product of unknown fate, which the run's data
+/// gaps report.
 ///
 /// Returns the isomer table read from the chain and the placement of every
-/// `(Z, A, level)` the source writes as evaluated.
+/// `(parent, Z, A, level)` the source writes as evaluated.
 #[allow(clippy::type_complexity)]
 fn place_levels(
     chain: &HashMap<String, ChainNuclide>,
@@ -1526,42 +1543,36 @@ fn place_levels(
 ) -> Result<
     (
         endf::radionuclide_production::IsomerTable,
-        HashMap<(i64, i64, i64), LevelPlacement>,
+        HashMap<(String, i64, i64, i64), endf::radionuclide_production::LevelPlacement>,
     ),
     Box<dyn Error>,
 > {
     use endf::radionuclide_production::{
-        complete_by_order, parse_placeholder, resolve_level, LevelRoute, ISOMER_ENERGY_TOLERANCE,
+        add_level, parse_placeholder, EvaluatedLevel, ISOMER_ENERGY_TOLERANCE,
     };
-    // Per product nuclide: the levels written as evaluated, with the energy
-    // their matching reads, and the levels the converter named, with their
-    // isomer.
-    let mut as_evaluated: BTreeMap<(i64, i64), BTreeMap<i64, Option<f64>>> = BTreeMap::new();
-    let mut named: BTreeMap<(i64, i64), BTreeMap<i64, i64>> = BTreeMap::new();
+    let mut as_evaluated: BTreeMap<(String, i64, i64), BTreeMap<i64, EvaluatedLevel>> =
+        BTreeMap::new();
     for batch in batches {
+        let nuclides = col::<StringArray>(batch, "nuclide")?;
         let targets = col::<StringArray>(batch, "target")?;
         let energy_col = col::<ListArray>(batch, "energy")?;
         let state_cols = BranchStateColumns::from_batch(batch)?;
         for i in 0..batch.num_rows() {
-            let target = targets.value(i);
+            let Some((z, a, lfs)) = parse_placeholder(targets.value(i)) else {
+                continue;
+            };
             let nodes = energy_col.value(i).len();
             let (states, _) = state_cols.row(i, nodes)?;
-            if let Some((z, a, lfs)) = parse_placeholder(target) {
+            add_level(
                 as_evaluated
-                    .entry((z, a))
-                    .or_default()
-                    .entry(lfs)
-                    .or_insert_with(|| level_match_energy(&states));
-            } else if let Ok((z, a, m)) = endf::zam(target)
-                && m > 0
-            {
-                for s in &states {
-                    named
-                        .entry((z as i64, a as i64))
-                        .or_default()
-                        .insert(s.lfs as i64, m as i64);
-                }
-            }
+                    .entry((nuclides.value(i).to_string(), z, a))
+                    .or_default(),
+                EvaluatedLevel {
+                    lfs,
+                    energy: level_match_energy(&states),
+                    half_life: states.first().and_then(|s| s.match_half_life),
+                },
+            );
         }
     }
     let isomers = if as_evaluated.is_empty() {
@@ -1570,63 +1581,14 @@ fn place_levels(
         isomer_table(chain)
     };
     let mut placements = HashMap::new();
-    for ((z, a), levels) in as_evaluated {
-        let mut placed = named.remove(&(z, a)).unwrap_or_default();
-        let mut unresolved = Vec::new();
-        for (&lfs, &energy) in &levels {
-            if let Some(&liso) = placed.get(&lfs) {
-                let route = LevelRoute::LevelIndex;
-                placements.insert(
-                    (z, a, lfs),
-                    LevelPlacement {
-                        liso: Some(liso),
-                        route,
-                    },
-                );
-                continue;
-            }
-            let resolved = resolve_level(z, a, lfs, energy, &isomers, ISOMER_ENERGY_TOLERANCE);
-            if resolved.route == LevelRoute::Unresolved {
-                unresolved.push(lfs);
-                continue;
-            }
-            if resolved.liso > 0 {
-                placed.insert(lfs, resolved.liso);
-            }
-            placements.insert(
-                (z, a, lfs),
-                LevelPlacement {
-                    liso: Some(resolved.liso),
-                    route: resolved.route,
-                },
-            );
-        }
-        if unresolved.is_empty() {
-            continue;
-        }
-        let metastable: Vec<i64> = isomers
-            .get(&(z, a))
-            .map(|t| t.keys().copied().filter(|&liso| liso > 0).collect())
-            .unwrap_or_default();
-        match complete_by_order(&placed, &unresolved, &metastable) {
-            Some(pairs) => {
-                for (lfs, liso) in pairs {
-                    let route = LevelRoute::IsomerOrder;
-                    placements.insert(
-                        (z, a, lfs),
-                        LevelPlacement {
-                            liso: Some(liso),
-                            route,
-                        },
-                    );
-                }
-            }
-            None => {
-                for lfs in unresolved {
-                    let route = LevelRoute::Unresolved;
-                    placements.insert((z, a, lfs), LevelPlacement { liso: None, route });
-                }
-            }
+    for ((parent, z, a), levels) in as_evaluated {
+        let placed = endf::radionuclide_production::place_levels(
+            &levels,
+            isomers.get(&(z, a)),
+            ISOMER_ENERGY_TOLERANCE,
+        );
+        for (lfs, placement) in placed {
+            placements.insert((parent.clone(), z, a, lfs), placement);
         }
     }
     Ok((isomers, placements))

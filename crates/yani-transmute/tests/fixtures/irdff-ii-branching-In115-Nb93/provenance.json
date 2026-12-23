@@ -1,7 +1,7 @@
 {
-  "converter": "yani-python 0.27.0 (core 4c80343ae30d57e33b2b1c8bb99f53338ac36f4e)",
-  "created_utc": "2026-11-13T18:21:56Z",
-  "data_version": "2026-11-13",
+  "converter": "nuclear-data-build, level_placements test build (yamc-and-yani #281)",
+  "created_utc": "2026-12-22T21:12:09Z",
+  "data_version": "2026-12-22",
   "decay_library": "irdff-ii",
   "library": "irdff-ii",
   "mf40_partner_unresolved": [],

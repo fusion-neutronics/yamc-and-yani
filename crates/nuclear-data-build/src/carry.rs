@@ -330,7 +330,8 @@ mod tests {
         .collect();
         serde_json::to_vec(&json!({
             "schema": MANIFEST_SCHEMA, "schema_version": 1,
-            "keyword": "endf-b8.1", "release": "2026-11-13", "format_version": 2,
+            "keyword": "endf-b8.1", "release": "2026-11-13",
+            "format_version": nuclear_data_schema::FORMAT_VERSION,
             "converters": converters, "provenance": provenance, "files": files,
         }))
         .unwrap()
@@ -460,9 +461,11 @@ mod tests {
             .replace("\"endf-b8.1\"", "\"jeff-4.0\"");
         refused(other.as_bytes(), "2026-11-29", "release of jeff-4.0");
 
-        let format = String::from_utf8(whole())
-            .unwrap()
-            .replace("\"format_version\":2", "\"format_version\":3");
+        let current = nuclear_data_schema::FORMAT_VERSION;
+        let format = String::from_utf8(whole()).unwrap().replace(
+            &format!("\"format_version\":{current}"),
+            &format!("\"format_version\":{}", current + 1),
+        );
         // Not a format this build reads, refused as the reader refuses it.
         assert!(plan_endf(format.as_bytes(), "2026-11-29").is_err());
 

@@ -25,6 +25,20 @@ use endf::data::sum_rule;
 /// double counts.
 pub const SYNTHETIC_MTS: [i32; 5] = [1, 3, 4, 27, 101];
 
+/// Whether a reaction is one of the partials the sums are built from.
+///
+/// Not a sum this module builds ([`SYNTHETIC_MTS`]), and not a redundant
+/// reaction that has no ENDF sum rule of its own. The converter makes those out
+/// of other reactions in the same file, so their parts are in the sums already:
+/// Li7's MT 33 (n,n't) is the sum of its MT 52 to 82 levels whose `LR` flag
+/// says they break up into a triton, and summing it beside those levels put
+/// Li7's (n,n't) into MT 3, and so into the transport total, twice. A
+/// redundant MT that has a sum rule stays (MT 16 beside its own MT 875 to
+/// 890), since [`covered_by_its_own_levels`] keeps it from being added twice.
+pub fn is_partial(mt: i32, redundant: bool) -> bool {
+    !SYNTHETIC_MTS.contains(&mt) && !(redundant && sum_rule(mt).is_none())
+}
+
 /// The MT numbers a fission column may hold.
 ///
 /// MT 18 is the total, 19 to 21 and 38 the first, second, third and fourth
@@ -411,6 +425,18 @@ mod tests {
         partials.insert(1, vec![999.0; n]);
         let out = synthesize(&partials, n);
         assert_eq!(out[&1], vec![14.0; n], "a stray MT 1 or 101 was summed in");
+    }
+
+    /// A sum the converter made from levels (Li7's MT 33 from its LR=33
+    /// levels) is not a partial; a redundant total with a sum rule still is.
+    #[test]
+    fn a_breakup_sum_is_not_a_partial() {
+        assert!(!is_partial(33, true), "MT 33 summed from levels");
+        assert!(is_partial(33, false), "MT 33 given by the evaluation");
+        assert!(is_partial(16, true), "MT 16 beside MT 875 to 890");
+        assert!(is_partial(52, false));
+        assert!(!is_partial(3, false));
+        assert!(!is_partial(1, true));
     }
 
     /// Fission comes from MT 18 where it exists, not from 18 and its partials.

@@ -1,12 +1,12 @@
 {
-  "converter": "yani-python 0.27.0 (core 4c80343ae30d57e33b2b1c8bb99f53338ac36f4e)",
-  "created_utc": "2026-11-13T20:07:59Z",
-  "data_version": "2026-11-13",
+  "converter": "nuclear-data-build, level_placements test build (yamc-and-yani #281)",
+  "created_utc": "2026-12-22T21:12:04Z",
+  "data_version": "2026-12-22",
   "decay_library": "endf-b8.1",
   "library": "endf-b8.1",
   "mf40_partner_unresolved": [],
   "mf40_states_placed_by_excitation": [
-    "Pb204 MT4: IZAP 82204 LFS 1 at 2185.8 keV is placed on Pb204_m1 by its excitation, MF=9 and MF=10 giving that IZAP and LFS no state"
+    "Pb204 MT4: IZAP 82204 LFS 1 at 2185.8 keV is placed on Pb204@L21 by its excitation, MF=9 and MF=10 giving that IZAP and LFS no state"
   ],
   "mf40_unmatched_states": [],
   "mf40_without_blocks": [],

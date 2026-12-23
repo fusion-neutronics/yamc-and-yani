@@ -418,7 +418,7 @@ pprint.pprint(report, sort_dicts=False)
 ```text
 {'keyword': 'irdff-ii',
  'release': '2026-10-12.1',
- 'format_version': 2,
+ 'format_version': 3,
  'manifest_sha256': '547003e2d63c167978be82915986206c581af7373c6f71ca0bb78732a1e182c5',
  'file_count': 3,
  'total_bytes': 6508798,

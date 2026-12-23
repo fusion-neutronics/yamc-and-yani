@@ -38,7 +38,7 @@ def test_photonuclear_conversion_and_readback(photonuclear_input, tmp_path):
     assert all(count > 0 for count in summary["energy_points"].values())
     marker = json.loads((folder / "version.json").read_text())
     assert marker["particle"] == "photonuclear"
-    assert marker["format_version"] == 2
+    assert marker["format_version"] == 3
     assert marker["data_version"] == "2026-10-18-test"
     assert marker["created_utc"] == "2026-10-18T00:00:00Z"
     assert not (folder / "element.arrow").exists()

@@ -157,7 +157,8 @@ pub fn format_version_is_readable(dir: &std::path::Path) -> bool {
     let Some(found) = marker.get("format_version").and_then(|v| v.as_i64()) else {
         return true;
     };
-    found == i64::from(nuclear_data_schema::FORMAT_VERSION)
+    u32::try_from(found)
+        .is_ok_and(|v| yamc_nuclide::storage::release::SUPPORTED_FORMAT_VERSIONS.contains(&v))
 }
 
 /// Whether the fixture for `nuclide` is cached, as a directory of sections.

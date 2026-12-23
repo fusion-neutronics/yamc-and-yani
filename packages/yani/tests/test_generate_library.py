@@ -77,7 +77,7 @@ def test_carrying_from_another_library_is_refused(tmp_path):
     manifest = tmp_path / "manifest.json"
     manifest.write_text(
         '{"schema": "yamc-data-manifest", "schema_version": 1, "keyword": "jeff-4.0", '
-        '"release": "2026-11-13", "format_version": 2, "files": []}'
+        '"release": "2026-11-13", "format_version": 3, "files": []}'
     )
     root = tmp_path / "endf-b8.1"
     with pytest.raises(RuntimeError, match="release of jeff-4.0"):

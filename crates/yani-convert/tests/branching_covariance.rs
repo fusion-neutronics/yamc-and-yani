@@ -150,9 +150,9 @@ fn mf40_is_written_beside_branching_for_nb93() {
     let blocks = read_back(&dir);
     for (mt, reaction, target) in [
         (4, "(n,n')", "Nb93"),
-        (4, "(n,n')", "Nb93_m1"),
+        (4, "(n,n')", "Nb93@L1"),
         (16, "(n,2n)", "Nb92"),
-        (16, "(n,2n)", "Nb92_m1"),
+        (16, "(n,2n)", "Nb92@L1"),
     ] {
         let of: Vec<_> = blocks
             .iter()
@@ -184,8 +184,16 @@ fn mf40_is_written_beside_branching_for_nb93() {
             assert_eq!(b.target1.as_deref(), Some(target));
             assert_eq!(b.block.xlfs1, b.lfs as f64);
             assert!(b.is_self_block() && !b.is_cross_material());
-            // One state per target, so the branching.arrow curve is its own.
-            assert!(b.energy.is_none() && b.values.is_none());
+            // Each reaction gives its product two states, which a run sums
+            // into one curve where its decay data sends the level to the
+            // ground state, so each block carries its state's own curve.
+            let row = out
+                .rows
+                .iter()
+                .find(|r| r.reaction == reaction && r.target == target)
+                .expect("the state's row");
+            assert_eq!(b.energy.as_ref(), Some(&row.energy));
+            assert_eq!(b.values.as_ref(), Some(&row.values));
         }
     }
     let stats = &out.stats;
@@ -329,7 +337,7 @@ fn a_cross_state_lb6_block_round_trips() {
     assert_eq!((b.block.mt1, b.block.xmf1, b.block.xlfs1), (4, 10.0, 1.0));
     assert_ne!(b.block.xlfs1, b.lfs as f64);
     assert_eq!(b.target.as_deref(), Some("Nb93"));
-    assert_eq!(b.target1.as_deref(), Some("Nb93_m1"));
+    assert_eq!(b.target1.as_deref(), Some("Nb93@L1"));
     // MF=33's helper takes no MF=40 partner for a cross section, so it is no
     // self block there; MF=40's compares XLFS1 with LFS and is not one either.
     assert!(!b.block.is_diagonal());
@@ -468,14 +476,14 @@ fn a_rebuild_without_mf40_removes_a_stale_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Two MF=10 states resolving to one target are summed in `branching.arrow`,
-/// so each state's block carries that state's own partial; a target one state
-/// makes carries none.
+/// A run sums two states of one product into one curve where its decay data
+/// places a level on the other's state, so each state's block carries that
+/// state's own partial wherever its reaction gives the product another state.
 ///
-/// With no decay file for Nb92's isomer both (n,2n) levels land on Nb92, the
-/// isomer being unknown to the table, while Nb93_m1 stays a single state.
+/// With no decay file for Nb92's isomer, a run sends the (n,2n) isomer to
+/// Nb92 and sums it with the ground state's partial.
 #[test]
-fn merged_targets_carry_their_own_curve() {
+fn a_state_a_run_may_sum_carries_its_own_curve() {
     let nb93 = material(&text(NB93));
     let decay = vec![material(&text(fixture!("dec-041_Nb_093m1.endf.xz")))];
     let out = extract(std::slice::from_ref(&nb93), &decay);
@@ -488,7 +496,8 @@ fn merged_targets_carry_their_own_curve() {
     assert_eq!(n2n.len(), 2, "one sub-subsection per state");
     let production = endf::radionuclide_production::radionuclide_production(&nb93);
     for row in n2n {
-        assert_eq!(row.target.as_deref(), Some("Nb92"));
+        let target = if row.lfs == 0 { "Nb92" } else { "Nb92@L1" };
+        assert_eq!(row.target.as_deref(), Some(target));
         let state = production[&16]
             .iter()
             .find(|s| s.lfs == row.lfs)
@@ -501,28 +510,20 @@ fn merged_targets_carry_their_own_curve() {
         assert_eq!(row.values.as_ref(), Some(&values), "LFS {}", row.lfs);
         assert_eq!(row.quantity.as_deref(), Some("cross_section"));
     }
-    let isomer = out
-        .covariance
-        .iter()
-        .find(|r| r.target.as_deref() == Some("Nb93_m1"))
-        .expect("the (n,n') isomer");
-    assert!(isomer.energy.is_none() && isomer.values.is_none());
-    // Its curve is not merged, but which of the target's curves it is still
-    // is written.
-    assert_eq!(isomer.quantity.as_deref(), Some("cross_section"));
 
-    // And the reader keeps the null a null.
+    // And the reader keeps each curve.
     let dir = scratch("merged");
     write_branching_covariance(&out.covariance, &dir).expect("writes");
     let blocks = read_back(&dir);
-    assert!(blocks
-        .iter()
-        .filter(|b| b.reaction.as_deref() == Some("(n,2n)"))
-        .all(|b| b.energy.is_some() && b.values.is_some()));
-    assert!(blocks
-        .iter()
-        .filter(|b| b.target.as_deref() == Some("Nb93_m1"))
-        .all(|b| b.energy.is_none() && b.values.is_none()));
+    for b in &blocks {
+        let written = out
+            .covariance
+            .iter()
+            .find(|r| r.mt == b.block.mt && r.lfs == b.lfs as i64)
+            .expect("written");
+        assert_eq!(b.energy, written.energy);
+        assert_eq!(b.values, written.values);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -557,11 +558,14 @@ fn an_mf40_state_matches_mf10_by_excitation_when_lfs_differs() {
         .expect("the renumbered state is written");
     assert_eq!(
         row.target.as_deref(),
-        Some("Nb92_m1"),
+        Some("Nb92@L1"),
         "matched by its 135.5 keV excitation"
     );
-    assert_eq!(row.target1.as_deref(), Some("Nb92_m1"));
-    assert!(row.energy.is_none(), "still one state per target");
+    assert_eq!(row.target1.as_deref(), Some("Nb92@L1"));
+    assert!(
+        row.energy.is_some(),
+        "its own partial, which a run may sum with the ground state's"
+    );
     // The self block names the state by its own subsection's label, so MF=10
     // having no level 7 leaves nothing to choose between; that the label is
     // not MF=10's number for the level is on record with the placement.
@@ -573,7 +577,7 @@ fn an_mf40_state_matches_mf10_by_excitation_when_lfs_differs() {
     assert_eq!(
         out.stats.mf40_states_placed_by_excitation,
         [
-            "Nb93 MT16: IZAP 41092 LFS 7 at 135.5 keV is placed on Nb92_m1 by its \
+            "Nb93 MT16: IZAP 41092 LFS 7 at 135.5 keV is placed on Nb92@L1 by its \
           excitation, MF=9 and MF=10 giving that IZAP and LFS no state"
         ]
     );
@@ -603,7 +607,7 @@ fn a_partner_level_with_no_mf40_state_is_unresolved() {
         .iter()
         .find(|r| r.mt == 4 && r.lfs == 1)
         .expect("the (n,n') isomer");
-    assert_eq!(row.target.as_deref(), Some("Nb93_m1"));
+    assert_eq!(row.target.as_deref(), Some("Nb93@L1"));
     assert_eq!(row.target1, None);
 }
 
@@ -654,7 +658,7 @@ fn a_partner_level_the_two_numberings_disagree_on_is_unresolved() {
         ]
     );
     let row = isomer_row(&out);
-    assert_eq!(row.target.as_deref(), Some("Nb93_m1"));
+    assert_eq!(row.target.as_deref(), Some("Nb93@L1"));
     assert_eq!(row.target1, None);
 
     let tape = text(NB93);
@@ -706,12 +710,12 @@ fn a_partner_level_the_two_numberings_disagree_on_is_unresolved() {
     };
     assert_eq!(mt16(1).target, None);
     assert_eq!(mt16(1).target1, None);
-    assert_eq!(mt16(7).target.as_deref(), Some("Nb92_m1"));
-    assert_eq!(mt16(7).target1.as_deref(), Some("Nb92_m1"));
+    assert_eq!(mt16(7).target.as_deref(), Some("Nb92@L1"));
+    assert_eq!(mt16(7).target1.as_deref(), Some("Nb92@L1"));
     assert_eq!(
         out.stats.mf40_states_placed_by_excitation,
         [
-            "Nb93 MT16: IZAP 41092 LFS 7 at 135.5 keV is placed on Nb92_m1 by its \
+            "Nb93 MT16: IZAP 41092 LFS 7 at 135.5 keV is placed on Nb92@L1 by its \
           excitation, MF=9 and MF=10 giving that IZAP and LFS no state"
         ]
     );
@@ -851,7 +855,7 @@ fn an_mt1_of_zero_leaves_the_partner_unresolved() {
         .find(|r| r.reaction.as_deref() == Some("(n,2n)") && r.lfs == 1)
         .expect("the (n,2n) isomer");
     assert_eq!(row.subsection.mt1, 0);
-    assert_eq!(row.target.as_deref(), Some("Nb92_m1"));
+    assert_eq!(row.target.as_deref(), Some("Nb92@L1"));
     assert_eq!(row.target1, None);
 }
 
@@ -894,8 +898,8 @@ fn tape_values_are_written_literally() {
     assert_eq!(b.block.mat, NB93_MAT);
     assert!(!b.block.is_cross_material());
     assert!(!b.is_cross_material() && b.is_self_block());
-    assert_eq!(b.target.as_deref(), Some("Nb93_m1"));
-    assert_eq!(b.target1.as_deref(), Some("Nb93_m1"));
+    assert_eq!(b.target.as_deref(), Some("Nb93@L1"));
+    assert_eq!(b.target1.as_deref(), Some("Nb93@L1"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1049,7 +1053,7 @@ fn a_partner_outside_this_mf10_has_no_target() {
         .expect("the (n,n') isomer");
     assert_eq!(foreign.block.mat1, 2625);
     assert!(foreign.is_cross_material() && !foreign.is_self_block());
-    assert_eq!(foreign.target.as_deref(), Some("Nb93_m1"));
+    assert_eq!(foreign.target.as_deref(), Some("Nb93@L1"));
     assert_eq!(foreign.target1, None);
     let mf3 = blocks
         .iter()
@@ -1057,7 +1061,7 @@ fn a_partner_outside_this_mf10_has_no_target() {
         .expect("the (n,2n) isomer");
     assert_eq!(mf3.block.xmf1, 3.0);
     assert!(!mf3.is_cross_material() && !mf3.is_self_block());
-    assert_eq!(mf3.target.as_deref(), Some("Nb92_m1"));
+    assert_eq!(mf3.target.as_deref(), Some("Nb92@L1"));
     assert_eq!(mf3.target1, None);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1134,9 +1138,9 @@ fn a_section_without_a_product_state_is_listed_with_its_head() {
 /// A state MF=9 gives as a yield has no MF=10 partial, and is counted. Here
 /// MF=40 MT 16 becomes MT 102, its ground state IZAP 41094 at the Q value of
 /// Nb93's MF=9 capture yield to Nb94. The decay fixtures have no Nb94 isomer,
-/// so MF=9's 40.9 keV level lands on Nb94 too and `branching.arrow` carries
-/// the two yields summed: the row then carries the state's own yield, since
-/// a relative covariance of one state is weighted by its own partial.
+/// so a run sends MF=9's 40.9 keV level to Nb94 too and sums the two yields:
+/// the row carries the state's own yield, since a relative covariance of one
+/// state is weighted by its own partial.
 #[test]
 fn a_state_on_a_merged_mf9_yield_carries_its_own_yield() {
     let tape = text(NB93);
@@ -1183,13 +1187,19 @@ fn a_state_on_a_merged_mf9_yield_carries_its_own_yield() {
     assert_eq!(row.energy.as_ref(), Some(&energy));
     assert_eq!(row.values.as_ref(), Some(&values));
     assert_eq!(row.quantity.as_deref(), Some("yield"));
-    let merged = out
+    let ground = out
         .rows
         .iter()
         .find(|r| r.reaction == "(n,gamma)" && r.target == "Nb94")
-        .expect("the merged capture row");
-    assert_eq!(merged.quantity, "yield");
-    assert_ne!(merged.values, values, "branching.arrow has the sum");
+        .expect("the capture ground row");
+    assert_eq!(ground.quantity, "yield");
+    assert_eq!(ground.values, values);
+    assert!(
+        out.rows
+            .iter()
+            .any(|r| r.reaction == "(n,gamma)" && r.target == "Nb94@L1"),
+        "the level a run sums with it is written as evaluated"
+    );
 
     let dir = scratch("merged-yield");
     write_branching_covariance(&out.covariance, &dir).expect("writes");

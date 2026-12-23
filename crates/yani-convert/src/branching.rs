@@ -34,9 +34,7 @@ use arrow_array::builder::{
 };
 use endf::function::Tabulated1D;
 use endf::mf::covariance::{Mf33Subsection, Mf40, Mf40Subsection};
-use endf::radionuclide_production::{
-    LevelRoute, RadionuclideProduction, ISOMER_ENERGY_RELATIVE_TOLERANCE,
-};
+use endf::radionuclide_production::{LevelRoute, RadionuclideProduction};
 use endf::Material;
 use yamc_convert::covariance::narrow;
 use yamc_convert::sections::ints;
@@ -97,7 +95,9 @@ pub struct StateFacts {
     /// Whether the same MT and file (MF=9 or MF=10) also list the ground state
     /// (LFS = 0) of the same product. A list without it gives isomers only.
     pub list_complete: bool,
-    /// How the level was matched to the row's target.
+    /// How the level was matched to the row's target: `ground` for the
+    /// ground state, and `as_evaluated` for an excited level, which the row
+    /// names by its level number for a run to place.
     pub level_route: LevelRoute,
     /// The level's excitation energy in eV, as
     /// [`RadionuclideProduction::excitation_energy`] reads it: MF=8's ELFS,
@@ -108,15 +108,23 @@ pub struct StateFacts {
     /// state it (JENDL-5's Cd116 MT=107 writes ELFS = 0.0), and a negative
     /// value is a sentinel (TENDL-2017's Pu237 MT=44 writes -2^31).
     pub level_energy: f64,
-    /// `level_energy` less the excitation energy of the state the level was
-    /// booked to (zero for the ground state), in eV. `None` when that isomer's
-    /// energy is unknown to the decay data, or when `level_energy` is not a
+    /// `level_energy` less the excitation energy of the state the library's
+    /// own decay data places the level on (zero for the ground state), in eV.
+    /// `None` for a library without decay data, a level it places on no
+    /// state, an isomer of unknown energy, or a `level_energy` that is not a
     /// stated energy (zero for an excited level, or negative).
     pub level_energy_difference: Option<f64>,
     /// The level's excitation energy as the level matching reads it (see
     /// [`RadionuclideProduction::excitation_energy`]):
     /// what a run matches a level written as evaluated against.
     pub match_energy: Option<f64>,
+    /// Half-life in seconds of the isomer the library's own decay data
+    /// matches the level to by energy: what a run on other decay data names
+    /// the level's state by, after an energy match of its own (see
+    /// `endf::radionuclide_production::place_levels`). `None` for the ground
+    /// state, for a library without decay data, and for a level its decay
+    /// data places on no isomer or places other than by energy.
+    pub match_half_life: Option<f64>,
     /// The evaluation's own MF=3 for `mt`, as stated. `None` when the file
     /// has no MF=3 section for that MT, even where it gives the same total
     /// through component MTs. Shared between the states of one MT, since a
@@ -209,24 +217,18 @@ fn level_energy_difference(lfs: i64, level_energy: f64, booked: Option<f64>) -> 
     booked.filter(|_| stated).map(|e| level_energy - e)
 }
 
-/// How far a level lies from the isomer it was booked to, when that is
-/// further than either energy pass of `resolve_level` would accept: more than
-/// `tol_ev`, and more than [`ISOMER_ENERGY_RELATIVE_TOLERANCE`] of the
-/// isomer's energy. `None` when it is within them, or either energy is
-/// unknown.
+/// How far a level lies from the isomer it was paired with, when that is
+/// more than `tol_ev`: further than an energy match accepts. `None` when it is
+/// within it, or either energy is unknown.
 ///
-/// A level booked to a nuclide's only isomer reaches that route because the
-/// energy passes found nothing, so where both energies are known it is
-/// always this far off. It is checked here rather than assumed, so a change
-/// to those passes cannot quietly drop a level from the report. The booking
-/// stands (the evaluation says the level is excited and there is
-/// one isomer to take it), but a level hundreds of keV from the isomer may
-/// well cascade to ground instead, so it is said rather than recorded only
-/// as a difference: ENDF/B-VIII.1's Pt194 (n,d) level at 930 keV, booked to
-/// Ir193_m1 850 keV below it, is one.
+/// A level paired by order is right where two level schemes agree on the
+/// order of a nuclide's isomers and disagree on their energies, but hundreds
+/// of keV off it may as well be a level that cascades to the ground state, so
+/// it is said rather than recorded only as a difference: ENDF/B-VIII.1's Pt194
+/// (n,d) level at 930 keV, paired with Ir193_m1 850 keV below it, is one.
 fn far_from_isomer(excitation_energy: Option<f64>, e_iso: Option<f64>, tol_ev: f64) -> Option<f64> {
     let d = excitation_energy? - e_iso?;
-    (d.abs() > tol_ev && d.abs() > ISOMER_ENERGY_RELATIVE_TOLERANCE * e_iso?).then_some(d)
+    (d.abs() > tol_ev).then_some(d)
 }
 
 /// The interpolation law of the bin from point `bin` to the next: that of the
@@ -287,9 +289,10 @@ pub struct BranchingCovarianceRow {
     /// states: (`mt`, `lfs`, `mt1`, `xlfs1`) does.
     pub target1: Option<String>,
     /// This state's own curve, linearized exactly as `branching.arrow` has it,
-    /// only when several states resolved to `target` in the same `quantity`
-    /// and `branching.arrow` carries their sum: its MF=10 partial, or for a
-    /// state MF=9 gives, its yield.
+    /// only when the reaction gives the state's product several states in the
+    /// same `quantity`, which `branching.arrow` sums where they share a
+    /// target and a run sums where it places a level on another's state: its
+    /// MF=10 partial, or for a state MF=9 gives, its yield.
     pub energy: Option<Vec<f64>>,
     pub values: Option<Vec<f64>>,
     /// `"cross_section"` or `"yield"`, as in `branching.arrow`: which of
@@ -537,20 +540,23 @@ pub struct BranchingStats {
     pub parents_with_data: usize,
     pub linearized_curves: usize,
     pub merged_duplicate_groups: usize,
+    /// The excited states rows were written to, each by its as-evaluated
+    /// name (`Ir194@L38`), which a run places on its own decay data's
+    /// isomers.
     pub metastable_targets: Vec<String>,
-    /// How many excited production levels each route of
-    /// `endf::radionuclide_production::resolve_level` accounted for, by the
-    /// route's label. A rebuild against another decay library, or a newer
-    /// TENDL, shows up here as levels moving from `energy` to `level_index`
-    /// or `unresolved`, which is the regression the plain counts above hide.
+    /// How many excited production levels the library's own decay data
+    /// places by each route of `endf::radionuclide_production::place_levels`,
+    /// by the route's label, or `as_evaluated` for a library without decay
+    /// data. A rebuild against another decay library, or a newer TENDL, shows
+    /// up here as levels moving from `energy` to `isomer_order` or
+    /// `unresolved`, which is the regression the plain counts above hide.
     pub level_routes: BTreeMap<String, usize>,
-    /// The levels worth a look, one line each: unresolved and so taken as
-    /// ground, excited but taken as ground because the decay data has no
-    /// isomer for the product, matched only by the looser energy pass,
-    /// matched by energy while the level index pointed at another isomer, or
-    /// taken as a nuclide's only isomer while further from it than either
-    /// energy pass accepts. Every excited level that ends up at ground is
-    /// here.
+    /// The levels worth a look as the library's own decay data places them,
+    /// one line each: those it sends to the ground state (no isomer for the
+    /// product, or left over below every isomer), those left over above an
+    /// isomer and so of unknown fate, and those paired by order with an
+    /// isomer further from them than the energy tolerance. Every excited
+    /// level the library's own decay data ends at ground is here.
     pub flagged_levels: Vec<String>,
     /// The reactions whose partials do not reconstruct their total within
     /// [`PARTIAL_SUM_TOLERANCE`], one line each with the worst point. yani
@@ -825,6 +831,9 @@ pub struct Extracted {
 /// One MF=9 or MF=10 state of an evaluation, as the MF=40 match needs it.
 struct ProductionState {
     target: String,
+    /// The product nuclide's ground-state name, which every state of the
+    /// product shares: a run can sum any of them into one curve.
+    product: String,
     /// The state's own curve as `branching.arrow` has it before merging, and
     /// which quantity that is: the linearized MF=10 partial where the state
     /// has one, else its linearized MF=9 yield.
@@ -869,8 +878,9 @@ impl BranchingExtractor {
         let mut out = BranchingPartial::default();
         let (rows, stats, metastable) = (&mut out.rows, &mut out.stats, &mut out.metastable);
         // Every state's resolved target and curve, for the MF=40 match below,
-        // and how many states each (kind, target, quantity) sums, across every
-        // MT of the evaluation, as `merge_duplicates` sums them.
+        // and how many states of each (kind, product, quantity) there are,
+        // across every MT of the evaluation: any two of them can end up summed
+        // in one curve, by `merge_duplicates` or by a run's placement.
         let mut states_by_mt: BTreeMap<i32, BTreeMap<(i64, i64), ProductionState>> =
             BTreeMap::new();
         let mut summed: BTreeMap<(String, String, &'static str), usize> = BTreeMap::new();
@@ -890,6 +900,43 @@ impl BranchingExtractor {
         let production = endf::radionuclide_production::radionuclide_production(material);
         let normalisation = normalisation_block(material);
         let mut emitted_any = false;
+
+        // What the library's own decay data makes of each product's levels,
+        // placed per product as a run places them, for the report and for the
+        // half-life each level carries. A library without decay data places
+        // nothing here.
+        let mut own_placements: BTreeMap<
+            (i64, i64),
+            BTreeMap<i64, endf::radionuclide_production::LevelPlacement>,
+        > = BTreeMap::new();
+        if !isomers.is_empty() {
+            let mut levels: BTreeMap<
+                (i64, i64),
+                BTreeMap<i64, endf::radionuclide_production::EvaluatedLevel>,
+            > = BTreeMap::new();
+            for (mt, states) in &production {
+                if !mt2type.contains_key(&(*mt as i64)) {
+                    continue;
+                }
+                for s in states {
+                    if let Some((z, a)) = s.nuclide() {
+                        endf::radionuclide_production::add_level(
+                            levels.entry((z, a)).or_default(),
+                            endf::radionuclide_production::EvaluatedLevel {
+                                lfs: s.lfs,
+                                energy: s.excitation_energy(),
+                                half_life: None,
+                            },
+                        );
+                    }
+                }
+            }
+            for (za, levels) in levels {
+                let placed =
+                    endf::radionuclide_production::place_levels(&levels, isomers.get(&za), tol_ev);
+                own_placements.insert(za, placed);
+            }
+        }
 
         for (mt, states) in &production {
             // MT=5 names no reaction here: its products, isomers included
@@ -928,94 +975,82 @@ impl BranchingExtractor {
                         .push(format!("{parent} MT{mt} level {}: {why}", s.lfs));
                     continue;
                 };
-                // A library with no decay data of its own has nothing to name
-                // an excited level's isomer by: the level is written as the
-                // evaluation gives it, and a run names it against the decay
-                // data it is given. Matching it against another library's
-                // decay data here would build that library into this one. A
-                // level the library's own decay data does not place is written
-                // the same way, for the run to place with the other levels of
-                // its nuclide (by order, or as a product of unknown fate),
-                // never booked onto the ground state here.
-                let own = (!isomers.is_empty() || s.lfs == 0).then(|| {
-                    endf::radionuclide_production::resolve_level(
-                        z,
-                        a,
-                        s.lfs,
-                        s.excitation_energy(),
-                        isomers,
-                        tol_ev,
-                    )
-                });
-                let unplaced = own.is_some_and(|r| r.route == LevelRoute::Unresolved);
-                if unplaced {
-                    let at = match s.excitation_energy() {
-                        Some(e) => format!("at {:.1} keV", e / 1.0e3),
-                        None => "with no excitation energy".to_string(),
-                    };
-                    stats.flagged_levels.push(format!(
-                        "{parent} MT{mt} -> {}: level {} {at}, unplaced by this \
-                         library's decay data, written as evaluated",
-                        endf::radionuclide_production::placeholder(z, a, s.lfs),
-                        s.lfs
-                    ));
-                }
-                let as_evaluated = s.lfs > 0 && (own.is_none() || unplaced);
-                let resolved = match own {
-                    Some(resolved) if !as_evaluated => resolved,
-                    _ => endf::radionuclide_production::ResolvedLevel {
-                        liso: 0,
-                        route: LevelRoute::AsEvaluated,
-                        conflicting_liso: None,
-                    },
-                };
-                let liso = resolved.liso;
-                let target = if as_evaluated {
+                // Every excited level is written as the evaluation gives it,
+                // and a run places it against the decay data it is given
+                // (`place_levels`), so a run on any decay library places it by
+                // the same rule. What the library's own decay data makes of it
+                // is reported here, and its half-life written with the level.
+                let own = own_placements
+                    .get(&(z, a))
+                    .and_then(|levels| levels.get(&s.lfs));
+                let target = if s.lfs > 0 {
                     endf::radionuclide_production::placeholder(z, a, s.lfs)
                 } else {
-                    endf::gnds_name(z as u32, a as u32, liso as u32)
+                    endf::gnds_name(z as u32, a as u32, 0)
+                };
+                let route = if s.lfs > 0 {
+                    LevelRoute::AsEvaluated
+                } else {
+                    LevelRoute::Ground
                 };
                 // The tape's own value, kept as a fact: MF=8's ELFS where it
                 // gives one and QM - QI otherwise. excitation_energy() reads
                 // it (an unstated excited level is None there), which is not
                 // what this column records.
                 let level_energy = s.elfs.unwrap_or(s.qm - s.qi);
-                let booked_energy = if as_evaluated {
-                    None
-                } else if liso == 0 {
-                    Some(0.0)
-                } else {
+                let own_isomer = own.and_then(|p| p.liso).and_then(|liso| {
                     isomers
                         .get(&(z, a))
                         .and_then(|table| table.get(&liso))
-                        .and_then(|isomer| isomer.e_iso)
+                        .filter(|_| liso > 0)
+                        .map(|isomer| (liso, isomer))
+                });
+                // Against the state the library's own decay data places the
+                // level on, the ground state's energy being zero.
+                let booked = match (s.lfs, own.map(|p| p.liso)) {
+                    (0, _) | (_, Some(Some(0))) => Some(0.0),
+                    _ => own_isomer.and_then(|(_, isomer)| isomer.e_iso),
                 };
-                let level_energy_difference =
-                    level_energy_difference(s.lfs, level_energy, booked_energy);
-                if liso > 0 || as_evaluated {
+                let level_energy_difference = level_energy_difference(s.lfs, level_energy, booked);
+                // Only an energy match names the state firmly enough to carry
+                // to other decay data: a level its own decay data could place
+                // only by order or by its number carries nothing.
+                let match_half_life = own_isomer
+                    .filter(|_| own.is_some_and(|p| p.route == LevelRoute::Energy))
+                    .and_then(|(_, isomer)| isomer.half_life);
+                if s.lfs > 0 {
                     metastable.insert(target.clone());
-                }
-                if s.lfs > 0 && !as_evaluated {
+                    let route = own.map_or(LevelRoute::AsEvaluated, |p| p.route);
                     *stats
                         .level_routes
-                        .entry(resolved.route.label().to_string())
+                        .entry(route.label().to_string())
                         .or_insert(0) += 1;
-                    let why = match (resolved.route, resolved.conflicting_liso) {
-                        (LevelRoute::NoIsomers, _) => {
-                            Some("no isomer in the decay data, taken as ground".to_string())
+                }
+                if let Some(own) = own.filter(|_| s.lfs > 0) {
+                    let booked = own_isomer.and_then(|(_, isomer)| isomer.e_iso);
+                    let why = match own.route {
+                        LevelRoute::NoIsomers => {
+                            Some("no isomer in the decay data, so the ground state".to_string())
                         }
-                        (LevelRoute::NearEnergy, _) => {
-                            Some("matched by energy only within a tenth".to_string())
+                        LevelRoute::BelowIsomers => {
+                            Some("left over below every isomer, so the ground state".to_string())
                         }
-                        (LevelRoute::SingleIsomer, _) => {
-                            far_from_isomer(s.excitation_energy(), booked_energy, tol_ev).map(|d| {
-                                format!("taken as the only isomer, {:+.1} keV from it", d / 1.0e3)
+                        LevelRoute::Unresolved => {
+                            Some("left over above an isomer, a product of unknown fate".to_string())
+                        }
+                        LevelRoute::IsomerOrder => {
+                            far_from_isomer(s.excitation_energy(), booked, tol_ev).map(|d| {
+                                format!(
+                                    "paired by order with {}, {:+.1} keV from it",
+                                    endf::gnds_name(
+                                        z as u32,
+                                        a as u32,
+                                        own.liso.unwrap_or(0) as u32
+                                    ),
+                                    d / 1.0e3
+                                )
                             })
                         }
-                        (_, Some(other)) => Some(format!(
-                            "level index points at {}",
-                            endf::gnds_name(z as u32, a as u32, other as u32)
-                        )),
                         _ => None,
                     };
                     if let Some(why) = why {
@@ -1052,14 +1087,18 @@ impl BranchingExtractor {
                     lines.push(format!(
                         "LFS {} -> {target} (LMF {lmf}, {}, {difference})",
                         s.lfs,
-                        resolved.route.label()
+                        own.map_or(route, |p| p.route).label()
                     ));
                     *all_complete &= list_complete;
                     // The cross section comes second, so it is the curve of a
                     // state that gives both.
                     curve = Some((quantity, energy.clone(), values.clone()));
                     *summed
-                        .entry((rtype.clone(), target.clone(), quantity))
+                        .entry((
+                            rtype.clone(),
+                            endf::gnds_name(z as u32, a as u32, 0),
+                            quantity,
+                        ))
                         .or_insert(0) += 1;
                     rows.push(BranchingRow {
                         nuclide: parent.clone(),
@@ -1073,10 +1112,11 @@ impl BranchingExtractor {
                             lfs: s.lfs,
                             lmf: s.lmf,
                             list_complete,
-                            level_route: resolved.route,
+                            level_route: route,
                             level_energy,
                             level_energy_difference,
                             match_energy: s.excitation_energy(),
+                            match_half_life,
                             mf3: mf3.clone(),
                         }],
                         normalisation: normalisation.clone(),
@@ -1087,6 +1127,7 @@ impl BranchingExtractor {
                     (s.zap, s.lfs),
                     ProductionState {
                         target,
+                        product: endf::gnds_name(z as u32, a as u32, 0),
                         curve,
                         excitation: s.excitation_energy(),
                     },
@@ -1171,7 +1212,7 @@ impl BranchingExtractor {
                     section
                         .subsections
                         .iter()
-                        .map(|sub| match_mf40_state(sub, mt, meta.za, states, isomers, tol_ev))
+                        .map(|sub| match_mf40_state(sub, mt, meta.za, states, tol_ev))
                         .collect()
                 } else {
                     vec![Err(UnplacedState::NoChainKind); section.subsections.len()]
@@ -1233,13 +1274,15 @@ impl BranchingExtractor {
                         sub.qm, sub.qi, sub.izap, sub.lfs
                     ));
                 }
-                // The state's own curve, when `branching.arrow` carries it
-                // summed with another state's.
+                // The state's own curve, when the reaction gives its product
+                // another state in the same quantity: `branching.arrow` sums
+                // the two where they share a target, and a run sums them where
+                // its decay data places a level on the other's state.
                 let own_curve = rtype
                     .zip(state.and_then(|state| state.curve.as_ref().map(|c| (state, c))))
                     .filter(|(rtype, (state, (quantity, ..)))| {
                         summed
-                            .get(&((*rtype).clone(), state.target.clone(), *quantity))
+                            .get(&((*rtype).clone(), state.product.clone(), *quantity))
                             .is_some_and(|&n| n > 1)
                     })
                     .map(|(_, (_, curve))| curve.clone());
@@ -1431,19 +1474,14 @@ impl BranchingExtractor {
 /// the two states' excitations agree within `tol_ev`. The two files need not
 /// number a level alike, though: ENDF/B-VIII.1 Pb204 MT4 gives
 /// the 2.186 MeV isomer as LFS=21 in MF=10 and LFS=1 in MF=40, with the same
-/// QI. So failing that, the state is resolved through the isomer table from
-/// its own QM - QI, as the rows are, and matched by the chain nuclide it lands
-/// on, among the states of that nuclide within `tol_ev` of the state's own
-/// excitation: `resolve_level` can land on a nuclide by level index, or by a
-/// lone isomer, with no regard to energy, and a state at another level is not
-/// this one's partial. The match must be the only one: when several levels of
-/// that nuclide sit within `tol_ev`, picking the nearest would be a guess at
+/// QI. So failing that, it is matched by energy among the states of the same
+/// product within `tol_ev` of its own excitation. The match must be the only
+/// one: when several levels of that product sit within `tol_ev`, picking the
+/// nearest would be a guess at
 /// which partial weights the covariance, so the state is left unplaced, and
 /// so is one with none, each counted as such. The fallback never crosses
 /// between ground and excited: an MF=40 state at LFS 0 is matched only to an
-/// MF=9 or MF=10 state at LFS 0 and an excited one only to an excited one, so
-/// a low excited level of a product with no isomer in the decay data is not
-/// put on the ground partial because both resolve to the ground nuclide.
+/// MF=9 or MF=10 state at LFS 0 and an excited one only to an excited one.
 /// A state at LFS 0 is taken at zero excitation whatever its QM - QI, as
 /// excitation_energy takes MF=9 and MF=10 grounds.
 /// An excited state whose QM - QI is not positive states no energy, the same
@@ -1460,7 +1498,6 @@ fn match_mf40_state<'a>(
     mt: i32,
     za: i64,
     states: &'a BTreeMap<(i64, i64), ProductionState>,
-    isomers: &endf::radionuclide_production::IsomerTable,
     tol_ev: f64,
 ) -> Mf40Match<'a> {
     let izap = mf40_zap(sub, mt, za);
@@ -1478,27 +1515,9 @@ fn match_mf40_state<'a>(
     if let Some(state) = states.get(&(izap, sub.lfs)).filter(|state| near(state)) {
         return Ok(state);
     }
-    let (z, a) = (izap / 1000, izap % 1000);
-    let resolved = endf::radionuclide_production::resolve_level(
-        z,
-        a,
-        sub.lfs,
-        Some(excitation),
-        isomers,
-        tol_ev,
-    );
-    // A level the decay data does not place is written as evaluated, as the
-    // MF=9 and MF=10 state it is the covariance of was.
-    let target = if resolved.route == LevelRoute::Unresolved {
-        endf::radionuclide_production::placeholder(z, a, sub.lfs)
-    } else {
-        endf::gnds_name(z as u32, a as u32, resolved.liso as u32)
-    };
     let candidates: Vec<&ProductionState> = states
         .iter()
-        .filter(|((zap, lfs), state)| {
-            *zap == izap && (*lfs == 0) == (sub.lfs == 0) && state.target == target && near(state)
-        })
+        .filter(|((zap, lfs), state)| *zap == izap && (*lfs == 0) == (sub.lfs == 0) && near(state))
         .map(|(_, state)| state)
         .collect();
     match candidates.as_slice() {
@@ -1693,6 +1712,7 @@ pub fn write_branching(rows: &[BranchingRow], dir: &Path) -> Result<(), Box<dyn 
     let mut level_energy = ListBuilder::new(Float64Builder::new());
     let mut level_energy_difference = ListBuilder::new(Float64Builder::new());
     let mut match_energy = ListBuilder::new(Float64Builder::new());
+    let mut match_half_life = ListBuilder::new(Float64Builder::new());
     let mut mf3 = ListBuilder::new(ListBuilder::new(Float64Builder::new()));
     for row in rows {
         for state in &row.states {
@@ -1710,6 +1730,9 @@ pub fn write_branching(rows: &[BranchingRow], dir: &Path) -> Result<(), Box<dyn 
                 .values()
                 .append_option(state.level_energy_difference);
             match_energy.values().append_option(state.match_energy);
+            match_half_life
+                .values()
+                .append_option(state.match_half_life);
             match &state.mf3 {
                 Some(curve) => {
                     for value in sampled_on(curve, &row.energy) {
@@ -1728,6 +1751,7 @@ pub fn write_branching(rows: &[BranchingRow], dir: &Path) -> Result<(), Box<dyn 
         level_energy.append(true);
         level_energy_difference.append(true);
         match_energy.append(true);
+        match_half_life.append(true);
         mf3.append(true);
     }
 
@@ -1751,6 +1775,7 @@ pub fn write_branching(rows: &[BranchingRow], dir: &Path) -> Result<(), Box<dyn 
             Arc::new(mf3.finish()),
             opt_strings(&normalisation),
             Arc::new(match_energy.finish()),
+            Arc::new(match_half_life.finish()),
         ],
     )
 }
@@ -2049,21 +2074,23 @@ mod tests {
     }
 
     #[test]
-    fn a_level_is_far_from_an_isomer_only_beyond_both_energy_passes() {
+    fn a_level_is_far_from_an_isomer_beyond_the_tolerance() {
         let tol = endf::radionuclide_production::ISOMER_ENERGY_TOLERANCE;
-        // Within the absolute tolerance, or within a tenth of the isomer's
-        // energy, is a match either pass would have made.
         assert_eq!(far_from_isomer(Some(102.0e3), Some(100.0e3), tol), None);
-        assert_eq!(far_from_isomer(Some(1.09e6), Some(1.0e6), tol), None);
-        // Beyond both, by sign: ENDF/B-VIII.1's Pt190 (n,t) level at 211 keV
-        // and Ir188_m1 714 keV above it, and Np237 (n,2n)'s at 185 keV.
+        // A tenth of the isomer's energy is no longer a match.
+        assert_eq!(
+            far_from_isomer(Some(1.09e6), Some(1.0e6), tol),
+            Some(90.0e3)
+        );
+        // By sign: ENDF/B-VIII.1's Pt190 (n,t) level at 211 keV and Ir188_m1
+        // 714 keV above it, and Np237 (n,2n)'s at 185 keV.
         let below = far_from_isomer(Some(211.0e3), Some(925.0e3), tol).unwrap();
         assert!((below + 714.0e3).abs() < 1.0);
         assert_eq!(
             far_from_isomer(Some(185.0e3), Some(56.0e3), tol),
             Some(129.0e3)
         );
-        // Just past the absolute tolerance of a low isomer is far.
+        // Just past the tolerance of a low isomer is far.
         assert!(far_from_isomer(Some(5.0e3), Some(1.0e3), tol).is_some());
         // An unknown energy is not compared.
         assert_eq!(far_from_isomer(None, Some(100.0e3), tol), None);

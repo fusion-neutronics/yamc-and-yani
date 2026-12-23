@@ -13,14 +13,14 @@ import pytest
 import yamc
 
 FILES = {
-    "neutron/Li6.arrow/version.json": b'{"format_version": 2}',
+    "neutron/Li6.arrow/version.json": b'{"format_version": 3}',
     "neutron/Li6.arrow/reactions.arrow": b"Li6-reactions",
     "neutron/index.json": b'{"format":1}\n',
     "transmutation/decay.arrow/nuclides.arrow": b"decay-table",
 }
 
 
-def _library(root, format_version=2):
+def _library(root, format_version=3):
     """A library folder holding FILES and the manifest that lists them.
 
     Returns the folder and the sha256 of its manifest.
@@ -56,7 +56,7 @@ def test_an_intact_library_verifies(tmp_path):
     assert yamc.verify_library(str(root)) == {
         "keyword": "endf-b8.1",
         "release": "2026-10-01",
-        "format_version": 2,
+        "format_version": 3,
         "manifest_sha256": manifest_sha256,
         "file_count": 4,
         "total_bytes": sum(len(data) for data in FILES.values()),
@@ -103,7 +103,7 @@ def test_a_folder_without_a_release_manifest_is_refused(tmp_path):
     with pytest.raises(RuntimeError, match="holds no manifest.json"):
         yamc.verify_library(str(tmp_path))
     # A converted chain's own manifest is not a release's.
-    (tmp_path / "manifest.json").write_text('{"format_version": 2, "subsections": {}}')
+    (tmp_path / "manifest.json").write_text('{"format_version": 3, "subsections": {}}')
     with pytest.raises(RuntimeError, match="not a release manifest"):
         yamc.verify_library(str(tmp_path))
 

@@ -331,7 +331,7 @@ impl IsomerCovariance {
                 // A level the source gives as evaluated is named in the run by
                 // the decay data the run was given, as its curve is.
                 for t in [&mut b.target, &mut b.target1].into_iter().flatten() {
-                    *t = source.named(t).to_string();
+                    *t = source.named(&b.nuclide, t).to_string();
                 }
                 let owner = b
                     .reaction
@@ -1421,6 +1421,7 @@ mod tests {
             level_energy: 0.0,
             level_energy_difference: None,
             match_energy: None,
+            match_half_life: None,
             mf3_cross_section: None,
         }
     }

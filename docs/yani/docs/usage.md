@@ -1495,7 +1495,7 @@ pprint.pprint(report, sort_dicts=False)
 ```text
 {'keyword': 'irdff-ii',
  'release': '2026-10-12.1',
- 'format_version': 2,
+ 'format_version': 3,
  'manifest_sha256': '547003e2d63c167978be82915986206c581af7373c6f71ca0bb78732a1e182c5',
  'file_count': 3,
  'total_bytes': 6508798,
@@ -1665,25 +1665,33 @@ on). Like `photon` and `photonuclear`, it is there for transport in yamc: no
 yani calculation reads it, so a build for activation alone can leave it out
 with `parts`.
 
-A library without decay data of its own (TENDL, FENDL, IRDFF-II) writes each
-excited product level of its branching as the evaluation gives it, by level and
-excitation energy (`"In118@L3"`), and a run names the isomer against the decay
-data it is given: TENDL branching run with `transmutation_decay_data =
-"endf-b8.1"` is matched to ENDF/B-VIII.1's isomers, and the branching report
-says so. A library with decay data writes a level its own decay data cannot
-place the same way.
+Every library writes each excited product level of its branching as the
+evaluation gives it, by level and excitation energy (`"In118@L3"`), and a run
+places it on the isomers of the decay data it is given: TENDL branching run
+with `transmutation_decay_data = "endf-b8.1"` is placed on ENDF/B-VIII.1's
+isomers, ENDF/B-VIII.1 branching run with `"ukdd-2020"` on UKDD-2020's, and the
+branching report says so.
 
-A run places each such level by its excitation energy, then by its level
-number, then as the nuclide's only isomer. The levels of a nuclide none of
-those places go to its isomers nothing else claimed, in order, when there are
-as many of each and the order holds. Two level schemes often disagree on an
-isomer's energy and number but agree on the order: UKAEA's decay_2012 puts
-In118's isomers at 100 keV (level 1) and 140 keV (level 2), where TENDL-2017
-gives levels at 60 keV (level 1) and 200 keV (level 3), so level 3 is In118_m2.
-A level still unplaced is never booked onto the ground state. It stays a
-product of unknown fate under its as-evaluated name, kept out of the
-inventory, and the run's one-line summary of data gaps names it with its
-activity bound.
+A run places the levels one parent's evaluation gives one product together,
+each on one isomer and no isomer twice. Of the ways to pair them it takes, in
+turn, the one that matches most levels to an isomer within 3 keV of the level's
+energy; that pairs the most levels; whose isomers' half-lives are closest to
+those the levels carry from their own library's decay data, where it matched
+them by energy; with the least energy between each level and its isomer, an
+isomer of unknown energy lying anywhere between its neighbours; that keeps
+their order; and that gives most levels the isomer whose level index is the
+level's number. Two level schemes often disagree on an isomer's energy but not
+on which state it is: UKAEA's decay_2012 puts In118's isomers at 100 and 140
+keV, where TENDL-2017 gives levels at 60 and 200 keV, so the 200 keV level is
+In118_m2, and the evaluations put Ir194's 171 d isomer anywhere from 190 to
+470 keV.
+
+A level left over when every isomer of its product is taken goes to the ground
+state if it lies below every isomer, which it can only cascade to. Above an
+isomer it is never booked onto the ground state: it stays a product of unknown
+fate under its as-evaluated name, kept out of the inventory, and the run's
+one-line summary of data gaps names it with its activity bound. A nuclide the
+decay data gives no isomer takes every level on its ground state.
 
 The keyword arguments narrow a build, for testing or for the part you need:
 
@@ -1842,15 +1850,19 @@ The `decay` subsection's `provenance.json` carries two records:
 `convert_branching` returns a dict rather than writing one, since a build script
 is what decides whether to publish:
 
-* `level_routes` counts how each excited production level was matched to an
-  isomeric state: by energy, by energy within a tenth, by level index, or as the
-  only candidate. Given no decay files, nothing is matched: each level is
-  written as the evaluation gives it (route `as_evaluated`) and a run matches it
-  against the decay data it is given. A level the decay files given do not
-  place is written as evaluated too, and listed in `flagged_levels`. A level matched by index is right only while
-  two level schemes happen to agree, so a rebuild against another decay library
-  moving levels out of `energy` is the regression the plain counts hide.
-* `flagged_levels` is one line per level worth reading before publishing.
+* `level_routes` counts how the decay files given place each excited
+  production level, as a run on them would: by energy (`energy`), by the
+  half-life it carries (`half_life`), by the count and order of the levels and
+  isomers (`isomer_order`), on the ground state because the product has no
+  isomer (`no_isomers`) or the level is left over below every isomer
+  (`below_isomers`), or as a product of unknown fate (`unresolved`). Given no
+  decay files, every level counts as `as_evaluated`. Every excited level is
+  written as evaluated whatever the count says, and a run places it against
+  the decay data it is given; a rebuild against another decay library moving
+  levels out of `energy` is the regression the plain counts hide.
+* `flagged_levels` is one line per level worth reading before publishing: one
+  the decay files given send to the ground state or leave of unknown fate, and
+  one they pair with an isomer more than 3 keV from it.
 * `partial_sum_mismatches` is one line per reaction whose MF=10 partial cross
   sections do not reconstruct its MF=3 total, or whose MF=9 yields do not sum to
   one, by more than 2% of the nonelastic cross section. The rates are shared out
