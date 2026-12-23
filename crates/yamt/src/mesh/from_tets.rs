@@ -1,6 +1,6 @@
 //! A mesh geometry from a bare tet mesh: every volume tet-filled.
 //!
-//! Another code's tet mesh (FEniCSx, gmsh) gives vertices, tets and a
+//! Another code's tet mesh (FEniCSx, for example) gives vertices, tets and a
 //! material per tet. The volumes are the materials, and their boundary
 //! surfaces are the tet faces where the material changes, plus the outer
 //! faces, so the surfaces are conformal with the tets by construction and

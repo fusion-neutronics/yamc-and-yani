@@ -3535,8 +3535,8 @@ class MeshGeometry:
     @classmethod
     def from_tets(cls, vertices: typing.Sequence[typing.Sequence[builtins.float]], tets: typing.Sequence[typing.Sequence[builtins.int]], tet_materials: typing.Sequence[builtins.str], materials: dict, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, length_unit: builtins.str = 'cm') -> MeshGeometry:
         r"""
-        A geometry from another code's tet mesh, such as FEniCSx's or
-        gmsh's: every volume is tet-filled.
+        A geometry from another code's tet mesh, such as
+        FEniCSx's: every volume is tet-filled.
         
         The volumes are the distinct names in *tet_materials*, in order of
         first appearance. Their boundary surfaces are built from the tet faces
@@ -11619,8 +11619,8 @@ def mesh_to_arrow(path: builtins.str, vertices: typing.Sequence[builtins.float],
 
 def mesh_volume_rs(boundary_vertices: typing.Sequence[typing.Sequence[builtins.float]], boundary_triangles: typing.Sequence[typing.Sequence[builtins.int]], target_edge_length: builtins.float, threads: typing.Optional[builtins.int] = None) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.list[builtins.int]]]:
     r"""
-    Tetrahedralize a solid from its conformal boundary surface mesh (replaces
-    netgen). Returns `(interior_vertices, tetrahedra)`. Boundary vertices are
+    Tetrahedralize a solid from its conformal boundary surface mesh.
+    Returns `(interior_vertices, tetrahedra)`. Boundary vertices are
     preserved exactly (tet indices `0..len(boundary_vertices)` reference them,
     `>=` reference the returned interior vertices), and tets are pre-oriented
     to positive volume - so no winding swap or face remapping is needed. The
