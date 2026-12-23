@@ -19,8 +19,8 @@
 //!   [`volume::VolumeOutput::first_non_positive_tet`] for why transport depends
 //!   on that.
 //!
-//! Supporting modules: [`cdt`] (constrained Delaunay), [`meshadapt`]
-//! (BRepMesh-style adaptation), [`size_field`] (curvature sizing),
+//! Supporting modules: [`cdt`] (constrained Delaunay),
+//! [`size_field`] (curvature sizing),
 //! [`utils`] (merge / remap / T-junction repair primitives shared with
 //! the Python layer over PyO3).
 
@@ -50,7 +50,6 @@ pub mod cdt;
 pub mod curves;
 pub mod error;
 pub mod mesh3d;
-pub mod meshadapt;
 pub mod mesher;
 pub mod overlap;
 pub mod self_intersection;

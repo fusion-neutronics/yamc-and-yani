@@ -560,42 +560,6 @@ fn segment_intersects_triangle(
     (o1 > 0.0 && o2 > 0.0 && o3 > 0.0) || (o1 < 0.0 && o2 < 0.0 && o3 < 0.0)
 }
 
-/// Find tets whose faces are crossed by the segment (a, b).
-///
-/// Returns the list of tet indices that have at least one face whose
-/// interior is properly intersected by the segment from vertex `a` to
-/// vertex `b`. These are the tets forming the "crossing cavity" that
-/// must be flipped to recover edge (a, b).
-pub fn find_tets_crossing_edge(tets: &Delaunay3D, a: usize, b: usize) -> Vec<usize> {
-    let pa = tets.vertices[a];
-    let pb = tets.vertices[b];
-    let mut crossing = Vec::new();
-
-    for (i, tet) in tets.tets.iter().enumerate() {
-        if !tets.is_live(i) || is_hull_tet(tet) {
-            continue;
-        }
-        // Skip tets that contain a or b as a vertex
-        if tet.verts.contains(&a) || tet.verts.contains(&b) {
-            continue;
-        }
-
-        // Check each of the 4 faces of this tet
-        for fi in 0..4 {
-            let face = delaunay3d::opposite_face(tet.verts, fi);
-            let p = tets.vertices[face[0]];
-            let q = tets.vertices[face[1]];
-            let r = tets.vertices[face[2]];
-            if segment_intersects_triangle(pa, pb, p, q, r) {
-                crossing.push(i);
-                break; // only need to add the tet once
-            }
-        }
-    }
-
-    crossing
-}
-
 /// Find the point where segment (a, b) FIRST crosses a finite tet face,
 /// measured from `a`. Used by conforming segment recovery: inserting a Steiner
 /// point here removes that crossing (it lies on the crossed face AND on the
@@ -2705,8 +2669,8 @@ enum Obstruction {
 /// Find the first obstruction the ray `a`→`b` meets as it leaves vertex `a`
 /// (TetGen's `finddirection`, realized as a direct scan of `a`'s tet star).
 ///
-/// Crucially - and unlike [`find_tets_crossing_edge`] /
-/// [`first_segment_crossing_point`], which SKIP endpoint-incident tets - this
+/// Crucially - and unlike [`first_segment_crossing_point`], which SKIPS
+/// endpoint-incident tets - this
 /// examines the tets touching `a`. For a SHORT missing segment the obstruction
 /// is the face shared between an `a`-incident tet and a `b`-incident tet; both
 /// were invisible to the old skip-endpoint scans (the dominant "none" class
@@ -3401,157 +3365,6 @@ pub fn face_exists_in_tets(tets: &Delaunay3D, a: usize, b: usize, c: usize) -> b
     false
 }
 
-/// Recover a missing boundary face (a, b, c) by flipping blocking internal
-/// faces.
-///
-/// After edge recovery, all three edges (a,b), (b,c), (a,c) are present in
-/// the tet mesh. The face (a,b,c) may still be missing because internal tet
-/// faces "block" it. This function uses both 3-to-2 and 2-to-3 flips to
-/// recover the face.
-///
-/// Returns true if the face was successfully recovered.
-pub fn recover_face_by_flips(tets: &mut Delaunay3D, a: usize, b: usize, c: usize) -> bool {
-    let max_iters = 500;
-
-    for _ in 0..max_iters {
-        if face_exists_in_tets(tets, a, b, c) {
-            return true;
-        }
-
-        // Strategy 1: Try a 3-to-2 flip on an internal edge whose ring
-        // vertices are exactly {a, b, c}. This directly produces the face.
-        if try_recover_face_by_3to2(tets, a, b, c) && face_exists_in_tets(tets, a, b, c) {
-            return true;
-        }
-
-        // Strategy 2: Ring-based 2-to-3 flips around each edge of the
-        // target face to open space for vertex c.
-        let mut made_progress = false;
-        for &(e0, e1, target) in &[(a, b, c), (a, c, b), (b, c, a)] {
-            if made_progress {
-                break;
-            }
-
-            let ring = tets_sharing_edge(tets, e0, e1);
-            if ring.is_empty() {
-                continue;
-            }
-
-            // If target is already a ring vertex, the face exists.
-            let target_in_ring = ring.iter().any(|&ti| tets.tets[ti].verts.contains(&target));
-            if target_in_ring {
-                return true;
-            }
-
-            let pe0 = tets.vertices[e0];
-            let pe1 = tets.vertices[e1];
-            let pt = tets.vertices[target];
-
-            for &ti in &ring {
-                if !tets.is_live(ti) || is_hull_tet(&tets.tets[ti]) {
-                    continue;
-                }
-                let v = tets.tets[ti].verts;
-                for fi in 0..4 {
-                    let apex = v[fi];
-                    if apex == e0 || apex == e1 {
-                        continue;
-                    }
-                    let face = delaunay3d::opposite_face(v, fi);
-                    if !face.contains(&e0) || !face.contains(&e1) {
-                        continue;
-                    }
-                    let d = face.iter().find(|&&x| x != e0 && x != e1).copied().unwrap();
-                    let pd = tets.vertices[d];
-                    let p_apex = tets.vertices[apex];
-
-                    let o_t = orient_3d(pe0, pe1, pd, pt);
-                    let o_apex = orient_3d(pe0, pe1, pd, p_apex);
-
-                    if o_t == 0.0 || o_apex == 0.0 {
-                        continue;
-                    }
-                    if o_t * o_apex >= 0.0 {
-                        continue; // same side, not blocking
-                    }
-
-                    let neighbor = tets.tets[ti].adj[fi];
-                    if neighbor == usize::MAX || !tets.is_live(neighbor) {
-                        continue;
-                    }
-
-                    if flip_2_to_3(tets, ti, neighbor, &Constraint::None).is_some() {
-                        made_progress = true;
-                        break;
-                    }
-                }
-                if made_progress {
-                    break;
-                }
-            }
-        }
-
-        if !made_progress {
-            return false;
-        }
-    }
-
-    face_exists_in_tets(tets, a, b, c)
-}
-
-/// Try to recover face (a, b, c) by finding an internal edge whose removal
-/// via a 3-to-2 flip would produce the desired face.
-///
-/// Looks for edges (p, q) shared by exactly 3 tets whose ring vertices
-/// include {a, b, c}. A 3-to-2 flip would replace those 3 tets with 2 tets
-/// sharing face (a, b, c).
-fn try_recover_face_by_3to2(tets: &mut Delaunay3D, a: usize, b: usize, c: usize) -> bool {
-    // Look at tets incident to vertex a. For each edge of such a tet that
-    // does NOT include any of {a, b, c}, check if 3 tets share that edge
-    // and the ring vertices are exactly {a, b, c}.
-    let a_tets = tets_incident_to_vertex(tets, a);
-
-    for &ti in &a_tets {
-        if !tets.is_live(ti) {
-            continue;
-        }
-        let v = tets.tets[ti].verts;
-
-        for ei in 0..6 {
-            let (e0, e1) = tet_edge(v, ei);
-
-            // The edge must NOT be one of the face edges -- we want an
-            // internal edge that crosses through the face.
-            if (e0 == a || e0 == b || e0 == c) && (e1 == a || e1 == b || e1 == c) {
-                continue;
-            }
-
-            let sharing = tets_sharing_edge(tets, e0, e1);
-            if sharing.len() != 3 {
-                continue;
-            }
-
-            // Collect ring vertices
-            let mut ring: Vec<usize> = Vec::new();
-            for &si in &sharing {
-                for &sv in &tets.tets[si].verts {
-                    if sv != e0 && sv != e1 && !ring.contains(&sv) {
-                        ring.push(sv);
-                    }
-                }
-            }
-
-            if ring.len() == 3 && ring.contains(&a) && ring.contains(&b) && ring.contains(&c) {
-                let indices = [sharing[0], sharing[1], sharing[2]];
-                if flip_3_to_2(tets, indices, e0, e1, &Constraint::None).is_some() {
-                    return true;
-                }
-            }
-        }
-    }
-
-    false
-}
 /// Re-triangulate a face-recovery cavity with a local CONSTRAINED Delaunay.
 ///
 /// Builds ONE local DT from the target face vertices [a,b,c] + every cavity
@@ -6898,32 +6711,6 @@ mod tests {
     }
 
     #[test]
-    fn test_find_tets_crossing_edge() {
-        // Create a configuration where edge (3, 4) is missing and crosses
-        // through the face (0, 1, 2).
-        let vertices = vec![
-            [0.0, 0.0, 0.0],  // 0
-            [2.0, 0.0, 0.0],  // 1
-            [1.0, 2.0, 0.0],  // 2
-            [1.0, 0.7, 1.5],  // 3 (above z=0 plane)
-            [1.0, 0.7, -1.5], // 4 (below z=0 plane)
-        ];
-        let dt = build_test_mesh(vertices, vec![[0, 1, 2, 3], [0, 1, 2, 4]]);
-
-        // Edge (3, 4) is missing. Find crossing tets.
-        assert!(!edge_exists_in_tets(&dt, 3, 4));
-        let crossing = find_tets_crossing_edge(&dt, 3, 4);
-        // Tets containing vertex 3 or 4 are excluded from crossing.
-        // The segment from 3 to 4 passes through face (0,1,2) which is
-        // shared by both tets. Since both tets CONTAIN 3 or 4, neither
-        // appears in the crossing list.
-        assert!(
-            crossing.is_empty(),
-            "Both tets contain endpoints, so crossing list should be empty"
-        );
-    }
-
-    #[test]
     fn test_segment_intersects_triangle() {
         let a = [0.5, 0.5, 1.0];
         let b = [0.5, 0.5, -1.0];
@@ -7166,8 +6953,8 @@ mod tests {
         // However, face recovery uses 2-to-3 flips. Let's see if it works.
         //
         // The face (0,1,2) becomes a face when the 3-tet ring around (3,4)
-        // is replaced by 2 tets sharing face (0,1,2). The recover_face_by_flips
-        // algorithm works via the ring around edge (0,1): in the 3-tet config,
+        // is replaced by 2 tets sharing face (0,1,2). Flip recovery
+        // works via the ring around edge (0,1): in the 3-tet config,
         // the ring around (0,1) contains T0 = (0,1,3,4). Vertex 2 is not in
         // that ring. A 2-to-3 flip on a blocking face can introduce vertex 2.
 
