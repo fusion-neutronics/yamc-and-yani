@@ -5,10 +5,9 @@
 //!
 //! Includes both neutron and photon group structures.
 //!
-//! The names and the boundaries match OpenMC's `openmc.mgxs.GROUP_STRUCTURES`
-//! entry of the same name exactly, so a spectrum tabulated for one code can be
-//! handed to the other without re-binning. `CCFE-24-PHOTON` is the exception:
-//! it has no OpenMC counterpart.
+//! Each is the published structure of its name, which says where it comes from:
+//! the CCFE and UKAEA activation sets, VITAMIN-J, the XMAS, SHEM and ECCO
+//! lattice sets, and those of the SCALE and TRIPOLI codes and of LLNL.
 
 /// VITAMIN-J-175 energy group structure
 ///

@@ -134,8 +134,8 @@ mod tests {
         assert_eq!((structure[i], structure[i + 1]), (14.0e6, 14.2e6));
     }
 
-    /// The eight structures added alongside UKAEA-1102 carry OpenMC's
-    /// boundaries verbatim, so the endpoints are worth pinning: a shifted or
+    /// The eight structures added alongside UKAEA-1102 carry
+    /// published boundaries, so the endpoints are worth pinning: a shifted or
     /// truncated array would still be ascending and still be the right length.
     #[test]
     fn test_added_structure_endpoints() {

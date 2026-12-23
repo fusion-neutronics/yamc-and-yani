@@ -2,8 +2,8 @@
 # energies in eV. Z = 1 to 100.
 #
 # NIST ESTAR mean excitation energies with Sternheimer, Berger and Seltzer
-# (1982). Vendored rather than fetched: ESTAR publishes through a web form,
-# so there is no archive to download and verify. See python/yamc/data/README.md.
+# (1982). ESTAR publishes through a web form, so there is no archive to
+# download and verify. See the README.md beside this file.
 #
 # Built by tools/convert_photon_data.py from density_effect.h5.
 DENSITY

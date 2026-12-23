@@ -37,8 +37,8 @@ unrelated measurements and only shared a container:
     compton_profiles_biggs1975.txt
     density_effect_sternheimer1982.txt
 
-The HDF5 originals are not in this repository. Point `--from` at the
-`openmc/data` directory of an OpenMC install, which ships both files. See
+The HDF5 files are not in this repository. Point `--from` at a directory
+holding both. See
 `crates/yamc-convert/data/README.md`.
 """
 
@@ -77,8 +77,8 @@ DENSITY_HEADER = [
     "# energies in eV. Z = 1 to 100.",
     "#",
     "# NIST ESTAR mean excitation energies with Sternheimer, Berger and Seltzer",
-    "# (1982). Vendored rather than fetched: ESTAR publishes through a web form,",
-    "# so there is no archive to download and verify. See the README.md beside this file.",
+    "# (1982). ESTAR publishes through a web form, so there is no archive to",
+    "# download and verify. See the README.md beside this file.",
     "#",
     "# Built by tools/convert_photon_data.py from density_effect.h5.",
 ]
@@ -132,8 +132,7 @@ def main() -> None:
         type=Path,
         required=True,
         metavar="DIR",
-        help="directory holding compton_profiles.h5 and density_effect.h5, "
-        "i.e. openmc/data in an OpenMC install",
+        help="directory holding compton_profiles.h5 and density_effect.h5",
     )
     args = parser.parse_args()
 
