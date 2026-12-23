@@ -82,7 +82,7 @@ use yamc::track::{HistorySelection, TrackEventType};
 use yamc_gpu::common::tallies::TalliesPack;
 use yamc_gpu::neutron::transport::{
     run_multi_cell_transport_cpu, CollisionRecord, FissionBankInputs, PendDrain,
-    SurvivalBiasingInputs, PEND_SLOTS,
+    VarianceReductionInputs, PEND_SLOTS,
 };
 use yamc_materials::Material;
 use yamc_rng::history_seed;
@@ -522,7 +522,7 @@ fn run_twin(
         &inputs.urr_atom_density,
         pack,
         &[],
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
         &inputs.nuclide_select,
         &FissionBankInputs::off(),
         MAX_STEPS,

@@ -334,13 +334,25 @@ def test_window_applies_on_decay_photons():
     assert_unbiased(analog[:2], ww[:2], "N1S decay-photon window")
 
 
-def test_window_is_rejected_on_gpu():
+def test_window_runs_on_gpu():
+    """compute='gpu' refuses windows also checked between collisions, naming
+    the setting to change, and plays them checked at collisions: the mean
+    agrees with analog on the CPU and differs from an analog GPU run, so the
+    windows acted (every source neutron splits, its copies spilling past the
+    kernel's in-thread slots to the bank)."""
     if not yamc.parallel.gpu_available():
         pytest.skip("no f64 GPU available")
-    with pytest.raises(ValueError, match="variance_reduction"):
-        build(vr=[acting_window()]).simulate_transport(
+    window = acting_window()
+    with pytest.raises(ValueError, match=r"windows\.checks"):
+        build(vr=[window]).simulate_transport(
             total_particles=1_000, seed=SEED, compute="gpu"
         )
+    window.checks = ["collision"]
+    analog = run(build(), n=N_UNBIASED)
+    gpu = run(build(vr=[window]), compute="gpu")
+    gpu_analog = run(build(), compute="gpu")
+    assert_window_acted(gpu_analog[0], gpu[0], "GPU window")
+    assert_unbiased(analog[:2], gpu[:2], "GPU window")
 
 
 # ---------------------------------------------------------------------------
