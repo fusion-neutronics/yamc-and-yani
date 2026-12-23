@@ -363,7 +363,7 @@ impl Delaunay3D {
         // coplanar face into the cavity, so p re-connects to the neighbour's
         // (non-coplanar) faces and the on-face degeneracy is dissolved. This
         // only ever GROWS the cavity, so it can never empty and never drops a
-        // distinct point. See tetgen insertpoint() (Bowyer-Watson + ONFACE).
+        // distinct point.
         //
         // When the coplanar boundary face's neighbour is the exterior (a hull
         // tet, i.e. p lies exactly on the convex-hull boundary plane), we absorb
