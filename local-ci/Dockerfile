@@ -1,5 +1,5 @@
 # The Linux side of .github/workflows, in one image, for running CI locally
-# while the repository is private. Built by local-ci/run.sh; see its README.
+# when GitHub Actions cannot. Built by local-ci/run.sh; see its README.
 FROM debian:trixie
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 

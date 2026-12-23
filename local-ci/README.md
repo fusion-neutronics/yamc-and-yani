@@ -1,8 +1,8 @@
 # Local CI
 
-The Linux jobs of `.github/workflows`, run in Docker while the repository is
-private and GitHub Actions is off. A stopgap: `.github/` is untouched, and this
-folder can be deleted once the repository is public again.
+The Linux jobs of `.github/workflows`, run in Docker. A fallback for when
+GitHub Actions cannot run a pull request's checks (no runners, or a billing
+hold); `.github/` is untouched.
 
 ```bash
 local-ci/run.sh                # every stage
