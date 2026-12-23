@@ -36,7 +36,7 @@ use yamc::track::{HistorySelection, TrackEventType};
 use yamc_gpu::common::tallies::TalliesPack;
 use yamc_gpu::neutron::transport::{
     run_multi_cell_transport_cpu, CollisionRecord, FissionBankInputs, PendDrain,
-    SurvivalBiasingInputs,
+    VarianceReductionInputs,
 };
 use yamc_materials::Material;
 use yamc_source::distribution::angular::AngularDistribution;
@@ -440,9 +440,9 @@ fn run_case_with(
         &[],
         &if survival {
             let sb = yamc::variance_reduction::SurvivalBiasing::default();
-            SurvivalBiasingInputs::on(sb.weight_cutoff, sb.weight_survive)
+            VarianceReductionInputs::survival(sb.weight_cutoff, sb.weight_survive)
         } else {
-            SurvivalBiasingInputs::off()
+            VarianceReductionInputs::off()
         },
         &inputs.nuclide_select,
         // Fission bank ON, which is what a fissile model runs on the GPU

@@ -159,7 +159,7 @@ pub fn run_multi_cell_transport_cpu_rayon(
     urr_atom_density: &[f64],
     tallies: &TalliesPack,
     xs_score_per_mt: &[f64],
-    survival: &super::SurvivalBiasingInputs,
+    vr: &super::VarianceReductionInputs,
     nuclide_select: &NuclideSelectInputs,
     fission_bank: &super::FissionBankInputs,
     max_steps: u32,
@@ -281,9 +281,8 @@ pub fn run_multi_cell_transport_cpu_rayon(
     let (bvh_aabbs, bvh_meta, bvh_prims, bvh_unb) = build_and_flatten_bvh(cell_aabbs);
 
     let inputs = TransportInputs {
-        // The kernel's order; the CPU-twin-only `Lifo` is a verification
-        // instrument reached through `run_multi_cell_transport_cpu`.
-        pend_drain: PendDrain::Fifo,
+        // The kernel's order: it pops its newest queued secondary first.
+        pend_drain: PendDrain::Lifo,
         seeds,
         energies_in,
         positions_in,
@@ -429,9 +428,10 @@ pub fn run_multi_cell_transport_cpu_rayon(
         cell_surfaces: &cell_surfaces,
         n_grid,
         max_steps,
-        survival_enabled: survival.enabled(),
-        weight_cutoff: survival.weight_cutoff(),
-        weight_survive: survival.weight_survive(),
+        survival_enabled: vr.survival_enabled(),
+        weight_cutoff: vr.weight_cutoff(),
+        weight_survive: vr.weight_survive(),
+        vr_params: &vr.params,
         fission_bank_enabled: fission_bank.is_on(),
         free_gas_threshold,
         urr_meta,

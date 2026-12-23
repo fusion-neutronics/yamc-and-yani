@@ -1689,7 +1689,8 @@ pub fn check_run(
         let mut f = Finding::new("split_budget", Severity::Warning, None)
             .message(format!(
                 "{} of {} histories ({:.1}%) reached the weight-window split budget of {} \
-                 copies, which refused {} more. Tallies stay unbiased, but what these histories \
+                 split copies held (copies made less particles roulette killed), which refused \
+                 {} more. Tallies stay unbiased, but what these histories \
                  reach last gets fewer, heavier particles, and this many histories at the budget \
                  usually means the windows split far more than the flux falls: they drop faster \
                  than the flux from voxel to voxel, or sit far below the source weight.",

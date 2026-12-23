@@ -649,7 +649,7 @@ fn two_cube_geometry_runs_cleanly() {
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
         &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
@@ -902,7 +902,7 @@ fn two_distinct_materials() {
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
         &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
@@ -990,7 +990,7 @@ fn run_equiv(
     target_mass_per_material: Vec<f64>,
     n_energy_bins: usize,
     max_steps: u32,
-    survival: &SurvivalBiasingInputs,
+    survival: &VarianceReductionInputs,
 ) -> (MultiCellResult, MultiCellResult) {
     let pack = flux_abs_pack_for(
         &cell_aabbs,
@@ -1037,7 +1037,7 @@ fn run_equiv_with_pack(
     target_mass_per_material: Vec<f64>,
     pack: &TalliesPack,
     max_steps: u32,
-    survival: &SurvivalBiasingInputs,
+    survival: &VarianceReductionInputs,
 ) -> (MultiCellResult, MultiCellResult) {
     let gpu = run_multi_cell_transport(
         ctx,
@@ -1323,7 +1323,7 @@ fn run_equiv_with_pack(
         max_steps,
         400.0,
         false,
-        PendDrain::Fifo,
+        PendDrain::Lifo,
     );
 
     (gpu, cpu)
@@ -1493,7 +1493,7 @@ fn cpu_gpu_equivalence_two_materials() {
         target_mass_per_material,
         n_energy_bins,
         max_steps,
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
     );
     assert_gpu_cpu_equiv(&gpu, &cpu, n);
 }
@@ -1567,7 +1567,7 @@ fn cpu_gpu_equivalence_survival_roulette() {
     let n_cell = cell_aabbs.len() / 6;
 
     // Default survival params: weight_cutoff 0.25, weight_survive 1.0.
-    let survival = SurvivalBiasingInputs::on(0.25, 1.0);
+    let survival = VarianceReductionInputs::survival(0.25, 1.0);
     let (gpu, cpu) = run_equiv(
         &ctx,
         seeds.clone(),
@@ -1616,7 +1616,7 @@ fn cpu_gpu_equivalence_survival_roulette() {
         target_mass_per_material,
         n_energy_bins,
         max_steps,
-        &SurvivalBiasingInputs::on(1e-300, 1.0),
+        &VarianceReductionInputs::survival(1e-300, 1.0),
     );
     let dead_rr = gpu.alive.iter().filter(|&&a| a == 0).count();
     let dead_norr = gpu_norr.alive.iter().filter(|&&a| a == 0).count();
@@ -1629,6 +1629,118 @@ fn cpu_gpu_equivalence_survival_roulette() {
         "survival roulette equivalence: GPU==CPU bit-exact; roulette killed \
          {} of {n} extra particles ({dead_rr} dead vs {dead_norr} without roulette)",
         dead_rr - dead_norr
+    );
+}
+
+/// End-to-end CPU/GPU equivalence with neutron weight windows checked at
+/// collisions. A cube split into two window voxels along x: the voxel the
+/// particles start in rouletts a halved copy (window [0.6, 1.5]) up to its
+/// survivor weight, and the other splits a unit weight in two (window
+/// [0.3, 0.8], `max_split` 2), so both branches run. Absorption ends a
+/// history within a few collisions, so the copies stay within the in-thread
+/// stack and nothing spills to the bank, which this single launch would not
+/// drain. Splits and roulettes are integer PCG and f64 compare, divide and
+/// select on planes, so the GPU and CPU twins agree bit for bit; a run
+/// without the windows confirms they changed the histories.
+#[test]
+fn cpu_gpu_equivalence_weight_windows() {
+    use crate::neutron::variance_reduction::NeutronWeightWindows;
+    let ctx = match GpuContext::new() {
+        Ok(c) => c,
+        Err(GpuInitError::NoF64Adapter) => {
+            println!("no Vulkan f64 adapter -- skipping");
+            return;
+        }
+    };
+    let cell_aabbs: Vec<f64> = vec![0.0, 0.0, 0.0, 2.0, 2.0, 2.0];
+    let surface_types = vec![1u32; 6];
+    let surface_params = vec![
+        -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, // x = 0
+        1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, // x = 2
+        0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, // y = 0
+        0.0, 1.0, 0.0, 2.0, 0.0, 0.0, 0.0, // y = 2
+        0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, // z = 0
+        0.0, 0.0, 1.0, 2.0, 0.0, 0.0, 0.0, // z = 2
+    ];
+    let n_grid = 100usize;
+    let log_e_min = (1e-3_f64).ln();
+    let log_e_max = (1e3_f64).ln();
+    let log_grid: Vec<f64> = (0..n_grid)
+        .map(|i| log_e_min + (log_e_max - log_e_min) * (i as f64) / (n_grid as f64 - 1.0))
+        .collect();
+    let xs_e_per_mat: Vec<f64> = std::iter::repeat_n(10.0, n_grid).collect();
+    let xs_a_per_mat: Vec<f64> = std::iter::repeat_n(10.0, n_grid).collect();
+    let n = 500usize;
+    let seeds: Vec<u32> = (0..n)
+        .map(|i| (i as u32).wrapping_mul(2_654_435_761))
+        .collect();
+    let mut positions = Vec::with_capacity(3 * n);
+    let mut directions = Vec::with_capacity(3 * n);
+    for i in 0..n {
+        positions.extend_from_slice(&[1.0, 1.0, 1.0]);
+        let f = i as f64;
+        let z = 2.0 * (f + 0.5) / n as f64 - 1.0;
+        let r = (1.0 - z * z).sqrt();
+        let phi = std::f64::consts::TAU * f * 0.618_033_988_75;
+        directions.extend_from_slice(&[r * phi.cos(), r * phi.sin(), z]);
+    }
+    let n_surf = surface_types.len();
+    let n_cell = cell_aabbs.len() / 6;
+    let windows = VarianceReductionInputs::off().with_weight_windows(&NeutronWeightWindows {
+        // Two voxels along x over the cube: [0, 1) and [1, 2).
+        mesh: [
+            0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 1.0, 0.5, 0.5, 1.0, 2.0, 2.0, 2.0, 1.0, 1.0,
+        ],
+        edges: vec![-f64::MAX, f64::MAX],
+        lower: vec![0.3, 0.6],
+        upper: vec![0.8, 1.5],
+        survival_factor: 3.0,
+        max_split: 2,
+        weight_floor: 1e-38,
+        split_budget: 10_000,
+    });
+    let run = |vr: &VarianceReductionInputs| {
+        run_equiv(
+            &ctx,
+            seeds.clone(),
+            vec![1.0; n],
+            positions.clone(),
+            directions.clone(),
+            cell_aabbs.clone(),
+            vec![0],
+            surface_types.clone(),
+            pad_surface_params(&surface_params),
+            vec![0u32; n_surf],
+            vec![0u32; n_cell + 1],
+            log_grid.clone(),
+            xs_e_per_mat.clone(),
+            xs_a_per_mat.clone(),
+            vec![12.0],
+            4,
+            500,
+            vr,
+        )
+    };
+    let (gpu, cpu) = run(&windows);
+    assert_eq!(
+        gpu.n_spilled_secondaries, 0,
+        "a split copy spilled to the bank"
+    );
+    assert_eq!(
+        cpu.n_spilled_secondaries, 0,
+        "the twin says the kernel would spill"
+    );
+    assert_gpu_cpu_equiv(&gpu, &cpu, n);
+    // Only the twin measures the stack's depth.
+    assert!(
+        cpu.max_pend_depth >= 2,
+        "window splits never stacked two copies"
+    );
+    let (plain, _) = run(&VarianceReductionInputs::off());
+    assert_ne!(
+        gpu.absorption_per_cell_energy(),
+        plain.absorption_per_cell_energy(),
+        "the windows left every history as it was"
     );
 }
 
@@ -1727,7 +1839,7 @@ fn cpu_gpu_equivalence_curved_surfaces() {
         target_mass_per_material,
         4,
         200,
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
     );
 
     // Smoke: the curved arms ran and produced finite, positive physics.
@@ -1862,7 +1974,7 @@ fn run_concentric_shells(
         target_mass_per_material,
         &pack,
         max_steps,
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
     );
     (gpu, cpu, n)
 }
@@ -2214,7 +2326,7 @@ fn energy_bin_assignment_is_correct() {
         &vec![0.0_f64; target_mass_per_material.len()],
         &flux_abs_pack_for(&cell_aabbs, &log_uniform_edges(log_min, log_max, n_bins)),
         &[],
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
         &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
@@ -2413,7 +2525,7 @@ fn flux_times_sigma_a_matches_absorption() {
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
         &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
@@ -2604,13 +2716,13 @@ fn cpu_rayon_matches_cpu_seq() {
         &vec![0.0_f64; target_mass.len()],
         &flux_abs_pack_for(&cell_aabbs, &log_uniform_edges(log_e_min, log_e_max, 8)),
         &[],
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
         &NuclideSelectInputs::single_nuclide(&target_mass, log_grid.len()),
         &FissionBankInputs::off(),
         200,
         400.0,
         false,
-        PendDrain::Fifo,
+        PendDrain::Lifo,
     );
     let par = run_multi_cell_transport_cpu_rayon(
         &seeds,
@@ -2743,7 +2855,7 @@ fn cpu_rayon_matches_cpu_seq() {
         &vec![0.0_f64; target_mass.len()],
         &flux_abs_pack_for(&cell_aabbs, &log_uniform_edges(log_e_min, log_e_max, 8)),
         &[],
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
         &NuclideSelectInputs::single_nuclide(&target_mass, log_grid.len()),
         &FissionBankInputs::off(),
         200,
@@ -2957,7 +3069,7 @@ fn ztorus_in_multi_cell_geometry() {
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
         &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
@@ -3159,7 +3271,7 @@ fn cylinder_in_multi_cell_geometry() {
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
         &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
@@ -3453,7 +3565,7 @@ fn real_endf_two_material_geometry() {
             &log_uniform_edges(tally_log_min, tally_log_max, 8),
         ),
         &[],
-        &SurvivalBiasingInputs::off(),
+        &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
         &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
@@ -4580,7 +4692,7 @@ fn coupled_photon_emission_fe56() {
                 &log_uniform_edges(tally_log_min, tally_log_max, 8),
             ),
             &[],
-            &SurvivalBiasingInputs::off(),
+            &VarianceReductionInputs::off(),
             coupled,
             // This test exercises prompt coupling only -- decay stays off.
             &DecayPhotonInputs::decay_off(1, n_grid),
@@ -4873,7 +4985,7 @@ fn run_inelastic_eout_equiv(
     let n_cell = cell_aabbs.len() / 6;
     let log_min = log_grid[0];
     let log_max = *log_grid.last().unwrap();
-    let survival = SurvivalBiasingInputs::off();
+    let survival = VarianceReductionInputs::off();
 
     let gpu = run_multi_cell_transport(
         ctx,
@@ -5160,7 +5272,7 @@ fn run_inelastic_eout_equiv(
         max_steps,
         400.0,
         false,
-        PendDrain::Fifo,
+        PendDrain::Lifo,
     );
 
     (gpu, cpu)

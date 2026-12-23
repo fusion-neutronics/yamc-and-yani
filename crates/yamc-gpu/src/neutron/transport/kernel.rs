@@ -29,6 +29,7 @@ use crate::common::particle_bank::{BANK_GEN_NXN_SPILL, PTYPE_NEUTRON, PTYPE_PHOT
 use crate::common::polyfills::{atan2_f64, cos_f64, exp_f64, ln_f64, sin_f64};
 use crate::common::sampling::fission_chi::sample_fission_progeny_energy;
 use crate::neutron::transport::roulette::weight_cutoff_roulette;
+use crate::neutron::variance_reduction::WW_BANK_SLOTS_PER_SOURCE;
 use crate::photon::production_kinematics::sample_photon_kinematics;
 use crate::photon::production_select::{
     band_channel_factor, photon_product_total, sample_photon_count, sample_photon_product,
@@ -1947,15 +1948,16 @@ pub(crate) fn multi_cell_transport_kernel(
     // `surface_types` order, `NOT_IN_TALLY` where it does not. Read only when
     // `surface_tallies` is on; a one-element pad otherwise.
     tally_surface_to_bin: &[u32],
-    // ----------------------- survival biasing -------------------------------
-    // Runtime gate + weight parameters, length 3:
-    //   [0] enable flag: `1.0` survival biasing on, `0.0` off.
-    //   [1] weight_cutoff  (weight-cutoff Russian-roulette trigger).
-    //   [2] weight_survive (roulette survivor weight).
-    // When `survival_params[0] == 0.0` the reaction-selection block takes
-    // the analog absorption-kill branch with the SAME RNG schedule and the
-    // post-collision roulette is skipped (no extra draw), so a non-VR run
-    // stays byte-identical. When `1.0`:
+    // ----------------------- variance reduction -----------------------------
+    // Survival biasing and weight windows, gated each by a flag (layout in
+    // `neutron::variance_reduction`):
+    //   [0] survival biasing on (`1.0`) or off, [1] weight_cutoff,
+    //   [2] weight_survive, [3] weight windows on or off, then the windows.
+    // When `vr_params[0] == 0.0` the reaction-selection block takes the
+    // analog absorption-kill branch with the SAME RNG schedule and the
+    // post-collision roulette is skipped (no extra draw), and when
+    // `vr_params[3] == 0.0` no window is read or drawn for, so a run without
+    // either stays byte-identical. With survival biasing on:
     //   - implicit capture: capture is never a terminal event; the
     //     scatter/fission selection is renormalised over
     //     `(sigma_e + sigma_i + sigma_f)` (the capture mass dropped) and the
@@ -1968,12 +1970,14 @@ pub(crate) fn multi_cell_transport_kernel(
     //     still-alive particle below `weight_cutoff` is rouletted (one draw,
     //     only below the cutoff) -- survive with probability
     //     `weight / weight_survive` at `weight_survive`, else killed.
-    survival_params: &[f64],
+    // With weight windows on, a still-alive particle is then checked against
+    // its window: roulette below it (or below the floor), split above it.
+    vr_params: &[f64],
     // Free-gas resonance/thermal cutoff multiplier (model option, default
     // 400.0), a single-element buffer. The free-gas branch treats the target
     // as a free Maxwell gas below `free_gas_threshold[0] * kt` and as a cold
     // target at/above it. Passed as a 1-element f64 buffer (like
-    // `survival_params`) because cubecl comptime values must be `Hash` and
+    // `vr_params`) because cubecl comptime values must be `Hash` and
     // `f64` is not; the CPU twin reads the same value from `TransportInputs`.
     free_gas_threshold: &[f64],
     // ----------------------- coupled neutron->photon (S4b) -----------------
@@ -2361,6 +2365,9 @@ pub(crate) fn multi_cell_transport_kernel(
     let mut pend_dz = Array::<f64>::new(PEND_SLOTS);
     let mut pend_w = Array::<f64>::new(PEND_SLOTS);
     let mut pend_n = 0u32;
+    // Weight-window split copies this history has made, against the split
+    // budget per history (`vr_params[7]`), as the CPU's bank counts them.
+    let mut ww_splits = 0u32;
     // Per-thread base into the global spill buffers. `spill_cap` is comptime,
     // so this is a constant stride multiply. `usize` to match the kernel's
     // buffer-index type (pos).
@@ -4414,7 +4421,7 @@ pub(crate) fn multi_cell_transport_kernel(
                 // equal the material-aggregate (URR-perturbed) `sigma_*`
                 // exactly, and `sigma_t_rx == sigma_t`, so the split is
                 // byte-identical to a material-aggregate split.
-                let survival_on = survival_params[0] != 0.0;
+                let survival_on = vr_params[0] != 0.0;
                 let bank_on = fission_bank_enabled[0] == 1u32;
                 let sigma_t_rx = sigma_e_rx + sigma_a_rx + sigma_i_rx + sigma_f_rx;
                 let sigma_scatter_rx = sigma_e_rx + sigma_i_rx;
@@ -5928,16 +5935,180 @@ pub(crate) fn multi_cell_transport_kernel(
                 // (continuing at `weight_survive`) or is killed. Exactly ONE
                 // uniform is drawn, and only below the cutoff -- so an
                 // above-cutoff history draws nothing extra and a survival-OFF
-                // run (`survival_params[0] == 0`) never enters this block,
+                // run (`vr_params[0] == 0`) never enters this block,
                 // staying byte-identical to the analog kernel. Variance-
                 // neutral: the expected weight is unchanged. CPU twin in
                 // `shared.rs` mirrors this in the same loop position.
-                if survival_on && alive == 1u32 && weight < survival_params[1] {
+                if survival_on && alive == 1u32 && weight < vr_params[1] {
                     let d_rr = crate::common::pcg32::draw_uniform(state);
                     state = d_rr.state;
-                    weight = weight_cutoff_roulette(weight, survival_params[2], d_rr.xi);
+                    weight = weight_cutoff_roulette(weight, vr_params[2], d_rr.xi);
                     if weight == 0.0 {
                         alive = 0u32;
+                    }
+                }
+                // Weight windows, checked once the collision is processed, as
+                // the CPU's `apply_window_at` checks them (the plain-Rust
+                // reference is `neutron::variance_reduction::window_action`).
+                // Off (`vr_params[3] == 0`), nothing is read or drawn, so the
+                // run is the one without them. Below the floor or at or below
+                // the window the particle plays roulette (one draw); above it
+                // it splits into copies of the same state, each on its own
+                // stream keyed by its place in the emission tree, which go on
+                // the pending stack or, when it is full, to the device bank
+                // as an (n,xn) secondary does, or stay with their parent when
+                // the bank has no room for them either.
+                if vr_params[3] != 0.0 && alive == 1u32 {
+                    let ww_voxel = rect_mesh_bin_at_kernel(vr_params, 10u32, px, py, pz);
+                    let ww_groups = vr_params[8] as u32;
+                    let ww_voxels = vr_params[9] as u32;
+                    let ww_e_lo = vr_params[25];
+                    let ww_e_hi = vr_params[(25u32 + ww_groups) as usize];
+                    if ww_voxel != 4_294_967_295u32 && energy >= ww_e_lo && energy <= ww_e_hi {
+                        // The group: the edges at or below the energy, less
+                        // one, within the groups.
+                        let mut ww_below = 0u32;
+                        let mut ww_gi = 0u32;
+                        while ww_gi <= ww_groups {
+                            if vr_params[(25u32 + ww_gi) as usize] <= energy {
+                                ww_below += 1u32;
+                            }
+                            ww_gi += 1u32;
+                        }
+                        if ww_below < 1u32 {
+                            ww_below = 1u32;
+                        }
+                        let mut ww_group = ww_below - 1u32;
+                        if ww_group > ww_groups - 1u32 {
+                            ww_group = ww_groups - 1u32;
+                        }
+                        let ww_lo_off = 26u32 + ww_groups;
+                        let ww_bin = ww_group * ww_voxels + ww_voxel;
+                        let ww_lower = vr_params[(ww_lo_off + ww_bin) as usize];
+                        if ww_lower >= 0.0 {
+                            let ww_upper =
+                                vr_params[(ww_lo_off + ww_groups * ww_voxels + ww_bin) as usize];
+                            let ww_max_split = vr_params[5];
+                            // Runtime-typed zero (see rt_zero): the survivor
+                            // weight, 0 for no roulette.
+                            let mut ww_survive = weight * 0.0;
+                            let mut ww_copies = 1u32;
+                            if weight < vr_params[6] {
+                                ww_survive = vr_params[6];
+                            } else if weight > ww_upper {
+                                // min(ceil(w / upper), max_split) copies,
+                                // within what is left of the history's split
+                                // budget.
+                                let ww_q = weight / ww_upper;
+                                let mut ww_needed = ww_max_split as u32;
+                                if ww_q < ww_max_split {
+                                    ww_needed = ww_q as u32;
+                                    if (ww_needed as f64) < ww_q {
+                                        ww_needed += 1u32;
+                                    }
+                                }
+                                if ww_needed < 1u32 {
+                                    ww_needed = 1u32;
+                                }
+                                let ww_budget = vr_params[7] as u32;
+                                let mut ww_left = 0u32;
+                                if ww_splits < ww_budget {
+                                    ww_left = ww_budget - ww_splits;
+                                }
+                                ww_copies = ww_needed;
+                                if ww_copies > ww_left + 1u32 {
+                                    ww_copies = ww_left + 1u32;
+                                }
+                            } else if weight <= ww_lower {
+                                let ww_a = weight * ww_max_split;
+                                let ww_b = vr_params[4] * ww_lower;
+                                ww_survive = ww_b;
+                                if ww_a < ww_b {
+                                    ww_survive = ww_a;
+                                }
+                            }
+                            if ww_survive > 0.0 {
+                                let d_ww = crate::common::pcg32::draw_uniform(state);
+                                state = d_ww.state;
+                                weight = weight_cutoff_roulette(weight, ww_survive, d_ww.xi);
+                                if weight == 0.0 {
+                                    alive = 0u32;
+                                }
+                            }
+                            if ww_copies >= 2u32 {
+                                weight = weight / (ww_copies as f64);
+                                ww_splits += ww_copies - 1u32;
+                                // Copies with no room anywhere, whose weight
+                                // stays with this particle.
+                                let mut ww_back = 0u32;
+                                let mut ww_k = 1u32;
+                                while ww_k < ww_copies {
+                                    let c_seed = crate::common::pcg32::secondary_seed(
+                                        walk_seed,
+                                        walk_secondaries,
+                                    );
+                                    if pend_n < PEND_SLOTS_U32 {
+                                        let qi = pend_n as usize;
+                                        pend_e[qi] = energy;
+                                        pend_px[qi] = px;
+                                        pend_py[qi] = py;
+                                        pend_pz[qi] = pz;
+                                        pend_dx[qi] = dx;
+                                        pend_dy[qi] = dy;
+                                        pend_dz[qi] = dz;
+                                        pend_w[qi] = weight;
+                                        pend_seed[qi] = c_seed;
+                                        pend_n += 1u32;
+                                    } else {
+                                        // To the bank while copies fill less
+                                        // than their share of it (see
+                                        // WW_BANK_SLOTS_PER_SOURCE).
+                                        let ccap = (bank_f64.len() / 8) as u64;
+                                        let ww_room =
+                                            ccap - ccap / (WW_BANK_SLOTS_PER_SOURCE + 1u64);
+                                        let mut ww_stored = 0u32;
+                                        if bank_count[0].load() < ww_room {
+                                            let cslot = bank_count[0].fetch_add(1u64);
+                                            if cslot < ccap {
+                                                let f = (cslot * 8u64) as usize;
+                                                bank_f64[f] = energy;
+                                                bank_f64[f + 1] = px;
+                                                bank_f64[f + 2] = py;
+                                                bank_f64[f + 3] = pz;
+                                                bank_f64[f + 4] = dx;
+                                                bank_f64[f + 5] = dy;
+                                                bank_f64[f + 6] = dz;
+                                                bank_f64[f + 7] = weight;
+                                                let u = (cslot * 4u64) as usize;
+                                                bank_u32[u] = PTYPE_NEUTRON;
+                                                bank_u32[u + 1] = cell;
+                                                bank_u32[u + 2] = c_seed;
+                                                bank_u32[u + 3] = BANK_GEN_NXN_SPILL;
+                                                bank_source_idx[cslot as usize] = my_source_idx;
+                                                ww_stored = 1u32;
+                                            } else {
+                                                // Every slot below the
+                                                // capacity is taken (a
+                                                // reservation only lands past
+                                                // it once they all are), so
+                                                // handing this one back
+                                                // cannot give a slot out
+                                                // twice.
+                                                bank_count[0].fetch_sub(1u64);
+                                            }
+                                        }
+                                        if ww_stored == 0u32 {
+                                            ww_back += 1u32;
+                                        }
+                                    }
+                                    walk_secondaries += 1u32;
+                                    ww_k += 1u32;
+                                }
+                                if ww_back > 0u32 {
+                                    weight = weight * ((ww_back + 1u32) as f64);
+                                }
+                            }
+                        }
                     }
                 }
             }

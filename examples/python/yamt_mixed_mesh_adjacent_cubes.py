@@ -15,7 +15,7 @@ Geometry -- two 10 cm cubes sharing a face at x = 0:
   * Point source at (-5, 0, 0), centre of the left cube
 
 Requirements:
-    pip install yamc[cad] netgen-mesher h5py numpy
+    pip install yamc[cad] h5py numpy
 """
 
 import os
