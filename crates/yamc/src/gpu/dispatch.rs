@@ -798,9 +798,8 @@ fn run_on_gpu_dispatch(
     model
         .check_source_in_geometry()
         .map_err(GpuDispatchError::InvalidSource)?;
-    // The neutron kernel plays survival biasing and neutron weight windows
-    // checked at collisions; anything else is refused rather than silently
-    // ignored.
+    // The neutron kernel plays survival biasing and neutron weight windows;
+    // anything else is refused rather than silently ignored.
     for vr in &model.variance_reduction {
         match vr {
             crate::variance_reduction::VarianceReduction::SurvivalBiasing(_) => {}
@@ -1041,36 +1040,27 @@ fn run_on_gpu_dispatch(
 }
 
 /// Why the kernel cannot honour weight windows `w`, naming the setting to
-/// change, or `None` when it can: neutron windows checked at collisions only
-/// (under `tracking`, the model's mode, as the CPU decides it), not
-/// interpolated and without direction lobes. Scatters go unaimed on the GPU
-/// whatever `scatter_aim` says, as they do under delta tracking.
+/// change, or `None` when it can: neutron windows checked at collisions, or
+/// there and on entering a voxel, but not on leaving one (under `tracking`,
+/// the model's mode, as the CPU decides it). Scatters go
+/// unaimed on the GPU whatever `scatter_aim` says, as they do under delta tracking.
 fn gpu_window_refusal(
     w: &crate::variance_reduction::WeightWindowBounds,
     tracking: crate::options::TrackingMode,
 ) -> Option<String> {
-    use crate::variance_reduction::WindowChecks;
     if w.particle != ParticleType::Neutron {
         return Some(format!(
             "these are {:?} windows, and only the neutron kernel plays windows",
             w.particle
         ));
     }
-    if w.checks_for(tracking) != WindowChecks::COLLISIONS {
+    let checks = w.checks_for(tracking);
+    if !checks.collision || checks.exit {
         return Some(
-            "these are also checked between collisions; set windows.checks = \
-             [\"collision\"]"
+            "the kernel checks at collisions, and on entering a voxel; set \
+             windows.checks to [\"collision\"] or [\"collision\", \"entry\"]"
                 .into(),
         );
-    }
-    if w.interpolated {
-        return Some("these are interpolated; set windows.interpolated = False".into());
-    }
-    if w.direction_lobes
-        .as_ref()
-        .is_some_and(|l| l.iter().any(Option::is_some))
-    {
-        return Some("these have direction lobes; set windows.direction_lobes = None".into());
     }
     None
 }
@@ -1104,7 +1094,9 @@ fn gpu_window_path_refusal(model: &Model) -> Option<String> {
 /// flags 0.0 -> the kernel is byte-identical to the analog run). The gate
 /// has already refused windows the kernel cannot honour.
 fn vr_inputs(model: &Model) -> yamc_gpu::neutron::variance_reduction::VarianceReductionInputs {
-    use yamc_gpu::neutron::variance_reduction::{NeutronWeightWindows, VarianceReductionInputs};
+    use yamc_gpu::neutron::variance_reduction::{
+        NeutronWeightWindows, VarianceReductionInputs, WindowLobe,
+    };
     let inputs = match model.survival_biasing() {
         Some(sb) => VarianceReductionInputs::survival(sb.weight_cutoff, sb.weight_survive),
         None => VarianceReductionInputs::off(),
@@ -1143,6 +1135,25 @@ fn vr_inputs(model: &Model) -> yamc_gpu::neutron::variance_reduction::VarianceRe
         edges,
         lower: w.lower_bounds.clone(),
         upper: w.upper_bounds.clone(),
+        interpolated: w.interpolated,
+        lobes: w.direction_lobes.as_ref().map_or_else(Vec::new, |lobes| {
+            lobes
+                .iter()
+                .map(|lobe| {
+                    lobe.map(|l| WindowLobe {
+                        mean: l.mean,
+                        concentration: l.concentration,
+                        scale: l.scale,
+                        share: l.share,
+                        max_raise: crate::variance_reduction::LOBE_MAX_RAISE,
+                    })
+                })
+                .collect()
+        }),
+        crossing_factor: w
+            .checks_for(model.tracking_mode)
+            .entry
+            .then_some(w.crossing_factor),
         survival_factor: w.survival_factor,
         max_split: w.max_split,
         weight_floor: w.weight_floor,
@@ -6295,15 +6306,22 @@ mod tests {
         let refusal = |w: &crate::variance_reduction::WeightWindowBounds| {
             gpu_window_refusal(w, TrackingMode::Surface).unwrap_or_default()
         };
-        assert!(refusal(&w).contains("windows.checks"), "{}", refusal(&w));
-        w.checks = Some(crate::variance_reduction::WindowChecks::COLLISIONS);
-        assert!(refusal(&w).contains("windows.interpolated"));
-        w.interpolated = false;
-        assert!(refusal(&w).contains("windows.direction_lobes"));
-        w.direction_lobes = None;
-        // Aimed scatters are not refused: the GPU scatters unaimed.
-        assert!(w.scatter_aim);
+        // Generated windows are played as they are: checked on entering a
+        // voxel too, blended and with lobes. Aimed scatters are not refused,
+        // as the GPU scatters unaimed.
+        assert!(w.checks_for(TrackingMode::Surface).entry);
+        assert!(w.interpolated && w.direction_lobes.is_some() && w.scatter_aim);
         assert_eq!(gpu_window_refusal(&w, TrackingMode::Surface), None);
+        // Checks on leaving a voxel, or none at collisions, are not played.
+        for (collision, exit) in [(true, true), (false, false)] {
+            let mut x = w.clone();
+            x.checks = Some(crate::variance_reduction::WindowChecks {
+                collision,
+                entry: true,
+                exit,
+            });
+            assert!(refusal(&x).contains("windows.checks"), "{}", refusal(&x));
+        }
         // Under delta tracking the default checks are at collisions already.
         let mut d = w.clone();
         d.checks = None;
@@ -6331,46 +6349,77 @@ mod tests {
     #[test]
     fn gpu_windows_pack_as_the_kernel_reads_them() {
         use yamc_gpu::neutron::variance_reduction as vrk;
-        let mut w = generated_windows();
-        (w.interpolated, w.direction_lobes) = (false, None);
-        w.checks = Some(crate::variance_reduction::WindowChecks::COLLISIONS);
         let geometry = crate::geometry::Geometry::new(Vec::new(), Vec::new()).unwrap();
         let mut model = Model::new(geometry, Vec::new(), Vec::new());
-        model.variance_reduction.push(
-            crate::variance_reduction::VarianceReduction::WeightWindowBounds(Box::new(w.clone())),
-        );
-        let p = vr_inputs(&model).params;
-        assert!(p[vrk::VR_SURVIVAL_ON] == 0.0 && p[vrk::VR_WW_ON] == 1.0);
-        // Each (position, energy) gets the window the CPU gives it.
-        for (pos, energy) in [
-            ([0.5, 0.5, 0.5], 1.0e3),
-            ([1.5, 0.5, 0.5], 1.0e3),
-            ([0.5, 0.5, 0.5], 5.0e6),
-            ([1.5, 0.5, 0.5], 5.0e6),
-            ([2.5, 0.5, 0.5], 5.0e6),
-            ([0.5, 0.5, 0.5], 3.0e7),
-        ] {
-            let voxel = yamc_gpu::common::tallies::rect_mesh_bin_at(
-                &p[vrk::VR_WW_MESH..vrk::VR_WW_MESH + 15],
-                pos,
-            )
-            .map(|v| v as usize);
-            for weight in [1.0e-40, 0.005, 0.05, 0.3, 3.0, 40.0] {
-                let gpu = vrk::window_action(&p, voxel, energy, weight, 0);
-                let cpu = match w.window(pos, energy) {
-                    None => vrk::WindowAction::Leave,
-                    Some(_) if weight < w.weight_floor => {
-                        vrk::WindowAction::Roulette(w.weight_floor)
+        for (interpolated, lobes) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut w = generated_windows();
+            w.checks = Some(crate::variance_reduction::WindowChecks::COLLISIONS);
+            w.interpolated = interpolated;
+            if !lobes {
+                w.direction_lobes = None;
+            }
+            model.variance_reduction = vec![
+                crate::variance_reduction::VarianceReduction::WeightWindowBounds(Box::new(
+                    w.clone(),
+                )),
+            ];
+            let p = vr_inputs(&model).params;
+            assert!(p[vrk::VR_SURVIVAL_ON] == 0.0 && p[vrk::VR_WW_ON] == 1.0);
+            // Each (position, direction, energy) gets the window the CPU
+            // gives it.
+            for (pos, energy) in [
+                ([0.5, 0.5, 0.5], 1.0e3),
+                ([1.5, 0.5, 0.5], 1.0e3),
+                ([0.5, 0.5, 0.5], 5.0e6),
+                ([0.8, 0.5, 0.5], 5.0e6),
+                ([1.1, 0.5, 0.5], 5.0e6),
+                ([1.5, 0.5, 0.5], 5.0e6),
+                ([2.5, 0.5, 0.5], 5.0e6),
+                ([0.5, 0.5, 0.5], 3.0e7),
+            ] {
+                for dir in [[0.0, 0.0, 1.0], [0.0, 0.6, 0.8], [0.0, 0.0, -1.0]] {
+                    let gpu = vrk::window_bin(&p, pos, energy)
+                        .and_then(|bin| vrk::window_bounds(&p, bin, pos, dir));
+                    let cpu = w
+                        .locate(pos, energy)
+                        .and_then(|bin| w.bounds_toward(bin, pos, dir));
+                    match (gpu, cpu) {
+                        (None, None) => {}
+                        (Some(g), Some(c)) => assert!(
+                            (g.0 / c.0 - 1.0).abs() < 1e-14 && (g.1 / c.1 - 1.0).abs() < 1e-14,
+                            "{pos:?} {dir:?} {energy}: {g:?} {c:?}"
+                        ),
+                        _ => panic!("{pos:?} {dir:?} {energy}: {gpu:?} {cpu:?}"),
                     }
-                    Some((_, upper)) if weight > upper => {
-                        vrk::WindowAction::Split(((weight / upper).ceil() as u32).min(w.max_split))
+                    let Some((lower, upper)) = gpu else { continue };
+                    for weight in [1.0e-40, 0.005, 0.05, 0.3, 3.0, 40.0] {
+                        let want = if weight < w.weight_floor {
+                            vrk::WindowAction::Roulette(w.weight_floor)
+                        } else if weight > upper {
+                            let n = ((weight / upper).ceil() as u32).min(w.max_split);
+                            vrk::WindowAction::Split(n)
+                        } else if weight <= lower {
+                            vrk::WindowAction::Roulette(
+                                (weight * w.max_split as f64).min(w.survival_factor * lower),
+                            )
+                        } else {
+                            vrk::WindowAction::Leave
+                        };
+                        assert_eq!(
+                            vrk::window_action(
+                                &p,
+                                vrk::WindowCheck::Collision,
+                                pos,
+                                dir,
+                                energy,
+                                weight,
+                                0
+                            ),
+                            want,
+                            "{pos:?} {dir:?} {energy} {weight}"
+                        );
                     }
-                    Some((lower, _)) if weight <= lower => vrk::WindowAction::Roulette(
-                        (weight * w.max_split as f64).min(w.survival_factor * lower),
-                    ),
-                    Some(_) => vrk::WindowAction::Leave,
-                };
-                assert_eq!(gpu, cpu, "{pos:?} {energy} {weight}");
+                }
             }
         }
         // Survival biasing beside them keeps its slots.
@@ -6379,6 +6428,70 @@ mod tests {
         );
         let p = vr_inputs(&model).params;
         assert!(p[vrk::VR_SURVIVAL_ON] == 1.0 && p[vrk::VR_WW_ON] == 1.0);
+    }
+
+    /// Along random flights the packed windows stop where the CPU's own
+    /// `next_crossing_check` does, against the same bin, in material and in
+    /// voids, blended or not.
+    #[test]
+    fn gpu_window_stops_are_the_cpus() {
+        use yamc_gpu::neutron::variance_reduction as vrk;
+        let mut w = generated_windows();
+        w.mesh =
+            yamc_tallies::RegularRectangularMesh::new([-1.0, 0.0, 2.0], [3.0, 3.0, 4.0], [4, 3, 2]);
+        w.lower_bounds = (0..48)
+            .map(|b| 10f64.powf(-0.7 * (b % 24) as f64 - (b / 24) as f64))
+            .collect();
+        w.lower_bounds[7] = -1.0;
+        w.upper_bounds = w
+            .lower_bounds
+            .iter()
+            .map(|l| if *l < 0.0 { *l } else { 5.0 * l })
+            .collect();
+        let lobe = generated_windows().direction_lobes.unwrap()[0];
+        w.direction_lobes = Some((0..48).map(|b| lobe.filter(|_| b % 3 == 1)).collect());
+        let geometry = crate::geometry::Geometry::new(Vec::new(), Vec::new()).unwrap();
+        let mut model = Model::new(geometry, Vec::new(), Vec::new());
+        for interpolated in [false, true] {
+            w.interpolated = interpolated;
+            model.variance_reduction = vec![
+                crate::variance_reduction::VarianceReduction::WeightWindowBounds(Box::new(
+                    w.clone(),
+                )),
+            ];
+            let p = vr_inputs(&model).params;
+            let mut stops = 0;
+            for i in 0..5000u32 {
+                let u = |k: f64| (f64::from(i) * k).fract();
+                let mu = 2.0 * u(0.754_877_666) - 1.0;
+                let (r, phi) = (
+                    (1.0 - mu * mu).sqrt(),
+                    std::f64::consts::TAU * u(0.569_840_29),
+                );
+                let pos = [
+                    4.4 * u(0.819_172_513) - 1.2,
+                    3.4 * u(0.671_043_606) - 0.2,
+                    2.4 * u(0.549_700_477) + 1.8,
+                ];
+                let dir = [r * phi.cos(), r * phi.sin(), mu];
+                let energy = 2.1e7 * u(0.450_350_2);
+                let weight = 10f64.powf(2.0 - 18.0 * u(0.380_277_57));
+                let length = 0.1 + 5.0 * u(0.290_163_21);
+                let split = i % 3 != 0;
+                let gpu = vrk::next_window_stop(&p, pos, dir, energy, weight, length, split);
+                let cpu = w.next_crossing_check(pos, dir, energy, weight, length, split);
+                match (gpu, cpu) {
+                    (None, None) => {}
+                    (Some((distance, bin)), Some(c)) => {
+                        stops += 1;
+                        assert_eq!(Some(bin), c.entered, "{pos:?} {dir:?}");
+                        assert!((distance - c.distance).abs() < 1e-7, "{distance} {c:?}");
+                    }
+                    _ => panic!("{pos:?} {dir:?} {energy} {weight}: {gpu:?} {cpu:?}"),
+                }
+            }
+            assert!(stops > 500, "only {stops} flights stopped");
+        }
     }
 
     /// A one-cell tally scoring `scores` into the nuclide bins `nuclides`.
