@@ -25,7 +25,7 @@ import run as suite
 
 def _arm_model(case, arm):
     kind, _, options = arm.partition(":")
-    tag = {"ww": "", "wwe": "_auto", "wwl": "_local", "wwlc": "_localc"}.get(kind)
+    tag = {"ww": "", "wwe": "_auto", "wwl": "_local", "wwlc": "_localc", "wwd": "_default"}.get(kind)
     windows = [] if kind == "analog" else suite._load_windows(case, tag)
     settings = dict(o.split("=", 1) for o in options.split(",") if o)
     for w in windows:

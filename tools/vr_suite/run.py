@@ -39,11 +39,17 @@ def generate(
     energy_bins,
     local: bool = False,
     coupled: bool = False,
+    default: bool = False,
 ) -> None:
     """Generate DeGVR windows for every particle of the case, once, and save
     them, so every arm and seed uses the same windows. Windows with
     ``energy_bins="auto"`` (arm ``wwe``) and local windows for the detector
-    cell (``local``, arm ``wwl``) are saved under their own names."""
+    cell (``local``, arm ``wwl``) are saved under their own names, and so are
+    those of a user who sets nothing (``default``, arm ``wwd``): every choice
+    automatic, aimed at the case's tallies."""
+    if default:
+        _generate_default(case_name, histories, threads)
+        return
     tag = "_localc" if local and coupled else "_local" if local else "_auto" if energy_bins == "auto" else ""
     case = cases.build(case_name)
     model = case.make_model([])
@@ -96,6 +102,31 @@ def generate(
             )
 
 
+def _generate_default(case_name: str, histories: int, threads: int | None) -> None:
+    """Windows from ``Model.generate_weight_windows`` with no generator, aimed at
+    the tallies in the case's ``extra["target_tallies"]``, or at all of them
+    but its global one."""
+    case = cases.build(case_name)
+    full = case.make_model([])
+    names = case.extra.get("target_tallies")
+    tallies = [
+        t for t in full.tallies if (t.name in names if names else t.name != case.global_tally)
+    ]
+    model = yamc.Model(
+        geometry=full.geometry,
+        source=full.source,
+        tallies=tallies,
+        transport_secondary_photons=full.transport_secondary_photons,
+        verbose=[],
+    )
+    (OUT / "windows").mkdir(parents=True, exist_ok=True)
+    t0 = time.perf_counter()
+    generated = model.generate_weight_windows(total_particles=histories, seed=12345, threads=threads)
+    for windows in generated if isinstance(generated, list) else [generated]:
+        windows.to_arrow(str(_windows_path(case_name, windows.particle, "_default")))
+    print(f"{case_name}: default windows in {time.perf_counter() - t0:.1f} s")
+
+
 def _load_windows(case, tag: str = "") -> list:
     return [
         yamc.WeightWindowBounds.from_arrow(str(_windows_path(case.name, p, tag)))
@@ -117,10 +148,10 @@ def run(
     ``seconds`` of wall time."""
     case = cases.build(case_name)
     kind, _, options = arm.partition(":")
-    windows = {"analog": [], "ww": None, "wwe": None, "wwl": None, "wwlc": None}[kind]
+    windows = {"analog": [], "ww": None, "wwe": None, "wwl": None, "wwlc": None, "wwd": None}[kind]
     if windows is None:
         windows = _load_windows(
-            case, {"ww": "", "wwe": "_auto", "wwl": "_local", "wwlc": "_localc"}[kind]
+            case, {"ww": "", "wwe": "_auto", "wwl": "_local", "wwlc": "_localc", "wwd": "_default"}[kind]
         )
     settings = dict(o.split("=", 1) for o in options.split(",") if o)
     for w in windows:
@@ -205,6 +236,11 @@ def main() -> None:
         action="store_true",
         help="with --local on a coupled case, both particles' windows from forward importances",
     )
+    g.add_argument(
+        "--default",
+        action="store_true",
+        help="windows with every setting automatic, aimed at the case's tallies",
+    )
     r = sub.add_parser("run")
     r.add_argument("case")
     r.add_argument("arm")
@@ -219,7 +255,7 @@ def main() -> None:
     elif a.cmd == "generate":
         names = cases.CASES if a.cases == ["all"] else a.cases
         for name in names:
-            generate(name, a.histories, a.threads, a.energy_bins, a.local, a.coupled)
+            generate(name, a.histories, a.threads, a.energy_bins, a.local, a.coupled, a.default)
     else:
         if (a.histories is None) == (a.seconds is None):
             ap.error("give one of --histories and --seconds")
