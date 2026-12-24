@@ -2225,6 +2225,23 @@ fn constituent_is_discrete_level(reaction: &Reaction) -> bool {
 /// drains -- it only limits how many extra copies deep penetration spawns.
 pub(crate) const WW_SPLIT_BUDGET_PER_HISTORY: usize = 10_000;
 
+/// Most weight-window split copies one source history makes in all. The copies
+/// it holds do not bound the copies it makes: where splitting and roulette keep
+/// pace, a history makes copies without end inside the budget above, and one
+/// thread can fly it for an hour while the others wait at the end of the run.
+/// Past this it splits no more, as past the budget: its particles go on whole.
+/// Far above what a history needs (at most about 5,000 in the shielding cases
+/// of `tools/vr_suite`), and some seconds of one thread's work.
+pub(crate) const WW_SPLIT_COPIES_PER_HISTORY: usize = 1_000_000;
+
+/// Weight-window split copies `bank`'s history may still make: what is left of
+/// the budget on the copies it holds, and of the limit on those it makes.
+pub(crate) fn ww_split_budget_left(bank: &ParticleBank) -> u64 {
+    let held = WW_SPLIT_BUDGET_PER_HISTORY.saturating_sub(bank.ww_budget_used());
+    let made = WW_SPLIT_COPIES_PER_HISTORY.saturating_sub(bank.ww_splits());
+    held.min(made) as u64
+}
+
 /// Aim a photon emitted evenly over directions where it is born (a prompt
 /// photon of an even emission, a N1S decay photon, a shutdown dose run's
 /// decay-photon copy): at the tally regions in sight (see [`emit_aimed`]),
@@ -2929,9 +2946,7 @@ pub(crate) fn apply_window_at<T: Tracker>(
         // particles used to destroy their weight and bias DeGVR flux low.)
         let needed = (w / upper).ceil();
         let n_target = (needed as u64).clamp(1, ww.max_split as u64);
-        let budget_left =
-            WW_SPLIT_BUDGET_PER_HISTORY.saturating_sub(particle_bank.ww_budget_used()) as u64;
-        let n = n_target.min(1 + budget_left); // total copies including the original
+        let n = n_target.min(1 + ww_split_budget_left(particle_bank)); // total copies including the original
         if n >= 2 {
             let split_weight = w / n as f64;
             particle.weight = split_weight;
@@ -4613,6 +4628,22 @@ mod tests {
         bank.finish_history(1);
         let c = bank.ww_counts();
         assert_eq!(c.max_split_copies_per_history, made + 5);
+
+        // But not without end: where roulette kills every copy a split makes,
+        // the copies held never reach the budget, and the limit on the copies
+        // made stops the splitting. The particle it refuses keeps its weight.
+        let mut churning = ParticleBank::new();
+        for _ in 0..WW_SPLIT_COPIES_PER_HISTORY / 9 + 2 {
+            hit(100.0, inside, &mut churning);
+            while churning.pop_particle().is_some() {
+                churning.record_ww_roulette(false);
+            }
+        }
+        assert!(churning.ww_budget_used() < WW_SPLIT_BUDGET_PER_HISTORY);
+        assert_eq!(churning.ww_splits(), WW_SPLIT_COPIES_PER_HISTORY);
+        assert_eq!(hit(100.0, inside, &mut churning).weight, 100.0);
+        churning.finish_history(1);
+        assert_eq!(churning.ww_counts().histories_at_split_budget, 1);
 
         // Merging adds the counts and keeps the larger maxima.
         let mut total = c;
