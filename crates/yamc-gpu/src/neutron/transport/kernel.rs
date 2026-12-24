@@ -6294,10 +6294,8 @@ pub(crate) fn multi_cell_transport_kernel(
                     py += dy * REGION_CROSS_EPS;
                     pz += dz * REGION_CROSS_EPS;
                     on_surface = winner_surface;
-                    if vr_params[3] != 0.0 {
-                        if vr_params[12] != 0.0 {
-                            ww_due = WW_DUE_SURFACE;
-                        }
+                    if vr_params[3] != 0.0 && vr_params[12] != 0.0 {
+                        ww_due = WW_DUE_SURFACE;
                     }
                 }
             }
