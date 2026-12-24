@@ -153,6 +153,21 @@ pub const DOP_MAX_RELAX: u32 = 2;
 const WW_STACK: usize = 16;
 const WW_STACK_U32: u32 = WW_STACK as u32;
 
+/// Most window-split copies one history makes in all, the CPU's
+/// `WW_SPLIT_COPIES_PER_HISTORY`: past it a photon goes on whole.
+pub const WW_SPLIT_COPIES_PER_HISTORY: u32 = 1_000_000;
+
+/// What [`multi_cell_photon_transport_kernel`] writes to `out_alive` for a
+/// history paused at its dispatch's step limit, to go on in the next.
+const PAUSED: u32 = 2;
+
+/// Floats and integers a paused history keeps: its photon and counters, the
+/// cascade and window-split stacks, and the tally bins it has touched.
+const PAUSE_F64S: usize =
+    8 + 8 * PHOTON_CASCADE_STACK_CAP as usize + 8 * WW_STACK + PERHIST_K as usize;
+const PAUSE_U32S: usize =
+    19 + PHOTON_CASCADE_STACK_CAP as usize + 6 * WW_STACK + PERHIST_K as usize;
+
 // `unused_assignments`: cubecl's `#[cube]` macro can't lower
 // `let mut x: f64;` without an initializer (it needs the binding to
 // have a concrete type in the SPIR-V code-gen pass), so the
@@ -173,7 +188,9 @@ const WW_STACK_U32: u32 = WW_STACK as u32;
 fn multi_cell_photon_transport_kernel(
     seeds: &[u32],
     // This dispatch's slice of the launch, `[start, end)` histories (see
-    // `crate::common::dispatch_slices`).
+    // `crate::common::dispatch_slices`). When `resumable`: the steps a thread
+    // may take, then for each thread its history (`u32::MAX` for none) and
+    // whether that history is paused rather than new.
     launch_range: &[u32],
     energies_in: &[f64],
     // Per-particle initial statistical weight (one f64 per source
@@ -428,6 +445,10 @@ fn multi_cell_photon_transport_kernel(
     // `lost_f64` keeps the first `lost_f64.len() / LOST_F64_STRIDE` records.
     lost_count: &mut [Atomic<u64>],
     lost_f64: &mut [f64],
+    // Each thread's paused history (`PAUSE_F64S` and `PAUSE_U32S` words), when
+    // `resumable`; size-1 dummies otherwise.
+    paused_f: &mut [f64],
+    paused_u: &mut [u32],
     #[comptime] max_steps: u32,
     // When true (PerHistory or PerSource), accumulate each history's per-bin total
     // in a thread-private touched-list (+ global spill) and flush at history end
@@ -451,12 +472,29 @@ fn multi_cell_photon_transport_kernel(
     // Some entry is a surface current, so each crossing is scored (mirrors
     // the neutron kernel's switch). Off => nothing compiled, byte-identical.
     #[comptime] surface_tallies: bool,
+    // Weight windows are on, so one history may fly thousands of split copies,
+    // more than a driver's watchdog allows one dispatch: a history pauses at
+    // the dispatch's step limit and goes on in the next, exactly as it would
+    // have. Off => nothing compiled.
+    #[comptime] resumable: bool,
 ) {
     // The history this thread runs: its place in this dispatch's slice of
-    // the launch. A launch dispatched in slices runs every history exactly
-    // as one dispatch would.
-    let pos = ABSOLUTE_POS + launch_range[0] as usize;
-    if pos >= launch_range[1] as usize || pos >= seeds.len() {
+    // the launch, or the one the host gave it. A launch runs every history
+    // exactly as one dispatch would either way.
+    let mut pos = ABSOLUTE_POS + launch_range[0] as usize;
+    let mut end = launch_range[1] as usize;
+    let mut resumed = 0u32;
+    if resumable {
+        end = seeds.len();
+        pos = end;
+        let entry = 1 + 2 * ABSOLUTE_POS;
+        if entry + 1 < launch_range.len() {
+            pos = launch_range[entry] as usize;
+            resumed = launch_range[entry + 1];
+        }
+    }
+    let pos = pos;
+    if pos >= end || pos >= seeds.len() {
         terminate!();
     }
 
@@ -573,6 +611,7 @@ fn multi_cell_photon_transport_kernel(
     // Split copies this history holds, against its budget, and the window
     // check due at the start of the next step (see the neutron kernel).
     let mut ww_splits = 0u32;
+    let mut ww_made = 0u32;
     let mut ww_due = 0u32;
     if run_params[PHOTON_PARAM_WINDOW_AT_BIRTH] != 0.0 {
         ww_due = WW_DUE_COLLISION;
@@ -607,7 +646,86 @@ fn multi_cell_photon_transport_kernel(
     // u32::MAX for none: its torus distance treats that crossing as an
     // exact root.
     let mut on_surface = 4_294_967_295u32;
-    while step < max_steps && keep_going == 1u32 {
+    if resumable && resumed == 1u32 {
+        // The words in the order the pause below wrote them.
+        let pf = ABSOLUTE_POS * PAUSE_F64S;
+        let pu = ABSOLUTE_POS * PAUSE_U32S;
+        energy = paused_f[pf + 0];
+        px = paused_f[pf + 1];
+        py = paused_f[pf + 2];
+        pz = paused_f[pf + 3];
+        dx = paused_f[pf + 4];
+        dy = paused_f[pf + 5];
+        dz = paused_f[pf + 6];
+        weight = paused_f[pf + 7];
+        state = ((paused_u[pu + 1] as u64) << 32) | (paused_u[pu] as u64);
+        n_steps = paused_u[pu + 2];
+        current_parent = paused_u[pu + 3];
+        th_count = paused_u[pu + 4];
+        spill_count = paused_u[pu + 5];
+        stack_size = paused_u[pu + 6];
+        current_depth = paused_u[pu + 7];
+        ww_n = paused_u[pu + 8];
+        walk_seed = paused_u[pu + 9];
+        walk_copies = paused_u[pu + 10];
+        ww_splits = paused_u[pu + 11];
+        ww_made = paused_u[pu + 12];
+        ww_due = paused_u[pu + 13];
+        ww_due_bin = paused_u[pu + 14];
+        last_cell = paused_u[pu + 15];
+        step = paused_u[pu + 16];
+        on_surface = paused_u[pu + 17];
+        alive = paused_u[pu + 18];
+        let mut i = 0u32;
+        while i < stack_size {
+            let e = i as usize;
+            stack_e[e] = paused_f[pf + 8 + e];
+            stack_dx[e] = paused_f[pf + 24 + e];
+            stack_dy[e] = paused_f[pf + 40 + e];
+            stack_dz[e] = paused_f[pf + 56 + e];
+            stack_px[e] = paused_f[pf + 72 + e];
+            stack_py[e] = paused_f[pf + 88 + e];
+            stack_pz[e] = paused_f[pf + 104 + e];
+            stack_w[e] = paused_f[pf + 120 + e];
+            stack_depth[e] = paused_u[pu + 19 + e];
+            i += 1u32;
+        }
+        let mut i = 0u32;
+        while i < ww_n {
+            let e = i as usize;
+            ww_e[e] = paused_f[pf + 136 + e];
+            ww_px[e] = paused_f[pf + 152 + e];
+            ww_py[e] = paused_f[pf + 168 + e];
+            ww_pz[e] = paused_f[pf + 184 + e];
+            ww_dx[e] = paused_f[pf + 200 + e];
+            ww_dy[e] = paused_f[pf + 216 + e];
+            ww_dz[e] = paused_f[pf + 232 + e];
+            ww_w[e] = paused_f[pf + 248 + e];
+            ww_left[e] = paused_u[pu + 35 + e];
+            ww_seed[e] = paused_u[pu + 51 + e];
+            ww_first[e] = paused_u[pu + 67 + e];
+            ww_surface[e] = paused_u[pu + 83 + e];
+            ww_depth[e] = paused_u[pu + 99 + e];
+            ww_parent[e] = paused_u[pu + 115 + e];
+            i += 1u32;
+        }
+        let mut i = 0u32;
+        while i < th_count {
+            let e = i as usize;
+            th_val[e] = paused_f[pf + 264 + e];
+            th_bin[e] = paused_u[pu + 131 + e];
+            i += 1u32;
+        }
+    }
+    // The steps left in this dispatch; without a limit, never spent.
+    let mut steps_left = 1u32;
+    if resumable {
+        steps_left = launch_range[0];
+    }
+    while step < max_steps && keep_going == 1u32 && steps_left > 0u32 {
+        if resumable {
+            steps_left -= 1u32;
+        }
         // Photon cutoff: CPU kills photons whose energy drops below
         // `photon_cutoff_energy` (default 1 keV) during transport.
         // Without an equivalent on GPU, low-E TTB secondaries
@@ -817,6 +935,9 @@ fn multi_cell_photon_transport_kernel(
                     {
                         let d_act =
                             window_decision_kernel(vr_params, w.lower, w.upper, weight, ww_splits);
+                        // Past the limit on the copies it makes, a history
+                        // splits no more.
+                        let may_make = ww_made + d_act.copies <= WW_SPLIT_COPIES_PER_HISTORY;
                         if d_act.survive > 0.0 {
                             let d_ww = crate::common::pcg32::draw_uniform(state);
                             state = d_ww.state;
@@ -826,10 +947,11 @@ fn multi_cell_photon_transport_kernel(
                                 ww_splits = ww_splits.saturating_sub(1u32);
                             }
                         }
-                        if d_act.copies >= 2u32 && ww_n < WW_STACK_U32 {
+                        if d_act.copies >= 2u32 && ww_n < WW_STACK_U32 && may_make {
                             let more = d_act.copies - 1u32;
                             weight = weight / (d_act.copies as f64);
                             ww_splits += more;
+                            ww_made += more;
                             let wi = ww_n as usize;
                             ww_left[wi] = more;
                             ww_seed[wi] = walk_seed;
@@ -3877,6 +3999,81 @@ fn multi_cell_photon_transport_kernel(
         n_steps += 1u32;
     }
 
+    if resumable && step < max_steps && keep_going == 1u32 {
+        // Out of steps for this dispatch: keep everything the loop carries.
+        let pf = ABSOLUTE_POS * PAUSE_F64S;
+        let pu = ABSOLUTE_POS * PAUSE_U32S;
+        paused_f[pf + 0] = energy;
+        paused_f[pf + 1] = px;
+        paused_f[pf + 2] = py;
+        paused_f[pf + 3] = pz;
+        paused_f[pf + 4] = dx;
+        paused_f[pf + 5] = dy;
+        paused_f[pf + 6] = dz;
+        paused_f[pf + 7] = weight;
+        paused_u[pu] = (state & 0xFFFF_FFFF) as u32;
+        paused_u[pu + 1] = (state >> 32) as u32;
+        paused_u[pu + 2] = n_steps;
+        paused_u[pu + 3] = current_parent;
+        paused_u[pu + 4] = th_count;
+        paused_u[pu + 5] = spill_count;
+        paused_u[pu + 6] = stack_size;
+        paused_u[pu + 7] = current_depth;
+        paused_u[pu + 8] = ww_n;
+        paused_u[pu + 9] = walk_seed;
+        paused_u[pu + 10] = walk_copies;
+        paused_u[pu + 11] = ww_splits;
+        paused_u[pu + 12] = ww_made;
+        paused_u[pu + 13] = ww_due;
+        paused_u[pu + 14] = ww_due_bin;
+        paused_u[pu + 15] = last_cell;
+        paused_u[pu + 16] = step;
+        paused_u[pu + 17] = on_surface;
+        paused_u[pu + 18] = alive;
+        let mut i = 0u32;
+        while i < stack_size {
+            let e = i as usize;
+            paused_f[pf + 8 + e] = stack_e[e];
+            paused_f[pf + 24 + e] = stack_dx[e];
+            paused_f[pf + 40 + e] = stack_dy[e];
+            paused_f[pf + 56 + e] = stack_dz[e];
+            paused_f[pf + 72 + e] = stack_px[e];
+            paused_f[pf + 88 + e] = stack_py[e];
+            paused_f[pf + 104 + e] = stack_pz[e];
+            paused_f[pf + 120 + e] = stack_w[e];
+            paused_u[pu + 19 + e] = stack_depth[e];
+            i += 1u32;
+        }
+        let mut i = 0u32;
+        while i < ww_n {
+            let e = i as usize;
+            paused_f[pf + 136 + e] = ww_e[e];
+            paused_f[pf + 152 + e] = ww_px[e];
+            paused_f[pf + 168 + e] = ww_py[e];
+            paused_f[pf + 184 + e] = ww_pz[e];
+            paused_f[pf + 200 + e] = ww_dx[e];
+            paused_f[pf + 216 + e] = ww_dy[e];
+            paused_f[pf + 232 + e] = ww_dz[e];
+            paused_f[pf + 248 + e] = ww_w[e];
+            paused_u[pu + 35 + e] = ww_left[e];
+            paused_u[pu + 51 + e] = ww_seed[e];
+            paused_u[pu + 67 + e] = ww_first[e];
+            paused_u[pu + 83 + e] = ww_surface[e];
+            paused_u[pu + 99 + e] = ww_depth[e];
+            paused_u[pu + 115 + e] = ww_parent[e];
+            i += 1u32;
+        }
+        let mut i = 0u32;
+        while i < th_count {
+            let e = i as usize;
+            paused_f[pf + 264 + e] = th_val[e];
+            paused_u[pu + 131 + e] = th_bin[e];
+            i += 1u32;
+        }
+        out_alive[pos] = PAUSED;
+        terminate!();
+    }
+
     // Batch-free per-history / per-source variance flush,
     // mirroring the neutron kernel. PerHistory: per-bin `sum` (first block of
     // `tally_out`) + `sum_sq` (two-word second and third blocks,
@@ -4475,13 +4672,35 @@ pub fn run_multi_cell_photon_transport(
     // finish well inside the driver's watchdog (see
     // `crate::common::dispatch_slices`). Every history runs exactly as it would
     // in one dispatch, so the slicing does not change the result.
+    //
+    // Under weight windows no slice is small enough: one history alone may fly
+    // for longer than the watchdog allows. There each dispatch is limited in
+    // steps instead, and `Relay` hands its paused histories to the next.
+    let resumable = vr.params[crate::neutron::variance_reduction::VR_WW_ON] != 0.0;
     let mut slices = crate::common::dispatch_slices::DispatchSlices::new(
         &crate::common::dispatch_slices::PHOTON_SLICE,
         n,
     );
-    while let Some((start, end)) = slices.next_range() {
-        let range_h = client.create_from_slice(bytemuck::cast_slice(&[start as u32, end as u32]));
-        let groups = ((end - start) as u32).div_ceil(WORKGROUP_SIZE);
+    let mut relay = crate::common::dispatch_slices::Relay::new(n);
+    let threads = if resumable { relay.threads() } else { 0 };
+    let paused_f_len = (threads * PAUSE_F64S).max(1);
+    let paused_u_len = (threads * PAUSE_U32S).max(1);
+    let paused_f_h = client.empty(paused_f_len * std::mem::size_of::<f64>());
+    let paused_u_h = client.empty(paused_u_len * std::mem::size_of::<u32>());
+    loop {
+        let (range, len) = if resumable {
+            match relay.next_dispatch() {
+                Some(list) => (list, threads),
+                None => break,
+            }
+        } else {
+            match slices.next_range() {
+                Some((start, end)) => (vec![start as u32, end as u32], end - start),
+                None => break,
+            }
+        };
+        let range_h = client.create_from_slice(bytemuck::cast_slice(&range));
+        let groups = (len as u32).div_ceil(WORKGROUP_SIZE);
         let dispatched = std::time::Instant::now();
         launch!(
             multi_cell_photon_transport_kernel,
@@ -4489,7 +4708,7 @@ pub fn run_multi_cell_photon_transport(
             CubeCount::Static(groups, 1, 1),
             CubeDim::new_1d(WORKGROUP_SIZE),
             BufferArg::from_raw_parts(seeds_h.clone(), n),
-            BufferArg::from_raw_parts(range_h, 2),
+            BufferArg::from_raw_parts(range_h, range.len()),
             BufferArg::from_raw_parts(energies_h.clone(), n),
             BufferArg::from_raw_parts(weights_h.clone(), n),
             BufferArg::from_raw_parts(parent_h.clone(), n),
@@ -4594,6 +4813,8 @@ pub fn run_multi_cell_photon_transport(
             BufferArg::from_raw_parts(src_acc_h.clone(), src_acc_len),
             BufferArg::from_raw_parts(lost_count_h.clone(), 1),
             BufferArg::from_raw_parts(lost_f64_h.clone(), lost_records_z.len()),
+            BufferArg::from_raw_parts(paused_f_h.clone(), paused_f_len),
+            BufferArg::from_raw_parts(paused_u_h.clone(), paused_u_len),
             max_steps,
             per_history,
             spill_cap as u32,
@@ -4601,9 +4822,17 @@ pub fn run_multi_cell_photon_transport(
             total_bins as u32,
             mesh_direct,
             surface_tallies,
+            resumable,
         );
         let _ = pollster::block_on(client.sync());
-        slices.record(end - start, dispatched.elapsed());
+        let elapsed = dispatched.elapsed();
+        if resumable {
+            let status = client.read_one(out_alive_h.clone()).unwrap();
+            let status: &[u32] = bytemuck::cast_slice(&status);
+            relay.record(elapsed, |history| status[history] == PAUSED);
+        } else {
+            slices.record(len, elapsed);
+        }
     }
 
     let alive: Vec<u32> = bytemuck::cast_slice(&client.read_one(out_alive_h).unwrap()).to_vec();
