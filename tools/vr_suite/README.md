@@ -111,3 +111,29 @@ two years at 1e14 n/s and the case's cooling time; runs also record it after
   photons of every emitter in proportion to its dose at the moment it is
   made, whatever its half-life, so here they also serve emitters that have
   decayed by then.
+
+## Before merging a change to weight windows
+
+CI checks that windows give the right answers, and on a few shallow cases that
+they beat an analog run. It cannot see windows getting worse on a deep shield:
+that takes minutes per run. So run the suite on a build of main and on a build
+of the change, each with its own output folder, and put both sets of numbers in
+the pull request:
+
+```bash
+export VR_SUITE_OUT=out_main_g1         # out_change_g1 with the other build
+python run.py generate CASE --default --seed 1
+python run.py run CASE wwd --seconds 45 --seeds 1 2 3 4
+```
+
+- Repeat it with at least three generation seeds (`--seed 2`, `--seed 3`, each
+  in its own folder). Windows made from different seeds can differ more than
+  the change does: on the full-density tokamak, the particles tracked per
+  history have varied by a factor of over 100 between generations.
+- Compare the means as well as the figures of merit. Windows that miss a
+  detector's dose can report a small error on a wrong answer.
+- Leave the machine otherwise idle, or use `interleave.py`: the figure of merit
+  is per wall second.
+- A change to how windows are generated needs `t_tokamak` as well as the
+  shallower cases, with enough generation histories (`--histories`) for its
+  depth.
