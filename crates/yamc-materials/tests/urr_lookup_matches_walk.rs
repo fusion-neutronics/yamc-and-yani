@@ -144,7 +144,7 @@ fn flight_and_nuclide_selection_match_the_walk_bit_for_bit() {
     for e in probes(&material) {
         for i in 0..25u64 {
             // A held band on even draws, a fresh one drawn by the flight on odd.
-            let held = (i % 2 == 0).then(|| (i as f64 + 0.5) / 25.0);
+            let held = (i % 2 == 0).then_some((i as f64 + 0.5) / 25.0);
             let seed = 0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(i + 1);
             let (mut s_got, mut s_want) = (seed, seed);
             let (mut totals_got, mut totals_want) = (Vec::new(), Vec::new());

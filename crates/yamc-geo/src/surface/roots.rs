@@ -228,16 +228,16 @@ fn real_factors_case1(w: &Weights, l1: f64, l2: f64, l3: f64, d2: f64) -> [f64; 
     if aq.abs() < cq.abs() {
         // eqs. (47)
         let candidates = [
-            (dq != 0.0).then(|| (c - bq * cq) / dq),
-            (cq != 0.0).then(|| (b - dq - bq) / cq),
+            (dq != 0.0).then_some((c - bq * cq) / dq),
+            (cq != 0.0).then_some((b - dq - bq) / cq),
             Some(a - cq),
         ];
         aq = least_residual(&candidates, |v| err_abc(w, v, bq, cq, dq));
     } else {
         // eqs. (53)
         let candidates = [
-            (bq != 0.0).then(|| (c - aq * dq) / bq),
-            (aq != 0.0).then(|| (b - bq - dq) / aq),
+            (bq != 0.0).then_some((c - aq * dq) / bq),
+            (aq != 0.0).then_some((b - bq - dq) / aq),
             Some(a - aq),
         ];
         cq = least_residual(&candidates, |v| err_abc(w, aq, bq, v, dq));
