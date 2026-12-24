@@ -1351,7 +1351,7 @@ fn log_log_slope(points: &[ConvergencePoint], y: impl Fn(&ConvergencePoint) -> f
     let my = xy.iter().map(|p| p.1).sum::<f64>() / n;
     let sxx: f64 = xy.iter().map(|p| (p.0 - mx).powi(2)).sum();
     let sxy: f64 = xy.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum();
-    (sxx > 0.0).then(|| sxy / sxx)
+    (sxx > 0.0).then_some(sxy / sxx)
 }
 
 /// Significance of the mean-drift test for one tally: two-sided 5%.
@@ -1439,7 +1439,7 @@ fn is_roughly_constant(v: &[f64]) -> Option<bool> {
             hi = hi.max(x);
         }
     }
-    lo.is_finite().then(|| hi / lo <= 2.0)
+    lo.is_finite().then_some(hi / lo <= 2.0)
 }
 
 /// Compute `(shape, dim_labels)` for a tally.
