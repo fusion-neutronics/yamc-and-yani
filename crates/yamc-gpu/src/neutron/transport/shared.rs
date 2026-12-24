@@ -32,7 +32,7 @@ use crate::common::geometry::surface_distance::{
 use crate::common::pcg32::pcg_out;
 use crate::common::rng::{expand_seed, secondary_seed, PCG_INCR, PCG_MULT};
 use crate::common::tallies::TalliesPack;
-use crate::neutron::variance_reduction::{window_action, WindowAction, VR_WW_MESH, VR_WW_ON};
+use crate::neutron::variance_reduction::{window_action, WindowAction, VR_WW_ON};
 use crate::neutron::xs::{
     EOUT_KIND_CONTINUOUS_TABULAR, EOUT_KIND_EVAPORATION, EOUT_KIND_MAXWELL, MT_INELASTIC_COUNT,
 };
@@ -2287,12 +2287,14 @@ pub(super) fn transport_one_particle(
                 // parent as the kernel does when the device bank has no room;
                 // the two agree on runs whose copies fit.
                 if inputs.vr_params[VR_WW_ON] != 0.0 && alive == 1 {
-                    let voxel = crate::common::tallies::rect_mesh_bin_at(
-                        &inputs.vr_params[VR_WW_MESH..VR_WW_MESH + 15],
+                    match window_action(
+                        inputs.vr_params,
                         [px, py, pz],
-                    )
-                    .map(|v| v as usize);
-                    match window_action(inputs.vr_params, voxel, energy, weight, ww_splits) {
+                        [dx, dy, dz],
+                        energy,
+                        weight,
+                        ww_splits,
+                    ) {
                         WindowAction::Leave => {}
                         WindowAction::Roulette(survive) => {
                             let (xi, new_state) = crate::common::pcg32::draw_uniform_cpu(state);

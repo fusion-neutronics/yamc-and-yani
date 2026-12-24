@@ -1647,7 +1647,7 @@ fn cpu_gpu_equivalence_survival_roulette() {
 /// place back, so the twins must count that alike.
 #[test]
 fn cpu_gpu_equivalence_weight_windows() {
-    use crate::neutron::variance_reduction::NeutronWeightWindows;
+    use crate::neutron::variance_reduction::{NeutronWeightWindows, WindowLobe};
     let ctx = match GpuContext::new() {
         Ok(c) => c,
         Err(GpuInitError::NoF64Adapter) => {
@@ -1689,7 +1689,7 @@ fn cpu_gpu_equivalence_weight_windows() {
     }
     let n_surf = surface_types.len();
     let n_cell = cell_aabbs.len() / 6;
-    let windows = |split_budget| {
+    let lobed = |split_budget, interpolated, lobes| {
         VarianceReductionInputs::off().with_weight_windows(&NeutronWeightWindows {
             // Two voxels along x over the cube: [0, 1) and [1, 2).
             mesh: [
@@ -1698,12 +1698,15 @@ fn cpu_gpu_equivalence_weight_windows() {
             edges: vec![-f64::MAX, f64::MAX],
             lower: vec![0.3, 0.6],
             upper: vec![0.8, 1.5],
+            interpolated,
+            lobes,
             survival_factor: 3.0,
             max_split: 2,
             weight_floor: 1e-38,
             split_budget,
         })
     };
+    let windows = |split_budget| lobed(split_budget, false, Vec::new());
     let run = |vr: &VarianceReductionInputs, xs_a: &[f64]| {
         run_equiv(
             &ctx,
@@ -1759,6 +1762,29 @@ fn cpu_gpu_equivalence_weight_windows() {
         gpu_many.absorption_per_cell_energy(),
         "a budget of one held copy changed no history"
     );
+    // Blended between the voxels' centres, and with a lobe toward +x in the
+    // near voxel, the twins still agree, and either setting changes histories.
+    let lobe = Some(WindowLobe {
+        mean: [1.0, 0.0, 0.0],
+        concentration: 5.0,
+        scale: 1.2,
+        share: 0.6,
+        max_raise: 2.0,
+    });
+    for vr in [
+        lobed(10_000, true, Vec::new()),
+        lobed(10_000, false, vec![lobe, None]),
+        lobed(10_000, true, vec![lobe, None]),
+    ] {
+        let (gpu_set, cpu_set) = run(&vr, &xs_a_per_mat);
+        assert_eq!(gpu_set.n_spilled_secondaries, 0, "a split copy spilled");
+        assert_gpu_cpu_equiv(&gpu_set, &cpu_set, n);
+        assert_ne!(
+            gpu_set.absorption_per_cell_energy(),
+            gpu.absorption_per_cell_energy(),
+            "the setting left every history as it was"
+        );
+    }
 }
 
 /// End-to-end CPU/GPU transport through curved bounding surfaces

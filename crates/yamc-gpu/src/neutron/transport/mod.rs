@@ -60,6 +60,7 @@ mod photon_emission;
 mod roulette;
 mod shared;
 mod urr_perturb;
+mod windows;
 
 pub(super) use kernel::multi_cell_transport_kernel;
 pub use kernel::PERHIST_K;

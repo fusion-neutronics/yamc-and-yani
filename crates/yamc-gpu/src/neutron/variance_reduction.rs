@@ -25,12 +25,22 @@
 //!   - `[4]` `survival_factor`, `[5]` `max_split`, `[6]` `weight_floor`,
 //!     `[7]` the split budget per history (copies held), `[8]` the number of
 //!     energy groups `G`, `[9]` the number of voxels `V`.
-//!   - `[10..25)` the window mesh, packed as a rectangular tally mesh is:
+//!   - `[10]` where the logarithms of the bounds start, or 0 when the windows
+//!     are not interpolated; `[11]` where the direction lobes start, or 0 when
+//!     there are none.
+//!   - `[12..27)` the window mesh, packed as a rectangular tally mesh is:
 //!     `lower_left[3]`, `upper_right[3]`, `inv_width[3]`, `width[3]`,
 //!     `shape[3]`.
-//!   - `[25..26 + G)` the `G + 1` group edges in eV, ascending.
+//!   - `[27..28 + G)` the `G + 1` group edges in eV, ascending.
 //!   - Then `lower[G * V]` and `upper[G * V]`, flat `group * V + voxel`; a
 //!     negative lower bound means the bin has no window.
+//!   - Interpolated windows then hold `ln(lower)[G * V]` and
+//!     `ln(upper)[G * V]`, so the kernel blends them without a logarithm.
+//!   - Windows with direction lobes end with [`VR_WW_LOBE_WORDS`] words per
+//!     bin (see [`WindowLobe::pack`]).
+
+use crate::common::polyfills::cpu::exp_f64;
+use crate::common::tallies::rect_mesh_bin_at;
 
 /// Index of the survival-biasing gate flag.
 pub const VR_SURVIVAL_ON: usize = 0;
@@ -52,10 +62,17 @@ pub const VR_WW_SPLIT_BUDGET: usize = 7;
 pub const VR_WW_GROUPS: usize = 8;
 /// Index of the number of voxels.
 pub const VR_WW_VOXELS: usize = 9;
+/// Index of the offset of the bounds' logarithms (0: not interpolated).
+pub const VR_WW_LOGS: usize = 10;
+/// Index of the offset of the direction lobes (0: none).
+pub const VR_WW_LOBES: usize = 11;
 /// Offset of the window mesh descriptor.
-pub const VR_WW_MESH: usize = 10;
+pub const VR_WW_MESH: usize = 12;
 /// Offset of the group edges, after the 15-word mesh descriptor.
 pub const VR_WW_EDGES: usize = VR_WW_MESH + 15;
+
+/// Words per bin of the packed direction lobes.
+pub const VR_WW_LOBE_WORDS: usize = 7;
 
 /// Device bank slots per source neutron a run with weight windows adds for
 /// split copies that do not fit their thread's stack, beside the one per
@@ -67,6 +84,39 @@ pub const VR_WW_EDGES: usize = VR_WW_MESH + 15;
 /// weight is lost, so the tallies stay unbiased; only the variance can gain
 /// less than the CPU's from the same windows.
 pub const WW_BANK_SLOTS_PER_SOURCE: u64 = 16;
+
+/// A window bin's direction lobe, as the CPU's `DirectionLobe` holds it: a
+/// von Mises-Fisher lobe about `mean` carrying `share` of the importance.
+#[derive(Debug, Clone, Copy)]
+pub struct WindowLobe {
+    pub mean: [f64; 3],
+    pub concentration: f64,
+    pub scale: f64,
+    pub share: f64,
+    /// The most the window is raised away from the lobe, whatever its share
+    /// (the CPU's `LOBE_MAX_RAISE`).
+    pub max_raise: f64,
+}
+
+impl WindowLobe {
+    /// The lobe as the kernel reads it: `mean[3]`, the concentration `k`,
+    /// `a`, `b` and the cap, with the window's factor toward `u` being
+    /// `min(1 / (b + a * exp(k * (mean . u - 1))), cap)`: the CPU's
+    /// `DirectionLobe::window_factor` with its constants worked out once.
+    fn pack(&self) -> [f64; VR_WW_LOBE_WORDS] {
+        let k = self.concentration;
+        let peak = 2.0 * k / (1.0 - (-2.0 * k).exp());
+        [
+            self.mean[0],
+            self.mean[1],
+            self.mean[2],
+            k,
+            self.share * peak / self.scale,
+            (1.0 - self.share) / self.scale,
+            (1.0 / (1.0 - self.share)).min(self.max_raise),
+        ]
+    }
+}
 
 /// A rectangular weight-window map for neutrons, as the CPU's
 /// `WeightWindowBounds` holds it, ready to pack.
@@ -81,6 +131,10 @@ pub struct NeutronWeightWindows {
     pub lower: Vec<f64>,
     /// Upper bounds, same layout.
     pub upper: Vec<f64>,
+    /// Whether the bounds are blended between voxel centres.
+    pub interpolated: bool,
+    /// Each bin's direction lobe, same layout, or empty for none.
+    pub lobes: Vec<Option<WindowLobe>>,
     pub survival_factor: f64,
     pub max_split: u32,
     pub weight_floor: f64,
@@ -119,13 +173,17 @@ impl VarianceReductionInputs {
     /// These inputs with neutron weight windows checked at collisions.
     ///
     /// # Panics
-    /// When the bounds do not hold one value per (group, voxel).
+    /// When the bounds, or lobes where there are any, do not hold one value
+    /// per (group, voxel).
     pub fn with_weight_windows(mut self, w: &NeutronWeightWindows) -> Self {
         let groups = w.edges.len().saturating_sub(1);
         let voxels = (w.mesh[12] * w.mesh[13] * w.mesh[14]) as usize;
         assert!(groups >= 1, "weight windows need at least two group edges");
         assert_eq!(w.lower.len(), groups * voxels, "one lower bound per bin");
         assert_eq!(w.upper.len(), groups * voxels, "one upper bound per bin");
+        let bins = groups * voxels;
+        let logs = VR_WW_EDGES + groups + 1 + 2 * bins;
+        let lobes = logs + if w.interpolated { 2 * bins } else { 0 };
         self.params.truncate(VR_WW_ON);
         self.params.extend_from_slice(&[
             1.0,
@@ -135,11 +193,32 @@ impl VarianceReductionInputs {
             w.split_budget as f64,
             groups as f64,
             voxels as f64,
+            if w.interpolated { logs as f64 } else { 0.0 },
+            if w.lobes.is_empty() {
+                0.0
+            } else {
+                lobes as f64
+            },
         ]);
         self.params.extend_from_slice(&w.mesh);
         self.params.extend_from_slice(&w.edges);
         self.params.extend_from_slice(&w.lower);
         self.params.extend_from_slice(&w.upper);
+        if w.interpolated {
+            // Only bins with a positive lower bound are ever blended; the
+            // others hold 0 in place of a logarithm that is not a number.
+            let ln = |x: &f64| if *x > 0.0 { x.ln() } else { 0.0 };
+            self.params.extend(w.lower.iter().map(ln));
+            self.params.extend(w.upper.iter().map(ln));
+        }
+        if !w.lobes.is_empty() {
+            assert_eq!(w.lobes.len(), bins, "one lobe slot per bin");
+            for lobe in &w.lobes {
+                // A cap of 0 marks a bin without a lobe.
+                let words = lobe.map_or([0.0; VR_WW_LOBE_WORDS], |l| l.pack());
+                self.params.extend_from_slice(&words);
+            }
+        }
         self
     }
 
@@ -198,28 +277,108 @@ pub fn window_group(params: &[f64], energy: f64) -> Option<usize> {
     Some((below - 1).min(groups - 1))
 }
 
-/// The action of the windows in `params` on a particle in voxel `voxel`
-/// (`None` outside the mesh) with `energy` and `weight`, whose history holds
-/// `splits` split copies (made, less those window roulette killed).
+/// The flat bin (`group * voxels + voxel`) of a particle at `position` with
+/// `energy`, or `None` outside the mesh or the groups.
+pub fn window_bin(params: &[f64], position: [f64; 3], energy: f64) -> Option<usize> {
+    let voxel = rect_mesh_bin_at(&params[VR_WW_MESH..VR_WW_MESH + 15], position)?;
+    let group = window_group(params, energy)?;
+    Some(group * params[VR_WW_VOXELS] as usize + voxel as usize)
+}
+
+/// The window a particle at `position` in bin `bin`, heading in `direction`,
+/// is checked against, or `None` when the bin has none: the CPU's
+/// `WeightWindowBounds::bounds_toward`, blended between voxel centres when the
+/// windows are interpolated and turned by the bin's direction lobe when it has
+/// one. The exponentials are the kernel's own, so the two agree.
+pub fn window_bounds(
+    params: &[f64],
+    bin: usize,
+    position: [f64; 3],
+    direction: [f64; 3],
+) -> Option<(f64, f64)> {
+    let voxels = params[VR_WW_VOXELS] as usize;
+    let bins = params[VR_WW_GROUPS] as usize * voxels;
+    let lo_off = VR_WW_EDGES + params[VR_WW_GROUPS] as usize + 1;
+    let mut lower = params[lo_off + bin];
+    let mut upper = params[lo_off + bins + bin];
+    if lower < 0.0 {
+        return None;
+    }
+    let logs = params[VR_WW_LOGS] as usize;
+    if logs != 0 && lower > 0.0 {
+        let mesh = &params[VR_WW_MESH..VR_WW_MESH + 15];
+        let shape = [mesh[12] as usize, mesh[13] as usize, mesh[14] as usize];
+        let base = bin - bin % voxels;
+        // Per axis, the lower of the two voxel centres around the position
+        // and how far toward the upper one it is (0 at or beyond the ends).
+        let mut lo = [0usize; 3];
+        let mut t = [0.0f64; 3];
+        for a in 0..3 {
+            let u = (position[a] - mesh[a]) / mesh[9 + a] - 0.5;
+            if u > 0.0 {
+                let k = u as usize;
+                if k >= shape[a] - 1 {
+                    lo[a] = shape[a] - 1;
+                } else {
+                    lo[a] = k;
+                    t[a] = u - k as f64;
+                }
+            }
+        }
+        let (mut sum_lower, mut sum_upper, mut sum_weight) = (0.0, 0.0, 0.0);
+        for corner in 0..8usize {
+            let up = [corner & 1, (corner >> 1) & 1, (corner >> 2) & 1];
+            let f = |a: usize| if up[a] == 1 { t[a] } else { 1.0 - t[a] };
+            let weight = f(0) * f(1) * f(2);
+            if weight > 0.0 {
+                let b =
+                    base + ((lo[2] + up[2]) * shape[1] + lo[1] + up[1]) * shape[0] + lo[0] + up[0];
+                if params[lo_off + b] > 0.0 {
+                    sum_lower += weight * params[logs + b];
+                    sum_upper += weight * params[logs + bins + b];
+                    sum_weight += weight;
+                }
+            }
+        }
+        if sum_weight > 0.0 {
+            lower = exp_f64(sum_lower / sum_weight);
+            upper = exp_f64(sum_upper / sum_weight);
+        }
+    }
+    let lobes = params[VR_WW_LOBES] as usize;
+    if lobes != 0 {
+        let l = &params[lobes + bin * VR_WW_LOBE_WORDS..][..VR_WW_LOBE_WORDS];
+        if l[6] > 0.0 {
+            let c = l[0] * direction[0] + l[1] * direction[1] + l[2] * direction[2];
+            // At most 1000 * -2: below -700 the lobe's part is 0 to an f64.
+            let x = l[3] * (c - 1.0);
+            let g = if x > -700.0 { exp_f64(x) } else { 0.0 };
+            let factor = (1.0 / (l[5] + l[4] * g)).min(l[6]);
+            lower *= factor;
+            if factor > 1.0 {
+                upper *= factor;
+            }
+        }
+    }
+    Some((lower, upper))
+}
+
+/// The action of the windows in `params` on a particle at `position` heading
+/// in `direction` with `energy` and `weight`, whose history holds `splits`
+/// split copies (made, less those window roulette killed).
 pub fn window_action(
     params: &[f64],
-    voxel: Option<usize>,
+    position: [f64; 3],
+    direction: [f64; 3],
     energy: f64,
     weight: f64,
     splits: u32,
 ) -> WindowAction {
-    let (Some(voxel), Some(group)) = (voxel, window_group(params, energy)) else {
+    let Some((lower, upper)) = window_bin(params, position, energy)
+        .and_then(|bin| window_bounds(params, bin, position, direction))
+    else {
         return WindowAction::Leave;
     };
-    let groups = params[VR_WW_GROUPS] as usize;
-    let voxels = params[VR_WW_VOXELS] as usize;
-    let lo_off = VR_WW_EDGES + groups + 1;
-    let bin = group * voxels + voxel;
-    let lower = params[lo_off + bin];
-    if lower < 0.0 {
-        return WindowAction::Leave;
-    }
-    let upper = params[lo_off + groups * voxels + bin];
     let max_split = params[VR_WW_MAX_SPLIT];
     if weight < params[VR_WW_WEIGHT_FLOOR] {
         return WindowAction::Roulette(params[VR_WW_WEIGHT_FLOOR]);
@@ -258,6 +417,8 @@ mod tests {
             // group 1: voxel 0 [1, 5], voxel 1 [0.01, 0.05].
             lower: vec![0.1, -1.0, 1.0, 0.01],
             upper: vec![0.5, -1.0, 5.0, 0.05],
+            interpolated: false,
+            lobes: Vec::new(),
             survival_factor: 3.0,
             max_split: 10,
             weight_floor: 1.0e-30,
@@ -277,46 +438,42 @@ mod tests {
     #[test]
     fn actions_follow_the_cpu_window() {
         let p = &windows().params;
+        let z = [0.0, 0.0, 1.0];
+        let (v0, v1, out) = ([0.5; 3], [1.5, 0.5, 0.5], [3.0, 0.5, 0.5]);
         // Inside the window, outside the mesh, a bin without a window.
-        assert_eq!(
-            window_action(p, Some(0), 1.0e3, 0.3, 0),
-            WindowAction::Leave
-        );
-        assert_eq!(window_action(p, None, 1.0e3, 9.0, 0), WindowAction::Leave);
-        assert_eq!(
-            window_action(p, Some(1), 1.0e3, 9.0, 0),
-            WindowAction::Leave
-        );
+        assert_eq!(window_action(p, v0, z, 1.0e3, 0.3, 0), WindowAction::Leave);
+        assert_eq!(window_action(p, out, z, 1.0e3, 9.0, 0), WindowAction::Leave);
+        assert_eq!(window_action(p, v1, z, 1.0e3, 9.0, 0), WindowAction::Leave);
         // Above: ceil(2.1 / 0.5) = 5 copies; capped by max_split, then by
         // the budget left (12 - 9 = 3 more copies, so 4 in all).
         assert_eq!(
-            window_action(p, Some(0), 1.0e3, 2.1, 0),
+            window_action(p, v0, z, 1.0e3, 2.1, 0),
             WindowAction::Split(5)
         );
         assert_eq!(
-            window_action(p, Some(0), 1.0e3, 90.0, 0),
+            window_action(p, v0, z, 1.0e3, 90.0, 0),
             WindowAction::Split(10)
         );
         assert_eq!(
-            window_action(p, Some(0), 1.0e3, 90.0, 9),
+            window_action(p, v0, z, 1.0e3, 90.0, 9),
             WindowAction::Split(4)
         );
         assert_eq!(
-            window_action(p, Some(0), 1.0e3, 90.0, 12),
+            window_action(p, v0, z, 1.0e3, 90.0, 12),
             WindowAction::Leave
         );
         // Below: toward survival_factor * lower, at most max_split times up.
         assert_eq!(
-            window_action(p, Some(0), 1.0e3, 0.1, 0),
+            window_action(p, v0, z, 1.0e3, 0.1, 0),
             WindowAction::Roulette(0.30000000000000004)
         );
         assert_eq!(
-            window_action(p, Some(1), 2.0e6, 1.0e-4, 0),
+            window_action(p, v1, z, 2.0e6, 1.0e-4, 0),
             WindowAction::Roulette(1.0e-3)
         );
         // Under the floor: toward the floor.
         assert_eq!(
-            window_action(p, Some(0), 1.0e3, 1.0e-31, 0),
+            window_action(p, v0, z, 1.0e3, 1.0e-31, 0),
             WindowAction::Roulette(1.0e-30)
         );
     }

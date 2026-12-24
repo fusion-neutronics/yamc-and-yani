@@ -5961,35 +5961,14 @@ pub(crate) fn multi_cell_transport_kernel(
                 // as an (n,xn) secondary does, or stay with their parent when
                 // the bank has no room for them either.
                 if vr_params[3] != 0.0 && alive == 1u32 {
-                    let ww_voxel = rect_mesh_bin_at_kernel(vr_params, 10u32, px, py, pz);
-                    let ww_groups = vr_params[8] as u32;
-                    let ww_voxels = vr_params[9] as u32;
-                    let ww_e_lo = vr_params[25];
-                    let ww_e_hi = vr_params[(25u32 + ww_groups) as usize];
-                    if ww_voxel != 4_294_967_295u32 && energy >= ww_e_lo && energy <= ww_e_hi {
-                        // The group: the edges at or below the energy, less
-                        // one, within the groups.
-                        let mut ww_below = 0u32;
-                        let mut ww_gi = 0u32;
-                        while ww_gi <= ww_groups {
-                            if vr_params[(25u32 + ww_gi) as usize] <= energy {
-                                ww_below += 1u32;
-                            }
-                            ww_gi += 1u32;
-                        }
-                        if ww_below < 1u32 {
-                            ww_below = 1u32;
-                        }
-                        let mut ww_group = ww_below - 1u32;
-                        if ww_group > ww_groups - 1u32 {
-                            ww_group = ww_groups - 1u32;
-                        }
-                        let ww_lo_off = 26u32 + ww_groups;
-                        let ww_bin = ww_group * ww_voxels + ww_voxel;
-                        let ww_lower = vr_params[(ww_lo_off + ww_bin) as usize];
+                    let ww_bin = super::windows::window_bin_kernel(vr_params, px, py, pz, energy);
+                    if ww_bin != 4_294_967_295u32 {
+                        let ww_w = super::windows::window_bounds_kernel(
+                            vr_params, ww_bin, px, py, pz, dx, dy, dz,
+                        );
+                        let ww_lower = ww_w.lower;
                         if ww_lower >= 0.0 {
-                            let ww_upper =
-                                vr_params[(ww_lo_off + ww_groups * ww_voxels + ww_bin) as usize];
+                            let ww_upper = ww_w.upper;
                             let ww_max_split = vr_params[5];
                             // Runtime-typed zero (see rt_zero): the survivor
                             // weight, 0 for no roulette.
