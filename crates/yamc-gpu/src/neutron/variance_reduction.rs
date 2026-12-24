@@ -40,8 +40,15 @@
 //!   - Windows with direction lobes end with [`VR_WW_LOBE_WORDS`] words per
 //!     bin (see [`WindowLobe::pack`]).
 
+#[cfg(not(target_os = "macos"))]
 use crate::common::polyfills::cpu::exp_f64;
 use crate::common::tallies::rect_mesh_bin_at;
+
+/// The kernel's `exp`, which macOS builds leave out with the kernel.
+#[cfg(target_os = "macos")]
+fn exp_f64(x: f64) -> f64 {
+    x.exp()
+}
 
 /// Index of the survival-biasing gate flag.
 pub const VR_SURVIVAL_ON: usize = 0;
