@@ -254,8 +254,11 @@ fn gpu_photon_windows_agree_with_the_cpu() {
     check(ParticleType::Photon, 0.5);
 }
 
-/// The windows act on the photons a neutron source makes.
+/// The windows act on the photons a neutron source makes. The neutrons carry
+/// most of this flux's spread, so windows that split would hardly narrow it:
+/// these sit far above the photons' weights instead, and their roulette widens
+/// it.
 #[test]
 fn gpu_photon_windows_act_on_secondary_photons() {
-    check(ParticleType::Neutron, 1.0);
+    check(ParticleType::Neutron, 100.0);
 }
