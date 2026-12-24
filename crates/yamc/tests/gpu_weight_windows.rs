@@ -3,8 +3,8 @@
 //! An iron sphere (14 MeV source at its centre) with an outer shell scored for
 //! neutron flux, under windows that fall with radius, so neutrons heading out
 //! split and those scattering back in are rouletted. Both backends play the
-//! windows at collisions only (the kernel checks nowhere else), with scatters
-//! unaimed, so they run the same game: the shell's flux mean and its
+//! windows at collisions, alone and then with entries to a voxel, with
+//! scatters unaimed, so they run the same game: the shell's flux mean and its
 //! per-history standard deviation must agree within Monte Carlo spread.
 //!
 //! A split can make up to `max_split` copies at once, more than the kernel's
@@ -47,6 +47,11 @@ const OUTER: f64 = 30.0;
 const SHELL_ID: u32 = 2;
 const N_HISTORIES: usize = 50_000;
 const MAX_STEPS: u32 = 10_000;
+const COLLISIONS_AND_ENTRIES: WindowChecks = WindowChecks {
+    collision: true,
+    entry: true,
+    exit: false,
+};
 
 fn gpu_available() -> bool {
     yamc_gpu::GpuContext::new().is_ok()
@@ -95,9 +100,9 @@ fn geometry() -> Geometry {
 }
 
 /// Windows over the sphere that fall by e every 6 cm of radius, in two
-/// energy groups (the slow group's a third lower), checked at collisions only
-/// and not aimed.
-fn windows() -> WeightWindowBounds {
+/// energy groups (the slow group's a third lower), checked at `checks` and not
+/// aimed.
+fn windows(checks: WindowChecks) -> WeightWindowBounds {
     let shape = [8usize, 8, 8];
     let mesh = RegularRectangularMesh::new([-OUTER; 3], [OUTER; 3], shape);
     let width = 2.0 * OUTER / shape[0] as f64;
@@ -122,7 +127,7 @@ fn windows() -> WeightWindowBounds {
         survival_factor: 3.0,
         max_split: 10,
         weight_floor: 1e-38,
-        checks: Some(WindowChecks::COLLISIONS),
+        checks: Some(checks),
         crossing_factor: yamc::variance_reduction::DEFAULT_CROSSING_FACTOR,
         interpolated: false,
         scatter_aim: false,
@@ -139,7 +144,7 @@ fn shell_flux() -> Arc<Tally> {
     Arc::new(t)
 }
 
-fn build(with_windows: bool) -> (Model, TransportSettings) {
+fn build(checks: Option<WindowChecks>) -> (Model, TransportSettings) {
     let source = ParticleSource::Neutron(Source {
         space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
         angle: AngularDistribution::Isotropic,
@@ -150,8 +155,10 @@ fn build(with_windows: bool) -> (Model, TransportSettings) {
     model.verbose = Verbose::silent();
     model.gpu_max_steps_per_particle = MAX_STEPS;
     model.tracking_mode = TrackingMode::Surface;
-    if with_windows {
-        model.variance_reduction = vec![VarianceReduction::WeightWindowBounds(Box::new(windows()))];
+    if let Some(checks) = checks {
+        model.variance_reduction = vec![VarianceReduction::WeightWindowBounds(Box::new(windows(
+            checks,
+        )))];
     }
     let settings = TransportSettings {
         total_particles: Some(N_HISTORIES),
@@ -170,10 +177,10 @@ fn stats(model: &Model) -> (f64, f64) {
 
 /// A GPU run's `(mean, standard_deviation)` and the copies it spilled to the
 /// device bank, retrying the shared adapter's transient errors.
-fn run_gpu(with_windows: bool) -> ((f64, f64), u64) {
+fn run_gpu(checks: Option<WindowChecks>) -> ((f64, f64), u64) {
     let mut last = String::new();
     for _ in 0..5 {
-        let (mut model, settings) = build(with_windows);
+        let (mut model, settings) = build(checks);
         match yamc::gpu::run_on_gpu(&mut model, &settings) {
             Ok(r) => return (stats(&model), r.n_spilled_secondaries),
             Err(e) => {
@@ -193,15 +200,23 @@ fn gpu_windows_agree_with_the_cpu() {
         eprintln!("skipping gpu_weight_windows: Fe56 data or f64 GPU absent");
         return;
     }
-    let (mut cpu_model, cpu_settings) = build(true);
+    let ((analog_mean, analog_sd), _) = run_gpu(None);
+    for checks in [WindowChecks::COLLISIONS, COLLISIONS_AND_ENTRIES] {
+        compare_with_the_cpu(checks, analog_mean, analog_sd);
+    }
+}
+
+/// The GPU's game under windows checked at `checks` against the CPU's and
+/// against the GPU's analog result.
+fn compare_with_the_cpu(checks: WindowChecks, analog_mean: f64, analog_sd: f64) {
+    let (mut cpu_model, cpu_settings) = build(Some(checks));
     cpu_model
         .simulate_transport(&cpu_settings)
         .expect("CPU run");
     let (cpu_mean, cpu_sd) = stats(&cpu_model);
-    let ((gpu_mean, gpu_sd), spilled) = run_gpu(true);
-    let ((analog_mean, analog_sd), _) = run_gpu(false);
+    let ((gpu_mean, gpu_sd), spilled) = run_gpu(Some(checks));
     eprintln!(
-        "shell flux, {N_HISTORIES} histories:\n  \
+        "shell flux, {N_HISTORIES} histories, {checks:?}:\n  \
          CPU windows  {cpu_mean:.6e} +- {cpu_sd:.3e}\n  \
          GPU windows  {gpu_mean:.6e} +- {gpu_sd:.3e} ({spilled} copies spilled)\n  \
          GPU analog   {analog_mean:.6e} +- {analog_sd:.3e}"
@@ -239,13 +254,13 @@ fn gpu_windows_agree_with_the_cpu() {
 /// Windows the kernel cannot play are refused before any launch, naming the
 /// setting to change.
 #[test]
-fn gpu_refuses_windows_checked_between_collisions() {
-    let (mut model, settings) = build(false);
-    let mut w = windows();
-    w.checks = None;
-    model.variance_reduction = vec![VarianceReduction::WeightWindowBounds(Box::new(w))];
+fn gpu_refuses_windows_checked_on_leaving_a_voxel() {
+    let (mut model, settings) = build(Some(WindowChecks {
+        exit: true,
+        ..WindowChecks::COLLISIONS
+    }));
     let err = match yamc::gpu::run_on_gpu(&mut model, &settings) {
-        Ok(_) => panic!("windows checked at entries too must be refused"),
+        Ok(_) => panic!("windows checked at exits must be refused"),
         Err(e) => e.to_string(),
     };
     assert!(err.contains("windows.checks"), "{err}");
