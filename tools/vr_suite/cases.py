@@ -657,7 +657,7 @@ def _iron_block_case(name, *, description=""):
         particles=["neutron"],
         description=description,
         detector_particle="neutron",
-        extra={"voxel": 10.0, "target_cells": ["depth_94"]},
+        extra={"voxel": 10.0, "target_cells": ["depth_94"], "target_tallies": ["flux_depth_94"]},
         global_tally="global_flux",
     )
 

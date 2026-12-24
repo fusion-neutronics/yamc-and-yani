@@ -13,6 +13,12 @@ python run.py run g_offset ww --histories 100000 --seeds 2 3 4 5      # default 
 python run.py run g_offset "ww:checks=collision" --histories 100000 --seeds 2 3 4 5
 ```
 
+`generate --default` makes the windows a user gets without choosing anything,
+aimed at the case's tallies, and the arm `wwd` runs them. `generate` alone makes
+global windows, which spread particles over the whole model: on `n_iron` they
+follow the total flux, which slow neutrons dominate, and rarely score its tally
+above 1 MeV, so judge that case by `wwd`.
+
 Every arm of a case uses the same saved windows and seeds, so arms differ only
 in how the windows are applied. Results go to `$VR_SUITE_OUT/results.jsonl`
 (default `out/`), one line per run with the detector's mean, relative error,
