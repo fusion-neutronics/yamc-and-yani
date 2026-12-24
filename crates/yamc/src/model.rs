@@ -1662,7 +1662,7 @@ impl Model {
             pass.convergence_targets = Vec::new();
         } else if let Some(fresh) = self.fresh_tallies() {
             // Means an earlier pass measured, when they cover every tally.
-            let planned: Option<Vec<Vec<f64>>> = plan.tally_means.and_then(|ests| {
+            let planned: Option<Vec<(Vec<f64>, Vec<f64>)>> = plan.tally_means.and_then(|ests| {
                 self.tallies
                     .iter()
                     .enumerate()
@@ -1670,12 +1670,12 @@ impl Model {
                         let label = Self::tally_label(i, t);
                         ests.iter()
                             .find(|e| e.tally == label && e.mean.len() == t.num_bins())
-                            .map(|e| e.mean.clone())
+                            .map(|e| (e.mean.clone(), e.standard_deviation.clone()))
                     })
                     .collect()
             });
             means_from_plan = planned.is_some();
-            let means: Vec<Vec<f64>> = match planned {
+            let means: Vec<(Vec<f64>, Vec<f64>)> = match planned {
                 Some(means) => {
                     Self::pool_estimates(
                         &mut estimates,
@@ -1698,31 +1698,50 @@ impl Model {
                     first.simulate_transport(&budget(IMPORTANCE_TALLY_MEAN_SHARE))?;
                     means_pass = Some(DeGVRPass::of(&first)?);
                     Self::pool_estimates(&mut estimates, Self::tally_estimates(&first.tallies));
-                    first.tallies.iter().map(|t| t.get_mean()).collect()
+                    first
+                        .tallies
+                        .iter()
+                        .map(|t| (t.get_mean(), t.get_standard_deviation()))
+                        .collect()
                 }
             };
             credit = self
                 .tallies
                 .iter()
                 .zip(means)
-                .map(|(t, mean)| {
+                .map(|(t, (mean, sd))| {
                     let mean = summed_over_emitters(t, mean);
-                    // A bin the pass that measured the means left unscored
-                    // counts as the tally's least-scored one.
-                    let floor = mean
-                        .iter()
-                        .copied()
-                        .filter(|m| *m > 0.0 && m.is_finite())
-                        .fold(f64::INFINITY, f64::min);
+                    let var = summed_over_emitters(t, sd.iter().map(|s| s * s).collect());
+                    let scored = |m: f64| m > 0.0 && m.is_finite();
+                    // The least mean the pass measured to
+                    // `IMPORTANCE_CREDIT_MAX_RELATIVE_ERROR` (else the least
+                    // it scored at all). A bin it measured worse, or left
+                    // unscored, counts as that: its mean is mostly a few
+                    // lucky histories and often far too low, and one over it
+                    // would outweigh every measured bin's credit.
+                    let least = |measured: bool| {
+                        mean.iter()
+                            .zip(&var)
+                            .filter(|&(&m, &v)| {
+                                scored(m)
+                                    && (!measured
+                                        || v.sqrt() <= IMPORTANCE_CREDIT_MAX_RELATIVE_ERROR * m)
+                            })
+                            .map(|(&m, _)| m)
+                            .fold(f64::INFINITY, f64::min)
+                    };
+                    let floor = Some(least(true))
+                        .filter(|f| f.is_finite())
+                        .unwrap_or_else(|| least(false));
                     let weights = mean
                         .iter()
                         .map(|&m| {
-                            if m > 0.0 && m.is_finite() {
-                                1.0 / m
-                            } else if floor.is_finite() {
-                                1.0 / floor
-                            } else {
+                            if !floor.is_finite() {
                                 0.0
+                            } else if scored(m) {
+                                1.0 / m.max(floor)
+                            } else {
+                                1.0 / floor
                             }
                         })
                         .collect();
@@ -2084,11 +2103,7 @@ impl Model {
         // `offset`. An unknown importance keeps the flux-based window, the
         // geometric mean of the fine bins' (or the largest, where some have
         // none).
-        let window = |fine: &[usize], i: usize, offset: usize| -> f64 {
-            let est = combined(fine);
-            if known(est) {
-                return k / est.0;
-            }
+        let reference = |fine: &[usize], i: usize, offset: usize| -> f64 {
             let refs: Vec<f64> = fine
                 .iter()
                 .map(|&b| grouped[i].lower_bounds[b - offset])
@@ -2098,6 +2113,13 @@ impl Model {
             } else {
                 refs.iter().copied().fold(f64::NEG_INFINITY, f64::max)
             }
+        };
+        let window = |fine: &[usize], i: usize, offset: usize| -> f64 {
+            let est = combined(fine);
+            if known(est) {
+                return k / est.0;
+            }
+            reference(fine, i, offset)
         };
 
         let mut out = Vec::with_capacity(particles.len());
@@ -2159,6 +2181,7 @@ impl Model {
                 out
             });
             let mut lower = vec![-1.0; merged.len() * nv];
+            let mut kept_reference = vec![-1.0; merged.len() * nv];
             let mut resolved = vec![false; merged.len() * nv];
             // With importances by direction, each resolved bin's lobe, where
             // its sums by direction rest on enough scores.
@@ -2184,6 +2207,7 @@ impl Model {
                     entered[m * nv + v] =
                         (entries >= IMPORTANCE_MIN_ENTRIES && weight > 0.0).then_some(weight);
                     let l = window(&fine, i, offset);
+                    kept_reference[m * nv + v] = reference(&fine, i, offset);
                     if l > 0.0 && known(combined(&fine)) {
                         resolved[m * nv + v] = true;
                     }
@@ -2238,10 +2262,21 @@ impl Model {
             });
             // The flux-based windows of the bins the pass left without an
             // importance are not on the importance windows' scale (see
-            // `windows_from_entered_weight`). A guide kept there is: it is
-            // the windows the pass ran under.
+            // `windows_from_entered_weight`). Nor is a guide kept there,
+            // though the pass ran under it: the importance windows are
+            // matched to the guide only on average over the known bins, so
+            // near a source, where they fall far below it, a kept guide
+            // would sit orders of magnitude above its resolved neighbours
+            // (see `rescale_kept_windows`).
             if !keep_guide {
                 windows_from_entered_weight(&mut lower, &resolved, &entered);
+            } else {
+                rescale_kept_windows(
+                    &mut lower,
+                    &kept_reference,
+                    &resolved,
+                    generator.mesh.shape(),
+                );
             }
             let windowed = lower.iter().filter(|&&l| l > 0.0).count();
             let from_importance = resolved.iter().filter(|&&r| r).count();
@@ -8753,6 +8788,101 @@ pub(crate) fn windows_from_entered_weight(
     true
 }
 
+/// Put the guide windows a density-ramp step kept, where its pass left the
+/// importance unknown, on the scale of the importance windows around them;
+/// returns how many windows moved.
+///
+/// `lower` holds groups of `nv` bins (the mesh's voxels, `shape`), negative
+/// where a bin has no window; `reference` holds the guide's window of each
+/// bin, and `resolved` whether a bin's window came from its importance. A
+/// resolved bin's ratio of its window to the guide's is carried out to the
+/// unresolved bins around it, layer by layer through the voxels' faces, each
+/// new bin taking the geometric mean of the ratios of its neighbours already
+/// reached. A group with no resolved bin takes, at each voxel, the geometric
+/// mean of the other groups' ratios there.
+///
+/// Without this, the importance windows near a source fall far below the
+/// guide (they are matched to it only on average), while the unresolved
+/// voxels beside them keep the guide's: on a 5 m aluminium rod a step of
+/// about 1e5 between neighbouring voxels, across which roulette survivors
+/// carry weights 1e5 times their neighbours', which made the near tally bins
+/// heavy-tailed and biased low (#300).
+pub(crate) fn rescale_kept_windows(
+    lower: &mut [f64],
+    reference: &[f64],
+    resolved: &[bool],
+    shape: [usize; 3],
+) -> usize {
+    let nv: usize = shape.iter().product();
+    if nv == 0 {
+        return 0;
+    }
+    let ng = lower.len() / nv;
+    let mut log_ratio = vec![f64::NAN; lower.len()];
+    for g in 0..ng {
+        let base = g * nv;
+        let field = &mut log_ratio[base..base + nv];
+        let mut frontier: Vec<usize> = Vec::new();
+        for v in 0..nv {
+            let (l, r) = (lower[base + v], reference[base + v]);
+            if resolved[base + v] && l > 0.0 && r > 0.0 {
+                field[v] = (l / r).ln();
+                frontier.push(v);
+            }
+        }
+        while !frontier.is_empty() {
+            let mut next: Vec<(usize, f64)> = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for &v in &frontier {
+                for w in face_neighbours(shape, v) {
+                    if field[w].is_nan() && seen.insert(w) {
+                        let (mut sum, mut n) = (0.0, 0usize);
+                        for u in face_neighbours(shape, w) {
+                            if !field[u].is_nan() {
+                                sum += field[u];
+                                n += 1;
+                            }
+                        }
+                        next.push((w, sum / n as f64));
+                    }
+                }
+            }
+            for &(w, x) in &next {
+                field[w] = x;
+            }
+            frontier = next.into_iter().map(|(w, _)| w).collect();
+        }
+    }
+    let mut moved = 0;
+    for v in 0..nv {
+        let (mut sum, mut n) = (0.0, 0usize);
+        for g in 0..ng {
+            let x = log_ratio[g * nv + v];
+            if !x.is_nan() {
+                sum += x;
+                n += 1;
+            }
+        }
+        let mean = if n > 0 { sum / n as f64 } else { 0.0 };
+        for g in 0..ng {
+            let b = g * nv + v;
+            if resolved[b] || lower[b] <= 0.0 {
+                continue;
+            }
+            let x = if log_ratio[b].is_nan() {
+                mean
+            } else {
+                log_ratio[b]
+            };
+            if x != 0.0 {
+                lower[b] *= x.exp();
+                moved += 1;
+            }
+        }
+    }
+    moved
+}
+
 /// Raise every window of a bin without an importance (`resolved` false) to
 /// the lowest window of a bin with one in the same energy group, where it is
 /// below that; `lower` holds groups of `nv` bins each, negative for bins
@@ -8890,6 +9020,14 @@ struct BinCredit {
 /// each bin of the model's tallies, whose inverse weighs the bin's scores in
 /// the rest (see `Model::importance_windows`).
 const IMPORTANCE_TALLY_MEAN_SHARE: f64 = 0.25;
+
+/// The relative error a tally bin's mean must be measured to, before an
+/// importance pass, for one over it to weigh the bin's scores (see
+/// `Model::importance_windows`). A bin measured worse counts as the least
+/// mean measured that well: on a 5 m aluminium rod the far bins' means came
+/// out up to 1e15 too low, at relative errors near 1, and the windows aimed
+/// almost all the importance at them (#300).
+const IMPORTANCE_CREDIT_MAX_RELATIVE_ERROR: f64 = 0.5;
 
 /// The relative error at which measuring the tally bins' means stops, within
 /// [`IMPORTANCE_TALLY_MEAN_SHARE`] of the budget (95% of the scored bins, as
@@ -9143,6 +9281,40 @@ mod tests {
         let mut inner: Vec<usize> = super::face_neighbours(shape, 10).collect();
         inner.sort();
         assert_eq!(inner, vec![4, 7, 9, 11]);
+    }
+
+    #[test]
+    fn kept_guide_windows_take_their_resolved_neighbours_scale() {
+        let close = |a: f64, b: f64| (a / b - 1.0).abs() < 1e-12;
+        // Four voxels in a row, two energy groups. Group 0 is resolved at
+        // both ends, 100 and 10,000 times below its guide; voxel 1 of group 1
+        // has no window.
+        let shape = [1, 1, 4];
+        let reference = vec![1.0, 2.0, 4.0, 8.0, 1.0, 1.0, 1.0, 1.0];
+        let mut lower = vec![0.01, 2.0, 4.0, 8e-4, 1.0, -1.0, 1.0, 1.0];
+        let resolved = [true, false, false, true, false, false, false, false];
+        let moved = super::rescale_kept_windows(&mut lower, &reference, &resolved, shape);
+        // The resolved windows stay; voxels 1 and 2 of group 0 are reached
+        // from one side each in the first layer.
+        assert!(close(lower[0], 0.01) && close(lower[3], 8e-4));
+        assert!(close(lower[1], 2.0 * 0.01));
+        assert!(close(lower[2], 4.0 * 1e-4));
+        // Group 1 has no resolved voxel: each takes group 0's ratio there,
+        // and a bin without a window keeps none.
+        assert!(close(lower[4], 0.01) && close(lower[6], 1e-4) && close(lower[7], 1e-4));
+        assert_eq!(lower[5], -1.0);
+        assert_eq!(moved, 5);
+
+        // A voxel reached from both sides at once takes the geometric mean.
+        let mut lower = vec![0.01, 1.0, 1e-4];
+        let moved = super::rescale_kept_windows(
+            &mut lower,
+            &[1.0, 1.0, 1.0],
+            &[true, false, true],
+            [1, 1, 3],
+        );
+        assert!(close(lower[1], 1e-3));
+        assert_eq!(moved, 1);
     }
 
     #[test]
