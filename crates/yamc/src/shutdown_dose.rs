@@ -1053,8 +1053,7 @@ pub(crate) fn check_at_birth(
     if w > upper {
         let needed = (w / upper).ceil();
         let target = (needed as u64).clamp(1, ww.max_split as u64);
-        let left = crate::transport::WW_SPLIT_BUDGET_PER_HISTORY
-            .saturating_sub(bank.ww_budget_used()) as u64;
+        let left = crate::transport::ww_split_budget_left(bank);
         let n = target
             .min(1 + left)
             .min(u64::from(BIRTH_STREAMS - BIRTH_SPLIT_FIRST));
