@@ -125,9 +125,131 @@ impl<'a> DispatchSlices<'a> {
     }
 }
 
+/// Threads a [`Relay`] keeps flying.
+const RELAY_THREADS: usize = 16_384;
+/// Steps per thread of a relay's first dispatch.
+const FIRST_STEPS: u32 = 256;
+/// No history of this launch, for a thread with nothing to fly.
+const NO_HISTORY: u32 = u32::MAX;
+
+/// Walks one launch whose histories may each outlast the watchdog, by limiting
+/// the steps of each dispatch.
+///
+/// Every dispatch runs the same threads. A history that reaches the step limit
+/// is paused, its state kept in its thread's slot, and goes on in the same
+/// thread next time; a thread whose history ended is given the next one, so
+/// the threads stay busy until the launch runs out of histories. The step
+/// limit follows wall time towards [`TARGET_DISPATCH_SECS`]. Neither changes a
+/// result: a history takes the same steps wherever it is paused.
+///
+/// `YAMC_GPU_DISPATCH_STEPS` fixes the step limit, for tests.
+pub struct Relay {
+    fixed: Option<u32>,
+    n: usize,
+    next: usize,
+    steps: u32,
+    /// Each thread's history and whether it is paused.
+    threads: Vec<(u32, bool)>,
+}
+
+impl Relay {
+    /// A launch of `n` histories.
+    pub fn new(n: usize) -> Self {
+        let fixed = std::env::var("YAMC_GPU_DISPATCH_STEPS")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .map(|s| s.max(1));
+        Relay {
+            fixed,
+            n,
+            next: 0,
+            steps: fixed.unwrap_or(FIRST_STEPS),
+            threads: vec![(NO_HISTORY, false); n.min(RELAY_THREADS)],
+        }
+    }
+
+    /// How many threads each dispatch runs.
+    pub fn threads(&self) -> usize {
+        self.threads.len()
+    }
+
+    /// What the next dispatch runs: its step limit, then each thread's history
+    /// and whether it is paused (1) or new (0). `None` when the launch is done.
+    pub fn next_dispatch(&mut self) -> Option<Vec<u32>> {
+        for thread in &mut self.threads {
+            if thread.0 == NO_HISTORY && self.next < self.n {
+                *thread = (self.next as u32, false);
+                self.next += 1;
+            }
+        }
+        if self.threads.iter().all(|t| t.0 == NO_HISTORY) {
+            return None;
+        }
+        let mut list = Vec::with_capacity(1 + 2 * self.threads.len());
+        list.push(self.steps);
+        for &(history, paused) in &self.threads {
+            list.push(history);
+            list.push(u32::from(paused));
+        }
+        Some(list)
+    }
+
+    /// Record that the dispatch took `elapsed` and which histories it left
+    /// paused.
+    pub fn record(&mut self, elapsed: Duration, paused: impl Fn(usize) -> bool) {
+        for thread in &mut self.threads {
+            if thread.0 != NO_HISTORY {
+                if paused(thread.0 as usize) {
+                    thread.1 = true;
+                } else {
+                    *thread = (NO_HISTORY, false);
+                }
+            }
+        }
+        if self.fixed.is_none() {
+            let rate = TARGET_DISPATCH_SECS / elapsed.as_secs_f64().max(1e-6);
+            let next = f64::from(self.steps) * rate.clamp(1.0 / MAX_STEP, MAX_STEP);
+            self.steps = next.clamp(1.0, 1e9) as u32;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relay_runs_every_history_to_its_end() {
+        let n = RELAY_THREADS + 100;
+        // History `h` needs `h % 7 + 1` dispatches.
+        let mut left: Vec<usize> = (0..n).map(|h| h % 7 + 1).collect();
+        let mut started = vec![false; n];
+        let mut relay = Relay::new(n);
+        while let Some(list) = relay.next_dispatch() {
+            assert_eq!(list.len(), 1 + 2 * relay.threads());
+            for thread in list[1..].chunks(2) {
+                if thread[0] != NO_HISTORY {
+                    let h = thread[0] as usize;
+                    assert_eq!(thread[1] == 1, started[h]);
+                    started[h] = true;
+                    left[h] -= 1;
+                }
+            }
+            relay.record(Duration::from_secs_f64(TARGET_DISPATCH_SECS), |h| {
+                left[h] > 0
+            });
+        }
+        assert!(left.iter().all(|&l| l == 0));
+    }
+
+    #[test]
+    fn a_relay_steers_its_step_limit_by_wall_time() {
+        let mut relay = Relay::new(10);
+        relay.record(Duration::from_millis(1), |_| false);
+        assert_eq!(relay.steps, FIRST_STEPS * MAX_STEP as u32);
+        relay.record(Duration::from_secs(100), |_| false);
+        assert_eq!(relay.steps, FIRST_STEPS);
+    }
 
     #[test]
     fn slices_cover_the_launch_in_order_and_follow_the_measured_rate() {

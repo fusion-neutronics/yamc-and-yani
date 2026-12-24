@@ -1210,7 +1210,7 @@ fn stated_variance_share(
             covered += rate - (missing[k] + unstated).min(rate);
         }
     }
-    (total != 0.0).then(|| covered / total)
+    (total != 0.0).then_some(covered / total)
 }
 
 /// How far apart the two stored orientations of one pair may be, relative to
@@ -2036,7 +2036,7 @@ fn derivation_mismatch(
     // partials is `coefficient Σ c_i R_MTi`, which is compared with the
     // channel's own rate instead; a channel with no rate has no covariance
     // to be wrong about.
-    (channel_rate != 0.0).then(|| 1.0 + d.coefficient * named / channel_rate)
+    (channel_rate != 0.0).then_some(1.0 + d.coefficient * named / channel_rate)
 }
 
 /// The pairs of reactions, lower MT first, that enter one channel with

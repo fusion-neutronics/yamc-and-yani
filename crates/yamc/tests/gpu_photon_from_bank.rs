@@ -208,6 +208,8 @@ fn run_direct(
         pack,
         MAX_STEPS,
         1000.0, // photon_cutoff_energy (default)
+        &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs::off(),
+        false,
         yamc_gpu::common::tallies::TallyVarianceMode::PerStep,
     )
 }
@@ -285,6 +287,7 @@ fn run_from_bank(
         pack,
         MAX_STEPS,
         1000.0, // photon_cutoff_energy (default)
+        &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs::off(),
         yamc_gpu::common::tallies::TallyVarianceMode::PerStep,
     )
 }

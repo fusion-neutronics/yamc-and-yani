@@ -917,8 +917,8 @@ pub fn quartic_factors_cpu(a_in: f64, b_in: f64, c_in: f64, d_in: f64) -> Quarti
         if aq.abs() < cq.abs() {
             aq = pick(
                 [
-                    (dq != 0.0).then(|| (c - bq * cq) / dq),
-                    (cq != 0.0).then(|| (b - dq - bq) / cq),
+                    (dq != 0.0).then_some((c - bq * cq) / dq),
+                    (cq != 0.0).then_some((b - dq - bq) / cq),
                     Some(a - cq),
                 ],
                 &|v| err_abc_cpu(a, b, c, v, bq, cq, dq),
@@ -926,8 +926,8 @@ pub fn quartic_factors_cpu(a_in: f64, b_in: f64, c_in: f64, d_in: f64) -> Quarti
         } else {
             cq = pick(
                 [
-                    (bq != 0.0).then(|| (c - aq * dq) / bq),
-                    (aq != 0.0).then(|| (b - bq - dq) / aq),
+                    (bq != 0.0).then_some((c - aq * dq) / bq),
+                    (aq != 0.0).then_some((b - bq - dq) / aq),
                     Some(a - aq),
                 ],
                 &|v| err_abc_cpu(a, b, c, aq, bq, v, dq),

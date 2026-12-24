@@ -298,6 +298,8 @@ fn launch(
         pack,
         5_000,
         1000.0, // photon_cutoff_energy (default)
+        &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs::off(),
+        false,
         yamc_gpu::common::tallies::TallyVarianceMode::PerStep,
     )
 }

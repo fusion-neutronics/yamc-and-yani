@@ -1210,7 +1210,7 @@ pub(crate) fn unmodelled_mt5_warning(
         .filter_map(|u| {
             let n = densities.get(&u.nuclide).copied().unwrap_or(0.0);
             let r5 = mt5.get(&u.nuclide).copied().unwrap_or(0.0);
-            (n * r5 > 0.0).then(|| (n * r5 / whole, u))
+            (n * r5 > 0.0).then_some((n * r5 / whole, u))
         })
         .collect();
     let total: f64 = lost.iter().map(|(share, _)| share).sum();
