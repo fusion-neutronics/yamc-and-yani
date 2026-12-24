@@ -2230,8 +2230,9 @@ pub(crate) const WW_SPLIT_BUDGET_PER_HISTORY: usize = 10_000;
 /// pace, a history makes copies without end inside the budget above, and one
 /// thread can fly it for an hour while the others wait at the end of the run.
 /// Past this it splits no more, as past the budget: its particles go on whole.
-/// Far above what a history needs (at most about 5,000 in the shielding cases
-/// of `tools/vr_suite`), and some seconds of one thread's work.
+/// Above what histories were seen to make under windows that follow the flux
+/// (at most 44,000 in the cases of `tools/vr_suite` and 600,000 in 71,000
+/// histories of its full-density tokamak), and at most minutes of one thread.
 pub(crate) const WW_SPLIT_COPIES_PER_HISTORY: usize = 1_000_000;
 
 /// Weight-window split copies `bank`'s history may still make: what is left of
