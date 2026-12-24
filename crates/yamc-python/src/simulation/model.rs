@@ -1050,8 +1050,8 @@ impl PyModel {
         if compute.trim() != "cpu" {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "generate_weight_windows only supports compute='cpu'. The windows it makes \
-                 can then run on the GPU checked at collisions only (windows.checks = \
-                 ['collision']); see 'On the GPU' in the weight windows docs.",
+                 can then run on the GPU for a neutron-only run; see 'On the GPU' in the \
+                 weight windows docs.",
             ));
         }
         self.check_mesh_boundary(py)?;

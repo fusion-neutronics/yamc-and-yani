@@ -1689,7 +1689,7 @@ fn cpu_gpu_equivalence_weight_windows() {
     }
     let n_surf = surface_types.len();
     let n_cell = cell_aabbs.len() / 6;
-    let lobed = |split_budget, interpolated, lobes| {
+    let lobed = |split_budget, interpolated, lobes, crossing_factor| {
         VarianceReductionInputs::off().with_weight_windows(&NeutronWeightWindows {
             // Two voxels along x over the cube: [0, 1) and [1, 2).
             mesh: [
@@ -1700,13 +1700,14 @@ fn cpu_gpu_equivalence_weight_windows() {
             upper: vec![0.8, 1.5],
             interpolated,
             lobes,
+            crossing_factor,
             survival_factor: 3.0,
             max_split: 2,
             weight_floor: 1e-38,
             split_budget,
         })
     };
-    let windows = |split_budget| lobed(split_budget, false, Vec::new());
+    let windows = |split_budget| lobed(split_budget, false, Vec::new(), None);
     let run = |vr: &VarianceReductionInputs, xs_a: &[f64]| {
         run_equiv(
             &ctx,
@@ -1763,7 +1764,8 @@ fn cpu_gpu_equivalence_weight_windows() {
         "a budget of one held copy changed no history"
     );
     // Blended between the voxels' centres, and with a lobe toward +x in the
-    // near voxel, the twins still agree, and either setting changes histories.
+    // near voxel, or checked at crossings, the twins still agree, and each
+    // setting changes histories.
     let lobe = Some(WindowLobe {
         mean: [1.0, 0.0, 0.0],
         concentration: 5.0,
@@ -1772,9 +1774,13 @@ fn cpu_gpu_equivalence_weight_windows() {
         max_raise: 2.0,
     });
     for vr in [
-        lobed(10_000, true, Vec::new()),
-        lobed(10_000, false, vec![lobe, None]),
-        lobed(10_000, true, vec![lobe, None]),
+        lobed(10_000, true, Vec::new(), None),
+        lobed(10_000, false, vec![lobe, None], None),
+        lobed(10_000, true, vec![lobe, None], None),
+        // Checked on entering the other voxel too, from any weight outside
+        // its window.
+        lobed(10_000, false, Vec::new(), Some(1.0)),
+        lobed(10_000, true, vec![lobe, None], Some(1.0)),
     ] {
         let (gpu_set, cpu_set) = run(&vr, &xs_a_per_mat);
         assert_eq!(gpu_set.n_spilled_secondaries, 0, "a split copy spilled");

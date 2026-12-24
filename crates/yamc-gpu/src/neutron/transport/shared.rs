@@ -32,7 +32,9 @@ use crate::common::geometry::surface_distance::{
 use crate::common::pcg32::pcg_out;
 use crate::common::rng::{expand_seed, secondary_seed, PCG_INCR, PCG_MULT};
 use crate::common::tallies::TalliesPack;
-use crate::neutron::variance_reduction::{window_action, WindowAction, VR_WW_ON};
+use crate::neutron::variance_reduction::{
+    next_window_stop, window_action, WindowAction, WindowCheck, VR_WW_ON,
+};
 use crate::neutron::xs::{
     EOUT_KIND_CONTINUOUS_TABULAR, EOUT_KIND_EVAPORATION, EOUT_KIND_MAXWELL, MT_INELASTIC_COUNT,
 };
@@ -88,6 +90,9 @@ struct PendEntry {
     dy: f64,
     dz: f64,
     weight: f64,
+    /// The surface it has just crossed, `u32::MAX` but for a window split
+    /// copy whose parent had crossed one.
+    on_surface: u32,
 }
 
 /// Thread-private (n,xn) queue depth in the cubecl kernel. A walk holding more
@@ -846,6 +851,7 @@ fn push_fission_progeny(
             // and a fission progeny never enters it (the kernel always sends
             // these to the device bank).
             pend.push(PendEntry {
+                on_surface: u32::MAX,
                 seed: secondary_seed(walk_seed, *walk_secondaries),
                 nxn: false,
                 energy: e_bank,
@@ -1042,6 +1048,9 @@ pub(super) fn transport_one_particle(
     // Weight-window split copies this history holds, the kernel's
     // `ww_splits`: copies made less particles window roulette killed.
     let mut ww_splits = 0u32;
+    // The window check due at the start of the next step (the kernel's
+    // `ww_due`).
+    let mut ww_due: Option<WindowCheck> = None;
     let mut n_spilled = 0u32;
     let mut max_pend_depth = 0u32;
     let mut peak_pend_depth = 0u32;
@@ -1096,7 +1105,8 @@ pub(super) fn transport_one_particle(
             // matching `Particle::new`'s `NO_URR`.
             urr_held = None;
             step = 0;
-            on_surface = u32::MAX;
+            on_surface = e.on_surface;
+            ww_due = None;
         }
 
         // 1. Cell-finding via stackless BVH traversal. A particle with no
@@ -1126,6 +1136,82 @@ pub(super) fn transport_one_particle(
             cell = find_at(px, py, pz);
         }
 
+        // Weight windows: exact twin of the kernel block, through the
+        // plain-Rust reference the kernel follows. A split copy holds
+        // a register slot as an (n,xn) secondary does, so it counts
+        // toward the same depth and spill diagnostics. The twin's
+        // queue has no bound, so it never keeps a copy with its
+        // parent as the kernel does when the device bank has no room;
+        // the two agree on runs whose copies fit.
+        if let Some(check) = ww_due.take().filter(|_| cell != CELL_NOT_FOUND) {
+            // A void's cross sections are all zero.
+            let mat = inputs.cell_to_material[cell as usize] as usize;
+            let row = inputs.fine_meta
+                [mat * FINE_META_COLS as usize + COL_FINE_GRID_OFFSET as usize]
+                as usize;
+            let material =
+                inputs.xs_elastic_per_material[row] + inputs.xs_absorption_per_material[row] > 0.0;
+            let check = match check {
+                WindowCheck::Collision => check,
+                WindowCheck::Stop { bin, .. } => WindowCheck::Stop {
+                    bin,
+                    split: material,
+                },
+                WindowCheck::Surface { .. } => WindowCheck::Surface { split: material },
+            };
+            if inputs.vr_params[VR_WW_ON] != 0.0 {
+                match window_action(
+                    inputs.vr_params,
+                    check,
+                    [px, py, pz],
+                    [dx, dy, dz],
+                    energy,
+                    weight,
+                    ww_splits,
+                ) {
+                    WindowAction::Leave => {}
+                    WindowAction::Roulette(survive) => {
+                        let (xi, new_state) = crate::common::pcg32::draw_uniform_cpu(state);
+                        state = new_state;
+                        weight = super::roulette::weight_cutoff_roulette_cpu(weight, survive, xi);
+                        if weight == 0.0 {
+                            alive = 0;
+                            ww_splits = ww_splits.saturating_sub(1);
+                        }
+                    }
+                    WindowAction::Split(n) => {
+                        weight /= n as f64;
+                        ww_splits += n - 1;
+                        for _ in 1..n {
+                            if n_pend_nxn as u32 + 1 > peak_pend_depth {
+                                peak_pend_depth = n_pend_nxn as u32 + 1;
+                            }
+                            if n_pend_nxn >= PEND_SLOTS {
+                                n_spilled += 1;
+                            } else if n_pend_nxn as u32 + 1 > max_pend_depth {
+                                max_pend_depth = n_pend_nxn as u32 + 1;
+                            }
+                            n_pend_nxn += 1;
+                            pend.push(PendEntry {
+                                seed: secondary_seed(walk_seed, walk_secondaries),
+                                on_surface,
+                                nxn: true,
+                                energy,
+                                px,
+                                py,
+                                pz,
+                                dx,
+                                dy,
+                                dz,
+                                weight,
+                            });
+                            walk_secondaries += 1;
+                        }
+                    }
+                }
+            }
+        }
+
         if cell == CELL_NOT_FOUND {
             // No cell covers this point: a lost particle, exactly as the
             // kernel's `record_lost` site treats it.
@@ -1136,7 +1222,7 @@ pub(super) fn transport_one_particle(
                 last_cell_index: last_cell,
             });
             alive = 0;
-        } else {
+        } else if alive == 1 {
             last_cell = Some(cell as usize);
             let mat_idx = inputs.cell_to_material[cell as usize] as usize;
             // `target_mass` is the density-weighted material average; a
@@ -1474,7 +1560,29 @@ pub(super) fn transport_one_particle(
 
             // 5. Min.
             let collide_first = d_xs < d_boundary;
-            let d = if collide_first { d_xs } else { d_boundary };
+            let mut d = if collide_first { d_xs } else { d_boundary };
+            let mut window_stop = false;
+            if inputs.vr_params[VR_WW_ON] != 0.0 {
+                let stop = next_window_stop(
+                    inputs.vr_params,
+                    [px, py, pz],
+                    [dx, dy, dz],
+                    energy,
+                    weight,
+                    d,
+                    sigma_t > 0.0,
+                );
+                if let Some((distance, bin)) =
+                    stop.filter(|(distance, _)| *distance < d_boundary - REGION_CROSS_EPS)
+                {
+                    window_stop = true;
+                    d = distance;
+                    // Whether it may split follows from the cell, found again
+                    // at the start of the next step.
+                    ww_due = Some(WindowCheck::Stop { bin, split: true });
+                }
+            }
+            let collide_first = collide_first && !window_stop;
 
             // 6. Multi-tally accumulation. Mirror of the GPU
             // kernel: walk every tally, look up the cell-bin
@@ -2102,6 +2210,7 @@ pub(super) fn transport_one_particle(
                                 }
                                 n_pend_nxn += 1;
                                 pend.push(PendEntry {
+                                    on_surface: u32::MAX,
                                     // The secondary's own collision stream,
                                     // fixed by its place in the emission tree.
                                     seed: secondary_seed(walk_seed, walk_secondaries),
@@ -2279,62 +2388,8 @@ pub(super) fn transport_one_particle(
                     }
                 }
 
-                // Weight windows: exact twin of the kernel block, through the
-                // plain-Rust reference the kernel follows. A split copy holds
-                // a register slot as an (n,xn) secondary does, so it counts
-                // toward the same depth and spill diagnostics. The twin's
-                // queue has no bound, so it never keeps a copy with its
-                // parent as the kernel does when the device bank has no room;
-                // the two agree on runs whose copies fit.
-                if inputs.vr_params[VR_WW_ON] != 0.0 && alive == 1 {
-                    match window_action(
-                        inputs.vr_params,
-                        [px, py, pz],
-                        [dx, dy, dz],
-                        energy,
-                        weight,
-                        ww_splits,
-                    ) {
-                        WindowAction::Leave => {}
-                        WindowAction::Roulette(survive) => {
-                            let (xi, new_state) = crate::common::pcg32::draw_uniform_cpu(state);
-                            state = new_state;
-                            weight =
-                                super::roulette::weight_cutoff_roulette_cpu(weight, survive, xi);
-                            if weight == 0.0 {
-                                alive = 0;
-                                ww_splits = ww_splits.saturating_sub(1);
-                            }
-                        }
-                        WindowAction::Split(n) => {
-                            weight /= n as f64;
-                            ww_splits += n - 1;
-                            for _ in 1..n {
-                                if n_pend_nxn as u32 + 1 > peak_pend_depth {
-                                    peak_pend_depth = n_pend_nxn as u32 + 1;
-                                }
-                                if n_pend_nxn >= PEND_SLOTS {
-                                    n_spilled += 1;
-                                } else if n_pend_nxn as u32 + 1 > max_pend_depth {
-                                    max_pend_depth = n_pend_nxn as u32 + 1;
-                                }
-                                n_pend_nxn += 1;
-                                pend.push(PendEntry {
-                                    seed: secondary_seed(walk_seed, walk_secondaries),
-                                    nxn: true,
-                                    energy,
-                                    px,
-                                    py,
-                                    pz,
-                                    dx,
-                                    dy,
-                                    dz,
-                                    weight,
-                                });
-                                walk_secondaries += 1;
-                            }
-                        }
-                    }
+                if alive == 1 {
+                    ww_due = Some(WindowCheck::Collision);
                 }
 
                 // Trace: record this collision (energy in/out and
@@ -2348,7 +2403,7 @@ pub(super) fn transport_one_particle(
                         reaction: reaction_rec,
                     });
                 }
-            } else {
+            } else if !window_stop {
                 // Surface currents score the crossing before the vacuum kill,
                 // ON the surface, with the flight's energy, weight and
                 // direction (mirrors the kernel's crossing block).
@@ -2379,6 +2434,7 @@ pub(super) fn transport_one_particle(
                     py += dy * REGION_CROSS_EPS;
                     pz += dz * REGION_CROSS_EPS;
                     on_surface = winner_surface as u32;
+                    ww_due = Some(WindowCheck::Surface { split: true });
                 }
             }
         }

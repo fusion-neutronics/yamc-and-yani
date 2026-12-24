@@ -16,7 +16,7 @@ the variance is reduced.
 Weight windows are checked at collisions and, under surface tracking, as
 particles enter window voxels (see [where windows are
 checked](#where-windows-are-checked)). ``compute='gpu'`` runs neutron windows
-checked at collisions only (see [On the GPU](#on-the-gpu)). They compose with the rest
+only (see [On the GPU](#on-the-gpu)). They compose with the rest
 of the ``variance_reduction`` list; see [Models](models.md) for that list and
 for survival biasing.
 
@@ -2112,9 +2112,9 @@ arithmetic mean stays.
 
 ## On the GPU
 
-``compute='gpu'`` plays neutron windows checked at collisions, as the CPU
-does there, with the same blended bounds (``interpolated``) and direction
-lobes: below the weight floor or at or below the window a neutron plays
+``compute='gpu'`` plays neutron windows where the CPU does (at collisions,
+on entering a voxel, and between faces where blended windows fall steeply),
+with the same blended bounds (``interpolated``) and direction lobes: below the weight floor or at or below the window a neutron plays
 roulette, and above it it splits into copies of the same state, each on its
 own random-number stream. Copies beyond the kernel's four in-thread slots go
 to the device bank and finish in later launches, still counted in their own
@@ -2127,9 +2127,8 @@ history's, and a bank that is still not empty after 10,000 launches of copies
 stops the run with an error.
 
 What the kernel does not play is refused before the run, naming the setting
-to change: windows also checked between collisions (the default under
-surface tracking; set ``windows.checks = ["collision"]``), photon windows,
-and ``weight_window_maps=True``. The windows run on the neutron-only path, so
+to change: windows checked on leaving a voxel, or not at collisions (set
+``windows.checks = ["collision", "entry"]``), photon windows, and ``weight_window_maps=True``. The windows run on the neutron-only path, so
 they are refused beside secondary or decay photons, a photon source, and the
 device fission bank (``gpu_fission_bank=False`` runs fissile models without
 it). Scatters go unaimed on the GPU whatever ``scatter_aim`` says, as under
@@ -2139,14 +2138,9 @@ generating windows.
 <!-- doctest: skip -->
 ```python
 windows = model.generate_weight_windows(max_runtime=(5, "min"))
-windows.checks = ["collision"]
 model.variance_reduction = [windows]
 result = model.simulate_transport(total_particles=10_000_000, compute="gpu")
 ```
-
-Checked at collisions only, windows act less often than with the entry
-checks too, so expect a lower figure of merit than the same windows give on
-the CPU by default.
 
 ## Notes
 
