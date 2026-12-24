@@ -29,6 +29,7 @@ use crate::common::particle_bank::{BANK_GEN_NXN_SPILL, PTYPE_NEUTRON, PTYPE_PHOT
 use crate::common::polyfills::{atan2_f64, cos_f64, exp_f64, ln_f64, sin_f64};
 use crate::common::sampling::fission_chi::sample_fission_progeny_energy;
 use crate::neutron::transport::roulette::weight_cutoff_roulette;
+use crate::neutron::transport::windows::{WW_DUE_COLLISION, WW_DUE_STOP, WW_DUE_SURFACE};
 use crate::neutron::variance_reduction::WW_BANK_SLOTS_PER_SOURCE;
 use crate::photon::production_kinematics::sample_photon_kinematics;
 use crate::photon::production_select::{
@@ -44,12 +45,6 @@ use crate::photon::production_select::{
 // keep all 7 column accesses uniform (`+ 0u32` for COL_EOUT_KIND
 // through `+ 6u32` for COL_NBPS_N_BODIES), which is much easier to
 // scan against the `COL_*` constants than dropping just the first.
-
-/// The window checks due at the start of a step: after a collision, where the
-/// flight was stopped at a window face, or on a cell surface just crossed.
-const WW_DUE_COLLISION: u32 = 1;
-const WW_DUE_STOP: u32 = 2;
-const WW_DUE_SURFACE: u32 = 3;
 
 /// Thread-private touched-list capacity for batch-free per-history
 /// variance. A history accumulates each distinct
@@ -2620,45 +2615,11 @@ pub(crate) fn multi_cell_transport_kernel(
                             vr_params, ww_lower, ww_upper, weight, ww_split,
                         ))
                 {
-                    let ww_max_split = vr_params[5];
-                    // Runtime-typed zero (see rt_zero): the survivor
-                    // weight, 0 for no roulette.
-                    let mut ww_survive = weight * 0.0;
-                    let mut ww_copies = 1u32;
-                    if weight < vr_params[6] {
-                        ww_survive = vr_params[6];
-                    } else if weight > ww_upper {
-                        // min(ceil(w / upper), max_split) copies,
-                        // within what is left of the history's split
-                        // budget.
-                        let ww_q = weight / ww_upper;
-                        let mut ww_needed = ww_max_split as u32;
-                        if ww_q < ww_max_split {
-                            ww_needed = ww_q as u32;
-                            if (ww_needed as f64) < ww_q {
-                                ww_needed += 1u32;
-                            }
-                        }
-                        if ww_needed < 1u32 {
-                            ww_needed = 1u32;
-                        }
-                        let ww_budget = vr_params[7] as u32;
-                        let mut ww_left = 0u32;
-                        if ww_splits < ww_budget {
-                            ww_left = ww_budget - ww_splits;
-                        }
-                        ww_copies = ww_needed;
-                        if ww_copies > ww_left + 1u32 {
-                            ww_copies = ww_left + 1u32;
-                        }
-                    } else if weight <= ww_lower {
-                        let ww_a = weight * ww_max_split;
-                        let ww_b = vr_params[4] * ww_lower;
-                        ww_survive = ww_b;
-                        if ww_a < ww_b {
-                            ww_survive = ww_a;
-                        }
-                    }
+                    let ww_act = super::windows::window_decision_kernel(
+                        vr_params, ww_lower, ww_upper, weight, ww_splits,
+                    );
+                    let ww_survive = ww_act.survive;
+                    let ww_copies = ww_act.copies;
                     if ww_survive > 0.0 {
                         let d_ww = crate::common::pcg32::draw_uniform(state);
                         state = d_ww.state;

@@ -204,6 +204,8 @@ pub fn run_photon_transport_from_bank(
     // `Model::photon_cutoff_energy` in eV, forwarded to the kernel
     // so drained secondaries obey the same cutoff as primaries.
     photon_cutoff_energy: f64,
+    // Photon weight windows, or `off()`.
+    vr: &crate::neutron::variance_reduction::VarianceReductionInputs,
     // Tally variance mode. For the coupled `PerSource` case
     // the caller builds `source_idx` from the neutron kernel's `bank_source_idx`
     // (the drained secondaries' originating source-neutron indices), one entry
@@ -310,6 +312,7 @@ pub fn run_photon_transport_from_bank(
         tallies,
         max_steps,
         photon_cutoff_energy,
+        vr,
         variance,
     )
 }

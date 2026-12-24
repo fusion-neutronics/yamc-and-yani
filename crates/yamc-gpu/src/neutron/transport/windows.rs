@@ -175,6 +175,71 @@ pub(crate) fn crossing_acts_kernel(
     (split && weight > upper * f) || weight <= lower / f || weight < vr[6]
 }
 
+/// The window checks due at the start of a step: after a collision, where the
+/// flight was stopped at a window face, or on a cell surface just crossed.
+pub(crate) const WW_DUE_COLLISION: u32 = 1;
+pub(crate) const WW_DUE_STOP: u32 = 2;
+pub(crate) const WW_DUE_SURFACE: u32 = 3;
+
+/// What a window does to a particle: the weight a roulette survivor goes on
+/// with (0 for no roulette) and how many particles a split leaves (1 for no
+/// split).
+#[derive(CubeType)]
+pub struct KernelDecision {
+    pub survive: f64,
+    pub copies: u32,
+}
+
+/// The decision of `window_action` for a weight checked against bounds
+/// `lower` and `upper`, in a history holding `splits` split copies.
+#[cube]
+pub(crate) fn window_decision_kernel(
+    vr: &[f64],
+    lower: f64,
+    upper: f64,
+    weight: f64,
+    splits: u32,
+) -> KernelDecision {
+    let max_split = vr[5];
+    // Runtime-typed zero (see rt_zero).
+    let mut survive = weight * 0.0;
+    let mut copies = 1u32;
+    if weight < vr[6] {
+        survive = vr[6];
+    } else if weight > upper {
+        // min(ceil(w / upper), max_split) copies, within what is left of the
+        // history's split budget.
+        let q = weight / upper;
+        let mut needed = max_split as u32;
+        if q < max_split {
+            needed = q as u32;
+            if (needed as f64) < q {
+                needed += 1u32;
+            }
+        }
+        if needed < 1u32 {
+            needed = 1u32;
+        }
+        let budget = vr[7] as u32;
+        let mut left = 0u32;
+        if splits < budget {
+            left = budget - splits;
+        }
+        copies = needed;
+        if copies > left + 1u32 {
+            copies = left + 1u32;
+        }
+    } else if weight <= lower {
+        let a = weight * max_split;
+        let b = vr[4] * lower;
+        survive = b;
+        if a < b {
+            survive = a;
+        }
+    }
+    KernelDecision { survive, copies }
+}
+
 /// Whether a check between faces acts where the upper bound is `upper` (the
 /// closure of `next_window_stop`).
 #[cube]
@@ -537,7 +602,7 @@ fn window_bounds_test_kernel(vr: &[f64], particles: &[f64], out: &mut [f64]) {
 mod tests {
     use super::*;
     use crate::neutron::variance_reduction::{
-        next_window_stop, window_bin, window_bounds, NeutronWeightWindows, VarianceReductionInputs,
+        next_window_stop, window_bin, window_bounds, KernelWeightWindows, VarianceReductionInputs,
         WindowLobe,
     };
     use crate::GpuInitError;
@@ -623,7 +688,7 @@ mod tests {
             (false, lobes.clone()),
             (true, lobes),
         ] {
-            let vr = VarianceReductionInputs::off().with_weight_windows(&NeutronWeightWindows {
+            let vr = VarianceReductionInputs::off().with_weight_windows(&KernelWeightWindows {
                 mesh,
                 edges: vec![0.0, 1.0e6, 2.0e7],
                 lower: lower.clone(),

@@ -805,7 +805,7 @@ fn run_on_gpu_dispatch(
             crate::variance_reduction::VarianceReduction::SurvivalBiasing(_) => {}
             crate::variance_reduction::VarianceReduction::WeightWindowBounds(w) => {
                 if let Some(reason) = gpu_window_refusal(w, model.tracking_mode)
-                    .or_else(|| gpu_window_path_refusal(model))
+                    .or_else(|| gpu_window_path_refusal(w.particle, model))
                 {
                     return Err(GpuDispatchError::WeightWindowsUnsupported { reason });
                 }
@@ -1040,7 +1040,7 @@ fn run_on_gpu_dispatch(
 }
 
 /// Why the kernel cannot honour weight windows `w`, naming the setting to
-/// change, or `None` when it can: neutron windows checked at collisions, or
+/// change, or `None` when it can: windows checked at collisions, or
 /// there and on entering a voxel, but not on leaving one (under `tracking`,
 /// the model's mode, as the CPU decides it). Scatters go
 /// unaimed on the GPU whatever `scatter_aim` says, as they do under delta tracking.
@@ -1048,12 +1048,6 @@ fn gpu_window_refusal(
     w: &crate::variance_reduction::WeightWindowBounds,
     tracking: crate::options::TrackingMode,
 ) -> Option<String> {
-    if w.particle != ParticleType::Neutron {
-        return Some(format!(
-            "these are {:?} windows, and only the neutron kernel plays windows",
-            w.particle
-        ));
-    }
     let checks = w.checks_for(tracking);
     if !checks.collision || checks.exit {
         return Some(
@@ -1065,16 +1059,28 @@ fn gpu_window_refusal(
     None
 }
 
-/// Why the GPU cannot play weight windows on `model`'s transport path, or
-/// `None` when it can: they run on the neutron-only path, not alongside
-/// secondary or decay photons or a photon source, whose banks the split copies
-/// would share. (The device fission bank is refused where the dispatch finds
-/// fission, as it routes.)
-fn gpu_window_path_refusal(model: &Model) -> Option<String> {
-    if model.transport_secondary_photons || model.use_decay_photons {
+/// Why the GPU cannot play `particle`'s weight windows on `model`'s transport
+/// path, or `None` when it can. Neutron windows run on the neutron-only path,
+/// not alongside secondary or decay photons or a photon source, whose banks the
+/// split copies would share. (The device fission bank is refused where the
+/// dispatch finds fission, as it routes.) Photon windows run wherever photons
+/// do, their copies staying in their own history's thread, but for the decay
+/// photons of a shutdown dose.
+fn gpu_window_path_refusal(particle: ParticleType, model: &Model) -> Option<String> {
+    if model.use_decay_photons {
         return Some(
-            "secondary and decay photons share the bank split copies use; set \
-             transport_secondary_photons=False and use_decay_photons=False"
+            "a shutdown dose's windows run on the CPU only; use compute='cpu', or set \
+             use_decay_photons=False"
+                .into(),
+        );
+    }
+    if particle == ParticleType::Photon {
+        return None;
+    }
+    if model.transport_secondary_photons {
+        return Some(
+            "secondary photons share the bank a neutron's split copies use; set \
+             transport_secondary_photons=False, or leave out the neutron windows"
                 .into(),
         );
     }
@@ -1083,7 +1089,10 @@ fn gpu_window_path_refusal(model: &Model) -> Option<String> {
         .iter()
         .any(|s| s.particle_type() != ParticleType::Neutron)
     {
-        return Some("the source emits photons; use a neutron source".into());
+        return Some(
+            "the source emits photons; use a neutron source, or leave out the neutron windows"
+                .into(),
+        );
     }
     None
 }
@@ -1094,16 +1103,35 @@ fn gpu_window_path_refusal(model: &Model) -> Option<String> {
 /// flags 0.0 -> the kernel is byte-identical to the analog run). The gate
 /// has already refused windows the kernel cannot honour.
 fn vr_inputs(model: &Model) -> yamc_gpu::neutron::variance_reduction::VarianceReductionInputs {
-    use yamc_gpu::neutron::variance_reduction::{
-        NeutronWeightWindows, VarianceReductionInputs, WindowLobe,
-    };
+    use yamc_gpu::neutron::variance_reduction::VarianceReductionInputs;
     let inputs = match model.survival_biasing() {
         Some(sb) => VarianceReductionInputs::survival(sb.weight_cutoff, sb.weight_survive),
         None => VarianceReductionInputs::off(),
     };
+    with_windows(inputs, model, ParticleType::Neutron)
+}
+
+/// The photon kernel's: the first photon weight windows, or off.
+fn photon_vr_inputs(
+    model: &Model,
+) -> yamc_gpu::neutron::variance_reduction::VarianceReductionInputs {
+    with_windows(
+        yamc_gpu::neutron::variance_reduction::VarianceReductionInputs::off(),
+        model,
+        ParticleType::Photon,
+    )
+}
+
+/// `inputs` with the model's first weight windows for `particle`, if any.
+fn with_windows(
+    inputs: yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
+    model: &Model,
+    particle: ParticleType,
+) -> yamc_gpu::neutron::variance_reduction::VarianceReductionInputs {
+    use yamc_gpu::neutron::variance_reduction::{KernelWeightWindows, WindowLobe};
     let windows = model.variance_reduction.iter().find_map(|vr| match vr {
         crate::variance_reduction::VarianceReduction::WeightWindowBounds(w)
-            if w.particle == ParticleType::Neutron =>
+            if w.particle == particle =>
         {
             Some(w)
         }
@@ -1130,7 +1158,7 @@ fn vr_inputs(model: &Model) -> yamc_gpu::neutron::variance_reduction::VarianceRe
         Some(bins) if bins.len() >= 2 => bins.clone(),
         _ => vec![-f64::MAX, f64::MAX],
     };
-    inputs.with_weight_windows(&NeutronWeightWindows {
+    inputs.with_weight_windows(&KernelWeightWindows {
         mesh,
         edges,
         lower: w.lower_bounds.clone(),
@@ -3931,7 +3959,12 @@ pub(super) fn run_on_gpu_photon(
     // crossing straight into `src_acc` (no touched-list) and the host folds each
     // source photon's per-bin grand total as one variance sample. `flat_scales`
     // unpacks the fixed-point `src_acc` back to physical units.
-    let has_mesh = pack.mesh_kind.iter().any(|&k| k != MESH_NONE);
+    // So does one with weight windows: each of a history's split copies has
+    // its own step budget, so the touched-list's bound, one history's steps,
+    // does not hold for it.
+    let photon_vr = photon_vr_inputs(model);
+    let has_mesh =
+        pack.mesh_kind.iter().any(|&k| k != MESH_NONE) || photon_vr.weight_windows_enabled();
     let flat_scales = flat_bin_scales(&pack);
 
     let mut sum_acc: Vec<Vec<f64>> = validated
@@ -4004,6 +4037,7 @@ pub(super) fn run_on_gpu_photon(
             &parent_ids,
             &pack,
             max_steps,
+            &photon_vr,
             variance_mode,
         );
         lost.absorb(
@@ -4277,6 +4311,7 @@ fn run_on_gpu_coupled(
 
     let max_steps = model.gpu_max_steps_per_particle;
     let vr = vr_inputs(model);
+    let photon_vr = photon_vr_inputs(model);
     let ctx = GpuContext::with_device(device)?;
     if model.verbose.summary {
         println!("GPU (coupled n->photon): {}", ctx.adapter_info());
@@ -4336,7 +4371,9 @@ fn run_on_gpu_coupled(
     // touched-list). `PerSource` and `PerSourceDirect` share the same `src_acc`
     // row layout, so the per-source fold below is identical either way.
     let has_mesh_n = pack_n.mesh_kind.iter().any(|&k| k != MESH_NONE);
-    let has_mesh_p = pack_p.mesh_kind.iter().any(|&k| k != MESH_NONE);
+    // Photon weight windows take the direct path too (see `run_on_gpu_photon`).
+    let has_mesh_p =
+        pack_p.mesh_kind.iter().any(|&k| k != MESH_NONE) || photon_vr.weight_windows_enabled();
     // Per-source aggregate moments for the convergence targets, one fold per
     // tally slice: neutron-only,
     // photon-only, and the dual (all-particle) tallies whose sample is the sum
@@ -4484,6 +4521,7 @@ fn run_on_gpu_coupled(
                 n_this,
                 &pack_p,
                 max_steps,
+                &photon_vr,
                 variance_p,
             );
             lost.absorb(
@@ -4777,6 +4815,7 @@ fn run_on_gpu_mixed(
         build_tallies_pack(&validated_n, geometry, n_cells, &score_mts, &per_mt_scales)?
     };
     let vr = vr_inputs(model);
+    let photon_vr = photon_vr_inputs(model);
     // Prompt secondary-photon production from the neutron share. No N1S here
     // (rejected above), so decay-off. The bank is sized per source neutron.
     let coupled =
@@ -4866,7 +4905,9 @@ fn run_on_gpu_mixed(
     // mode so the kernel scores the voxel dimension. Same `src_acc` layout as
     // `PerSource`, so the unified-sample fold below is unchanged.
     let has_mesh_n = pack_n.mesh_kind.iter().any(|&k| k != MESH_NONE);
-    let has_mesh_p = pack_p.mesh_kind.iter().any(|&k| k != MESH_NONE);
+    // Photon weight windows take the direct path too (see `run_on_gpu_photon`).
+    let has_mesh_p =
+        pack_p.mesh_kind.iter().any(|&k| k != MESH_NONE) || photon_vr.weight_windows_enabled();
     // Per-source aggregate moments for the convergence targets, one fold per
     // tally slice: neutron-only,
     // photon-only, and the dual (all-particle) tallies whose sample is the sum
@@ -5017,6 +5058,7 @@ fn run_on_gpu_mixed(
                 n_this,
                 &pack_p,
                 max_steps,
+                &photon_vr,
                 per_source_variance(
                     has_mesh_p,
                     chunk_total as u32,
@@ -5062,6 +5104,7 @@ fn run_on_gpu_mixed(
                 &parent_ids,
                 &pack_p,
                 max_steps,
+                &photon_vr,
                 per_source_variance(
                     has_mesh_p,
                     chunk_total as u32,
@@ -5981,6 +6024,7 @@ fn run_photon_primary_pass(
     parent_ids: &[u32],
     pack: &TalliesPack,
     max_steps: u32,
+    vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
     variance: TallyVarianceMode<'_>,
 ) -> yamc_gpu::photon::transport::PhotonMultiCellResult {
     use yamc_gpu::photon::transport::run_multi_cell_photon_transport;
@@ -6050,6 +6094,7 @@ fn run_photon_primary_pass(
         pack,
         max_steps,
         inputs.photon_cutoff_energy,
+        vr,
         variance,
     )
 }
@@ -6071,6 +6116,7 @@ fn run_photon_subpass(
     count: usize,
     pack: &TalliesPack,
     max_steps: u32,
+    vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
     variance: TallyVarianceMode<'_>,
 ) -> yamc_gpu::photon::transport::PhotonMultiCellResult {
     use yamc_gpu::photon::from_bank::run_photon_transport_from_bank;
@@ -6138,6 +6184,7 @@ fn run_photon_subpass(
         pack,
         max_steps,
         inputs.photon_cutoff_energy,
+        vr,
         variance,
     )
 }
@@ -6327,23 +6374,25 @@ mod tests {
         d.checks = None;
         assert_eq!(gpu_window_refusal(&d, TrackingMode::Woodcock), None);
         w.particle = ParticleType::Photon;
-        assert!(refusal(&w).contains("Photon windows"));
+        assert_eq!(gpu_window_refusal(&w, TrackingMode::Surface), None);
     }
 
     #[test]
-    fn gpu_windows_run_on_the_neutron_only_path() {
+    fn gpu_windows_run_where_their_copies_have_room() {
         let geometry = crate::geometry::Geometry::new(Vec::new(), Vec::new()).unwrap();
         let mut model = Model::new(geometry, Vec::new(), Vec::new());
-        assert_eq!(gpu_window_path_refusal(&model), None);
+        assert_eq!(gpu_window_path_refusal(ParticleType::Neutron, &model), None);
         model.transport_secondary_photons = true;
-        assert!(gpu_window_path_refusal(&model)
+        assert!(gpu_window_path_refusal(ParticleType::Neutron, &model)
             .unwrap()
             .contains("transport_secondary_photons=False"));
+        assert_eq!(gpu_window_path_refusal(ParticleType::Photon, &model), None);
         model.transport_secondary_photons = false;
         model.use_decay_photons = true;
-        assert!(gpu_window_path_refusal(&model)
+        assert!(gpu_window_path_refusal(ParticleType::Neutron, &model)
             .unwrap()
             .contains("use_decay_photons=False"));
+        assert!(gpu_window_path_refusal(ParticleType::Photon, &model).is_some());
     }
 
     #[test]

@@ -62,10 +62,17 @@ use crate::common::probes::photon_select::select_photon_reaction;
 use crate::common::probes::rayleigh_scatter::rayleigh_propose;
 use crate::common::probes::sauter_direction::sample_sauter_direction;
 use crate::common::tallies::{TalliesPack, TallyVarianceMode};
+use crate::neutron::transport::roulette::weight_cutoff_roulette;
+use crate::neutron::transport::windows::{
+    crossing_acts_kernel, next_window_stop_kernel, window_bin_kernel, window_bounds_kernel,
+    window_decision_kernel, WW_DUE_COLLISION, WW_DUE_STOP, WW_DUE_SURFACE,
+};
 use crate::neutron::transport::{
     cyl_mesh_bin_at_kernel, cyl_mesh_score_src_acc, energy_function_weight_kernel,
     mesh_rect_score_src_acc, per_history_spill_cap, rect_mesh_bin_at_kernel, PERHIST_K,
+    REGION_CROSS_EPS,
 };
+use crate::neutron::variance_reduction::VarianceReductionInputs;
 use crate::photon::ttb_energy::ttb_photon_energy;
 use crate::photon::xs::photon_xs::MAX_RAYLEIGH_FF;
 use crate::GpuContext;
@@ -94,7 +101,7 @@ pub const PHOTON_BOUNDARY_VACUUM: u32 = 1;
 /// more storage buffers than the adapter advertises aliases bindings and
 /// produces garbage reads that look like physics bugs. Kept in lockstep with
 /// the kernel signature by `photon_kernel_storage_buffer_count_matches_signature`.
-pub const PHOTON_KERNEL_STORAGE_BUFFER_COUNT: u32 = 89;
+pub const PHOTON_KERNEL_STORAGE_BUFFER_COUNT: u32 = 90;
 
 /// `run_params` slot holding the model's `photon_cutoff_energy` in eV.
 /// One buffer carries the per-run scalars so adding another costs a slot
@@ -138,6 +145,10 @@ pub const DOP_MAX_PZ: u32 = 64;
 /// Per-(material, shell) relaxation-subshell stride. Must match
 /// `yamc_gpu::MAX_COMPTON_RELAX` (the j = l +/- 1/2 doublet, so 2).
 pub const DOP_MAX_RELAX: u32 = 2;
+
+/// Entries of the window-split stack: how deep splits may nest.
+const WW_STACK: usize = 16;
+const WW_STACK_U32: u32 = WW_STACK as u32;
 
 // `unused_assignments`: cubecl's `#[cube]` macro can't lower
 // `let mut x: f64;` without an initializer (it needs the binding to
@@ -383,6 +394,9 @@ fn multi_cell_photon_transport_kernel(
     //       the top of the step and never emitted as secondaries, mirroring the
     //       CPU's `photon_cutoff` threading through `transport/photon.rs`.
     run_params: &[f64],
+    // Photon weight windows, packed as `neutron::variance_reduction` packs a
+    // neutron's (only its window part is read here).
+    vr_params: &[f64],
     out_alive: &mut [u32],
     out_n_steps: &mut [u32],
     out_final_energy: &mut [f64],
@@ -454,13 +468,11 @@ fn multi_cell_photon_transport_kernel(
     let mut state = crate::common::pcg32::expand_seed(seeds[pos]);
 
     // Per-particle statistical weight (mirrors the neutron kernel's
-    // `weight`). Multiplied into every tally score. The photon kernel
-    // never re-scales weight during transport (no VR splitting / no
-    // multiplicity reactions here), so the whole TTB / fluorescence /
-    // annihilation cascade spawned by this primary inherits this weight
-    // -- the single register is correct for the entire thread. Fresh
-    // sources pass 1.0, making the factor a no-op.
-    let weight = weights_in[pos];
+    // `weight`). Multiplied into every tally score. Only weight windows
+    // change it during transport; each secondary of a cascade is queued with
+    // the weight of the photon that made it. Fresh sources pass 1.0, making
+    // the factor a no-op.
+    let mut weight = weights_in[pos];
 
     // N1S parent-nuclide id for this primary, read once. `0` for prompt /
     // fresh-source photons -- the parent dimension collapses.
@@ -528,7 +540,38 @@ fn multi_cell_photon_transport_kernel(
     let mut stack_py = Array::<f64>::new(16usize);
     let mut stack_pz = Array::<f64>::new(16usize);
     let mut stack_depth = Array::<u32>::new(16usize);
+    let mut stack_w = Array::<f64>::new(16usize);
     let mut current_depth = 0u32;
+
+    // Weight-window split copies still to fly. The copies of one split differ
+    // only in the random stream each starts, so one entry holds them all with
+    // how many are left, and the stack need only be as deep as splits nest. A
+    // split with no entry free is not made: the photon goes on whole, which
+    // loses no weight.
+    let mut ww_n = 0u32;
+    let mut ww_left = Array::<u32>::new(WW_STACK);
+    let mut ww_seed = Array::<u32>::new(WW_STACK);
+    let mut ww_first = Array::<u32>::new(WW_STACK);
+    let mut ww_surface = Array::<u32>::new(WW_STACK);
+    let mut ww_depth = Array::<u32>::new(WW_STACK);
+    let mut ww_parent = Array::<u32>::new(WW_STACK);
+    let mut ww_e = Array::<f64>::new(WW_STACK);
+    let mut ww_px = Array::<f64>::new(WW_STACK);
+    let mut ww_py = Array::<f64>::new(WW_STACK);
+    let mut ww_pz = Array::<f64>::new(WW_STACK);
+    let mut ww_dx = Array::<f64>::new(WW_STACK);
+    let mut ww_dy = Array::<f64>::new(WW_STACK);
+    let mut ww_dz = Array::<f64>::new(WW_STACK);
+    let mut ww_w = Array::<f64>::new(WW_STACK);
+    // The seed this photon's stream started from and how many copies it has
+    // split off, which key each copy's stream.
+    let mut walk_seed = seeds[pos];
+    let mut walk_copies = 0u32;
+    // Split copies this history holds, against its budget, and the window
+    // check due at the start of the next step (see the neutron kernel).
+    let mut ww_splits = 0u32;
+    let mut ww_due = 0u32;
+    let mut ww_due_bin = 0u32;
 
     // Atomic-relaxation vacancy stack, shared by the photoelectric and Compton
     // cascades below. Declared unconditionally (never inside an `if`) alongside
@@ -582,11 +625,39 @@ fn multi_cell_photon_transport_kernel(
                 py = stack_py[stack_size as usize];
                 pz = stack_pz[stack_size as usize];
                 current_depth = stack_depth[stack_size as usize];
+                weight = stack_w[stack_size as usize];
+                ww_due = 0u32;
                 alive = 1u32;
                 // Transport-born secondary: drop the N1S parent attribution so
                 // its flux is not binned into the source radionuclide.
                 current_parent = 0u32;
                 on_surface = 4_294_967_295u32;
+            } else if ww_n > 0u32 {
+                // The next copy of the latest split, with its own stream and
+                // its own step budget.
+                let wi = (ww_n - 1u32) as usize;
+                let left = ww_left[wi] - 1u32;
+                ww_left[wi] = left;
+                walk_seed = crate::common::pcg32::secondary_seed(ww_seed[wi], ww_first[wi] + left);
+                walk_copies = 0u32;
+                state = crate::common::pcg32::expand_seed(walk_seed);
+                energy = ww_e[wi];
+                px = ww_px[wi];
+                py = ww_py[wi];
+                pz = ww_pz[wi];
+                dx = ww_dx[wi];
+                dy = ww_dy[wi];
+                dz = ww_dz[wi];
+                weight = ww_w[wi];
+                on_surface = ww_surface[wi];
+                current_depth = ww_depth[wi];
+                current_parent = ww_parent[wi];
+                ww_due = 0u32;
+                alive = 1u32;
+                step = 0u32;
+                if left == 0u32 {
+                    ww_n -= 1u32;
+                }
             } else {
                 keep_going = 0u32;
             }
@@ -719,6 +790,63 @@ fn multi_cell_photon_transport_kernel(
                 attempt += 1u32;
             }
 
+            // Weight windows, checked before the photon flies on from a
+            // collision, a stop at a window face or a cell surface: the same
+            // rules as the neutron kernel's block (reference
+            // `neutron::variance_reduction::window_action`), the copies going
+            // on this kernel's own stack.
+            if vr_params[3] != 0.0 && ww_due != 0u32 && cell != 4_294_967_295u32 {
+                let mut bin = ww_due_bin;
+                if ww_due != WW_DUE_STOP {
+                    bin = window_bin_kernel(vr_params, px, py, pz, energy);
+                }
+                // A void's cross sections are all zero.
+                let row = cell_to_material[cell as usize] * (log_energy_grid.len() as u32);
+                let may_split = xs_total_per_material[row as usize] > 0.0;
+                if bin != 4_294_967_295u32 {
+                    let w = window_bounds_kernel(vr_params, bin, px, py, pz, dx, dy, dz);
+                    if w.lower >= 0.0
+                        && (ww_due == WW_DUE_COLLISION
+                            || crossing_acts_kernel(vr_params, w.lower, w.upper, weight, may_split))
+                    {
+                        let d_act =
+                            window_decision_kernel(vr_params, w.lower, w.upper, weight, ww_splits);
+                        if d_act.survive > 0.0 {
+                            let d_ww = crate::common::pcg32::draw_uniform(state);
+                            state = d_ww.state;
+                            weight = weight_cutoff_roulette(weight, d_act.survive, d_ww.xi);
+                            if weight == 0.0 {
+                                alive = 0u32;
+                                ww_splits = ww_splits.saturating_sub(1u32);
+                            }
+                        }
+                        if d_act.copies >= 2u32 && ww_n < WW_STACK_U32 {
+                            let more = d_act.copies - 1u32;
+                            weight = weight / (d_act.copies as f64);
+                            ww_splits += more;
+                            let wi = ww_n as usize;
+                            ww_left[wi] = more;
+                            ww_seed[wi] = walk_seed;
+                            ww_first[wi] = walk_copies;
+                            ww_surface[wi] = on_surface;
+                            ww_depth[wi] = current_depth;
+                            ww_parent[wi] = current_parent;
+                            ww_e[wi] = energy;
+                            ww_px[wi] = px;
+                            ww_py[wi] = py;
+                            ww_pz[wi] = pz;
+                            ww_dx[wi] = dx;
+                            ww_dy[wi] = dy;
+                            ww_dz[wi] = dz;
+                            ww_w[wi] = weight;
+                            ww_n += 1u32;
+                            walk_copies += more;
+                        }
+                    }
+                }
+            }
+            ww_due = 0u32;
+
             if cell == 4_294_967_295u32 {
                 // No cell covers this point: a lost photon, treated exactly as
                 // the neutron kernel and the CPU treat it. A leak
@@ -738,7 +866,7 @@ fn multi_cell_photon_transport_kernel(
                     last_cell as f64,
                 );
                 alive = 0u32;
-            } else {
+            } else if alive == 1u32 {
                 last_cell = cell;
                 let mat_idx = cell_to_material[cell as usize];
                 let n_grid: u32 = log_energy_grid.len() as u32;
@@ -960,6 +1088,36 @@ fn multi_cell_photon_transport_kernel(
                 if collide_first {
                     d = d_xs;
                 }
+                // The first window face before that where the windows act (see
+                // the neutron kernel).
+                let mut window_stop = false;
+                let mut ww_crossing = vr_params[3];
+                if ww_crossing != 0.0 {
+                    ww_crossing = vr_params[12];
+                }
+                if ww_crossing != 0.0 {
+                    let stop = next_window_stop_kernel(
+                        vr_params,
+                        px,
+                        py,
+                        pz,
+                        dx,
+                        dy,
+                        dz,
+                        energy,
+                        weight,
+                        d,
+                        sigma_t > 0.0,
+                    );
+                    if stop.bin != 4_294_967_295u32 && stop.distance < d_boundary - REGION_CROSS_EPS
+                    {
+                        window_stop = true;
+                        d = stop.distance;
+                        ww_due = WW_DUE_STOP;
+                        ww_due_bin = stop.bin;
+                    }
+                }
+                let collide_first = collide_first && !window_stop;
 
                 // 6. Tally accumulation. Same pack layout as the neutron
                 // kernel, but only `SCORE_FLUX` and `SCORE_TOTAL` are
@@ -1196,6 +1354,7 @@ fn multi_cell_photon_transport_kernel(
                 on_surface = 4_294_967_295u32;
 
                 if collide_first {
+                    ww_due = WW_DUE_COLLISION;
                     // 8a. Collision-estimator tallies. The collision-density
                     // flux estimator scores `weight × score_xs / Σ_t` once
                     // per real collision (vs the per-step
@@ -1662,6 +1821,7 @@ fn multi_cell_photon_transport_kernel(
                                         stack_py[stack_size as usize] = py;
                                         stack_pz[stack_size as usize] = pz;
                                         stack_depth[stack_size as usize] = current_depth + 1u32;
+                                        stack_w[stack_size as usize] = weight;
                                         stack_size += 1u32;
                                     }
                                 }
@@ -1802,6 +1962,7 @@ fn multi_cell_photon_transport_kernel(
                                             stack_py[stack_size as usize] = py;
                                             stack_pz[stack_size as usize] = pz;
                                             stack_depth[stack_size as usize] = current_depth + 1u32;
+                                            stack_w[stack_size as usize] = weight;
                                             stack_size += 1u32;
                                             e_lost += w;
                                         }
@@ -1988,6 +2149,7 @@ fn multi_cell_photon_transport_kernel(
                                         stack_py[stack_size as usize] = py;
                                         stack_pz[stack_size as usize] = pz;
                                         stack_depth[stack_size as usize] = current_depth + 1u32;
+                                        stack_w[stack_size as usize] = weight;
                                         stack_size += 1u32;
                                         e_lost += w;
                                     }
@@ -2419,6 +2581,7 @@ fn multi_cell_photon_transport_kernel(
                                                 stack_pz[stack_size as usize] = pz;
                                                 stack_depth[stack_size as usize] =
                                                     current_depth + 1u32;
+                                                stack_w[stack_size as usize] = weight;
                                                 stack_size += 1u32;
                                                 e_lost += w;
                                             }
@@ -2597,6 +2760,7 @@ fn multi_cell_photon_transport_kernel(
                                                 stack_pz[stack_size as usize] = pz;
                                                 stack_depth[stack_size as usize] =
                                                     current_depth + 1u32;
+                                                stack_w[stack_size as usize] = weight;
                                                 stack_size += 1u32;
                                                 e_lost += w;
                                             }
@@ -2649,6 +2813,7 @@ fn multi_cell_photon_transport_kernel(
                                 stack_py[stack_size as usize] = py;
                                 stack_pz[stack_size as usize] = pz;
                                 stack_depth[stack_size as usize] = current_depth + 1u32;
+                                stack_w[stack_size as usize] = weight;
                                 stack_size += 1u32;
                             }
                             // Second annihilation photon, opposite direction.
@@ -2661,6 +2826,7 @@ fn multi_cell_photon_transport_kernel(
                                 stack_py[stack_size as usize] = py;
                                 stack_pz[stack_size as usize] = pz;
                                 stack_depth[stack_size as usize] = current_depth + 1u32;
+                                stack_w[stack_size as usize] = weight;
                                 stack_size += 1u32;
                             }
                         }
@@ -3054,6 +3220,7 @@ fn multi_cell_photon_transport_kernel(
                                                         stack_pz[stack_size as usize] = pz;
                                                         stack_depth[stack_size as usize] =
                                                             current_depth + 1u32;
+                                                        stack_w[stack_size as usize] = weight;
                                                         stack_size += 1u32;
                                                     }
                                                 }
@@ -3234,6 +3401,7 @@ fn multi_cell_photon_transport_kernel(
                                             stack_py[stack_size as usize] = py;
                                             stack_pz[stack_size as usize] = pz;
                                             stack_depth[stack_size as usize] = current_depth + 1u32;
+                                            stack_w[stack_size as usize] = weight;
                                             stack_size += 1u32;
                                             e_lost += w;
                                         }
@@ -3534,7 +3702,7 @@ fn multi_cell_photon_transport_kernel(
                             th += 1u32;
                         }
                     }
-                } else {
+                } else if !window_stop {
                     // Surface currents score the crossing BEFORE the vacuum kill,
                     // as the CPU's `SurfaceScoring::score_crossing` runs ahead of
                     // `handle_surface_crossing`: a particle leaving through a
@@ -3692,6 +3860,9 @@ fn multi_cell_photon_transport_kernel(
                     py += dy * 1e-9_f64;
                     pz += dz * 1e-9_f64;
                     on_surface = winner_surface;
+                    if ww_crossing != 0.0 {
+                        ww_due = WW_DUE_SURFACE;
+                    }
                 }
             }
         } // closes `if keep_going == 1u32 {`
@@ -3773,7 +3944,7 @@ fn multi_cell_photon_transport_kernel(
     // Queued secondaries the cap left untransported are a truncation of this
     // history too (the step budget is shared by the primary and its stack),
     // so report them as "did not finish" for the dispatch's cap check.
-    if stack_size > 0u32 {
+    if stack_size > 0u32 || ww_n > 0u32 {
         alive = 1u32;
     }
     out_alive[pos] = alive;
@@ -3919,6 +4090,8 @@ pub fn run_multi_cell_photon_transport(
     // same threshold the CPU applies. The GPU used to hardcode the 1 keV
     // default, so a non-default cutoff silently did nothing here.
     photon_cutoff_energy: f64,
+    // Photon weight windows, or `off()`.
+    vr: &VarianceReductionInputs,
     // Tally variance mode: `PerStep` is the byte-identical
     // batch-means path; `PerHistory` flushes per-history sum + sum_sq into a
     // tripled `tally_out` (sum, then sum_sq in two words); `PerSource` scatters per-history sums into `src_acc` keyed by
@@ -4188,6 +4361,7 @@ pub fn run_multi_cell_photon_transport(
     run_params_v[PHOTON_PARAM_AR_SHELL_STRIDE] = ar_shell_stride as f64;
     run_params_v[PHOTON_PARAM_AR_TRANS_STRIDE] = ar_trans_stride as f64;
     let run_params_h = client.create_from_slice(bytemuck::cast_slice(&run_params_v));
+    let vr_h = client.create_from_slice(bytemuck::cast_slice(&vr.params));
 
     let out_alive_h = client.empty(std::mem::size_of_val(seeds));
     let out_steps_h = client.empty(std::mem::size_of_val(seeds));
@@ -4395,6 +4569,7 @@ pub fn run_multi_cell_photon_transport(
             BufferArg::from_raw_parts(elem_macro_total_h.clone(), elem_macro_total.len()),
             BufferArg::from_raw_parts(mat_elem_meta_h.clone(), mat_elem_meta.len()),
             BufferArg::from_raw_parts(run_params_h.clone(), run_params_v.len()),
+            BufferArg::from_raw_parts(vr_h.clone(), vr.params.len()),
             BufferArg::from_raw_parts(out_alive_h.clone(), n),
             BufferArg::from_raw_parts(out_steps_h.clone(), n),
             BufferArg::from_raw_parts(out_e_h.clone(), n),

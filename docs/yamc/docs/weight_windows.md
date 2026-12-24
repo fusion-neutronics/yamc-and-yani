@@ -2112,26 +2112,30 @@ arithmetic mean stays.
 
 ## On the GPU
 
-``compute='gpu'`` plays neutron windows where the CPU does (at collisions,
-on entering a voxel, and between faces where blended windows fall steeply),
-with the same blended bounds (``interpolated``) and direction lobes: below the weight floor or at or below the window a neutron plays
-roulette, and above it it splits into copies of the same state, each on its
-own random-number stream. Copies beyond the kernel's four in-thread slots go
-to the device bank and finish in later launches, still counted in their own
+``compute='gpu'`` plays neutron and photon windows where the CPU does (at
+collisions, on entering a voxel, and between faces where blended windows fall
+steeply), with the same blended bounds (``interpolated``) and direction lobes:
+below the weight floor or at or below the window a particle plays roulette,
+and above it it splits into copies of the same state, each on its own
+random-number stream. Neutron copies beyond the kernel's four in-thread slots
+go to the device bank and finish in later launches, still counted in their own
 history's variance. The bank holds 16 copies per source neutron; a copy with
 no room left stays with its parent, which keeps its weight, as the CPU leaves
 a particle whole once its split budget is spent. No weight is lost either
 way, so the tallies stay unbiased, though the windows can then gain less than
 on the CPU. The split budget counts each thread's copies rather than each
 history's, and a bank that is still not empty after 10,000 launches of copies
-stops the run with an error.
+stops the run with an error. A photon's copies all fly in its own thread, up
+to 16 splits deep; a split nested deeper than that is not made, and the photon
+goes on whole.
 
 What the kernel does not play is refused before the run, naming the setting
 to change: windows checked on leaving a voxel, or not at collisions (set
-``windows.checks = ["collision", "entry"]``), photon windows, and ``weight_window_maps=True``. The windows run on the neutron-only path, so
-they are refused beside secondary or decay photons, a photon source, and the
-device fission bank (``gpu_fission_bank=False`` runs fissile models without
-it). Scatters go unaimed on the GPU whatever ``scatter_aim`` says, as under
+``windows.checks = ["collision", "entry"]``), and ``weight_window_maps=True``.
+Neutron windows run on the neutron-only path, so they are refused beside
+secondary or decay photons, a photon source, and the device fission bank
+(``gpu_fission_bank=False`` runs fissile models without it). Photon windows run
+with a photon source and with secondary photons. Scatters go unaimed on the GPU whatever ``scatter_aim`` says, as under
 delta tracking. A shutdown dose's windows run on the CPU only, and so does
 generating windows.
 
