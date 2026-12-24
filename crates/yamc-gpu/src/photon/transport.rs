@@ -113,8 +113,11 @@ pub const PHOTON_PARAM_AR_SHELL_STRIDE: usize = 1;
 /// `run_params` slot holding the atomic-relaxation tables' transition slots
 /// per subshell ([`crate::GpuAtomicRelaxation::trans_stride`]).
 pub const PHOTON_PARAM_AR_TRANS_STRIDE: usize = 2;
+/// Index of the flag for photons born in neutrons' collisions, which play their
+/// window at birth.
+const PHOTON_PARAM_WINDOW_AT_BIRTH: usize = 3;
 /// Length of the kernel's `run_params` buffer.
-pub const PHOTON_RUN_PARAMS_LEN: usize = 3;
+pub const PHOTON_RUN_PARAMS_LEN: usize = 4;
 
 /// Per-thread cascade stack capacity. Holds secondaries (TTB brem
 /// photons, fluorescent X-rays, e+ annihilation pair) that the
@@ -571,6 +574,9 @@ fn multi_cell_photon_transport_kernel(
     // check due at the start of the next step (see the neutron kernel).
     let mut ww_splits = 0u32;
     let mut ww_due = 0u32;
+    if run_params[PHOTON_PARAM_WINDOW_AT_BIRTH] != 0.0 {
+        ww_due = WW_DUE_COLLISION;
+    }
     let mut ww_due_bin = 0u32;
 
     // Atomic-relaxation vacancy stack, shared by the photoelectric and Compton
@@ -4092,6 +4098,10 @@ pub fn run_multi_cell_photon_transport(
     photon_cutoff_energy: f64,
     // Photon weight windows, or `off()`.
     vr: &VarianceReductionInputs,
+    // Whether these photons were born in neutrons' collisions: each then plays
+    // its window at birth, as the CPU's `handle_neutron_collision` does, since
+    // it carries its neutron's weight, which may be far outside the band there.
+    windows_at_birth: bool,
     // Tally variance mode: `PerStep` is the byte-identical
     // batch-means path; `PerHistory` flushes per-history sum + sum_sq into a
     // tripled `tally_out` (sum, then sum_sq in two words); `PerSource` scatters per-history sums into `src_acc` keyed by
@@ -4360,6 +4370,9 @@ pub fn run_multi_cell_photon_transport(
     run_params_v[PHOTON_PARAM_CUTOFF] = photon_cutoff_energy;
     run_params_v[PHOTON_PARAM_AR_SHELL_STRIDE] = ar_shell_stride as f64;
     run_params_v[PHOTON_PARAM_AR_TRANS_STRIDE] = ar_trans_stride as f64;
+    if windows_at_birth {
+        run_params_v[PHOTON_PARAM_WINDOW_AT_BIRTH] = 1.0;
+    }
     let run_params_h = client.create_from_slice(bytemuck::cast_slice(&run_params_v));
     let vr_h = client.create_from_slice(bytemuck::cast_slice(&vr.params));
 

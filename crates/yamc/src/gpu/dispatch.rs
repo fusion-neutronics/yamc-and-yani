@@ -6095,6 +6095,7 @@ fn run_photon_primary_pass(
         max_steps,
         inputs.photon_cutoff_energy,
         vr,
+        false,
         variance,
     )
 }

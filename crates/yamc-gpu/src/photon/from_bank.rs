@@ -313,6 +313,7 @@ pub fn run_photon_transport_from_bank(
         max_steps,
         photon_cutoff_energy,
         vr,
+        true,
         variance,
     )
 }
