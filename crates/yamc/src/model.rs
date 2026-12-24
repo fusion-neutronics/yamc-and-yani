@@ -8788,6 +8788,15 @@ pub(crate) fn windows_from_entered_weight(
     true
 }
 
+/// The least share of the bins with a window that a density-ramp step must
+/// resolve for [`rescale_kept_windows`] to move the others. The 5 m aluminium
+/// rod the rescaling was made for resolves about half of its bins, and its
+/// windows are as good without it on a generation that resolves 9%. A
+/// full-density tokamak resolves 0.5% to 3%, and there the rescaling carried
+/// windows down to 1e-24 where the guide's lowest was 1e-18, so that
+/// particles split until their history's limits stopped them (#309).
+const KEPT_RESCALE_MIN_SHARE: f64 = 0.25;
+
 /// Put the guide windows a density-ramp step kept, where its pass left the
 /// importance unknown, on the scale of the importance windows around them;
 /// returns how many windows moved.
@@ -8807,6 +8816,10 @@ pub(crate) fn windows_from_entered_weight(
 /// about 1e5 between neighbouring voxels, across which roulette survivors
 /// carry weights 1e5 times their neighbours', which made the near tally bins
 /// heavy-tailed and biased low (#300).
+///
+/// Does nothing where fewer than [`KEPT_RESCALE_MIN_SHARE`] of the bins with
+/// a window are resolved: the ratios of a few bins, each noisy, would then set
+/// the windows of most of the mesh.
 pub(crate) fn rescale_kept_windows(
     lower: &mut [f64],
     reference: &[f64],
@@ -8815,6 +8828,15 @@ pub(crate) fn rescale_kept_windows(
 ) -> usize {
     let nv: usize = shape.iter().product();
     if nv == 0 {
+        return 0;
+    }
+    let windowed = lower.iter().filter(|&&l| l > 0.0).count();
+    let known = lower
+        .iter()
+        .zip(resolved)
+        .filter(|&(&l, &r)| r && l > 0.0)
+        .count();
+    if (known as f64) < KEPT_RESCALE_MIN_SHARE * windowed as f64 {
         return 0;
     }
     let ng = lower.len() / nv;
@@ -9315,6 +9337,30 @@ mod tests {
         );
         assert!(close(lower[1], 1e-3));
         assert_eq!(moved, 1);
+    }
+
+    #[test]
+    fn a_few_resolved_windows_do_not_move_the_rest() {
+        // One resolved voxel of five (and one without a window, which does
+        // not count) leaves the guide alone; two of five move it.
+        let reference = vec![1.0; 6];
+        let kept = vec![1e-6, 1.0, 1.0, 1.0, 1.0, -1.0];
+        let mut lower = kept.clone();
+        let mut resolved = [true, false, false, false, false, false];
+        let shape = [6, 1, 1];
+        assert_eq!(
+            super::rescale_kept_windows(&mut lower, &reference, &resolved, shape),
+            0
+        );
+        assert_eq!(lower, kept);
+        // Voxel 4's window equals its guide, so voxel 3 beside it stays, voxel 1
+        // takes voxel 0's ratio and voxel 2 the geometric mean of theirs.
+        resolved[4] = true;
+        let moved = super::rescale_kept_windows(&mut lower, &reference, &resolved, shape);
+        assert_eq!(moved, 2);
+        for (l, expected) in lower.iter().zip([1e-6, 1e-6, 1e-3, 1.0, 1.0, -1.0]) {
+            assert!((l / expected - 1.0).abs() < 1e-12);
+        }
     }
 
     #[test]
