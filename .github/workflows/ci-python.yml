@@ -463,7 +463,7 @@ jobs:
   linux:
     needs: [plan, wasm-blobs]
     # A release that does not name yamc has no use for a transport wheel.
-    # This is also the job the test matrix below hangs off, so skipping it here
+    # This is also the job the Linux test jobs below hang off, so skipping it here
     # is most of the runner time a yani-only release used to burn.
     if: needs.plan.outputs.build_yamc == 'true'
     runs-on: ${{ matrix.runs-on }}
@@ -616,7 +616,7 @@ jobs:
 
       # The wheel alone, in an interpreter with no yamc in it. That is what
       # makes the absences packages/yani/tests asserts mean anything, and
-      # it is why that suite cannot live in the `test` job.
+      # it is why that suite cannot live in the test jobs.
       #
       # A testpath that pytest.ini names but no job runs gates nothing, so the
       # suite runs here rather than an inline heredoc of a subset of its names.
@@ -985,10 +985,15 @@ jobs:
       - name: Run the Rust TBR example serial (for comparison)
         run: cargo run -p yamc --example tbr --release
 
-  # Test wheels on each platform
+  # Test wheels on each platform: one job per wheel job, so each platform's
+  # tests wait only for the wheel they install. A single matrix needing all
+  # three wheel jobs skipped every platform's tests when one wheel failed, and
+  # a skipped test reads as green: #281 and #301 merged with no Python test
+  # run after a macOS artifact upload failed, and left 15 regression tests
+  # failing on main. `test-windows` and `test-macos` reuse these steps.
   test:
     name: Test on ${{ matrix.os }} / Python ${{ matrix.python-version }}
-    needs: [plan, linux, windows, macos]
+    needs: [plan, linux]
     # No status function, so the default success() over `needs` still applies
     # and a failed wheel build still stops this. The condition only adds the
     # case the cascade cannot express on its own: nothing to test when nothing
@@ -1001,7 +1006,7 @@ jobs:
       # GitHub-hosted runners hit "shutdown signal" infra flakes about once
       # in three runs lately. With the default fail-fast: true, that single
       # flake cancels every sibling matrix job and blocks the entire PR.
-      # Turn it off so the other ~5 jobs keep running and the PR can still
+      # Turn it off so the other jobs keep running and the PR can still
       # land if only the flaky one died.
       fail-fast: false
       # Only the oldest and newest supported Python: middle versions exercise
@@ -1018,12 +1023,14 @@ jobs:
       # Windows and ARM Linux jobs, and the macOS one is the job most likely
       # to wait on GitHub's macOS pool: the yamc 0.21.0 release first failed to publish
       # because a macos-15 job was never picked up and was cancelled.
+      #
+      # These are the Linux jobs; `test-windows` and `test-macos` hold the rest.
       matrix:
         include: >-
           ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'release')
-          && '[{"os":"ubuntu-latest","python-version":"3.10"},{"os":"ubuntu-latest","python-version":"3.14"},{"os":"windows-latest","python-version":"3.10"},{"os":"macos-15","python-version":"3.14"},{"os":"ubuntu-24.04-arm","python-version":"3.14"}]'
-          || '[{"os":"ubuntu-latest","python-version":"3.10"},{"os":"ubuntu-latest","python-version":"3.14"},{"os":"windows-latest","python-version":"3.10"},{"os":"windows-latest","python-version":"3.14"},{"os":"macos-15","python-version":"3.10"},{"os":"macos-15","python-version":"3.14"},{"os":"ubuntu-24.04-arm","python-version":"3.10"},{"os":"ubuntu-24.04-arm","python-version":"3.14"}]') }}
-    steps:
+          && '[{"os":"ubuntu-latest","python-version":"3.10"},{"os":"ubuntu-latest","python-version":"3.14"},{"os":"ubuntu-24.04-arm","python-version":"3.14"}]'
+          || '[{"os":"ubuntu-latest","python-version":"3.10"},{"os":"ubuntu-latest","python-version":"3.14"},{"os":"ubuntu-24.04-arm","python-version":"3.10"},{"os":"ubuntu-24.04-arm","python-version":"3.14"}]') }}
+    steps: &test-steps
       - uses: actions/checkout@v7
 
       - name: Set up Python ${{ matrix.python-version }}
@@ -1100,9 +1107,45 @@ jobs:
           python examples/python/get_particle_tracks.py
           python examples/python/shutdown_dose_changing_machine.py
 
+  # The Windows wheel's tests: the same steps as `test`, waiting only for the
+  # Windows wheel.
+  test-windows:
+    name: Test on ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    needs: [plan, windows]
+    if: >-
+      needs.plan.outputs.build_yamc == 'true' &&
+      needs.plan.outputs.docs_only != 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: >-
+          ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'release')
+          && '[{"os":"windows-latest","python-version":"3.10"}]'
+          || '[{"os":"windows-latest","python-version":"3.10"},{"os":"windows-latest","python-version":"3.14"}]') }}
+    steps: *test-steps
+
+  # The macOS wheel's tests: the same steps as `test`, waiting only for the
+  # macOS wheel, so a stuck or failed macOS build holds up nothing else.
+  test-macos:
+    name: Test on ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    needs: [plan, macos]
+    if: >-
+      needs.plan.outputs.build_yamc == 'true' &&
+      needs.plan.outputs.docs_only != 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: >-
+          ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'release')
+          && '[{"os":"macos-15","python-version":"3.14"}]'
+          || '[{"os":"macos-15","python-version":"3.10"},{"os":"macos-15","python-version":"3.14"}]') }}
+    steps: *test-steps
+
 
   # The CAD pipeline and everything built on it: tests/cad, the unit tests
-  # that skip without cadquery, and the CAD examples. The `test` matrix runs
+  # that skip without cadquery, and the CAD examples. The test jobs run
   # without cadquery, so without this job none of these ran in CI (#717):
   # three tests of tests/cad failed on main unseen, and a unit test kept a
   # constructor another PR had removed. Linux only, one Python: the CAD code
@@ -1267,7 +1310,7 @@ jobs:
   # The only job that puts BOTH wheels in one interpreter.
   #
   # pytests/parity is owned by neither package for exactly that reason. Its
-  # `importorskip("yani")` calls skip anywhere else: the `test` job installs the
+  # `importorskip("yani")` calls skip anywhere else: the test jobs install the
   # yamc wheel and the `yani-wheel` job installs the yani one, so no other
   # interpreter in CI holds both.
   #
@@ -1789,15 +1832,15 @@ jobs:
   # job below uploads exactly one project's files.
   collect:
     name: Collect the distributions
-    # yani-wheel is not an ancestor of `test` (which needs only the three
-    # platform wheel jobs), so without naming it here the download step can run
-    # before that wheel exists and the release goes out with yamc only.
-    needs: [plan, test, test-cad, test-mpi, pyodide, yani-wheel, parity, verify-versions]
+    # yani-wheel is not an ancestor of the three test jobs (which need only
+    # the platform wheel jobs), so without naming it here the download step can
+    # run before that wheel exists and the release goes out with yamc only.
+    needs: [plan, test, test-windows, test-macos, test-cad, test-mpi, pyodide, yani-wheel, parity, verify-versions]
     runs-on: ubuntu-latest
     # `!cancelled()` opts out of the default success() gating over `needs`,
     # which is the whole difficulty of a single-project release: on a
-    # yani-only tag the three yamc wheel jobs skip, so `test` and
-    # `test-mpi` skip, and the cascade would skip `collect` and with it BOTH
+    # yani-only tag the three yamc wheel jobs skip, so the three test jobs
+    # and `test-mpi` skip, and the cascade would skip `collect` and with it BOTH
     # publish jobs. Nothing would go out, silently. So each need is named, and
     # a skip is accepted only where the plan says that project is not being
     # built. A test that skipped on a run that IS building yamc is still a
@@ -1815,6 +1858,8 @@ jobs:
           needs['verify-versions'].result == 'success' &&
           (needs.plan.outputs.build_yamc != 'true' ||
            (needs.test.result == 'success' &&
+            needs['test-windows'].result == 'success' &&
+            needs['test-macos'].result == 'success' &&
             needs['test-cad'].result == 'success' &&
             needs['test-mpi'].result == 'success')) &&
           needs.pyodide.result == 'success' &&
