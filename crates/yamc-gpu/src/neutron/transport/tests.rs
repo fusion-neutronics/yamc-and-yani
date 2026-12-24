@@ -1647,7 +1647,7 @@ fn cpu_gpu_equivalence_survival_roulette() {
 /// place back, so the twins must count that alike.
 #[test]
 fn cpu_gpu_equivalence_weight_windows() {
-    use crate::neutron::variance_reduction::{NeutronWeightWindows, WindowLobe};
+    use crate::neutron::variance_reduction::{KernelWeightWindows, WindowLobe};
     let ctx = match GpuContext::new() {
         Ok(c) => c,
         Err(GpuInitError::NoF64Adapter) => {
@@ -1690,7 +1690,7 @@ fn cpu_gpu_equivalence_weight_windows() {
     let n_surf = surface_types.len();
     let n_cell = cell_aabbs.len() / 6;
     let lobed = |split_budget, interpolated, lobes, crossing_factor| {
-        VarianceReductionInputs::off().with_weight_windows(&NeutronWeightWindows {
+        VarianceReductionInputs::off().with_weight_windows(&KernelWeightWindows {
             // Two voxels along x over the cube: [0, 1) and [1, 2).
             mesh: [
                 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 1.0, 0.5, 0.5, 1.0, 2.0, 2.0, 2.0, 1.0, 1.0,

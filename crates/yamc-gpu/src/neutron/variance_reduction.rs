@@ -128,10 +128,10 @@ impl WindowLobe {
     }
 }
 
-/// A rectangular weight-window map for neutrons, as the CPU's
+/// A rectangular weight-window map for one particle type, as the CPU's
 /// `WeightWindowBounds` holds it, ready to pack.
 #[derive(Debug, Clone)]
-pub struct NeutronWeightWindows {
+pub struct KernelWeightWindows {
     /// The mesh: `lower_left[3]`, `upper_right[3]`, `inv_width[3]`,
     /// `width[3]`, `shape[3]`.
     pub mesh: [f64; 15],
@@ -188,7 +188,7 @@ impl VarianceReductionInputs {
     /// # Panics
     /// When the bounds, or lobes where there are any, do not hold one value
     /// per (group, voxel).
-    pub fn with_weight_windows(mut self, w: &NeutronWeightWindows) -> Self {
+    pub fn with_weight_windows(mut self, w: &KernelWeightWindows) -> Self {
         let groups = w.edges.len().saturating_sub(1);
         let voxels = (w.mesh[12] * w.mesh[13] * w.mesh[14]) as usize;
         assert!(groups >= 1, "weight windows need at least two group edges");
@@ -609,7 +609,7 @@ mod tests {
         let mesh = [
             0.0, 0.0, 0.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0,
         ];
-        VarianceReductionInputs::off().with_weight_windows(&NeutronWeightWindows {
+        VarianceReductionInputs::off().with_weight_windows(&KernelWeightWindows {
             mesh,
             edges: vec![0.0, 1.0e6, 2.0e7],
             // group 0: voxel 0 window [0.1, 0.5], voxel 1 none;

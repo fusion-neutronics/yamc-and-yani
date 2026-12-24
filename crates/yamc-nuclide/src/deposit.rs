@@ -1633,7 +1633,7 @@ pub fn unexplained_share(
             * ((stored[i] - explained[i]).abs() + (stored[i + 1] - explained[i + 1]).abs());
         total += 0.5 * du * (stored[i].abs() + stored[i + 1].abs());
     }
-    (total > 0.0).then(|| residual / total)
+    (total > 0.0).then_some(residual / total)
 }
 
 #[cfg(test)]

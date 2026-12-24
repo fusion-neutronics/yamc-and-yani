@@ -176,6 +176,8 @@ mod gpu_photon_total;
 mod gpu_photon_ttb_extraction;
 #[path = "gpu_photon_two_high_z.rs"]
 mod gpu_photon_two_high_z;
+#[path = "gpu_photon_weight_windows.rs"]
+mod gpu_photon_weight_windows;
 #[path = "gpu_photon_z_sweep.rs"]
 mod gpu_photon_z_sweep;
 #[path = "gpu_ring_cell.rs"]

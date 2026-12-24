@@ -227,103 +227,6 @@ impl CovarianceBlock {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A cross-reaction block of MAT 7837 (FENDL-3.2d Pt194) on `mt`, naming
-    /// `mat1` and `xmf1` as a tape might.
-    fn block(mat: i32, mat1: i32, xmf1: f64) -> CovarianceBlock {
-        CovarianceBlock {
-            mt: 16,
-            subsection_idx: 0,
-            block_idx: 0,
-            mat1,
-            mt1: 102,
-            xmf1,
-            xlfs1: 0.0,
-            mtl: 0,
-            mat,
-            data: CovarianceData::Ni(NiSubsection::default()),
-        }
-    }
-
-    /// ENDF-102 33.3.1 gives two spellings each for "this material" and "a
-    /// cross section". FENDL-3.2d and JEFF-4.0 write `mat1` as their own MAT,
-    /// and JEFF-4.0 H1 and Li6 and TENDL-2017 H1, Li6 and B10 write `xmf1 = 3`.
-    #[test]
-    fn own_mat_and_xmf1_three_are_this_evaluation() {
-        for (mat1, xmf1) in [(0, 0.0), (7837, 0.0), (0, 3.0), (7837, 3.0)] {
-            let b = block(7837, mat1, xmf1);
-            assert!(b.is_same_evaluation(), "mat1 {mat1}, xmf1 {xmf1}");
-            assert!(!b.is_cross_material(), "mat1 {mat1}, xmf1 {xmf1}");
-        }
-    }
-
-    /// A component's HEAD has every other field 0, which would read as the
-    /// reaction with itself, but it states no covariance.
-    #[test]
-    fn a_lumped_component_is_not_a_diagonal_block() {
-        let b = CovarianceBlock {
-            mt1: 0,
-            mtl: 851,
-            data: CovarianceData::Lumped,
-            ..block(7837, 0, 0.0)
-        };
-        assert!(!b.is_diagonal());
-        assert_eq!(b.lumped_into(), Some(851));
-    }
-
-    #[test]
-    fn another_mat_is_another_evaluation() {
-        let b = block(7837, 9228, 0.0);
-        assert!(b.is_cross_material());
-        assert!(!b.is_same_evaluation());
-    }
-
-    /// A block with no own MAT (0) cannot show a nonzero `mat1` to be this
-    /// material, which then stays another's.
-    #[test]
-    fn without_the_own_mat_only_zero_is_this_material() {
-        assert!(block(0, 0, 0.0).is_same_evaluation());
-        let b = block(0, 7837, 0.0);
-        assert!(b.is_cross_material());
-        assert!(!b.is_same_evaluation());
-    }
-
-    /// An MF=10 partner is this material but not a cross section, so the
-    /// block is neither folded as one nor counted as another evaluation's.
-    #[test]
-    fn another_file_is_neither() {
-        let b = block(7837, 7837, 10.0);
-        assert!(!b.is_same_evaluation());
-        assert!(!b.is_cross_material());
-        assert!(!b.names_cross_section());
-    }
-
-    /// Only a component's own section names the lump it belongs to: a block
-    /// carrying a nonzero `mtl` is still a block. Conversion refuses such a
-    /// section (ENDF-102 33.2.3 gives a component NL=0), so none is written.
-    #[test]
-    fn only_a_component_section_is_lumped() {
-        let mut b = block(7443, 0, 0.0);
-        b.mtl = 852;
-        assert_eq!(b.lumped_into(), None);
-        b.data = CovarianceData::Lumped;
-        assert_eq!(b.lumped_into(), Some(852));
-    }
-
-    /// Diagonal needs the same evaluation as well as the same reaction.
-    #[test]
-    fn a_diagonal_block_may_name_its_own_mat() {
-        let mut b = block(7837, 7837, 0.0);
-        b.mt1 = 16;
-        assert!(b.is_diagonal());
-        b.mat = 0;
-        assert!(!b.is_diagonal());
-    }
-}
-
 /// One block of `branching/branching_covariance.arrow`: an MF=40 covariance of
 /// one product state's MF=10 partial with another's, with the key the
 /// converter put in front of it.
@@ -418,5 +321,102 @@ impl BranchingCovarianceBlock {
     /// nor this evaluation's own MAT, which JEFF-4.0 U235 MT 4 writes there.
     pub fn is_cross_material(&self) -> bool {
         self.block.mat1 != 0 && self.block.mat1 != self.mat
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cross-reaction block of MAT 7837 (FENDL-3.2d Pt194) on `mt`, naming
+    /// `mat1` and `xmf1` as a tape might.
+    fn block(mat: i32, mat1: i32, xmf1: f64) -> CovarianceBlock {
+        CovarianceBlock {
+            mt: 16,
+            subsection_idx: 0,
+            block_idx: 0,
+            mat1,
+            mt1: 102,
+            xmf1,
+            xlfs1: 0.0,
+            mtl: 0,
+            mat,
+            data: CovarianceData::Ni(NiSubsection::default()),
+        }
+    }
+
+    /// ENDF-102 33.3.1 gives two spellings each for "this material" and "a
+    /// cross section". FENDL-3.2d and JEFF-4.0 write `mat1` as their own MAT,
+    /// and JEFF-4.0 H1 and Li6 and TENDL-2017 H1, Li6 and B10 write `xmf1 = 3`.
+    #[test]
+    fn own_mat_and_xmf1_three_are_this_evaluation() {
+        for (mat1, xmf1) in [(0, 0.0), (7837, 0.0), (0, 3.0), (7837, 3.0)] {
+            let b = block(7837, mat1, xmf1);
+            assert!(b.is_same_evaluation(), "mat1 {mat1}, xmf1 {xmf1}");
+            assert!(!b.is_cross_material(), "mat1 {mat1}, xmf1 {xmf1}");
+        }
+    }
+
+    /// A component's HEAD has every other field 0, which would read as the
+    /// reaction with itself, but it states no covariance.
+    #[test]
+    fn a_lumped_component_is_not_a_diagonal_block() {
+        let b = CovarianceBlock {
+            mt1: 0,
+            mtl: 851,
+            data: CovarianceData::Lumped,
+            ..block(7837, 0, 0.0)
+        };
+        assert!(!b.is_diagonal());
+        assert_eq!(b.lumped_into(), Some(851));
+    }
+
+    #[test]
+    fn another_mat_is_another_evaluation() {
+        let b = block(7837, 9228, 0.0);
+        assert!(b.is_cross_material());
+        assert!(!b.is_same_evaluation());
+    }
+
+    /// A block with no own MAT (0) cannot show a nonzero `mat1` to be this
+    /// material, which then stays another's.
+    #[test]
+    fn without_the_own_mat_only_zero_is_this_material() {
+        assert!(block(0, 0, 0.0).is_same_evaluation());
+        let b = block(0, 7837, 0.0);
+        assert!(b.is_cross_material());
+        assert!(!b.is_same_evaluation());
+    }
+
+    /// An MF=10 partner is this material but not a cross section, so the
+    /// block is neither folded as one nor counted as another evaluation's.
+    #[test]
+    fn another_file_is_neither() {
+        let b = block(7837, 7837, 10.0);
+        assert!(!b.is_same_evaluation());
+        assert!(!b.is_cross_material());
+        assert!(!b.names_cross_section());
+    }
+
+    /// Only a component's own section names the lump it belongs to: a block
+    /// carrying a nonzero `mtl` is still a block. Conversion refuses such a
+    /// section (ENDF-102 33.2.3 gives a component NL=0), so none is written.
+    #[test]
+    fn only_a_component_section_is_lumped() {
+        let mut b = block(7443, 0, 0.0);
+        b.mtl = 852;
+        assert_eq!(b.lumped_into(), None);
+        b.data = CovarianceData::Lumped;
+        assert_eq!(b.lumped_into(), Some(852));
+    }
+
+    /// Diagonal needs the same evaluation as well as the same reaction.
+    #[test]
+    fn a_diagonal_block_may_name_its_own_mat() {
+        let mut b = block(7837, 7837, 0.0);
+        b.mt1 = 16;
+        assert!(b.is_diagonal());
+        b.mat = 0;
+        assert!(!b.is_diagonal());
     }
 }

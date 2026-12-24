@@ -154,7 +154,7 @@ impl ReplicaTallied {
     /// without [`Self::even`].
     pub fn noise_scale(&self) -> Option<f64> {
         let [e, o] = self.halves;
-        (self.even.is_some() && e > 0 && o > 0).then(|| e as f64 / o as f64)
+        (self.even.is_some() && e > 0 && o > 0).then_some(e as f64 / o as f64)
     }
 }
 
