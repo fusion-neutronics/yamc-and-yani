@@ -17,7 +17,9 @@ decay gamma source that dominates shutdown dose in many fusion machines.
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Callable
 
 import yamc
@@ -763,11 +765,131 @@ def _labyrinth_case(name, *, description=""):
     )
 
 
+def _box_tets(boxes):
+    """Tets filling ``boxes``, a dict of names to lists of ``(x0, x1, y0, y1,
+    z0, z1)`` that share faces or edges but do not overlap: ``(vertices, tets,
+    names)`` for ``MeshGeometry.from_tets``. The planes of all the boxes cut
+    space into cells, each split into six tets around the same diagonal, so
+    the tets meet face to face."""
+    planes = [
+        sorted({b[2 * axis + end] for bs in boxes.values() for b in bs for end in (0, 1)})
+        for axis in range(3)
+    ]
+    nx, ny, nz = (len(p) for p in planes)
+    vertices = [[x, y, z] for z in planes[2] for y in planes[1] for x in planes[0]]
+    tets, names = [], []
+    for k, j, i in itertools.product(range(nz - 1), range(ny - 1), range(nx - 1)):
+        middle = [(p[m] + p[m + 1]) / 2 for p, m in zip(planes, (i, j, k))]
+        inside = [
+            name
+            for name, bs in boxes.items()
+            for b in bs
+            if all(b[2 * a] < middle[a] < b[2 * a + 1] for a in range(3))
+        ]
+        if not inside:
+            continue
+        for order in itertools.permutations(range(3)):
+            at = [i, j, k]
+            corners = [tuple(at)]
+            for axis in order:
+                at[axis] += 1
+                corners.append(tuple(at))
+            tets.append([a + nx * (b + ny * c) for a, b, c in corners])
+            names.append(inside[0])
+    used = {v: n for n, v in enumerate(sorted({v for t in tets for v in t}))}
+    return [vertices[v] for v in used], [[used[v] for v in t] for t in tets], names
+
+
+def _square_dogleg_case(name, *, mesh, description=""):
+    """14.1 MeV neutrons through 150 cm of concrete with a 10 cm square
+    dogleg duct: the same geometry of flat faces as solids or, with ``mesh``,
+    as a tet mesh, so windows must give both the same answer and any extra
+    cost is the mesh's own."""
+    L, r, h = 150.0, DUCT_RADIUS, HALF_WIDTH
+    leg1 = (-r, r, -r, r, 0.0, L / 2 + r)
+    leg2 = (OFFSET - r, OFFSET + r, -r, r, L / 2 - r, L)
+    link = (r, OFFSET - r, -r, r, L / 2 - r, L / 2 + r)
+    detector = (OFFSET - 10.0, OFFSET + 10.0, -10.0, 10.0, L + 10.0, L + 30.0)
+    z_lo, z_hi = -40.0, L + 40.0
+
+    def geometry():
+        concrete = _concrete()
+        if mesh:
+            # The concrete as the boxes around the duct.
+            xs = [-h, -r, r, OFFSET - r, OFFSET + r, h]
+            zs = [0.0, L / 2 - r, L / 2 + r, L]
+            ducts = (leg1, leg2, link)
+            shield = [(-h, h, -h, -r, 0.0, L), (-h, h, r, h, 0.0, L)] + [
+                (x0, x1, -r, r, z0, z1)
+                for x0, x1 in zip(xs, xs[1:])
+                for z0, z1 in zip(zs, zs[1:])
+                if not any(
+                    d[0] < (x0 + x1) / 2 < d[1] and d[4] < (z0 + z1) / 2 < d[5] for d in ducts
+                )
+            ]
+            return yamc.MeshGeometry.from_tets(
+                *_box_tets({"shield": shield}), {"shield": concrete}, graveyard_offset=50.0
+            )
+        outer = (
+            yamc.Plane(axis="x", offset=-h, boundary="vacuum").above
+            & yamc.Plane(axis="x", offset=h, boundary="vacuum").below
+            & yamc.Plane(axis="y", offset=-h, boundary="vacuum").above
+            & yamc.Plane(axis="y", offset=h, boundary="vacuum").below
+            & yamc.Plane(axis="z", offset=z_lo, boundary="vacuum").above
+            & yamc.Plane(axis="z", offset=z_hi, boundary="vacuum").below
+        )
+        duct = _box(*leg1) | _box(*leg2) | _box(*link)
+        shield = _slab(0.0, L) & ~duct & outer
+        return yamc.Geometry(
+            [
+                yamc.Cell(region=shield, material=concrete, name="shield"),
+                yamc.Cell(region=outer & ~shield, name="void"),
+            ]
+        )
+
+    def make_model(windows):
+        # A mesh tally: a mesh geometry has no cell to score in.
+        tally = yamc.Tally(
+            scores=["flux"],
+            particle="neutron",
+            mesh=yamc.RegularRectangularMesh(
+                lower_left=detector[::2], upper_right=detector[1::2], shape=[1, 1, 1]
+            ),
+            name="detector_neutron",
+        )
+        return yamc.Model(
+            geometry=geometry(),
+            source=yamc.NeutronSource(
+                position=(0.0, 0.0, -20.0), energy=yamc.sources.Discrete([14.1e6], [1.0])
+            ),
+            tallies=[tally],
+            variance_reduction=list(windows),
+            verbose=[],
+        )
+
+    n, nz = int(round(2 * h / 10.0)), int(round((z_hi - z_lo) / 10.0))
+    return Case(
+        name=name,
+        make_model=make_model,
+        tally="detector_neutron",
+        window_mesh=yamc.RegularRectangularMesh(
+            lower_left=[-h, -h, z_lo], upper_right=[h, h, z_hi], shape=[n, n, nz]
+        ),
+        particles=["neutron"],
+        description=description,
+        detector_particle="neutron",
+        extra={"voxel": 10.0},
+    )
+
+
 BENCHMARKS = {
     # After the deep-penetration cases of the GWWG paper (He et al., PHYSOR
     # 2020) and the duct-streaming case of the CNN paper (Miao et al., 2026).
     "n_iron": _iron_block_case,
     "n_labyrinth": _labyrinth_case,
+    # One geometry twice, as solids and as a mesh.
+    "n_dogleg_solids": partial(_square_dogleg_case, mesh=False),
+    "n_dogleg_mesh": partial(_square_dogleg_case, mesh=True),
 }
 
 
