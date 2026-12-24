@@ -2016,7 +2016,7 @@ impl ScatterAim<'_> {
         let bin = ww.locate(pos, energy)?;
         let windowed = ww
             .bounds_toward(bin, pos, dir)
-            .and_then(|(lower, _)| (lower > 0.0).then(|| 1.0 / lower))?;
+            .and_then(|(lower, _)| (lower > 0.0).then_some(1.0 / lower))?;
         let groups = self.wa.best.len();
         let g = bin / ww.num_voxels();
         // Targets whose box the ray crosses and whose whole crossing could

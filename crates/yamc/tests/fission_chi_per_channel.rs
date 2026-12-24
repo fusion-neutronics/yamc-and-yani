@@ -75,7 +75,7 @@ fn mean_eout(chi: &FissionChiFlat, e_in: f64, n: usize) -> Option<f64> {
             got += 1;
         }
     }
-    (got * 2 > n).then(|| sum / got as f64)
+    (got * 2 > n).then_some(sum / got as f64)
 }
 
 /// The data shape that makes the per-MT key necessary. If a library revision
