@@ -61,6 +61,11 @@ global figure of merit of He et al., `fomg`: one over the CPU seconds times the
 mean over the mesh's bins of the squared relative error, a bin without a score
 counting as 100%.
 
+Two cases are one geometry built twice, 150 cm of concrete with a 10 cm square
+dogleg duct: `n_dogleg_solids` from solids and `n_dogleg_mesh` as a tet mesh. All
+faces are flat, so the mesh is exact and the two must give the same answer; any
+difference in cost is the tracking's.
+
 Four cases widen the materials and targets:
 
 - `n_water`: 14.1 MeV neutrons through 100 cm of water, where they thermalise.

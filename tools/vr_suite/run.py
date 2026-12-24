@@ -54,7 +54,7 @@ def generate(
     case = cases.build(case_name)
     model = case.make_model([])
     targets = case.extra.get("target_cells", ["detector"])
-    detector = [c for c in model.geometry.cells if c.name in targets]
+    detector = [c for c in model.geometry.cells if c.name in targets] if local else None
     (OUT / "windows").mkdir(parents=True, exist_ok=True)
     if local and coupled:
         # Both particles' windows at once, from their forward importances.
@@ -112,12 +112,18 @@ def _generate_default(case_name: str, histories: int, threads: int | None) -> No
     tallies = [
         t for t in full.tallies if (t.name in names if names else t.name != case.global_tally)
     ]
-    model = yamc.Model(
-        geometry=full.geometry,
-        source=full.source,
-        tallies=tallies,
-        transport_secondary_photons=full.transport_secondary_photons,
-        verbose=[],
+    # A mesh model does not give its geometry back, so a case with nothing to
+    # leave out is generated for as it is.
+    model = (
+        full
+        if len(tallies) == len(full.tallies)
+        else yamc.Model(
+            geometry=full.geometry,
+            source=full.source,
+            tallies=tallies,
+            transport_secondary_photons=full.transport_secondary_photons,
+            verbose=[],
+        )
     )
     (OUT / "windows").mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
