@@ -406,6 +406,7 @@ impl PyModel {
             last_weight_window_findings: Vec::new(),
             generation_tally_estimates: generation_tally_estimates.clone(),
             generation_pass: false,
+            split_limits: Default::default(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         };

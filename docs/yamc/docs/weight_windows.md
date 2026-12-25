@@ -417,6 +417,13 @@ density ramp:
    flux passes, keeping them wherever it resolves no importance. Its windows
    are carried to the next density in turn, up to the model's own.
 
+In step 3 a history may hold 1,000 split copies and make 30,000, a tenth and
+about a thirtieth of [what a run allows](#what-the-windows-did). Carried
+windows are wrong in places, and a few histories that split there without end
+can use up a pass before it has flown enough others to correct them. With only
+``total_particles`` set, a pass's histories are fixed and splitting them less
+would teach it less, so a run's limits apply.
+
 The passes after the first generation share the rest of ``max_runtime`` in
 proportion to their densities (without a budget, each runs six times as long
 as the first generation took). Their mesh is the first generation's with the
