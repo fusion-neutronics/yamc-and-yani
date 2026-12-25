@@ -5043,7 +5043,7 @@ class TransmutationResults:
         Args:
             material_id: Material ID number.
         """
-    def get_reaction_rates(self, material_id: builtins.int, step: builtins.int) -> typing.Optional[typing.Any]:
+    def get_reaction_rates(self, material_id: builtins.int, step: builtins.int) -> dict[str, dict[str, list[tuple[str | None, float]]]]:
         r"""
         Per-edge reaction rates the solve drove one step with.
         
@@ -5065,13 +5065,14 @@ class TransmutationResults:
                 Step 0 is the initial composition, which no step led to.
         
         Returns:
-            dict[str, dict[str, list[tuple[str | None, float]]]] | None: parent
+            dict[str, dict[str, list[tuple[str | None, float]]]]: parent
             nuclide -> reaction kind -> [(target, rate [1/s])]. A ``target`` of
             ``None`` is a channel naming no single product, which in practice
             means fission, whose products come from the yields rather than from
-            an edge. Empty for a decay-only step, and ``None`` for an unknown material.
+            an edge. Empty for a decay-only step.
         
         Raises:
+            KeyError: For a material the result does not hold.
             IndexError: For step 0 or a step past this material's last state.
         
         Examples:
@@ -5186,7 +5187,7 @@ class TransmutationResults:
             first, each with ``parent``, ``reaction``, ``production`` and
             ``split``. ``split`` is [(target, fraction)] summing to one and
             ordered with the largest share first. Empty for a decay-only step,
-            and None if the material or the step is unknown. A parent absent
+            and None if the run recorded no branching. A parent absent
             from the step's starting composition has production 0.0 and sorts
             last rather than being dropped.
         
@@ -5262,7 +5263,7 @@ class TransmutationResults:
         Returns:
             dict | None: ``channels``, ``dropped``, ``unmodelled_mt5``,
             ``missing``, ``sources`` and ``mixed``, or
-            None if the material or the step is unknown. Each channel has
+            None if the run recorded no branching. Each channel has
             ``parent``, ``reaction``, ``mt``, ``file`` (6, 9 or 10),
             ``representation`` (``"share"``, ``"absolute"`` or
             ``"multiplicity"``), ``complete``,

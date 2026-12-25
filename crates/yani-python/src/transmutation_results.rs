@@ -2278,13 +2278,14 @@ impl PyTransmutationResults {
     ///         Step 0 is the initial composition, which no step led to.
     ///
     /// Returns:
-    ///     dict[str, dict[str, list[tuple[str | None, float]]]] | None: parent
+    ///     dict[str, dict[str, list[tuple[str | None, float]]]]: parent
     ///     nuclide -> reaction kind -> [(target, rate [1/s])]. A ``target`` of
     ///     ``None`` is a channel naming no single product, which in practice
     ///     means fission, whose products come from the yields rather than from
-    ///     an edge. Empty for a decay-only step, and ``None`` for an unknown material.
+    ///     an edge. Empty for a decay-only step.
     ///
     /// Raises:
+    ///     KeyError: For a material the result does not hold.
     ///     IndexError: For step 0 or a step past this material's last state.
     ///
     /// Examples:
@@ -2299,22 +2300,23 @@ impl PyTransmutationResults {
     ///     ...     for target, rate in edges
     ///     ...     if target == "Mn56"
     ///     ... ]
+    #[gen_stub(override_return_type(
+        type_repr = "dict[str, dict[str, list[tuple[str | None, float]]]]"
+    ))]
     fn get_reaction_rates(
         &self,
         py: Python<'_>,
         material_id: u32,
         step: isize,
-    ) -> PyResult<Option<Py<PyAny>>> {
+    ) -> PyResult<Py<PyAny>> {
         let step = self.state(material_id, step)?;
         let step = self
             .inner
             .schedule_step(Some(material_id), step)
             .map_err(PyIndexError::new_err)?;
-        let Some(edges) = self.inner.get_reaction_rates(material_id, step) else {
-            return Ok(None);
-        };
+        let edges = self.inner.get_reaction_rates(material_id, step);
         let out = PyDict::new(py);
-        for (parent, kinds) in edges {
+        for (parent, kinds) in edges.into_iter().flatten() {
             let per_kind = PyDict::new(py);
             for (kind, targets) in kinds {
                 let list = PyList::empty(py);
@@ -2325,7 +2327,7 @@ impl PyTransmutationResults {
             }
             out.set_item(parent.as_str(), per_kind).unwrap();
         }
-        Ok(Some(out.into_any().unbind()))
+        Ok(out.into_any().unbind())
     }
 
     /// One channel's reaction rate over one step, resolved onto the groups of
@@ -2455,7 +2457,7 @@ impl PyTransmutationResults {
     ///     first, each with ``parent``, ``reaction``, ``production`` and
     ///     ``split``. ``split`` is [(target, fraction)] summing to one and
     ///     ordered with the largest share first. Empty for a decay-only step,
-    ///     and None if the material or the step is unknown. A parent absent
+    ///     and None if the run recorded no branching. A parent absent
     ///     from the step's starting composition has production 0.0 and sorts
     ///     last rather than being dropped.
     ///
@@ -2559,7 +2561,7 @@ impl PyTransmutationResults {
     /// Returns:
     ///     dict | None: ``channels``, ``dropped``, ``unmodelled_mt5``,
     ///     ``missing``, ``sources`` and ``mixed``, or
-    ///     None if the material or the step is unknown. Each channel has
+    ///     None if the run recorded no branching. Each channel has
     ///     ``parent``, ``reaction``, ``mt``, ``file`` (6, 9 or 10),
     ///     ``representation`` (``"share"``, ``"absolute"`` or
     ///     ``"multiplicity"``), ``complete``,

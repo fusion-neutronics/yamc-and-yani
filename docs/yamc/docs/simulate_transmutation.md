@@ -394,8 +394,8 @@ from collections import defaultdict
 
 into = defaultdict(list)
 for parent, kinds in rates.items():
-    for kind, edges in kinds.items():
-        for target, rate in edges:
+    for kind, targets in kinds.items():
+        for target, rate in targets:
             if target is not None:
                 into[target].append((rate, parent, kind))
 
