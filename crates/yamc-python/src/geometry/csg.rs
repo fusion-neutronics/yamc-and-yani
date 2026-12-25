@@ -242,6 +242,11 @@ impl PyGeometry {
     ) -> pyo3::PyResult<Self> {
         let seq = cells.cast::<PySequence>()?;
         let len = seq.len()?;
+        if len == 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "a Geometry needs at least one cell",
+            ));
+        }
 
         // Collect references to original PyCell objects
         let mut py_cell_refs: Vec<Bound<'_, PyCell>> = Vec::with_capacity(len);
@@ -499,9 +504,14 @@ impl PyGeometry {
     /// List of all cells in the geometry.
     ///
     /// Returns:
-    ///     List of Cell objects
+    ///     Tuple of Cell objects: the cells are fixed when the geometry is
+    ///     built
     #[getter]
-    pub fn cells(&self, py: Python<'_>) -> pyo3::PyResult<Vec<PyCell>> {
+    #[gen_stub(override_return_type(type_repr = "tuple[Cell, ...]"))]
+    pub fn cells<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> pyo3::PyResult<pyo3::Bound<'py, pyo3::types::PyTuple>> {
         // Reconstruct each cell's Python-visible material from the flat
         // `materials` store. Each call creates a fresh `PyMaterial` cloned
         // from the Arc'd Material; object identity with the caller's original
@@ -526,7 +536,7 @@ impl PyGeometry {
             };
             out.push(PyCell::from_parts(cell.clone(), py_material));
         }
-        Ok(out)
+        pyo3::types::PyTuple::new(py, out)
     }
 
     /// Volumes of all cells: exact where a cell's region has a provable
@@ -865,6 +875,7 @@ impl PyGeometry {
         py: pyo3::Python<'_>,
     ) -> pyo3::PyResult<crate::ui::PyInteractivePlot> {
         yamc_plot::axis_unit_scale(axis_units).map_err(pyo3::exceptions::PyValueError::new_err)?;
+        crate::id_map_helper::check_plot_colors(color_by, outline)?;
         use crate::id_map_helper::parse_sample_slice_params;
         use crate::ui::parse_colors_ids_cells_materials;
         use crate::ui::{

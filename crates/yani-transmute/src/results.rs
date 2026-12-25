@@ -823,7 +823,7 @@ impl TransmutationResults {
 
     /// The routes by which `product` reached its inventory at the end of
     /// `step`, from what the material started with, each with exactly what it
-    /// contributed (see [`crate::production_routes`]).
+    /// contributed (see `crate::production_routes`).
     ///
     /// `step` indexes [`Self::timesteps`], as [`Self::get_reaction_rates`]
     /// does, and the routes run through every step up to it. `Ok(None)` when

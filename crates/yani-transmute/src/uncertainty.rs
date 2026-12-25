@@ -1279,7 +1279,7 @@ pub struct Ensemble {
     /// displacement damage was asked for. A nuclide absent, or a replica
     /// absent, is at nominal.
     pub(crate) damage_factors: Vec<Vec<HashMap<String, f64>>>,
-    /// `[replica]`: the half-lives [s] that replica was solved with, for the
+    /// `[replica]`: the half-lives \[s\] that replica was solved with, for the
     /// nuclides whose half-life was perturbed. Empty maps when half-lives were
     /// not perturbed.
     half_lives: Vec<HashMap<String, f64>>,

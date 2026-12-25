@@ -48,12 +48,9 @@ def test_get_nuclides():
     assert len(al_isotopes) > 0
 
 def test_nonexistent_element():
-    """Test behavior with a non-existent element."""
-    # Create an element with a symbol that doesn't exist
-    fake_element = yamc.Element("Zz")
-    
-    # Should return an empty list of nuclides
-    assert fake_element.get_nuclides() == []
+    """A symbol that is no element is refused."""
+    with pytest.raises(ValueError, match="not an element symbol"):
+        yamc.Element("Zz")
 
 if __name__ == "__main__":
     pytest.main(["-v", __file__])

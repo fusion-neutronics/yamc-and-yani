@@ -17,7 +17,14 @@ yamc.photon_cross_section_data = "endf-b8.1"
 ```
 
 A run that transports only neutrons needs only the first line, and one that
-transports only photons needs only the second.
+transports only photons needs only the second. To take everything from one
+library, transmutation data included, set it once:
+
+```python
+yamc.nuclear_data = "endf-b8.1"
+```
+
+Any of the separate settings can still be set after it.
 
 ### Nuclear data settings
 
@@ -805,8 +812,8 @@ an actinide-bearing material in which nothing is to fission:
 
 <!-- doctest: skip -->
 ```python
-yamc.set_transmutation_reactions(False)       # decay only, no reaction topology
-yamc.set_transmutation_fission_yields(False)  # nothing here fissions
+yamc.transmutation_reactions = False       # decay only, no reaction topology
+yamc.transmutation_fission_yields = False  # nothing here fissions
 ```
 
 ``False`` is not the same as leaving a part unset, which is refused by any

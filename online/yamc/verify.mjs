@@ -416,19 +416,11 @@ try {
   check(out.includes("no neutron cross-section library is configured") && !out.includes("PanicException"),
     "no neutron_cross_section_data is an ordinary error naming the setting", out);
 
-  // -- A Rust panic is a Python exception ----------------------------------
+  // -- Lost particles are an ordinary error --------------------------------
   // The lithium sphere with a gap cut into it: a hollow shell from 50 to 60 cm
   // that no cell fills. Every neutron that reaches the gap is lost, and
-  // transport stops with a Rust panic ("Maximum lost particles exceeded").
-  // pyo3 turns the panic into PanicException, and the interpreter carries on.
-  // A zero direction vector or a source outside the sphere will not do as the
-  // trigger: both raise ValueError. If yamc comes to raise an ordinary exception for lost
-  // particles too, this needs another input that panics.
-  //
-  // 100 histories, not the example's run to convergence. The first panic
-  // comes once 11 are lost either way, but more follow before the run stops,
-  // each with its lost-particle diagnostics: at 10 000 that was 145 panics and
-  // over a minute here, at 100 it is 7 and under a second.
+  // transport stops with a ValueError. 100 histories lose more than the 10
+  // allowed, without the example's run to convergence.
   const gap = "region=sphere.below & (yamc.Sphere(radius=50.0).below | yamc.Sphere(radius=60.0).above),";
   const lost = examples["Lithium sphere"]
     .replace("region=sphere.below,", gap)
@@ -436,6 +428,19 @@ try {
   check(lost.includes(gap) && lost.includes("total_particles=100)"),
     "the script cuts a gap into the sphere and runs 100 histories");
   out = await runCode(lost);
+  check(out.includes("ValueError: Maximum lost particles exceeded") && !out.includes("PanicException"),
+    "too many lost particles is an ordinary error", out);
+
+  // -- A Rust panic is a Python exception ----------------------------------
+  // Sampling a material whose macroscopic cross sections were never built
+  // panics. pyo3 turns the panic into PanicException, and the interpreter
+  // carries on. If this comes to raise an ordinary exception too, the check
+  // needs another input that panics.
+  out = await runCode(
+    "import yamc\nyamc.neutron_cross_section_data = 'endf-b8.1'\n" +
+    "m = yamc.Material(composition={'Li6': 1.0}, density=0.46)\n" +
+    "m.sample_distance_to_collision(1e6, seed=1)\n",
+  );
   check(out.includes("PanicException") && !out.includes("Restarting Python"), "a Rust panic is a Python exception, not a crash", out);
   out = await runCode(examples["Lithium sphere"]);
   // The example runs until its statistical checks pass, and the stop point

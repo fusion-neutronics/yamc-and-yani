@@ -16,7 +16,7 @@ use crate::mf::mf8::{IsomerLevel, Mf8};
 ///
 /// LFS is a level index of the *product* nuclide, not an isomeric-state
 /// ordinal. Turning one into the other needs decay data; see
-/// [`resolve_level`].
+/// `resolve_level`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RadionuclideProduction {
     /// `1000*Z + A` of the product nuclide, `-1` for fission, or `0` where

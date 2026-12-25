@@ -474,11 +474,11 @@ const BARN_PER_CM_SQ: f64 = 1.0e24;
 /// One line of an inventory's spectrum, identified by its nominal energy.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct TracedLine {
-    /// The nominal energy [eV], the key a line is matched on across replicas.
+    /// The nominal energy \[eV\], the key a line is matched on across replicas.
     energy: f64,
     /// Photons per second.
     rate: f64,
-    /// The rate-weighted energy the line was emitted at in this replica [eV];
+    /// The rate-weighted energy the line was emitted at in this replica \[eV\];
     /// `energy` itself when nothing moved it.
     drawn_energy: f64,
 }
@@ -1144,7 +1144,7 @@ impl TransmutationResults {
 }
 
 /// The derived totals the uncertainty driver's stopping rule tracks, for one
-/// replica's inventory at one step: activity [Bq], decay heat [W] and the
+/// replica's inventory at one step: activity \[Bq\], decay heat \[W\] and the
 /// decay photon line rate [photons/s], per cm^3.
 ///
 /// Evaluated as the accessors above evaluate a replica, with its own

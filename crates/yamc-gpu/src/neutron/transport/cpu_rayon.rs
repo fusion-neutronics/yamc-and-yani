@@ -1,6 +1,6 @@
 //! Rayon-parallel CPU equivalent of `run_multi_cell_transport`.
 //!
-//! Thin driver around [`super::core::transport_one_particle`].
+//! Thin driver around `super::core::transport_one_particle`.
 //! Each particle's history is fully independent so the parallelism
 //! is trivial; the only catch is per-thread tally accumulation
 //! followed by a reduction step at the end.

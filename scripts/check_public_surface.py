@@ -145,8 +145,10 @@ def check(name: str, root: Path) -> list[str]:
         )
 
     # Re-export integrity: yamc/__init__.py does ``from ._core import *``, so
-    # every advertised _core symbol must be reachable as ``yamc.X`` too.
-    reexport_missing = sorted(n for n in advertised if not hasattr(yamc, n))
+    # every advertised _core symbol must be reachable as ``yamc.X`` too, except
+    # the functions behind the settings, which are the module's properties.
+    settings = {f"{verb}_{name}" for verb in ("get", "set") for name in yamc._SETTINGS}
+    reexport_missing = sorted(n for n in advertised - settings if not hasattr(yamc, n))
     if reexport_missing:
         errors.append(
             "Advertised in the _core stub __all__ but NOT re-exported onto the "

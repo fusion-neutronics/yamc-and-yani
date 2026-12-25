@@ -20,6 +20,8 @@ use yamc_source::distribution::mesh::{SourceDomain, DOMAIN_CHECK_TRIES, MAX_DOMA
 
 /// Source particles [`Model::check_source_in_geometry`] samples before a run.
 const SOURCE_SITE_CHECKS: usize = 1000;
+/// Points tested for overlapping cells before transport, over every cell's box.
+const OVERLAP_CHECKS: u64 = 1_000_000;
 
 use yamc_source::source::{ParticleSource, SourceSelector, SourceSpatialDistribution};
 use yamc_tallies::tally::Tally;
@@ -547,7 +549,7 @@ pub struct Model {
     pub generation_tally_estimates: Vec<crate::ww_diagnose::TallyEstimate>,
     /// Whether this model runs one of a weight window generation's passes,
     /// whose photon scatters judge sight from their own voxel alone (see
-    /// [`crate::transport::TransportCtx::photon_sight_from_neighbours`]).
+    /// `TransportCtx::photon_sight_from_neighbours`).
     #[serde(skip)]
     pub generation_pass: bool,
     /// How far the weight windows may split one history: a density ramp's
@@ -894,7 +896,7 @@ impl Model {
     /// `boundary:vacuum` group) keeps it and reports its bounding box. One
     /// without is closed at run start by a vacuum box 10 cm
     /// (`geometry::mesh::DEFAULT_GRAVEYARD_OFFSET`) outside the box holding
-    /// both the mesh and the source sites [`Self::source_sites`] samples, so
+    /// both the mesh and the source sites `Self::source_sites` samples, so
     /// a source in front of a CAD part is inside the model; the box is
     /// reported here before it is added. That needs a void implicit
     /// complement: with a material there,
@@ -1329,6 +1331,58 @@ impl Model {
         ))
     }
 
+    /// Refuse a CSG model with overlapping cells, before any transport.
+    ///
+    /// A point in two cells is transported in whichever is found first, so
+    /// the answer would depend on the order the cells are listed in. The
+    /// source sites and a fixed budget of points in the cells' boxes are
+    /// tested, which finds any overlap that is not small;
+    /// `Geometry.check_overlaps` looks harder.
+    pub(crate) fn check_cell_overlaps(&self) -> Result<(), String> {
+        #[allow(irrefutable_let_patterns)]
+        let GeometryKind::Csg(geometry) = &self.geometry
+        else {
+            return Ok(());
+        };
+        let mut inside = Vec::new();
+        let at_a_source = self
+            .source_site_positions()
+            .into_iter()
+            .find_map(|[x, y, z]| {
+                geometry.cells_containing((x, y, z), &mut inside);
+                (inside.len() > 1).then(|| (inside[0].min(inside[1]), inside[0].max(inside[1])))
+            });
+        let pair = at_a_source.or_else(|| {
+            let bounds = geometry.bounding_box();
+            if geometry.cells.len() < 2 || !bounds.is_finite() {
+                return None;
+            }
+            let samples = (OVERLAP_CHECKS / (geometry.cells.len() as u64 + 1)).clamp(10, 1000);
+            crate::overlap_check::check_overlaps(geometry, &bounds, Some(samples), None, 1)
+                .overlaps
+                .first()
+                .map(|(pair, _)| *pair)
+        });
+        let Some((a, b)) = pair else {
+            return Ok(());
+        };
+        let label = |i: usize| {
+            let cell = &geometry.cells[i];
+            let id = cell.cell_id.unwrap_or(i as u32);
+            match &cell.name {
+                Some(name) => format!("cell {id} ({name:?})"),
+                None => format!("cell {id}"),
+            }
+        };
+        Err(format!(
+            "{} and {} overlap, so which one a particle is in would depend on the order of the \
+             cells. Take one out of the other's region (`region & ~other_region`). \
+             `geometry.check_overlaps()` lists every overlap it finds, with its volume.",
+            label(a),
+            label(b)
+        ))
+    }
+
     /// [`SOURCE_SITE_CHECKS`] particles sampled from the model's sources by
     /// strength, as transport does, each with the index of its source, on a
     /// fixed stream of their own (the transport's streams are untouched), so
@@ -1351,8 +1405,7 @@ impl Model {
             .collect()
     }
 
-    /// Where [`Self::source_sites`] puts its particles.
-    #[cfg_attr(not(feature = "mesh"), allow(dead_code))]
+    /// Where `Self::source_sites` puts its particles.
     fn source_site_positions(&self) -> Vec<[f64; 3]> {
         self.source_sites()
             .into_iter()
@@ -1407,11 +1460,10 @@ impl Model {
     pub fn set_material_temperature(
         &mut self,
         material_id: u32,
-        temperature: &str,
+        temperature: f64,
     ) -> Result<(), String> {
         let slot = self.material_slot_mut(material_id)?;
-        Arc::make_mut(slot).set_temperature(temperature);
-        Ok(())
+        Arc::make_mut(slot).set_temperature_k(temperature)
     }
 
     /// Set the density of a material in this model, in the material's own
@@ -2676,7 +2728,7 @@ impl Model {
     /// window-mesh voxel center, integrated at `energy` using photon attenuation
     /// (`photon`) or the neutron macroscopic total (MT=1). `self` must already
     /// carry original-density macroscopic XS (and photon element data when
-    /// `photon`). Drives the auto DeGVR N via [`WeightWindowGeneratorDeGVR::n_from_tau`].
+    /// `photon`). Drives the auto DeGVR N via `WeightWindowGeneratorDeGVR::n_from_tau`.
     fn optical_depth_percentile(
         &self,
         src_pos: [f64; 3],
@@ -2946,13 +2998,13 @@ impl Model {
     /// [`Self::default_window_mesh`] without a probe. One whose probe
     /// resolved no gradient gets the coarsest mesh, about
     /// [`DEFAULT_WINDOW_MESH_MIN_VOXELS`] near cubes (see
-    /// [`chosen_window_shape`]). The report's `mesh` says which.
+    /// `chosen_window_shape`). The report's `mesh` says which.
     ///
     /// A model with tallies whose estimated optical depth (an automatic `N`)
     /// exceeds [`DENSITY_RAMP_OPTICAL_DEPTH`] is too deep for one generation:
     /// its passes never carry a particle to the tallies, and windows from
     /// them read the tallies orders of magnitude low. Its windows come from a
-    /// density ramp instead (see [`Self::generate_weight_windows_by_density_ramp`]).
+    /// density ramp instead (see `Self::generate_weight_windows_by_density_ramp`).
     pub fn generate_weight_windows_on_adapted_mesh(
         &self,
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
@@ -3134,7 +3186,7 @@ impl Model {
     /// (`density_ramp`).
     ///
     /// These passes split a history less than a run does where time bounds
-    /// them (see [`density_ramp_split_limits`]).
+    /// them (see `density_ramp_split_limits`).
     fn generate_weight_windows_by_density_ramp(
         &self,
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
@@ -3299,7 +3351,7 @@ impl Model {
     /// they do not apply here.
     ///
     /// `settings.max_runtime` bounds the whole generation, not each pass (see
-    /// [`GenerationClock`]): the passes share it in the proportions they take
+    /// `GenerationClock`): the passes share it in the proportions they take
     /// when nothing binds, and what one pass leaves goes to those after it.
     pub fn generate_weight_windows(
         &self,
@@ -4639,6 +4691,7 @@ impl Model {
             g.stage_tet_materials();
         }
         self.ensure_nuclear_data_loaded(self.transport_secondary_photons)?;
+        self.check_source_energies()?;
         #[cfg(feature = "mesh")]
         if let GeometryKind::Mesh(g) = &mut self.geometry {
             g.resolve_tet_fields()?;
@@ -4737,6 +4790,37 @@ impl Model {
         );
 
         Ok(data_load_secs)
+    }
+
+    /// Refuse a neutron source with energies above the loaded cross sections,
+    /// which would otherwise be read at their last point.
+    fn check_source_energies(&self) -> Result<(), String> {
+        self.sources
+            .iter()
+            .try_for_each(|s| s.source().energy.check())?;
+        let highest = self
+            .sources
+            .iter()
+            .filter(|s| s.particle_type() == yamc_particle::particle::ParticleType::Neutron)
+            .map(|s| s.source().energy.max_energy())
+            .fold(0.0, f64::max);
+        let limit = self
+            .geometry
+            .materials()
+            .iter()
+            .flat_map(|m| m.nuclide_data.iter())
+            .filter_map(|(name, nuclide)| {
+                let last = nuclide.energy.as_ref()?.values().filter_map(|g| g.last());
+                Some((name, last.copied().fold(f64::INFINITY, f64::min)))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        match limit {
+            Some((name, limit)) if highest > limit => Err(format!(
+                "a neutron source emits up to {highest:.6e} eV, but the cross sections of {name} \
+                 stop at {limit:.6e} eV"
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// Refuse a decay-photon (N1S) run whose transmutation sources leave out
@@ -5130,6 +5214,7 @@ impl Model {
         if cell_source.is_none() {
             self.check_source_in_geometry()?;
         }
+        self.check_cell_overlaps()?;
 
         if self.geometry.has_tet_fields() {
             if self.tracking_mode == TrackingMode::Surface {
@@ -6119,6 +6204,19 @@ impl Model {
                                 let rng = &mut thread_rng;
                                 let tracker = &mut thread_tracker;
                                 let neighbor_lists = &mut thread_neighbors;
+                                // Too many are lost: the run stops at the end
+                                // of this chunk, so the rest of it is skipped.
+                                if lost_particle_count.load(std::sync::atomic::Ordering::Relaxed)
+                                    > max_lost
+                                {
+                                    return (
+                                        particle_bank,
+                                        thread_rng,
+                                        thread_tracker,
+                                        thread_neighbors,
+                                        thread_photon_xs,
+                                    );
+                                }
                                 // Clear the bank for reuse (preserves capacity, avoids reallocation)
                                 particle_bank.clear();
 
@@ -6596,6 +6694,16 @@ impl Model {
                 } else {
                     parallel_batch()
                 };
+                // Every rank stops together, so none waits for one that has.
+                let lost = lost_particle_count.load(std::sync::atomic::Ordering::Relaxed);
+                if mpi_ctx.any_rank_true(lost > max_lost) {
+                    self.lost_particles = std::mem::take(
+                        &mut lost_particles_collected
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+                    );
+                    return Err(crate::transport::too_many_lost(lost as u64, max_lost));
+                }
                 ww_counts.merge(&batch_ww);
 
                 // Collect tracking results from this batch
@@ -7439,6 +7547,13 @@ impl Model {
                         checks.n_evaluated()
                     )
                 };
+                // The total of several scores mixes units, so its figure of merit
+                // describes whichever is largest: only the bins are reported.
+                let fom = if tally.scores.len() > 1 {
+                    String::new()
+                } else {
+                    format!("{agg:.3e} ")
+                };
                 if tally.num_bins() > 1 {
                     let mut nonzero: Vec<f64> = result
                         .figure_of_merit
@@ -7447,14 +7562,14 @@ impl Model {
                         .filter(|f| f.is_finite() && *f > 0.0)
                         .collect();
                     if nonzero.is_empty() {
-                        println!("  {name}: FOM = {agg:.3e} (no nonzero bins)  checks={verdict}");
+                        println!("  {name}: FOM = {fom}(no nonzero bins)  checks={verdict}");
                     } else {
                         nonzero.sort_by(|a, b| a.partial_cmp(b).unwrap());
                         let min = nonzero[0];
                         let max = nonzero[nonzero.len() - 1];
                         let median = nonzero[nonzero.len() / 2];
                         println!(
-                            "  {name}: FOM = {agg:.3e} (per-bin: min={min:.2e}, median={median:.2e}, max={max:.2e})  checks={verdict}",
+                            "  {name}: FOM = {fom}(per-bin: min={min:.2e}, median={median:.2e}, max={max:.2e})  checks={verdict}",
                         );
                     }
                 } else {
@@ -7498,11 +7613,12 @@ impl Model {
                 let material = material_arc.as_ref();
                 if material.transmutable {
                     material.validate_for_transmutation().map_err(|e| {
+                        let label =
+                            |id: Option<u32>| id.map_or("without an id".into(), |i| i.to_string());
                         format!(
-                            "Material {:?} in cell {:?} failed validation: {}",
-                            material.get_material_id(),
-                            cell.cell_id,
-                            e
+                            "material {} in cell {} cannot be transmuted: {e}",
+                            label(material.get_material_id()),
+                            label(cell.cell_id),
                         )
                     })?;
                     let mat_id = material.get_material_id().ok_or_else(|| {
@@ -8240,7 +8356,7 @@ pub struct DeGVRReport {
     pub fine_energy_bins: Vec<Option<Vec<f64>>>,
     /// Per particle, in `particles` order, the relative error of each window
     /// bin's extrapolated flux, in the windows' bin order (see
-    /// [`WeightWindowGeneratorDeGVR::extrapolation_relative_error`]); NaN for a
+    /// `WeightWindowGeneratorDeGVR::extrapolation_relative_error`); NaN for a
     /// bin without a window. Saved windows keep their own particle's as a
     /// column of the Arrow file rather than in the JSON, so it is skipped
     /// here; empty for windows saved before it was recorded.
@@ -8510,7 +8626,7 @@ pub const DENSITY_RAMP_START_OPTICAL_DEPTH: f64 = 30.0;
 pub const DENSITY_RAMP_MAX_STEP: f64 = 2.5;
 
 /// How far the guided passes of a density ramp may split one history, where
-/// time bounds them (see [`density_ramp_split_limits`]). A guide
+/// time bounds them (see `density_ramp_split_limits`). A guide
 /// carried up in density is wrong in places, and under a run's limits a few
 /// histories there split until they have used the pass's time: the pass then
 /// flies too few histories to correct the guide, and the windows it leaves
@@ -10444,9 +10560,9 @@ mod tests {
         }
     }
 
-    /// Test that exceeding max_lost_particles causes a panic.
+    /// Test that exceeding max_lost_particles stops the run
+    /// with an error, and keeps the particles that were lost.
     #[test]
-    #[should_panic(expected = "Maximum lost particles exceeded")]
     fn test_max_lost_particles_exceeded() {
         use crate::geo::SurfaceKind;
 
@@ -10478,13 +10594,18 @@ mod tests {
         // Allow only 3 lost particles, but run 10
         let mut model = Model::new(geometry, vec![source], vec![]);
         model.max_lost_particles = 3;
-        model
+        let error = model
             .simulate_transport(&TransportSettings {
                 total_particles: Some(10),
                 threads: Some(1),
                 ..Default::default()
             })
-            .unwrap(); // Should panic
+            .unwrap_err();
+        assert!(
+            error.contains("Maximum lost particles exceeded (4 > 3)"),
+            "{error}"
+        );
+        assert_eq!(model.lost_particles.len(), 4);
     }
 
     #[test]

@@ -226,7 +226,9 @@ fn xs_setup() -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, f64, f64) {
 fn pad_surface_params(rows7: &[f64]) -> Vec<f64> {
     assert_eq!(rows7.len() % 7, 0, "fixture rows must be 7 wide");
     rows7
-        .chunks_exact(7)
+        .as_chunks::<7>()
+        .0
+        .iter()
         .flat_map(|c| c.iter().copied().chain([0.0; SURFACE_PARAM_STRIDE - 7]))
         .collect()
 }

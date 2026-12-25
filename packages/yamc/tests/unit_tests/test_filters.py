@@ -13,7 +13,7 @@ def test_tally_cells_kwarg():
         composition={"Li6": 1.0},
         density=1.0, density_units="g/cc")
 
-    cell = mmc.Cell(region, 42, "test_cell", material)
+    cell = mmc.Cell(region, id=42, name="test_cell", material=material)
 
     tally = mmc.Tally(cells=cell)
 
@@ -32,7 +32,7 @@ def test_tally_cells_kwarg_with_material_id():
         name="test_material",
         id=123)
 
-    cell = mmc.Cell(region, 42, "test_cell_with_material_id", material)
+    cell = mmc.Cell(region, id=42, name="test_cell_with_material_id", material=material)
 
     tally = mmc.Tally(cells=cell)
     assert tally.cells == [42]
@@ -104,7 +104,7 @@ def test_tally_cells_and_materials_mutually_exclusive():
         composition={"Li6": 1.0},
         density=1.0, density_units="g/cc",
         id=1)
-    cell = mmc.Cell(region, 42, "test_cell", material)
+    cell = mmc.Cell(region, id=42, name="test_cell", material=material)
 
     with pytest.raises(ValueError, match="mutually exclusive"):
         mmc.Tally(cells=cell, materials=material)
@@ -172,7 +172,7 @@ def test_tally_with_energy_bins_and_cells():
     """Test that Tally can use energy_bins with cells kwarg."""
     sphere = mmc.Sphere(surface_id=1, x0=0.0, y0=0.0, z0=0.0, radius=2.0, boundary='vacuum')
     region = sphere.below
-    cell = mmc.Cell(region, 42, "test_cell")
+    cell = mmc.Cell(region, id=42, name="test_cell")
 
     bins = [0.0, 1e3, 100e3, 1e6, 10e6, 20e6]
     tally = mmc.Tally(cells=cell, energy_bins=bins, scores=['flux'])
@@ -223,7 +223,7 @@ def test_tally_energy_groups_with_cells():
     """Test using a group structure name in a tally with a cells kwarg."""
     sphere = mmc.Sphere(surface_id=1, x0=0.0, y0=0.0, z0=0.0, radius=2.0, boundary='vacuum')
     region = sphere.below
-    cell = mmc.Cell(region, 42, "test_cell")
+    cell = mmc.Cell(region, id=42, name="test_cell")
 
     tally = mmc.Tally(cells=cell, energy_bins='VITAMIN-J-175', scores=['flux'])
 

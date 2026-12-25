@@ -110,23 +110,17 @@ def test_the_chain_is_pinned_by_its_contents(tmp_path, monkeypatch):
     configured original is the same data, so it is accepted."""
     chain = tmp_path / "chain"
     shutil.copytree(yamc.transmutation_decay_data, chain)
-    original = yamc.transmutation_decay_data
-    for name in (
-        "transmutation_decay_data",
-        "transmutation_reactions",
-        "transmutation_fission_yields",
-    ):
-        monkeypatch.setattr(yamc, name, str(chain))
-    mid, results = _solve()
-    before = _answers(results, mid)
-    data = results.to_arrow()
+    with monkeypatch.context() as copied:
+        for name in (
+            "transmutation_decay_data",
+            "transmutation_reactions",
+            "transmutation_fission_yields",
+        ):
+            copied.setattr(yamc, name, str(chain))
+        mid, results = _solve()
+        before = _answers(results, mid)
+        data = results.to_arrow()
 
-    for name in (
-        "transmutation_decay_data",
-        "transmutation_reactions",
-        "transmutation_fission_yields",
-    ):
-        monkeypatch.setattr(yamc, name, original)
     shutil.rmtree(chain)
     loaded, caught = _load(data)
     assert caught == []

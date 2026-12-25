@@ -67,7 +67,7 @@ pub struct Bremsstrahlung {
 
 /// Compute natural cubic spline second derivatives.
 /// `x` and `y` are the data points, `z` receives the second derivatives.
-/// Uses tridiagonal matrix algorithm with natural boundary conditions (z[0] = z[n-1] = 0).
+/// Uses tridiagonal matrix algorithm with natural boundary conditions (`z[0] = z[n-1] = 0`).
 fn spline(x: &[f64], y: &[f64], z: &mut [f64]) {
     let n = x.len();
     if n < 3 {

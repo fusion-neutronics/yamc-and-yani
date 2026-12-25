@@ -106,7 +106,7 @@ fn estimate_seed(base: u64, step: usize, id: u32) -> u64 {
     yamc_rng::expand_seed(key)
 }
 
-/// The largest genuine cross section [barns] a nuclide's loaded data shows, or
+/// The largest genuine cross section \[barns\] a nuclide's loaded data shows, or
 /// a bare elastic-scale stand-in when nothing is loaded for it yet.
 ///
 /// MTs at or above 300 are excluded because they are not cross sections: the
@@ -430,7 +430,10 @@ impl Model {
         // Find all transmutable materials and their cell indices
         let transmutable_cells = self.find_transmutable_cells()?;
         if transmutable_cells.is_empty() {
-            return Err("No transmutable materials found in geometry".into());
+            return Err(
+                "no material in the geometry is transmutable: pass transmutable=True to Material"
+                    .into(),
+            );
         }
 
         let has_nuclide_tallies = self.tallies.iter().any(|t| !t.nuclides.is_empty());

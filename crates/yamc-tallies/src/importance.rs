@@ -406,8 +406,8 @@ impl ImportanceTally {
 /// How the scores of class-folded tallies (a shutdown dose run, see
 /// [`crate::welford::ClassFold`]) are credited: a score of class `k` in bin
 /// `b` of tally `t` counts for what it adds to the folded rows, each row's
-/// bin weighted: `sum over (row, c) in coeffs[k] of c * weight[t][row * width
-/// + b]`, where `width` is the tally's bins before the fold.
+/// bin weighted: the sum over `(row, c)` in `coeffs[k]` of
+/// `c * weight[t][row * width + b]`, where `width` is the tally's bins before the fold.
 #[derive(Debug, Clone)]
 pub struct ClassCredit {
     /// Per class, its nonzero `(row, coefficient)` pairs (the fold's).
@@ -464,7 +464,7 @@ pub struct ImportanceState {
 
 impl ImportanceState {
     /// Estimate importances over `n_bins` bins for the scores of the
-    /// tallies `credit` weights (see [`Self::credit`]).
+    /// tallies `credit` weights (see `Self::credit`).
     pub fn new(n_bins: usize, credit: Vec<Option<(usize, Vec<f64>)>>) -> Self {
         Self {
             ledger: HistoryLedger::default(),

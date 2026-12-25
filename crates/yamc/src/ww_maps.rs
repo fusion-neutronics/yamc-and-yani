@@ -117,7 +117,7 @@ pub struct WeightWindowMapAccumulator {
     /// Field-major: `field * n_bins + bin`.
     counts: Vec<AtomicU64>,
     /// Per bin, the summed e-folds above the window over the checks that
-    /// found the weight above it, in [`LOG_DISTANCE_UNIT`]s.
+    /// found the weight above it, in `LOG_DISTANCE_UNIT`s.
     log_above: Vec<AtomicU64>,
     /// The same below the window.
     log_below: Vec<AtomicU64>,
@@ -226,10 +226,10 @@ pub struct WeightWindowMap {
     /// [`MAP_FIELDS`] order.
     pub counts: Vec<u64>,
     /// Per bin, the summed e-folds above the window, in
-    /// [`LOG_DISTANCE_UNIT`]s.
+    /// `LOG_DISTANCE_UNIT`s.
     pub log_above_sum: Vec<u64>,
     /// Per bin, the summed e-folds below the window, in
-    /// [`LOG_DISTANCE_UNIT`]s.
+    /// `LOG_DISTANCE_UNIT`s.
     pub log_below_sum: Vec<u64>,
     /// Per tally that scored, the shares of its scores that came from
     /// particles whose weight roulette last raised in each bin (see

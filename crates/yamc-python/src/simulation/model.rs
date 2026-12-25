@@ -1035,7 +1035,7 @@ impl PyModel {
         &self,
         py: Python<'py>,
         generator: Option<crate::variance_reduction::PyWeightWindowGeneratorDeGVR>,
-        total_particles: Option<usize>,
+        #[pyo3(from_py_with = super::particle_count)] total_particles: Option<usize>,
         seed: u64,
         threads: Option<usize>,
         max_runtime: Option<pyo3::Py<pyo3::types::PyAny>>,
@@ -1056,12 +1056,6 @@ impl PyModel {
             ));
         }
         self.check_mesh_boundary(py)?;
-        // `total_particles=0` is an error (0 is not "unlimited"; use None).
-        if total_particles == Some(0) {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "total_particles must be positive (use None for no particle cap)",
-            ));
-        }
         match (schedule, tallies) {
             (Some(schedule), Some(tallies)) => {
                 if generator.is_some() {
@@ -1315,14 +1309,14 @@ impl PyModel {
     /// List of tallies to score during simulation.
     ///
     /// Returns:
-    ///     List of Tally objects
+    ///     Tuple of Tally objects: the tallies are fixed when the model is
+    ///     built
     #[getter]
-    pub fn tallies(&self) -> Vec<PyTally> {
-        self.inner
-            .tallies
-            .iter()
-            .map(|t| PyTally { inner: t.clone() })
-            .collect()
+    #[gen_stub(override_return_type(type_repr = "tuple[Tally, ...]"))]
+    pub fn tallies<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyTuple>> {
+        let tallies = self.inner.tallies.iter();
+        let tallies: Vec<_> = tallies.map(|t| PyTally { inner: t.clone() }).collect();
+        pyo3::types::PyTuple::new(py, tallies)
     }
 
     /// Run the Monte Carlo simulation.
@@ -1474,7 +1468,7 @@ impl PyModel {
     #[allow(clippy::too_many_arguments)]
     pub fn simulate_transport(
         &mut self,
-        total_particles: Option<usize>,
+        #[pyo3(from_py_with = super::particle_count)] total_particles: Option<usize>,
         seed: u64,
         threads: Option<usize>,
         capture_tracks: Option<pyo3::Py<pyo3::types::PyAny>>,
@@ -1485,12 +1479,6 @@ impl PyModel {
         weight_window_maps: bool,
         py: Python,
     ) -> PyResult<crate::simulation::PyTransportResults> {
-        // `total_particles=0` is an error (0 is not "unlimited"; use `None`).
-        if total_particles == Some(0) {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "total_particles must be positive (use None for no particle cap)",
-            ));
-        }
         // `compute` is "cpu", "gpu" (auto-select adapter), or an adapter name
         // from `yamc.parallel.list_gpu_adapters()` to pin a specific GPU. Anything
         // other than "cpu"/"gpu" is treated as an adapter name (an unknown one fails
@@ -1617,13 +1605,8 @@ impl PyModel {
         material: PyRef<'_, crate::material::PyMaterial>,
         temperature: f64,
     ) -> PyResult<()> {
-        if !temperature.is_finite() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "temperature must be a finite number",
-            ));
-        }
         self.inner
-            .set_material_temperature(material.material_id()?, &format!("{temperature}"))
+            .set_material_temperature(material.material_id()?, temperature)
             .map_err(pyo3::exceptions::PyValueError::new_err)
     }
 
@@ -1739,6 +1722,7 @@ impl PyModel {
         py: pyo3::Python<'_>,
     ) -> pyo3::PyResult<crate::ui::PyInteractivePlot> {
         yamc_plot::axis_unit_scale(axis_units).map_err(pyo3::exceptions::PyValueError::new_err)?;
+        crate::id_map_helper::check_plot_colors(color_by, outline)?;
         use crate::id_map_helper::parse_sample_slice_params;
         use crate::ui::parse_colors_ids_cells_materials;
         use crate::ui::{
@@ -2190,7 +2174,7 @@ impl PyModel {
         &mut self,
         method: String,
         schedule: &Bound<'_, PyAny>,
-        total_particles: Option<usize>,
+        #[pyo3(from_py_with = super::particle_count)] total_particles: Option<usize>,
         seed: u64,
         threads: Option<usize>,
         max_runtime: Option<pyo3::Py<pyo3::types::PyAny>>,
@@ -2216,12 +2200,6 @@ impl PyModel {
                 "simulate_transmutation only supports compute='cpu': the depletion solve has \
                  no GPU backend, and the per-step transport would have to hand its rates back \
                  to a CPU solve every step even if it ran on the device.",
-            ));
-        }
-        // `total_particles=0` is an error (0 is not "unlimited").
-        if total_particles == Some(0) {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "total_particles must be positive",
             ));
         }
         // `simulate_transmutation` has no `compute=` argument, so its transport

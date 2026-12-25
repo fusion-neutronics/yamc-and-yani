@@ -452,12 +452,12 @@ fn stretch_integral(
     out[0]
 }
 
-/// [`stretch_integral`] for several cross sections on one stretch at once,
+/// `stretch_integral` for several cross sections on one stretch at once,
 /// column `k`'s stretch `stretch(k)`, each added to `out[k]`.
 ///
 /// The kernel and the `F_n` depend on the stretch's ends and `y` alone, so
 /// they are taken once for every column, and each column's arithmetic is
-/// otherwise exactly [`stretch_integral`]'s, so each comes out as it would
+/// otherwise exactly `stretch_integral`'s, so each comes out as it would
 /// on its own.
 #[allow(clippy::too_many_arguments)]
 fn stretch_integrals(

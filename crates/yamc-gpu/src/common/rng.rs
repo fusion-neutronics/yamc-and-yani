@@ -51,13 +51,6 @@ impl GpuRng {
         }
     }
 
-    /// Construct directly from a raw 64-bit state (no seed expansion). For
-    /// validation harnesses that thread a known state.
-    #[inline]
-    pub fn from_state(state: u64) -> Self {
-        Self { state }
-    }
-
     /// Advance the LCG and return a uniformly-distributed `u32`. Bit
     /// equivalent to one step of `pcg_next`.
     #[inline]

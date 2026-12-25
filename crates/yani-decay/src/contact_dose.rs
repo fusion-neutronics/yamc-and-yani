@@ -123,7 +123,7 @@ struct LinearAttenuation {
 }
 
 impl LinearAttenuation {
-    /// mu_material at `energy` [eV], in 1/cm.
+    /// mu_material at `energy` \[eV\], in 1/cm.
     fn at(&self, energy: f64) -> f64 {
         self.terms
             .iter()

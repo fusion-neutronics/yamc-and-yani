@@ -325,9 +325,18 @@ pub(crate) fn walk_group(
             }
             None => xs_at(e),
         };
+        // A threshold reaction's cross section is zero right up to its first
+        // point, so a non-zero first value is a step and not a ramp from the
+        // group's lower edge. One without a threshold holds its first value
+        // below its grid.
+        let xs_below = if reaction.threshold_idx > 0 && offset.is_some_and(|k| start + k == 0) {
+            0.0
+        } else {
+            xs
+        };
         let phi = phi_at(e);
         let de = e - prev_e;
-        let mean = 0.5 * (prev_xs + xs);
+        let mean = 0.5 * (prev_xs + xs_below);
 
         // No `de <= 0.0` guard here, deliberately: `group_averaged_xs` never
         // had one, so a zero-width segment adds exactly `+0.0` and the sum is
@@ -340,7 +349,7 @@ pub(crate) fn walk_group(
                 // so the two averages differ only by the weight.
                 let w_prev = 1.0 / prev_e;
                 let w = 1.0 / e;
-                terms.lethargy_num += 0.5 * (prev_xs * w_prev + xs * w) * de;
+                terms.lethargy_num += 0.5 * (prev_xs * w_prev + xs_below * w) * de;
                 terms.lethargy_den += 0.5 * (w_prev + w) * de;
             }
             if shape.is_some() {
@@ -2198,6 +2207,16 @@ mod tests {
             avg_span > 0.0,
             "Spanning threshold should give non-zero average"
         );
+    }
+
+    /// A threshold reaction whose first value is not zero steps up there: the
+    /// group below that point holds none of it.
+    #[test]
+    fn a_non_zero_first_value_is_a_step_and_not_a_ramp() {
+        let mut rxn = flat_reaction((1e6, 2e6), 10.0, 17);
+        rxn.threshold_idx = 1;
+        let got = group_averaged_xs(&rxn, 0.0, 2e6);
+        assert!((got - 5.0).abs() < 1e-9, "half the group at 10 b: {got}");
     }
 
     #[test]

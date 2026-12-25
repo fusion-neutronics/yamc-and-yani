@@ -937,7 +937,7 @@ impl PyWeightWindowBounds {
             self.inner.num_voxels(),
             self.inner.survival_factor,
             self.inner.max_split,
-            self.inner.weight_floor,
+            yani_python::html_repr::num(self.inner.weight_floor),
         )
     }
 }

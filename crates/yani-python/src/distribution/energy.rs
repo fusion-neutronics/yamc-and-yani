@@ -53,7 +53,7 @@ impl PyDiscrete {
     /// Examples:
     ///     >>> import yamc
     ///     >>> # 14.06 MeV neutrons (D-T fusion)
-    ///     >>> energy_dist = yamc.Discrete([14.06e6], [1.0])
+    ///     >>> energy_dist = sources.Discrete([14.06e6], [1.0])
     #[new]
     pub fn new(energies: Vec<f64>, probabilities: Vec<f64>) -> PyResult<Self> {
         match Discrete::new(energies, probabilities) {
@@ -253,7 +253,7 @@ impl PyUniform {
     /// Examples:
     ///     >>> import yamc
     ///     >>> # Uniform distribution from 1 MeV to 20 MeV
-    ///     >>> energy_dist = yamc.Uniform(1e6, 20e6)
+    ///     >>> energy_dist = sources.Uniform(1e6, 20e6)
     #[new]
     pub fn new(low: f64, high: f64) -> PyResult<Self> {
         match Uniform::new(low, high) {
@@ -328,7 +328,7 @@ impl PyNormal {
     /// Examples:
     ///     >>> import yamc
     ///     >>> # Normal distribution centered at 14.06 MeV
-    ///     >>> energy_dist = yamc.Normal(14.06e6, 0.1e6)
+    ///     >>> energy_dist = sources.Normal(14.06e6, 0.1e6)
     #[new]
     pub fn new(mean: f64, standard_deviation: f64) -> PyResult<Self> {
         match Normal::new(mean, standard_deviation) {

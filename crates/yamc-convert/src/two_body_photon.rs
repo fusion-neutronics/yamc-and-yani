@@ -31,7 +31,7 @@
 //! emitted about twenty times more often across the neutron's path than
 //! along it, and ENDF/B-VIII.1's He3 one of -0.16 at 14 MeV. So the angular
 //! distribution is taken from the evaluation too, as a table per incident
-//! energy the evaluation gives, linear in the cosine to [`ANGLE_TOLERANCE`].
+//! energy the evaluation gives, linear in the cosine to `ANGLE_TOLERANCE`.
 //!
 //! It is written in the laboratory frame, where transport samples a photon's
 //! cosine. With LCT=2 the evaluation gives it in the centre of mass, which
@@ -217,7 +217,7 @@ fn centre_of_mass_speed(e: f64, awr: f64) -> f64 {
 
 /// The density `f` over the cosine, as a normalised table linear in between
 /// its points, which include `knots` and are added until a midpoint strays no
-/// more than [`ANGLE_TOLERANCE`] of the peak. A negative density, which a
+/// more than `ANGLE_TOLERANCE` of the peak. A negative density, which a
 /// truncated Legendre series can give, is taken as zero. `None` when it is
 /// nowhere positive.
 fn tabulate(f: impl Fn(f64) -> f64, knots: &[f64]) -> Option<Tabular> {

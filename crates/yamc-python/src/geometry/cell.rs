@@ -1,6 +1,7 @@
 use crate::geometry::PyRegion;
 use crate::material::PyMaterial;
 use pyo3::prelude::*;
+use pyo3::types::PyAny;
 use pyo3::types::PyDict;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yamc::geometry::cell::Cell;
@@ -87,14 +88,21 @@ impl Clone for PyCell {
 #[gen_stub_pymethods]
 #[pymethods]
 impl PyCell {
-    pub fn __repr__(&self) -> String {
+    pub fn __repr__(&self, py: Python<'_>) -> String {
         let id = self
             .inner
             .cell_id
             .map_or("None".to_string(), |id| id.to_string());
         let name = self.inner.name.as_deref().unwrap_or("None");
-        let has_material = self.py_material.is_some();
-        format!("Cell(id={id}, name={name}, material={has_material})")
+        // Its name, or that it has one: a void cell says None.
+        let material = match &self.py_material {
+            None => "None".to_string(),
+            Some(m) => match m.bind(py).try_borrow() {
+                Ok(m) => m.internal.name.clone().unwrap_or("unnamed".to_string()),
+                Err(_) => "unnamed".to_string(),
+            },
+        };
+        format!("Cell(id={id}, name={name}, material={material})")
     }
 
     /// Compute the distance to the closest surface from a point in a direction (if any)
@@ -142,10 +150,10 @@ impl PyCell {
     ///         cell: CSG cells or a CAD :class:`MeshGeometry`, each in its
     ///         own frame. The cell's surfaces still bound everything.
     #[new]
-    #[pyo3(signature = (region, id=None, name=None, material=None, volume=None, bodies=None))]
+    #[pyo3(signature = (region, *, id=None, name=None, material=None, volume=None, bodies=None))]
     pub fn new(
         py: Python<'_>,
-        region: PyRegion,
+        #[pyo3(from_py_with = cell_region)] region: PyRegion,
         id: Option<u32>,
         name: Option<String>,
         material: Option<Py<PyMaterial>>,
@@ -220,12 +228,6 @@ impl PyCell {
     #[getter]
     pub fn name(&self) -> Option<String> {
         self.inner.name.clone()
-    }
-
-    /// Set the cell's name label.
-    #[setter(name)]
-    pub fn set_name(&mut self, name: Option<String>) {
-        self.inner.name = name;
     }
 
     /// Material assigned to this cell.
@@ -512,4 +514,15 @@ impl BodyView {
             }
         }
     }
+}
+
+/// A cell's region, with the way to write one when a bare surface is given.
+fn cell_region(value: &Bound<'_, PyAny>) -> PyResult<PyRegion> {
+    if value.is_instance_of::<crate::geometry::PySurface>() {
+        return Err(pyo3::exceptions::PyTypeError::new_err(
+            "a cell's region is a side of a surface: use surface.below (inside) or \
+             surface.above (outside)",
+        ));
+    }
+    Ok(value.extract()?)
 }

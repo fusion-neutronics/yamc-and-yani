@@ -118,7 +118,7 @@ fn model(outside: Outside, mode: TrackingMode, max_lost: usize) -> Model {
     model
 }
 
-fn run(model: &mut Model) {
+fn run(model: &mut Model) -> Result<(), String> {
     model
         .simulate_transport(&TransportSettings {
             total_particles: Some(PARTICLES),
@@ -126,21 +126,15 @@ fn run(model: &mut Model) {
             threads: Some(1),
             ..Default::default()
         })
-        .unwrap();
+        .map(|_| ())
 }
 
 /// Run `model` expecting the `max_lost_particles` abort.
 fn assert_aborts(mut model: Model) {
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut model)));
-    let payload = result.expect_err("a model losing every escaping particle must abort");
-    let message = payload
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| payload.downcast_ref::<&str>().copied())
-        .unwrap_or_default();
+    let message = run(&mut model).expect_err("a model losing every escaping particle must stop");
     assert!(
         message.contains("Maximum lost particles exceeded (11 > 10)"),
-        "unexpected panic: {message}"
+        "unexpected error: {message}"
     );
 }
 
@@ -149,7 +143,7 @@ fn assert_aborts(mut model: Model) {
 /// out of the iron lands somewhere in the void first and is lost there.
 fn assert_lost_in_void_cell(mode: TrackingMode) {
     let mut model = model(Outside::UnboundedVoid, mode, usize::MAX);
-    run(&mut model);
+    run(&mut model).unwrap();
     // 5 cm of iron passes most 14 MeV neutrons.
     assert!(
         model.lost_particles.len() > PARTICLES / 4,
@@ -219,7 +213,7 @@ fn woodcock_flight_into_no_cell_is_lost() {
     }
     for mode in [TrackingMode::Woodcock, TrackingMode::Surface] {
         let mut model = model(Outside::NoCell, mode, usize::MAX);
-        run(&mut model);
+        run(&mut model).unwrap();
         assert!(
             model.lost_particles.len() > PARTICLES / 4,
             "{mode:?}: expected most of {PARTICLES} histories lost, got {}",
@@ -256,7 +250,7 @@ fn vacuum_boundary_loses_nothing() {
         TrackingMode::Hybrid,
     ] {
         let mut model = model(Outside::Vacuum, mode, 0);
-        run(&mut model);
+        run(&mut model).unwrap();
         assert!(
             model.lost_particles.is_empty(),
             "{mode:?}: lost {} particles",

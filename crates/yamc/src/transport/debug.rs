@@ -117,20 +117,6 @@ pub fn get_debug_counters() -> (u64, u64, u64, u64, u64, u64) {
         TOTAL_SCATTER_MT_OTHER.load(Ordering::Relaxed),
     )
 }
-/// Reset elastic scatter counters (for new simulations)
-#[cfg(feature = "debug_runtime")]
-pub fn reset_elastic_scatter_count() {
-    TOTAL_ELASTIC_COUNT.store(0, Ordering::Relaxed);
-    DEBUG_ELASTIC_COUNT.store(0, Ordering::Relaxed);
-    TOTAL_COLLISIONS.store(0, Ordering::Relaxed);
-    TOTAL_SCATTERING_REACTIONS.store(0, Ordering::Relaxed);
-    TOTAL_ABSORPTION_REACTIONS.store(0, Ordering::Relaxed);
-    TOTAL_FISSION_REACTIONS.store(0, Ordering::Relaxed);
-    TOTAL_SCATTER_MT2.store(0, Ordering::Relaxed);
-    TOTAL_SCATTER_MT_OTHER.store(0, Ordering::Relaxed);
-    // Reset the checked flag so env var is re-read
-    DEBUG_ELASTIC_CHECKED.store(false, Ordering::Relaxed);
-}
 // =============================================================================
 // Debug collision tracing for 2000-5000 eV energy range
 // Enabled by YAMC_DEBUG_COLLISION env var when compiled with debug_collision feature
@@ -237,11 +223,4 @@ pub(crate) fn log_scatter_result(particle_idx: usize, e_in: f64, e_out: f64, mt:
             particle_idx, mt, e_in, e_out, ratio
         );
     }
-}
-
-/// Reset collision debug counters
-#[cfg(feature = "debug_collision")]
-pub fn reset_collision_debug() {
-    DEBUG_COLLISION_COUNT.store(0, Ordering::Relaxed);
-    DEBUG_COLLISION_CHECKED.store(false, Ordering::Relaxed);
 }

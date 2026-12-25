@@ -371,7 +371,7 @@ impl Mixture {
 /// never nested.
 ///
 /// [`Uniform`] is not accepted, since nothing produces one here. It is folded
-/// into a [`Tabular`] by [`Uniform::to_tabular`] if a caller needs it combined.
+/// into a [`Tabular`] by `Uniform::to_tabular` if a caller needs it combined.
 pub fn combine_distributions(dists: &[Univariate], probs: &[f64]) -> Result<Univariate> {
     if dists.len() != probs.len() {
         return Err(Error::Mismatched {

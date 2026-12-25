@@ -13,7 +13,7 @@
 //! context whose job runs past its watchdog (10 s for amdgpu, 2 s for the
 //! default Windows TDR), so each dispatch is sized to take about
 //! [`TARGET_DISPATCH_SECS`]: the first from what the run's previous launches
-//! of the same kernel achieved ([`FIRST_SLICE`] in its first launch), the rest
+//! of the same kernel achieved (`FIRST_SLICE` in its first launch), the rest
 //! from the rate the last slice measured. A
 //! launch of short histories goes in one dispatch; a launch of long ones goes
 //! in several, and the results are the same either way.
@@ -50,7 +50,7 @@ pub static NEUTRON_SLICE: AtomicUsize = AtomicUsize::new(FIRST_SLICE);
 /// The slice size the photon transport kernel last settled on.
 pub static PHOTON_SLICE: AtomicUsize = AtomicUsize::new(FIRST_SLICE);
 
-/// Start the next run's kernels from [`FIRST_SLICE`] again. A slice learned
+/// Start the next run's kernels from `FIRST_SLICE` again. A slice learned
 /// on one model says nothing about another's histories: a model whose
 /// histories end quickly teaches a slice that takes a model of long ones far
 /// past the watchdog on its first dispatch (a thin beryllium sphere before a

@@ -328,10 +328,10 @@ pub(crate) fn find_or_lose_cell(
 
 /// Record a lost-particle event when cell-finding fails for `particle`'s
 /// position (geometry gap). Pushes a `LostParticle` to the per-batch list,
-/// increments the atomic counter, kills the particle, and panics if the
-/// `max_lost` budget is exceeded.
+/// increments the atomic counter and kills the particle. The run stops at the
+/// end of the chunk once the count passes `max_lost` ([`too_many_lost`]).
 ///
-/// Extracted from the inner transport loop in [`Model::simulate`] as part
+/// Extracted from the inner transport loop in `Model::simulate` as part
 /// of the GPU-prep work -- the eventual WGSL kernel will need a
 /// self-contained "transport one particle" entry-point with no closures
 /// over outer scope, and this is the cold-path bookkeeping piece of that.
@@ -359,30 +359,33 @@ pub(crate) fn handle_lost_particle(
         last_cell_name: prev_cell.and_then(|c| c.name.clone()),
         surface_id: yamc_particle::particle::surface_id_to_option(particle.last_surface_id),
     };
-    lost.print_diagnostic();
-
-    let count = lost_particle_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-    lost_particles_collected
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .push(lost);
-
     particle.alive = false;
 
-    if count > max_lost {
-        panic!(
-            "Maximum lost particles exceeded ({count} > {max_lost}). \
-             Most often this means the outermost surface of the geometry \
-             does not have `boundary='vacuum'` -- particles that escape \
-             the geometry (or reach an unbounded cell with no surface \
-             ahead) have nowhere to terminate, so they are flagged \
-             as lost. Set `boundary='vacuum'` on the outer surface, fix \
-             any gaps between cells (the lost particle diagnostics above \
-             show where each particle was last located), or pass \
-             `max_lost_particles=` to `Model(...)` if leakage is \
-             expected and acceptable."
-        );
+    // The first one is printed; `Model::lost_particles` holds the rest, up to
+    // the one that stops the run.
+    let count = lost_particle_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if count == 1 {
+        eprintln!("WARNING: {}", lost.diagnostic());
     }
+    if count <= max_lost.saturating_add(1) {
+        lost_particles_collected
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(lost);
+    }
+}
+
+/// The error of a run that lost more than `max` particles.
+pub(crate) fn too_many_lost(count: u64, max: usize) -> String {
+    format!(
+        "Maximum lost particles exceeded ({count} > {max}). Most often this means the \
+         outermost surface of the geometry does not have `boundary='vacuum'` -- particles \
+         that escape the geometry (or reach an unbounded cell with no surface ahead) have \
+         nowhere to terminate, so they are flagged as lost. Set `boundary='vacuum'` on the \
+         outer surface, fix any gaps between cells (`model.lost_particles` holds where each \
+         particle was last located), or pass `max_lost_particles=` to `Model(...)` if \
+         leakage is expected and acceptable."
+    )
 }
 
 /// Record a particle that is inside `cell_index` but has nothing ahead

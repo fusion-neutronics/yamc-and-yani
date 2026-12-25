@@ -16,7 +16,7 @@ use yamc_tallies::RegularRectangularMesh;
 
 thread_local! {
     /// Whether [`WeightWindowBounds`]' bounds and lobes serialize as the
-    /// digest of their raw bytes (see [`digesting_arrays`]).
+    /// digest of their raw bytes (see `digesting_arrays`).
     static DIGEST_ARRAYS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -72,7 +72,7 @@ fn digest_f64s(values: impl IntoIterator<Item = f64>) -> String {
 }
 
 /// Serializes bounds as numbers, or as their digest inside
-/// [`digesting_arrays`].
+/// `digesting_arrays`.
 fn f64s_or_digest<S: serde::Serializer>(values: &[f64], s: S) -> Result<S::Ok, S::Error> {
     if DIGEST_ARRAYS.with(std::cell::Cell::get) {
         s.serialize_str(&digest_f64s(values.iter().copied()))
@@ -82,7 +82,7 @@ fn f64s_or_digest<S: serde::Serializer>(values: &[f64], s: S) -> Result<S::Ok, S
 }
 
 /// Serializes direction lobes as they are, or as their digest inside
-/// [`digesting_arrays`]: per bin a 0 without a lobe, else a 1 and the lobe's
+/// `digesting_arrays`: per bin a 0 without a lobe, else a 1 and the lobe's
 /// mean, concentration, scale and share, after the number of bins.
 fn lobes_or_digest<S: serde::Serializer>(
     lobes: &Option<Vec<Option<DirectionLobe>>>,
@@ -868,7 +868,7 @@ impl WeightWindowBounds {
     /// provenance, so its results can be traced to the windows behind them;
     /// saving the windows to Arrow and loading them back keeps it. The
     /// bounds and lobes enter as the digest of their raw bytes (see
-    /// [`digesting_arrays`]), so it costs a pass over them rather than
+    /// `digesting_arrays`), so it costs a pass over them rather than
     /// writing every number as text.
     pub fn fingerprint(&self) -> String {
         use sha2::{Digest, Sha256};

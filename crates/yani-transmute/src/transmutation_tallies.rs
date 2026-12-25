@@ -193,7 +193,7 @@ impl IsomerTally {
 /// per track segment, and nothing at all in a material with no fissionable
 /// nuclide.
 struct FissionYieldChannel {
-    /// Tabulated incident energies [eV], ascending. Positionally identical to
+    /// Tabulated incident energies \[eV\], ascending. Positionally identical to
     /// the nuclide's `FissionYieldSet::yields`, which is what the resulting
     /// weights index into.
     energies: Vec<f64>,
@@ -411,7 +411,7 @@ pub struct TransmutationTallies {
     /// for a whole material, the material of its cell for a region of a
     /// [`RegionSplit`].
     sources: HashMap<u32, u32>,
-    /// Union grid [eV] of a base log-spaced spectrum grid and every moment
+    /// Union grid \[eV\] of a base log-spaced spectrum grid and every moment
     /// curve's breakpoints, sorted and deduplicated. Between consecutive edges
     /// every curve is linear, so two flux moments per bin reconstruct each
     /// curve's `sum(sigma(E_i)*TL_i)` exactly; the extra base edges only
@@ -514,7 +514,7 @@ fn build_union_grid(curves: &[MomentCurve]) -> Vec<f64> {
 /// small, coarse enough to cost one 10-level binary search per track segment.
 const SPECTRUM_BINS_PER_DECADE: usize = 50;
 
-/// The base energy grid [eV] merged into the moment grid, so a flux spectrum
+/// The base energy grid \[eV\] merged into the moment grid, so a flux spectrum
 /// exists whether or not a branching overlay does.
 ///
 /// Log spaced from 1e-5 eV to 30 MeV, prefixed with zero: energies below the
