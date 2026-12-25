@@ -2212,34 +2212,12 @@ fn constituent_is_discrete_level(reaction: &Reaction) -> bool {
         .unwrap_or(false)
 }
 
-/// Per-history budget on weight-window split copies. Splitting stops once a
-/// source history holds this many more copies than weight-window roulette has
-/// killed (see `ParticleBank::ww_budget_used`), leaving further particles
-/// intact (their weight conserved) rather than growing the population without
-/// bound. Counting the copies held, not every copy made, lets a history that
-/// splits on the way in and is rouletted on the way back keep splitting where
-/// it is still too heavy. This caps the cost of a deep, heavily-splitting history while
-/// keeping tallies unbiased: unlike a hard per-history particle cap (which
-/// dropped still-queued split particles and destroyed their weight, biasing
-/// DeGVR flux low), the budget never discards a particle -- the bank always
-/// drains -- it only limits how many extra copies deep penetration spawns.
-pub(crate) const WW_SPLIT_BUDGET_PER_HISTORY: usize = 10_000;
-
-/// Most weight-window split copies one source history makes in all. The copies
-/// it holds do not bound the copies it makes: where splitting and roulette keep
-/// pace, a history makes copies without end inside the budget above, and one
-/// thread can fly it for an hour while the others wait at the end of the run.
-/// Past this it splits no more, as past the budget: its particles go on whole.
-/// Above what histories were seen to make under windows that follow the flux
-/// (at most 44,000 in the cases of `tools/vr_suite` and 600,000 in 71,000
-/// histories of its full-density tokamak), and at most minutes of one thread.
-pub(crate) const WW_SPLIT_COPIES_PER_HISTORY: usize = 1_000_000;
-
 /// Weight-window split copies `bank`'s history may still make: what is left of
 /// the budget on the copies it holds, and of the limit on those it makes.
 pub(crate) fn ww_split_budget_left(bank: &ParticleBank) -> u64 {
-    let held = WW_SPLIT_BUDGET_PER_HISTORY.saturating_sub(bank.ww_budget_used());
-    let made = WW_SPLIT_COPIES_PER_HISTORY.saturating_sub(bank.ww_splits());
+    let limits = bank.split_limits();
+    let held = limits.held.saturating_sub(bank.ww_budget_used());
+    let made = limits.made.saturating_sub(bank.ww_splits());
     held.min(made) as u64
 }
 
@@ -3750,6 +3728,9 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
 mod tests {
     use super::*;
     use yamc_particle::particle::Particle;
+    use yamc_physics::util::bank::{
+        SplitLimits, WW_SPLIT_BUDGET_PER_HISTORY, WW_SPLIT_COPIES_PER_HISTORY,
+    };
 
     #[test]
     fn reflect_mirrors_the_normal_component_and_keeps_a_unit_direction() {
@@ -4645,6 +4626,25 @@ mod tests {
         assert_eq!(hit(100.0, inside, &mut churning).weight, 100.0);
         churning.finish_history(1);
         assert_eq!(churning.ww_counts().histories_at_split_budget, 1);
+
+        // A bank with tighter limits stops at those, on every history.
+        let limits = SplitLimits { held: 20, made: 50 };
+        let mut limited = ParticleBank::new().with_split_limits(limits);
+        for _ in 0..2 {
+            limited.clear();
+            for _ in 0..5 {
+                hit(100.0, inside, &mut limited);
+            }
+            assert_eq!(limited.ww_splits(), limits.held);
+            for _ in 0..10 {
+                while limited.pop_particle().is_some() {
+                    limited.record_ww_roulette(false);
+                }
+                hit(100.0, inside, &mut limited);
+            }
+            assert_eq!(limited.ww_splits(), limits.made);
+            assert_eq!(hit(100.0, inside, &mut limited).weight, 100.0);
+        }
 
         // Merging adds the counts and keeps the larger maxima.
         let mut total = c;

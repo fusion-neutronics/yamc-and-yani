@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use yamc_nuclide::config::ChainUse;
 use yamc_physics::gpu::flat::inelastic_flat::InelasticFlatCache;
-use yamc_physics::util::bank::{ParticleBank, WeightWindowCounts};
+use yamc_physics::util::bank::{ParticleBank, SplitLimits, WeightWindowCounts};
 use yamc_source::distribution::mesh::{SourceDomain, DOMAIN_CHECK_TRIES, MAX_DOMAIN_TRIES};
 
 /// Source particles [`Model::check_source_in_geometry`] samples before a run.
@@ -550,6 +550,10 @@ pub struct Model {
     /// [`crate::transport::TransportCtx::photon_sight_from_neighbours`]).
     #[serde(skip)]
     pub generation_pass: bool,
+    /// How far the weight windows may split one history: a density ramp's
+    /// passes may split less than a run does (see [`DENSITY_RAMP_SPLIT_LIMITS`]).
+    #[serde(skip)]
+    pub split_limits: SplitLimits,
     #[serde(skip)]
     pub lost_particles: Vec<crate::util::lost_particle::LostParticle>,
     /// Precision-based stopping criteria. When non-empty, the transport loop
@@ -833,6 +837,7 @@ impl Model {
             last_weight_window_findings: Vec::new(),
             generation_tally_estimates: Vec::new(),
             generation_pass: false,
+            split_limits: SplitLimits::default(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         }
@@ -875,6 +880,7 @@ impl Model {
             last_weight_window_findings: Vec::new(),
             generation_tally_estimates: Vec::new(),
             generation_pass: false,
+            split_limits: SplitLimits::default(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         }
@@ -3126,6 +3132,9 @@ impl Model {
     /// stops before it resolves the deep bins. The report is the last
     /// pass's, with the first generation's flux passes, mesh and the ramp
     /// (`density_ramp`).
+    ///
+    /// These passes split a history less than a run does where time bounds
+    /// them (see [`density_ramp_split_limits`]).
     fn generate_weight_windows_by_density_ramp(
         &self,
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
@@ -3192,13 +3201,12 @@ impl Model {
                 keep_guide: true,
                 ..ImportancePlan::default()
             };
-            let scaled;
-            let model = if d < 1.0 {
-                scaled = self.scaled_density_copy(d)?;
-                &scaled
+            let mut model = if d < 1.0 {
+                self.scaled_density_copy(d)?
             } else {
-                self
+                self.clone()
             };
+            model.split_limits = density_ramp_split_limits(settings);
             let (next, report, _) =
                 model.generate_weight_windows_crediting(&chosen, &step, relative_error, &plan)?;
             ramp.push((
@@ -6092,7 +6100,8 @@ impl Model {
                                 let tracker = T::new_with_selection(selection.clone());
                                 let neighbor_lists = NeighborLists::new(self.geometry.num_cells());
                                 (
-                                    ParticleBank::with_capacity(64),
+                                    ParticleBank::with_capacity(64)
+                                        .with_split_limits(self.split_limits),
                                     FastRng::new(0),
                                     tracker,
                                     neighbor_lists,
@@ -6243,7 +6252,7 @@ impl Model {
                                 let mut particles_processed: usize = 0;
                                 // Last-resort ceiling on the per-history population.
                                 // Weight-window splitting is bounded by a per-history
-                                // split budget (WW_SPLIT_BUDGET_PER_HISTORY in transport),
+                                // split budget (`Model::split_limits`),
                                 // which stops splitting while leaving particles intact
                                 // (weight conserved), so the bank drains well below this
                                 // ceiling. Reaching it means the history is not draining
@@ -7194,7 +7203,7 @@ impl Model {
         // What the weight windows did, summed over ranks so every rank holds
         // the run's totals.
         let mut ww_counts = sum_weight_window_counts(&mpi_ctx, &ww_counts);
-        ww_counts.split_budget = crate::transport::WW_SPLIT_BUDGET_PER_HISTORY as u64;
+        ww_counts.split_budget = self.split_limits.held as u64;
         // A shutdown dose run's own windows count as the model's would; a
         // generation's passes run under stand-ins, which are counted (what a
         // pass's history costs) but not checked.
@@ -8500,6 +8509,36 @@ pub const DENSITY_RAMP_START_OPTICAL_DEPTH: f64 = 30.0;
 /// it right at full density with no pass there.
 pub const DENSITY_RAMP_MAX_STEP: f64 = 2.5;
 
+/// How far the guided passes of a density ramp may split one history, where
+/// time bounds them (see [`density_ramp_split_limits`]). A guide
+/// carried up in density is wrong in places, and under a run's limits a few
+/// histories there split until they have used the pass's time: the pass then
+/// flies too few histories to correct the guide, and the windows it leaves
+/// make every later history as dear. On the full-density tokamak of
+/// `tools/vr_suite`, 45 minute generations flew 2,600 to 39,000 histories in
+/// their last pass under a run's limits and gave windows that cost 160 to
+/// 2,200 particles a history; under these, 62,000 to 216,000 histories and 88
+/// to 157 particles (four seeds each).
+pub const DENSITY_RAMP_SPLIT_LIMITS: SplitLimits = SplitLimits {
+    held: 1_000,
+    made: 30_000,
+};
+
+/// How far a density ramp's guided passes may split one history under
+/// `settings`: [`DENSITY_RAMP_SPLIT_LIMITS`] where time bounds them, a run's
+/// limits where only a number of histories does. A pass of a fixed number of
+/// histories flies no more of them for the time the tighter limits save, and
+/// learns less from each: on a 5 m aluminium rod (16 seeds), windows from
+/// 4,000 histories a pass came out about 0.7 times as efficient under them,
+/// and windows from a 20 s generation about 3 times as efficient.
+fn density_ramp_split_limits(settings: &TransportSettings) -> SplitLimits {
+    if settings.max_runtime.is_none() && settings.total_particles.is_some() {
+        SplitLimits::default()
+    } else {
+        DENSITY_RAMP_SPLIT_LIMITS
+    }
+}
+
 /// The share of a density ramp's time budget its first generation takes; the
 /// passes at the higher densities share the rest in proportion to their
 /// densities, a history costing more the denser the model.
@@ -9609,6 +9648,23 @@ mod tests {
         assert!((steps[0] / steps[1] - 1.0).abs() < 1e-9, "{steps:?}");
         // Just past the threshold, one step.
         assert_eq!(density_ramp(60.0), vec![0.5, 1.0]);
+    }
+
+    #[test]
+    fn a_density_ramp_splits_less_only_where_time_bounds_it() {
+        let limits = |total_particles, max_runtime| {
+            density_ramp_split_limits(&TransportSettings {
+                total_particles,
+                max_runtime,
+                ..TransportSettings::default()
+            })
+        };
+        assert_eq!(limits(None, Some(60.0)), DENSITY_RAMP_SPLIT_LIMITS);
+        assert_eq!(limits(Some(1_000), Some(60.0)), DENSITY_RAMP_SPLIT_LIMITS);
+        // A relative error alone: each pass runs a multiple of the first
+        // generation's time.
+        assert_eq!(limits(None, None), DENSITY_RAMP_SPLIT_LIMITS);
+        assert_eq!(limits(Some(1_000), None), SplitLimits::default());
     }
 
     #[test]

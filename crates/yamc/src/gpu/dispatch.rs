@@ -1185,7 +1185,7 @@ fn with_windows(
         survival_factor: w.survival_factor,
         max_split: w.max_split,
         weight_floor: w.weight_floor,
-        split_budget: crate::transport::WW_SPLIT_BUDGET_PER_HISTORY as u32,
+        split_budget: yamc_physics::util::bank::WW_SPLIT_BUDGET_PER_HISTORY as u32,
     })
 }
 

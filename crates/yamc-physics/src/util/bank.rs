@@ -14,6 +14,49 @@ pub const DEFAULT_CAPACITY: usize = 1000;
 /// [`ParticleBank::past_drain_ceiling`]).
 pub const MAX_PARTICLES_PER_LINEAGE: usize = 50_000;
 
+/// Per-history budget on weight-window split copies. Splitting stops once a
+/// source history holds this many more copies than weight-window roulette has
+/// killed (see [`ParticleBank::ww_budget_used`]), leaving further particles
+/// intact (their weight conserved) rather than growing the population without
+/// bound. Counting the copies held, not every copy made, lets a history that
+/// splits on the way in and is rouletted on the way back keep splitting where
+/// it is still too heavy. This caps the cost of a deep, heavily-splitting history while
+/// keeping tallies unbiased: unlike a hard per-history particle cap (which
+/// dropped still-queued split particles and destroyed their weight, biasing
+/// DeGVR flux low), the budget never discards a particle -- the bank always
+/// drains -- it only limits how many extra copies deep penetration spawns.
+pub const WW_SPLIT_BUDGET_PER_HISTORY: usize = 10_000;
+
+/// Most weight-window split copies one source history makes in all. The copies
+/// it holds do not bound the copies it makes: where splitting and roulette keep
+/// pace, a history makes copies without end inside the budget above, and one
+/// thread can fly it for an hour while the others wait at the end of the run.
+/// Past this it splits no more, as past the budget: its particles go on whole.
+/// Above what histories were seen to make under windows that follow the flux
+/// (at most 44,000 in the cases of `tools/vr_suite` and 600,000 in 71,000
+/// histories of its full-density tokamak), and at most minutes of one thread.
+pub const WW_SPLIT_COPIES_PER_HISTORY: usize = 1_000_000;
+
+/// How far weight windows may split one source history: past either limit its
+/// particles go on whole, so no limit biases a tally.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SplitLimits {
+    /// Split copies a history may hold (see [`WW_SPLIT_BUDGET_PER_HISTORY`]).
+    pub held: usize,
+    /// Split copies a history may make in all (see
+    /// [`WW_SPLIT_COPIES_PER_HISTORY`]).
+    pub made: usize,
+}
+
+impl Default for SplitLimits {
+    fn default() -> Self {
+        SplitLimits {
+            held: WW_SPLIT_BUDGET_PER_HISTORY,
+            made: WW_SPLIT_COPIES_PER_HISTORY,
+        }
+    }
+}
+
 /// What the weight windows did over a run: summed over histories by
 /// [`ParticleBank::finish_history`] and over threads (and MPI ranks) by
 /// [`WeightWindowCounts::merge`]. Window counts cover collisions of particle
@@ -149,6 +192,9 @@ pub struct ParticleBank {
     /// too heavy, while the population the windows add stays bounded. Reset by
     /// [`ParticleBank::clear`].
     ww_budget_used: usize,
+    /// How far the windows may split each history. Not reset by
+    /// [`ParticleBank::clear`].
+    split_limits: SplitLimits,
     /// Cumulative count of fission neutrons produced during the current
     /// history, across every generation of its chain. Unlike
     /// [`ww_splits`](Self::ww_splits) it bounds nothing: the guard against a
@@ -192,11 +238,24 @@ impl ParticleBank {
             walk_configuration: 0,
             ww_splits: 0,
             ww_budget_used: 0,
+            split_limits: SplitLimits::default(),
             fission_progeny: 0,
             extra_lineages: 0,
             ww_cut: 0,
             ww_counts: WeightWindowCounts::default(),
         }
+    }
+
+    /// This bank with `limits` on how far the windows may split a history.
+    pub fn with_split_limits(mut self, limits: SplitLimits) -> Self {
+        self.split_limits = limits;
+        self
+    }
+
+    /// How far the windows may split each history.
+    #[inline]
+    pub fn split_limits(&self) -> SplitLimits {
+        self.split_limits
     }
 
     /// Weight-window split copies created so far this history.
