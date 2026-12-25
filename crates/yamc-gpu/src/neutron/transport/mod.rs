@@ -302,9 +302,10 @@ pub const COL_COARSE_N: u32 = 1;
 /// Base into `permt_meta` ROWS for this material's FIRST slab (sparse per-MT
 /// storage). Equals `nuc_off * MT_INELASTIC_COUNT` (the material's
 /// first slab's global (slab, slot) row base). The kernel derives (slab `s`,
-/// slot) 's permt row as `COL_COARSE_MT_BASE + (s - nuc_off) * MT_INELASTIC_COUNT
-/// + slot`, which reduces to the global `s * MT_INELASTIC_COUNT + slot` (the same
-/// ordering as `q_inelastic_per_mt`). The per-MT XS / yield are sparse (see
+/// slot) 's permt row as
+/// `COL_COARSE_MT_BASE + (s - nuc_off) * MT_INELASTIC_COUNT + slot`, which
+/// reduces to the global `s * MT_INELASTIC_COUNT + slot` (the same ordering as
+/// `q_inelastic_per_mt`). The per-MT XS / yield are sparse (see
 /// `PERMT_META_COLS`), keyed off `permt_meta`, not off a per-material element
 /// base.
 pub const COL_COARSE_MT_BASE: u32 = 2;
