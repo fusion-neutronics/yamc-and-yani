@@ -22,8 +22,8 @@ The first-wall spectrum is the one assumed in
 [the contact dose example](first_wall_contact_dose.md): a coarse histogram of a
 14 MeV peak above a scattered tail. For a real machine it comes from a
 transport calculation, which
-[yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) does with its
-[flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
+[yamc](https://fusion-energy.github.io/yamc-and-yani/yamc/) does with its
+[flux spectrum tally](https://fusion-energy.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
 Eurofer97 comes from [`yani.materials.fusion`](../usage.md#materials), by mass with iron the balance and the
 impurities at their specified maxima.
 

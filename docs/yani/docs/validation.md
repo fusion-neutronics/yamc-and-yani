@@ -88,7 +88,7 @@ Stated here so it cannot be mistaken for coverage that exists.
   [Nuclear-data uncertainty](usage.md#nuclear-data-uncertainty).
 
 If you know of an open, reproducible benchmark that is not covered,
-[raise an issue](https://github.com/fusion-neutronics/yamc-and-yani/issues)
+[raise an issue](https://github.com/fusion-energy/yamc-and-yani/issues)
 and it will be added.
 
 ## Reproducing it

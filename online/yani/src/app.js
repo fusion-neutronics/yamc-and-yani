@@ -1370,7 +1370,7 @@ async function showMode(mode) {
   if (!/^https?:$/.test(location.protocol)) {
     scriptUnavailable(
       "The Python tab runs on Pyodide, which a page opened from a file cannot start. " +
-      "It works on https://fusion-neutronics.github.io/yamc-and-yani/yani-online/, or on a copy served over http.");
+      "It works on https://fusion-energy.github.io/yamc-and-yani/yani-online/, or on a copy served over http.");
     return null;
   }
   $("script-mode").hidden = false;

@@ -33,7 +33,7 @@ node build.mjs --wheel ../../packages/yani/dist/yani-<version>-cp310-abi3-pyemsc
 
 The published page is built by the release run in `ci-python.yml`, after the
 wheels are on PyPI, and deployed with the docs to
-`https://fusion-neutronics.github.io/yamc-and-yani/yani-online/`.
+`https://fusion-energy.github.io/yamc-and-yani/yani-online/`.
 
 `dist/index.html` is the result: **one self-contained file**, currently 7.14 MB,
 with the solver, the plotting library and the page inlined. It opens from

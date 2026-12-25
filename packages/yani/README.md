@@ -6,8 +6,8 @@ contact dose, decay photon spectra and displacement damage (dpa) out. One call
 can solve many materials at once, such as the cells of a mesh, and the result
 can be checked against regulatory clearance and disposal limits.
 
-[Try it online](https://fusion-neutronics.github.io/yamc-and-yani/yani-online/) 🌐 |
-[Documentation](https://fusion-neutronics.github.io/yamc-and-yani/yani/) 📝 |
+[Try it online](https://fusion-energy.github.io/yamc-and-yani/yani-online/) 🌐 |
+[Documentation](https://fusion-energy.github.io/yamc-and-yani/yani/) 📝 |
 [Validation](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/) 📊 |
 [PyPI](https://pypi.org/project/yani/) 🐍
 
@@ -68,15 +68,15 @@ external toolchain.
 ## Getting the spectrum
 
 If you do not have a neutron spectrum for the material yet,
-[YAMC](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) computes one by Monte Carlo
+[YAMC](https://fusion-energy.github.io/yamc-and-yani/yamc/) computes one by Monte Carlo
 transport through your geometry. It uses the same materials, schedules and
 nuclear data, and can run the transmutation coupled to the transport.
 
 ## Getting help
 
 - **Questions** about installing or using yani, or about a result: ask on
-  [GitHub Discussions](https://github.com/fusion-neutronics/yamc-and-yani/discussions).
-- **Bugs and feature requests**: [raise an issue](https://github.com/fusion-neutronics/yamc-and-yani/issues).
+  [GitHub Discussions](https://github.com/fusion-energy/yamc-and-yani/discussions).
+- **Bugs and feature requests**: [raise an issue](https://github.com/fusion-energy/yamc-and-yani/issues).
   For a bug, include a short script that reproduces it and the version you ran.
 
 ## Licence

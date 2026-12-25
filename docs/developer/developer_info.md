@@ -5,7 +5,7 @@ This guide shows how to clone, build, test, and generate documentation for the p
 ## 1. Clone the Repository
 
 ```bash
-git clone https://github.com/fusion-neutronics/yamc-and-yani.git
+git clone https://github.com/fusion-energy/yamc-and-yani.git
 cd yamc-and-yani
 ```
 
@@ -147,7 +147,7 @@ list them. Both are defined in `packages/yamc/pyproject.toml`, and CI installs
 each wheel with `[test]`, so a new test dependency is added there and nowhere
 else. yani has the same two extras (`packages/yani[test]`, `packages/yani[dev]`).
 
-For an MPI-enabled build (which requires the `mpi` cargo feature and a local MPI install), see the [installation guide](https://fusion-neutronics.github.io/yamc-and-yani/yamc/installation/).
+For an MPI-enabled build (which requires the `mpi` cargo feature and a local MPI install), see the [installation guide](https://fusion-energy.github.io/yamc-and-yani/yamc/installation/).
 
 > You can also build the extension directly with [maturin](https://www.maturin.rs/) from inside the package directory (for example `cd packages/yamc && maturin develop`, or `maturin build` to produce a standalone abi3 wheel) if you want finer control over the cargo features or build profile. maturin has no flag that points at a pyproject, its `-m` takes a Cargo manifest, so the package directory has to be the working directory. See the [maturin documentation](https://www.maturin.rs/) for details.
 

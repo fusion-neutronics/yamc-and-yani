@@ -21,8 +21,8 @@ pip install yani matplotlib
 The first-wall spectrum is the one assumed in
 [the contact dose example](first_wall_contact_dose.md). For a real machine it
 comes from a transport calculation, which
-[yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) does with its
-[flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
+[yamc](https://fusion-energy.github.io/yamc-and-yani/yamc/) does with its
+[flux spectrum tally](https://fusion-energy.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
 Eurofer97 is given by mass at its specified composition, with niobium and
 cobalt set per case and iron the balance:
 

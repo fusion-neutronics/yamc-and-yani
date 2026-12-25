@@ -4,8 +4,8 @@ Source, documentation and releases for two fusion neutronics codes:
 
 | code | what it does | PyPI | docs | try it |
 |---|---|---|---|---|
-| **yamc** | Monte Carlo neutron and photon transport, with transport-coupled transmutation and shutdown dose | [`yamc`](https://pypi.org/project/yamc/) | [docs](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) | [online](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/) |
-| **yani** | nuclide inventory: transmutation and activation from a material, a schedule and a spectrum | [`yani`](https://pypi.org/project/yani/) | [docs](https://fusion-neutronics.github.io/yamc-and-yani/yani/) | [online](https://fusion-neutronics.github.io/yamc-and-yani/yani-online/) |
+| **yamc** | Monte Carlo neutron and photon transport, with transport-coupled transmutation and shutdown dose | [`yamc`](https://pypi.org/project/yamc/) | [docs](https://fusion-energy.github.io/yamc-and-yani/yamc/) | [online](https://fusion-energy.github.io/yamc-and-yani/yamc-online/) |
+| **yani** | nuclide inventory: transmutation and activation from a material, a schedule and a spectrum | [`yani`](https://pypi.org/project/yani/) | [docs](https://fusion-energy.github.io/yamc-and-yani/yani/) | [online](https://fusion-energy.github.io/yamc-and-yani/yani-online/) |
 
 ```bash
 pip install yamc   # or: pip install yani
@@ -55,8 +55,8 @@ builds, the wasm blobs and the release procedure, are in
 ## Getting help
 
 - **Questions** about installing or using yamc or yani, or about a result: ask on
-  [GitHub Discussions](https://github.com/fusion-neutronics/yamc-and-yani/discussions).
-- **Bugs and feature requests**: [raise an issue](https://github.com/fusion-neutronics/yamc-and-yani/issues).
+  [GitHub Discussions](https://github.com/fusion-energy/yamc-and-yani/discussions).
+- **Bugs and feature requests**: [raise an issue](https://github.com/fusion-energy/yamc-and-yani/issues).
   For a bug, include a short script that reproduces it and the version you ran.
 
 ## Licence

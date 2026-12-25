@@ -42,7 +42,7 @@ site marks every result whose grade moved since the release before.
   electrons differently.
 
 If you know of an open, reproducible benchmark that is not covered,
-[raise an issue](https://github.com/fusion-neutronics/yamc-and-yani/issues).
+[raise an issue](https://github.com/fusion-energy/yamc-and-yani/issues).
 
 ## Reproducing it
 

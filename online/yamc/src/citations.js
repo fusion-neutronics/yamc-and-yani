@@ -4,7 +4,7 @@
 // Every result a run produces rests on evaluated libraries, and their
 // evaluators ask to be cited wherever their data is used. The credits are
 // copied from the table yamc and yani carry
-// (fusion-neutronics/yamc-and-yani, crates/yamc-nuclide/src/storage/credits.rs),
+// (fusion-energy/yamc-and-yani, crates/yamc-nuclide/src/storage/credits.rs),
 // which also writes them into each release's NOTICE.md and each run's
 // `data_releases`. Change a reference there and here together. yani-online
 // carries the same credits in src/libraries.js.
