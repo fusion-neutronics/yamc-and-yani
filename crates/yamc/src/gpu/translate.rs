@@ -1274,245 +1274,20 @@ fn translate_materials(
         // if no cell_to_material entry references one. The cell-side
         // validation already requires cell.material_idx, so if we get
         // here something is structurally off.
-        return Ok(TranslatedMaterials {
-            log_energy_grid: Vec::new(),
-            coarse_log_energy_grid: Vec::new(),
-            coarse_meta: Vec::new(),
-            fine_log_energy_grid: Vec::new(),
-            fine_meta: Vec::new(),
-            xs_elastic_per_material: Vec::new(),
-            xs_absorption_per_material: Vec::new(),
-            xs_inelastic_per_material: Vec::new(),
-            xs_inelastic_per_mt_sparse: Vec::new(),
-            permt_meta: Vec::new(),
-            xs_fission_per_material: Vec::new(),
-            nu_bar_per_material: Vec::new(),
-            beta_delayed_per_material: Vec::new(),
-            fission_a_per_material: Vec::new(),
-            fission_b_per_material: Vec::new(),
-            fission_eout_kind_per_material: Vec::new(),
-            fission_eout_n_energies_per_material: Vec::new(),
-            fission_eout_ae_offset: Vec::new(),
-            fission_eout_energy_grid_per_material: Vec::new(),
-            fission_eout_n_x_per_material: Vec::new(),
-            fission_eout_x_offset: Vec::new(),
-            fission_eout_x_per_material: Vec::new(),
-            fission_eout_cdf_per_material: Vec::new(),
-            fission_eout_p_per_material: Vec::new(),
-            fission_eout_interp_per_material: Vec::new(),
-            target_mass_per_material: Vec::new(),
-            q_inelastic_per_mt: Vec::new(),
-            yield_per_mt_sparse: Vec::new(),
-            angle_n_energies: Vec::new(),
-            angle_ae_offset: Vec::new(),
-            angle_energy_grid: Vec::new(),
-            angle_n_mu: Vec::new(),
-            angle_mu_offset: Vec::new(),
-            angle_mu: Vec::new(),
-            angle_cdf: Vec::new(),
-            angle_pdf: Vec::new(),
-            angle_interp: Vec::new(),
-            eout_kind: Vec::new(),
-            eout_n_energies: Vec::new(),
-            eout_ae_offset: Vec::new(),
-            eout_histogram_interp: Vec::new(),
-            eout_energy_grid: Vec::new(),
-            eout_n_x: Vec::new(),
-            eout_x_offset: Vec::new(),
-            eout_x: Vec::new(),
-            eout_p: Vec::new(),
-            eout_cdf: Vec::new(),
-            eout_interp: Vec::new(),
-            eout_n_discrete: Vec::new(),
-            corr_n_energies: Vec::new(),
-            corr_n_components: Vec::new(),
-            corr_ae_offset: Vec::new(),
-            corr_energy_grid: Vec::new(),
-            corr_n_x: Vec::new(),
-            corr_x_offset: Vec::new(),
-            corr_x: Vec::new(),
-            corr_cdf: Vec::new(),
-            corr_p: Vec::new(),
-            corr_interp: Vec::new(),
-            corr_n_discrete: Vec::new(),
-            corr_n_mu: Vec::new(),
-            corr_mu_offset: Vec::new(),
-            corr_mu: Vec::new(),
-            corr_mu_cdf: Vec::new(),
-            corr_mu_pdf: Vec::new(),
-            corr_mu_interp: Vec::new(),
-            scatter_in_cm_per_mt: Vec::new(),
-            elastic_angle_n_energies: Vec::new(),
-            elastic_angle_ae_offset: Vec::new(),
-            elastic_angle_energy_grid: Vec::new(),
-            elastic_angle_n_mu: Vec::new(),
-            elastic_angle_mu_offset: Vec::new(),
-            elastic_angle_mu: Vec::new(),
-            elastic_angle_cdf: Vec::new(),
-            elastic_angle_pdf: Vec::new(),
-            elastic_angle_interp: Vec::new(),
-            temperature_k_per_material: Vec::new(),
-            km_n_energies: Vec::new(),
-            km_ae_offset: Vec::new(),
-            km_energy_grid: Vec::new(),
-            km_interp: Vec::new(),
-            km_n_discrete: Vec::new(),
-            km_n_x: Vec::new(),
-            km_x_offset: Vec::new(),
-            km_x: Vec::new(),
-            km_p: Vec::new(),
-            km_c: Vec::new(),
-            km_r: Vec::new(),
-            km_a: Vec::new(),
-            evap_n_energies: Vec::new(),
-            evap_n_components: Vec::new(),
-            evap_ae_offset: Vec::new(),
-            evap_theta_offset: Vec::new(),
-            evap_energy_grid: Vec::new(),
-            evap_theta: Vec::new(),
-            evap_u: Vec::new(),
-            nbps_n_bodies: Vec::new(),
-            nbps_total_mass: Vec::new(),
-            maxwell_n_energies: Vec::new(),
-            maxwell_ae_offset: Vec::new(),
-            maxwell_energy_grid: Vec::new(),
-            maxwell_theta: Vec::new(),
-            maxwell_u: Vec::new(),
-            watt_n_energies: Vec::new(),
-            watt_ae_offset: Vec::new(),
-            watt_energy_grid: Vec::new(),
-            watt_a: Vec::new(),
-            watt_b: Vec::new(),
-            watt_u: Vec::new(),
-            urr_meta: Vec::new(),
-            urr_ae_offset: Vec::new(),
-            urr_cdf_offset: Vec::new(),
-            urr_energy_grid: Vec::new(),
-            urr_cdf: Vec::new(),
-            urr_xs: Vec::new(),
-            urr_atom_density: Vec::new(),
-            nuclide_select: NuclideSelectInputs::default(),
-        });
+        return Ok(TranslatedMaterials::default());
     }
 
     let mut out = TranslatedMaterials {
-        log_energy_grid: Vec::new(),
-        coarse_log_energy_grid: Vec::new(),
-        coarse_meta: Vec::new(),
-        fine_log_energy_grid: Vec::new(),
-        fine_meta: Vec::new(),
-        xs_elastic_per_material: Vec::new(),
-        xs_absorption_per_material: Vec::new(),
-        xs_inelastic_per_material: Vec::new(),
-        xs_inelastic_per_mt_sparse: Vec::new(),
-        permt_meta: Vec::new(),
-        xs_fission_per_material: Vec::new(),
-        nu_bar_per_material: Vec::new(),
-        beta_delayed_per_material: Vec::new(),
         fission_a_per_material: Vec::with_capacity(materials.len()),
         fission_b_per_material: Vec::with_capacity(materials.len()),
         fission_eout_kind_per_material: Vec::with_capacity(2 * materials.len()),
         fission_eout_n_energies_per_material: Vec::with_capacity(2 * materials.len()),
         fission_eout_ae_offset: Vec::with_capacity(2 * materials.len()),
-        fission_eout_energy_grid_per_material: Vec::new(),
-        fission_eout_n_x_per_material: Vec::new(),
-        fission_eout_x_offset: Vec::new(),
-        fission_eout_x_per_material: Vec::new(),
-        fission_eout_cdf_per_material: Vec::new(),
-        fission_eout_p_per_material: Vec::new(),
-        fission_eout_interp_per_material: Vec::new(),
         target_mass_per_material: Vec::with_capacity(materials.len()),
-        q_inelastic_per_mt: Vec::new(),
-        yield_per_mt_sparse: Vec::new(),
-        angle_n_energies: Vec::new(),
-        angle_ae_offset: Vec::new(),
-        angle_energy_grid: Vec::new(),
-        angle_n_mu: Vec::new(),
-        angle_mu_offset: Vec::new(),
-        angle_mu: Vec::new(),
-        angle_cdf: Vec::new(),
-        angle_pdf: Vec::new(),
-        angle_interp: Vec::new(),
-        eout_kind: Vec::new(),
-        eout_n_energies: Vec::new(),
-        eout_ae_offset: Vec::new(),
-        eout_histogram_interp: Vec::new(),
-        eout_energy_grid: Vec::new(),
-        eout_n_x: Vec::new(),
-        eout_x_offset: Vec::new(),
-        eout_x: Vec::new(),
-        eout_p: Vec::new(),
-        eout_cdf: Vec::new(),
-        eout_interp: Vec::new(),
-        eout_n_discrete: Vec::new(),
-        corr_n_energies: Vec::new(),
-        corr_n_components: Vec::new(),
-        corr_ae_offset: Vec::new(),
-        corr_energy_grid: Vec::new(),
-        corr_n_x: Vec::new(),
-        corr_x_offset: Vec::new(),
-        corr_x: Vec::new(),
-        corr_cdf: Vec::new(),
-        corr_p: Vec::new(),
-        corr_interp: Vec::new(),
-        corr_n_discrete: Vec::new(),
-        corr_n_mu: Vec::new(),
-        corr_mu_offset: Vec::new(),
-        corr_mu: Vec::new(),
-        corr_mu_cdf: Vec::new(),
-        corr_mu_pdf: Vec::new(),
-        corr_mu_interp: Vec::new(),
-        scatter_in_cm_per_mt: Vec::new(),
         elastic_angle_n_energies: Vec::with_capacity(materials.len()),
         elastic_angle_ae_offset: Vec::with_capacity(materials.len()),
-        elastic_angle_energy_grid: Vec::new(),
-        elastic_angle_n_mu: Vec::new(),
-        elastic_angle_mu_offset: Vec::new(),
-        elastic_angle_mu: Vec::new(),
-        elastic_angle_cdf: Vec::new(),
-        elastic_angle_pdf: Vec::new(),
-        elastic_angle_interp: Vec::new(),
         temperature_k_per_material: Vec::with_capacity(materials.len()),
-        km_n_energies: Vec::new(),
-        km_ae_offset: Vec::new(),
-        km_energy_grid: Vec::new(),
-        km_interp: Vec::new(),
-        km_n_discrete: Vec::new(),
-        km_n_x: Vec::new(),
-        km_x_offset: Vec::new(),
-        km_x: Vec::new(),
-        km_p: Vec::new(),
-        km_c: Vec::new(),
-        km_r: Vec::new(),
-        km_a: Vec::new(),
-        evap_n_energies: Vec::new(),
-        evap_n_components: Vec::new(),
-        evap_ae_offset: Vec::new(),
-        evap_theta_offset: Vec::new(),
-        evap_energy_grid: Vec::new(),
-        evap_theta: Vec::new(),
-        evap_u: Vec::new(),
-        nbps_n_bodies: Vec::new(),
-        nbps_total_mass: Vec::new(),
-        maxwell_n_energies: Vec::new(),
-        maxwell_ae_offset: Vec::new(),
-        maxwell_energy_grid: Vec::new(),
-        maxwell_theta: Vec::new(),
-        maxwell_u: Vec::new(),
-        watt_n_energies: Vec::new(),
-        watt_ae_offset: Vec::new(),
-        watt_energy_grid: Vec::new(),
-        watt_a: Vec::new(),
-        watt_b: Vec::new(),
-        watt_u: Vec::new(),
-        urr_meta: Vec::new(),
-        urr_ae_offset: Vec::new(),
-        urr_cdf_offset: Vec::new(),
-        urr_energy_grid: Vec::new(),
-        urr_cdf: Vec::new(),
-        urr_xs: Vec::new(),
-        urr_atom_density: Vec::new(),
-        nuclide_select: NuclideSelectInputs::default(),
+        ..Default::default()
     };
     // FINE energy grid. The GPU keeps every material's smooth macro
     // XS on ONE shared FINE grid, so that grid must be the UNION of every
@@ -1824,8 +1599,7 @@ fn translate_materials(
     // material's rows have length `nuc_count × fine_n[m]`, so the builder must
     // NOT assume a uniform grid; it derives each material's `fine_n` from its own
     // row block.
-    out.nuclide_select =
-        NuclideSelectInputs::from_materials_with_partials_per_material(&nuc_select_materials);
+    out.nuclide_select = NuclideSelectInputs::from_materials(&nuc_select_materials);
     out.nuclide_select
         .set_fission_chi(chi_slab_meta, fission_channel_xs);
     out.nuclide_select.set_fission_yield(nuc_fission_yield);
@@ -2131,83 +1905,90 @@ fn push_watt_csr_offsets(out: &mut TranslatedMaterials, n_energies: &[u32]) {
     }
 }
 
+/// Append the per-MT secondary laws of one source, a material's pool or the void
+/// nuclide, which name their fields alike: the CSR offsets, then every table.
+macro_rules! append_per_mt_laws {
+    ($out:ident, $from:ident) => {{
+        push_angle_csr_offsets($out, &$from.angle_n_energies, &$from.angle_n_mu);
+        push_eout_csr_offsets($out, &$from.eout_n_energies, &$from.eout_n_x);
+        push_corr_csr_offsets(
+            $out,
+            &$from.corr_n_energies,
+            &$from.corr_n_x,
+            &$from.corr_n_mu,
+        );
+        push_km_csr_offsets($out, &$from.km_n_energies, &$from.km_n_x);
+        push_evap_csr_offsets($out, &$from.evap_n_energies, &$from.evap_n_components);
+        push_maxwell_csr_offsets($out, &$from.maxwell_n_energies);
+        push_watt_csr_offsets($out, &$from.watt_n_energies);
+        $out.q_inelastic_per_mt.extend(&$from.q_inelastic_per_mt);
+        $out.angle_n_energies.extend(&$from.angle_n_energies);
+        $out.angle_energy_grid.extend(&$from.angle_energy_grid);
+        $out.angle_n_mu.extend(&$from.angle_n_mu);
+        $out.angle_mu.extend(&$from.angle_mu);
+        $out.angle_cdf.extend(&$from.angle_cdf);
+        $out.angle_pdf.extend(&$from.angle_pdf);
+        $out.angle_interp.extend(&$from.angle_interp);
+        $out.eout_kind.extend(&$from.eout_kind);
+        $out.eout_n_energies.extend(&$from.eout_n_energies);
+        $out.eout_histogram_interp
+            .extend(&$from.eout_histogram_interp);
+        $out.eout_energy_grid.extend(&$from.eout_energy_grid);
+        $out.eout_n_x.extend(&$from.eout_n_x);
+        $out.eout_x.extend(&$from.eout_x);
+        $out.eout_p.extend(&$from.eout_p);
+        $out.eout_cdf.extend(&$from.eout_cdf);
+        $out.eout_interp.extend(&$from.eout_interp);
+        $out.eout_n_discrete.extend(&$from.eout_n_discrete);
+        $out.corr_n_energies.extend(&$from.corr_n_energies);
+        $out.corr_n_components.extend(&$from.corr_n_components);
+        $out.corr_energy_grid.extend(&$from.corr_energy_grid);
+        $out.corr_n_x.extend(&$from.corr_n_x);
+        $out.corr_x.extend(&$from.corr_x);
+        $out.corr_cdf.extend(&$from.corr_cdf);
+        $out.corr_p.extend(&$from.corr_p);
+        $out.corr_interp.extend(&$from.corr_interp);
+        $out.corr_n_discrete.extend(&$from.corr_n_discrete);
+        $out.corr_n_mu.extend(&$from.corr_n_mu);
+        $out.corr_mu.extend(&$from.corr_mu);
+        $out.corr_mu_cdf.extend(&$from.corr_mu_cdf);
+        $out.corr_mu_pdf.extend(&$from.corr_mu_pdf);
+        $out.corr_mu_interp.extend(&$from.corr_mu_interp);
+        $out.km_n_energies.extend(&$from.km_n_energies);
+        $out.km_energy_grid.extend(&$from.km_energy_grid);
+        $out.km_interp.extend(&$from.km_interp);
+        $out.km_n_discrete.extend(&$from.km_n_discrete);
+        $out.km_n_x.extend(&$from.km_n_x);
+        $out.km_x.extend(&$from.km_x);
+        $out.km_p.extend(&$from.km_p);
+        $out.km_c.extend(&$from.km_c);
+        $out.km_r.extend(&$from.km_r);
+        $out.km_a.extend(&$from.km_a);
+        $out.evap_n_energies.extend(&$from.evap_n_energies);
+        $out.evap_n_components.extend(&$from.evap_n_components);
+        $out.evap_energy_grid.extend(&$from.evap_energy_grid);
+        $out.evap_theta.extend(&$from.evap_theta);
+        $out.evap_u.extend(&$from.evap_u);
+        $out.nbps_n_bodies.extend(&$from.nbps_n_bodies);
+        $out.nbps_total_mass.extend(&$from.nbps_total_mass);
+        $out.maxwell_n_energies.extend(&$from.maxwell_n_energies);
+        $out.maxwell_energy_grid.extend(&$from.maxwell_energy_grid);
+        $out.maxwell_theta.extend(&$from.maxwell_theta);
+        $out.maxwell_u.extend(&$from.maxwell_u);
+        $out.watt_n_energies.extend(&$from.watt_n_energies);
+        $out.watt_energy_grid.extend(&$from.watt_energy_grid);
+        $out.watt_a.extend(&$from.watt_a);
+        $out.watt_b.extend(&$from.watt_b);
+        $out.watt_u.extend(&$from.watt_u);
+    }};
+}
+
 fn append_per_nuclide_inelastic(out: &mut TranslatedMaterials, p: &PerNuclideInelastic) {
     push_permt_meta(out, &p.permt_i_start, &p.permt_n_stored);
     out.xs_inelastic_per_mt_sparse
         .extend(&p.xs_inelastic_per_mt_sparse);
     out.yield_per_mt_sparse.extend(&p.yield_per_mt_sparse);
-    push_angle_csr_offsets(out, &p.angle_n_energies, &p.angle_n_mu);
-    push_eout_csr_offsets(out, &p.eout_n_energies, &p.eout_n_x);
-    push_corr_csr_offsets(out, &p.corr_n_energies, &p.corr_n_x, &p.corr_n_mu);
-    push_km_csr_offsets(out, &p.km_n_energies, &p.km_n_x);
-    push_evap_csr_offsets(out, &p.evap_n_energies, &p.evap_n_components);
-    push_maxwell_csr_offsets(out, &p.maxwell_n_energies);
-    push_watt_csr_offsets(out, &p.watt_n_energies);
-    macro_rules! ext {
-        ($($f:ident),* $(,)?) => {
-            $( out.$f.extend(&p.$f); )*
-        };
-    }
-    ext!(
-        q_inelastic_per_mt,
-        angle_n_energies,
-        angle_energy_grid,
-        angle_n_mu,
-        angle_mu,
-        angle_cdf,
-        angle_pdf,
-        angle_interp,
-        eout_kind,
-        eout_n_energies,
-        eout_histogram_interp,
-        eout_energy_grid,
-        eout_n_x,
-        eout_x,
-        eout_p,
-        eout_cdf,
-        eout_interp,
-        eout_n_discrete,
-        corr_n_energies,
-        corr_n_components,
-        corr_energy_grid,
-        corr_n_x,
-        corr_x,
-        corr_cdf,
-        corr_p,
-        corr_interp,
-        corr_n_discrete,
-        corr_n_mu,
-        corr_mu,
-        corr_mu_cdf,
-        corr_mu_pdf,
-        corr_mu_interp,
-        km_n_energies,
-        km_energy_grid,
-        km_interp,
-        km_n_discrete,
-        km_n_x,
-        km_x,
-        km_p,
-        km_c,
-        km_r,
-        km_a,
-        evap_n_energies,
-        evap_n_components,
-        evap_energy_grid,
-        evap_theta,
-        evap_u,
-        nbps_n_bodies,
-        nbps_total_mass,
-        maxwell_n_energies,
-        maxwell_energy_grid,
-        maxwell_theta,
-        maxwell_u,
-        watt_n_energies,
-        watt_energy_grid,
-        watt_a,
-        watt_b,
-        watt_u,
-    );
+    append_per_mt_laws!(out, p);
     // Renamed: pool field `scatter_in_cm` -> out `scatter_in_cm_per_mt`.
     out.scatter_in_cm_per_mt.extend(&p.scatter_in_cm);
 }
@@ -2257,78 +2038,7 @@ fn append_void_per_mt_slab(out: &mut TranslatedMaterials, x: &GpuNuclideXs) {
     let n_slots = x.q_inelastic_per_mt.len();
     let zeros = vec![0u32; n_slots];
     push_permt_meta(out, &zeros, &zeros);
-    push_angle_csr_offsets(out, &x.angle_n_energies, &x.angle_n_mu);
-    push_eout_csr_offsets(out, &x.eout_n_energies, &x.eout_n_x);
-    push_corr_csr_offsets(out, &x.corr_n_energies, &x.corr_n_x, &x.corr_n_mu);
-    push_km_csr_offsets(out, &x.km_n_energies, &x.km_n_x);
-    push_evap_csr_offsets(out, &x.evap_n_energies, &x.evap_n_components);
-    push_maxwell_csr_offsets(out, &x.maxwell_n_energies);
-    push_watt_csr_offsets(out, &x.watt_n_energies);
-    macro_rules! ext {
-        ($($f:ident),* $(,)?) => {
-            $( out.$f.extend(&x.$f); )*
-        };
-    }
-    ext!(
-        q_inelastic_per_mt,
-        angle_n_energies,
-        angle_energy_grid,
-        angle_n_mu,
-        angle_mu,
-        angle_cdf,
-        angle_pdf,
-        angle_interp,
-        eout_kind,
-        eout_n_energies,
-        eout_histogram_interp,
-        eout_energy_grid,
-        eout_n_x,
-        eout_x,
-        eout_p,
-        eout_cdf,
-        eout_interp,
-        eout_n_discrete,
-        corr_n_energies,
-        corr_n_components,
-        corr_energy_grid,
-        corr_n_x,
-        corr_x,
-        corr_cdf,
-        corr_p,
-        corr_interp,
-        corr_n_discrete,
-        corr_n_mu,
-        corr_mu,
-        corr_mu_cdf,
-        corr_mu_pdf,
-        corr_mu_interp,
-        km_n_energies,
-        km_energy_grid,
-        km_interp,
-        km_n_discrete,
-        km_n_x,
-        km_x,
-        km_p,
-        km_c,
-        km_r,
-        km_a,
-        evap_n_energies,
-        evap_n_components,
-        evap_energy_grid,
-        evap_theta,
-        evap_u,
-        nbps_n_bodies,
-        nbps_total_mass,
-        maxwell_n_energies,
-        maxwell_energy_grid,
-        maxwell_theta,
-        maxwell_u,
-        watt_n_energies,
-        watt_energy_grid,
-        watt_a,
-        watt_b,
-        watt_u,
-    );
+    append_per_mt_laws!(out, x);
     out.scatter_in_cm_per_mt.extend(&x.scatter_in_cm);
 }
 

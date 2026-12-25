@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use crate::ace::{self, Table};
-use crate::data::{sum_rule, ATOMIC_SYMBOL, EV_PER_MEV};
+use crate::data::{sum_components, ATOMIC_SYMBOL, EV_PER_MEV};
 use crate::error::{Error, Result};
 use crate::function::Tabulated1D;
 use crate::material::Material;
@@ -528,20 +528,7 @@ impl IncidentPhoton {
     /// Which reactions make up a redundant one, by the same sum rules the
     /// neutron data uses.
     pub fn reaction_components(&self, mt: i32) -> Vec<i32> {
-        let mut mts = Vec::new();
-        if let Some(rule) = sum_rule(mt) {
-            for &component in rule {
-                mts.extend(self.reaction_components(component));
-            }
-        }
-        if !mts.is_empty() {
-            return mts;
-        }
-        if self.contains(mt) {
-            vec![mt]
-        } else {
-            Vec::new()
-        }
+        sum_components(mt, &|mt| self.contains(mt))
     }
 }
 

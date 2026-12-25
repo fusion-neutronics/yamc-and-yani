@@ -1,12 +1,9 @@
-"""Type-check the Python examples in the prose docs against yani's stubs.
+"""Type-check the Python examples in a site's prose docs against its stubs.
 
 The API reference is generated from the installed wheel, so a renamed or
 retyped member shows up there on its own. The hand-written examples on the
-other pages do not: they are prose, and prose keeps compiling. yani 0.11.0
-changed ``Material.transmute()`` from returning ``list[Material]`` to returning
-``TransmutationResults``, which has no ``__getitem__``, and every
-``results[-1]`` in these pages -- the README's first example among them -- went
-on rendering perfectly while raising TypeError for anyone who typed it in.
+other pages do not: they are prose, and go on rendering when a return type
+changes under them.
 
 So the examples are extracted and run past mypy against the ``.pyi`` stubs the
 wheel ships. This is a type check, not an execution: it needs no nuclear data
@@ -18,7 +15,7 @@ Each page is concatenated into one module in source order, because that is how
 the page reads: a name bound in one block is used in a later one. Pages that
 open on a name they never bind get it from PLACEHOLDERS below.
 
-Run: python docs/check_examples.py [--keep]
+Run from docs/yamc or docs/yani: python ../shared/check_examples.py [--keep]
 """
 
 from __future__ import annotations
@@ -29,19 +26,30 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path.cwd()
+SITE = ROOT.name
 
 # Discover guide pages so new examples cannot silently fall outside this check.
 # Pages without plain Python fences, including API directives, are skipped.
 PAGES = [
-    "../../packages/yani/README.md",
+    f"../../packages/{SITE}/README.md",
     *(page.relative_to(ROOT).as_posix() for page in sorted((ROOT / "docs").rglob("*.md"))),
 ]
 
 # Names a page uses without binding, because the surrounding prose introduces
 # them rather than the code. Typed rather than stubbed as Any: an annotation is
 # what lets mypy check the calls made on them, which is the whole point.
-PLACEHOLDERS = """\
+PLACEHOLDERS = {
+    "yamc": """\
+import yamc
+
+material: yamc.Material          # "a material you already have"
+model: yamc.Model                # a geometry and settings built earlier in the page
+flux_709: list[float]            # a 709-group flux, tabulated elsewhere
+spectrum: yamc.NeutronSource     # the multigroup spectrum a pulse carries
+schedule: yamc.PulseSchedule     # an irradiation timeline built above
+""",
+    "yani": """\
 import yani
 
 material: yani.Material          # "a material you already have"
@@ -50,9 +58,10 @@ neutron: list[str]               # ENDF evaluation paths, per convert_* call
 decay: list[str]
 fpy: list[str]
 jendl_decay: list[str]           # a second library's decay files, for the fill
-"""
+""",
+}[SITE]
 
-# Errors that say something about the page rather than about yani's API.
+# Errors that say something about the page rather than about the API.
 # `import matplotlib` is not the docs' problem, and a fragment that opens
 # mid-narrative will report names bound in prose rather than in code.
 IGNORED_CODES = ("import-not-found", "import-untyped")
@@ -67,7 +76,7 @@ def extract(page: Path) -> str | None:
 
 def main() -> int:
     keep = "--keep" in sys.argv
-    tmp = Path(tempfile.mkdtemp(prefix="yani-doc-examples-"))
+    tmp = Path(tempfile.mkdtemp(prefix=f"{SITE}-doc-examples-"))
     written = []
 
     for rel in PAGES:

@@ -274,7 +274,7 @@ cd docs/yamc
 pip install -r docs/requirements.txt && python -m playwright install chromium
 mkdocs serve          # live preview at http://127.0.0.1:8000
 mkdocs build          # to docs/yamc/site/
-python docs/check_examples.py && python docs/check_extras.py
+python ../shared/check_examples.py && python docs/check_extras.py
 ```
 
 The same for yani from `docs/yani`, with `pip install -e packages/yani` and

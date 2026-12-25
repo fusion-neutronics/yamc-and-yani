@@ -82,10 +82,10 @@ plugins:
             filters: ["!^_"]
             # Promote PyO3 __new__ constructors to __init__ so they render on the class.
             extensions:
-              - docs/griffe_ext.py:PyO3Constructor
+              - ../shared/griffe_ext.py:PyO3Constructor
               # yamc's __all__ is dynamic (dir()-based); mark top-level names
               # public so explicitly imported ones (Model, Cell, ...) render.
-              - docs/griffe_ext.py:PublicApi
+              - ../shared/griffe_ext.py:PublicApi
   - exporter:
       formats:
         pdf:

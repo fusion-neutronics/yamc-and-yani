@@ -73,23 +73,7 @@ impl Tabulated {
     /// Ensures the PDF integrates to 1 and the CDF ends at 1.
     /// Must be called after loading from the Arrow data to ensure proper sampling.
     pub fn normalize(&mut self) {
-        if self.c.is_empty() || self.c.len() < 2 {
-            return;
-        }
-
-        let integral = *self.c.last().unwrap();
-        if integral <= 0.0 || (integral - 1.0).abs() < 1e-14 {
-            // Already normalized or invalid
-            return;
-        }
-
-        // Normalize both PDF and CDF
-        for p_val in &mut self.p {
-            *p_val /= integral;
-        }
-        for c_val in &mut self.c {
-            *c_val /= integral;
-        }
+        normalize_table(&mut self.p, &mut self.c);
     }
 
     /// Sample from the tabular distribution using the algorithm
@@ -334,6 +318,20 @@ impl Tabulated1D {
 }
 
 // ----------------------------- Tests -----------------------------
+
+/// Scale a PDF and its CDF so the CDF ends at 1. Tables that already do, or
+/// that hold nothing to scale, are left alone.
+pub(crate) fn normalize_table(p: &mut [f64], c: &mut [f64]) {
+    let &mut [_, .., integral] = c else {
+        return;
+    };
+    if integral <= 0.0 || (integral - 1.0).abs() < 1e-14 {
+        return;
+    }
+    for x in p.iter_mut().chain(c) {
+        *x /= integral;
+    }
+}
 
 #[cfg(test)]
 mod tests {

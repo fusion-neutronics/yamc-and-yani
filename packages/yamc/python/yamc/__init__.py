@@ -39,7 +39,7 @@ from yamc._core import data, materials, parallel, shapes, sources  # noqa: F401
 # Explicit imports for names used below (silences ruff F405). ``X as X``
 # marks intentional re-exports (PEP 484) for type checkers; griffe doesn't
 # honor that convention yet, so the API docs additionally mark these public
-# via docs/griffe_ext.py:PublicApi.
+# via docs/shared/griffe_ext.py:PublicApi.
 from yamc._core import (  # noqa: F811
     Body as Body,
     Cell as Cell,

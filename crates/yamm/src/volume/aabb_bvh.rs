@@ -182,6 +182,16 @@ impl TriangleBvh {
 
     /// Count ray-triangle intersections (for inside/outside testing).
     pub fn ray_intersection_count(&self, origin: &[f64; 3], dir: &[f64; 3]) -> usize {
+        self.count_hits(origin, dir, ray_triangle_intersect)
+    }
+
+    /// Count the triangles `hit` accepts among those the ray's boxes lead to.
+    fn count_hits(
+        &self,
+        origin: &[f64; 3],
+        dir: &[f64; 3],
+        hit: impl Fn(&[f64; 3], &[f64; 3], &[[f64; 3]; 3]) -> bool,
+    ) -> usize {
         let inv_dir = [1.0 / dir[0], 1.0 / dir[1], 1.0 / dir[2]];
         let mut count = 0;
         let mut stack = SmallVec::<[usize; 64]>::new();
@@ -197,7 +207,7 @@ impl TriangleBvh {
                         continue;
                     }
                     for i in *start..(*start + *n) {
-                        if ray_triangle_intersect(origin, dir, &self.tris[i]) {
+                        if hit(origin, dir, &self.tris[i]) {
                             count += 1;
                         }
                     }
@@ -326,38 +336,8 @@ impl TriangleBvh {
 
     /// Count segment-triangle intersections for a finite segment from `a` to `b`.
     /// Only counts intersections with t in (eps, 1-eps) to avoid endpoint hits.
-    fn segment_intersection_count(&self, a: &[f64; 3], dir: &[f64; 3], len_sq: f64) -> usize {
-        let inv_dir = [1.0 / dir[0], 1.0 / dir[1], 1.0 / dir[2]];
-        let mut count = 0;
-        let mut stack = SmallVec::<[usize; 64]>::new();
-        stack.push(0);
-        while let Some(ni) = stack.pop() {
-            match &self.nodes[ni] {
-                BvhNode::Leaf {
-                    start,
-                    count: n,
-                    aabb,
-                } => {
-                    if !aabb.ray_intersects(a, &inv_dir) {
-                        continue;
-                    }
-                    for i in *start..(*start + *n) {
-                        if segment_triangle_intersect(a, dir, &self.tris[i]) {
-                            count += 1;
-                        }
-                    }
-                }
-                BvhNode::Internal { left, right, aabb } => {
-                    if !aabb.ray_intersects(a, &inv_dir) {
-                        continue;
-                    }
-                    stack.push(*left);
-                    stack.push(*right);
-                }
-            }
-        }
-        let _ = len_sq; // reserved for future use
-        count
+    fn segment_intersection_count(&self, a: &[f64; 3], dir: &[f64; 3]) -> usize {
+        self.count_hits(a, dir, segment_triangle_intersect)
     }
 
     /// True when some triangle of `self` comes within `tol` of some triangle
@@ -452,7 +432,7 @@ impl TriangleBvh {
         let mut votes = 0u32;
         for pert in &perturbations {
             let pd = [dir[0] + pert[0], dir[1] + pert[1], dir[2] + pert[2]];
-            if self.segment_intersection_count(a, &pd, len_sq) % 2 == 1 {
+            if self.segment_intersection_count(a, &pd) % 2 == 1 {
                 votes += 1;
             }
         }
@@ -673,9 +653,8 @@ fn dot3(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// Möller–Trumbore segment-triangle intersection (eps < t < 1-eps).
-/// `dir` = endpoint_b - endpoint_a (not necessarily unit length).
-fn segment_triangle_intersect(origin: &[f64; 3], dir: &[f64; 3], tri: &[[f64; 3]; 3]) -> bool {
+/// Möller-Trumbore: where the line `origin + t * dir` meets the triangle, as `t`.
+fn triangle_hit(origin: &[f64; 3], dir: &[f64; 3], tri: &[[f64; 3]; 3]) -> Option<f64> {
     let edge1 = [
         tri[1][0] - tri[0][0],
         tri[1][1] - tri[0][1],
@@ -695,7 +674,7 @@ fn segment_triangle_intersect(origin: &[f64; 3], dir: &[f64; 3], tri: &[[f64; 3]
     let a = edge1[0] * h[0] + edge1[1] * h[1] + edge1[2] * h[2];
 
     if a.abs() < 1e-14 {
-        return false;
+        return None;
     }
 
     let f = 1.0 / a;
@@ -707,7 +686,7 @@ fn segment_triangle_intersect(origin: &[f64; 3], dir: &[f64; 3], tri: &[[f64; 3]
     let u = f * (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]);
 
     if !(0.0..=1.0).contains(&u) {
-        return false;
+        return None;
     }
 
     let q = [
@@ -718,64 +697,22 @@ fn segment_triangle_intersect(origin: &[f64; 3], dir: &[f64; 3], tri: &[[f64; 3]
     let v = f * (dir[0] * q[0] + dir[1] * q[1] + dir[2] * q[2]);
 
     if v < 0.0 || u + v > 1.0 {
-        return false;
+        return None;
     }
 
-    let t = f * (edge2[0] * q[0] + edge2[1] * q[1] + edge2[2] * q[2]);
-    // Accept only intersections strictly between endpoints (eps, 1-eps)
-    let eps = 1e-6;
-    t > eps && t < 1.0 - eps
+    Some(f * (edge2[0] * q[0] + edge2[1] * q[1] + edge2[2] * q[2]))
 }
 
-/// Möller–Trumbore ray-triangle intersection (t > 0).
+/// Whether a ray meets the triangle ahead of its origin.
 fn ray_triangle_intersect(origin: &[f64; 3], dir: &[f64; 3], tri: &[[f64; 3]; 3]) -> bool {
-    let edge1 = [
-        tri[1][0] - tri[0][0],
-        tri[1][1] - tri[0][1],
-        tri[1][2] - tri[0][2],
-    ];
-    let edge2 = [
-        tri[2][0] - tri[0][0],
-        tri[2][1] - tri[0][1],
-        tri[2][2] - tri[0][2],
-    ];
+    triangle_hit(origin, dir, tri).is_some_and(|t| t > 1e-14)
+}
 
-    let h = [
-        dir[1] * edge2[2] - dir[2] * edge2[1],
-        dir[2] * edge2[0] - dir[0] * edge2[2],
-        dir[0] * edge2[1] - dir[1] * edge2[0],
-    ];
-    let a = edge1[0] * h[0] + edge1[1] * h[1] + edge1[2] * h[2];
-
-    if a.abs() < 1e-14 {
-        return false;
-    }
-
-    let f = 1.0 / a;
-    let s = [
-        origin[0] - tri[0][0],
-        origin[1] - tri[0][1],
-        origin[2] - tri[0][2],
-    ];
-    let u = f * (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]);
-
-    if !(0.0..=1.0).contains(&u) {
-        return false;
-    }
-
-    let q = [
-        s[1] * edge1[2] - s[2] * edge1[1],
-        s[2] * edge1[0] - s[0] * edge1[2],
-        s[0] * edge1[1] - s[1] * edge1[0],
-    ];
-    let v = f * (dir[0] * q[0] + dir[1] * q[1] + dir[2] * q[2]);
-
-    if v < 0.0 || u + v > 1.0 {
-        return false;
-    }
-
-    let t = f * (edge2[0] * q[0] + edge2[1] * q[1] + edge2[2] * q[2]);
-    t > 1e-14
+/// Whether a segment meets the triangle strictly between its ends.
+/// `dir` = endpoint_b - endpoint_a (not necessarily unit length).
+fn segment_triangle_intersect(origin: &[f64; 3], dir: &[f64; 3], tri: &[[f64; 3]; 3]) -> bool {
+    let eps = 1e-6;
+    triangle_hit(origin, dir, tri).is_some_and(|t| t > eps && t < 1.0 - eps)
 }
 
 // ----------------------------- Tests -----------------------------

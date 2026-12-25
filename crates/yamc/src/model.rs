@@ -812,8 +812,16 @@ impl Model {
 
     /// Create a new Model with CSG geometry.
     pub fn new(geometry: Geometry, sources: Vec<ParticleSource>, tallies: Vec<Arc<Tally>>) -> Self {
+        Self::with_geometry(GeometryKind::Csg(geometry), sources, tallies)
+    }
+
+    fn with_geometry(
+        geometry: GeometryKind,
+        sources: Vec<ParticleSource>,
+        tallies: Vec<Arc<Tally>>,
+    ) -> Self {
         Model {
-            geometry: GeometryKind::Csg(geometry),
+            geometry,
             sources,
             free_gas_threshold: 400.0,
             transport_secondary_photons: false,
@@ -856,41 +864,11 @@ impl Model {
         sources: Vec<ParticleSource>,
         tallies: Vec<Arc<Tally>>,
     ) -> Self {
-        Model {
-            geometry: GeometryKind::Mesh(Box::new(mesh_geometry)),
+        Self::with_geometry(
+            GeometryKind::Mesh(Box::new(mesh_geometry)),
             sources,
-            free_gas_threshold: 400.0,
-            transport_secondary_photons: false,
-            gpu_fission_bank: true,
-            photon_cutoff_energy: 1000.0,
-            electron_treatment: ElectronTreatment::Ttb,
-            max_lost_particles: 10,
-            gpu_max_steps_per_particle: 100_000,
-            use_decay_photons: false,
-            tracking_mode: TrackingMode::default(),
-            variance_reduction: Vec::new(),
             tallies,
-            verbose: Verbose::default(),
-            last_elapsed_secs: None,
-            last_particles_per_second: None,
-            last_data_load_secs: None,
-            last_transport_secs: None,
-            last_stop_reason: None,
-            last_particles_run: 0,
-            last_weight_window_counts: None,
-            last_weight_window_coverage: Vec::new(),
-            scatter_aim_cache: Default::default(),
-            last_weight_window_maps: Vec::new(),
-            importance_estimation: None,
-            last_importance: None,
-            last_score_origins: None,
-            last_weight_window_findings: Vec::new(),
-            generation_tally_estimates: Vec::new(),
-            generation_pass: false,
-            split_limits: SplitLimits::default(),
-            lost_particles: Vec::new(),
-            convergence_targets: Vec::new(),
-        }
+        )
     }
 
     /// The box a whole-model mesh geometry transports particles in, as

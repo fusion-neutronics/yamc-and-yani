@@ -1,22 +1,86 @@
-//! Sequential CPU mirror of the GPU kernel.
-//!
-//! Thin driver around `super::core::transport_one_particle` -- one
-//! particle at a time, no parallelism. The rayon-parallel variant
-//! lives in [`super::cpu_rayon`] and calls the same per-particle
-//! function so both stay bit-for-bit aligned with the cubecl
-//! kernel.
+//! CPU mirror of the GPU kernel: runs `super::shared::transport_one_particle`,
+//! which stays bit-for-bit aligned with the cubecl kernel, over every history.
 
 use super::shared::{
     transport_one_particle, validate_transport_inputs, CollisionRecord, PendDrain, TransportInputs,
 };
 use super::{unpack_tally_outputs, MultiCellResult, NuclideSelectInputs};
 use crate::common::geometry::bvh_cell_finding::build_and_flatten_bvh;
+use crate::common::lost_particles::{LostParticleRecord, LostParticleResult, LOST_RECORD_CAPACITY};
 use crate::common::tallies::TalliesPack;
+use rayon::prelude::*;
+
+/// Histories one task runs, so its tally buffer is allocated once for many.
+const CHUNK: usize = 4096;
+
+/// What a run of consecutive histories produced.
+#[derive(Default)]
+struct Histories {
+    alive: Vec<u32>,
+    n_steps: Vec<u32>,
+    final_energies: Vec<f64>,
+    tally_acc: Vec<u64>,
+    /// The kernel's lost-particle counter and capped record list.
+    lost: LostParticleResult,
+    n_spilled_secondaries: u64,
+    max_pend_depth: u32,
+    pend_depth_hist: Vec<u64>,
+    /// One collision trace per history, when they are captured.
+    traces: Vec<Vec<CollisionRecord>>,
+}
+
+impl Histories {
+    fn run(&mut self, inputs: &TransportInputs, i: usize, capture_trace: bool) {
+        let mut trace = capture_trace.then(Vec::new);
+        let outcome = transport_one_particle(inputs, i, &mut self.tally_acc, trace.as_mut());
+        self.alive.push(outcome.alive);
+        self.n_steps.push(outcome.n_steps);
+        self.final_energies.push(outcome.final_energy);
+        self.n_spilled_secondaries += outcome.n_spilled as u64;
+        self.max_pend_depth = self.max_pend_depth.max(outcome.max_pend_depth);
+        let depth = outcome.peak_pend_depth as usize;
+        if self.pend_depth_hist.len() <= depth {
+            self.pend_depth_hist.resize(depth + 1, 0);
+        }
+        self.pend_depth_hist[depth] += 1;
+        if let Some(record) = outcome.lost {
+            self.lost.count += 1;
+            self.keep_lost([record]);
+        }
+        self.traces.extend(trace);
+    }
+
+    fn keep_lost(&mut self, records: impl IntoIterator<Item = LostParticleRecord>) {
+        let room = LOST_RECORD_CAPACITY - self.lost.records.len();
+        self.lost.records.extend(records.into_iter().take(room));
+    }
+
+    /// Add the histories that follow these.
+    fn append(&mut self, next: Self) {
+        self.alive.extend(next.alive);
+        self.n_steps.extend(next.n_steps);
+        self.final_energies.extend(next.final_energies);
+        for (sum, x) in self.tally_acc.iter_mut().zip(next.tally_acc) {
+            *sum = sum.wrapping_add(x);
+        }
+        self.lost.count += next.lost.count;
+        self.keep_lost(next.lost.records);
+        self.n_spilled_secondaries += next.n_spilled_secondaries;
+        self.max_pend_depth = self.max_pend_depth.max(next.max_pend_depth);
+        if self.pend_depth_hist.len() < next.pend_depth_hist.len() {
+            self.pend_depth_hist.resize(next.pend_depth_hist.len(), 0);
+        }
+        for (sum, x) in self.pend_depth_hist.iter_mut().zip(next.pend_depth_hist) {
+            *sum += x;
+        }
+        self.traces.extend(next.traces);
+    }
+}
 
 /// CPU equivalent of `run_multi_cell_transport`. Mirrors the GPU
 /// kernel's algorithm exactly: same PCG-32, same linear cell scan,
 /// same XS lookup, same boundary scan, same Marsaglia rejection,
-/// same fixed-point u64 tally accumulation. Sequential per-particle.
+/// same fixed-point u64 tally accumulation. Runs on every thread.
 ///
 /// `pend_drain` selects the in-thread (n,xn) queue's drain order. Production
 /// callers pass `PendDrain::Lifo`, the kernel's order; the alternative exists
@@ -297,7 +361,6 @@ pub fn run_multi_cell_transport_cpu(
     );
 
     let total_out_len = tallies.total_out_len() as usize;
-    let mut tally_acc: Vec<u64> = vec![0u64; total_out_len];
 
     let (bvh_aabbs, bvh_meta, bvh_prims, bvh_unb) = build_and_flatten_bvh(cell_aabbs);
 
@@ -463,56 +526,37 @@ pub fn run_multi_cell_transport_cpu(
         urr_atom_density,
     };
 
-    let mut alive_out = Vec::with_capacity(n);
-    let mut n_steps_out = Vec::with_capacity(n);
-    let mut final_energies = Vec::with_capacity(n);
-    let mut traces: Vec<Vec<CollisionRecord>> = if capture_trace {
-        Vec::with_capacity(n)
-    } else {
-        Vec::new()
-    };
-    // Lost-particle diagnostics, mirroring the kernel's counter +
-    // capped record list so the mirror reports the same losses.
-    let mut lost = crate::common::lost_particles::LostParticleResult::default();
-    let mut n_spilled_secondaries = 0u64;
-    let mut max_pend_depth = 0u32;
-    let mut pend_depth_hist: Vec<u64> = Vec::new();
-    for i in 0..n {
-        let mut rec: Vec<CollisionRecord> = Vec::new();
-        let outcome = transport_one_particle(
-            &inputs,
-            i,
-            &mut tally_acc,
-            if capture_trace { Some(&mut rec) } else { None },
-        );
-        alive_out.push(outcome.alive);
-        n_steps_out.push(outcome.n_steps);
-        final_energies.push(outcome.final_energy);
-        n_spilled_secondaries += outcome.n_spilled as u64;
-        max_pend_depth = max_pend_depth.max(outcome.max_pend_depth);
-        let d = outcome.peak_pend_depth as usize;
-        if pend_depth_hist.len() <= d {
-            pend_depth_hist.resize(d + 1, 0);
-        }
-        pend_depth_hist[d] += 1;
-        if let Some(record) = outcome.lost {
-            lost.count += 1;
-            if lost.records.len() < crate::common::lost_particles::LOST_RECORD_CAPACITY {
-                lost.records.push(record);
+    // Histories are independent and the tallies are integers, so summing the
+    // chunks gives the bits one serial loop over all of them would.
+    let mut chunks = (0..n)
+        .into_par_iter()
+        .step_by(CHUNK)
+        .map(|start| {
+            let end = (start + CHUNK).min(n);
+            let mut out = Histories {
+                tally_acc: vec![0u64; total_out_len],
+                ..Default::default()
+            };
+            for i in start..end {
+                out.run(&inputs, i, capture_trace);
             }
-        }
-        if capture_trace {
-            traces.push(rec);
-        }
-    }
+            out
+        })
+        .collect::<Vec<_>>()
+        .into_iter();
+    let mut all = chunks.next().unwrap_or_else(|| Histories {
+        tally_acc: vec![0u64; total_out_len],
+        ..Default::default()
+    });
+    chunks.for_each(|c| all.append(c));
 
-    let tally_outputs = unpack_tally_outputs(&tally_acc, tallies);
+    let tally_outputs = unpack_tally_outputs(&all.tally_acc, tallies);
 
     (
         MultiCellResult {
-            alive: alive_out,
-            n_steps: n_steps_out,
-            final_energies,
+            alive: all.alive,
+            n_steps: all.n_steps,
+            final_energies: all.final_energies,
             tally_outputs,
             // The CPU mirror is the per-step (mean-only) reference; it emits no
             // per-history sum-of-squares or per-source accumulator (batch-free
@@ -526,11 +570,11 @@ pub fn run_multi_cell_transport_cpu(
             // The CPU mirror does not emit coupled photons (that is
             // GPU-only); the bank is empty.
             photon_bank: super::PhotonBankResult::default(),
-            lost,
-            n_spilled_secondaries,
-            max_pend_depth,
-            pend_depth_hist,
+            lost: all.lost,
+            n_spilled_secondaries: all.n_spilled_secondaries,
+            max_pend_depth: all.max_pend_depth,
+            pend_depth_hist: all.pend_depth_hist,
         },
-        traces,
+        all.traces,
     )
 }

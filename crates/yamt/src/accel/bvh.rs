@@ -577,6 +577,7 @@ impl Bvh {
         self.ray_traverse_seeded(origin, direction, t_max, test_fn)
     }
 
+    #[inline]
     fn ray_traverse_seeded<F>(
         &self,
         origin: [f64; 3],
@@ -586,6 +587,38 @@ impl Bvh {
     ) -> Option<(u32, f64)>
     where
         F: FnMut(u32) -> Option<f64>,
+    {
+        self.ray_walk(origin, direction, seed_t, |offset, count, closest| {
+            for j in offset..(offset + count) {
+                let prim_idx = self.indices[j as usize];
+                if let Some(t) = test_fn(prim_idx)
+                    && t > 0.0
+                {
+                    match *closest {
+                        None => *closest = Some((prim_idx, t)),
+                        Some((_, best_t)) if t < best_t => {
+                            *closest = Some((prim_idx, t));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        })
+    }
+
+    /// Walk the leaves the ray enters, nearest first, and return the closest
+    /// hit nearer than `seed_t`. `leaf` gets each leaf's range of `indices`
+    /// and keeps the closest hit so far, which culls the nodes behind it.
+    #[inline]
+    fn ray_walk<F>(
+        &self,
+        origin: [f64; 3],
+        direction: [f64; 3],
+        seed_t: f64,
+        mut leaf: F,
+    ) -> Option<(u32, f64)>
+    where
+        F: FnMut(u32, u32, &mut Option<(u32, f64)>),
     {
         if self.nodes.is_empty() {
             return None;
@@ -710,20 +743,7 @@ impl Bvh {
                 if Bvh4Node::is_child_leaf(meta) {
                     let offset = Bvh4Node::child_offset(meta);
                     let count = Bvh4Node::child_count(meta);
-                    for j in offset..(offset + count) {
-                        let prim_idx = self.indices[j as usize];
-                        if let Some(t) = test_fn(prim_idx)
-                            && t > 0.0
-                        {
-                            match closest {
-                                None => closest = Some((prim_idx, t)),
-                                Some((_, best_t)) if t < best_t => {
-                                    closest = Some((prim_idx, t));
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
+                    leaf(offset, count, &mut closest);
                 } else if stack_ptr < 64 {
                     stack[stack_ptr] = (Bvh4Node::child_offset(meta), tmin_val);
                     stack_ptr += 1;
@@ -1110,230 +1130,116 @@ impl Bvh {
     where
         F: FnMut(u32, f64) -> bool,
     {
-        if self.nodes.is_empty() {
-            return None;
-        }
+        self.ray_walk(
+            origin,
+            direction,
+            f64::INFINITY,
+            |offset, count, closest| {
+                // Gather triangle data into SoA [f64; 4] for batched test
+                let mut soa_v0 = [[0.0f64; 4]; 3];
+                let mut soa_e1 = [[0.0f64; 4]; 3];
+                let mut soa_e2 = [[0.0f64; 4]; 3];
+                let cnt = count as usize;
+                for k in 0..cnt {
+                    let idx = self.indices[(offset as usize) + k] as usize;
+                    for axis in 0..3 {
+                        soa_v0[axis][k] = tri_v0[idx][axis];
+                        soa_e1[axis][k] = tri_edge1[idx][axis];
+                        soa_e2[axis][k] = tri_edge2[idx][axis];
+                    }
+                }
+                // Unused slots stay zero: edge1=[0,0,0] → det≈0 → miss
 
-        let inv_dir = [1.0 / direction[0], 1.0 / direction[1], 1.0 / direction[2]];
-
-        if let Some(ref rb) = self.root_bounds {
-            rb.ray_intersect(origin, inv_dir)?;
-        }
-
-        let mut closest: Option<(u32, f64)> = None;
-        let mut stack: [(u32, f64); 64] = [(0, 0.0); 64];
-        let mut stack_ptr = 1usize;
-        stack[0] = (0, 0.0);
-        // Deep or skimming queries can exceed the fixed stack; spill to the
-        // heap instead of silently dropping subtrees (missed hits).
-        let mut overflow: Vec<(u32, f64)> = Vec::new();
-
-        while stack_ptr > 0 || !overflow.is_empty() {
-            let (node_idx, node_tmin) = if let Some(x) = overflow.pop() {
-                x
-            } else {
-                stack_ptr -= 1;
-                stack[stack_ptr]
-            };
-
-            if let Some((_, best_t)) = closest
-                && node_tmin > best_t
-            {
-                continue;
-            }
-
-            let node = &self.nodes[node_idx as usize];
-            let nc = node.num_children as usize;
-
-            // 4-wide ray-AABB test for children
-            #[cfg(feature = "simd")]
-            let (tmin4, hit_mask) = {
-                let (t, m) = crate::accel::simd::ray_aabb4_intersect(
-                    origin,
-                    inv_dir,
-                    &node.child_min_x,
-                    &node.child_min_y,
-                    &node.child_min_z,
-                    &node.child_max_x,
-                    &node.child_max_y,
-                    &node.child_max_z,
+                // 4-wide Moller-Trumbore via SIMD dispatch (picks AVX2/SSE4.1 at runtime)
+                #[cfg(feature = "simd")]
+                let (t4, tri_mask) = crate::accel::simd::ray_tri4_intersect(
+                    origin, direction, &soa_v0, &soa_e1, &soa_e2, min_t,
                 );
-                (t, m & ((1u8 << nc) - 1))
-            };
 
-            #[cfg(not(feature = "simd"))]
-            let (tmin4, hit_mask) = {
-                let mut tmin_arr = [f64::MAX; 4];
-                let mut mask: u8 = 0;
-                for i in 0..nc {
-                    let aabb = Aabb {
-                        min: [
-                            node.child_min_x[i],
-                            node.child_min_y[i],
-                            node.child_min_z[i],
-                        ],
-                        max: [
-                            node.child_max_x[i],
-                            node.child_max_y[i],
-                            node.child_max_z[i],
-                        ],
-                    };
-                    if let Some((t, _)) = aabb.ray_intersect(origin, inv_dir) {
-                        tmin_arr[i] = t;
-                        mask |= 1 << i;
+                #[cfg(not(feature = "simd"))]
+                let (t4, tri_mask) = {
+                    const BARY_EPS: f64 = 1e-6;
+                    const PLUCKER_ZERO_TOL: f64 = 20.0 * f64::EPSILON;
+
+                    let mut h = [[0.0; 4]; 3];
+                    for i in 0..4 {
+                        h[0][i] = direction[1] * soa_e2[2][i] - direction[2] * soa_e2[1][i];
+                        h[1][i] = direction[2] * soa_e2[0][i] - direction[0] * soa_e2[2][i];
+                        h[2][i] = direction[0] * soa_e2[1][i] - direction[1] * soa_e2[0][i];
                     }
-                }
-                (tmin_arr, mask)
-            };
-
-            if hit_mask == 0 {
-                continue;
-            }
-
-            // Collect hits sorted by tmin descending (nearest popped first)
-            let mut hits: [(usize, f64); 4] = [(0, 0.0); 4];
-            let mut nhits = 0usize;
-            for (i, &t) in tmin4.iter().enumerate().take(nc) {
-                if hit_mask & (1 << i) != 0 {
-                    hits[nhits] = (i, t);
-                    nhits += 1;
-                }
-            }
-            for a in 1..nhits {
-                let key = hits[a];
-                let mut b = a;
-                while b > 0 && hits[b - 1].1 < key.1 {
-                    hits[b] = hits[b - 1];
-                    b -= 1;
-                }
-                hits[b] = key;
-            }
-
-            for &(slot, tmin_val) in hits.iter().take(nhits) {
-                if let Some((_, best_t)) = closest
-                    && tmin_val > best_t
-                {
-                    continue;
-                }
-
-                let meta = node.child_meta[slot];
-                if Bvh4Node::is_child_leaf(meta) {
-                    let offset = Bvh4Node::child_offset(meta);
-                    let count = Bvh4Node::child_count(meta);
-
-                    // Gather triangle data into SoA [f64; 4] for batched test
-                    let mut soa_v0 = [[0.0f64; 4]; 3];
-                    let mut soa_e1 = [[0.0f64; 4]; 3];
-                    let mut soa_e2 = [[0.0f64; 4]; 3];
-                    let cnt = count as usize;
-                    for k in 0..cnt {
-                        let idx = self.indices[(offset as usize) + k] as usize;
-                        for axis in 0..3 {
-                            soa_v0[axis][k] = tri_v0[idx][axis];
-                            soa_e1[axis][k] = tri_edge1[idx][axis];
-                            soa_e2[axis][k] = tri_edge2[idx][axis];
-                        }
+                    let mut a_val = [0.0; 4];
+                    for i in 0..4 {
+                        a_val[i] = soa_e1[0][i] * h[0][i]
+                            + soa_e1[1][i] * h[1][i]
+                            + soa_e1[2][i] * h[2][i];
                     }
-                    // Unused slots stay zero: edge1=[0,0,0] → det≈0 → miss
-
-                    // 4-wide Moller-Trumbore via SIMD dispatch (picks AVX2/SSE4.1 at runtime)
-                    #[cfg(feature = "simd")]
-                    let (t4, tri_mask) = crate::accel::simd::ray_tri4_intersect(
-                        origin, direction, &soa_v0, &soa_e1, &soa_e2, min_t,
-                    );
-
-                    #[cfg(not(feature = "simd"))]
-                    let (t4, tri_mask) = {
-                        const BARY_EPS: f64 = 1e-6;
-                        const PLUCKER_ZERO_TOL: f64 = 20.0 * f64::EPSILON;
-
-                        let mut h = [[0.0; 4]; 3];
-                        for i in 0..4 {
-                            h[0][i] = direction[1] * soa_e2[2][i] - direction[2] * soa_e2[1][i];
-                            h[1][i] = direction[2] * soa_e2[0][i] - direction[0] * soa_e2[2][i];
-                            h[2][i] = direction[0] * soa_e2[1][i] - direction[1] * soa_e2[0][i];
-                        }
-                        let mut a_val = [0.0; 4];
-                        for i in 0..4 {
-                            a_val[i] = soa_e1[0][i] * h[0][i]
-                                + soa_e1[1][i] * h[1][i]
-                                + soa_e1[2][i] * h[2][i];
-                        }
-                        let mut f_val = [0.0; 4];
-                        for i in 0..4 {
-                            f_val[i] = 1.0 / a_val[i];
-                        }
-                        let mut sv = [[0.0; 4]; 3];
-                        for i in 0..4 {
-                            sv[0][i] = origin[0] - soa_v0[0][i];
-                            sv[1][i] = origin[1] - soa_v0[1][i];
-                            sv[2][i] = origin[2] - soa_v0[2][i];
-                        }
-                        let mut u_val = [0.0; 4];
-                        for i in 0..4 {
-                            u_val[i] = f_val[i]
-                                * (sv[0][i] * h[0][i] + sv[1][i] * h[1][i] + sv[2][i] * h[2][i]);
-                        }
-                        let mut q = [[0.0; 4]; 3];
-                        for i in 0..4 {
-                            q[0][i] = sv[1][i] * soa_e1[2][i] - sv[2][i] * soa_e1[1][i];
-                            q[1][i] = sv[2][i] * soa_e1[0][i] - sv[0][i] * soa_e1[2][i];
-                            q[2][i] = sv[0][i] * soa_e1[1][i] - sv[1][i] * soa_e1[0][i];
-                        }
-                        let mut v_val = [0.0; 4];
-                        for i in 0..4 {
-                            v_val[i] = f_val[i]
-                                * (direction[0] * q[0][i]
-                                    + direction[1] * q[1][i]
-                                    + direction[2] * q[2][i]);
-                        }
-                        let mut t_val = [0.0; 4];
-                        for i in 0..4 {
-                            t_val[i] = f_val[i]
-                                * (soa_e2[0][i] * q[0][i]
-                                    + soa_e2[1][i] * q[1][i]
-                                    + soa_e2[2][i] * q[2][i]);
-                        }
-                        let mut m: u8 = 0;
-                        for i in 0..4 {
-                            if a_val[i].abs() >= PLUCKER_ZERO_TOL
-                                && u_val[i] >= -BARY_EPS
-                                && u_val[i] <= 1.0 + BARY_EPS
-                                && v_val[i] >= -BARY_EPS
-                                && u_val[i] + v_val[i] <= 1.0 + BARY_EPS
-                                && t_val[i] >= min_t
-                            {
-                                m |= 1 << i;
-                            }
-                        }
-                        (t_val, m)
-                    };
-
-                    // Post-filter hits and update closest
-                    for (k, &t) in t4.iter().enumerate().take(cnt) {
-                        if tri_mask & (1 << k) == 0 {
-                            continue;
-                        }
-                        if let Some((_, best_t)) = closest
-                            && t >= best_t
+                    let mut f_val = [0.0; 4];
+                    for i in 0..4 {
+                        f_val[i] = 1.0 / a_val[i];
+                    }
+                    let mut sv = [[0.0; 4]; 3];
+                    for i in 0..4 {
+                        sv[0][i] = origin[0] - soa_v0[0][i];
+                        sv[1][i] = origin[1] - soa_v0[1][i];
+                        sv[2][i] = origin[2] - soa_v0[2][i];
+                    }
+                    let mut u_val = [0.0; 4];
+                    for i in 0..4 {
+                        u_val[i] = f_val[i]
+                            * (sv[0][i] * h[0][i] + sv[1][i] * h[1][i] + sv[2][i] * h[2][i]);
+                    }
+                    let mut q = [[0.0; 4]; 3];
+                    for i in 0..4 {
+                        q[0][i] = sv[1][i] * soa_e1[2][i] - sv[2][i] * soa_e1[1][i];
+                        q[1][i] = sv[2][i] * soa_e1[0][i] - sv[0][i] * soa_e1[2][i];
+                        q[2][i] = sv[0][i] * soa_e1[1][i] - sv[1][i] * soa_e1[0][i];
+                    }
+                    let mut v_val = [0.0; 4];
+                    for i in 0..4 {
+                        v_val[i] = f_val[i]
+                            * (direction[0] * q[0][i]
+                                + direction[1] * q[1][i]
+                                + direction[2] * q[2][i]);
+                    }
+                    let mut t_val = [0.0; 4];
+                    for i in 0..4 {
+                        t_val[i] = f_val[i]
+                            * (soa_e2[0][i] * q[0][i]
+                                + soa_e2[1][i] * q[1][i]
+                                + soa_e2[2][i] * q[2][i]);
+                    }
+                    let mut m: u8 = 0;
+                    for i in 0..4 {
+                        if a_val[i].abs() >= PLUCKER_ZERO_TOL
+                            && u_val[i] >= -BARY_EPS
+                            && u_val[i] <= 1.0 + BARY_EPS
+                            && v_val[i] >= -BARY_EPS
+                            && u_val[i] + v_val[i] <= 1.0 + BARY_EPS
+                            && t_val[i] >= min_t
                         {
-                            continue;
-                        }
-                        let prim_idx = self.indices[(offset as usize) + k];
-                        if accept(prim_idx, t) {
-                            closest = Some((prim_idx, t));
+                            m |= 1 << i;
                         }
                     }
-                } else if stack_ptr < 64 {
-                    stack[stack_ptr] = (Bvh4Node::child_offset(meta), tmin_val);
-                    stack_ptr += 1;
-                } else {
-                    overflow.push((Bvh4Node::child_offset(meta), tmin_val));
-                }
-            }
-        }
+                    (t_val, m)
+                };
 
-        closest
+                // Post-filter hits and update closest
+                for (k, &t) in t4.iter().enumerate().take(cnt) {
+                    if tri_mask & (1 << k) == 0 {
+                        continue;
+                    }
+                    if let Some((_, best_t)) = *closest
+                        && t >= best_t
+                    {
+                        continue;
+                    }
+                    let prim_idx = self.indices[(offset as usize) + k];
+                    if accept(prim_idx, t) {
+                        *closest = Some((prim_idx, t));
+                    }
+                }
+            },
+        )
     }
 
     /// Return the root AABB, or `None` if the BVH is empty.

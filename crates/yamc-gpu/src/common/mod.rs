@@ -11,7 +11,6 @@ pub mod particle;
 pub mod rng;
 pub mod tallies;
 
-#[cfg(not(target_os = "macos"))]
 pub mod lost_particles;
 #[cfg(not(target_os = "macos"))]
 pub mod particle_bank;
@@ -21,6 +20,8 @@ pub mod pcg32;
 pub mod poly_solve;
 #[cfg(not(target_os = "macos"))]
 pub mod polyfills;
+#[cfg(not(target_os = "macos"))]
+pub mod scoring;
 #[cfg(not(target_os = "macos"))]
 pub mod sum_sq;
 #[cfg(not(target_os = "macos"))]

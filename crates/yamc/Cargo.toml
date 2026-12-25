@@ -105,17 +105,6 @@ harness = false
 name = "implicit_surface"
 harness = false
 
-# Probe examples are entirely `#![cfg(feature = "gpu")]`; declare the
-# feature requirement so cargo skips them (rather than compiling an
-# empty crate with no `main`) when `gpu` is off.
-[[example]]
-name = "probe_ttb_sampling"
-required-features = ["gpu"]
-
-[[example]]
-name = "probe_ttb_yields"
-required-features = ["gpu"]
-
 # Builds a mesh geometry, so cargo skips it when `mesh` is off.
 [[example]]
 name = "mesh_shared_material_memory"

@@ -4,13 +4,13 @@
 //! containing the host-side `launch` function -- re-exported
 //! by `mod.rs` so the host driver can launch it.
 //!
-//! The kernel is bit-for-bit equivalent to the CPU mirrors in
-//! `cpu.rs` and `cpu_rayon.rs` (same PCG-32 sequence, same physics
-//! sampling -- those mirrors call into `yamc_physics::gpu::flat::*`, the
+//! The kernel is bit-for-bit equivalent to the CPU mirror in
+//! `cpu.rs` (same PCG-32 sequence, same physics sampling -- the mirror calls
+//! into `yamc_physics::gpu::flat::*`, the
 //! kernel reimplements the math here because cubecl can't call
 //! regular Rust). Drift between this body and yamc-physics is
 //! caught by the `gpu_*` test suite that compares kernel output
-//! against the CPU mirrors.
+//! against the CPU mirror.
 
 use cubecl::prelude::*;
 
@@ -20,14 +20,14 @@ use cubecl::prelude::*;
 // `ln_f64`, `sin_f64`) reach the kernel without a 30-line
 // explicit-import block.
 use super::*;
-use crate::common::geometry::birth::birth_step;
-use crate::common::geometry::region_eval::{region_contains, surface_crossing_mu};
+use crate::common::geometry::bvh_cell_finding::find_cell;
 use crate::common::geometry::surface_distance::{
     cone_smallest_positive, quadric_smallest_positive, torus_smallest_positive,
 };
 use crate::common::particle_bank::{BANK_GEN_NXN_SPILL, PTYPE_NEUTRON, PTYPE_PHOTON};
 use crate::common::polyfills::{atan2_f64, cos_f64, exp_f64, ln_f64, sin_f64};
 use crate::common::sampling::fission_chi::sample_fission_progeny_energy;
+use crate::common::scoring::{add_to_history, score_surface_crossing};
 use crate::neutron::transport::roulette::weight_cutoff_roulette;
 use crate::neutron::transport::windows::{WW_DUE_COLLISION, WW_DUE_STOP, WW_DUE_SURFACE};
 use crate::neutron::variance_reduction::{
@@ -2612,121 +2612,26 @@ pub(crate) fn multi_cell_transport_kernel(
         // birth exactly on a surface is in neither half-space at the point,
         // so it starts in the cell it is heading into. Every later find has
         // one attempt, at the point.
-        let mut qx = px;
-        let mut qy = py;
-        let mut qz = pz;
-        let mut attempts = 1u32;
-        if last_cell == 4_294_967_295u32 {
-            let s = birth_step(px, py, pz, dx, dy, dz);
-            qx = px + s * dx;
-            qy = py + s * dy;
-            qz = pz + s * dz;
-            attempts = 2u32;
-        }
-        let mut cell = 4_294_967_295u32; // CELL_NOT_FOUND
-        let mut attempt = 0u32;
-        while attempt < attempts && cell == 4_294_967_295u32 {
-            if attempt == 1u32 {
-                qx = px;
-                qy = py;
-                qz = pz;
-            }
-            let mut bi = 0u32;
-            while bi < n_bvh_nodes && cell == 4_294_967_295u32 {
-                let ab: u32 = bi * 6u32;
-                let min_x = bvh_aabbs[ab as usize];
-                let min_y = bvh_aabbs[(ab + 1u32) as usize];
-                let min_z = bvh_aabbs[(ab + 2u32) as usize];
-                let max_x = bvh_aabbs[(ab + 3u32) as usize];
-                let max_y = bvh_aabbs[(ab + 4u32) as usize];
-                let max_z = bvh_aabbs[(ab + 5u32) as usize];
-                let in_aabb = qx >= min_x
-                    && qx <= max_x
-                    && qy >= min_y
-                    && qy <= max_y
-                    && qz >= min_z
-                    && qz <= max_z;
-                let mb: u32 = bi * 3u32;
-                let r_or_f = bvh_meta[mb as usize];
-                let n_prims = bvh_meta[(mb + 1u32) as usize];
-                let escape = bvh_meta[(mb + 2u32) as usize];
-                if in_aabb {
-                    if n_prims > 0u32 {
-                        let mut p = 0u32;
-                        while p < n_prims && cell == 4_294_967_295u32 {
-                            let prim_idx = bvh_prim_indices[(r_or_f + p) as usize];
-                            let cb: u32 = prim_idx * 6u32;
-                            let cmin_x = cell_aabbs[cb as usize];
-                            let cmin_y = cell_aabbs[(cb + 1u32) as usize];
-                            let cmin_z = cell_aabbs[(cb + 2u32) as usize];
-                            let cmax_x = cell_aabbs[(cb + 3u32) as usize];
-                            let cmax_y = cell_aabbs[(cb + 4u32) as usize];
-                            let cmax_z = cell_aabbs[(cb + 5u32) as usize];
-                            // AABB is a cheap pre-filter; the actual CSG region
-                            // test disambiguates nested / overlapping cells.
-                            if qx >= cmin_x
-                                && qx <= cmax_x
-                                && qy >= cmin_y
-                                && qy <= cmax_y
-                                && qz >= cmin_z
-                                && qz <= cmax_z
-                                && region_contains(
-                                    region_program,
-                                    surface_types,
-                                    surface_params,
-                                    n_cells,
-                                    prim_idx,
-                                    qx,
-                                    qy,
-                                    qz,
-                                )
-                            {
-                                cell = prim_idx;
-                            }
-                            p += 1u32;
-                        }
-                    }
-                    bi += 1u32;
-                } else {
-                    bi = escape;
-                }
-            }
-            // Unbounded fallback (BVH-uncovered primitives).
-            if cell == 4_294_967_295u32 {
-                let mut u = 0u32;
-                while u < n_bvh_unbounded && cell == 4_294_967_295u32 {
-                    let prim_idx = bvh_unbounded[u as usize];
-                    let cb: u32 = prim_idx * 6u32;
-                    let cmin_x = cell_aabbs[cb as usize];
-                    let cmin_y = cell_aabbs[(cb + 1u32) as usize];
-                    let cmin_z = cell_aabbs[(cb + 2u32) as usize];
-                    let cmax_x = cell_aabbs[(cb + 3u32) as usize];
-                    let cmax_y = cell_aabbs[(cb + 4u32) as usize];
-                    let cmax_z = cell_aabbs[(cb + 5u32) as usize];
-                    if qx >= cmin_x
-                        && qx <= cmax_x
-                        && qy >= cmin_y
-                        && qy <= cmax_y
-                        && qz >= cmin_z
-                        && qz <= cmax_z
-                        && region_contains(
-                            region_program,
-                            surface_types,
-                            surface_params,
-                            n_cells,
-                            prim_idx,
-                            qx,
-                            qy,
-                            qz,
-                        )
-                    {
-                        cell = prim_idx;
-                    }
-                    u += 1u32;
-                }
-            }
-            attempt += 1u32;
-        }
+        let cell = find_cell(
+            px,
+            py,
+            pz,
+            dx,
+            dy,
+            dz,
+            last_cell,
+            n_bvh_nodes,
+            bvh_aabbs,
+            bvh_meta,
+            bvh_prim_indices,
+            n_bvh_unbounded,
+            bvh_unbounded,
+            cell_aabbs,
+            n_cells,
+            region_program,
+            surface_types,
+            surface_params,
+        );
 
         // Weight windows, checked before the particle flies on from a
         // collision, a stop at a window face or a cell surface, as the CPU
@@ -3625,37 +3530,19 @@ pub(crate) fn multi_cell_transport_kernel(
                             // locally (dedup on tally_idx). Squared + summed at
                             // history end. Overflow past PERHIST_K goes to the
                             // per-history global spill (EXACT, never dropped).
-                            let mut found = false;
-                            let mut j = 0u32;
-                            while j < th_count {
-                                if th_bin[j as usize] == tally_idx {
-                                    th_val[j as usize] += contrib;
-                                    found = true;
-                                }
-                                j += 1u32;
-                            }
-                            if !found {
-                                if th_count < PERHIST_K {
-                                    th_bin[th_count as usize] = tally_idx;
-                                    th_val[th_count as usize] = contrib;
-                                    th_count += 1u32;
-                                } else {
-                                    let mut sfound = false;
-                                    let mut k = 0u32;
-                                    while k < spill_count {
-                                        if spill_bin[spill_base + k as usize] == tally_idx {
-                                            spill_val[spill_base + k as usize] += contrib;
-                                            sfound = true;
-                                        }
-                                        k += 1u32;
-                                    }
-                                    if !sfound {
-                                        spill_bin[spill_base + spill_count as usize] = tally_idx;
-                                        spill_val[spill_base + spill_count as usize] = contrib;
-                                        spill_count += 1u32;
-                                    }
-                                }
-                            }
+                            let touched = add_to_history(
+                                &mut th_bin,
+                                &mut th_val,
+                                spill_bin,
+                                spill_val,
+                                spill_base,
+                                th_count,
+                                spill_count,
+                                tally_idx,
+                                contrib,
+                            );
+                            th_count = touched.listed;
+                            spill_count = touched.spilled;
                         } else {
                             tally_out[tally_idx as usize].fetch_add(bits);
                         }
@@ -3842,39 +3729,19 @@ pub(crate) fn multi_cell_transport_kernel(
                                 // same touched-list + spill accumulation as the
                                 // per-step (track-length) block above, for the
                                 // collision-estimator contribution.
-                                let mut found = false;
-                                let mut j = 0u32;
-                                while j < th_count {
-                                    if th_bin[j as usize] == tally_idx_c {
-                                        th_val[j as usize] += contrib_c;
-                                        found = true;
-                                    }
-                                    j += 1u32;
-                                }
-                                if !found {
-                                    if th_count < PERHIST_K {
-                                        th_bin[th_count as usize] = tally_idx_c;
-                                        th_val[th_count as usize] = contrib_c;
-                                        th_count += 1u32;
-                                    } else {
-                                        let mut sfound = false;
-                                        let mut k = 0u32;
-                                        while k < spill_count {
-                                            if spill_bin[spill_base + k as usize] == tally_idx_c {
-                                                spill_val[spill_base + k as usize] += contrib_c;
-                                                sfound = true;
-                                            }
-                                            k += 1u32;
-                                        }
-                                        if !sfound {
-                                            spill_bin[spill_base + spill_count as usize] =
-                                                tally_idx_c;
-                                            spill_val[spill_base + spill_count as usize] =
-                                                contrib_c;
-                                            spill_count += 1u32;
-                                        }
-                                    }
-                                }
+                                let touched = add_to_history(
+                                    &mut th_bin,
+                                    &mut th_val,
+                                    spill_bin,
+                                    spill_val,
+                                    spill_base,
+                                    th_count,
+                                    spill_count,
+                                    tally_idx_c,
+                                    contrib_c,
+                                );
+                                th_count = touched.listed;
+                                spill_count = touched.spilled;
                             } else {
                                 tally_out[tally_idx_c as usize].fetch_add(bits_c);
                             }
@@ -6230,139 +6097,45 @@ pub(crate) fn multi_cell_transport_kernel(
                 // the CPU scores with. One crossing per step, so an entry
                 // touches at most one bin per step (the spill bound holds).
                 if surface_tallies {
-                    let n_surfaces = surface_types.len() as u32;
-                    let mut mu = 0.0_f64;
-                    let mut have_mu = false;
-                    let mut ts = 0u32;
-                    while ts < n_tallies {
-                        let sbin =
-                            tally_surface_to_bin[(ts * n_surfaces + winner_surface) as usize];
-                        if tally_is_collision[ts as usize] == 2u32 && sbin != 4_294_967_295u32 {
-                            if !have_mu {
-                                mu = surface_crossing_mu(
-                                    surface_types,
-                                    surface_params,
-                                    winner_surface,
-                                    px,
-                                    py,
-                                    pz,
-                                    dx,
-                                    dy,
-                                    dz,
-                                );
-                                have_mu = true;
-                            }
-                            // Energy bin: the same search, bounds and edge
-                            // convention as the per-step block.
-                            let n_bins_s = tally_n_bins[ts as usize];
-                            let edges_off_s = tally_edges_offsets[ts as usize];
-                            let lo_edge_s = tally_log_edges[edges_off_s as usize];
-                            let hi_edge_s = tally_log_edges[(edges_off_s + n_bins_s) as usize];
-                            let mut counts = log_e >= lo_edge_s && log_e <= hi_edge_s;
-                            let mut lo_s = 0u32;
-                            let mut hi_s = n_bins_s;
-                            let mut iter_s = 0u32;
-                            while iter_s < 16u32 && lo_s + 1u32 < hi_s {
-                                let mid_s: u32 = (lo_s + hi_s) / 2u32;
-                                if log_e <= tally_log_edges[(edges_off_s + mid_s) as usize] {
-                                    hi_s = mid_s;
-                                } else {
-                                    lo_s = mid_s;
-                                }
-                                iter_s += 1u32;
-                            }
-                            let mut bin_s = lo_s;
-                            if bin_s >= n_bins_s {
-                                bin_s = n_bins_s - 1u32;
-                            }
-                            // Direction: CPU `CurrentScore::contribution`.
-                            // `mu >= 0` is above (a crossing along the
-                            // surface counts as above, and positive in net).
-                            let direction = tally_score_data[ts as usize];
-                            let above = mu >= 0.0;
-                            let mut value = weight;
-                            if direction == 0u32 && !above {
-                                counts = false;
-                            }
-                            if direction == 1u32 && above {
-                                counts = false;
-                            }
-                            if direction == 2u32 && !above {
-                                value = -weight;
-                            }
-                            // Energy-function weight, or no score off its table.
-                            let ef_lo_s = tally_efunc_offsets[ts as usize];
-                            let ef_hi_s = tally_efunc_offsets[(ts + 1u32) as usize];
-                            if ef_hi_s > ef_lo_s {
-                                let n_ef_s = tally_efunc_params[ef_lo_s as usize] as u32;
-                                let e_first_s = tally_efunc_params[(ef_lo_s + 2u32) as usize];
-                                let e_last_s =
-                                    tally_efunc_params[(ef_lo_s + n_ef_s + 1u32) as usize];
-                                if energy < e_first_s || energy > e_last_s {
-                                    counts = false;
-                                } else {
-                                    value = value
-                                        * energy_function_weight_kernel(
-                                            tally_efunc_params,
-                                            ef_lo_s,
-                                            energy,
-                                        );
-                                }
-                            }
-                            if counts {
-                                let scale_s = tally_fixed_point_scales[ts as usize];
-                                let scaled_fs = value * scale_s;
-                                let scaled_s = if scaled_fs >= 0.0 {
-                                    (scaled_fs + 0.5) as i64
-                                } else {
-                                    -((-scaled_fs + 0.5) as i64)
-                                };
-                                let idx_s =
-                                    tally_out_offsets[ts as usize] + sbin * n_bins_s + bin_s;
-                                if mesh_direct {
-                                    src_acc[src_base + idx_s as usize]
-                                        .fetch_add(u64::reinterpret(scaled_s));
-                                } else if per_history_var {
-                                    let mut found_s = false;
-                                    let mut j_s = 0u32;
-                                    while j_s < th_count {
-                                        if th_bin[j_s as usize] == idx_s {
-                                            th_val[j_s as usize] += value;
-                                            found_s = true;
-                                        }
-                                        j_s += 1u32;
-                                    }
-                                    if !found_s {
-                                        if th_count < PERHIST_K {
-                                            th_bin[th_count as usize] = idx_s;
-                                            th_val[th_count as usize] = value;
-                                            th_count += 1u32;
-                                        } else {
-                                            let mut sfound_s = false;
-                                            let mut k_s = 0u32;
-                                            while k_s < spill_count {
-                                                if spill_bin[spill_base + k_s as usize] == idx_s {
-                                                    spill_val[spill_base + k_s as usize] += value;
-                                                    sfound_s = true;
-                                                }
-                                                k_s += 1u32;
-                                            }
-                                            if !sfound_s {
-                                                spill_bin[spill_base + spill_count as usize] =
-                                                    idx_s;
-                                                spill_val[spill_base + spill_count as usize] =
-                                                    value;
-                                                spill_count += 1u32;
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    tally_out[idx_s as usize].fetch_add(u64::reinterpret(scaled_s));
-                                }
-                            }
-                        }
-                        ts += 1u32;
-                    }
+                    let touched = score_surface_crossing(
+                        n_tallies,
+                        winner_surface,
+                        px,
+                        py,
+                        pz,
+                        dx,
+                        dy,
+                        dz,
+                        energy,
+                        log_e,
+                        weight,
+                        surface_types,
+                        surface_params,
+                        tally_surface_to_bin,
+                        tally_is_collision,
+                        tally_n_bins,
+                        tally_edges_offsets,
+                        tally_log_edges,
+                        tally_score_data,
+                        tally_efunc_offsets,
+                        tally_efunc_params,
+                        tally_fixed_point_scales,
+                        tally_out_offsets,
+                        tally_out,
+                        mesh_direct,
+                        src_acc,
+                        src_base,
+                        per_history_var,
+                        &mut th_bin,
+                        &mut th_val,
+                        spill_bin,
+                        spill_val,
+                        spill_base,
+                        th_count,
+                        spill_count,
+                    );
+                    th_count = touched.listed;
+                    spill_count = touched.spilled;
                 }
                 if surface_boundaries[winner_surface as usize] == BOUNDARY_VACUUM {
                     alive = 0u32;

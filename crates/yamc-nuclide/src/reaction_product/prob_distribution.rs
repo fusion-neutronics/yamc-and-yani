@@ -33,23 +33,7 @@ impl TabulatedProbability {
     pub fn normalize(&mut self) {
         match self {
             TabulatedProbability::Tabulated { p, c, .. } => {
-                if c.is_empty() || c.len() < 2 {
-                    return;
-                }
-
-                let integral = *c.last().unwrap();
-                if integral <= 0.0 || (integral - 1.0).abs() < 1e-14 {
-                    // Already normalized or invalid
-                    return;
-                }
-
-                // Normalize both PDF and CDF
-                for p_val in p.iter_mut() {
-                    *p_val /= integral;
-                }
-                for c_val in c.iter_mut() {
-                    *c_val /= integral;
-                }
+                super::tabulated::normalize_table(p, c);
             }
         }
     }
@@ -64,95 +48,7 @@ impl TabulatedProbability {
     /// 3. For discrete lines, return the exact energy (no interpolation)
     /// 4. For continuous portion, interpolate based on interp type
     pub fn sample<R: Rng>(&self, rng: &mut R) -> f64 {
-        match self {
-            TabulatedProbability::Tabulated {
-                x,
-                p,
-                c,
-                interp,
-                n_discrete,
-            } => {
-                if x.is_empty() || c.is_empty() {
-                    return 0.0;
-                }
-
-                // Single point - return it directly
-                if x.len() == 1 {
-                    return x[0];
-                }
-
-                let n = x.len();
-                let r1 = rng.random::<f64>();
-
-                // Search for the bin using CDF inversion
-                let mut k = 0;
-                let mut c_k = c[0];
-                let end = n - 1;
-
-                // Discrete portion: search through first n_discrete entries
-                for j in 0..*n_discrete {
-                    k = j;
-                    c_k = c[k];
-                    if r1 < c_k {
-                        // Selected a discrete line - return exact energy (no interpolation)
-                        return x[k];
-                    }
-                }
-
-                // Continuous portion: search through rest of distribution
-                for j in *n_discrete..end {
-                    k = j;
-                    let c_k1 = c[k + 1];
-                    if r1 < c_k1 {
-                        break;
-                    }
-                    k = j + 1;
-                    c_k = c_k1;
-                }
-
-                // Ensure bounds
-                if k >= n - 1 {
-                    k = n - 2;
-                }
-
-                let x_k = x[k];
-                let p_k = p[k];
-
-                // Interpolate within the continuous bin
-                // Only interpolate if k >= n_discrete (i.e., in continuous portion)
-                match interp {
-                    TabulatedInterp::Histogram => {
-                        // Histogram interpolation
-                        // Only interpolate if p_k > 0 and in continuous portion
-                        if p_k > 0.0 && k >= *n_discrete {
-                            x_k + (r1 - c_k) / p_k
-                        } else {
-                            x_k
-                        }
-                    }
-                    TabulatedInterp::LinLin => {
-                        // Linear-linear interpolation
-                        if k + 1 >= n {
-                            return x_k;
-                        }
-                        let x_k1 = x[k + 1];
-                        let p_k1 = p[k + 1];
-
-                        if x_k == x_k1 {
-                            return x_k;
-                        }
-
-                        let frac = (p_k1 - p_k) / (x_k1 - x_k);
-                        if frac == 0.0 {
-                            x_k + (r1 - c_k) / p_k
-                        } else {
-                            x_k + ((p_k * p_k + 2.0 * frac * (r1 - c_k)).max(0.0).sqrt() - p_k)
-                                / frac
-                        }
-                    }
-                }
-            }
-        }
+        self.sample_with_discrete_info(rng).0
     }
 
     /// Get the first continuous energy value (for interpolation bounds)
@@ -272,5 +168,37 @@ impl TabulatedProbability {
                 (e_out, is_discrete)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::SeedableRng;
+
+    /// Two lines ahead of a lin-lin continuum: a draw is one of the lines
+    /// exactly, or lies in the continuum, never between.
+    #[test]
+    fn a_line_is_drawn_at_its_own_energy() {
+        let mut spectrum = TabulatedProbability::Tabulated {
+            x: vec![5.0, 7.0, 1.0, 2.0],
+            p: vec![0.6, 0.6, 0.8, 0.8],
+            c: vec![0.6, 1.2, 1.2, 2.0],
+            interp: TabulatedInterp::LinLin,
+            n_discrete: 2,
+        };
+        spectrum.normalize();
+        let mut rng = rand::rngs::StdRng::seed_from_u64(3);
+        let n = 20_000;
+        let draws: Vec<f64> = (0..n).map(|_| spectrum.sample(&mut rng)).collect();
+        let share =
+            |f: &dyn Fn(f64) -> bool| draws.iter().filter(|&&e| f(e)).count() as f64 / n as f64;
+        assert!((share(&|e| e == 5.0) - 0.3).abs() < 0.015);
+        assert!((share(&|e| e == 7.0) - 0.3).abs() < 0.015);
+        let continuum = share(&|e| (1.0..=2.0).contains(&e));
+        assert!((continuum - 0.4).abs() < 0.015, "{continuum}");
+        assert!(draws
+            .iter()
+            .all(|e| *e == 5.0 || *e == 7.0 || (1.0..=2.0).contains(e)));
     }
 }

@@ -63,6 +63,8 @@ use yamc_gpu::common::tallies::{
     KERMA_FIXED_POINT_SCALE, MESH_CYLINDRICAL, MESH_NONE, MESH_RECT_ROWMAJOR, NOT_IN_TALLY,
     SCORE_CURRENT, SCORE_FLUX, SCORE_PER_MT, SCORE_TOTAL,
 };
+#[cfg(not(target_os = "macos"))]
+use yamc_gpu::photon::from_bank::{drain_bank_to_photon_source, PhotonSource};
 use yamc_gpu::{GpuContext, GpuDriverError, GpuInitError, GpuSelectError};
 
 use super::error::GpuTranslateError;
@@ -2500,6 +2502,22 @@ fn announce_convergence_stop(model: &Model, mpi_ctx: &crate::mpi_context::MpiCon
     }
 }
 
+/// Some tallies with their sums, sums of squares and aggregate fold.
+type PassTotals<'a> = (
+    &'a [ValidatedTally<'a>],
+    &'a [Vec<f64>],
+    &'a [Vec<f64>],
+    &'a AggFold,
+);
+
+/// Finalize a coupled run's neutron, photon and dual tallies.
+fn finalize_passes(passes: [PassTotals<'_>; 3], n: u64, mpi_ctx: &crate::mpi_context::MpiContext) {
+    for (validated, sums, squares, fold) in passes {
+        let aggs = fold.reduced_across_ranks(mpi_ctx);
+        finalize_per_history_tallies(validated, sums, squares, n, Some(&aggs));
+    }
+}
+
 fn finalize_per_history_tallies(
     validated: &[ValidatedTally<'_>],
     sum_acc: &[Vec<f64>],
@@ -3895,7 +3913,7 @@ pub(super) fn run_on_gpu_photon(
     // Provisional sample size for translate; the per-history loop re-samples each
     // launch chunk (total-independent), so this value does not affect results.
     let seed_sample = INITIAL_TRANSLATE_SAMPLE;
-    let mut inputs =
+    let inputs =
         super::translate_photon::translate_photon_for_gpu(model, seed_sample, settings.seed)?;
     let geometry = csg_geometry(model);
     let n_cells = inputs.cell_aabbs.len() / 6;
@@ -4000,19 +4018,21 @@ pub(super) fn run_on_gpu_photon(
                 chunk,
                 settings.seed,
             );
-        inputs.seeds = seeds;
-        inputs.energies = energies;
-        inputs.positions = positions;
-        inputs.directions = directions;
-
         // Fresh-source photons carry weight 1.0 and no N1S parent.
-        let weights = vec![1.0_f64; launch_n];
-        let parent_ids = vec![0u32; launch_n];
-        let result = run_photon_primary_pass(
+        let src = PhotonSource {
+            seeds,
+            energies,
+            positions,
+            directions,
+            weights: vec![1.0; launch_n],
+            parent_nuclides: vec![0; launch_n],
+            ..Default::default()
+        };
+        let result = run_photon_pass(
             &ctx,
             &inputs,
-            &weights,
-            &parent_ids,
+            &src,
+            false,
             &pack,
             max_steps,
             &photon_vr,
@@ -4622,32 +4642,14 @@ fn run_on_gpu_coupled(
         }
     }
 
-    let aggs_n = agg_n.reduced_across_ranks(&mpi_ctx);
-    let aggs_p = agg_p.reduced_across_ranks(&mpi_ctx);
-    let aggs_d = agg_d.reduced_across_ranks(&mpi_ctx);
-
-    // Finalize + install (N = source-neutron count). Dual tallies install through
-    // their neutron-pass ValidatedTally entries (which wrap the same Tally).
-    finalize_per_history_tallies(
-        &validated_n[..n_neutron_only],
-        &sum_n,
-        &sq_n,
+    finalize_passes(
+        [
+            (&validated_n[..n_neutron_only], &sum_n, &sq_n, &agg_n),
+            (&validated_p[..n_photon_only], &sum_p, &sq_p, &agg_p),
+            (&validated_n[n_neutron_only..], &sum_d, &sq_d, &agg_d),
+        ],
         n_hist_total,
-        Some(&aggs_n),
-    );
-    finalize_per_history_tallies(
-        &validated_p[..n_photon_only],
-        &sum_p,
-        &sq_p,
-        n_hist_total,
-        Some(&aggs_p),
-    );
-    finalize_per_history_tallies(
-        &validated_n[n_neutron_only..],
-        &sum_d,
-        &sq_d,
-        n_hist_total,
-        Some(&aggs_d),
+        &mpi_ctx,
     );
     Ok(GpuRunResult {
         n_particles: n_hist_total as usize,
@@ -4813,7 +4815,7 @@ fn run_on_gpu_mixed(
     // the primary photon-source sub-pass (same geometry / photon data). The
     // primary pass fills the source SoA per launch; the secondary pass reads the
     // neutron kernel's bank directly.
-    let mut p_inputs =
+    let p_inputs =
         super::translate_photon::translate_photon_for_gpu(&photon_model, sample_p, photon_seed)?;
     let mut pack_p = if validated_p.is_empty() {
         TalliesPack::dummy_single_bin(n_cells as u32)
@@ -5082,18 +5084,21 @@ fn run_on_gpu_mixed(
                     photon_seed,
                 );
             // Offset the PCG seed band so it can't overlap the neutron pass's.
-            p_inputs.seeds = seeds.iter().map(|s| s.wrapping_add(0x9E37_79B9)).collect();
-            p_inputs.energies = energies;
-            p_inputs.positions = positions;
-            p_inputs.directions = directions;
-            let weights = vec![1.0_f64; this_p];
-            let parent_ids = vec![0u32; this_p];
+            let src = PhotonSource {
+                seeds: seeds.iter().map(|s| s.wrapping_add(0x9E37_79B9)).collect(),
+                energies,
+                positions,
+                directions,
+                weights: vec![1.0; this_p],
+                parent_nuclides: vec![0; this_p],
+                ..Default::default()
+            };
             let primary_src_idx: Vec<u32> = (0..this_p as u32).map(|i| this_n as u32 + i).collect();
-            let primary = run_photon_primary_pass(
+            let primary = run_photon_pass(
                 &ctx,
                 &p_inputs,
-                &weights,
-                &parent_ids,
+                &src,
+                false,
                 &pack_p,
                 max_steps,
                 &photon_vr,
@@ -5212,30 +5217,14 @@ fn run_on_gpu_mixed(
         }
     }
 
-    let aggs_n = agg_n.reduced_across_ranks(&mpi_ctx);
-    let aggs_p = agg_p.reduced_across_ranks(&mpi_ctx);
-    let aggs_d = agg_d.reduced_across_ranks(&mpi_ctx);
-
-    finalize_per_history_tallies(
-        &validated_n[..n_neutron_only],
-        &sum_n,
-        &sq_n,
+    finalize_passes(
+        [
+            (&validated_n[..n_neutron_only], &sum_n, &sq_n, &agg_n),
+            (&validated_p[..n_photon_only], &sum_p, &sq_p, &agg_p),
+            (&validated_n[n_neutron_only..], &sum_d, &sq_d, &agg_d),
+        ],
         n_hist_total,
-        Some(&aggs_n),
-    );
-    finalize_per_history_tallies(
-        &validated_p[..n_photon_only],
-        &sum_p,
-        &sq_p,
-        n_hist_total,
-        Some(&aggs_p),
-    );
-    finalize_per_history_tallies(
-        &validated_n[n_neutron_only..],
-        &sum_d,
-        &sq_d,
-        n_hist_total,
-        Some(&aggs_d),
+        &mpi_ctx,
     );
     Ok(GpuRunResult {
         n_particles: n_hist_total as usize,
@@ -5999,21 +5988,16 @@ fn run_kernel_path_impl(
     })
 }
 
-/// Transport a batch of PRIMARY photons (a fresh photon source, not a drained
-/// bank) and return the full kernel result. The source SoA
-/// (`seeds`/`energies`/`positions`/`directions`) is read from `inputs`; the
-/// caller supplies the per-photon `weights` (1.0 for an analog source) and
-/// `parent_ids` (0 when there is no N1S parent). Shared by the photon-only
-/// dispatch (`run_on_gpu_photon`) and the photon share of the mixed-source
-/// dispatch (`run_on_gpu_mixed`) so the ~60-argument kernel call lives in one
-/// place.
+/// Transport `src` through the photon kernel and return its full result. The
+/// one place that spells out the kernel's ~60 arguments, for source photons and
+/// (`banked`) for the secondaries another kernel left in the bank.
 #[cfg(not(target_os = "macos"))]
 #[allow(clippy::too_many_arguments)]
-fn run_photon_primary_pass(
+fn run_photon_pass(
     ctx: &GpuContext,
     inputs: &super::translate_photon::GpuPhotonTransportInputs,
-    weights: &[f64],
-    parent_ids: &[u32],
+    src: &PhotonSource,
+    banked: bool,
     pack: &TalliesPack,
     max_steps: u32,
     vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
@@ -6022,12 +6006,12 @@ fn run_photon_primary_pass(
     use yamc_gpu::photon::transport::run_multi_cell_photon_transport;
     run_multi_cell_photon_transport(
         ctx,
-        &inputs.seeds,
-        &inputs.energies,
-        weights,
-        parent_ids,
-        &inputs.positions,
-        &inputs.directions,
+        &src.seeds,
+        &src.energies,
+        &src.weights,
+        &src.parent_nuclides,
+        &src.positions,
+        &src.directions,
         &inputs.cell_aabbs,
         &inputs.cell_to_material,
         &inputs.surface_types,
@@ -6087,18 +6071,15 @@ fn run_photon_primary_pass(
         max_steps,
         inputs.photon_cutoff_energy,
         vr,
-        false,
+        banked,
         variance,
     )
 }
 
-/// Photon sub-pass for the coupled path: drain `count` records from the
-/// neutron kernel's secondary-photon bank and transport them through the
-/// photon kernel, scoring into `pack` (the photon tallies). Returns the
-/// per-tally outputs in `pack` order. The geometry / cross-section / TTB /
-/// Doppler / IFF / relaxation / pair buffers come from the photon-side
-/// translation (`translate_photon_for_gpu`), identical to the photon-source
-/// path; only the source (the drained bank) differs.
+/// Photon sub-pass for the coupled path: transport the `count` photons the
+/// neutron kernel banked, scoring into `pack` (the photon tallies). Only the
+/// source differs from a photon-source pass. The host round trip of the bank
+/// is a simplification; an on-device drain would only be faster.
 #[cfg(not(target_os = "macos"))]
 #[allow(clippy::too_many_arguments)]
 fn run_photon_subpass(
@@ -6112,73 +6093,21 @@ fn run_photon_subpass(
     vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
     variance: TallyVarianceMode<'_>,
 ) -> yamc_gpu::photon::transport::PhotonMultiCellResult {
-    use yamc_gpu::photon::from_bank::run_photon_transport_from_bank;
-
-    run_photon_transport_from_bank(
+    let source_idx = match variance {
+        TallyVarianceMode::PerSource { source_idx, .. }
+        | TallyVarianceMode::PerSourceDirect { source_idx, .. } => source_idx,
+        _ => None,
+    };
+    let src = drain_bank_to_photon_source(bank_f64, bank_u32, count, source_idx);
+    run_photon_pass(
         ctx,
-        bank_f64,
-        bank_u32,
-        count,
-        &inputs.cell_aabbs,
-        &inputs.cell_to_material,
-        &inputs.surface_types,
-        &inputs.surface_params,
-        &inputs.surface_boundaries,
-        &inputs.region_program,
-        &inputs.log_energy_grid,
-        &inputs.xs_total,
-        &inputs.xs_coherent,
-        &inputs.xs_incoherent,
-        &inputs.xs_photoelectric,
-        &inputs.xs_pair,
-        &inputs.xs_heating,
-        &inputs.rayleigh_x2,
-        &inputs.rayleigh_cdf,
-        &inputs.rayleigh_n_points,
-        &inputs.ttb.e_grid_log,
-        &inputs.ttb.electron_pdf,
-        &inputs.ttb.electron_cdf,
-        &inputs.ttb.electron_yield,
-        &inputs.ttb.has_data,
-        &inputs.doppler.pz_grid,
-        &inputs.doppler.electron_pdf,
-        &inputs.doppler.binding_energy,
-        &inputs.doppler.profile_pdf,
-        &inputs.doppler.profile_cdf,
-        &inputs.doppler.profile_tail_slope,
-        &inputs.doppler.profile_negative_mass,
-        &inputs.doppler.n_shells,
-        &inputs.doppler.has_data,
-        &inputs.doppler.subshell_idx,
-        &inputs.doppler.subshell_w0,
-        &inputs.doppler.subshell_cnt,
-        &inputs.iff.x,
-        &inputs.iff.s,
-        &inputs.iff.n_points,
-        &inputs.iff.has_data,
-        &inputs.atomic_relaxation.has_data,
-        &inputs.atomic_relaxation.n_shells,
-        &inputs.atomic_relaxation.binding_energy,
-        &inputs.atomic_relaxation.pe_subshell_xs_log,
-        &inputs.atomic_relaxation.n_trans,
-        &inputs.atomic_relaxation.trans_primary,
-        &inputs.atomic_relaxation.trans_secondary,
-        &inputs.atomic_relaxation.trans_energy,
-        &inputs.atomic_relaxation.trans_cum_prob,
-        &inputs.ttb.positron_pdf,
-        &inputs.ttb.positron_cdf,
-        &inputs.ttb.positron_yield,
-        &inputs.pair.has_data,
-        &inputs.pair.r_z,
-        &inputs.pair.a,
-        &inputs.pair.c,
-        &inputs.element_select.elem_macro_total,
-        &inputs.element_select.mat_elem_meta,
+        inputs,
+        &src,
+        true,
         pack,
         max_steps,
-        inputs.photon_cutoff_energy,
         vr,
-        variance,
+        src.variance(variance),
     )
 }
 
