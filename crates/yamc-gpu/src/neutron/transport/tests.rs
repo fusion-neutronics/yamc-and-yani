@@ -1740,11 +1740,9 @@ fn cpu_gpu_equivalence_weight_windows() {
         "the twin says the kernel would spill"
     );
     assert_gpu_cpu_equiv(&gpu, &cpu, n);
-    // Only the twin measures the stack's depth.
-    assert!(
-        cpu.max_pend_depth >= 2,
-        "window splits never stacked two copies"
-    );
+    // Only the twin measures the (n,xn) stack's depth. Copies have a stack of
+    // their own.
+    assert_eq!(cpu.max_pend_depth, 0, "a split copy took an (n,xn) slot");
     let (plain, _) = run(&VarianceReductionInputs::off(), &xs_a_per_mat);
     assert_ne!(
         gpu.absorption_per_cell_energy(),

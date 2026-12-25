@@ -1183,19 +1183,12 @@ pub(super) fn transport_one_particle(
                         weight /= n as f64;
                         ww_splits += n - 1;
                         for _ in 1..n {
-                            if n_pend_nxn as u32 + 1 > peak_pend_depth {
-                                peak_pend_depth = n_pend_nxn as u32 + 1;
-                            }
-                            if n_pend_nxn >= PEND_SLOTS {
-                                n_spilled += 1;
-                            } else if n_pend_nxn as u32 + 1 > max_pend_depth {
-                                max_pend_depth = n_pend_nxn as u32 + 1;
-                            }
-                            n_pend_nxn += 1;
+                            // The kernel holds the copies on a stack of
+                            // their own, so none takes an (n,xn) slot.
                             pend.push(PendEntry {
                                 seed: secondary_seed(walk_seed, walk_secondaries),
                                 on_surface,
-                                nxn: true,
+                                nxn: false,
                                 energy,
                                 px,
                                 py,

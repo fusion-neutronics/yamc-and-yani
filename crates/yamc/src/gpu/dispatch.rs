@@ -63,7 +63,7 @@ use yamc_gpu::common::tallies::{
     KERMA_FIXED_POINT_SCALE, MESH_CYLINDRICAL, MESH_NONE, MESH_RECT_ROWMAJOR, NOT_IN_TALLY,
     SCORE_CURRENT, SCORE_FLUX, SCORE_PER_MT, SCORE_TOTAL,
 };
-use yamc_gpu::{GpuContext, GpuInitError, GpuSelectError};
+use yamc_gpu::{GpuContext, GpuDriverError, GpuInitError, GpuSelectError};
 
 use super::error::GpuTranslateError;
 use super::translate::translate_for_gpu;
@@ -89,6 +89,9 @@ pub enum GpuDispatchError {
     /// `GpuUnavailable` so the Python layer can surface it as a `ValueError`
     /// (a user-input error) rather than a `RuntimeError`.
     AdapterNotFound(String),
+    /// The GPU's driver would compile the neutron kernels wrongly as it is
+    /// set up; the message names the environment variable to set.
+    Driver(GpuDriverError),
     Translate(GpuTranslateError),
     /// Tally filters outside the supported set. Each tally must carry a
     /// spatial binner -- a `CellFilter`, a `MaterialFilter` and/or a
@@ -245,6 +248,7 @@ impl std::fmt::Display for GpuDispatchError {
         match self {
             Self::GpuUnavailable(e) => write!(f, "GPU unavailable: {e}"),
             Self::AdapterNotFound(msg) => write!(f, "{msg}"),
+            Self::Driver(e) => write!(f, "{e}"),
             Self::Translate(e) => write!(f, "{e}"),
             Self::UnsupportedTallyFilters {
                 tally_index,
@@ -312,9 +316,7 @@ impl std::fmt::Display for GpuDispatchError {
             Self::BankNotDrained { pending, launches } => write!(
                 f,
                 "compute='gpu': {pending} banked neutrons were still waiting after {launches} \
-                 launches draining the bank. With weight windows, windows that split far more \
-                 than they roulette do this; check them with check_weight_windows, or run on \
-                 the CPU."
+                 launches draining the bank; run on the CPU."
             ),
             Self::PhotonBankOverflow {
                 overflow,
@@ -384,6 +386,12 @@ impl std::error::Error for GpuDispatchError {}
 impl From<GpuInitError> for GpuDispatchError {
     fn from(e: GpuInitError) -> Self {
         Self::GpuUnavailable(e)
+    }
+}
+
+impl From<GpuDriverError> for GpuDispatchError {
+    fn from(e: GpuDriverError) -> Self {
+        Self::Driver(e)
     }
 }
 
@@ -629,13 +637,6 @@ const FISSION_PROGENY_PER_NEUTRON: usize = 8;
 /// runs) so it never silently truncates a converging chain.
 const MAX_FISSION_GENERATIONS: usize = 50;
 
-/// The most launches one chunk's bank drain may take when weight windows
-/// split neutrons into it. Each launch transports up to a chunk of banked
-/// copies and banks the copies they split off in turn, so a deep shield needs
-/// far more than a fission chain's generations; windows whose population
-/// grows without bound would never finish, and this stops them with an error.
-const MAX_WINDOW_DRAIN_LAUNCHES: usize = 10_000;
-
 /// Device-bank slots reserved per source neutron for (n,xn) secondaries that
 /// overflow a thread's in-thread pending stack.
 ///
@@ -651,6 +652,11 @@ const MAX_WINDOW_DRAIN_LAUNCHES: usize = 10_000;
 /// never a silent drop.
 #[cfg(not(target_os = "macos"))]
 const NXN_SPILL_SLOTS_PER_SOURCE: usize = 1;
+
+/// The same under weight windows, whose split copies make (n,xn) secondaries
+/// of their own, so a history of many copies may spill more of them.
+#[cfg(not(target_os = "macos"))]
+const NXN_SPILL_SLOTS_PER_SOURCE_WINDOWED: usize = 16;
 
 /// Build the transport inputs for one fission-bank generation: clone the shared
 /// geometry / cross-section inputs and replace the source particle SoA (seeds,
@@ -983,6 +989,7 @@ fn run_on_gpu_dispatch(
     let max_steps = model.gpu_max_steps_per_particle;
     let vr = vr_inputs(model);
     let ctx = GpuContext::with_device(device)?;
+    ctx.check_neutron_driver()?;
     if model.verbose.summary {
         println!("GPU: {}", ctx.adapter_info());
     }
@@ -2891,9 +2898,9 @@ fn run_neutron_per_history(
 
         // Per-history variance is only meaningful with real tallies; with none,
         // run the per-step path. A mesh model uses the per-source direct path,
-        // and so does a model with weight windows, whose split copies spill
-        // to the bank in nearly every launch (so would otherwise redo nearly
-        // every launch below).
+        // and so does a model with weight windows, whose histories of many
+        // copies are long enough that redoing a launch below for one (n,xn)
+        // spill would cost far more than the accumulator.
         let variance = if validated.is_empty() {
             TallyVarianceMode::PerStep
         } else if has_mesh {
@@ -2908,13 +2915,12 @@ fn run_neutron_per_history(
             TallyVarianceMode::PerHistory
         };
         // Slots for (n,xn) secondaries that overflow a thread's in-thread
-        // stack, and for weight-window copies that do.
-        let slots_per_source = NXN_SPILL_SLOTS_PER_SOURCE
-            + if windows {
-                yamc_gpu::neutron::variance_reduction::WW_BANK_SLOTS_PER_SOURCE as usize
-            } else {
-                0
-            };
+        // stack.
+        let slots_per_source = if windows {
+            NXN_SPILL_SLOTS_PER_SOURCE_WINDOWED
+        } else {
+            NXN_SPILL_SLOTS_PER_SOURCE
+        };
         let spill_capacity = launch_n.saturating_mul(slots_per_source).max(1);
 
         let mut kernel = run_kernel_path(
@@ -3027,11 +3033,7 @@ fn run_neutron_per_history(
                     src: kernel.bank_source_idx,
                     count: kernel.bank_count as usize,
                 },
-                if windows {
-                    MAX_WINDOW_DRAIN_LAUNCHES
-                } else {
-                    MAX_FISSION_GENERATIONS
-                },
+                MAX_FISSION_GENERATIONS,
                 &mut lost,
                 &mut per_source_total,
             )?;
@@ -4315,6 +4317,7 @@ fn run_on_gpu_coupled(
     let vr = vr_inputs(model);
     let photon_vr = photon_vr_inputs(model);
     let ctx = GpuContext::with_device(device)?;
+    ctx.check_neutron_driver()?;
     if model.verbose.summary {
         println!("GPU (coupled n->photon): {}", ctx.adapter_info());
     }
@@ -4848,6 +4851,7 @@ fn run_on_gpu_mixed(
 
     let max_steps = model.gpu_max_steps_per_particle;
     let ctx = GpuContext::with_device(device)?;
+    ctx.check_neutron_driver()?;
     if model.verbose.summary {
         println!("GPU (mixed neutron+photon source): {}", ctx.adapter_info());
     }

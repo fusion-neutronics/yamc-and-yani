@@ -9,10 +9,10 @@
 //! process) and requires every tally mean, standard deviation and per-history
 //! output to agree bit for bit.
 //!
-//! Under photon weight windows one history can outlast the watchdog, so a
-//! launch's dispatches are limited in steps and a history pauses from one to
-//! the next. A photon model with windows that split runs unpaused and paused
-//! every 13 steps (`YAMC_GPU_DISPATCH_STEPS`), to the same requirement.
+//! Under weight windows one history can outlast the watchdog, so a launch's
+//! dispatches are limited in steps and a history pauses from one to the next.
+//! A neutron and a photon model with windows that split run unpaused and
+//! paused every 13 steps (`YAMC_GPU_DISPATCH_STEPS`), to the same requirement.
 //!
 //! Self-skips without the Fe56 / Fe fixtures or an f64 GPU. Run it:
 //!   cargo test -p yamc --features gpu --release --test integration gpu_dispatch_slices:: \
@@ -122,9 +122,12 @@ fn model(photon: bool) -> Option<(Model, Arc<Tally>)> {
     Some((model, tally))
 }
 
-/// Photon windows that fall by e every 2 cm of radius, so photons split on
-/// their way out.
-fn windows() -> WeightWindowBounds {
+/// Windows that fall by e every 2 cm of radius for photons and 8 cm for
+/// neutrons, so particles split on their way out. Neutrons collide far more
+/// often, and under the steeper windows an unpaused history would outlast the
+/// driver's watchdog.
+fn windows(photon: bool) -> WeightWindowBounds {
+    let fall = if photon { 2.0 } else { 8.0 };
     let shape = [8usize, 8, 8];
     let mut lower = Vec::new();
     for k in 0..8 {
@@ -132,13 +135,17 @@ fn windows() -> WeightWindowBounds {
             for i in 0..8 {
                 let c = |n: usize| -20.0 + (n as f64 + 0.5) * 5.0;
                 let r = (c(i).powi(2) + c(j).powi(2) + c(k).powi(2)).sqrt();
-                lower.push(0.5 * (-r / 2.0).exp());
+                lower.push(0.5 * (-r / fall).exp());
             }
         }
     }
     WeightWindowBounds {
         mesh: RegularRectangularMesh::new([-20.0; 3], [20.0; 3], shape),
-        particle: ParticleType::Photon,
+        particle: if photon {
+            ParticleType::Photon
+        } else {
+            ParticleType::Neutron
+        },
         energy_bins: None,
         upper_bounds: lower.iter().map(|l| 5.0 * l).collect(),
         lower_bounds: lower,
@@ -158,7 +165,9 @@ fn windows() -> WeightWindowBounds {
 fn digest(photon: bool, windowed: bool) -> Option<u64> {
     let (mut model, tally) = model(photon)?;
     if windowed {
-        model.variance_reduction = vec![VarianceReduction::WeightWindowBounds(Box::new(windows()))];
+        model.variance_reduction = vec![VarianceReduction::WeightWindowBounds(Box::new(windows(
+            photon,
+        )))];
     }
     let settings = TransportSettings {
         total_particles: Some(HISTORIES),
@@ -182,9 +191,9 @@ fn digest(photon: bool, windowed: bool) -> Option<u64> {
     Some(h.finish())
 }
 
-/// The digests of the neutron, photon and windowed photon runs.
-fn digests() -> [u64; 3] {
-    [(false, false), (true, false), (true, true)]
+/// The digests of the neutron and photon runs, without and with windows.
+fn digests() -> [u64; 4] {
+    [(false, false), (true, false), (false, true), (true, true)]
         .map(|(photon, windowed)| digest(photon, windowed).expect("the fixtures were checked"))
 }
 
@@ -221,9 +230,9 @@ fn digests_in_child(slice: &str, steps: &str) -> Vec<u64> {
 fn slicing_a_launch_does_not_change_its_result() {
     if std::env::var(STEPS_ENV).is_ok() {
         // A child: report its digests.
-        let [n, p, w] = digests();
+        let [n, p, nw, pw] = digests();
         // On a line of its own: on one core libtest leaves its own line open.
-        println!("\nDIGESTS {n} {p} {w}");
+        println!("\nDIGESTS {n} {p} {nw} {pw}");
         return;
     }
     if yamc_gpu::GpuContext::new().is_err() || model(true).is_none() {
@@ -235,8 +244,10 @@ fn slicing_a_launch_does_not_change_its_result() {
     eprintln!(
         "one dispatch {whole:?}, {SLICE}-history slices or {PAUSED}-step dispatches {sliced:?}"
     );
-    assert_ne!(whole[1], whole[2], "the windows did not act");
-    for (i, run) in ["neutron", "photon", "windowed photon"].iter().enumerate() {
+    assert_ne!(whole[0], whole[2], "the neutron windows did not act");
+    assert_ne!(whole[1], whole[3], "the photon windows did not act");
+    let runs = ["neutron", "photon", "windowed neutron", "windowed photon"];
+    for (i, run) in runs.iter().enumerate() {
         assert_eq!(
             whole[i], sliced[i],
             "the {run} result depends on how its launch was dispatched"

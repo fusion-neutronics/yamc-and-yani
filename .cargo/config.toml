@@ -65,6 +65,12 @@ rustflags = [
     '--remap-path-prefix=/Users/runner=/build',
 ]
 
+# Mesa's AMD Vulkan driver (RADV) compiles the neutron GPU kernels wrongly at
+# its default shader width, so `cargo test` and `cargo run` ask for the other.
+# `import yamc` does the same in Python. A value already set is left alone.
+[env]
+RADV_PERFTEST = "cswave32"
+
 [alias]
 # GPU tests share a process-global cubecl client, so they must run
 # single-threaded (parallel launches corrupt results). See developer_info.md.

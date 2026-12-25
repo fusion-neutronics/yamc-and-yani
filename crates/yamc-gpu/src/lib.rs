@@ -100,6 +100,8 @@ pub struct AdapterInfo {
     pub backend: String,
     pub device_type: String,
     pub vendor: u32,
+    /// The driver's own name, `"radv"` for Mesa's AMD driver.
+    pub driver: String,
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -110,6 +112,7 @@ impl From<wgpu::AdapterInfo> for AdapterInfo {
             backend: format!("{:?}", info.backend),
             device_type: format!("{:?}", info.device_type),
             vendor: info.vendor,
+            driver: info.driver,
         }
     }
 }
@@ -160,6 +163,26 @@ impl From<GpuInitError> for GpuSelectError {
             GpuInitError::NoF64Adapter => GpuSelectError::Unavailable,
         }
     }
+}
+
+/// [`GpuContext::check_neutron_driver`] found Mesa's AMD driver without the
+/// setting the neutron kernels need.
+#[derive(Debug, Clone, Error)]
+#[error(
+    "the AMD Vulkan driver (RADV) compiles the neutron kernels wrongly unless the environment \
+     variable RADV_PERFTEST includes cswave32, and it is {options:?} here. Set it before the \
+     program starts, as in RADV_PERFTEST=cswave32 (`import yamc` does this when the variable is \
+     not set), or run with compute='cpu'"
+)]
+pub struct GpuDriverError {
+    /// What `RADV_PERFTEST` holds, empty when it is not set.
+    pub options: String,
+}
+
+/// Whether `driver` is RADV without `cswave32` among its comma-separated
+/// `RADV_PERFTEST` `options`.
+fn radv_miscompiles_neutrons(driver: &str, options: &str) -> bool {
+    driver.eq_ignore_ascii_case("radv") && !options.split(',').any(|o| o.trim() == "cswave32")
 }
 
 /// A live cubecl-Vulkan setup with verified f64 support. Held by callers
@@ -225,6 +248,21 @@ impl GpuContext {
 
     pub fn adapter_info(&self) -> &AdapterInfo {
         &self.adapter_info
+    }
+
+    /// Refuse a driver set up in a way that compiles the neutron kernels
+    /// wrongly. Mesa's AMD driver (RADV) does so with its default 64-wide
+    /// shaders: histories vanish and tallies come out zero, with no error.
+    /// Compiled 32 wide (`RADV_PERFTEST=cswave32`) they are right. The driver
+    /// reads the variable once, when the first Vulkan instance is made, so it
+    /// is set outside: by `import yamc` in Python, by `.cargo/config.toml` for
+    /// `cargo test`, and by the caller of a Rust program.
+    pub fn check_neutron_driver(&self) -> Result<(), GpuDriverError> {
+        let options = std::env::var("RADV_PERFTEST").unwrap_or_default();
+        if radv_miscompiles_neutrons(&self.adapter_info.driver, &options) {
+            return Err(GpuDriverError { options });
+        }
+        Ok(())
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -464,6 +502,15 @@ pub fn list_vulkan_f64_adapters() -> Vec<AdapterInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_radv_without_cswave32_is_refused() {
+        assert!(radv_miscompiles_neutrons("radv", ""));
+        assert!(radv_miscompiles_neutrons("radv", "gewave32,cswave32x"));
+        assert!(!radv_miscompiles_neutrons("radv", "cswave32"));
+        assert!(!radv_miscompiles_neutrons("radv", "gewave32, cswave32"));
+        assert!(!radv_miscompiles_neutrons("NVIDIA", ""));
+    }
 
     #[test]
     fn list_vulkan_f64_adapters_does_not_panic() {

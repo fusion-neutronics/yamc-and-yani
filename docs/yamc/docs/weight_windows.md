@@ -2125,17 +2125,11 @@ collisions, on entering a voxel, and between faces where blended windows fall
 steeply), with the same blended bounds (``interpolated``) and direction lobes:
 below the weight floor or at or below the window a particle plays roulette,
 and above it it splits into copies of the same state, each on its own
-random-number stream. Neutron copies beyond the kernel's four in-thread slots
-go to the device bank and finish in later launches, still counted in their own
-history's variance. The bank holds 16 copies per source neutron; a copy with
-no room left stays with its parent, which keeps its weight, as the CPU leaves
-a particle whole once its split budget is spent. No weight is lost either
-way, so the tallies stay unbiased, though the windows can then gain less than
-on the CPU. The split budget counts each thread's copies rather than each
-history's, and a bank that is still not empty after 10,000 launches of copies
-stops the run with an error. A photon's copies all fly in its own thread, up
-to 16 splits deep; a split nested deeper than that is not made, and the photon
-goes on whole.
+random-number stream. A particle's copies all fly in its own thread, up to 16
+splits deep. A split nested deeper than that is not made and the particle goes
+on whole, as on the CPU once its split budget is spent. No weight is lost
+either way, so the tallies stay unbiased. A long history is paused and carried
+on in the next launch, which does not change its result.
 
 What the kernel does not play is refused before the run, naming the setting
 to change: windows checked on leaving a voxel, or not at collisions (set

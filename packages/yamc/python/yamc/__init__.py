@@ -1,5 +1,6 @@
 """yamc -- Yet Another Monte Carlo code."""
 
+import os as _os
 import sys as _sys
 import types as _types
 
@@ -18,7 +19,13 @@ try:
 except _PackageNotFoundError:  # pragma: no cover - only without an installed dist
     __version__ = "0.0.0+unknown"
 
-from yamc._core import *  # noqa: F401,F403
+# Mesa's AMD Vulkan driver (RADV) compiles the neutron GPU kernels wrongly at
+# its default shader width. The driver reads this once, when the GPU is first
+# used, so it is set here; a value the user has set is left alone. Other
+# drivers ignore it.
+_os.environ.setdefault("RADV_PERFTEST", "cswave32")
+
+from yamc._core import *  # noqa: E402,F401,F403
 
 # The git commit the extension was built from, and whether a tracked file
 # differed from it. None when it was not built from a git checkout of this repository.
