@@ -105,16 +105,6 @@ pub fn set_storage(backend: Box<dyn Storage>) {
     *STORAGE.write().unwrap_or_else(|p| p.into_inner()) = backend;
 }
 
-/// Read `path` into bytes via the configured backend. Convenience helper for
-/// callers that need a slice rather than a `Read + Seek` cursor -- uses
-/// `open_read` internally so the result reflects whichever backend is active.
-pub fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
-    let mut reader = open_read(path)?;
-    let mut buf = Vec::new();
-    reader.read_to_end(&mut buf)?;
-    Ok(buf)
-}
-
 /// Open `path` for streaming reads via the configured backend.
 pub fn open_read(path: &Path) -> io::Result<Box<dyn ReadSeek + Send>> {
     STORAGE
