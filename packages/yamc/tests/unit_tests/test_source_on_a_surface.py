@@ -158,7 +158,7 @@ def test_a_source_on_a_far_shared_mesh_face_loses_no_grazing_particle(tmp_path):
         quad(i + 4, j + 4, j + 8, i + 8, 3)
     quad(8, 9, 10, 11, 3)
     path = os.path.join(tmp_path, "blocks.arrow")
-    yamc.mesh_to_arrow(
+    yamc._core._mesh_to_arrow(
         path,
         [x for p in vertices for x in p],
         [i for f in triangles for i in f],

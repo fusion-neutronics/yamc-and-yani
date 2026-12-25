@@ -256,11 +256,9 @@ impl std::fmt::Display for GpuDispatchError {
                 particle,
             } => write!(
                 f,
-                "compute='gpu' tally {tally_index}: filters must be a spatial binner \
-                 (a CellFilter, a MaterialFilter and/or a MeshFilter), or a SurfaceFilter \
-                 for a surface current, with an optional EnergyFilter, EnergyFunctionFilter \
-                 and/or a ParticleTypeFilter({particle:?}) matching the particles this pass \
-                 transports; got [{}]",
+                "compute='gpu' tally {tally_index}: needs cells=, materials= and/or mesh=, \
+                 or surfaces= for a surface current, with optional energy_bins=, \
+                 energy_function= and particle= ({particle:?} in this pass); got [{}]",
                 found.join(", ")
             ),
             Self::SurfaceNotInGeometry {
@@ -506,7 +504,7 @@ impl LostTracker {
                 surface_id: None,
             };
             if self.records.is_empty() {
-                eprintln!("WARNING: {}", record.diagnostic());
+                yamc_nuclide::output::warn(record.diagnostic());
             }
             self.records.push(record);
         }
@@ -541,15 +539,15 @@ fn warn_if_ranks_share_one_device(device: Option<&str>, verbose: bool) {
     if ctx.size() <= 1 || !ctx.is_root() || !verbose {
         return;
     }
-    eprintln!(
-        "WARNING: {} MPI ranks are each auto-selecting a GPU, so they will share \
+    yamc_nuclide::output::warn(format!(
+        "{} MPI ranks are each auto-selecting a GPU, so they will share \
          one device and time-slice it -- the histories are partitioned across \
          ranks, but sharing a device is slower than running on one rank. Pin one \
          adapter per rank with compute='<adapter name>' (see \
          yamc.parallel.list_gpu_adapters()), or restrict each rank's visible \
          devices.",
         ctx.size(),
-    );
+    ));
 }
 
 /// Fail the run when a launch truncated histories at the
@@ -590,12 +588,12 @@ fn warn_if_tracking_mode_ignored(tracking_mode: crate::model::TrackingMode) {
     if tracking_mode == TrackingMode::Surface {
         return;
     }
-    eprintln!(
-        "WARNING: GPU transport ignores tracking_mode={tracking_mode} and surface-tracks; \
+    yamc_nuclide::output::warn(format!(
+        "GPU transport ignores tracking_mode={tracking_mode} and surface-tracks; \
          the flux is unbiased but the requested tracking method is not used. Set \
          tracking_mode=Surface to silence this, or run on CPU for true Woodcock/Hybrid \
          tracking."
-    );
+    ));
 }
 
 /// Run `model` on the GPU. Splits `settings.total_particles` into chunks
@@ -726,6 +724,7 @@ pub fn run_on_gpu_with_device(
     model.last_weight_window_counts = None;
     // GPU runs do not record why they stopped.
     model.last_stop_reason = None;
+    model.last_particles_run = 0;
     // Each run learns its dispatch slice from its own launches.
     yamc_gpu::common::dispatch_slices::forget_learned_slices();
     let result = run_on_gpu_dispatch(model, device, settings);
@@ -7487,7 +7486,7 @@ mod tests {
         ));
         let text = err.to_string();
         assert!(
-            text.contains("ParticleTypeFilter(Photon)") && text.contains("CosineFilter"),
+            text.contains("particle= (Photon") && text.contains("CosineFilter"),
             "{text}"
         );
     }

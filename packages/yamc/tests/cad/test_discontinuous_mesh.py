@@ -14,7 +14,7 @@ import math
 
 import pytest
 import yamc
-from yamc._core import mesh_to_arrow
+from yamc._core import _mesh_to_arrow as mesh_to_arrow
 
 cq = pytest.importorskip("cadquery")
 from yamc.cad import OverlappingSolidsError  # noqa: E402

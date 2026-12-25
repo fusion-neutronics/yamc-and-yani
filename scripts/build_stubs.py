@@ -35,7 +35,7 @@ SUBMODULES: dict[str, list[str]] = {
     "data": [
         "dose_coefficients",
         "mass_attenuation_coefficient",
-        "mass_energy_absorption_coefficient",
+        "mass_energy_absorption_coefficient_air",
         "natural_abundance",
         "natural_abundance_records",
         "element_nuclides",
@@ -117,7 +117,7 @@ def _m(sig: str, doc: str) -> str:
 
 
 _VTKHDF = ("to_vtkhdf", _m(
-    "to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None",
+    "to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None",
     "Write to a VTK-HDF file for ParaView."))
 
 # Methods added to _core classes at runtime in packages/yamc/python/yamc/__init__.py (monkey-
@@ -136,22 +136,22 @@ INJECTED_METHODS: dict[str, list[tuple[str, str]]] = {
         "Render an interactive plot of this region. See the docs for keyword arguments."))],
     "Halfspace": [_VTKHDF],
     "MeshGeometry": [("add_tets", _m(
-        'add_tets(self, volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: builtins.float | dict[builtins.str, builtins.float] | None = None, *, mesh_threads: builtins.int | typing.Literal["all"] = "all") -> MeshGeometry',
+        'add_tets(self, volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: builtins.float | dict[builtins.str, builtins.float] | None = None, *, threads: typing.Optional[builtins.int] = None) -> MeshGeometry',
         "A copy of this geometry with the named volumes filled with tetrahedra, conformal with the surface and with each other. The geometry itself is unchanged.")), ("to_vtkhdf", _m(
-        'to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
+        'to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
         "Write the mesh's triangles and tets, with each cell's volume_id and material_id, to a VTKHDF UnstructuredGrid file for ParaView.")), ("plot", _m(
         "plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot",
         "Render an interactive plot of this mesh geometry. See the docs for keyword arguments."))],
     "UnstructuredMesh": [("to_vtkhdf", _m(
-        'to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
+        'to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
         "Write the cells with each one's region_id to a VTKHDF UnstructuredGrid file for ParaView."))],
     "NeutronSource": [_VTKHDF],
     "PhotonSource": [_VTKHDF],
     "WeightWindowBounds": [("to_vtkhdf", _m(
-        'to_vtkhdf(self, filename: builtins.str, *, results: TransportResults | None = None, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
+        'to_vtkhdf(self, path: builtins.str, *, results: TransportResults | None = None, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
         "Write the lower and upper bounds to a VTK-HDF ImageData file for ParaView, one pair of arrays per energy group, NaN where a voxel has no window. With results from a run with weight_window_maps=True, also write what the windows did there, voxel by voxel."))],
     "Tracks": [("to_vtkhdf", _m(
-        'to_vtkhdf(self, filename: builtins.str, *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
+        'to_vtkhdf(self, path: builtins.str, *, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
         "Write one polyline per particle track to a VTK-HDF PolyData file for ParaView."))],
     "Tally": [_VTKHDF, ("interactive_plot", _m(
         "interactive_plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractiveTallyPlot",
@@ -175,7 +175,7 @@ INJECTED_METHODS: dict[str, list[tuple[str, str]]] = {
             "to_dataset(self) -> typing.Any",
             "Return mean/standard_deviation/rel_err as one labelled xarray.Dataset, each with attrs['units']. Requires xarray.")),
         ("to_vtkhdf", _m(
-            'to_vtkhdf(self, filename: builtins.str, *, scores: typing.Optional[typing.Sequence[builtins.int | builtins.str]] = None, datasets: typing.Sequence[builtins.str] = ("mean", "standard_deviation", "relative_error"), sum_energy: builtins.bool = True, sum_nuclides: builtins.bool = True, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
+            'to_vtkhdf(self, path: builtins.str, *, scores: typing.Optional[typing.Sequence[builtins.int | builtins.str]] = None, datasets: typing.Sequence[builtins.str] = ("mean", "standard_deviation", "relative_error"), sum_energy: builtins.bool = True, sum_nuclides: builtins.bool = True, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
             "Write this mesh tally result to a VTK-HDF file for ParaView, values in this result's units (convert with to() first, e.g. to('W/m3')), each dataset with attrs['units'].")),
     ],
 }
@@ -221,8 +221,7 @@ OMITTED: dict[str, set[str]] = {
         "PhotonSource",
         "ReactionProduct",
         "Tabulated",
-        "create_test_reaction_product",
-        "sample_scatter_cosine",
+        "_create_test_reaction_product",
         # `Material.transmute` takes a `Histogram` spectrum and nothing else, so
         # `sources` registers only that on this wheel. These stay declared
         # because `NeutronSource.position`/`.direction` are typed with them.
@@ -251,7 +250,7 @@ OMITTED_METHODS: dict[str, dict[str, set[str]]] = {
     "yani": {
         "Material": {
             "mean_free_path_neutron",
-            "nuclide_ptr_addr",
+            "_nuclide_ptr_addr",
             "sample_distance_to_collision",
             "sample_interacting_nuclide",
             "unified_energy_grid_neutron",

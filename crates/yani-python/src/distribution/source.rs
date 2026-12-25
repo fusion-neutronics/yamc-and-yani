@@ -313,7 +313,10 @@ macro_rules! particle_source_pyclass {
             ///     list of ``[x, y, z]`` (length ``n``) and ``energies`` is a
             ///     list of floats in eV (length ``n``).
             #[pyo3(signature = (n))]
-            pub fn sample_n(&self, n: usize) -> (Vec<[f64; 3]>, Vec<f64>) {
+            pub fn sample_n(
+                &self,
+                #[pyo3(from_py_with = crate::args::sample_count)] n: usize,
+            ) -> (Vec<[f64; 3]>, Vec<f64>) {
                 let mut rng = rand::rng();
                 let mut positions = Vec::with_capacity(n);
                 let mut energies = Vec::with_capacity(n);
@@ -390,6 +393,20 @@ macro_rules! particle_source_pyclass {
                     .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
                 self.inner.source_mut().strength = value;
                 Ok(())
+            }
+
+            #[gen_stub(skip)]
+            fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<crate::pickle::Reduced<'py>> {
+                let state = crate::pickle::to_state(&slf.borrow().inner)?;
+                crate::pickle::reduce(slf.as_any(), "_from_state", &state)
+            }
+
+            #[gen_stub(skip)]
+            #[staticmethod]
+            fn _from_state(state: &[u8]) -> PyResult<Self> {
+                Ok($rust_name {
+                    inner: crate::pickle::from_state(state)?,
+                })
             }
 
             pub fn __repr__(&self) -> String {

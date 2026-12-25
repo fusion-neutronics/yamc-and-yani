@@ -23,8 +23,8 @@ def test_tally_score_names_are_reactions_too():
 
 def test_material_lookup_takes_score_names_and_raises_on_unknown_ones():
     lithium = yamc.Material(composition={"Li6": 1.0}, density=0.5)
-    xs, energy = lithium.macroscopic_cross_section(reaction="H3-production")
-    assert (xs, energy) == lithium.macroscopic_cross_section(reaction="(n,Xt)")
+    energy, xs = lithium.macroscopic_cross_section(reaction="H3-production")
+    assert (energy, xs) == lithium.macroscopic_cross_section(reaction="(n,Xt)")
     # Was a pyo3_runtime.PanicException.
     with pytest.raises(ValueError, match='Did you mean "H3-production"'):
         lithium.macroscopic_cross_section(reaction="h3-production")
@@ -39,12 +39,12 @@ def test_material_lookup_without_data_for_the_reaction_raises():
 
 
 def test_element_cross_section_is_the_abundance_weighted_isotopes():
-    xs, energy = yamc.Element("Li").microscopic_cross_section(reaction="H3-production", temperature="294")
+    energy, xs = yamc.Element("Li").microscopic_cross_section(reaction="H3-production", temperature="294")
     abundance = yamc.data.natural_abundance()
     energies = [1e-2, 1e3, 1e6, 1.4e7]
     expected = np.zeros(len(energies))
     for nuclide in ("Li6", "Li7"):
-        n_xs, n_energy = yamc.Nuclide(nuclide).microscopic_cross_section(
+        n_energy, n_xs = yamc.Nuclide(nuclide).microscopic_cross_section(
             reaction="H3-production", temperature="294"
         )
         expected += abundance[nuclide] * np.interp(energies, n_energy, n_xs, right=0.0)

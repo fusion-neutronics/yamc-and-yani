@@ -26,8 +26,8 @@ schedule = yamc.PulseSchedule([
     yamc.Cooldown(duration=(1, "d")),                          # cooling
 ])
 results = model.simulate_transmutation(
-    method="coupled",                    # or "independent"
-    schedule=schedule,
+    schedule,
+    method="coupled",                    # the default, or "independent"
     total_particles=5000,
 )
 ```
@@ -35,7 +35,7 @@ results = model.simulate_transmutation(
 The irradiation/cooling timeline is one ``PulseSchedule`` of ``Pulse`` / ``Cooldown`` steps, the same type used for the shutdown-dose-rate post-processing below. Each ``Pulse`` carries a duration (seconds, or a ``(value, unit)`` tuple) and a source ``rate`` in n/s; each ``Cooldown`` is decay-only. Transport uses the source configured on the ``Model``, so a schedule with more than one distinct ``Pulse`` source is rejected.
 
 Methods:
-- ``"coupled"``: transport runs every irradiation step with updated compositions, as a predictor-corrector pair (below)
+- ``"coupled"`` (the default): transport runs every irradiation step with updated compositions, as a predictor-corrector pair (below)
 - ``"independent"``: transport runs once; reaction rates scaled by source rate per step (faster for low-burnup / fusion)
 
 #### Each coupled step is a predictor-corrector pair

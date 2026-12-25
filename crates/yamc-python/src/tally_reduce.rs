@@ -55,7 +55,7 @@ fn summed_errors(
 /// same parent-outer/energy-inner order the caller iterates.
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (block_mean, block_std, n_parent, n_energy, n_mesh, parent_iter, energy_iter, vol=None, scaling=1.0, source=None, score_index=0))]
+#[pyo3(name = "_reduce_mesh_tally_block", signature = (block_mean, block_std, n_parent, n_energy, n_mesh, parent_iter, energy_iter, vol=None, scaling=1.0, source=None, score_index=0))]
 #[allow(clippy::too_many_arguments)]
 pub fn reduce_mesh_tally_block(
     block_mean: Vec<f64>,

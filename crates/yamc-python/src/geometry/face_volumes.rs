@@ -20,7 +20,7 @@ use yamt::mesh::face_volumes::FaceVolumeMesh;
 ///     ValueError: If ``face_ids`` is not one per triangle or a triangle
 ///         indexes past the vertices.
 #[gen_stub_pyclass]
-#[pyclass(module = "yamc._core", name = "FaceVolumeMesh")]
+#[pyclass(module = "yamc._core", name = "_FaceVolumeMesh")]
 pub struct PyFaceVolumeMesh {
     inner: FaceVolumeMesh,
 }

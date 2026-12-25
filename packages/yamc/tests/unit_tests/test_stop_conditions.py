@@ -108,7 +108,7 @@ def test_no_stop_condition_without_tallies_raises():
 def test_total_particles_zero_raises():
     # 0 is an error, not "unlimited" (that is None).
     model = _build_model()
-    with pytest.raises(ValueError, match="must be positive"):
+    with pytest.raises(ValueError, match="at least 1"):
         model.simulate_transport(total_particles=0, seed=1)
 
 

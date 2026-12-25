@@ -31,8 +31,6 @@ __all__ = [
     "Element",
     "Enriched",
     "Estimate",
-    "FaceOutput",
-    "FaceVolumeMesh",
     "FluxSurface",
     "Geometry",
     "GeometrySliceData",
@@ -66,10 +64,8 @@ __all__ = [
     "Region",
     "RegularCylindricalMesh",
     "RegularRectangularMesh",
-    "SceneFaceOutput",
     "ScorePdf",
     "Sphere",
-    "SpringrepModel",
     "StatisticalChecks",
     "Surface",
     "SurvivalBiasing",
@@ -88,13 +84,9 @@ __all__ = [
     "VoxelData",
     "WeightWindowBounds",
     "WeightWindowGeneratorDeGVR",
-    "assemble_face_meshes",
     "available_nuclear_data_libraries",
     "cache_dir",
-    "cad_mesh_labels",
-    "cad_mesh_to_arrow",
     "combine_results",
-    "conform_tet_meshes",
     "convert_branching",
     "convert_neutron_transport",
     "convert_neutron_xs",
@@ -103,7 +95,6 @@ __all__ = [
     "convert_transmutation",
     "cooldown_steps",
     "cooldown_to",
-    "create_test_reaction_product",
     "download_library",
     "enriched",
     "generate_library",
@@ -119,19 +110,11 @@ __all__ = [
     "largest_contributors",
     "lookup_neutron_cross_section_data",
     "lookup_photon_cross_section_data",
-    "mesh_face",
-    "mesh_faces",
-    "mesh_faces_scene_resolved",
-    "mesh_to_arrow",
-    "mesh_volume_rs",
     "pulse_train",
     "radionuclide_production",
     "read_element_from_arrow",
     "read_nuclide_from_arrow",
     "read_photonuclear_from_arrow",
-    "reduce_mesh_tally_block",
-    "refine_tet_boundary",
-    "sample_scatter_cosine",
     "set_neutron_cross_section_data",
     "set_neutron_cross_section_data_entry",
     "set_photon_cross_section_data",
@@ -141,11 +124,6 @@ __all__ = [
     "set_transmutation_reactions",
     "set_verbose",
     "simulate_decay_photons",
-    "solid_contact_samples",
-    "solid_open_edges",
-    "solid_overlaps",
-    "solid_self_intersections",
-    "solid_shared_volume",
     "transmute",
     "verify_library",
 ]
@@ -506,7 +484,7 @@ class Cell:
         Returns:
             Flat mask in (nz, ny, nx) C-order: 1 inside, 0 outside.
         """
-    def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
+    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
         r"""Write to a VTK-HDF file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive plot of this cell. See the docs for keyword arguments."""
@@ -1416,8 +1394,8 @@ class Element:
                 else 294 K.
         
         Returns:
-            Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
-            the cross section in barns, on the energy grid in eV.
+            Tuple[List[float], List[float]]: (energy, cross_section):
+            the energy grid in eV, and the cross section on it in barns.
         
         Raises:
             ValueError: If the element has no natural isotopes, the reaction name
@@ -1425,7 +1403,7 @@ class Element:
         
         Examples:
             >>> li = yamc.Element("Li")
-            >>> xs, energy = li.microscopic_cross_section("H3-production")
+            >>> energy, xs = li.microscopic_cross_section("H3-production")
         """
 
 @typing.final
@@ -1614,111 +1592,6 @@ class Estimate:
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
-class FaceOutput:
-    r"""
-    Python-visible face output.
-    """
-    @property
-    def face_id(self) -> builtins.int: ...
-    @property
-    def interior_uv_vertices(self) -> builtins.list[builtins.list[builtins.float]]: ...
-    @property
-    def triangles(self) -> builtins.list[builtins.list[builtins.int]]: ...
-    @property
-    def num_boundary_vertices(self) -> builtins.int: ...
-    def __repr__(self) -> builtins.str: ...
-
-@typing.final
-class FaceVolumeMesh:
-    r"""
-    A welded surface mesh being corrected so each curved CAD face encloses its
-    CAD volume (the compiled core of :mod:`yamc.cad._face_volumes`).
-    
-    It holds the mesh and its adjacency and does the volume sums, the root
-    finding and the vertex moves; the caller evaluates the CAD (curve points
-    and normals, a face's exact volume) and hands it in.
-    
-    Args:
-        vertices: List of ``[x, y, z]`` coordinates.
-        triangles: List of ``[i, j, k]`` vertex indices.
-        face_ids: The CAD face of each triangle.
-    
-    Raises:
-        ValueError: If ``face_ids`` is not one per triangle or a triangle
-            indexes past the vertices.
-    """
-    def __new__(cls, vertices: typing.Sequence[typing.Sequence[builtins.float]], triangles: typing.Sequence[typing.Sequence[builtins.int]], face_ids: typing.Sequence[builtins.int]) -> FaceVolumeMesh: ...
-    def faces(self) -> builtins.list[builtins.int]:
-        r"""
-        The face ids, in order of first appearance among the triangles.
-        """
-    def vertices(self) -> builtins.list[builtins.list[builtins.float]]:
-        r"""
-        The vertices, as moved so far.
-        """
-    def neighbours(self, faces: typing.Sequence[builtins.int]) -> builtins.list[builtins.int]:
-        r"""
-        ``faces`` and every face sharing a mesh edge of their boundaries,
-        sorted.
-        """
-    def boundary_points(self, faces: typing.Sequence[builtins.int], lo: typing.Sequence[builtins.float], hi: typing.Sequence[builtins.float]) -> builtins.list[tuple[builtins.int, builtins.list[builtins.float]]]:
-        r"""
-        ``[(vertex, [x, y, z]), ...]``: the vertices on the boundaries of
-        ``faces`` inside the box from ``lo`` to ``hi`` (bounds included), by
-        vertex index.
-        """
-    def is_chain(self, chain: typing.Sequence[builtins.int]) -> builtins.bool:
-        r"""
-        Whether every two consecutive vertices of ``chain`` share a mesh edge.
-        """
-    def add_edge(self, chain: typing.Sequence[builtins.int], arcs: typing.Sequence[typing.Sequence[typing.Sequence[builtins.float]]]) -> builtins.int:
-        r"""
-        Record a matched CAD edge: its mesh vertices ``chain`` in curve order
-        and ``arcs``, per segment, points of the edge from the segment's first
-        vertex to its second, ends included. Returns the edge's index.
-        
-        Raises:
-            ValueError: If there is not one arc of at least two points per
-                segment, or a vertex is not in the mesh.
-        """
-    def move_edge(self, edge: builtins.int, faces: typing.Sequence[builtins.int], outward: typing.Sequence[typing.Optional[typing.Sequence[builtins.float]]], cap: builtins.float) -> typing.Optional[builtins.bool]:
-        r"""
-        Move the vertices inside edge ``edge`` along ``outward`` (per interior
-        vertex of its chain, the unit vector away from the centre of
-        curvature, or None), all by one distance of at most ``cap``, so the
-        polyline cuts off the arc's area. Only vertices on no face but
-        ``faces`` move. Returns whether the move hit the cap, or None when
-        nothing moved.
-        
-        Raises:
-            ValueError: If there is no such edge or ``outward`` is not one per
-                interior vertex.
-        """
-    def face_apex(self, face_id: builtins.int) -> typing.Optional[builtins.list[builtins.float]]:
-        r"""
-        Start correcting face ``face_id``: the point to take the CAD face's
-        volume from, or None (with the reason counted) when the face has no
-        vertex it may move or its boundary is not matched to added edges.
-        
-        Raises:
-            ValueError: If the mesh has no such face.
-        """
-    def move_face(self, cad_volume: builtins.float, cap: builtins.float) -> builtins.bool:
-        r"""
-        Finish the face ``face_apex`` started: move its own vertices along
-        their normals, all by one distance of at most ``cap``, so its
-        triangles enclose ``cad_volume`` (the CAD face's volume from the apex)
-        once closed to the CAD edges. Returns whether the move hit the cap.
-        
-        Raises:
-            ValueError: If no face was started since the last move.
-        """
-    def stats(self) -> builtins.list[tuple[builtins.str, builtins.int]]:
-        r"""
-        Counts of what the moves did: ``[(name, count), ...]``.
-        """
-
-@typing.final
 class Geometry:
     r"""
     A CSG geometry: a list of cells defining the simulation domain.
@@ -1750,7 +1623,7 @@ class Geometry:
             Tuple of Cell objects: the cells are fixed when the geometry is
             built
         """
-    def __new__(cls, cells: typing.Sequence[Cell]) -> Geometry: ...
+    def __new__(cls, cells: Cell | typing.Sequence[Cell]) -> Geometry: ...
     def __repr__(self) -> builtins.str: ...
     def find_cell(self, x: builtins.float, y: builtins.float, z: builtins.float) -> typing.Optional[Cell]:
         r"""
@@ -1877,7 +1750,7 @@ class Geometry:
             VoxelData with flat ``cell_ids`` / ``material_ids`` in (nz, ny, nx)
             C-order (``-1`` where no cell is present).
         """
-    def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
+    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
         r"""Write to a VTK-HDF file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive geometry slice plot. See the docs for keyword arguments."""
@@ -1948,7 +1821,7 @@ class Halfspace:
         """
     def __and__(self, other: typing.Any) -> Region: ...
     def __or__(self, other: typing.Any) -> Region: ...
-    def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
+    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
         r"""Write to a VTK-HDF file for ParaView."""
 
 @typing.final
@@ -2469,7 +2342,7 @@ class Material:
         Raises:
             ValueError: If any file cannot be read / parsed.
         """
-    def nuclide_ptr_addr(self, nuclide: builtins.str) -> typing.Optional[builtins.int]:
+    def _nuclide_ptr_addr(self, nuclide: builtins.str) -> typing.Optional[builtins.int]:
         r"""
         Return raw pointer address of an internal shared Nuclide (debug only).
         
@@ -2976,8 +2849,8 @@ class Material:
                 there is just one, else 294 K.
         
         Returns:
-            Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
-            the macroscopic cross section in 1/cm, on the energy grid in eV.
+            Tuple[List[float], List[float]]: (energy, cross_section):
+            the energy grid in eV, and the macroscopic cross section on it in 1/cm.
         
         Raises:
             ValueError: If the reaction name is unknown, or no nuclide of the
@@ -3511,7 +3384,7 @@ class MeshGeometry:
                 ``OverlappingSolidsError``, ``"smaller_wins"`` (with
                 ``imprint=False``) gives each overlap to the smaller solid,
                 ``"ignore"`` skips the check.
-            mesh_threads (int | "all"): Threads for meshing surfaces and tets.
+            threads (int | None): Threads for meshing surfaces and tets.
                 Default all; the mesh is the same on any number.
         
         Examples:
@@ -3561,7 +3434,7 @@ class MeshGeometry:
             imprint (bool): As for :meth:`from_cadquery`.
             contact_tolerance (float | None): As for :meth:`from_cadquery`.
             overlaps (str): As for :meth:`from_cadquery`.
-            mesh_threads (int | "all"): As for :meth:`from_cadquery`.
+            threads (int | None): As for :meth:`from_cadquery`.
         
         Raises:
             ValueError: For a file springrep cannot read or a solid it refuses.
@@ -3703,9 +3576,9 @@ class MeshGeometry:
             ValueError: If no volumes match.
         """
     def __repr__(self) -> builtins.str: ...
-    def add_tets(self, volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: builtins.float | dict[builtins.str, builtins.float] | None = None, *, mesh_threads: builtins.int | typing.Literal["all"] = "all") -> MeshGeometry:
+    def add_tets(self, volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: builtins.float | dict[builtins.str, builtins.float] | None = None, *, threads: typing.Optional[builtins.int] = None) -> MeshGeometry:
         r"""A copy of this geometry with the named volumes filled with tetrahedra, conformal with the surface and with each other. The geometry itself is unchanged."""
-    def to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
+    def to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
         r"""Write the mesh's triangles and tets, with each cell's volume_id and material_id, to a VTKHDF UnstructuredGrid file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive plot of this mesh geometry. See the docs for keyword arguments."""
@@ -4005,7 +3878,7 @@ class Model:
         Returns:
             List of LostParticle objects
         """
-    def __new__(cls, geometry: Geometry | MeshGeometry, tallies: typing.Optional[typing.Sequence[Tally]] = None, source: NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource] | None = None, transport_secondary_photons: builtins.bool = False, use_decay_photons: builtins.bool = False, photon_cutoff_energy: builtins.float = 1000.0, electron_treatment: typing.Literal['ttb', 'local'] | None = None, free_gas_threshold: builtins.float = 400.0, max_lost_particles: builtins.int = 10, gpu_max_steps_per_particle: typing.Optional[builtins.int] = None, verbose: typing.Optional[typing.Sequence[builtins.str]] = None, tracking_mode: builtins.str = 'surface', variance_reduction: SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows | typing.Sequence[SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows] | None = None, gpu_fission_bank: builtins.bool = True) -> Model:
+    def __new__(cls, geometry: Geometry | MeshGeometry, tallies: Tally | typing.Sequence[Tally] | None = None, source: NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource] | None = None, transport_secondary_photons: builtins.bool = False, use_decay_photons: builtins.bool = False, photon_cutoff_energy: builtins.float = 1000.0, electron_treatment: typing.Literal['ttb', 'local'] | None = None, free_gas_threshold: builtins.float = 400.0, max_lost_particles: builtins.int = 10, gpu_max_steps_per_particle: typing.Optional[builtins.int] = None, verbose: typing.Optional[typing.Sequence[builtins.str]] = None, tracking_mode: builtins.str = 'surface', variance_reduction: SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows | typing.Sequence[SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows] | None = None, gpu_fission_bank: builtins.bool = True) -> Model:
         r"""
         Create a new Model.
         """
@@ -4539,7 +4412,7 @@ class Model:
         Returns:
             A :class:`GeometrySliceData` -- also supports tuple unpacking.
         """
-    def simulate_transmutation(self, method: builtins.str, schedule: typing.Any, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, max_runtime: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', data_uncertainty: typing.Optional[DataUncertainty] = None, product_threshold: builtins.float = 1e-12, processing: typing.Optional[Processing] = None, displacement_damage: builtins.bool = False, displacement_energies: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> ModelTransmutationResults:
+    def simulate_transmutation(self, schedule: typing.Any, method: builtins.str = 'coupled', total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, max_runtime: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', data_uncertainty: typing.Optional[DataUncertainty] = None, product_threshold: builtins.float = 1e-12, processing: typing.Optional[Processing] = None, displacement_damage: builtins.bool = False, displacement_energies: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> ModelTransmutationResults:
         r"""
         Run transport-transmutation calculation.
         
@@ -4550,7 +4423,7 @@ class Model:
         this raises ``ValueError`` before any transport, naming each unset one.
         
         Args:
-            method: Transmutation method -- ``"coupled"`` or ``"independent"``.
+            method: ``"coupled"`` (the default) or ``"independent"``.
         
                 * ``"coupled"`` -- transport runs every irradiation step with
                   updated material compositions, twice: once at the
@@ -4774,7 +4647,7 @@ class Model:
             >>> results.get_data_uncertainty_info(steel.id)["flux_response"]
             'replica_weights'
         """
-    def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
+    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
         r"""Write to a VTK-HDF file for ParaView."""
     def to_html(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None, embed_cross_sections: builtins.bool | typing.Iterable[builtins.str] = False, **kwargs: typing.Any) -> typing.Optional[bytes]:
         r"""Export a self-contained, browser-runnable interactive HTML page to path, or return its bytes when path is None."""
@@ -4952,7 +4825,7 @@ class NeutronSource:
             list of floats in eV (length ``n``).
         """
     def __repr__(self) -> builtins.str: ...
-    def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
+    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
         r"""Write to a VTK-HDF file for ParaView."""
 
 @typing.final
@@ -5108,13 +4981,12 @@ class Nuclide:
             or None if no energy data loaded.
         """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, name: typing.Optional[builtins.str] = None) -> Nuclide:
+    def __new__(cls, name: builtins.str) -> Nuclide:
         r"""
-        Create a new (optionally named) nuclide.
+        Create a new nuclide.
         
         Args:
-            name (Optional[str]): Optional nuclide identifier (e.g. "Li6", "Fe56"). If not
-                supplied you must pass `path` to `load` later.
+            name (str): Nuclide identifier (e.g. "Li6", "Fe56").
         
         Returns:
             Nuclide: A nuclide object with no data loaded yet.
@@ -5207,7 +5079,8 @@ class Nuclide:
                 loaded temperature if only one is available.
         
         Returns:
-            Tuple[List[float], List[float]]: A tuple of (cross_section_values, energy_grid).
+            Tuple[List[float], List[float]]: (energy, cross_section): the
+            energy grid in eV, and the cross section on it in barns.
         
         Raises:
             Exception: If temperature not found, reaction not found, multiple temperatures loaded
@@ -5373,7 +5246,7 @@ class PhotonCoefficients:
     r"""
     A photon coefficient tabulated against energy, returned by
     :func:`yamc.data.mass_attenuation_coefficient` and
-    :func:`yamc.data.mass_energy_absorption_coefficient`.
+    :func:`yamc.data.mass_energy_absorption_coefficient_air`.
     
     Carries the energy grid and the coefficients, and evaluates itself between
     the tabulated points with the log-log interpolation NIST publishes these for.
@@ -5566,7 +5439,7 @@ class PhotonSource:
             list of floats in eV (length ``n``).
         """
     def __repr__(self) -> builtins.str: ...
-    def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
+    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
         r"""Write to a VTK-HDF file for ParaView."""
 
 @typing.final
@@ -5610,7 +5483,7 @@ class Processing:
         The ids of every material a term names.
         """
     def __new__(cls) -> Processing: ...
-    def add_transfer(self, material: Material, component: typing.Optional[builtins.str] = None, *, rate: typing.Any, rate_units: builtins.str = '1/s', destination: typing.Optional[Material] = None, steps: typing.Optional[typing.Sequence[builtins.int]] = None) -> None:
+    def add_transfer(self, material: Material, component: builtins.str | None = None, *, rate: typing.Any, rate_units: builtins.str = '1/s', destination: typing.Optional[Material] = None, steps: typing.Optional[typing.Sequence[builtins.int]] = None) -> None:
         r"""
         Remove ``component`` from ``material`` continuously, at a first-order
         rate, into ``destination`` when given and out of the system otherwise.
@@ -6008,7 +5881,7 @@ class Region:
         """
     def __and__(self, other: typing.Any) -> Region: ...
     def __or__(self, other: typing.Any) -> Region: ...
-    def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
+    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
         r"""Write to a VTK-HDF file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive plot of this region. See the docs for keyword arguments."""
@@ -6196,27 +6069,6 @@ class RegularRectangularMesh:
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
-class SceneFaceOutput:
-    r"""
-    Output from meshing one face in UV space (new scene mesher).
-    
-    Triangle indices `0..num_boundary_vertices` reference `boundary_uv_vertices`;
-    indices `>= num_boundary_vertices` reference `interior_uv_vertices`. The
-    caller evaluates UV -> 3D on the OCC surface itself.
-    """
-    @property
-    def face_id(self) -> builtins.int: ...
-    @property
-    def boundary_uv_vertices(self) -> builtins.list[builtins.list[builtins.float]]: ...
-    @property
-    def interior_uv_vertices(self) -> builtins.list[builtins.list[builtins.float]]: ...
-    @property
-    def triangles(self) -> builtins.list[builtins.list[builtins.int]]: ...
-    @property
-    def num_boundary_vertices(self) -> builtins.int: ...
-    def __repr__(self) -> builtins.str: ...
-
-@typing.final
 class ScorePdf:
     r"""
     Raw empirical probability density of the per-history total score: a
@@ -6252,68 +6104,6 @@ class ScorePdf:
         estimable.
         """
     def __repr__(self) -> builtins.str: ...
-
-@typing.final
-class SpringrepModel:
-    r"""
-    A STEP file read, tagged and (unless asked not to) imprinted by springrep, ready to mesh.
-    
-    Args:
-        step (bytes): The STEP file.
-        cm_per_file_mm (float): Centimetres per millimetre of the file, as read.
-        material_tags (str | list[str]): ``"step_names"`` tags each solid with the name of the
-            product holding it, ``"step_instances"`` with the name of the assembly instance that
-            places it, ``"step_materials"`` with the material the file gives it, and a list gives
-            one tag per solid in file order.
-        imprint (bool): Imprint the solids, so that touching solids share their contact faces.
-    
-    Raises:
-        ValueError: For a file springrep cannot read, a solid it refuses, tags that do not match
-            the solids, or an imprint that fails.
-    """
-    @property
-    def tags(self) -> builtins.list[builtins.str]:
-        r"""
-        The material tag of each solid, in solid id order.
-        """
-    def __new__(cls, step: bytes, cm_per_file_mm: builtins.float, material_tags: str | list[str], imprint: builtins.bool = True) -> SpringrepModel: ...
-    def mesh(self, tolerance: typing.Sequence[builtins.float], angular_tolerance: typing.Sequence[builtins.float], boundary_tags: dict[str, list[int] | str] | None = None, overlaps: builtins.str = 'error', contact_tolerance: typing.Optional[builtins.float] = None, fidelity_check: builtins.bool = True, threads: typing.Optional[builtins.int] = None, preserve_face_volumes: builtins.bool = True) -> dict:
-        r"""
-        Mesh every face once with yamm, check the mesh, and write it as Arrow.
-        
-        Each solid is meshed at its own chordal and angular deflection. A face two solids share
-        takes the finer of their values and an edge the finest of its faces', so the mesh stays
-        watertight. A solid whose curved faces end up at different values is held to a fiftieth
-        of 3V/A, so its own facets cannot sag through a thin wall, and takes the finest of those
-        values if thinner still. A face whose facets fold against its CAD surface is meshed again
-        at half its tolerances, up to four times.
-        
-        Args:
-            tolerance (list[float]): Chordal deflection of each solid, cm.
-            angular_tolerance (list[float]): Angular deflection of each solid, radians.
-            boundary_tags (dict[str, list[int] | str] | None): Boundary conditions by name, each
-                to 1-based surface ids or to ``"exterior"`` for the faces only one solid has.
-            overlaps (str): ``"error"`` and ``"smaller_wins"`` look for solids whose meshes
-                overlap deeper than their facetings explain (twice the larger deflection of the
-                two), or deeper than *contact_tolerance* when it is given; ``"smaller_wins"`` then
-                gives each overlap to the smaller solid of the pair. ``"ignore"`` skips the check.
-            contact_tolerance (float | None): For a model not imprinted, the distance (cm) within
-                which two solids count as touching. Defaults to twice the largest deflection.
-            fidelity_check (bool): Compare the mesh with the CAD and list what is far off.
-            threads (int | None): Threads for the meshing and its checks, or ``None`` for all.
-            preserve_face_volumes (bool): Move the vertices of each curved face and edge, by no
-                more than its deflection, so the face encloses its CAD volume. Off only to compare
-                against.
-        
-        Returns:
-            dict: ``overlaps`` (``(solid_a, solid_b, depth_cm, exposure)``, 1-based, deeper than
-            allowed), ``smaller_wins`` (``(low, high)`` pairs, ``high`` taking the overlap) with
-            ``smaller_wins_lines``, ``problems`` (what the fidelity check found),
-            ``contact_tolerance`` (cm, for a model not imprinted), ``folds_refined`` (faces meshed
-            again), ``face_volumes`` (what keeping the face volumes did, or None when it was off)
-            and ``arrow``, the mesh as Arrow IPC bytes, or None when solids overlap and
-            ``overlaps`` is ``"error"``.
-        """
 
 @typing.final
 class StatisticalChecks:
@@ -6997,7 +6787,7 @@ class Tally:
         """
     def __repr__(self) -> builtins.str: ...
     def __str__(self) -> builtins.str: ...
-    def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
+    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
         r"""Write to a VTK-HDF file for ParaView."""
     def interactive_plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractiveTallyPlot:
         r"""Render an interactive mesh-tally plot. See the docs for keyword arguments."""
@@ -7387,7 +7177,7 @@ class TallyResult:
         r"""Return one tally field as a labelled xarray.DataArray, its unit in attrs['units']. Requires xarray (pip install yamc[xarray])."""
     def to_dataset(self) -> typing.Any:
         r"""Return mean/standard_deviation/rel_err as one labelled xarray.Dataset, each with attrs['units']. Requires xarray."""
-    def to_vtkhdf(self, filename: builtins.str, *, scores: typing.Optional[typing.Sequence[builtins.int | builtins.str]] = None, datasets: typing.Sequence[builtins.str] = ("mean", "standard_deviation", "relative_error"), sum_energy: builtins.bool = True, sum_nuclides: builtins.bool = True, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
+    def to_vtkhdf(self, path: builtins.str, *, scores: typing.Optional[typing.Sequence[builtins.int | builtins.str]] = None, datasets: typing.Sequence[builtins.str] = ("mean", "standard_deviation", "relative_error"), sum_energy: builtins.bool = True, sum_nuclides: builtins.bool = True, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
         r"""Write this mesh tally result to a VTK-HDF file for ParaView, values in this result's units (convert with to() first, e.g. to('W/m3')), each dataset with attrs['units']."""
 
 @typing.final
@@ -7494,7 +7284,7 @@ class Tracks:
         are integer codes indexing ``event_type_names`` and
         ``particle_type_names``.
         """
-    def to_vtkhdf(self, filename: builtins.str, *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
+    def to_vtkhdf(self, path: builtins.str, *, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
         r"""Write one polyline per particle track to a VTK-HDF PolyData file for ParaView."""
 
 @typing.final
@@ -9887,7 +9677,7 @@ class UnstructuredMesh:
     def __new__(cls, vertices: typing.Sequence[typing.Sequence[builtins.float]], cells: typing.Sequence[typing.Sequence[builtins.int]], cell_regions: typing.Optional[typing.Sequence[builtins.str]] = None, length_unit: builtins.str = 'cm') -> UnstructuredMesh: ...
     def __len__(self) -> builtins.int: ...
     def __repr__(self) -> builtins.str: ...
-    def to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
+    def to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
         r"""Write the cells with each one's region_id to a VTKHDF UnstructuredGrid file for ParaView."""
 
 @typing.final
@@ -10304,7 +10094,7 @@ class WeightWindowBounds:
                 ``to_arrow()`` returned.
         """
     def __repr__(self) -> builtins.str: ...
-    def to_vtkhdf(self, filename: builtins.str, *, results: TransportResults | None = None, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
+    def to_vtkhdf(self, path: builtins.str, *, results: TransportResults | None = None, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
         r"""Write the lower and upper bounds to a VTK-HDF ImageData file for ParaView, one pair of arrays per energy group, NaN where a voxel has no window. With results from a run with weight_window_maps=True, also write what the windows did there, voxel by voxel."""
 
 @typing.final
@@ -10437,6 +10227,111 @@ class WeightWindowGeneratorDeGVR:
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
+class _FaceOutput:
+    r"""
+    Python-visible face output.
+    """
+    @property
+    def face_id(self) -> builtins.int: ...
+    @property
+    def interior_uv_vertices(self) -> builtins.list[builtins.list[builtins.float]]: ...
+    @property
+    def triangles(self) -> builtins.list[builtins.list[builtins.int]]: ...
+    @property
+    def num_boundary_vertices(self) -> builtins.int: ...
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
+class _FaceVolumeMesh:
+    r"""
+    A welded surface mesh being corrected so each curved CAD face encloses its
+    CAD volume (the compiled core of :mod:`yamc.cad._face_volumes`).
+    
+    It holds the mesh and its adjacency and does the volume sums, the root
+    finding and the vertex moves; the caller evaluates the CAD (curve points
+    and normals, a face's exact volume) and hands it in.
+    
+    Args:
+        vertices: List of ``[x, y, z]`` coordinates.
+        triangles: List of ``[i, j, k]`` vertex indices.
+        face_ids: The CAD face of each triangle.
+    
+    Raises:
+        ValueError: If ``face_ids`` is not one per triangle or a triangle
+            indexes past the vertices.
+    """
+    def __new__(cls, vertices: typing.Sequence[typing.Sequence[builtins.float]], triangles: typing.Sequence[typing.Sequence[builtins.int]], face_ids: typing.Sequence[builtins.int]) -> _FaceVolumeMesh: ...
+    def faces(self) -> builtins.list[builtins.int]:
+        r"""
+        The face ids, in order of first appearance among the triangles.
+        """
+    def vertices(self) -> builtins.list[builtins.list[builtins.float]]:
+        r"""
+        The vertices, as moved so far.
+        """
+    def neighbours(self, faces: typing.Sequence[builtins.int]) -> builtins.list[builtins.int]:
+        r"""
+        ``faces`` and every face sharing a mesh edge of their boundaries,
+        sorted.
+        """
+    def boundary_points(self, faces: typing.Sequence[builtins.int], lo: typing.Sequence[builtins.float], hi: typing.Sequence[builtins.float]) -> builtins.list[tuple[builtins.int, builtins.list[builtins.float]]]:
+        r"""
+        ``[(vertex, [x, y, z]), ...]``: the vertices on the boundaries of
+        ``faces`` inside the box from ``lo`` to ``hi`` (bounds included), by
+        vertex index.
+        """
+    def is_chain(self, chain: typing.Sequence[builtins.int]) -> builtins.bool:
+        r"""
+        Whether every two consecutive vertices of ``chain`` share a mesh edge.
+        """
+    def add_edge(self, chain: typing.Sequence[builtins.int], arcs: typing.Sequence[typing.Sequence[typing.Sequence[builtins.float]]]) -> builtins.int:
+        r"""
+        Record a matched CAD edge: its mesh vertices ``chain`` in curve order
+        and ``arcs``, per segment, points of the edge from the segment's first
+        vertex to its second, ends included. Returns the edge's index.
+        
+        Raises:
+            ValueError: If there is not one arc of at least two points per
+                segment, or a vertex is not in the mesh.
+        """
+    def move_edge(self, edge: builtins.int, faces: typing.Sequence[builtins.int], outward: typing.Sequence[typing.Optional[typing.Sequence[builtins.float]]], cap: builtins.float) -> typing.Optional[builtins.bool]:
+        r"""
+        Move the vertices inside edge ``edge`` along ``outward`` (per interior
+        vertex of its chain, the unit vector away from the centre of
+        curvature, or None), all by one distance of at most ``cap``, so the
+        polyline cuts off the arc's area. Only vertices on no face but
+        ``faces`` move. Returns whether the move hit the cap, or None when
+        nothing moved.
+        
+        Raises:
+            ValueError: If there is no such edge or ``outward`` is not one per
+                interior vertex.
+        """
+    def face_apex(self, face_id: builtins.int) -> typing.Optional[builtins.list[builtins.float]]:
+        r"""
+        Start correcting face ``face_id``: the point to take the CAD face's
+        volume from, or None (with the reason counted) when the face has no
+        vertex it may move or its boundary is not matched to added edges.
+        
+        Raises:
+            ValueError: If the mesh has no such face.
+        """
+    def move_face(self, cad_volume: builtins.float, cap: builtins.float) -> builtins.bool:
+        r"""
+        Finish the face ``face_apex`` started: move its own vertices along
+        their normals, all by one distance of at most ``cap``, so its
+        triangles enclose ``cad_volume`` (the CAD face's volume from the apex)
+        once closed to the CAD edges. Returns whether the move hit the cap.
+        
+        Raises:
+            ValueError: If no face was started since the last move.
+        """
+    def stats(self) -> builtins.list[tuple[builtins.str, builtins.int]]:
+        r"""
+        Counts of what the moves did: ``[(name, count), ...]``.
+        """
+
+@typing.final
 class _Hdf5File:
     r"""
     An HDF5 file being written to `filename`, replacing any file already there.
@@ -10517,6 +10412,89 @@ class _Hdf5Group:
     def set_ascii_strings_attr(self, name: builtins.str, values: typing.Sequence[builtins.str]) -> None:
         r"""
         Set an attribute holding an array of variable-length ASCII strings.
+        """
+
+@typing.final
+class _SceneFaceOutput:
+    r"""
+    Output from meshing one face in UV space (new scene mesher).
+    
+    Triangle indices `0..num_boundary_vertices` reference `boundary_uv_vertices`;
+    indices `>= num_boundary_vertices` reference `interior_uv_vertices`. The
+    caller evaluates UV -> 3D on the OCC surface itself.
+    """
+    @property
+    def face_id(self) -> builtins.int: ...
+    @property
+    def boundary_uv_vertices(self) -> builtins.list[builtins.list[builtins.float]]: ...
+    @property
+    def interior_uv_vertices(self) -> builtins.list[builtins.list[builtins.float]]: ...
+    @property
+    def triangles(self) -> builtins.list[builtins.list[builtins.int]]: ...
+    @property
+    def num_boundary_vertices(self) -> builtins.int: ...
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
+class _SpringrepModel:
+    r"""
+    A STEP file read, tagged and (unless asked not to) imprinted by springrep, ready to mesh.
+    
+    Args:
+        step (bytes): The STEP file.
+        cm_per_file_mm (float): Centimetres per millimetre of the file, as read.
+        material_tags (str | list[str]): ``"step_names"`` tags each solid with the name of the
+            product holding it, ``"step_instances"`` with the name of the assembly instance that
+            places it, ``"step_materials"`` with the material the file gives it, and a list gives
+            one tag per solid in file order.
+        imprint (bool): Imprint the solids, so that touching solids share their contact faces.
+    
+    Raises:
+        ValueError: For a file springrep cannot read, a solid it refuses, tags that do not match
+            the solids, or an imprint that fails.
+    """
+    @property
+    def tags(self) -> builtins.list[builtins.str]:
+        r"""
+        The material tag of each solid, in solid id order.
+        """
+    def __new__(cls, step: bytes, cm_per_file_mm: builtins.float, material_tags: str | list[str], imprint: builtins.bool = True) -> _SpringrepModel: ...
+    def mesh(self, tolerance: typing.Sequence[builtins.float], angular_tolerance: typing.Sequence[builtins.float], boundary_tags: dict[str, list[int] | str] | None = None, overlaps: builtins.str = 'error', contact_tolerance: typing.Optional[builtins.float] = None, fidelity_check: builtins.bool = True, threads: typing.Optional[builtins.int] = None, preserve_face_volumes: builtins.bool = True) -> dict:
+        r"""
+        Mesh every face once with yamm, check the mesh, and write it as Arrow.
+        
+        Each solid is meshed at its own chordal and angular deflection. A face two solids share
+        takes the finer of their values and an edge the finest of its faces', so the mesh stays
+        watertight. A solid whose curved faces end up at different values is held to a fiftieth
+        of 3V/A, so its own facets cannot sag through a thin wall, and takes the finest of those
+        values if thinner still. A face whose facets fold against its CAD surface is meshed again
+        at half its tolerances, up to four times.
+        
+        Args:
+            tolerance (list[float]): Chordal deflection of each solid, cm.
+            angular_tolerance (list[float]): Angular deflection of each solid, radians.
+            boundary_tags (dict[str, list[int] | str] | None): Boundary conditions by name, each
+                to 1-based surface ids or to ``"exterior"`` for the faces only one solid has.
+            overlaps (str): ``"error"`` and ``"smaller_wins"`` look for solids whose meshes
+                overlap deeper than their facetings explain (twice the larger deflection of the
+                two), or deeper than *contact_tolerance* when it is given; ``"smaller_wins"`` then
+                gives each overlap to the smaller solid of the pair. ``"ignore"`` skips the check.
+            contact_tolerance (float | None): For a model not imprinted, the distance (cm) within
+                which two solids count as touching. Defaults to twice the largest deflection.
+            fidelity_check (bool): Compare the mesh with the CAD and list what is far off.
+            threads (int | None): Threads for the meshing and its checks, or ``None`` for all.
+            preserve_face_volumes (bool): Move the vertices of each curved face and edge, by no
+                more than its deflection, so the face encloses its CAD volume. Off only to compare
+                against.
+        
+        Returns:
+            dict: ``overlaps`` (``(solid_a, solid_b, depth_cm, exposure)``, 1-based, deeper than
+            allowed), ``smaller_wins`` (``(low, high)`` pairs, ``high`` taking the overlap) with
+            ``smaller_wins_lines``, ``problems`` (what the fidelity check found),
+            ``contact_tolerance`` (cm, for a model not imprinted), ``folds_refined`` (faces meshed
+            again), ``face_volumes`` (what keeping the face volumes did, or None when it was off)
+            and ``arrow``, the mesh as Arrow IPC bytes, or None when solids overlap and
+            ``overlaps`` is ``"error"``.
         """
 
 def Cone(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.float = 0.0, opening_angle: builtins.float = 45.0, sheet: typing.Optional[builtins.str] = None, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:
@@ -10778,7 +10756,7 @@ def Torus(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, 
         A Surface object representing the torus
     """
 
-def assemble_face_meshes(faces: typing.Sequence[tuple[builtins.int, typing.Sequence[typing.Sequence[builtins.float]], typing.Sequence[typing.Sequence[builtins.int]]]], rel_tol: builtins.float = 1e-06, min_cross_sq: builtins.float = 1e-24, seam_rel_tol: builtins.float = 1e-09) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int], builtins.list[builtins.int], builtins.list[tuple[builtins.int, builtins.int]]]:
+def _assemble_face_meshes(faces: typing.Sequence[tuple[builtins.int, typing.Sequence[typing.Sequence[builtins.float]], typing.Sequence[typing.Sequence[builtins.int]]]], rel_tol: builtins.float = 1e-06, min_cross_sq: builtins.float = 1e-24, seam_rel_tol: builtins.float = 1e-09) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int], builtins.list[builtins.int], builtins.list[tuple[builtins.int, builtins.int]]]:
     r"""
     Combine per-face triangulations into one welded surface mesh (the compiled
     core of the CAD pipeline's mesh assembly).
@@ -10813,6 +10791,191 @@ def assemble_face_meshes(faces: typing.Sequence[tuple[builtins.int, typing.Seque
         ValueError: If a triangle indexes past its face's vertices or uses a
             vertex that is not finite, ``rel_tol`` is not positive, or
             ``seam_rel_tol`` is negative.
+    """
+
+def _cad_mesh_labels(triangle_face_ids: typing.Sequence[builtins.int], solid_faces: typing.Sequence[tuple[builtins.int, typing.Sequence[builtins.int]]], tet_blocks: typing.Sequence[tuple[builtins.int, builtins.int, typing.Sequence[typing.Sequence[builtins.int]]]] = []) -> tuple[builtins.list[builtins.int], builtins.list[builtins.int], builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int]]:
+    r"""
+    Per-cell volume and material labels for the CAD VTKHDF export.
+    
+    Returns ``(tri_volume_ids, tri_material_ids, tets, tet_volume_ids)``: the
+    owning solid id (1-based, -1 when unowned) and material tag index (0-based,
+    -1 when unowned) per triangle, plus the per-solid tet blocks flattened into
+    the global vertex array with the owning solid id per tet.
+    
+    Args:
+        triangle_face_ids: BRep face id per triangle.
+        solid_faces: ``(solid_id, face_ids)`` pairs in ascending solid order.
+        tet_blocks: ``(solid_id, vertex_offset, tets)`` per tetrahedralized solid.
+    """
+
+def _cad_mesh_to_arrow(path: typing.Optional[builtins.str], vertices: typing.Sequence[typing.Sequence[builtins.float]], triangles: typing.Sequence[typing.Sequence[builtins.int]], triangle_surface_ids: typing.Sequence[builtins.int], triangle_face_ids: typing.Sequence[builtins.int], solid_faces: typing.Sequence[tuple[builtins.int, typing.Sequence[builtins.int]]], material_tags: typing.Sequence[builtins.str], face_to_surface_id: typing.Sequence[tuple[builtins.int, builtins.int]], face_solid_reversed: typing.Mapping[tuple[builtins.int, builtins.int], builtins.bool], tet_blocks: typing.Sequence[tuple[builtins.int, builtins.int, typing.Sequence[typing.Sequence[builtins.int]]]] = [], boundary_tags: typing.Sequence[tuple[builtins.str, typing.Sequence[builtins.int]]] = [], imprinted: builtins.bool = True, contact_tolerance: typing.Optional[builtins.float] = None, overlaps: typing.Sequence[tuple[builtins.int, builtins.int]] = [], volume_measures: typing.Optional[typing.Sequence[builtins.float]] = None, separated: typing.Sequence[tuple[builtins.int, builtins.int]] = []) -> typing.Optional[bytes]:
+    r"""
+    Finalize the CAD pipeline's mesh and write it to an Arrow IPC file, or
+    return the file's bytes when ``path`` is ``None``.
+    
+    Runs the whole export in the compiled core: assigns each
+    triangle and tet the physical group of its first owning solid, offsets the
+    per-solid tet blocks into the global vertex array, builds the physical-group
+    and surface-to-volume topology metadata, and writes the file. The Python
+    exporter does no per-element work.
+    
+    Args:
+        path: Output file path, or ``None`` to return the bytes.
+        vertices: Global ``[x, y, z]`` vertex array (tet vertex blocks appended).
+        triangles: Per-triangle global vertex indices.
+        triangle_surface_ids: 1-based surface id per triangle.
+        triangle_face_ids: BRep face id per triangle.
+        solid_faces: ``(solid_id, face_ids)`` pairs in ascending solid order.
+        material_tags: Material tag per solid; solid ``i + 1`` carries tag ``i``.
+        face_to_surface_id: ``(face_id, surface_id)`` pairs (surface ids 1-based).
+        face_solid_reversed: ``(solid_id, face_id) -> reversed`` orientation map.
+        tet_blocks: ``(solid_id, vertex_offset, tets)`` per tetrahedralized solid.
+        boundary_tags: ``(boundary_name, surface_ids)`` pairs written as
+            ``dim=2`` ``boundary:<name>`` physical groups (surface ids 1-based).
+        imprinted: Whether the assembly was imprinted before meshing. ``False``
+            makes :class:`MeshGeometry` track the mesh discontinuously.
+        contact_tolerance: For a mesh that was not imprinted, the distance
+            (cm) within which two solids' surfaces count as touching.
+        overlaps: For a mesh that was not imprinted, ``(low, high)`` solid
+            pairs (1-based solid ids) that overlap; where they do, the cell is
+            ``high``.
+        volume_measures: Optional volume (cm³) per solid, in solid order,
+            written instead of the volumes the reader would compute from the
+            surfaces (for solids that give up an overlap).
+        separated: For a mesh that was not imprinted, ``(a, b)`` solid pairs
+            (1-based solid ids) within the contact tolerance in the mesh that
+            do not touch in the CAD, so the gap between them is kept.
+    """
+
+def _conform_tet_meshes(vertices: typing.Sequence[typing.Sequence[builtins.float]], surface: typing.Sequence[typing.Sequence[builtins.int]], solids: typing.Sequence[tuple[typing.Sequence[builtins.int], typing.Sequence[typing.Sequence[builtins.int]]]], labels: typing.Optional[typing.Sequence[builtins.int]] = None) -> tuple[builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int], builtins.list[tuple[builtins.list[builtins.int], builtins.list[builtins.list[builtins.int]]]], tuple[builtins.int, builtins.int, builtins.int, builtins.int, builtins.int, builtins.bool, builtins.int]]:
+    r"""
+    Make per-solid tet meshes conformal with each other and with their surface.
+    
+    ``vertices`` is the shared vertex array, ``surface`` the surface triangles
+    bounding the tet-meshed solids (over ``vertices``), and ``solids`` one
+    ``(surface triangle indices, tets)`` pair per solid. Returns the refined
+    surface triangles, the index in ``surface`` each came from, the solids with
+    their refined surface lists and repaired tets, and
+    ``(edges_split, cones, surface_triangles_refined, conflicts, skipped_solids,
+    reverted, patches_adopted)``. ``labels``, one per surface triangle (its CAD
+    face), lets a flat patch of one face that a solid's tets triangulate their
+    own way take that triangulation whole; a ``surface`` index can then be
+    missing from the returned origins, its triangle gone into the patch.
+    """
+
+def _create_test_reaction_product() -> ReactionProduct:
+    r"""
+    Test function to create a simple reaction product for testing
+    """
+
+def _mesh_face(face_id: builtins.int, boundary_edges: typing.Sequence[typing.Any], holes: typing.Optional[typing.Sequence[typing.Sequence[typing.Any]]] = None, is_planar: builtins.bool = True, mesh_mode: builtins.str = 'coarse') -> _FaceOutput:
+    r"""
+    Mesh a single face in UV space.
+    """
+
+def _mesh_faces(faces: typing.Sequence[typing.Any], scheduler: builtins.str = 'dag') -> builtins.list[_FaceOutput]:
+    r"""
+    Mesh multiple faces in batch.
+    """
+
+def _mesh_faces_scene_resolved(faces: typing.Sequence[tuple[builtins.int, typing.Sequence[tuple[builtins.int, builtins.bool, typing.Sequence[typing.Sequence[builtins.float]]]], typing.Sequence[typing.Sequence[tuple[builtins.int, builtins.bool, typing.Sequence[typing.Sequence[builtins.float]]]]], builtins.bool, builtins.str]], tolerance: builtins.float = 0.01, angular_tolerance: builtins.float = 0.3, threads: typing.Optional[builtins.int] = None) -> builtins.list[_SceneFaceOutput]:
+    r"""
+    Mesh faces from pre-resolved UV boundary loops (empty edge table; yamc owns
+    edge discretization in OCP). Returns one output per input face, in order.
+    The faces are meshed in parallel on ``threads`` threads, or on rayon's
+    global pool when ``threads`` is ``None`` (the default).
+    """
+
+def _mesh_to_arrow(path: builtins.str, vertices: typing.Sequence[builtins.float], triangles: typing.Sequence[builtins.int], triangle_surface_ids: typing.Sequence[builtins.int], triangle_physical_groups: typing.Sequence[builtins.int], tetrahedra: typing.Sequence[builtins.int] = [], tet_volume_ids: typing.Sequence[builtins.int] = [], tet_physical_groups: typing.Sequence[builtins.int] = [], physical_groups_json: builtins.str = '{}', surface_volumes_json: builtins.str = '[]', volume_measures_json: builtins.str = '', imprinted: typing.Optional[builtins.bool] = None, contact_tolerance: typing.Optional[builtins.float] = None, overlaps: typing.Sequence[tuple[builtins.int, builtins.int]] = [], separated: typing.Sequence[tuple[builtins.int, builtins.int]] = []) -> None:
+    r"""
+    Write mesh data to an Arrow IPC file.
+    
+    Tet adjacency is computed here from the flat connectivity, so the caller
+    does not supply it. Bounding boxes are not stored; they are computed from
+    the vertices when the file is read.
+    
+    ``surface_volumes_json`` gives, for each surface, the 0-based ids of the
+    volume its triangles' normals point out of and of the one they point into,
+    ``null`` for the implicit complement. A surface with the same volume in
+    both is an internal face of that volume: it bounds nothing, and particles
+    pass it as if it were not there.
+    
+    ``imprinted=False`` records that the solids were meshed one by one, so
+    touching solids each have their own surface where they meet;
+    :class:`MeshGeometry` then tracks the mesh discontinuously, with
+    ``contact_tolerance`` (cm) as the distance within which two solids'
+    surfaces count as touching. Both are left out of the file when ``None``.
+    ``overlaps`` lists ``(low, high)`` pairs of 0-based volume ids whose
+    solids overlap; where they do, the cell is ``high``.
+    ``separated`` lists ``(a, b)`` pairs of 0-based volume ids whose surfaces
+    come within the contact tolerance although the solids do not touch, so the
+    gap between them is kept rather than filled.
+    """
+
+def _mesh_volume_rs(boundary_vertices: typing.Sequence[typing.Sequence[builtins.float]], boundary_triangles: typing.Sequence[typing.Sequence[builtins.int]], target_edge_length: builtins.float, threads: typing.Optional[builtins.int] = None) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.list[builtins.int]]]:
+    r"""
+    Tetrahedralize a solid from its conformal boundary surface mesh.
+    Returns `(interior_vertices, tetrahedra)`. Boundary vertices are
+    preserved exactly (tet indices `0..len(boundary_vertices)` reference them,
+    `>=` reference the returned interior vertices), and tets are pre-oriented
+    to positive volume - so no winding swap or face remapping is needed. The
+    work runs on ``threads`` threads, or on rayon's global pool when
+    ``threads`` is ``None`` (the default).
+    """
+
+def _reduce_mesh_tally_block(block_mean: typing.Sequence[builtins.float], block_std: typing.Optional[typing.Sequence[builtins.float]], n_parent: builtins.int, n_energy: builtins.int, n_mesh: builtins.int, parent_iter: typing.Sequence[typing.Optional[builtins.int]], energy_iter: typing.Sequence[typing.Optional[builtins.int]], vol: typing.Optional[typing.Sequence[builtins.float]] = None, scaling: builtins.float = 1.0, source: typing.Optional[typing.Any] = None, score_index: builtins.int = 0) -> builtins.list[tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]]:
+    r"""
+    Reduce one score block of a mesh tally over parent/energy bins.
+    
+    The block is laid out `[parent][energy][mesh]` (mesh fastest), matching the
+    tally's flat result order. For every `(parent_index, energy_index)` pair in
+    the cartesian product of `parent_iter` x `energy_iter` (parent outer, energy
+    inner), a `None` index sums that axis. Summed errors require the original
+    tally or result as `source` with recorded covariance. Pass `block_std=None`
+    for means only; the two error arrays are then empty.
+    
+    When `vol` is given (length `n_mesh`), mean and std are divided by the
+    per-voxel volume; `scaling` then multiplies both. Relative error is
+    `std/abs(mean)` where mean is non-zero, else 0 (both volume and scaling cancel in
+    the ratio, matching the pure-numpy path).
+    
+    Returns one `(mean, std, relative_error)` triple per combination, in the
+    same parent-outer/energy-inner order the caller iterates.
+    """
+
+def _refine_tet_boundary(vertices: typing.Sequence[typing.Sequence[builtins.float]], triangles: typing.Sequence[typing.Sequence[builtins.int]], groups: typing.Sequence[builtins.int], solids: typing.Sequence[tuple[typing.Sequence[builtins.int], builtins.float]]) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int]]:
+    r"""
+    Split the long edges of the surface bounding the tet-meshed ``solids``
+    before they are meshed. Each solid is ``(its triangle indices, its target
+    edge length)``; ``groups`` labels each triangle's surface, and edges are
+    only flipped within one. Returns the new ``(vertices, triangles,
+    parent)``: the input vertices keep their indices, and ``parent`` is the
+    input triangle each output triangle takes its surface from.
+    """
+
+def _solid_overlaps(vertices: typing.Sequence[typing.Sequence[builtins.float]], solids: typing.Sequence[tuple[builtins.int, typing.Sequence[typing.Sequence[builtins.int]]]], depth_tolerance: builtins.float, threads: typing.Optional[builtins.int] = None) -> builtins.list[tuple[builtins.int, builtins.int, builtins.float, builtins.float]]:
+    r"""
+    Pairs of solids whose surface meshes overlap deeper than ``depth_tolerance``.
+    
+    Every vertex, edge and face interior of each solid's closed boundary is
+    tested against every other solid whose bounding box it reaches (the
+    compiled mesh-level overlap check). Contact is not overlap: a point within
+    ``depth_tolerance`` of the other surface counts as touching it.
+    
+    Args:
+        vertices: Global ``[x, y, z]`` vertex array.
+        solids: ``(solid_id, triangles)`` per solid, each its full closed
+            boundary as ``[i, j, k]`` indices into ``vertices``.
+        depth_tolerance: Penetration (3D units) at or below which a feature
+            counts as touching rather than inside.
+        threads: Threads to run the check on, or ``None`` (the default) for
+            rayon's global pool.
+    
+    Returns:
+        ``[(solid_a, solid_b, max_depth, exposure), ...]`` for every
+        overlapping pair, ``max_depth`` the deepest penetration found and
+        ``exposure`` an order-of-magnitude estimate of the fraction of
+        isotropic tracks through the model that cross the overlap.
     """
 
 def available_nuclear_data_libraries() -> dict:
@@ -10882,60 +11045,6 @@ def cache_dir() -> builtins.str:
         RuntimeError: If the platform resolves no home directory.
     """
 
-def cad_mesh_labels(triangle_face_ids: typing.Sequence[builtins.int], solid_faces: typing.Sequence[tuple[builtins.int, typing.Sequence[builtins.int]]], tet_blocks: typing.Sequence[tuple[builtins.int, builtins.int, typing.Sequence[typing.Sequence[builtins.int]]]] = []) -> tuple[builtins.list[builtins.int], builtins.list[builtins.int], builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int]]:
-    r"""
-    Per-cell volume and material labels for the CAD VTKHDF export.
-    
-    Returns ``(tri_volume_ids, tri_material_ids, tets, tet_volume_ids)``: the
-    owning solid id (1-based, -1 when unowned) and material tag index (0-based,
-    -1 when unowned) per triangle, plus the per-solid tet blocks flattened into
-    the global vertex array with the owning solid id per tet.
-    
-    Args:
-        triangle_face_ids: BRep face id per triangle.
-        solid_faces: ``(solid_id, face_ids)`` pairs in ascending solid order.
-        tet_blocks: ``(solid_id, vertex_offset, tets)`` per tetrahedralized solid.
-    """
-
-def cad_mesh_to_arrow(path: typing.Optional[builtins.str], vertices: typing.Sequence[typing.Sequence[builtins.float]], triangles: typing.Sequence[typing.Sequence[builtins.int]], triangle_surface_ids: typing.Sequence[builtins.int], triangle_face_ids: typing.Sequence[builtins.int], solid_faces: typing.Sequence[tuple[builtins.int, typing.Sequence[builtins.int]]], material_tags: typing.Sequence[builtins.str], face_to_surface_id: typing.Sequence[tuple[builtins.int, builtins.int]], face_solid_reversed: typing.Mapping[tuple[builtins.int, builtins.int], builtins.bool], tet_blocks: typing.Sequence[tuple[builtins.int, builtins.int, typing.Sequence[typing.Sequence[builtins.int]]]] = [], boundary_tags: typing.Sequence[tuple[builtins.str, typing.Sequence[builtins.int]]] = [], imprinted: builtins.bool = True, contact_tolerance: typing.Optional[builtins.float] = None, overlaps: typing.Sequence[tuple[builtins.int, builtins.int]] = [], volume_measures: typing.Optional[typing.Sequence[builtins.float]] = None, separated: typing.Sequence[tuple[builtins.int, builtins.int]] = []) -> typing.Optional[bytes]:
-    r"""
-    Finalize the CAD pipeline's mesh and write it to an Arrow IPC file, or
-    return the file's bytes when ``path`` is ``None``.
-    
-    Runs the whole export in the compiled core: assigns each
-    triangle and tet the physical group of its first owning solid, offsets the
-    per-solid tet blocks into the global vertex array, builds the physical-group
-    and surface-to-volume topology metadata, and writes the file. The Python
-    exporter does no per-element work.
-    
-    Args:
-        path: Output file path, or ``None`` to return the bytes.
-        vertices: Global ``[x, y, z]`` vertex array (tet vertex blocks appended).
-        triangles: Per-triangle global vertex indices.
-        triangle_surface_ids: 1-based surface id per triangle.
-        triangle_face_ids: BRep face id per triangle.
-        solid_faces: ``(solid_id, face_ids)`` pairs in ascending solid order.
-        material_tags: Material tag per solid; solid ``i + 1`` carries tag ``i``.
-        face_to_surface_id: ``(face_id, surface_id)`` pairs (surface ids 1-based).
-        face_solid_reversed: ``(solid_id, face_id) -> reversed`` orientation map.
-        tet_blocks: ``(solid_id, vertex_offset, tets)`` per tetrahedralized solid.
-        boundary_tags: ``(boundary_name, surface_ids)`` pairs written as
-            ``dim=2`` ``boundary:<name>`` physical groups (surface ids 1-based).
-        imprinted: Whether the assembly was imprinted before meshing. ``False``
-            makes :class:`MeshGeometry` track the mesh discontinuously.
-        contact_tolerance: For a mesh that was not imprinted, the distance
-            (cm) within which two solids' surfaces count as touching.
-        overlaps: For a mesh that was not imprinted, ``(low, high)`` solid
-            pairs (1-based solid ids) that overlap; where they do, the cell is
-            ``high``.
-        volume_measures: Optional volume (cm³) per solid, in solid order,
-            written instead of the volumes the reader would compute from the
-            surfaces (for solids that give up an overlap).
-        separated: For a mesh that was not imprinted, ``(a, b)`` solid pairs
-            (1-based solid ids) within the contact tolerance in the mesh that
-            do not touch in the CAD, so the gap between them is kept.
-    """
-
 def combine_results(*results: typing.Any) -> TransportResults:
     r"""
     Combine results of independent runs of the same model into one pooled
@@ -10976,22 +11085,6 @@ def combine_results(*results: typing.Any) -> TransportResults:
         >>> r1 = model.simulate_transport(seed=1)
         >>> r2 = model.simulate_transport(seed=2)
         >>> combined = yamc.combine_results(r1, r2)
-    """
-
-def conform_tet_meshes(vertices: typing.Sequence[typing.Sequence[builtins.float]], surface: typing.Sequence[typing.Sequence[builtins.int]], solids: typing.Sequence[tuple[typing.Sequence[builtins.int], typing.Sequence[typing.Sequence[builtins.int]]]], labels: typing.Optional[typing.Sequence[builtins.int]] = None) -> tuple[builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int], builtins.list[tuple[builtins.list[builtins.int], builtins.list[builtins.list[builtins.int]]]], tuple[builtins.int, builtins.int, builtins.int, builtins.int, builtins.int, builtins.bool, builtins.int]]:
-    r"""
-    Make per-solid tet meshes conformal with each other and with their surface.
-    
-    ``vertices`` is the shared vertex array, ``surface`` the surface triangles
-    bounding the tet-meshed solids (over ``vertices``), and ``solids`` one
-    ``(surface triangle indices, tets)`` pair per solid. Returns the refined
-    surface triangles, the index in ``surface`` each came from, the solids with
-    their refined surface lists and repaired tets, and
-    ``(edges_split, cones, surface_triangles_refined, conflicts, skipped_solids,
-    reverted, patches_adopted)``. ``labels``, one per surface triangle (its CAD
-    face), lets a flat patch of one face that a solid's tets triangulate their
-    own way take that triangulation whole; a ``surface`` index can then be
-    missing from the returned origins, its triangle gone into the patch.
     """
 
 def convert_branching(neutron_files: typing.Sequence[builtins.str], decay_files: typing.Sequence[builtins.str], output_path: builtins.str, library: builtins.str = '', decay_library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, tol_ev: builtins.float = 3000.0, linearize_tol: builtins.float = 0.001) -> dict:
@@ -11317,11 +11410,6 @@ def cooldown_to(times: typing.Sequence[typing.Any]) -> builtins.list[Cooldown]:
     
     Returns:
         list[Cooldown]: One step per time.
-    """
-
-def create_test_reaction_product() -> ReactionProduct:
-    r"""
-    Test function to create a simple reaction product for testing
     """
 
 def download_library(keyword: builtins.str, *, parts: typing.Optional[typing.Sequence[builtins.str]] = None, path: typing.Optional[builtins.str] = None) -> dict:
@@ -11682,61 +11770,6 @@ def lookup_photon_cross_section_data(element: builtins.str) -> typing.Optional[b
     Resolve one photon element from the explicit photon selection only.
     """
 
-def mesh_face(face_id: builtins.int, boundary_edges: typing.Sequence[typing.Any], holes: typing.Optional[typing.Sequence[typing.Sequence[typing.Any]]] = None, is_planar: builtins.bool = True, mesh_mode: builtins.str = 'coarse') -> FaceOutput:
-    r"""
-    Mesh a single face in UV space.
-    """
-
-def mesh_faces(faces: typing.Sequence[typing.Any], scheduler: builtins.str = 'dag') -> builtins.list[FaceOutput]:
-    r"""
-    Mesh multiple faces in batch.
-    """
-
-def mesh_faces_scene_resolved(faces: typing.Sequence[tuple[builtins.int, typing.Sequence[tuple[builtins.int, builtins.bool, typing.Sequence[typing.Sequence[builtins.float]]]], typing.Sequence[typing.Sequence[tuple[builtins.int, builtins.bool, typing.Sequence[typing.Sequence[builtins.float]]]]], builtins.bool, builtins.str]], tolerance: builtins.float = 0.01, angular_tolerance: builtins.float = 0.3, threads: typing.Optional[builtins.int] = None) -> builtins.list[SceneFaceOutput]:
-    r"""
-    Mesh faces from pre-resolved UV boundary loops (empty edge table; yamc owns
-    edge discretization in OCP). Returns one output per input face, in order.
-    The faces are meshed in parallel on ``threads`` threads, or on rayon's
-    global pool when ``threads`` is ``None`` (the default).
-    """
-
-def mesh_to_arrow(path: builtins.str, vertices: typing.Sequence[builtins.float], triangles: typing.Sequence[builtins.int], triangle_surface_ids: typing.Sequence[builtins.int], triangle_physical_groups: typing.Sequence[builtins.int], tetrahedra: typing.Sequence[builtins.int] = [], tet_volume_ids: typing.Sequence[builtins.int] = [], tet_physical_groups: typing.Sequence[builtins.int] = [], physical_groups_json: builtins.str = '{}', surface_volumes_json: builtins.str = '[]', volume_measures_json: builtins.str = '', imprinted: typing.Optional[builtins.bool] = None, contact_tolerance: typing.Optional[builtins.float] = None, overlaps: typing.Sequence[tuple[builtins.int, builtins.int]] = [], separated: typing.Sequence[tuple[builtins.int, builtins.int]] = []) -> None:
-    r"""
-    Write mesh data to an Arrow IPC file.
-    
-    Tet adjacency is computed here from the flat connectivity, so the caller
-    does not supply it. Bounding boxes are not stored; they are computed from
-    the vertices when the file is read.
-    
-    ``surface_volumes_json`` gives, for each surface, the 0-based ids of the
-    volume its triangles' normals point out of and of the one they point into,
-    ``null`` for the implicit complement. A surface with the same volume in
-    both is an internal face of that volume: it bounds nothing, and particles
-    pass it as if it were not there.
-    
-    ``imprinted=False`` records that the solids were meshed one by one, so
-    touching solids each have their own surface where they meet;
-    :class:`MeshGeometry` then tracks the mesh discontinuously, with
-    ``contact_tolerance`` (cm) as the distance within which two solids'
-    surfaces count as touching. Both are left out of the file when ``None``.
-    ``overlaps`` lists ``(low, high)`` pairs of 0-based volume ids whose
-    solids overlap; where they do, the cell is ``high``.
-    ``separated`` lists ``(a, b)`` pairs of 0-based volume ids whose surfaces
-    come within the contact tolerance although the solids do not touch, so the
-    gap between them is kept rather than filled.
-    """
-
-def mesh_volume_rs(boundary_vertices: typing.Sequence[typing.Sequence[builtins.float]], boundary_triangles: typing.Sequence[typing.Sequence[builtins.int]], target_edge_length: builtins.float, threads: typing.Optional[builtins.int] = None) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.list[builtins.int]]]:
-    r"""
-    Tetrahedralize a solid from its conformal boundary surface mesh.
-    Returns `(interior_vertices, tetrahedra)`. Boundary vertices are
-    preserved exactly (tet indices `0..len(boundary_vertices)` reference them,
-    `>=` reference the returned interior vertices), and tets are pre-oriented
-    to positive volume - so no winding swap or face remapping is needed. The
-    work runs on ``threads`` threads, or on rayon's global pool when
-    ``threads`` is ``None`` (the default).
-    """
-
 def pulse_train(pulse: Pulse, dwell: typing.Any, count: builtins.int) -> list[Pulse | Cooldown]:
     r"""
     ``count`` pulses with a dwell between each, ending on a burn: the steps of
@@ -11932,41 +11965,6 @@ def read_photonuclear_from_arrow(path: builtins.str) -> typing.Any:
     Validate evaluated photonuclear Arrow tables against their preserved ENDF.
     Returns the nuclide identity, MTs, per-MT energy-point counts and preserved
     (MF, MT) section keys. Does not invoke neutron or photoatomic transport.
-    """
-
-def reduce_mesh_tally_block(block_mean: typing.Sequence[builtins.float], block_std: typing.Optional[typing.Sequence[builtins.float]], n_parent: builtins.int, n_energy: builtins.int, n_mesh: builtins.int, parent_iter: typing.Sequence[typing.Optional[builtins.int]], energy_iter: typing.Sequence[typing.Optional[builtins.int]], vol: typing.Optional[typing.Sequence[builtins.float]] = None, scaling: builtins.float = 1.0, source: typing.Optional[typing.Any] = None, score_index: builtins.int = 0) -> builtins.list[tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]]:
-    r"""
-    Reduce one score block of a mesh tally over parent/energy bins.
-    
-    The block is laid out `[parent][energy][mesh]` (mesh fastest), matching the
-    tally's flat result order. For every `(parent_index, energy_index)` pair in
-    the cartesian product of `parent_iter` x `energy_iter` (parent outer, energy
-    inner), a `None` index sums that axis. Summed errors require the original
-    tally or result as `source` with recorded covariance. Pass `block_std=None`
-    for means only; the two error arrays are then empty.
-    
-    When `vol` is given (length `n_mesh`), mean and std are divided by the
-    per-voxel volume; `scaling` then multiplies both. Relative error is
-    `std/abs(mean)` where mean is non-zero, else 0 (both volume and scaling cancel in
-    the ratio, matching the pure-numpy path).
-    
-    Returns one `(mean, std, relative_error)` triple per combination, in the
-    same parent-outer/energy-inner order the caller iterates.
-    """
-
-def refine_tet_boundary(vertices: typing.Sequence[typing.Sequence[builtins.float]], triangles: typing.Sequence[typing.Sequence[builtins.int]], groups: typing.Sequence[builtins.int], solids: typing.Sequence[tuple[typing.Sequence[builtins.int], builtins.float]]) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int]]:
-    r"""
-    Split the long edges of the surface bounding the tet-meshed ``solids``
-    before they are meshed. Each solid is ``(its triangle indices, its target
-    edge length)``; ``groups`` labels each triangle's surface, and edges are
-    only flipped within one. Returns the new ``(vertices, triangles,
-    parent)``: the input vertices keep their indices, and ``parent`` is the
-    input triangle each output triangle takes its surface from.
-    """
-
-def sample_scatter_cosine() -> builtins.float:
-    r"""
-    Sample a scattering cosine (mu in [-1, 1]) for isotropic scattering.
     """
 
 def set_neutron_cross_section_data(value: builtins.str | dict[builtins.str, builtins.str] | None) -> None:
@@ -12224,147 +12222,7 @@ def simulate_decay_photons(model: Model, schedule: PulseSchedule, tallies: typin
         >>> dose["dose"].to("uSv/h").mean[-1]
     """
 
-def solid_contact_samples(vertices: typing.Sequence[typing.Sequence[builtins.float]], solids: typing.Sequence[tuple[builtins.int, typing.Sequence[typing.Sequence[builtins.int]]]], tolerance: builtins.float, samples: builtins.int = 8, threads: typing.Optional[builtins.int] = None) -> builtins.list[tuple[builtins.int, builtins.int, builtins.list[builtins.list[builtins.float]]]]:
-    r"""
-    Points where two solids' surface meshes come within ``tolerance``.
-    
-    For every pair of solids whose meshes come that close, up to ``samples``
-    mesh vertices of one of them lying within ``tolerance`` of the other's
-    surface. A mesh vertex lies on its solid's CAD surface, so its exact
-    distance to the other CAD solid says whether the two touch there or are
-    separated by a real gap that faceting has narrowed.
-    
-    Args:
-        vertices: Global ``[x, y, z]`` vertex array.
-        solids: ``(solid_id, triangles)`` per solid.
-        tolerance: The contact tolerance (3D units).
-        samples: Points to return per pair at most.
-        threads: Threads to run the search on, or ``None`` (the default) for
-            rayon's global pool.
-    
-    Returns:
-        ``[(solid_a, solid_b, [[x, y, z], ...]), ...]``, the points on
-        ``solid_a``'s surface. A pair whose meshes come close only between
-        vertices returns no points, and so does a pair whose meshes share a
-        vertex (which lies on both CAD surfaces, so the two touch).
-    """
-
-def solid_open_edges(vertices: typing.Sequence[typing.Sequence[builtins.float]], triangles: typing.Sequence[typing.Sequence[builtins.int]], triangle_surface_ids: typing.Sequence[builtins.int], solid_faces: typing.Sequence[tuple[builtins.int, typing.Sequence[builtins.int]]], face_to_surface_id: typing.Sequence[tuple[builtins.int, builtins.int]], face_solid_reversed: typing.Mapping[tuple[builtins.int, builtins.int], builtins.bool], reach: typing.Mapping[builtins.int, builtins.float], samples: builtins.int = 4) -> builtins.list[tuple[builtins.int, builtins.int, builtins.list[builtins.list[builtins.float]]]]:
-    r"""
-    Solids whose surface mesh is open.
-    
-    Each solid is bounded by the surfaces :func:`cad_mesh_to_arrow` writes it
-    with, their triangles wound outward from it. A closed surface runs along
-    each edge of its triangles as often one way as the other; an edge a
-    solid's triangles run along more often one way is open: the rim of a hole
-    or of a face left one-sided, a face wound the wrong way round, or one side
-    of a crack between two facetings of a CAD edge. A surface with the solid
-    on both sides closes on itself. Cracks are not counted: an open edge with
-    an open edge running back alongside it, within the solid's ``reach``.
-    
-    Args:
-        vertices: Global ``[x, y, z]`` vertex array.
-        triangles: Per-triangle global vertex indices.
-        triangle_surface_ids: 1-based surface id per triangle.
-        solid_faces: ``(solid_id, face_ids)`` pairs in ascending solid order.
-        face_to_surface_id: ``(face_id, surface_id)`` pairs (surface ids 1-based).
-        face_solid_reversed: ``(solid_id, face_id) -> reversed`` orientation map.
-        reach: ``{solid_id: distance}`` within which an open edge running back
-            closes a crack; a solid it does not name has none.
-        samples: Open edges to give the midpoint of per solid at most.
-    
-    Returns:
-        ``[(solid_id, edges, [[x, y, z], ...]), ...]`` for every solid with an
-        open edge outside a crack: how many it has, and the midpoints of the
-        first.
-    
-    Raises:
-        ValueError: If ``triangles`` and ``triangle_surface_ids`` differ in
-            length, or a triangle indexes past ``vertices``.
-    """
-
-def solid_overlaps(vertices: typing.Sequence[typing.Sequence[builtins.float]], solids: typing.Sequence[tuple[builtins.int, typing.Sequence[typing.Sequence[builtins.int]]]], depth_tolerance: builtins.float, threads: typing.Optional[builtins.int] = None) -> builtins.list[tuple[builtins.int, builtins.int, builtins.float, builtins.float]]:
-    r"""
-    Pairs of solids whose surface meshes overlap deeper than ``depth_tolerance``.
-    
-    Every vertex, edge and face interior of each solid's closed boundary is
-    tested against every other solid whose bounding box it reaches (the
-    compiled mesh-level overlap check). Contact is not overlap: a point within
-    ``depth_tolerance`` of the other surface counts as touching it.
-    
-    Args:
-        vertices: Global ``[x, y, z]`` vertex array.
-        solids: ``(solid_id, triangles)`` per solid, each its full closed
-            boundary as ``[i, j, k]`` indices into ``vertices``.
-        depth_tolerance: Penetration (3D units) at or below which a feature
-            counts as touching rather than inside.
-        threads: Threads to run the check on, or ``None`` (the default) for
-            rayon's global pool.
-    
-    Returns:
-        ``[(solid_a, solid_b, max_depth, exposure), ...]`` for every
-        overlapping pair, ``max_depth`` the deepest penetration found and
-        ``exposure`` an order-of-magnitude estimate of the fraction of
-        isotropic tracks through the model that cross the overlap.
-    """
-
-def solid_self_intersections(vertices: typing.Sequence[typing.Sequence[builtins.float]], solids: typing.Sequence[tuple[builtins.int, typing.Sequence[typing.Sequence[builtins.int]]]], rel_tol: builtins.float = 1e-06, samples: builtins.int = 4, threads: typing.Optional[builtins.int] = None) -> builtins.list[tuple[builtins.int, builtins.int, builtins.float, builtins.list[builtins.list[builtins.float]]]]:
-    r"""
-    Solids whose surface mesh crosses itself.
-    
-    Every pair of a solid's triangles that share no vertex (by index, or by
-    position within the tolerance) is tested exactly for a crossing: a wall
-    thinner than the faceting whose two faces have been meshed through each
-    other. Triangles that touch, along an edge, at a point or within the
-    tolerance, do not count, and degenerate ones are skipped.
-    
-    Args:
-        vertices: Global ``[x, y, z]`` vertex array.
-        solids: ``(solid_id, triangles)`` per solid, each its full closed
-            boundary as ``[i, j, k]`` indices into ``vertices``.
-        rel_tol: The contact tolerance as a fraction of the diagonal of the
-            box around the solids' vertices; the default is the tolerance
-            the surface assembler welds vertices at.
-        samples: Crossing points to return per solid at most, deepest first.
-        threads: Threads to run the check on, or ``None`` (the default) for
-            rayon's global pool.
-    
-    Returns:
-        ``[(solid_id, pairs, max_depth, [[x, y, z], ...]), ...]`` for every
-        solid that crosses itself: the number of crossing triangle pairs, how
-        far the deepest pair passes through each other, and the deepest
-        crossing points.
-    
-    Raises:
-        ValueError: If a triangle indexes past ``vertices``, a vertex is not
-            finite, or ``rel_tol`` is negative.
-    """
-
-def solid_shared_volume(vertices: typing.Sequence[typing.Sequence[builtins.float]], triangles_a: typing.Sequence[typing.Sequence[builtins.int]], triangles_b: typing.Sequence[typing.Sequence[builtins.int]], tolerance: builtins.float, samples: builtins.int = 200000, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None) -> tuple[builtins.float, builtins.float, typing.Optional[builtins.int]]:
-    r"""
-    Volume shared by two solids' closed surface meshes.
-    
-    Args:
-        vertices: Global ``[x, y, z]`` vertex array.
-        triangles_a: Closed boundary of the first solid, as indices into
-            ``vertices``.
-        triangles_b: Closed boundary of the second solid.
-        tolerance: Distance below which the two surfaces count as touching.
-        samples: Points sampled when the volume has to be estimated.
-        seed: Seed of the deterministic sampler.
-        threads: Threads to run the sampling on, or ``None`` (the default) for
-            rayon's global pool.
-    
-    Returns:
-        ``(volume, std_err, embedded)``. When the surfaces never come within
-        ``tolerance`` of each other and one solid lies inside the other,
-        ``embedded`` is ``0`` or ``1`` (that solid is wholly shared; ``volume``
-        is then 0 and the caller supplies the solid's own volume). Otherwise
-        ``embedded`` is ``None`` and ``volume`` is a Monte Carlo estimate with
-        standard error ``std_err``.
-    """
-
-def transmute(materials: typing.Sequence[Material], schedules: PulseSchedule | typing.Sequence[PulseSchedule], data_uncertainty: typing.Optional[DataUncertainty] = None, self_shielding_chord: typing.Optional[builtins.float] = None, self_shielding_shape: shapes.SphereLump | shapes.CubeLump | shapes.FoilLump | shapes.CylinderLump | shapes.WireLump | None = None, displacement_damage: builtins.bool = False, displacement_energies: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, product_threshold: builtins.float = 1e-12, processing: typing.Optional[Processing] = None) -> TransmutationResults:
+def transmute(materials: Material | typing.Sequence[Material], schedules: PulseSchedule | typing.Sequence[PulseSchedule], data_uncertainty: typing.Optional[DataUncertainty] = None, self_shielding_chord: typing.Optional[builtins.float] = None, self_shielding_shape: shapes.SphereLump | shapes.CubeLump | shapes.FoilLump | shapes.CylinderLump | shapes.WireLump | None = None, displacement_damage: builtins.bool = False, displacement_energies: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, product_threshold: builtins.float = 1e-12, processing: typing.Optional[Processing] = None) -> TransmutationResults:
     r"""
     Transmute several materials over one timeline in one call.
     

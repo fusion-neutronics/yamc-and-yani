@@ -232,7 +232,7 @@ pub fn dose_coefficients(
 
 /// A photon coefficient tabulated against energy, returned by
 /// :func:`yamc.data.mass_attenuation_coefficient` and
-/// :func:`yamc.data.mass_energy_absorption_coefficient`.
+/// :func:`yamc.data.mass_energy_absorption_coefficient_air`.
 ///
 /// Carries the energy grid and the coefficients, and evaluates itself between
 /// the tabulated points with the log-log interpolation NIST publishes these for.
@@ -369,9 +369,7 @@ pub fn mass_attenuation_coefficient(element: &Bound<'_, PyAny>) -> PyResult<PyPh
 /// attenuation coefficient: attenuation counts photons removed from the beam,
 /// this counts energy deposited.
 ///
-/// Args:
-///     material (str): Currently only ``'air'`` (dry, near sea level), tabulated
-///         from 1 keV to 20 MeV.
+/// For dry air near sea level, tabulated from 1 keV to 20 MeV.
 ///
 /// Returns:
 ///     PhotonCoefficients: mu_en/rho in cm²/g against energy in eV.
@@ -379,24 +377,18 @@ pub fn mass_attenuation_coefficient(element: &Bound<'_, PyAny>) -> PyResult<PyPh
 /// Examples:
 ///     import yamc
 ///
-///     air = yamc.data.mass_energy_absorption_coefficient('air')
+///     air = yamc.data.mass_energy_absorption_coefficient_air()
 ///     air.interpolate(1.0e6)      # 0.02789 cm2/g at 1 MeV
 ///
 /// References:
 ///     - NIST Standard Reference Database 126: <https://doi.org/10.18434/T4D01F>
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (material="air"))]
-pub fn mass_energy_absorption_coefficient(material: &str) -> PyResult<PyPhotonCoefficients> {
-    if material != "air" {
-        return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-            "No mass energy-absorption data for '{material}'. Only 'air' is tabulated."
-        )));
-    }
-    Ok(PyPhotonCoefficients {
+pub fn mass_energy_absorption_coefficient_air() -> PyPhotonCoefficients {
+    PyPhotonCoefficients {
         table: rust_mass_energy_absorption_air().clone(),
         units: "cm2/g".to_string(),
         quantity: "mu_en/rho".to_string(),
-        material: material.to_string(),
-    })
+        material: "air".to_string(),
+    }
 }

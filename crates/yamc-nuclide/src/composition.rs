@@ -30,7 +30,7 @@ pub fn validate_nuclide_name(name: &str) -> Result<(), String> {
 }
 
 /// Resolve an element input string (symbol like `"Li"` or name like `"lithium"`)
-/// to its canonical symbol. Case-sensitive exact match.
+/// to its canonical symbol. A symbol is case-sensitive ("Co" is not "CO").
 pub fn resolve_element_symbol(element: impl AsRef<str>) -> Result<String, String> {
     let input = element.as_ref().trim();
 
@@ -40,15 +40,15 @@ pub fn resolve_element_symbol(element: impl AsRef<str>) -> Result<String, String
             return Ok(symbol.to_string());
         }
     }
-    // If not found as symbol, try to match as name (case-sensitive, exact match)
+    // If not found as symbol, try to match as name
     for (symbol, name) in ELEMENT_NAMES.iter() {
-        if *name == input {
+        if name.eq_ignore_ascii_case(input) {
             return Ok(symbol.to_string());
         }
     }
     Err(format!(
-        "Element '{}' is not a recognized element symbol or name \
-         (case-sensitive, must match exactly)",
+        "Element '{}' is not a recognized element symbol (such as 'Fe', case-sensitive) \
+         or name (such as 'iron')",
         element.as_ref()
     ))
 }

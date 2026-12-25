@@ -23,7 +23,7 @@ def test_macroscopic_xs_neutron():
     assert "Li7" in micro_xs, "No microscopic cross sections for Li7"
 
     # Calculate macroscopic cross section for MT=2
-    macro_xs_mt2, energy = material.macroscopic_cross_section(2)
+    energy, macro_xs_mt2 = material.macroscopic_cross_section(2)
 
     # Verify the length of the macroscopic cross section array
     assert len(macro_xs_mt2) == len(grid), "Macro XS length doesn't match grid length"
@@ -39,7 +39,7 @@ def test_macroscopic_xs_with_atoms_per_barn_cm():
     )
 
     # Calculate macroscopic cross section (this loads nuclide data)
-    macro_xs_mt1, energy = material.macroscopic_cross_section(1)
+    energy, macro_xs_mt1 = material.macroscopic_cross_section(1)
 
     # Get the atoms per cc (nuclide data must be loaded first for AWR)
     atoms_per_cc = material.get_atoms_per_barn_cm()
@@ -56,7 +56,7 @@ def test_macroscopic_xs_with_atoms_per_barn_cm():
     )
     material2.read_nuclear_data({"Li6": "tests/Li6.arrow", "Li7": "tests/Li7.arrow"})
     atoms_per_cc_doubled = material2.get_atoms_per_barn_cm()
-    macro_xs_doubled, _ = material2.macroscopic_cross_section(1)
+    _, macro_xs_doubled = material2.macroscopic_cross_section(1)
 
     # Check that atoms per cc doubled (with tolerance for AWR-derived atomic mass differences)
     for nuclide in atoms_per_cc.keys():
@@ -83,7 +83,7 @@ def test_macroscopic_xs_calculation_formula():
     atoms_per_cc = material.get_atoms_per_barn_cm()
 
     # Calculate macroscopic cross section for MT=2
-    macro_xs_mt2, _ = material.macroscopic_cross_section(2)
+    _, macro_xs_mt2 = material.macroscopic_cross_section(2)
 
     # Check for MT=2 (elastic scattering)
     assert "Li6" in micro_xs, "Li6 not present in micro_xs"

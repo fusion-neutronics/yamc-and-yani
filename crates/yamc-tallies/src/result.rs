@@ -614,10 +614,10 @@ impl TallyResult {
 
     /// Standard error of the per-history total score's mean. Unlike a
     /// bin-independence assumption, this captures within-history correlation
-    /// between bins. 0 when fewer than two histories.
+    /// between bins. NaN for one history, which has no spread, and 0 for none.
     pub fn aggregate_standard_deviation(&self) -> f64 {
         if self.agg.n < 2 {
-            return 0.0;
+            return if self.agg.n == 1 { f64::NAN } else { 0.0 };
         }
         let n = self.agg.n as f64;
         (self.agg.m2 / ((n - 1.0) * n)).max(0.0).sqrt()

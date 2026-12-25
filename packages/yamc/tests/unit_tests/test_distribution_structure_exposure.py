@@ -15,7 +15,7 @@ class TestDistributionStructureExposure:
     def test_distribution_types_property(self):
         """Test that distribution_types property is accessible"""
         # Create a test reaction product
-        test_product = yamc.create_test_reaction_product()
+        test_product = yamc._core._create_test_reaction_product()
         
         # Test that distribution_types property exists and is accessible
         assert hasattr(test_product, 'distribution_types')
@@ -34,7 +34,7 @@ class TestDistributionStructureExposure:
         """Test distribution_types with test reaction product"""
         # Create multiple test products to verify consistent behavior
         for i in range(3):
-            test_product = yamc.create_test_reaction_product()
+            test_product = yamc._core._create_test_reaction_product()
             
             # Test that distribution_types property exists and works
             assert hasattr(test_product, 'distribution_types')
@@ -64,7 +64,7 @@ class TestDistributionStructureExposure:
         
         # Create several test products and collect their types
         for i in range(10):
-            test_product = yamc.create_test_reaction_product()
+            test_product = yamc._core._create_test_reaction_product()
             if hasattr(test_product, 'distribution_types'):
                 for dist_type in test_product.distribution_types:
                     found_types.add(dist_type)
@@ -82,7 +82,7 @@ class TestDistributionStructureExposure:
     
     def test_distribution_types_consistency(self):
         """Test that distribution_types is consistent with num_distributions"""
-        test_product = yamc.create_test_reaction_product()
+        test_product = yamc._core._create_test_reaction_product()
         
         # Both methods should exist
         assert hasattr(test_product, 'distribution_types')
@@ -96,7 +96,7 @@ class TestDistributionStructureExposure:
     
     def test_distribution_introspection(self):
         """Test that we can introspect distribution properties"""
-        test_product = yamc.create_test_reaction_product()
+        test_product = yamc._core._create_test_reaction_product()
         
         # Test basic product properties
         assert hasattr(test_product, 'particle')
@@ -119,7 +119,7 @@ class TestDistributionStructureExposure:
     
     def test_distribution_sampling_with_types(self):
         """Test that we can sample after examining distribution types"""
-        test_product = yamc.create_test_reaction_product()
+        test_product = yamc._core._create_test_reaction_product()
         
         # Examine the distribution types first
         dist_types = test_product.distribution_types
@@ -187,7 +187,7 @@ class TestDistributionStructureExposure:
     def test_full_workflow_introspection(self):
         """Test a complete workflow of distribution examination and sampling"""
         # Create a test product
-        test_product = yamc.create_test_reaction_product()
+        test_product = yamc._core._create_test_reaction_product()
         
         # Step 1: Examine the product properties
         particle_type = test_product.particle
@@ -231,7 +231,7 @@ class TestDistributionStructureExposure:
     
     def test_distribution_types_immutability(self):
         """Test that distribution_types returns a copy, not a mutable reference"""
-        test_product = yamc.create_test_reaction_product()
+        test_product = yamc._core._create_test_reaction_product()
         
         # Get distribution types
         dist_types1 = test_product.distribution_types
@@ -253,7 +253,7 @@ class TestDistributionStructureExposure:
     def test_decay_rate_exposure_with_test_product(self):
         """Test that product decay rates are properly accessible"""
         # Use the test product which we know works
-        test_product = yamc.create_test_reaction_product()
+        test_product = yamc._core._create_test_reaction_product()
         
         # Test that we can access decay rate
         assert hasattr(test_product, 'get_decay_rate')
@@ -282,7 +282,7 @@ class TestDistributionStructureExposure:
 
     def test_comprehensive_product_api_exposure(self):
         """Test that all product API methods are properly exposed to Python"""
-        test_product = yamc.create_test_reaction_product()
+        test_product = yamc._core._create_test_reaction_product()
         
         # Test all the methods we discovered
         expected_methods = [
@@ -339,7 +339,7 @@ class TestDistributionTypeValidation:
         valid_types = {'UncorrelatedAngleEnergy', 'KalbachMann', 'CorrelatedAngleEnergy'}
         
         # Test with the test product
-        test_product = yamc.create_test_reaction_product()
+        test_product = yamc._core._create_test_reaction_product()
         dist_types = test_product.distribution_types
         
         for dist_type in dist_types:
@@ -347,7 +347,7 @@ class TestDistributionTypeValidation:
     
     def test_distribution_type_strings(self):
         """Test that distribution types are proper strings"""
-        test_product = yamc.create_test_reaction_product()
+        test_product = yamc._core._create_test_reaction_product()
         dist_types = test_product.distribution_types
         
         for dist_type in dist_types:

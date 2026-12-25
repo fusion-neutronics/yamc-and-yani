@@ -180,7 +180,7 @@ def test_transmutation(nuclide):
 
 
 @pytest.mark.parametrize("nuclide", ALL_NEUTRON_NUCLIDES)
-def test_transmutation_with_mt5(nuclide, capfd):
+def test_transmutation_with_mt5(nuclide, recwarn):
     """The full chain against the MT=5-free solve plus its data-derived term.
 
     What MT=5 adds is computed from the data, not by yamc (see ``_mt5``), so
@@ -196,8 +196,8 @@ def test_transmutation_with_mt5(nuclide, capfd):
 
     result = run_yamc_transmute(nuclide)
     if missing_residuals:
-        warning = capfd.readouterr().err
-        assert "warning: continuing with an incomplete inventory" in warning
+        warning = "\n".join(str(w.message) for w in recwarn)
+        assert "continuing with an incomplete inventory" in warning
         assert f"{nuclide} (endf-b8.1)" in warning
         assert "does not bound the error in activity or decay heat" in warning
         missing = result["branching_report"]["unmodelled_mt5"]

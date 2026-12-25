@@ -1755,7 +1755,7 @@ fn r2s(
     }
     let mut findings: Vec<_> = crate::ww_diagnose::r2s_steps_without_windows(&unwindowed)
         .into_iter()
-        .inspect(|f| eprintln!("WARNING: {}", f.printed()))
+        .inspect(|f| yamc_nuclide::output::warn(f.printed()))
         .collect();
     // Why the error leaves the activation transport's noise out, if it does.
     use crate::ww_diagnose::ActivationNoise;

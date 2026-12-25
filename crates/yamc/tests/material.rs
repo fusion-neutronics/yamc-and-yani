@@ -658,13 +658,13 @@ mod tests {
         let material = Material::new(nuclides, "atom", "sum", None).unwrap();
         assert!(material.nuclides.contains_key("Li6"));
         assert!(material.nuclides.contains_key("Li7"));
-        // By full name (case-sensitive, exact match)
+        // By full name
         let nuclides2 = yamc_nuclide::composition::expand_element("gold", 1.0, "atom").unwrap();
         let material2 = Material::new(nuclides2, "atom", "sum", None).unwrap();
         assert!(material2.nuclides.contains_key("Au197"));
-        // By full name (lowercase) - should fail
-        let result = yamc_nuclide::composition::expand_element("Lithium", 1.0, "atom");
-        assert!(result.is_err());
+        // A full name in any case
+        let capitalised = yamc_nuclide::composition::expand_element("Lithium", 1.0, "atom");
+        assert!(capitalised.unwrap().contains_key("Li7"));
         // By symbol (lowercase) - should fail
         let result = yamc_nuclide::composition::expand_element("li", 1.0, "atom");
         assert!(result.is_err());

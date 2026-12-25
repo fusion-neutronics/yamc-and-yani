@@ -402,9 +402,9 @@ impl PyNormal {
 /// Examples:
 ///     >>> import yamc
 ///     >>> # D-T fusion neutron spectrum at 20 keV ion temperature
-///     >>> energy_dist = yamc.fusion_neutron_spectrum(20000.0)
+///     >>> energy_dist = yamc.sources.fusion_neutron_spectrum(20000.0)
 ///     >>> # D-D fusion neutron spectrum
-///     >>> energy_dist = yamc.fusion_neutron_spectrum(20000.0, reactants='DD')
+///     >>> energy_dist = yamc.sources.fusion_neutron_spectrum(20000.0, reactants='DD')
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[pyo3(name = "fusion_neutron_spectrum", signature = (ion_temp, reactants="DT"))]

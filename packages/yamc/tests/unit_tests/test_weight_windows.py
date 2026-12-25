@@ -1259,7 +1259,7 @@ def test_bin_relative_error_target_stops_a_mesh_tally():
 
 def test_generate_weight_windows_zero_particles_raises():
     model, gen = _degvr_rod_model()
-    with pytest.raises(ValueError, match="must be positive"):
+    with pytest.raises(ValueError, match="at least 1"):
         model.generate_weight_windows(gen, total_particles=0)
 
 

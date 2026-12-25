@@ -128,12 +128,9 @@ pub(crate) fn mesh_slice_data(
     })
 }
 
-/// Parse a Python score list (mix of ints and strings) into `Vec<Score>`.
+/// Parse one Python score, or a list of them (a mix of ints and strings), into `Vec<Score>`.
 pub(crate) fn parse_scores_arg(scores: &Bound<'_, PyAny>) -> PyResult<Vec<Score>> {
-    let items: Vec<Bound<'_, PyAny>> = scores
-        .extract()
-        .map_err(|_| PyErr::new::<pyo3::exceptions::PyTypeError, _>("scores must be a list"))?;
-    items
+    yani_python::args::one_or_many(scores)?
         .iter()
         .map(|item| {
             if item.is_instance_of::<pyo3::types::PyString>() {

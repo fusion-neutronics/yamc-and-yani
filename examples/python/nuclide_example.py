@@ -27,8 +27,8 @@ else:
 
 print("\n=== Cross Section Data ===")
 # Get cross section data using both MT number and reaction name
-micro_n_gamma, energy = nuc1.microscopic_cross_section(reaction='(n,gamma)', temperature='294')
-micro_mt_3, energy = nuc1.microscopic_cross_section(reaction=3, temperature='294')
+energy, micro_n_gamma = nuc1.microscopic_cross_section(reaction='(n,gamma)', temperature='294')
+energy, micro_mt_3 = nuc1.microscopic_cross_section(reaction=3, temperature='294')
 
 print(f"(n,gamma) cross section at 1 eV: {micro_n_gamma[0]:.6f} barns")
 print(f"MT 3 cross section at 1 eV: {micro_mt_3[0]:.6f} barns")
@@ -105,27 +105,7 @@ for energy in energies_to_test:
     else:
         print(f"  Energy {energy:.1e} eV -> No reaction sampled")
 
-print("\n=== Product Sampling Demonstration ===")
-# Demonstrate our new sampling functionality with a simple test product
-print("Creating and sampling from reaction products:")
-
-# Create test reaction products using our Python API
-test_product = yamc.create_test_reaction_product()
-print(f"Test product particle type: {test_product.particle}")
-
-# Sample from it at different energies
-for energy in [1e5, 1e6, 5e6]:
-    try:
-        e_out, mu = test_product.sample(energy)
-        print(f"  Input: {energy:.0e} eV -> Output: E={e_out:.2e} eV, mu={mu:.3f}")
-    except Exception as e:
-        print(f"  Sampling at {energy:.0e} eV failed: {e}")
-
-# Demonstrate sampling functions
-print("\nSampling functions:")
-mu_isotropic = yamc.sample_scatter_cosine()
-print(f"Isotropic mu sample: {mu_isotropic:.3f}")
-
+print("\n=== Tabulated Sampling ===")
 # Test tabulated sampling
 x_vals = [-1.0, 0.0, 1.0]
 p_vals = [0.0, 0.5, 1.0]  # CDF

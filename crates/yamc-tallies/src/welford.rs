@@ -1739,10 +1739,12 @@ impl WelfordTallyStats {
     }
 
     /// Standard error of the mean per bin: `sqrt(m2 / ((n-1) * n))`.
-    /// Returns zeros if `n_histories <= 1`.
+    /// One history has no spread to estimate it from, so it is NaN there, and
+    /// zero before any.
     pub fn std_err(&self) -> Vec<f64> {
         if self.n_histories <= 1 {
-            return vec![0.0; self.mean.len()];
+            let undefined = if self.n_histories == 1 { f64::NAN } else { 0.0 };
+            return vec![undefined; self.mean.len()];
         }
         let n = self.n_histories as f64;
         self.m2

@@ -878,7 +878,7 @@ def test_macroscopic_xs_neutron_mt_filter():
         composition={"Li": 1.0}, density=1.0, temperature=294
     )
     mat.read_nuclear_data({"Li6": "tests/Li6.arrow", "Li7": "tests/Li7.arrow"})
-    xs_mt2, energy_mt2 = mat.macroscopic_cross_section(2)
+    energy_mt2, xs_mt2 = mat.macroscopic_cross_section(2)
     assert len(xs_mt2) == len(energy_mt2)
     assert len(xs_mt2) > 0
     assert all(xs >= 0 for xs in xs_mt2)
@@ -889,7 +889,7 @@ def test_hierarchical_mt3_generated_for_li6():
         composition={"Li6": 1.0}, density=0.534, temperature=294
     )
     mat.read_nuclear_data({"Li6": "tests/Li6.arrow"})
-    xs_mt3, energies = mat.macroscopic_cross_section(3)
+    energies, xs_mt3 = mat.macroscopic_cross_section(3)
     assert len(xs_mt3) > 0
 
 
@@ -898,7 +898,7 @@ def test_macroscopic_xs_mt3_does_not_generate_mt1():
         composition={"Li6": 1.0}, density=0.534, temperature=294
     )
     mat.read_nuclear_data({"Li6": "tests/Li6.arrow"})
-    xs_mt3, _ = mat.macroscopic_cross_section(3)
+    _, xs_mt3 = mat.macroscopic_cross_section(3)
     assert len(xs_mt3) > 0
 
 
@@ -910,7 +910,7 @@ def test_macroscopic_xs_partial_mt_does_not_generate_mt1():
         composition={"Li6": 1.0}, density=0.534, temperature=294
     )
     mat.read_nuclear_data({"Li6": "tests/Li6.arrow"})
-    xs_mt105, _ = mat.macroscopic_cross_section(105)
+    _, xs_mt105 = mat.macroscopic_cross_section(105)
     assert len(xs_mt105) > 0
 
 
@@ -1028,8 +1028,8 @@ def test_material_path_normalization_in_cache():
     )
     abs_path = os.path.abspath("tests/Li6.arrow")
     mat_abs.read_nuclear_data({"Li6": abs_path})
-    xs_rel, _ = mat_rel.macroscopic_cross_section("(n,gamma)")
-    xs_abs, _ = mat_abs.macroscopic_cross_section("(n,gamma)")
+    _, xs_rel = mat_rel.macroscopic_cross_section("(n,gamma)")
+    _, xs_abs = mat_abs.macroscopic_cross_section("(n,gamma)")
     assert xs_rel == xs_abs
 
 
@@ -1039,7 +1039,7 @@ def test_macroscopic_cross_section_without_temperature():
         composition={"Li6": 1.0}, density=1.0
     )
     mat.read_nuclear_data({"Li6": "tests/Li6.arrow"})
-    xs, energy = mat.macroscopic_cross_section(reaction="(n,total)")
+    energy, xs = mat.macroscopic_cross_section(reaction="(n,total)")
     assert len(xs) > 0
     assert len(xs) == len(energy)
     assert mat.temperature == 294
@@ -1048,7 +1048,7 @@ def test_macroscopic_cross_section_without_temperature():
         composition={"Li6": 1.0}, density=1.0, temperature=294
     )
     explicit.read_nuclear_data({"Li6": "tests/Li6.arrow"})
-    xs_294, energy_294 = explicit.macroscopic_cross_section(reaction="(n,total)")
+    energy_294, xs_294 = explicit.macroscopic_cross_section(reaction="(n,total)")
     assert xs == xs_294
     assert energy == energy_294
 

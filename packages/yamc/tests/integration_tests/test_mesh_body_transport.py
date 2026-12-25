@@ -158,7 +158,7 @@ def test_same_material_fill_is_invisible():
 def _touching_boxes_arrow(path):
     """Two 10 cm cubes meeting at x = 10, each with its own surface, written
     as a mesh made without imprinting (tracked discontinuously)."""
-    from yamc._core import mesh_to_arrow
+    from yamc._core import _mesh_to_arrow as mesh_to_arrow
 
     def box(x0, x1):
         v = [

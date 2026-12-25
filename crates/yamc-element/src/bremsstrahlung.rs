@@ -193,7 +193,7 @@ fn sternheimer_adjustment(
     }
 
     // Did not converge
-    eprintln!("Warning: Sternheimer adjustment Newton's method did not converge");
+    yamc_nuclide::output::warn("Sternheimer adjustment Newton's method did not converge");
     1.0e-6
 }
 
@@ -264,7 +264,7 @@ fn density_effect(
     }
 
     // Did not converge
-    eprintln!("Warning: Density effect Newton's method did not converge");
+    yamc_nuclide::output::warn("Density effect Newton's method did not converge");
     0.0
 }
 

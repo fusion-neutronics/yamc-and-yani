@@ -406,7 +406,7 @@ your own can be built from the same data: `mu/rho` for any element from Z = 1 to
 ```python
 iron = yani.data.mass_attenuation_coefficient(element="Fe")   # or by atomic number, 26
 iron.interpolate(energy=1.0e6)                               # cm2/g at 1 MeV
-air = yani.data.mass_energy_absorption_coefficient(material="air")
+air = yani.data.mass_energy_absorption_coefficient_air()
 ```
 
 Fluence-to-dose coefficients for folding with a transport tally come from

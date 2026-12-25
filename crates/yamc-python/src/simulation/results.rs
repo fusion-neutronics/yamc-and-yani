@@ -1732,7 +1732,7 @@ impl PyTransportResults {
             .map_or_else(String::new, |s| format!(" · source {s}"));
         let subtitle = format!(
             "{n} {tword} · {} particles · {:.3}s{strength}",
-            total_particles(&self.inner),
+            total_particles(&self.inner).max(self.total_particles as u64),
             self.inner.elapsed_secs
         );
         let tbl = table(
@@ -1751,6 +1751,22 @@ impl PyTransportResults {
         card("TransportResults", &subtitle, &body)
     }
 
+    #[gen_stub(skip)]
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<yani_python::pickle::Reduced<'py>> {
+        if slf.borrow().tracks.is_some() {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "cannot pickle results that hold captured tracks: save those with \
+                 tracks.to_vtkhdf, and pickle a run made without capture_tracks",
+            ));
+        }
+        let state = slf
+            .borrow()
+            .inner
+            .to_arrow_bytes()
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        yani_python::pickle::reduce(slf.as_any(), "from_arrow", &state)
+    }
+
     fn __repr__(&self) -> String {
         let strength = self
             .inner
@@ -1759,7 +1775,7 @@ impl PyTransportResults {
         format!(
             "TransportResults(n_tallies={}, particles={}, elapsed_secs={:.3}{strength})",
             self.inner.len(),
-            total_particles(&self.inner),
+            total_particles(&self.inner).max(self.total_particles as u64),
             self.inner.elapsed_secs
         )
     }
@@ -1931,7 +1947,10 @@ pub(crate) fn build_results(
     let inner = model
         .tally_results(settings.seed, compute, elapsed_secs, provenance_version())
         .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    let results = PyTransportResults::from(inner);
     Ok(PyTransportResults {
+        // A run without tallies has none to read the count off.
+        total_particles: results.total_particles.max(model.last_particles_run),
         tracks,
         data_load_secs: model.last_data_load_secs,
         transport_secs: model.last_transport_secs,
@@ -1941,7 +1960,7 @@ pub(crate) fn build_results(
         weight_window_maps: model.last_weight_window_maps.clone(),
         weight_window_findings: model.last_weight_window_findings.clone(),
         stop_reason: model.last_stop_reason.map(|r| r.name()),
-        ..PyTransportResults::from(inner)
+        ..results
     })
 }
 
@@ -2041,8 +2060,16 @@ pub fn combine_results<'py>(
     py: Python<'py>,
     results: &Bound<'py, PyTuple>,
 ) -> PyResult<PyTransportResults> {
-    let mut borrowed: Vec<PyRef<'py, PyTransportResults>> = Vec::with_capacity(results.len());
-    for item in results.iter() {
+    // `combine_results([a, b])` as well as `combine_results(a, b)`.
+    let items = match results.len() {
+        // A result is itself iterable, over its tallies.
+        1 if !results.get_item(0)?.is_instance_of::<PyTransportResults>() => {
+            yani_python::args::one_or_many(&results.get_item(0)?)?
+        }
+        _ => results.iter().collect(),
+    };
+    let mut borrowed: Vec<PyRef<'py, PyTransportResults>> = Vec::with_capacity(items.len());
+    for item in items {
         borrowed.push(item.extract().map_err(|_| {
             pyo3::exceptions::PyTypeError::new_err(
                 "combine_results arguments must be TransportResults objects",

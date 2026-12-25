@@ -929,6 +929,12 @@ impl PyWeightWindowBounds {
         })
     }
 
+    #[gen_stub(skip)]
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<yani_python::pickle::Reduced<'py>> {
+        let state = slf.call_method0("to_arrow")?;
+        yani_python::pickle::reduce(slf.as_any(), "from_arrow", state.extract()?)
+    }
+
     pub fn __repr__(&self) -> String {
         format!(
             "WeightWindowBounds(particle={}, n_groups={}, num_voxels={}, survival_factor={}, max_split={}, weight_floor={})",

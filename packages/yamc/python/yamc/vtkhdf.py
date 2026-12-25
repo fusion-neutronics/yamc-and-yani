@@ -8,7 +8,7 @@ Usage::
 
     tally.to_vtkhdf("heating.vtkhdf", scaling_factor=1.6e-19 * 1e21)
     results.with_source_strength(1e20)[tally].to("W/m3").to_vtkhdf(
-        "heating.vtkhdf", length_units="m"
+        "heating.vtkhdf", length_unit="m"
     )
     geometry.to_vtkhdf("geometry.vtkhdf", resolution=10000)
     model.to_vtkhdf("model.vtkhdf", samples=1000)  # geometry + source blocks
@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from yamc._core import _Hdf5File, reduce_mesh_tally_block
+from yamc._core import _Hdf5File, _reduce_mesh_tally_block
 from yamc._core import sources as _sources
 
 if TYPE_CHECKING:
@@ -42,28 +42,28 @@ VTK_TETRA = 10
 _CM_TO = {"mm": 10.0, "cm": 1.0, "m": 0.01, "km": 1e-5}
 
 
-def _length_scale(length_units):
-    """The factor that turns yamc's cm into ``length_units`` for written
+def _length_scale(length_unit):
+    """The factor that turns yamc's cm into ``length_unit`` for written
     coordinates. Only positions are scaled; the data arrays are unchanged."""
-    if length_units not in _CM_TO:
+    if length_unit not in _CM_TO:
         raise ValueError(
-            f"length_units must be one of {sorted(_CM_TO)}, got {length_units!r}"
+            f"length_unit must be one of {sorted(_CM_TO)}, got {length_unit!r}"
         )
-    return _CM_TO[length_units]
+    return _CM_TO[length_unit]
 
 
 
-def _root(f, length_units):
+def _root(f, length_unit):
     """Create the VTKHDF root group, recording the unit of its coordinates
-    as a ``length_units`` attribute so a reader can tell cm from m."""
+    as a ``length_unit`` attribute so a reader can tell cm from m."""
     root = f.create_group("VTKHDF")
-    _set_length_units(root, length_units)
+    _set_length_units(root, length_unit)
     return root
 
 
-def _set_length_units(group, length_units):
-    """Record ``length_units`` on a VTKHDF group."""
-    group.set_fixed_ascii_attr("length_units", length_units)
+def _set_length_units(group, length_unit):
+    """Record ``length_unit`` on a VTKHDF group."""
+    group.set_fixed_ascii_attr("length_units", length_unit)
 
 
 def _score_name(score):
@@ -146,7 +146,7 @@ def _check_finite_bbox(bb, label="Object"):
 
 
 def mesh_tally_to_vtkhdf(
-    filename: str,
+    path: str,
     tally: yamc.Tally,
     *,
     scores: Sequence[int | str] | None = None,
@@ -155,12 +155,12 @@ def mesh_tally_to_vtkhdf(
     sum_nuclides: bool = True,
     volume_normalization: bool = True,
     scaling_factor: float = 1.0,
-    length_units: str = "cm",
+    length_unit: str = "cm",
 ) -> None:
     """Write mesh tally results to a VTK-HDF file for ParaView visualization.
 
     Args:
-        filename: Output file path (recommended extension: ``.vtkhdf``).
+        path: Output file path (recommended extension: ``.vtkhdf``).
         tally: A :class:`yamc.Tally` with a ``mesh`` or
             ``mesh`` set.
         scores: Which scores to include -- by name (str) or index (int).
@@ -181,7 +181,7 @@ def mesh_tally_to_vtkhdf(
             standard_deviation values (default 1.0).  Useful for unit
             conversions (e.g. source strength).  Applied after volume
             normalization.
-        length_units: Unit of the written mesh coordinates, ``"cm"``
+        length_unit: Unit of the written mesh coordinates, ``"cm"``
             (default), ``"m"``, ``"mm"`` or ``"km"``. Only the coordinates are scaled:
             volume-normalized values stay per cm³ whatever this is.
 
@@ -190,7 +190,7 @@ def mesh_tally_to_vtkhdf(
     :func:`tally_result_to_vtkhdf`.
     """
     _write_mesh_tally(
-        filename,
+        path,
         tally,
         tally,
         units=None,
@@ -200,19 +200,19 @@ def mesh_tally_to_vtkhdf(
         sum_nuclides=sum_nuclides,
         volume_normalization=volume_normalization,
         scaling_factor=scaling_factor,
-        length_units=length_units,
+        length_unit=length_unit,
     )
 
 
 def tally_result_to_vtkhdf(
-    filename: str,
+    path: str,
     result: yamc.TallyResult,
     *,
     scores: Sequence[int | str] | None = None,
     datasets: Sequence[str] = ("mean", "standard_deviation", "relative_error"),
     sum_energy: bool = True,
     sum_nuclides: bool = True,
-    length_units: str = "cm",
+    length_unit: str = "cm",
 ) -> None:
     """Write a mesh tally result, in its own units, to a VTK-HDF file.
 
@@ -223,11 +223,11 @@ def tally_result_to_vtkhdf(
     volume for a per-volume unit). Each mean and standard deviation dataset
     carries a ``units`` attribute; relative errors carry ``"1"``.
 
-    Pair a per-m³ unit with ``length_units="m"`` so the coordinates and the
+    Pair a per-m³ unit with ``length_unit="m"`` so the coordinates and the
     values agree; the two are independent.
 
     Args:
-        filename: Output file path (recommended extension: ``.vtkhdf``).
+        path: Output file path (recommended extension: ``.vtkhdf``).
         result: A mesh tally's :class:`yamc.TallyResult`, e.g.
             ``results.with_source_strength(1e20)[tally].to("W/m3")``.
         scores: Which scores to include -- by name (str) or index (int).
@@ -237,11 +237,11 @@ def tally_result_to_vtkhdf(
             ``"relative_error"``.
         sum_energy: If *True* (default), sum over energy bins.
         sum_nuclides: If *True* (default), sum over parent nuclide bins.
-        length_units: Unit of the written mesh coordinates, ``"cm"``
+        length_unit: Unit of the written mesh coordinates, ``"cm"``
             (default), ``"m"``, ``"mm"`` or ``"km"``.
     """
     _write_mesh_tally(
-        filename,
+        path,
         result.tally,
         result,
         units=result.units,
@@ -251,12 +251,12 @@ def tally_result_to_vtkhdf(
         sum_nuclides=sum_nuclides,
         volume_normalization=False,
         scaling_factor=1.0,
-        length_units=length_units,
+        length_unit=length_unit,
     )
 
 
 def _write_mesh_tally(
-    filename,
+    path,
     tally,
     stats,
     *,
@@ -267,12 +267,12 @@ def _write_mesh_tally(
     sum_nuclides,
     volume_normalization,
     scaling_factor,
-    length_units,
+    length_unit,
 ):
     """Write ``mean``/``standard_deviation`` (flat, in ``tally``'s bin order)
     on ``tally``'s mesh. ``units`` is one string per score, written as each
     dataset's ``units`` attribute, or ``None`` to write none."""
-    scale = _length_scale(length_units)
+    scale = _length_scale(length_unit)
 
     # --- Discover tally dimensions via properties ----------------------------
     unstructured = tally.has_unstructured_mesh
@@ -381,7 +381,7 @@ def _write_mesh_tally(
         block_mean = raw_mean[si].reshape(-1).tolist()
         block_std = None if raw_std is None else raw_std[si].reshape(-1).tolist()
 
-        reductions = reduce_mesh_tally_block(
+        reductions = _reduce_mesh_tally_block(
             block_mean,
             block_std,
             n_parent_bins,
@@ -438,8 +438,8 @@ def _write_mesh_tally(
                         cell_data[ds_name] = (arr, ds_attrs)
 
     # --- Write HDF5 file ----------------------------------------------------
-    with _Hdf5File(filename) as f:
-        root = _root(f, length_units)
+    with _Hdf5File(path) as f:
+        root = _root(f, length_unit)
 
         if not unstructured:
             _write_imagedata_header(root, mesh.lower_left, mesh.width, mesh.shape, scale)
@@ -457,11 +457,11 @@ def _write_mesh_tally(
 
 
 def weight_windows_to_vtkhdf(
-    filename: str,
+    path: str,
     windows: yamc.WeightWindowBounds,
     *,
     results: yamc.TransportResults | None = None,
-    length_units: str = "cm",
+    length_unit: str = "cm",
 ) -> None:
     """Write weight windows to a VTK-HDF ImageData file for ParaView.
 
@@ -485,11 +485,11 @@ def weight_windows_to_vtkhdf(
     (``second_moment_share <tally>`` and ``mean_share <tally>``).
 
     Args:
-        filename: Output file path (recommended extension: ``.vtkhdf``).
+        path: Output file path (recommended extension: ``.vtkhdf``).
         windows: A :class:`yamc.WeightWindowBounds`.
         results: A :class:`yamc.TransportResults` whose
             ``weight_window_maps`` to write beside the bounds, or ``None``.
-        length_units: Unit of the written coordinates, ``"cm"`` (default),
+        length_unit: Unit of the written coordinates, ``"cm"`` (default),
             ``"m"``, ``"mm"`` or ``"km"``. The bounds are written unchanged.
 
     Raises:
@@ -498,7 +498,7 @@ def weight_windows_to_vtkhdf(
             ``WeightWindowBounds.fingerprint``), or for results that predate
             fingerprints, the map's shape does.
     """
-    scale = _length_scale(length_units)
+    scale = _length_scale(length_unit)
     mesh = windows.mesh
     nx, ny, nz = mesh.shape
     edges = windows.energy_bins
@@ -528,8 +528,8 @@ def weight_windows_to_vtkhdf(
         arrays.append(("lobe_share", share.reshape(n_groups, nz, ny, nx)))
     if results is not None:
         arrays += _weight_window_map_arrays(results, windows, (n_groups, nz, ny, nx))
-    with _Hdf5File(filename) as f:
-        root = _root(f, length_units)
+    with _Hdf5File(path) as f:
+        root = _root(f, length_unit)
         _write_imagedata_header(root, mesh.lower_left, mesh.width, mesh.shape, scale)
         cd = root.create_group("CellData")
         for g in range(n_groups):
@@ -618,12 +618,12 @@ def _write_geometry_group(root, ll, spacing, shape, cell_data, scale):
 
 
 def geometry_to_vtkhdf(
-    filename: str,
+    path: str,
     geometry: yamc.Geometry,
     *,
     resolution: int = 10000,
     datasets: Sequence[str] = ("material_id", "cell_id"),
-    length_units: str = "cm",
+    length_unit: str = "cm",
 ) -> None:
     """Write geometry to VTK-HDF ImageData with material and cell IDs.
 
@@ -631,22 +631,22 @@ def geometry_to_vtkhdf(
     CellData arrays.
 
     Args:
-        filename: Output ``.vtkhdf`` path.
+        path: Output ``.vtkhdf`` path.
         geometry: A :class:`yamc.Geometry` object.
         resolution: Approximate total number of voxels (default 10 000).
         datasets: Which CellData arrays to write.  Any combination of
             ``"material_id"`` and ``"cell_id"``.
-        length_units: Unit of the written coordinates, ``"cm"``
+        length_unit: Unit of the written coordinates, ``"cm"``
             (default, yamc's own), ``"m"``, ``"mm"`` or ``"km"``. Only positions are
             scaled, so files written with the same unit overlay in ParaView;
             data arrays are written exactly as without it.
     """
-    scale = _length_scale(length_units)
+    scale = _length_scale(length_unit)
     ll, spacing, shape, cell_data = _sample_geometry_grid(
         geometry, resolution, datasets
     )
-    with _Hdf5File(filename) as f:
-        root = _root(f, length_units)
+    with _Hdf5File(path) as f:
+        root = _root(f, length_unit)
         _write_geometry_group(root, ll, spacing, shape, cell_data, scale)
 
 
@@ -656,12 +656,12 @@ def geometry_to_vtkhdf(
 
 
 def cell_to_vtkhdf(
-    filename: str,
+    path: str,
     cell: yamc.Cell,
     *,
     resolution: int = 10000,
     datasets: Sequence[str] = ("material_id", "cell_id"),
-    length_units: str = "cm",
+    length_unit: str = "cm",
 ) -> None:
     """Write a single cell to VTK-HDF ImageData.
 
@@ -669,17 +669,17 @@ def cell_to_vtkhdf(
     writes the requested CellData arrays.
 
     Args:
-        filename: Output ``.vtkhdf`` path.
+        path: Output ``.vtkhdf`` path.
         cell: A :class:`yamc.Cell` object.
         resolution: Approximate total number of voxels (default 10 000).
         datasets: Which CellData arrays to write.  Any combination of
             ``"material_id"`` and ``"cell_id"``.
-        length_units: Unit of the written coordinates, ``"cm"``
+        length_unit: Unit of the written coordinates, ``"cm"``
             (default, yamc's own), ``"m"``, ``"mm"`` or ``"km"``. Only positions are
             scaled, so files written with the same unit overlay in ParaView;
             data arrays are written exactly as without it.
     """
-    scale = _length_scale(length_units)
+    scale = _length_scale(length_unit)
     ds_set = set(datasets)
     _CELL_DATASETS = {"material_id", "cell_id"}
     unknown = ds_set - _CELL_DATASETS
@@ -708,8 +708,8 @@ def cell_to_vtkhdf(
         cell.voxelize(ll, (dx, dy, dz), (nx, ny, nz)), dtype="int32"
     ).reshape(nz, ny, nx)
 
-    with _Hdf5File(filename) as f:
-        root = _root(f, length_units)
+    with _Hdf5File(path) as f:
+        root = _root(f, length_unit)
         _write_imagedata_header(root, ll, [dx, dy, dz], [nx, ny, nz], scale)
         cd = root.create_group("CellData")
         if want_mat:
@@ -724,11 +724,11 @@ def cell_to_vtkhdf(
 
 
 def region_to_vtkhdf(
-    filename: str,
+    path: str,
     region: yamc.Region | yamc.Halfspace,
     *,
     resolution: int = 10000,
-    length_units: str = "cm",
+    length_unit: str = "cm",
 ) -> None:
     """Write a region to VTK-HDF ImageData.
 
@@ -736,15 +736,15 @@ def region_to_vtkhdf(
     CellData array (1 = inside, 0 = outside).
 
     Args:
-        filename: Output ``.vtkhdf`` path.
+        path: Output ``.vtkhdf`` path.
         region: A :class:`yamc.Region` or halfspace object.
         resolution: Approximate total number of voxels (default 10 000).
-        length_units: Unit of the written coordinates, ``"cm"``
+        length_unit: Unit of the written coordinates, ``"cm"``
             (default, yamc's own), ``"m"``, ``"mm"`` or ``"km"``. Only positions are
             scaled, so files written with the same unit overlay in ParaView;
             data arrays are written exactly as without it.
     """
-    scale = _length_scale(length_units)
+    scale = _length_scale(length_unit)
 
     bb = region.bounding_box()
     ll, ur = _check_finite_bbox(bb, "Region")
@@ -755,8 +755,8 @@ def region_to_vtkhdf(
         region.voxelize(ll, (dx, dy, dz), (nx, ny, nz)), dtype="int32"
     ).reshape(nz, ny, nx)
 
-    with _Hdf5File(filename) as f:
-        root = _root(f, length_units)
+    with _Hdf5File(path) as f:
+        root = _root(f, length_unit)
         _write_imagedata_header(root, ll, [dx, dy, dz], [nx, ny, nz], scale)
         cd = root.create_group("CellData")
         cd.create_dataset("region", inside)
@@ -799,13 +799,13 @@ def _write_source_group(root, points, energies, source_ids, scale):
 
 
 def source_to_vtkhdf(
-    filename: str,
+    path: str,
     sources: yamc.NeutronSource
     | yamc.PhotonSource
     | Sequence[yamc.NeutronSource | yamc.PhotonSource],
     *,
     samples: int = 1000,
-    length_units: str = "cm",
+    length_unit: str = "cm",
 ) -> None:
     """Write source sample points to a VTK-HDF UnstructuredGrid file.
 
@@ -816,20 +816,20 @@ def source_to_vtkhdf(
     in the list) PointData so sources can be distinguished in ParaView.
 
     Args:
-        filename: Output ``.vtkhdf`` path.
+        path: Output ``.vtkhdf`` path.
         sources: A single :class:`yamc.NeutronSource` (or :class:`yamc.PhotonSource`) or a list of
             them.
         samples: Number of sample points in all, shared out between the
             sources by strength (default 1 000).
-        length_units: Unit of the written coordinates, ``"cm"``
+        length_unit: Unit of the written coordinates, ``"cm"``
             (default, yamc's own), ``"m"``, ``"mm"`` or ``"km"``. Only positions are
             scaled, so files written with the same unit overlay in ParaView;
             data arrays are written exactly as without it.
     """
-    scale = _length_scale(length_units)
+    scale = _length_scale(length_unit)
     points, energies, source_ids = _sample_source_points(sources, samples)
-    with _Hdf5File(filename) as f:
-        root = _root(f, length_units)
+    with _Hdf5File(path) as f:
+        root = _root(f, length_unit)
         _write_source_group(root, points, energies, source_ids, scale)
 
 
@@ -839,14 +839,14 @@ def source_to_vtkhdf(
 
 
 def model_to_vtkhdf(
-    filename: str,
+    path: str,
     model: yamc.Model,
     *,
     include: str | Sequence[str] = ("geometry", "source"),
     resolution: int = 10000,
     datasets: Sequence[str] = ("material_id", "cell_id"),
     samples: int = 1000,
-    length_units: str = "cm",
+    length_unit: str = "cm",
 ) -> None:
     """Write model geometry and/or sampled source points to one VTK-HDF file.
 
@@ -858,7 +858,7 @@ def model_to_vtkhdf(
     ``NeutronSource.to_vtkhdf`` output.
 
     Args:
-        filename: Output ``.vtkhdf`` path.
+        path: Output ``.vtkhdf`` path.
         model: A :class:`yamc.Model`.
         include: Which blocks to write -- an iterable containing
             ``"geometry"`` and/or ``"source"`` (default both).
@@ -868,12 +868,12 @@ def model_to_vtkhdf(
             ``"material_id"`` and ``"cell_id"``.
         samples: Number of sample points in the source block, in all,
             shared out between the sources by strength (default 1 000).
-        length_units: Unit of the written coordinates, ``"cm"``
+        length_unit: Unit of the written coordinates, ``"cm"``
             (default, yamc's own), ``"m"``, ``"mm"`` or ``"km"``. Only positions are
             scaled, so files written with the same unit overlay in ParaView;
             data arrays are written exactly as without it.
     """
-    scale = _length_scale(length_units)
+    scale = _length_scale(length_unit)
 
     if isinstance(include, str):
         include = (include,)
@@ -890,15 +890,15 @@ def model_to_vtkhdf(
     if len(include) == 1:
         if include[0] == "geometry":
             geometry_to_vtkhdf(
-                filename,
+                path,
                 model.geometry,
                 resolution=resolution,
                 datasets=datasets,
-                length_units=length_units,
+                length_unit=length_unit,
             )
         else:
             source_to_vtkhdf(
-                filename, model.source, samples=samples, length_units=length_units
+                path, model.source, samples=samples, length_unit=length_unit
             )
         return
 
@@ -917,14 +917,14 @@ def model_to_vtkhdf(
     # (https://github.com/CramBL/hdf5-pure/issues/1541). Once it can, the
     # Assembly group and its links can be described here like the rest, and
     # ``blocks`` can go.
-    with _Hdf5File(filename, blocks=list(include)) as f:
-        root = _root(f, length_units)
+    with _Hdf5File(path, blocks=list(include)) as f:
+        root = _root(f, length_unit)
         root.set_attr("Version", np.array([2, 2], dtype="int64"))
         root.set_fixed_ascii_attr("Type", "PartitionedDataSetCollection")
 
         for idx, name in enumerate(include):
             block = root.create_group(name)
-            _set_length_units(block, length_units)
+            _set_length_units(block, length_unit)
             block.set_attr("Index", idx)
             if name == "geometry":
                 _write_geometry_group(block, *blocks["geometry"], scale)
@@ -938,38 +938,38 @@ def model_to_vtkhdf(
 
 
 def polylines_to_vtkhdf(
-    filename: str,
+    path: str,
     points: Sequence[Sequence[float]],
     offsets: Sequence[int],
     *,
     point_data: dict | None = None,
     cell_data: dict | None = None,
-    length_units: str = "cm",
+    length_unit: str = "cm",
 ) -> None:
     """Write polylines to a VTK-HDF PolyData file.
 
     Line ``j`` runs through ``points[offsets[j]:offsets[j + 1]]``.
 
     Args:
-        filename: Output ``.vtkhdf`` path.
+        path: Output ``.vtkhdf`` path.
         points: ``[x, y, z]`` per point (cm).
         offsets: Start of each line in ``points``, plus the point count
             (length = number of lines + 1, first entry 0).
         point_data: Arrays of one value per point, keyed by name.
         cell_data: Arrays of one value per line, keyed by name.
-        length_units: Unit of the written coordinates, ``"cm"``
+        length_unit: Unit of the written coordinates, ``"cm"``
             (default, yamc's own), ``"m"``, ``"mm"`` or ``"km"``. Only positions are
             scaled, so files written with the same unit overlay in ParaView;
             data arrays are written exactly as without it.
     """
-    with _Hdf5File(filename) as f:
-        _add_polylines(f, points, offsets, point_data, cell_data, length_units)
+    with _Hdf5File(path) as f:
+        _add_polylines(f, points, offsets, point_data, cell_data, length_unit)
 
 
-def _add_polylines(f, points, offsets, point_data, cell_data, length_units):
+def _add_polylines(f, points, offsets, point_data, cell_data, length_unit):
     """Lay out the polylines of ``polylines_to_vtkhdf`` in the open file ``f``;
     return its VTKHDF group, for the caller to add to."""
-    scale = _length_scale(length_units)
+    scale = _length_scale(length_unit)
     points = np.asarray(points, dtype="float64").reshape(-1, 3)
     offsets = np.asarray(offsets, dtype="int64")
     n_points, n_lines = len(points), len(offsets) - 1
@@ -983,7 +983,7 @@ def _add_polylines(f, points, offsets, point_data, cell_data, length_units):
             if len(values) != n:
                 raise ValueError(f"{kind}_data[{name!r}] has {len(values)} values, expected {n}")
 
-    root = _root(f, length_units)
+    root = _root(f, length_unit)
     root.set_attr("Version", np.array([2, 1], dtype="int64"))
     root.set_fixed_ascii_attr("Type", "PolyData")
     root.create_dataset("NumberOfPoints", np.array([n_points], dtype="int64"))
@@ -1006,7 +1006,7 @@ def _add_polylines(f, points, offsets, point_data, cell_data, length_units):
 
 
 def tracks_to_vtkhdf(
-    filename: str, tracks: yamc.Tracks, *, length_units: str = "cm"
+    path: str, tracks: yamc.Tracks, *, length_unit: str = "cm"
 ) -> None:
     """Write particle tracks to a VTK-HDF PolyData file, one polyline per track.
 
@@ -1016,26 +1016,26 @@ def tracks_to_vtkhdf(
     particles), ``generation`` and ``history``. ``event_type`` and
     ``particle_type`` are integer codes (ParaView colours by numbers); their
     names are stored in the root attributes ``event_type_names`` and
-    ``particle_type_names``. Coordinates are in ``length_units``, so tracks
+    ``particle_type_names``. Coordinates are in ``length_unit``, so tracks
     overlay ``Model.to_vtkhdf`` output written with the same unit in ParaView.
 
     Args:
-        filename: Output ``.vtkhdf`` path.
+        path: Output ``.vtkhdf`` path.
         tracks: The ``Tracks`` from ``Model.simulate_transport(capture_tracks=...)``.
-        length_units: Unit of the written coordinates, ``"cm"``
+        length_unit: Unit of the written coordinates, ``"cm"``
             (default, yamc's own), ``"m"``, ``"mm"`` or ``"km"``. Only positions are
             scaled, so files written with the same unit overlay in ParaView;
             data arrays are written exactly as without it.
     """
     p = tracks.polylines()
-    with _Hdf5File(filename) as f:
+    with _Hdf5File(path) as f:
         root = _add_polylines(
             f,
             p["points"],
             p["offsets"],
             {k: p[k] for k in ("energy", "weight", "event_type", "cell_id")},
             {k: p[k] for k in ("particle_type", "particle_id", "parent_id", "generation", "history")},
-            length_units,
+            length_unit,
         )
         for key in ("event_type_names", "particle_type_names"):
             root.set_ascii_strings_attr(key, p[key])

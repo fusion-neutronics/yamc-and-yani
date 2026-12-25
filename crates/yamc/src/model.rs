@@ -507,6 +507,9 @@ pub struct Model {
     /// after a run that failed.
     #[serde(skip)]
     pub last_stop_reason: Option<StopReason>,
+    /// How many histories the last run processed, tallied or not.
+    #[serde(skip)]
+    pub last_particles_run: usize,
     /// What the weight windows did in the last run; `None` when it had none.
     #[serde(skip)]
     pub last_weight_window_counts: Option<WeightWindowCounts>,
@@ -829,6 +832,7 @@ impl Model {
             last_data_load_secs: None,
             last_transport_secs: None,
             last_stop_reason: None,
+            last_particles_run: 0,
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
             scatter_aim_cache: Default::default(),
@@ -872,6 +876,7 @@ impl Model {
             last_data_load_secs: None,
             last_transport_secs: None,
             last_stop_reason: None,
+            last_particles_run: 0,
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
             scatter_aim_cache: Default::default(),
@@ -2527,7 +2532,7 @@ impl Model {
             windowed,
         });
         for f in crate::ww_diagnose::analog_break_even(report) {
-            eprintln!("WARNING: {}", f.printed());
+            yamc_nuclide::output::warn(f.printed());
         }
         Ok(())
     }
@@ -3453,9 +3458,11 @@ impl Model {
             Some(explicit) => (explicit, None),
             None => {
                 let (n, tau) = self.estimate_density_reduction_on(generator, settings.threads)?;
-                eprintln!(
-                    "DeGVR auto density_reduction: N = {n:.2} (estimated optical depth tau = {tau:.2})"
-                );
+                if self.verbose.summary {
+                    println!(
+                        "DeGVR auto density_reduction: N = {n:.2} (estimated optical depth tau = {tau:.2})"
+                    );
+                }
                 (n, Some(tau))
             }
         };
@@ -5115,6 +5122,7 @@ impl Model {
         self.last_importance = None;
         self.last_weight_window_findings.clear();
         self.last_stop_reason = None;
+        self.last_particles_run = 0;
         let (dose_plan, dose_options, mut dose_out, cell_source) = match staged {
             None => (None, None, None, None),
             Some(StagedRun::ShutdownDose { plan, options, out }) => {
@@ -5891,7 +5899,7 @@ impl Model {
                         .iter()
                         .filter(|f| f.severity == crate::ww_diagnose::Severity::Warning)
                     {
-                        eprintln!("WARNING: {}", f.printed());
+                        yamc_nuclide::output::warn(f.printed());
                     }
                 }
             }
@@ -6045,6 +6053,16 @@ impl Model {
             let mut converged_streak = 0u32;
             let mut convergence_state: Option<(yamc_tallies::ConvergenceStatus, usize)> = None;
             let mut next_status = 0.0_f64;
+            // A warning worth acting on while the run goes: printed at once with
+            // the progress, else said with the others at the end.
+            let live = self.verbose.shows_progress();
+            let say_now = |message: String| {
+                if live {
+                    eprintln!("WARNING: {message}");
+                } else {
+                    yamc_nuclide::output::warn(message);
+                }
+            };
             let mut hard_warned = false;
             // When every scored bin's error first projected as converged,
             // and whether the run has warned that a check still holds it.
@@ -7035,15 +7053,15 @@ impl Model {
                             if is_root && elapsed >= 60.0 && eta > 10.0 * elapsed {
                                 hard_warned = true;
                                 let name = tallies[ti].name.as_deref().unwrap_or("(unnamed)");
-                                eprintln!(
-                                    "Warning: slow to converge. Tally '{name}' bin {bin} has a \
+                                say_now(format!(
+                                    "slow to converge. Tally '{name}' bin {bin} has a \
                                      relative error of {:.1}% after {done} particles; at this rate \
                                      the statistical checks pass in ~{}. Variance reduction \
                                      (weight windows) speeds this up, or set total_particles, \
                                      max_runtime or a convergence target to stop sooner.",
                                     rel * 100.0,
                                     format_secs(eta)
-                                );
+                                ));
                             }
                         }
                         // Warn once when every scored bin's error has
@@ -7065,14 +7083,14 @@ impl Model {
                             } else {
                                 "relative error"
                             };
-                            eprintln!(
-                                "Warning: every scored bin's {what} reached 0.10 by {met} \
+                            say_now(format!(
+                                "every scored bin's {what} reached 0.10 by {met} \
                                  particles, but after {done} tally '{name}' bin {bin} still \
                                  does not pass '{check}'. Its scores may hold rare large \
                                  values the run has not yet outgrown. Variance reduction \
                                  (weight windows) speeds this up, or set total_particles, \
                                  max_runtime or a convergence target to stop sooner."
-                            );
+                            ));
                         }
                     }
                 }
@@ -7308,6 +7326,7 @@ impl Model {
         self.last_data_load_secs = Some(data_load_secs);
         self.last_transport_secs = Some(transport_secs);
         self.last_stop_reason = Some(stop_reason);
+        self.last_particles_run = total_particles;
         // What the weight windows did, summed over ranks so every rank holds
         // the run's totals.
         let mut ww_counts = sum_weight_window_counts(&mpi_ctx, &ww_counts);
@@ -7415,10 +7434,9 @@ impl Model {
         let total_lost = lost_particle_count.load(std::sync::atomic::Ordering::Relaxed);
         self.lost_particles = lost_particles_collected.into_inner().unwrap();
         if total_lost > 0 && is_root {
-            eprintln!(
-                "WARNING: {} lost particle(s) detected. Geometry may have gaps.",
-                total_lost
-            );
+            yamc_nuclide::output::warn(format!(
+                "{total_lost} lost particle(s) detected. Geometry may have gaps."
+            ));
         }
 
         // Merge all collected tracks from all batches
@@ -7482,7 +7500,7 @@ impl Model {
             .iter()
             .filter(|f| f.severity == crate::ww_diagnose::Severity::Warning)
         {
-            eprintln!("WARNING: {}", f.printed());
+            yamc_nuclide::output::warn(f.printed());
         }
     }
 

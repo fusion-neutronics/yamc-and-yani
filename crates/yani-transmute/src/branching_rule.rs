@@ -1237,7 +1237,7 @@ pub(crate) fn unmodelled_mt5_warning(
         })
         .collect();
     Some(format!(
-        "yani: warning: continuing with an incomplete inventory. {:.3}% of this \
+        "continuing with an incomplete inventory. {:.3}% of this \
          material's neutron removal rate is MT=5 (n,anything) whose residual nuclei \
          the chain does not model, above the {:.1}% MT=5 warning threshold: {}. \
          Parent removal and listed light-particle production are retained, but missing \

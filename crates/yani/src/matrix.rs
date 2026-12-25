@@ -238,14 +238,14 @@ fn check_parts_cover_rates(
             "the fission-yields subsection is not loaded, but {subject} in this \
              material {} a non-zero fission rate, so those fission products would \
              be lost while their parents still burn. Set \
-             yamc.transmutation_fission_yields to a library keyword or a chain \
+             transmutation_fission_yields to a library keyword or a chain \
              directory",
             if demanded.len() == 1 { "has" } else { "have" }
         )
     } else {
         format!(
             "the reactions subsection is not loaded, but {subject} in this material \
-             {} a non-zero reaction rate. Set yamc.transmutation_reactions to a \
+             {} a non-zero reaction rate. Set transmutation_reactions to a \
              library keyword or a chain directory, or drive this material with no \
              reaction rates for a decay-only calculation",
             if demanded.len() == 1 { "has" } else { "have" }

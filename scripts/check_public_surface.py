@@ -15,6 +15,8 @@ extension actually exposes, in both directions:
     package through ``from ._core import *`` and works when run, so neither
     check above has anything to say, while type-checkers reject
     ``yani.shapes.CubeLump``.
+  * a name in a docstring, such as ``yamc.sources.Discrete``, that does not
+    exist: copying the example raises AttributeError.
 
 Runs over both wheels this repo builds, `yamc` and `yani`; the
 `yani` half is skipped when that wheel is not installed.
@@ -25,6 +27,9 @@ stub-drift check.
 from __future__ import annotations
 
 import ast
+import importlib.util
+import inspect
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -100,6 +105,57 @@ def declared_top_level(pyi: Path) -> set[str]:
                 a.asname or a.name for a in node.names if a.name != "*"
             )
     return {n for n in names if not n.startswith("_")}
+
+
+def docstrings(package: ModuleType):
+    """``(where, text)`` for each docstring of the package's public surface."""
+    seen: set[int] = set()
+    stack = [(package.__name__, package)]
+    while stack:
+        where, thing = stack.pop()
+        if id(thing) in seen:
+            continue
+        seen.add(id(thing))
+        # Not `getdoc`, which gives an instance its class's documentation.
+        text = getattr(thing, "__doc__", None)
+        if isinstance(text, str):
+            yield where, text
+        if isinstance(thing, (ModuleType, type)):
+            stack += [
+                (f"{where}.{key}", value)
+                for key, value in vars(thing).items()
+                if not key.startswith("_")
+                and (
+                    inspect.isroutine(value)
+                    or inspect.isdatadescriptor(value)
+                    or isinstance(value, (staticmethod, classmethod))
+                    or isinstance(value, (ModuleType, type))
+                    and getattr(value, "__module__", value.__name__).startswith(package.__name__)
+                )
+            ]
+
+
+def unresolved_names(package: ModuleType) -> list[str]:
+    """``package.X`` names its docstrings use that do not exist."""
+    pattern = re.compile(rf"(?<![\w./]){package.__name__}((?:\.[A-Za-z_]\w*)+)(?![\w*])")
+    missing = set()
+    for where, text in docstrings(package):
+        for path in pattern.findall(text):
+            thing = package
+            for attribute in path[1:].split("."):
+                # A setting's value has no documented attributes of its own.
+                if thing is not package and not isinstance(thing, (ModuleType, type)):
+                    break
+                if thing is package and not hasattr(thing, attribute):
+                    # A submodule is an attribute only once imported.
+                    module = f"{thing.__name__}.{attribute}"
+                    if importlib.util.find_spec(module) is not None:
+                        importlib.import_module(module)
+                if not hasattr(thing, attribute):
+                    missing.add(f"{package.__name__}{path} (in {where})")
+                    break
+                thing = getattr(thing, attribute)
+    return sorted(missing)
 
 
 def check(name: str, root: Path) -> list[str]:
@@ -194,6 +250,13 @@ def check(name: str, root: Path) -> list[str]:
                 f"so type-checkers cannot see {name}.<submodule>:\n"
                 + "\n".join(f"  - {n}" for n in undeclared)
             )
+
+    unresolved = unresolved_names(pkg)
+    if unresolved:
+        errors.append(
+            f"Named in {name}'s docstrings but not in {name}:\n"
+            + "\n".join(f"  - {n}" for n in unresolved)
+        )
 
     if not errors:
         print(

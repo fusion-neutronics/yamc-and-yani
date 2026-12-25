@@ -15,7 +15,7 @@ import os
 import tempfile
 import warnings
 
-from yamc._core import SpringrepModel
+from yamc._core import _SpringrepModel
 
 # Chordal deflection (cm) and angular deflection (radians) of the surface mesh of a solid the
 # caller does not set. Chosen on large imported B-spline models, where 0.5 / 0.2 kept the worst
@@ -100,14 +100,11 @@ def _per_solid(value, name, default, solid_tags):
     return [resolved.get(sid, default) for sid in range(1, count + 1)]
 
 
-def _rayon_threads(mesh_threads):
-    """``None`` for ``"all"``, which leaves the work on rayon's global pool, or the validated
-    count."""
-    if isinstance(mesh_threads, str) and mesh_threads == "all":
-        return None
-    if type(mesh_threads) is int and mesh_threads > 0:
-        return mesh_threads
-    raise ValueError(f"mesh_threads must be 'all' or a positive integer, got {mesh_threads!r}")
+def _rayon_threads(threads):
+    """*threads*, checked: ``None`` leaves the work on rayon's global pool."""
+    if threads is None or (type(threads) is int and threads > 0):
+        return threads
+    raise ValueError(f"threads must be None (all) or a positive integer, got {threads!r}")
 
 
 def _mesh_geometry_from_step(
@@ -127,7 +124,7 @@ def _mesh_geometry_from_step(
     imprint=True,
     contact_tolerance=None,
     overlaps="error",
-    mesh_threads="all",
+    threads=None,
     _cm_per_file_mm=0.1,
 ):
     """The body of ``MeshGeometry.from_step``.
@@ -179,9 +176,9 @@ def _mesh_geometry_from_step(
         target_edge_length = {k: cm(v) for k, v in target_edge_length.items()}
     else:
         target_edge_length = cm(target_edge_length)
-    threads = _rayon_threads(mesh_threads)
+    threads = _rayon_threads(threads)
 
-    model = SpringrepModel(bytes(step), _cm_per_file_mm, material_tags, imprint=imprint)
+    model = _SpringrepModel(bytes(step), _cm_per_file_mm, material_tags, imprint=imprint)
     tags = model.tags
     tolerance = _per_solid(tolerance, "tolerance", _DEFAULT_TOLERANCE, tags)
     result = model.mesh(
@@ -263,7 +260,7 @@ def _mesh_geometry_from_step(
         {"overlaps": list(result["smaller_wins"]), "face_volumes": result["face_volumes"]}
     )
     if tet_volumes:
-        geometry = geometry.add_tets(list(tet_volumes), target_edge_length, mesh_threads=mesh_threads)
+        geometry = geometry.add_tets(list(tet_volumes), target_edge_length, threads=threads)
     return geometry
 
 

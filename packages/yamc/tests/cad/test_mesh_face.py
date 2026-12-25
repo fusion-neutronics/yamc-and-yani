@@ -1,11 +1,11 @@
 import pytest
 
 pytest.importorskip("cadquery")
-import yamc.cad as cad_to_yamc  # noqa: E402
+from yamc._core import _mesh_face as mesh_face  # noqa: E402
 
 
 def test_mesh_face_coarse():
-    result = cad_to_yamc.mesh_face(
+    result = mesh_face(
         face_id=1,
         boundary_edges=[
             {"edge_id": 1, "uv_points": [[0.0, 0.0], [1.0, 0.0]], "reversed": False},
@@ -22,7 +22,7 @@ def test_mesh_face_coarse():
 
 
 def test_mesh_face_fine():
-    result = cad_to_yamc.mesh_face(
+    result = mesh_face(
         face_id=2,
         boundary_edges=[
             {"edge_id": 1, "uv_points": [[0.0, 0.0], [10.0, 0.0]], "reversed": False},
@@ -47,7 +47,7 @@ def test_mesh_face_with_curved_edge():
         [math.cos(math.pi * i / n), math.sin(math.pi * i / n)] for i in range(n + 1)
     ]
 
-    result = cad_to_yamc.mesh_face(
+    result = mesh_face(
         face_id=3,
         boundary_edges=[
             {"edge_id": 1, "uv_points": arc_points, "reversed": False},
@@ -63,7 +63,7 @@ def test_mesh_face_with_curved_edge():
 
 
 def test_mesh_face_reversed_edge():
-    result = cad_to_yamc.mesh_face(
+    result = mesh_face(
         face_id=4,
         boundary_edges=[
             {"edge_id": 1, "uv_points": [[0.0, 0.0], [1.0, 0.0]], "reversed": False},
@@ -82,7 +82,7 @@ def test_mesh_face_reversed_edge():
 
 _SQUARE_WITH_HOLE = """
 import sys
-import yamc.cad as cad_to_yamc
+from yamc._core import _mesh_face as mesh_face
 
 def wire(size, offset, first_id):
     v = [(offset, offset), (offset + size, offset), (offset + size, offset + size), (offset, offset + size)]
@@ -92,7 +92,7 @@ def wire(size, offset, first_id):
     ]
 
 target = float(sys.argv[1])
-out = cad_to_yamc.mesh_face(
+out = mesh_face(
     face_id=5, boundary_edges=wire(1.0, 0.0, 1), holes=[wire(0.2, 0.4, 5)],
     mesh_mode=f"fine:{target}",
 )

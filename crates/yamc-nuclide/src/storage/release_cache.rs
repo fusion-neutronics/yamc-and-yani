@@ -1691,7 +1691,7 @@ fn not_published_error(keyword: &str, url: &str) -> String {
          build of yamc reads only versioned releases (<keyword>/<release>/ with a manifest), and \
          the origin still serves only the older unversioned layout for this library. Use a yamc \
          release that reads that layout, or point the data source at a local directory holding \
-         the library (e.g. yamc.neutron_cross_section_data = \"/path/to/library\")."
+         the library (e.g. neutron_cross_section_data = \"/path/to/library\")."
     )
 }
 
@@ -1751,13 +1751,13 @@ fn hold_pointer(library_dir: &Path, held_path: &Path, bytes: &[u8]) {
 fn warn_known_gap(keyword: &str, dir: &str) {
     static LITHIUM: std::sync::Once = std::sync::Once::new();
     if let Some(message) = known_gap(keyword, dir) {
-        LITHIUM.call_once(|| eprintln!("{message}"));
+        LITHIUM.call_once(|| crate::output::warn(message));
     }
 }
 
 fn known_gap(keyword: &str, dir: &str) -> Option<&'static str> {
     (keyword == "tendl-2025" && matches!(dir, "neutron/Li6.arrow" | "neutron/Li7.arrow")).then_some(
-        "warning: tendl-2025's Li6 and Li7 have no triton channel below 30 MeV, so lithium \
+        "tendl-2025's Li6 and Li7 have no triton channel below 30 MeV, so lithium \
          loaded from it breeds no tritium: a 100 cm sphere of natural lithium around a \
          14.06 MeV source has a tritium breeding ratio of 0 on tendl-2025 against 1.217 on \
          endf-b8.1, and its lithium absorbs almost no neutrons. TENDL-2025 replaced the \

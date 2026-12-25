@@ -74,8 +74,8 @@ impl PyElement {
     ///         else 294 K.
     ///
     /// Returns:
-    ///     Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
-    ///     the cross section in barns, on the energy grid in eV.
+    ///     Tuple[List[float], List[float]]: (energy, cross_section):
+    ///     the energy grid in eV, and the cross section on it in barns.
     ///
     /// Raises:
     ///     ValueError: If the element has no natural isotopes, the reaction name
@@ -83,7 +83,7 @@ impl PyElement {
     ///
     /// Examples:
     ///     >>> li = yamc.Element("Li")
-    ///     >>> xs, energy = li.microscopic_cross_section("H3-production")
+    ///     >>> energy, xs = li.microscopic_cross_section("H3-production")
     #[pyo3(signature = (reaction, temperature=None))]
     fn microscopic_cross_section(
         &self,
@@ -113,6 +113,8 @@ impl PyElement {
                 "reaction must be an integer MT number or a string reaction name",
             ));
         };
-        result.map_err(PyValueError::new_err)
+        result
+            .map(|(xs, energy)| (energy, xs))
+            .map_err(PyValueError::new_err)
     }
 }

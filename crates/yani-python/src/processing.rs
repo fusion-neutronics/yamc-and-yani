@@ -139,13 +139,26 @@ impl PyProcessing {
     fn add_transfer(
         &mut self,
         material: &Bound<'_, PyMaterial>,
-        component: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.str | None"))] component: Option<
+            &Bound<'_, PyAny>,
+        >,
         rate: &Bound<'_, PyAny>,
         rate_units: &str,
         destination: Option<&Bound<'_, PyMaterial>>,
         steps: Option<Vec<usize>>,
     ) -> PyResult<()> {
         let rate = parse_rate(rate, rate_units.trim() == "half-time")?;
+        let component: Option<String> = component
+            .map(|c| {
+                c.extract().map_err(|_| {
+                    pyo3::exceptions::PyTypeError::new_err(format!(
+                        "component is one element or nuclide name, not {}: add a transfer for each",
+                        c.get_type()
+                    ))
+                })
+            })
+            .transpose()?;
+        let component = component.as_deref();
         let source = material.try_borrow()?.material_id()?;
         let destination_id = destination
             .map(|d| d.try_borrow()?.material_id())

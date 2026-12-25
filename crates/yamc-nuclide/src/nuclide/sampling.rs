@@ -200,7 +200,7 @@ impl Nuclide {
             && let Some(name) = &self.name.clone()
             && self.auto_load_from_config(name, Some(temperature)).is_err()
         {
-            println!("[sample_reaction] Failed to auto-load data for nuclide '{name}'");
+            crate::output::warn(format!("could not load data for nuclide '{name}'"));
             return None;
         }
 

@@ -135,7 +135,7 @@ def test_r2s_error_carries_the_activation_noise(on_mesh):
     assert dose.to("cm/s/cm3").activation_standard_deviation is not None
 
 
-def test_photon_windows_made_for_a_unit_source_fit_the_decay_photons(capfd):
+def test_photon_windows_made_for_a_unit_source_fit_the_decay_photons(recwarn):
     """Each step's decay photons start at unit weight and its results are multiplied by
     the photons emitted per second, so photon windows made for a photon source of unit
     weight fit them. Carried at the step's rate, they met windows near one and split up to
@@ -159,9 +159,9 @@ def test_photon_windows_made_for_a_unit_source_fit_the_decay_photons(capfd):
         yamc.WeightWindowGeneratorDeGVR(mesh=over, particle="photon", energy_bins=None),
         total_particles=20_000, seed=1)
     shell.variance_reduction = [windows]
-    capfd.readouterr()
+    recwarn.clear()
     windowed = _dose(shell, steps)
-    assert "split budget" not in capfd.readouterr().err
+    assert not [w for w in recwarn if "split budget" in str(w.message)]
     a, b = _total(plain), _total(windowed)
     sigma = np.hypot(np.array(plain.standard_deviation).sum(axis=1), np.array(windowed.standard_deviation).sum(axis=1))
     assert np.all(a > 0) and np.all(np.abs(a - b) < 5 * sigma), (a, b, sigma)

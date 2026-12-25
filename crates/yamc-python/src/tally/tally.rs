@@ -1776,6 +1776,20 @@ impl PyTally {
         Ok(PyInteractiveTallyPlot::new(html))
     }
 
+    #[gen_stub(skip)]
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<yani_python::pickle::Reduced<'py>> {
+        let state = yani_python::pickle::to_state(&*slf.borrow().inner)?;
+        yani_python::pickle::reduce(slf.as_any(), "_from_state", &state)
+    }
+
+    #[gen_stub(skip)]
+    #[staticmethod]
+    fn _from_state(state: &[u8]) -> PyResult<Self> {
+        Ok(PyTally {
+            inner: Arc::new(yani_python::pickle::from_state(state)?),
+        })
+    }
+
     fn __repr__(&self) -> String {
         // Format scores as Python list: integers for unnamed MT, strings for named scores
         let scores_str = self

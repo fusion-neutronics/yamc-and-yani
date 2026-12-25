@@ -383,7 +383,7 @@ Mesh tally results export to VTK-HDF for [ParaView](https://www.paraview.org/) a
 result = results.with_source_strength(1e20)[tally]
 
 # Heating in W/m3 on a mesh in metres
-result.to("W/m3").to_vtkhdf("heating.vtkhdf", length_units="m")
+result.to("W/m3").to_vtkhdf("heating.vtkhdf", length_unit="m")
 
 # Heating in W/cm3, flux in n/cm2/s and tritium production per cm3 per second,
 # on a mesh in cm (the default)
@@ -396,16 +396,16 @@ result.to("W/m3").to_vtkhdf(
     datasets=("mean", "relative_error"),
     sum_energy=False,               # one array per energy bin
     sum_nuclides=True,              # sum over parent nuclide bins (default)
-    length_units="m",
+    length_unit="m",
 )
 ```
 
-``length_units`` (``"cm"`` by default, ``"m"``, ``"mm"`` or ``"km"``, the same units plots take) sets only the coordinates and the unit string sets only the values, so pick them to agree: ``"W/m3"`` with ``"m"``, ``"W/cm3"`` with ``"cm"``. Every ``to_vtkhdf`` (geometry, cells, regions, sources, models, tracks and CAD meshes) takes the same ``length_units``, so files written with the same unit overlay in ParaView. Each file records its unit in a ``length_units`` attribute on the ``VTKHDF`` group (and on each block of a model file), so a reader can tell cm from m:
+``length_unit`` (``"cm"`` by default, ``"m"``, ``"mm"`` or ``"km"``, the same units plots take) sets only the coordinates and the unit string sets only the values, so pick them to agree: ``"W/m3"`` with ``"m"``, ``"W/cm3"`` with ``"cm"``. Every ``to_vtkhdf`` (geometry, cells, regions, sources, models, tracks and CAD meshes) takes the same ``length_unit``, so files written with the same unit overlay in ParaView. Each file records its unit in a ``length_unit`` attribute on the ``VTKHDF`` group (and on each block of a model file), so a reader can tell cm from m:
 
 <!-- doctest: skip -->
 ```python
-model.to_vtkhdf("model.vtkhdf", length_units="m")
-tracks.to_vtkhdf("tracks.vtkhdf", length_units="m")
+model.to_vtkhdf("model.vtkhdf", length_unit="m")
+tracks.to_vtkhdf("tracks.vtkhdf", length_unit="m")
 ```
 
 ``Tally.to_vtkhdf()`` writes the tally itself, per source particle and divided by the element volume in cm³ (``volume_normalization=True``), with a ``scaling_factor`` you work out yourself. It writes no ``units`` attribute, so prefer exporting the result:

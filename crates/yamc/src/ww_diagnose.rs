@@ -1490,6 +1490,7 @@ pub struct TallyEstimate {
     /// Per-bin mean.
     pub mean: Vec<f64>,
     /// Per-bin standard error of the mean.
+    #[serde(with = "crate::variance_reduction::nan_as_null")]
     pub standard_deviation: Vec<f64>,
     pub n_histories: u64,
 }

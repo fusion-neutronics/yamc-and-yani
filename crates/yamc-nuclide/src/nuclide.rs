@@ -1876,7 +1876,7 @@ fn report_fission_photon_gap(name: &str, nuclide: &Nuclide) {
             },
         )
     {
-        eprintln!("{message}");
+        crate::output::warn(message);
     }
 }
 
@@ -1920,7 +1920,7 @@ fn report_capture_photon_gap(name: &str, nuclide: &Nuclide) {
             crate::heating_local::capture_photon_warning(name, nuclide.library.as_deref(), &gap)
         })
     {
-        eprintln!("{message}");
+        crate::output::warn(message);
     }
 }
 
@@ -1943,7 +1943,7 @@ pub fn load_nuclide_for_python(
             config.get_cross_section(name).ok_or_else(|| {
                 format!(
                     "No path provided and nuclide '{}' not found in Config. \
-                     Set yamc.neutron_cross_section_data first or provide a path.",
+                     Set neutron_cross_section_data first or provide a path.",
                     name
                 )
             })?

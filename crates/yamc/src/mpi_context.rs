@@ -333,11 +333,28 @@ pub fn has_mpi_support() -> bool {
     cfg!(feature = "mpi")
 }
 
+/// Warn, once, when this build has no MPI but the environment says mpirun
+/// started it: every rank would run the whole problem.
+#[cfg(not(feature = "mpi"))]
+fn warn_if_run_under_mpi() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    if ["OMPI_COMM_WORLD_SIZE", "PMI_SIZE", "SLURM_NTASKS"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok()?.parse::<u32>().ok())
+        .any(|processes| processes > 1)
+    {
+        WARNED.call_once(|| {
+            yamc_nuclide::output::warn(
+                "running under mpirun, mpiexec or srun, but this yamc was not built with MPI \
+                 support, so every process runs the whole problem on its own. To build it with \
+                 MPI: `sudo apt-get install -y libopenmpi-dev openmpi-bin build-essential clang \
+                 libclang-dev`, then `maturin develop --release --features \"pyo3,mpi\"`.",
+            )
+        });
+    }
+}
+
 /// Get current MPI rank (0 if MPI disabled)
-///
-/// # Panics
-/// Panics with a helpful message if called when MPI is not enabled and
-/// the environment suggests MPI execution (e.g., OMPI_COMM_WORLD_SIZE is set)
 pub fn mpi_rank() -> i32 {
     #[cfg(feature = "mpi")]
     {
@@ -346,34 +363,12 @@ pub fn mpi_rank() -> i32 {
     }
     #[cfg(not(feature = "mpi"))]
     {
-        // Check if we're being run under mpirun/mpiexec but MPI is not compiled
-        if std::env::var("OMPI_COMM_WORLD_SIZE").is_ok()
-            || std::env::var("PMI_SIZE").is_ok()
-            || std::env::var("SLURM_NTASKS").is_ok()
-        {
-            eprintln!(
-                "\n⚠️  WARNING: Detected MPI environment but YAMC was not built with MPI support!"
-            );
-            eprintln!(
-                "   You are running under mpirun/mpiexec, but this YAMC installation cannot use MPI."
-            );
-            eprintln!("   To enable MPI support, rebuild YAMC with:");
-            eprintln!("     maturin develop --release --features \"pyo3,mpi\"");
-            eprintln!("   Or install system packages first:");
-            eprintln!(
-                "     sudo apt-get install -y libopenmpi-dev openmpi-bin build-essential clang libclang-dev"
-            );
-            eprintln!("   Continuing in single-process mode...\n");
-        }
+        warn_if_run_under_mpi();
         0
     }
 }
 
 /// Get MPI world size (1 if MPI disabled)
-///
-/// # Panics
-/// Panics with a helpful message if called when MPI is not enabled and
-/// the environment suggests MPI execution (e.g., OMPI_COMM_WORLD_SIZE is set)
 pub fn mpi_size() -> i32 {
     #[cfg(feature = "mpi")]
     {
@@ -382,25 +377,7 @@ pub fn mpi_size() -> i32 {
     }
     #[cfg(not(feature = "mpi"))]
     {
-        // Check if we're being run under mpirun/mpiexec but MPI is not compiled
-        if std::env::var("OMPI_COMM_WORLD_SIZE").is_ok()
-            || std::env::var("PMI_SIZE").is_ok()
-            || std::env::var("SLURM_NTASKS").is_ok()
-        {
-            eprintln!(
-                "\n⚠️  WARNING: Detected MPI environment but YAMC was not built with MPI support!"
-            );
-            eprintln!(
-                "   You are running under mpirun/mpiexec, but this YAMC installation cannot use MPI."
-            );
-            eprintln!("   To enable MPI support, rebuild YAMC with:");
-            eprintln!("     maturin develop --release --features \"pyo3,mpi\"");
-            eprintln!("   Or install system packages first:");
-            eprintln!(
-                "     sudo apt-get install -y libopenmpi-dev openmpi-bin build-essential clang libclang-dev"
-            );
-            eprintln!("   Continuing in single-process mode...\n");
-        }
+        warn_if_run_under_mpi();
         1
     }
 }

@@ -138,9 +138,9 @@ def test_a_particle_count_is_a_whole_number_however_written():
     )
     assert model.simulate_transport(total_particles=1e2) is not None
     for count in (-1, 0, 1.5):
-        with pytest.raises(ValueError, match="total_particles must be positive"):
+        with pytest.raises(ValueError, match="total_particles must be a whole number of at least 1"):
             model.simulate_transport(total_particles=count)
-    with pytest.raises(TypeError, match="number of particles"):
+    with pytest.raises(TypeError, match="total_particles must be a whole number"):
         model.simulate_transport(total_particles=True)
 
 

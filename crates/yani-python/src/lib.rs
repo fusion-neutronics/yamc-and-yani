@@ -30,6 +30,7 @@
 use pyo3::prelude::*;
 use pyo3::wrap_pyfunction;
 
+pub mod args;
 pub mod build_identity;
 pub mod config;
 pub mod contributors;
@@ -44,11 +45,13 @@ pub mod intake_dose;
 pub mod library;
 pub mod material;
 pub mod particle;
+pub mod pickle;
 pub mod processing;
 pub mod read;
 mod shapes;
 pub mod transmutation_results;
 pub mod transmute;
+pub mod warnings;
 
 pub use transmutation_results::PyTransmutationResults;
 
@@ -64,17 +67,15 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
     // Transport-only surface. These are reachable from the shared types
     // (`Nuclide.reactions` -> `Reaction` -> `ReactionProduct` ->
     // `AngleDistribution`), so they must remain *usable* in both wheels, but
-    // there is nothing an inventory calculation does with a scattering cosine,
-    // and `create_test_reaction_product` is a test helper that was never meant
-    // to be public at all. Registering them top-level on the transmutation
-    // wheel would put them in its documented API.
+    // there is nothing an inventory calculation does with a scattering cosine.
+    // Registering them top-level on the transmutation wheel would put them in
+    // its documented API.
     let transport = package == "yamc";
     if transport {
         m.add_class::<material::PyAngleDistribution>()?;
         m.add_class::<material::PyReactionProduct>()?;
         m.add_class::<material::PyTabulated>()?;
         m.add_class::<particle::PyParticle>()?;
-        m.add_function(wrap_pyfunction!(material::sample_scatter_cosine, m)?)?;
         m.add_function(wrap_pyfunction!(material::create_test_reaction_product, m)?)?;
     }
     m.add_class::<material::PyDoseCoefficients>()?;
@@ -216,7 +217,7 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
         &data
     )?)?;
     data.add_function(wrap_pyfunction!(
-        material::mass_energy_absorption_coefficient,
+        material::mass_energy_absorption_coefficient_air,
         &data
     )?)?;
     data.add_function(wrap_pyfunction!(material::natural_abundance, &data)?)?;
@@ -435,7 +436,7 @@ mod _core {
         #[pymodule_export]
         use crate::material::{
             atomic_number, atomic_symbol, clear_nuclide_cache, dose_coefficients, element_names,
-            element_nuclides, mass_attenuation_coefficient, mass_energy_absorption_coefficient,
+            element_nuclides, mass_attenuation_coefficient, mass_energy_absorption_coefficient_air,
             natural_abundance, natural_abundance_records, reaction_names, split_nuclide,
         };
     }

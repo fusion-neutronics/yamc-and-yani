@@ -174,7 +174,7 @@ def test_directory_config_loads_material():
     )
     mat.read_nuclear_data()
 
-    xs, energy = mat.macroscopic_cross_section(reaction=1)
+    energy, xs = mat.macroscopic_cross_section(reaction=1)
     assert len(xs) > 0
     assert len(energy) > 0
 
@@ -249,14 +249,14 @@ def test_nuclide_autoload_config_file_path():
     """neutron_cross_section_data has file path → microscopic_cross_section triggers auto-load."""
     yamc.neutron_cross_section_data = {"Li6": "tests/Li6.arrow"}
     nuc = yamc.Nuclide("Li6")
-    xs, energy = nuc.microscopic_cross_section(reaction=1, temperature='294')
+    energy, xs = nuc.microscopic_cross_section(reaction=1, temperature='294')
     assert len(xs) > 0
 
 def test_nuclide_autoload_config_directory():
     """neutron_cross_section_data has directory → microscopic_cross_section triggers auto-load."""
     yamc.neutron_cross_section_data = "tests"
     nuc = yamc.Nuclide("Li6")
-    xs, energy = nuc.microscopic_cross_section(reaction=1, temperature='294')
+    energy, xs = nuc.microscopic_cross_section(reaction=1, temperature='294')
     assert len(xs) > 0
 
 @requires_keywords
@@ -264,7 +264,7 @@ def test_nuclide_autoload_config_keyword():
     """neutron_cross_section_data has keyword → microscopic_cross_section triggers auto-load."""
     yamc.neutron_cross_section_data = "endf-b8.1"
     nuc = yamc.Nuclide("Li6")
-    xs, energy = nuc.microscopic_cross_section(reaction=1, temperature="294")
+    energy, xs = nuc.microscopic_cross_section(reaction=1, temperature="294")
     assert len(xs) > 0
 
 
@@ -283,7 +283,7 @@ def test_material_config_file_paths_auto():
     yamc.neutron_cross_section_data = {"Li6": "tests/Li6.arrow", "Li7": "tests/Li7.arrow"}
     mat = _make_li_material()
     mat.read_nuclear_data()
-    xs, energy = mat.macroscopic_cross_section(reaction=1)
+    energy, xs = mat.macroscopic_cross_section(reaction=1)
     assert len(xs) > 0
 
 def test_material_config_directory_auto():
@@ -291,7 +291,7 @@ def test_material_config_directory_auto():
     yamc.neutron_cross_section_data = "tests"
     mat = _make_li_material()
     mat.read_nuclear_data()
-    xs, energy = mat.macroscopic_cross_section(reaction=1)
+    energy, xs = mat.macroscopic_cross_section(reaction=1)
     assert len(xs) > 0
 
 @requires_keywords
@@ -300,7 +300,7 @@ def test_material_config_keyword_auto():
     yamc.neutron_cross_section_data = "endf-b8.1"
     mat = _make_li_material()
     mat.read_nuclear_data()
-    xs, energy = mat.macroscopic_cross_section(reaction=1)
+    energy, xs = mat.macroscopic_cross_section(reaction=1)
     assert len(xs) > 0
 
 
@@ -310,14 +310,14 @@ def test_material_explicit_file_paths():
     """Material.read_nuclear_data with explicit file path dict (no Config)."""
     mat = _make_li_material()
     mat.read_nuclear_data({"Li6": "tests/Li6.arrow", "Li7": "tests/Li7.arrow"})
-    xs, energy = mat.macroscopic_cross_section(reaction=1)
+    energy, xs = mat.macroscopic_cross_section(reaction=1)
     assert len(xs) > 0
 
 def test_material_explicit_directory():
     """Material.read_nuclear_data with explicit directory string (no Config)."""
     mat = _make_li_material()
     mat.read_nuclear_data("tests")
-    xs, energy = mat.macroscopic_cross_section(reaction=1)
+    energy, xs = mat.macroscopic_cross_section(reaction=1)
     assert len(xs) > 0
 
 @requires_keywords
@@ -325,5 +325,5 @@ def test_material_explicit_keyword():
     """Material.read_nuclear_data with explicit keyword string (no Config)."""
     mat = _make_li_material()
     mat.read_nuclear_data("endf-b8.1")
-    xs, energy = mat.macroscopic_cross_section(reaction=1)
+    energy, xs = mat.macroscopic_cross_section(reaction=1)
     assert len(xs) > 0

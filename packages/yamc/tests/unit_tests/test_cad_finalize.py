@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from yamc._core import cad_mesh_labels, cad_mesh_to_arrow, mesh_to_arrow
+from yamc._core import _cad_mesh_labels as cad_mesh_labels, _cad_mesh_to_arrow as cad_mesh_to_arrow, _mesh_to_arrow as mesh_to_arrow
 
 
 # Solid 1 owns faces 10 and 11; solid 2 owns 11 (shared) and 12; solid 3 owns

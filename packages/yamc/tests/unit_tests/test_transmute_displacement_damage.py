@@ -126,9 +126,12 @@ def test_bad_overrides_are_refused(energies, message):
         _iron().transmute(_schedule(), displacement_damage=True, displacement_energies=energies)
 
 
-def test_overrides_without_the_switch_are_refused():
-    with pytest.raises(ValueError, match="displacement_damage=True"):
-        _iron().transmute(_schedule(), displacement_energies={"Fe": 40.0})
+def test_overrides_turn_the_damage_on():
+    implied = _iron().transmute(_schedule(), displacement_energies={"Fe": 40.0})
+    asked = _iron().transmute(
+        _schedule(), displacement_damage=True, displacement_energies={"Fe": 40.0}
+    )
+    assert implied.get_dpa(1) == asked.get_dpa(1)
 
 
 def test_several_materials_in_one_call():

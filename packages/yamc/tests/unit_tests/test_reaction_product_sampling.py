@@ -65,27 +65,12 @@ class TestTabulatedSampling:
         assert 0.14 < mean < 0.20, f"mean {mean:.4f} outside the expected band"
 
 
-class TestIsotropicSampling:
-    """Test isotropic scattering utilities"""
-    
-    def test_sample_scatter_cosine(self):
-        """Test isotropic mu sampling"""
-        samples = [yamc.sample_scatter_cosine() for _ in range(1000)]
-        
-        # All samples should be valid cosines
-        assert all(-1.0 <= s <= 1.0 for s in samples)
-        
-        # Should be roughly uniform (mean ~ 0)
-        mean = statistics.mean(samples)
-        assert abs(mean) < 0.1
-
-
 class TestReactionProduct:
     """Test ReactionProduct sampling"""
     
     def test_create_test_reaction_product(self):
         """Test creating a test reaction product"""
-        product = yamc.create_test_reaction_product()
+        product = yamc._core._create_test_reaction_product()
         
         assert product.particle == "neutron"
         assert product.emission_mode == "prompt"
@@ -94,7 +79,7 @@ class TestReactionProduct:
     
     def test_reaction_product_sampling(self):
         """Test sampling from reaction product"""
-        product = yamc.create_test_reaction_product()
+        product = yamc._core._create_test_reaction_product()
 
         incoming_energy = 14e6  # 14 MeV
 
@@ -110,7 +95,7 @@ class TestReactionProduct:
     
     def test_reaction_product_properties(self):
         """Test reaction product property methods"""
-        product = yamc.create_test_reaction_product()
+        product = yamc._core._create_test_reaction_product()
         
         # Test particle type checking
         assert product.is_particle_type("neutron")
@@ -122,7 +107,7 @@ class TestReactionProduct:
     
     def test_multiple_sampling(self):
         """Test sampling multiple particles from one product"""
-        product = yamc.create_test_reaction_product()
+        product = yamc._core._create_test_reaction_product()
         
         results = product.sample_multiple(14e6)
         
@@ -139,7 +124,7 @@ class TestSamplingStatistics:
     
     def test_angular_distribution_statistics(self):
         """Test that angular distributions have correct statistical properties"""
-        product = yamc.create_test_reaction_product()
+        product = yamc._core._create_test_reaction_product()
         
         # Sample many mu values
         n_samples = 10000
@@ -155,7 +140,7 @@ class TestSamplingStatistics:
     
     def test_energy_distribution(self):
         """Test energy distribution for inelastic-like scattering"""
-        product = yamc.create_test_reaction_product()
+        product = yamc._core._create_test_reaction_product()
 
         energies = [1e5, 1e6, 14e6, 1e8]  # Various incoming energies
 
@@ -170,7 +155,7 @@ class TestSamplingStatistics:
         """Test that sampling is reproducible when using the same conditions"""
         # Note: Python sampling uses thread_rng internally, so we can't easily seed it
         # This test just checks that sampling produces different results on repeated calls
-        product = yamc.create_test_reaction_product()
+        product = yamc._core._create_test_reaction_product()
         
         results1 = [product.sample(14e6) for _ in range(10)]
         results2 = [product.sample(14e6) for _ in range(10)]
@@ -205,7 +190,7 @@ class TestPhysicsValidation:
     
     def test_mu_bounds(self):
         """Test that all mu values are valid cosines"""
-        product = yamc.create_test_reaction_product()
+        product = yamc._core._create_test_reaction_product()
         
         # Test at various energies
         energies = [10 ** (4 + i * 4 / 19) for i in range(20)]  # 10 keV to 100 MeV
@@ -219,7 +204,7 @@ class TestPhysicsValidation:
     
     def test_energy_positivity(self):
         """Test that outgoing energies are positive"""
-        product = yamc.create_test_reaction_product()
+        product = yamc._core._create_test_reaction_product()
         
         energies = [1e3, 1e6, 14e6, 1e8]
         
@@ -237,7 +222,7 @@ class TestIntegration:
         # This would test integration with actual nuclide reactions
         # For now, just test that our interfaces are compatible
         
-        product = yamc.create_test_reaction_product()
+        product = yamc._core._create_test_reaction_product()
         
         # Simulate typical neutron transport energies
         transport_energies = [

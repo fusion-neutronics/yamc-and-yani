@@ -45,7 +45,7 @@ def test_values_and_units_are_the_results(tmp_path, run):
     _, result = run
     units = ["W/m3", "1/(m2 s)", "reactions/(m3 s)"]
     converted = result.to(units)
-    converted.to_vtkhdf(str(tmp_path / "r.vtkhdf"), length_units="m")
+    converted.to_vtkhdf(str(tmp_path / "r.vtkhdf"), length_unit="m")
     attrs, cell_data = _read(tmp_path / "r.vtkhdf")
 
     np.testing.assert_allclose(attrs["Spacing"], [0.1, 0.1, 0.1])

@@ -5410,7 +5410,7 @@ dependencies = [
 [[package]]
 name = "springrep"
 version = "2.6.1"
-source = "git+https://github.com/shimwell/springrep?branch=contact-tolerance#c5abeae129dead8252932ce4215086a4534d74b1"
+source = "git+https://github.com/shimwell/springrep?rev=c5abeae129dead8252932ce4215086a4534d74b1#c5abeae129dead8252932ce4215086a4534d74b1"
 
 [[package]]
 name = "stable_deref_trait"
@@ -7646,6 +7646,7 @@ dependencies = [
  "pyo3-stub-gen",
  "radiological-material-clearance-finder",
  "rand 0.10.1",
+ "serde",
  "serde_json",
  "yamc-convert",
  "yamc-element",

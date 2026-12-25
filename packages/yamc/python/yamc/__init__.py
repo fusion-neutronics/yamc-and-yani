@@ -203,46 +203,46 @@ del _name
 # to_vtkhdf methods (the writers are imported on first use)
 # ---------------------------------------------------------------------------
 
-def _geometry_to_vtkhdf(self, filename, **kwargs):
+def _geometry_to_vtkhdf(self, path, **kwargs):
     """Write geometry to a VTK-HDF ImageData file with material and cell IDs.
 
     Args:
-        filename (str): Output file path (recommended: ``.vtkhdf``).
+        path (str): Output file path (recommended: ``.vtkhdf``).
         **kwargs: Keyword arguments forwarded to
             ``yamc.vtkhdf.geometry_to_vtkhdf`` (``resolution``, ``datasets``,
-            ``length_units``).
+            ``length_unit``).
     """
     from yamc.vtkhdf import geometry_to_vtkhdf
-    geometry_to_vtkhdf(filename, self, **kwargs)
+    geometry_to_vtkhdf(path, self, **kwargs)
 
 
-def _cell_to_vtkhdf(self, filename, **kwargs):
+def _cell_to_vtkhdf(self, path, **kwargs):
     """Write cell to a VTK-HDF ImageData file with material and cell IDs.
 
     Args:
-        filename (str): Output file path (recommended: ``.vtkhdf``).
+        path (str): Output file path (recommended: ``.vtkhdf``).
         **kwargs: Keyword arguments forwarded to
             ``yamc.vtkhdf.cell_to_vtkhdf`` (``resolution``, ``datasets``,
-            ``length_units``).
+            ``length_unit``).
     """
     from yamc.vtkhdf import cell_to_vtkhdf
-    cell_to_vtkhdf(filename, self, **kwargs)
+    cell_to_vtkhdf(path, self, **kwargs)
 
 
-def _region_to_vtkhdf(self, filename, *, resolution=10000, length_units="cm"):
+def _region_to_vtkhdf(self, path, *, resolution=10000, length_unit="cm"):
     """Write region to a VTK-HDF ImageData file.
 
     Args:
-        filename (str): Output file path (recommended: ``.vtkhdf``).
+        path (str): Output file path (recommended: ``.vtkhdf``).
         resolution (int): Approximate total number of voxels (default 10 000).
-        length_units (str): Unit of the written coordinates, ``"cm"``
+        length_unit (str): Unit of the written coordinates, ``"cm"``
             (default), ``"m"``, ``"mm"`` or ``"km"``.
     """
     from yamc.vtkhdf import region_to_vtkhdf
-    region_to_vtkhdf(filename, self, resolution=resolution, length_units=length_units)
+    region_to_vtkhdf(path, self, resolution=resolution, length_unit=length_unit)
 
 
-def _model_to_vtkhdf(self, filename, **kwargs):
+def _model_to_vtkhdf(self, path, **kwargs):
     """Write model geometry and/or sampled source points to one VTK-HDF file.
 
     By default writes both as a two-block PartitionedDataSetCollection
@@ -251,44 +251,44 @@ def _model_to_vtkhdf(self, filename, **kwargs):
     plain single-dataset file instead.
 
     Args:
-        filename (str): Output file path (recommended: ``.vtkhdf``).
+        path (str): Output file path (recommended: ``.vtkhdf``).
         **kwargs: Keyword arguments forwarded to
             ``yamc.vtkhdf.model_to_vtkhdf`` (``include``, ``resolution``,
-            ``datasets``, ``samples``, ``length_units``).
+            ``datasets``, ``samples``, ``length_unit``).
     """
     from yamc.vtkhdf import model_to_vtkhdf
-    model_to_vtkhdf(filename, self, **kwargs)
+    model_to_vtkhdf(path, self, **kwargs)
 
 
-def _source_to_vtkhdf(self, filename, **kwargs):
+def _source_to_vtkhdf(self, path, **kwargs):
     """Write sampled source points to a VTK-HDF file for ParaView visualization.
 
     Args:
-        filename (str): Output file path (recommended extension: ``.vtkhdf``)
+        path (str): Output file path (recommended extension: ``.vtkhdf``)
         **kwargs: Keyword arguments forwarded to
-            ``yamc.vtkhdf.source_to_vtkhdf`` (``samples``, ``length_units``).
+            ``yamc.vtkhdf.source_to_vtkhdf`` (``samples``, ``length_unit``).
     """
     from yamc.vtkhdf import source_to_vtkhdf
-    source_to_vtkhdf(filename, self, **kwargs)
+    source_to_vtkhdf(path, self, **kwargs)
 
 
-def _tally_to_vtkhdf(self, filename, **kwargs):
+def _tally_to_vtkhdf(self, path, **kwargs):
     """Write mesh tally results to a VTK-HDF file for ParaView visualization.
 
     Args:
-        filename (str): Output file path (recommended extension: ``.vtkhdf``)
+        path (str): Output file path (recommended extension: ``.vtkhdf``)
         **kwargs: Keyword arguments forwarded to
             ``yamc.vtkhdf.mesh_tally_to_vtkhdf`` (``scores``, ``datasets``,
             ``sum_energy``, ``sum_nuclides``, ``volume_normalization``,
-            ``scaling_factor``, ``length_units``). Values are per source
+            ``scaling_factor``, ``length_unit``). Values are per source
             particle; for physical units such as W/m3, export the result
             instead: ``results.with_source_strength(s)[tally].to("W/m3").to_vtkhdf(...)``.
     """
     from yamc.vtkhdf import mesh_tally_to_vtkhdf
-    mesh_tally_to_vtkhdf(filename, self, **kwargs)
+    mesh_tally_to_vtkhdf(path, self, **kwargs)
 
 
-def _tracks_to_vtkhdf(self, filename, *, length_units="cm"):
+def _tracks_to_vtkhdf(self, path, *, length_unit="cm"):
     """Write particle tracks to a VTK-HDF PolyData file, one polyline per track.
 
     Opens in ParaView alongside ``model.to_vtkhdf(...)`` output. Per-point
@@ -296,32 +296,32 @@ def _tracks_to_vtkhdf(self, filename, *, length_units="cm"):
     particle ID, parent ID, generation, history.
 
     Args:
-        filename (str): Output file path (recommended: ``.vtkhdf``).
-        length_units (str): Unit of the written coordinates, ``"cm"``
+        path (str): Output file path (recommended: ``.vtkhdf``).
+        length_unit (str): Unit of the written coordinates, ``"cm"``
             (default), ``"m"``, ``"mm"`` or ``"km"``. Use the model's unit to overlay.
     """
     from yamc.vtkhdf import tracks_to_vtkhdf
-    tracks_to_vtkhdf(filename, self, length_units=length_units)
+    tracks_to_vtkhdf(path, self, length_unit=length_unit)
 
 
-def _weight_windows_to_vtkhdf(self, filename, *, results=None, length_units="cm"):
+def _weight_windows_to_vtkhdf(self, path, *, results=None, length_unit="cm"):
     """Write the lower and upper bounds to a VTK-HDF ImageData file for
     ParaView, one pair of arrays per energy group, NaN where a voxel has no
     window. With ``results`` from a run with ``weight_window_maps=True``, also
     write what these windows did in that run, voxel by voxel.
 
     Args:
-        filename (str): Output file path (recommended: ``.vtkhdf``).
+        path (str): Output file path (recommended: ``.vtkhdf``).
         results (TransportResults): A run whose ``weight_window_maps`` to
             write beside the bounds; ``None`` (default) writes the bounds only.
-        length_units (str): Unit of the written coordinates, ``"cm"``
+        length_unit (str): Unit of the written coordinates, ``"cm"``
             (default), ``"m"``, ``"mm"`` or ``"km"``.
     """
     from yamc.vtkhdf import weight_windows_to_vtkhdf
-    weight_windows_to_vtkhdf(filename, self, results=results, length_units=length_units)
+    weight_windows_to_vtkhdf(path, self, results=results, length_unit=length_unit)
 
 
-def _mesh_geometry_to_vtkhdf(self, path, *, length_units="cm"):
+def _mesh_geometry_to_vtkhdf(self, path, *, length_unit="cm"):
     """Write the mesh's triangles and tets to a VTKHDF UnstructuredGrid file,
     for ParaView.
 
@@ -332,7 +332,7 @@ def _mesh_geometry_to_vtkhdf(self, path, *, length_units="cm"):
 
     Args:
         path (str | os.PathLike): Output file path (e.g. ``"model.vtkhdf"``).
-        length_units (str): Unit of the written coordinates, ``"cm"``
+        length_unit (str): Unit of the written coordinates, ``"cm"``
             (default), ``"m"``, ``"mm"`` or ``"km"``.
     """
     import os
@@ -342,7 +342,7 @@ def _mesh_geometry_to_vtkhdf(self, path, *, length_units="cm"):
     from yamc._vtkhdf_writer import mixed_to_vtkhdf, surface_to_vtkhdf
     from yamc.vtkhdf import _length_scale
 
-    vertices = np.asarray(self.vertices, dtype="float64") * _length_scale(length_units)
+    vertices = np.asarray(self.vertices, dtype="float64") * _length_scale(length_unit)
 
     path = os.fspath(path)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -359,11 +359,11 @@ def _mesh_geometry_to_vtkhdf(self, path, *, length_units="cm"):
     cell_data = {"volume_id": volume_id, "material_id": material_id}
     if tets:
         mixed_to_vtkhdf(
-            path, vertices, triangles, tets, cell_data=cell_data, length_units=length_units
+            path, vertices, triangles, tets, cell_data=cell_data, length_unit=length_unit
         )
     else:
         surface_to_vtkhdf(
-            path, vertices, triangles, cell_data=cell_data, length_units=length_units
+            path, vertices, triangles, cell_data=cell_data, length_unit=length_unit
         )
 
 
@@ -519,7 +519,7 @@ def _tallyresult_to_dataset(self):
     return _with_score_units(xr.Dataset(data_vars=data_vars, coords=coords, attrs=attrs), self)
 
 
-def _tallyresult_to_vtkhdf(self, filename, **kwargs):
+def _tallyresult_to_vtkhdf(self, path, **kwargs):
     """Write this mesh tally result to a VTK-HDF file for ParaView.
 
     Values are written in this result's units, so convert first for physical
@@ -527,13 +527,13 @@ def _tallyresult_to_vtkhdf(self, filename, **kwargs):
     and standard deviation dataset carries ``attrs["units"]``.
 
     Args:
-        filename (str): Output file path (recommended: ``.vtkhdf``).
+        path (str): Output file path (recommended: ``.vtkhdf``).
         **kwargs: Keyword arguments forwarded to
             ``yamc.vtkhdf.tally_result_to_vtkhdf`` (``scores``, ``datasets``,
-            ``sum_energy``, ``sum_nuclides``, ``length_units``).
+            ``sum_energy``, ``sum_nuclides``, ``length_unit``).
     """
     from yamc.vtkhdf import tally_result_to_vtkhdf
-    tally_result_to_vtkhdf(filename, self, **kwargs)
+    tally_result_to_vtkhdf(path, self, **kwargs)
 
 
 _TallyResult.to_xarray = _tallyresult_to_xarray

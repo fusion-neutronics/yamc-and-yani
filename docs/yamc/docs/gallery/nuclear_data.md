@@ -26,7 +26,7 @@ scores, so the curve plotted here is the one a TBR tally folds with the flux.
 ```python
 fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
 for nuclide, reaction in [("Li6", "H3-production"), ("Li7", "H3-production"), ("Be9", "(n,2n)")]:
-    xs, energy = yamc.Nuclide(nuclide).microscopic_cross_section(reaction=reaction, temperature="294")
+    energy, xs = yamc.Nuclide(nuclide).microscopic_cross_section(reaction=reaction, temperature="294")
     ax.loglog(energy, xs, label=f"{nuclide} {reaction}")
 ax.set_xlabel("Energy [eV]")
 ax.set_ylabel("Cross section [barn]")
@@ -48,7 +48,7 @@ natural abundances, in barns:
 ```python
 fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
 for element, reaction in [("Li", "H3-production"), ("Pb", "(n,2n)")]:
-    xs, energy = yamc.Element(element).microscopic_cross_section(reaction=reaction, temperature="294")
+    energy, xs = yamc.Element(element).microscopic_cross_section(reaction=reaction, temperature="294")
     ax.loglog(energy, xs, label=f"{element} {reaction}")
 ax.set_xlabel("Energy [eV]")
 ax.set_ylabel("Cross section [barn]")
@@ -76,7 +76,7 @@ breeders = {
 }
 fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
 for name, material in breeders.items():
-    xs, energy = material.macroscopic_cross_section(reaction="H3-production")
+    energy, xs = material.macroscopic_cross_section(reaction="H3-production")
     ax.loglog(energy, xs, label=name)
 ax.set_xlabel("Energy [eV]")
 ax.set_ylabel("Tritium production [1/cm]")
@@ -98,7 +98,7 @@ shields = {
 }
 fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
 for name, material in shields.items():
-    xs, energy = material.macroscopic_cross_section(reaction=101)
+    energy, xs = material.macroscopic_cross_section(reaction=101)
     ax.loglog(energy, xs, label=name)
 ax.set_xlabel("Energy [eV]")
 ax.set_ylabel("Neutron disappearance [1/cm]")
@@ -118,7 +118,7 @@ and wider. The same steel at three temperatures, around the Fe56 resonance at
 fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
 for temperature in [294, 600, 1200]:
     steel = pnnl.material("Steel, Stainless 316", temperature=temperature)
-    xs, energy = steel.macroscopic_cross_section(reaction="(n,total)")
+    energy, xs = steel.macroscopic_cross_section(reaction="(n,total)")
     ax.plot(energy, xs, label=f"{temperature} K")
 ax.set_xlim(1.142e3, 1.160e3)
 ax.set_ylim(0.0, 5.0)

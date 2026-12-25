@@ -83,7 +83,7 @@ def test_a_solid_that_cannot_be_tet_meshed_is_named(monkeypatch):
     def refuse(*args):
         raise RuntimeError("meshing failed: 6 of the 566 faces lie off its surface")
 
-    monkeypatch.setattr(yamc._core, "mesh_volume_rs", refuse)
+    monkeypatch.setattr(yamc._core, "_mesh_volume_rs", refuse)
     assembly = cq.Assembly()
     assembly.add(cq.Workplane("XY").box(4, 4, 4), name="a")
     with pytest.raises(RuntimeError, match=r"volume 'a' could not be tet-meshed: meshing"):

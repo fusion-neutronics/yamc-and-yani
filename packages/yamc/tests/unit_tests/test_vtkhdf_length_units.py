@@ -1,4 +1,4 @@
-"""``length_units`` on the VTK-HDF writers: positions are scaled from yamc's cm,
+"""``length_unit`` on the VTK-HDF writers: positions are scaled from yamc's cm,
 data arrays are not."""
 
 import numpy as np
@@ -47,7 +47,7 @@ def _sphere_model():
 def test_mesh_tally_coordinates_are_scaled_and_data_is_not(tmp_path, units, scale):
     tally = _MockTally()
     mesh_tally_to_vtkhdf(str(tmp_path / "cm.vtkhdf"), tally)
-    mesh_tally_to_vtkhdf(str(tmp_path / "x.vtkhdf"), tally, length_units=units)
+    mesh_tally_to_vtkhdf(str(tmp_path / "x.vtkhdf"), tally, length_unit=units)
     with h5py.File(tmp_path / "cm.vtkhdf") as a, h5py.File(tmp_path / "x.vtkhdf") as b:
         ra, rb = a["VTKHDF"], b["VTKHDF"]
         np.testing.assert_allclose(rb.attrs["Origin"], [-1.0 * scale, 2.0 * scale, 5.0 * scale])
@@ -62,8 +62,8 @@ def test_tally_to_vtkhdf_forwards_length_units(monkeypatch):
     monkeypatch.setattr(
         "yamc.vtkhdf.mesh_tally_to_vtkhdf", lambda f, t, **kw: seen.update(kw)
     )
-    yamc.Tally(scores=["flux"]).to_vtkhdf("unused.vtkhdf", length_units="m")
-    assert seen == {"length_units": "m"}
+    yamc.Tally(scores=["flux"]).to_vtkhdf("unused.vtkhdf", length_unit="m")
+    assert seen == {"length_unit": "m"}
 
 
 @pytest.mark.parametrize("writer", ["geometry", "cell", "region"])
@@ -71,7 +71,7 @@ def test_voxel_writers_scale_origin_and_spacing(tmp_path, writer):
     model, cell, region = _sphere_model()
     obj = {"geometry": model.geometry, "cell": cell, "region": region}[writer]
     obj.to_vtkhdf(str(tmp_path / "cm.vtkhdf"), resolution=125)
-    obj.to_vtkhdf(str(tmp_path / "m.vtkhdf"), resolution=125, length_units="m")
+    obj.to_vtkhdf(str(tmp_path / "m.vtkhdf"), resolution=125, length_unit="m")
     with h5py.File(tmp_path / "cm.vtkhdf") as a, h5py.File(tmp_path / "m.vtkhdf") as b:
         ra, rb = a["VTKHDF"], b["VTKHDF"]
         np.testing.assert_allclose(rb.attrs["Origin"], ra.attrs["Origin"] * 0.01)
@@ -82,7 +82,7 @@ def test_voxel_writers_scale_origin_and_spacing(tmp_path, writer):
 
 def test_source_points_are_scaled(tmp_path):
     source = yamc.NeutronSource(position=(1, 2, 3), energy=14.06e6)
-    source.to_vtkhdf(str(tmp_path / "s.vtkhdf"), samples=5, length_units="mm")
+    source.to_vtkhdf(str(tmp_path / "s.vtkhdf"), samples=5, length_unit="mm")
     with h5py.File(tmp_path / "s.vtkhdf") as f:
         np.testing.assert_allclose(f["VTKHDF/Points"][()], [[10, 20, 30]] * 5)
 
@@ -90,7 +90,7 @@ def test_source_points_are_scaled(tmp_path):
 def test_model_blocks_share_the_unit(tmp_path):
     model, _, _ = _sphere_model()
     model.to_vtkhdf(str(tmp_path / "cm.vtkhdf"), resolution=125, samples=5)
-    model.to_vtkhdf(str(tmp_path / "m.vtkhdf"), resolution=125, samples=5, length_units="m")
+    model.to_vtkhdf(str(tmp_path / "m.vtkhdf"), resolution=125, samples=5, length_unit="m")
     with h5py.File(tmp_path / "cm.vtkhdf") as a, h5py.File(tmp_path / "m.vtkhdf") as b:
         np.testing.assert_allclose(
             b["VTKHDF/geometry"].attrs["Spacing"], a["VTKHDF/geometry"].attrs["Spacing"] * 0.01
@@ -101,7 +101,7 @@ def test_model_blocks_share_the_unit(tmp_path):
 @pytest.mark.parametrize("include", ["geometry", "source"])
 def test_model_single_block_takes_the_unit(tmp_path, include):
     _sphere_model()[0].to_vtkhdf(
-        str(tmp_path / "m.vtkhdf"), include=include, resolution=125, samples=5, length_units="m"
+        str(tmp_path / "m.vtkhdf"), include=include, resolution=125, samples=5, length_unit="m"
     )
     with h5py.File(tmp_path / "m.vtkhdf") as f:
         root = f["VTKHDF"]
@@ -113,7 +113,7 @@ def test_model_single_block_takes_the_unit(tmp_path, include):
 
 def test_polyline_points_are_scaled(tmp_path):
     polylines_to_vtkhdf(
-        str(tmp_path / "p.vtkhdf"), [[0, 0, 0], [100, 0, 0]], [0, 2], length_units="m"
+        str(tmp_path / "p.vtkhdf"), [[0, 0, 0], [100, 0, 0]], [0, 2], length_unit="m"
     )
     with h5py.File(tmp_path / "p.vtkhdf") as f:
         np.testing.assert_allclose(f["VTKHDF/Points"][()], [[0, 0, 0], [1, 0, 0]])
@@ -124,14 +124,14 @@ def test_unstructured_mesh_points_are_scaled(tmp_path):
         pytest.skip("built without the mesh feature")
     vertices = [[0, 0, 0], [100, 0, 0], [0, 100, 0], [0, 0, 100]]
     mesh = yamc.UnstructuredMesh(vertices, [[0, 1, 2, 3]])
-    mesh.to_vtkhdf(tmp_path / "u.vtkhdf", length_units="m")
+    mesh.to_vtkhdf(tmp_path / "u.vtkhdf", length_unit="m")
     with h5py.File(tmp_path / "u.vtkhdf") as f:
         np.testing.assert_allclose(f["VTKHDF/Points"][()], np.array(vertices) * 0.01)
 
 
 def test_an_unknown_unit_is_refused_by_name(tmp_path):
-    with pytest.raises(ValueError, match="length_units must be one of"):
-        mesh_tally_to_vtkhdf(str(tmp_path / "x.vtkhdf"), _MockTally(), length_units="inch")
+    with pytest.raises(ValueError, match="length_unit must be one of"):
+        mesh_tally_to_vtkhdf(str(tmp_path / "x.vtkhdf"), _MockTally(), length_unit="inch")
 
 
 def _units_attr(group):
@@ -144,12 +144,12 @@ def test_every_file_records_its_length_unit(tmp_path, units):
     """A reader can tell cm from m without being told."""
     model, cell, region = _sphere_model()
     writers = {
-        "tally": lambda p: mesh_tally_to_vtkhdf(p, _MockTally(), length_units=units),
-        "geometry": lambda p: model.geometry.to_vtkhdf(p, resolution=27, length_units=units),
-        "cell": lambda p: cell.to_vtkhdf(p, resolution=27, length_units=units),
-        "region": lambda p: region.to_vtkhdf(p, resolution=27, length_units=units),
-        "source": lambda p: source_to_vtkhdf(p, model.source, samples=3, length_units=units),
-        "polylines": lambda p: polylines_to_vtkhdf(p, [[0, 0, 0], [1, 0, 0]], [0, 2], length_units=units),
+        "tally": lambda p: mesh_tally_to_vtkhdf(p, _MockTally(), length_unit=units),
+        "geometry": lambda p: model.geometry.to_vtkhdf(p, resolution=27, length_unit=units),
+        "cell": lambda p: cell.to_vtkhdf(p, resolution=27, length_unit=units),
+        "region": lambda p: region.to_vtkhdf(p, resolution=27, length_unit=units),
+        "source": lambda p: source_to_vtkhdf(p, model.source, samples=3, length_unit=units),
+        "polylines": lambda p: polylines_to_vtkhdf(p, [[0, 0, 0], [1, 0, 0]], [0, 2], length_unit=units),
     }
     for name, write in writers.items():
         path = str(tmp_path / f"{name}.vtkhdf")
@@ -158,7 +158,7 @@ def test_every_file_records_its_length_unit(tmp_path, units):
             assert _units_attr(f["VTKHDF"]) == units, name
 
     path = str(tmp_path / "model.vtkhdf")
-    model.to_vtkhdf(path, resolution=27, samples=3, length_units=units)
+    model.to_vtkhdf(path, resolution=27, samples=3, length_unit=units)
     with h5py.File(path) as f:
         assert _units_attr(f["VTKHDF"]) == units
         for block in ("geometry", "source"):
@@ -169,7 +169,7 @@ def test_an_unstructured_mesh_records_its_length_unit(tmp_path):
     if not hasattr(yamc, "UnstructuredMesh"):
         pytest.skip("built without the mesh feature")
     mesh = yamc.UnstructuredMesh([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 1, 2, 3]])
-    mesh.to_vtkhdf(tmp_path / "u.vtkhdf", length_units="km")
+    mesh.to_vtkhdf(tmp_path / "u.vtkhdf", length_unit="km")
     with h5py.File(tmp_path / "u.vtkhdf") as f:
         assert _units_attr(f["VTKHDF"]) == "km"
         np.testing.assert_allclose(f["VTKHDF/Points"][()][1], [1e-5, 0, 0])

@@ -847,7 +847,7 @@ pub fn transmute_materials(
     }
     let infos: Vec<&Info> = results.uncertainty_info.values().collect();
     for line in repair_report(&infos, verbose) {
-        eprintln!("{line}");
+        yamc_nuclide::output::warn(line);
     }
     results.collapse_reuse = Some(crate::results::CollapseReuse {
         performed: per_spectrum.len(),
@@ -1045,11 +1045,11 @@ fn warn_lithium_breeds_nothing(
     static WARNED: std::sync::Once = std::sync::Once::new();
     if lithium_breeds_nothing(material, steps, chain) {
         WARNED.call_once(|| {
-            eprintln!(
-                "warning: the transmutation_reactions network gives Li6 no triton channel, so \
+            yamc_nuclide::output::warn(
+                "the transmutation_reactions network gives Li6 no triton channel, so \
                  the lithium in this run breeds no tritium (tendl-2025's has none below \
                  30 MeV). For a breeder, blanket or lithium-bearing shield, set \
-                 transmutation_reactions to another library, e.g. \"endf-b8.1\"."
+                 transmutation_reactions to another library, e.g. \"endf-b8.1\".",
             )
         });
     }
@@ -4110,7 +4110,7 @@ fn repair_report(infos: &[&Info], verbose: yamc_nuclide::output::Verbose) -> Vec
         return Vec::new();
     }
     vec![format!(
-        "warning: the cross-section covariance of {} nuclide(s) ({}) is not positive \
+        "the cross-section covariance of {} nuclide(s) ({}) is not positive \
          semi-definite, so each was sampled at the nearest valid matrix. \
          get_data_uncertainty_info() lists every repair, and verbose \"data_gaps\" prints them.",
         names.len(),
@@ -4153,7 +4153,7 @@ fn repair_warnings<'a>(infos: impl Iterator<Item = &'a Info>) -> Vec<String> {
                 })
                 .collect();
             format!(
-                "warning: the cross-section covariance of {name} ({}: its MF=33, with any \
+                "the cross-section covariance of {name} ({}: its MF=33, with any \
                  resonance-range rows derived from MF=32) is not positive semi-definite. It \
                  was sampled at the nearest valid matrix, every stated positive variance kept \
                  and its correlations moved: {}. This is a defect of the evaluated \
@@ -4944,12 +4944,12 @@ pub(crate) fn collapse_and_fold(
             library_of(material, n)
         })
     {
-        eprintln!("{warning}");
+        yamc_nuclide::output::warn(warning);
     }
     if shielding.is_some()
         && let Some(warning) = unshielded_warning(material, &info)
     {
-        eprintln!("{warning}");
+        yamc_nuclide::output::warn(warning);
     }
     Ok((collapse, info, report))
 }
@@ -4973,7 +4973,7 @@ fn unshielded_warning(material: &Material, info: &ShieldingInfo) -> Option<Strin
     }
     missed.sort();
     Some(format!(
-        "warning: self-shielding was requested but {} of the material's nuclides were \
+        "self-shielding was requested but {} of the material's nuclides were \
          left unshielded, so their rates are the dilute ones: {}",
         missed.len(),
         missed.join(", ")
@@ -5729,7 +5729,7 @@ pub fn apply_coupled_branching(
                 d.libraries.get(n).cloned()
             })
         {
-            eprintln!("{warning}");
+            yamc_nuclide::output::warn(warning);
         }
     }
     Ok((folded_chain, report))

@@ -36,8 +36,6 @@ TRANSPORT_ONLY = [
     "Sphere",
     "Tabulated",
     "Tally",
-    "create_test_reaction_product",
-    "sample_scatter_cosine",
 ]
 
 # The stdlib imports the module-property shim needs. They are attributes of the
@@ -69,7 +67,7 @@ SOURCES_TRANSPORT_ONLY = [
 # Methods yani-python compiles out without its `transport` feature.
 METHODS_TRANSPORT_ONLY = [
     ("Material", "mean_free_path_neutron"),
-    ("Material", "nuclide_ptr_addr"),
+    ("Material", "_nuclide_ptr_addr"),
     ("Material", "sample_distance_to_collision"),
     ("Material", "sample_interacting_nuclide"),
     ("Material", "unified_energy_grid_neutron"),
