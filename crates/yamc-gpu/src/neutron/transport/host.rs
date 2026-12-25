@@ -13,7 +13,7 @@ use cubecl::prelude::*;
 // shared `unpack_tally_outputs` helper are in scope. The full
 // explicit list would be ~40 imports; the glob matches the close
 // coupling between the host driver and the kernel it launches.
-use super::kernel::{PAUSE_F64S, PAUSE_U32S};
+use super::kernel::{BANK_SLOTS_PER_STEP, PAUSE_F64S, PAUSE_U32S};
 use super::*;
 use crate::common::geometry::bvh_cell_finding::build_and_flatten_bvh;
 use crate::common::tallies::TallyVarianceMode;
@@ -1213,7 +1213,20 @@ pub fn run_multi_cell_transport(
     // size-1 bank when the first two are off would turn a rare spill into a
     // hard overflow error. A caller whose path cannot use banked neutrons still
     // asks for 1 and pays nothing.
-    let bank_capacity = photon_bank_capacity.max(1);
+    //
+    // Under weight windows a history's split copies bank for themselves, with no
+    // bound per source neutron worth allocating. There the histories pause when
+    // the bank is nearly full and it is emptied between dispatches, so it need
+    // only hold what the threads bank from one dispatch to the next.
+    let resumable = vr.params[crate::neutron::variance_reduction::VR_WW_ON] != 0.0;
+    let drains = resumable && (coupled.coupled_enabled[0] != 0 || fission_bank.enabled[0] != 0);
+    let mut bank_capacity = photon_bank_capacity.max(1);
+    let mut bank_reserve = 0;
+    if drains {
+        let threads = crate::common::dispatch_slices::Relay::new(n).threads();
+        bank_reserve = threads * BANK_SLOTS_PER_STEP as usize;
+        bank_capacity = bank_capacity.max(2 * bank_reserve);
+    }
     let coupled_enabled_h =
         client.create_from_slice(bytemuck::cast_slice(&coupled.coupled_enabled));
     let fission_bank_enabled_h =
@@ -1349,7 +1362,7 @@ pub fn run_multi_cell_transport(
     // bank stride. Written by the kernel at each fission reservation.
     let bank_source_idx_z = vec![0u32; bank_capacity];
     let bank_source_idx_h = client.create_from_slice(bytemuck::cast_slice(&bank_source_idx_z));
-    let bank_count_h = client.create_from_slice(bytemuck::cast_slice(&[0u64]));
+    let mut bank_count_h = client.create_from_slice(bytemuck::cast_slice(&[0u64]));
     let bank_overflow_h = client.create_from_slice(bytemuck::cast_slice(&[0u64]));
     // Lost-particle diagnostics: one u64 atomic counter plus a
     // small stride-packed record buffer. Both are zero-initialised per launch,
@@ -1458,7 +1471,6 @@ pub fn run_multi_cell_transport(
     // Under weight windows no slice is small enough: one history alone may fly
     // for longer than the watchdog allows. There each dispatch is limited in
     // steps instead, and `Relay` hands its paused histories to the next.
-    let resumable = vr.params[crate::neutron::variance_reduction::VR_WW_ON] != 0.0;
     let mut slices = crate::common::dispatch_slices::DispatchSlices::new(
         &crate::common::dispatch_slices::NEUTRON_SLICE,
         n,
@@ -1469,6 +1481,23 @@ pub fn run_multi_cell_transport(
     let paused_u_len = (threads * PAUSE_U32S).max(1);
     let paused_f_h = client.empty(paused_f_len * std::mem::size_of::<f64>());
     let paused_u_h = client.empty(paused_u_len * std::mem::size_of::<u32>());
+    // What the bank held each time it was emptied, and which source each
+    // record came from.
+    let mut photon_bank = PhotonBankResult::default();
+    let mut bank_source_idx: Vec<u32> = Vec::new();
+    let mut read_bank = |count_h: &cubecl::server::Handle| {
+        read_particle_bank(
+            &client,
+            count_h,
+            &bank_overflow_h,
+            &bank_f64_h,
+            &bank_u32_h,
+            variance.uses_src_acc().then_some(&bank_source_idx_h),
+            bank_capacity,
+            &mut photon_bank,
+            &mut bank_source_idx,
+        );
+    };
     loop {
         let (range, len) = if resumable {
             match relay.next_dispatch() {
@@ -1755,6 +1784,15 @@ pub fn run_multi_cell_transport(
             relay.record(elapsed, |history| {
                 status[history] == crate::neutron::variance_reduction::HISTORY_PAUSED
             });
+            if drains {
+                let count = client.read_one(bank_count_h.clone()).unwrap();
+                let count = bytemuck::cast_slice::<u8, u64>(&count)[0] as usize;
+                // Half way to the fill at which the histories pause.
+                if 2 * count > bank_capacity - bank_reserve {
+                    read_bank(&bank_count_h);
+                    bank_count_h = client.create_from_slice(bytemuck::cast_slice(&[0u64]));
+                }
+            }
         } else {
             slices.record(len, elapsed);
         }
@@ -1796,48 +1834,7 @@ pub fn run_multi_cell_transport(
     } else {
         Vec::new()
     };
-    // Read back the device particle bank: coupled photons (S4b), fission
-    // progeny and (n,xn) spills share it. Overflow > 0 is a hard error per the
-    // particle_bank contract -- never a silent drop.
-    //
-    // The RECORDS are only fetched when something was actually banked. Every
-    // neutron run allocates a real bank (an (n,xn) spill can happen on any of
-    // them), and copying a `bank_capacity`-sized pair of arrays back per launch
-    // would cost more than the spill it is there to catch: on a neutron-only
-    // run the bank is normally untouched, so this is the difference between two
-    // 8-byte counter reads and ~10 MB of transfer.
-    let photon_bank = {
-        let count = bytemuck::cast_slice::<u8, u64>(&client.read_one(bank_count_h).unwrap())[0];
-        let overflow =
-            bytemuck::cast_slice::<u8, u64>(&client.read_one(bank_overflow_h).unwrap())[0];
-        assert_eq!(
-            overflow, 0,
-            "device particle bank overflowed by {overflow} (capacity {bank_capacity}, \
-             {count} reservations) -- raise the bank capacity. Silent drop is \
-             forbidden by the particle_bank contract."
-        );
-        let (bank_f64, bank_u32) = if count == 0 {
-            (Vec::new(), Vec::new())
-        } else {
-            (
-                bytemuck::cast_slice::<u8, f64>(&client.read_one(bank_f64_h).unwrap()).to_vec(),
-                bytemuck::cast_slice::<u8, u32>(&client.read_one(bank_u32_h).unwrap()).to_vec(),
-            )
-        };
-        PhotonBankResult {
-            count,
-            overflow,
-            bank_f64,
-            bank_u32,
-        }
-    };
-
-    // Only meaningful, and only fetched, alongside actual banked records.
-    let bank_source_idx = if uses_src_acc && photon_bank.count > 0 {
-        bytemuck::cast_slice::<u8, u32>(&client.read_one(bank_source_idx_h).unwrap()).to_vec()
-    } else {
-        Vec::new()
-    };
+    read_bank(&bank_count_h);
 
     let lost = {
         let count = bytemuck::cast_slice::<u8, u64>(&client.read_one(lost_count_h).unwrap())[0];
@@ -1978,6 +1975,56 @@ fn pack_watt_ab_interleaved(watt_a: &[f64], watt_b: &[f64]) -> Vec<f64> {
 }
 
 // ----------------------------- Tests -----------------------------
+
+/// Append what the device particle bank holds to `bank` and `source_idx`:
+/// coupled photons, fission progeny and (n,xn) spills share it. An overflow is
+/// a hard error, never a silent drop.
+///
+/// The records are only fetched when something was banked. Every neutron run
+/// allocates a real bank (an (n,xn) spill can happen on any of them), and
+/// copying a `capacity`-sized pair of arrays back per launch would cost more
+/// than the spill it is there to catch. `source_idx_h` is given when the launch
+/// keeps per-source tallies, the only ones that read it.
+#[cfg(not(target_os = "macos"))]
+#[allow(clippy::too_many_arguments)]
+fn read_particle_bank(
+    client: &crate::Client,
+    count_h: &cubecl::server::Handle,
+    overflow_h: &cubecl::server::Handle,
+    f64_h: &cubecl::server::Handle,
+    u32_h: &cubecl::server::Handle,
+    source_idx_h: Option<&cubecl::server::Handle>,
+    capacity: usize,
+    bank: &mut PhotonBankResult,
+    source_idx: &mut Vec<u32>,
+) {
+    use crate::common::particle_bank::{BANK_F64_STRIDE, BANK_U32_STRIDE};
+    let word = |h: &cubecl::server::Handle| {
+        bytemuck::cast_slice::<u8, u64>(&client.read_one(h.clone()).unwrap())[0]
+    };
+    let (count, overflow) = (word(count_h), word(overflow_h));
+    assert_eq!(
+        overflow, 0,
+        "device particle bank overflowed by {overflow} (capacity {capacity}, \
+         {count} reservations) -- raise the bank capacity. Silent drop is \
+         forbidden by the particle_bank contract."
+    );
+    if count == 0 {
+        return;
+    }
+    let n = count as usize;
+    let f64s = client.read_one(f64_h.clone()).unwrap();
+    bank.bank_f64
+        .extend_from_slice(&bytemuck::cast_slice(&f64s)[..n * BANK_F64_STRIDE]);
+    let u32s = client.read_one(u32_h.clone()).unwrap();
+    bank.bank_u32
+        .extend_from_slice(&bytemuck::cast_slice(&u32s)[..n * BANK_U32_STRIDE]);
+    if let Some(h) = source_idx_h {
+        let idx = client.read_one(h.clone()).unwrap();
+        source_idx.extend_from_slice(&bytemuck::cast_slice(&idx)[..n]);
+    }
+    bank.count += count;
+}
 
 #[cfg(test)]
 mod tests {
