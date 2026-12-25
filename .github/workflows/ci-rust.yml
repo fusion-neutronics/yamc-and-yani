@@ -126,6 +126,13 @@ jobs:
       - name: clippy (benches)
         if: runner.os == 'Linux'
         run: cargo clippy --workspace --benches -- -D warnings
+      # The builds the workspace-wide lint does not reach.
+      - name: clippy (wasm), and yamc without arrow
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo clippy --target wasm32-unknown-unknown -p yamc --no-default-features --features wasm --lib -- -D warnings
+          cargo check -p yamc --no-default-features
       # The cache below is keyed on the release latest.json names, so
       # a new release starts from a fresh cache rather than restoring
       # the files of the old one.
