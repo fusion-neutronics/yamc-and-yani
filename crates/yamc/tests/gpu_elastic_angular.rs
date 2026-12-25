@@ -137,7 +137,7 @@ fn gpu_elastic_angular_pb208_sphere_matches_cpu() {
     assert!(
         r_large < 12.0,
         "Pb208 r=20 GPU/CPU flux ratio {r_large:.3} >= 12 -- \
-         elastic angular distribution likely missing again \
-         (pre-fix was 18.5×)"
+         elastic angular distribution likely not sampled \
+         (isotropic elastic gives 18.5×)"
     );
 }

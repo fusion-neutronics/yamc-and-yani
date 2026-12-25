@@ -2634,7 +2634,7 @@ fn spill_bounded_mem_safe_max(total_out_len: usize, max_steps: u32, n_tallies: u
 /// a `max_runtime` overshoot of up to one chunk is expected (documented).
 ///
 /// Usage mirrors the existing loops so a capped, budget-free run is
-/// byte-identical to before (same chunk count, same `launch_idx * chunk` seed
+/// a plain loop over the chunks (same chunk count, same `launch_idx * chunk` seed
 /// band): `next()` at the top yields `(launch_idx, launch_n)` or `None` when
 /// the particle cap is reached; `hit_time_budget()` at the bottom (after the
 /// grand accumulators have folded this chunk) reports whether the wall-time
@@ -5798,7 +5798,7 @@ fn run_kernel_path(
 }
 
 /// Shared neutron-kernel launch. The single `coupled` + `photon_bank_capacity`
-/// pair selects coupled-off (neutron-only, byte-identical to today) or
+/// pair selects coupled-off (neutron-only) or
 /// coupled-on (secondary photon emission). Both callers route through here so
 /// the ~100-argument `run_multi_cell_transport` call lives in exactly one
 /// place.

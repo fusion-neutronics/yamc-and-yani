@@ -64,7 +64,7 @@ fn the_gpu_extractor_finds_the_relabelled_temperature() {
     assert_eq!(
         material.nuclide_data["H1"].loaded_temperatures,
         vec!["294".to_string()],
-        "expected the narrow load that creates the bug"
+        "expected the narrow load this test starts from"
     );
     assert_eq!(
         material.temperature(),

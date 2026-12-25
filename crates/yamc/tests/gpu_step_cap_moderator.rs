@@ -128,7 +128,7 @@ fn gpu_h2_flux_matches_cpu_with_default_step_cap() {
     assert!(
         (0.98..1.02).contains(&ratio),
         "H2 GPU/CPU flux ratio {ratio:.4} outside [0.98, 1.02] with the \
-         default step cap -- the GPU step-cap truncation regression may be back"
+         default step cap -- the GPU step cap may be truncating histories"
     );
 }
 
@@ -168,7 +168,7 @@ fn gpu_h2_low_step_cap_is_refused() {
         Err(other) => panic!("expected HistoriesTruncated, got {other}"),
         Ok(_) => panic!(
             "expected the 1000-step cap to truncate H2 histories and fail the run \
-             (historically ~10% of the flux was lost); it ran to completion instead"
+             (~10% of the flux would be lost); it ran to completion instead"
         ),
     }
 }

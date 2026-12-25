@@ -117,7 +117,7 @@ fn gpu_evaporation_c12_matches_cpu() {
     assert!(
         (0.85..1.15).contains(&ratio),
         "C12 r=10 GPU/CPU flux ratio {ratio:.3} outside [0.85, 1.15] -- \
-         Evaporation E_out sampler may have regressed (pre-fix used \
-         closed-form Q-value fallback for MT 28 / MT 91)"
+         Evaporation E_out sampler may have regressed to the \
+         closed-form Q-value fallback for MT 28 / MT 91"
     );
 }

@@ -130,7 +130,7 @@ fn iron_gas_matches_the_hand_calculation() {
         let got = gas[n][1];
         assert!(
             (got - expected).abs() < 1.0,
-            "{n}: {got} appm, the issue has {expected}"
+            "{n}: {got} appm, expected {expected}"
         );
     }
     // Stable gas does not move over the cooling day.

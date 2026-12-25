@@ -121,7 +121,7 @@ fn a_relabelled_material_still_activates() {
     assert_eq!(
         relabelled.nuclide_data["Fe56"].loaded_temperatures,
         vec!["294".to_string()],
-        "expected the narrow load that creates the bug"
+        "expected the narrow load this test starts from"
     );
 
     let hot = fraction_remaining(&relabelled, chain);

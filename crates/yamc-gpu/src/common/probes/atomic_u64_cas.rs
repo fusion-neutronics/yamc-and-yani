@@ -110,7 +110,7 @@ mod tests {
         if !supports_u64_atomic(&ctx) {
             println!(
                 "u64 atomic ops not supported on this adapter ({}). \
-                 Phase D will need per-thread tally buffers + a reduction kernel.",
+                 tallies will need per-thread tally buffers + a reduction kernel.",
                 ctx.adapter_info()
             );
             return;

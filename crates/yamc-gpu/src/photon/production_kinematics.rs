@@ -1286,7 +1286,7 @@ mod tests {
             .iter()
             .all(|&k| k != PHOTON_EOUT_KIND_NONE));
         println!(
-            "Fe56 S3 buffers: n_product={}, discrete={n_disc}, continuous={n_ct} (n_continuous={}); angle + ct slots match source",
+            "Fe56 photon buffers: n_product={}, discrete={n_disc}, continuous={n_ct} (n_continuous={}); angle + ct slots match source",
             pp.n_product, pp.n_continuous
         );
     }

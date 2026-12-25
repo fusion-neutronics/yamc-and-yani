@@ -271,9 +271,8 @@ fn nuclide_columns_are_the_parsed_tables_own_numbers() {
     }
 
     // The grids are their own section, one row per temperature. The
-    // rule they are ordered by is unchanged and still asserted, because it is
-    // the order the published files are in even though nothing zips them
-    // positionally any more.
+    // rule they are ordered by is asserted because it is the order the
+    // published files are in, though nothing zips them positionally.
     yamc_convert::nuclide::write_energy(&data, dir.path()).expect("energy.arrow is written");
     let energy = section(dir.path(), "energy.arrow");
     let energy_temperatures: Vec<String> = (0..energy.num_rows())
