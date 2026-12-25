@@ -1,5 +1,6 @@
-//! The flattened correlated angle-energy sampler must reproduce the
-//! reference `CorrelatedAngleEnergy::sample` it was derived from.
+//! The flattened correlated angle-energy sampler must give the same
+//! distribution as `CorrelatedAngleEnergy::sample`, which works from the tables
+//! as they are read and follows the ENDF File 6 rule directly.
 //!
 //! The CPU transport samples continuum inelastic through the GPU-shared FLAT
 //! path (`InelasticFlatCache` -> `sample_correlated_angle_energy`), not through
@@ -68,8 +69,7 @@ fn flat_correlated_sampler_matches_the_reference_implementation() {
     let reaction = nuclide.reactions[ti].get(&MT).expect("MT 91");
     let awr = nuclide.atomic_weight_ratio.expect("awr");
 
-    // Reference: the standalone CorrelatedAngleEnergy sampler, which is a
-    // direct port of OpenMC's `CorrelatedAngleEnergy::sample`.
+    // Reference: `CorrelatedAngleEnergy::sample`, on the tables as read.
     let correlated = reaction
         .products
         .iter()
