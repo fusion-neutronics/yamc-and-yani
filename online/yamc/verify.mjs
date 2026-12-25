@@ -38,7 +38,7 @@ const check = (cond, msg, detail = "") => (cond ? ok(msg) : fail(`${msg}${detail
 const args = process.argv.slice(2);
 
 // -- What to cite, without a browser ------------------------------------------
-// The references are core's (credits.rs), so this checks their shape and the
+// The references are the library's (credits.rs), so this checks their shape and the
 // page's use of them, not their text.
 check(Object.keys(CREDITS).join(",") === "endf-b8.1,jeff-4.0,jendl-5.0,tendl-2025,tendl-2017,fendl-3.2d,irdff-ii,ukdd-2012,ukdd-2020,ukfy-4.2",
   "a credit for every hosted library keyword", Object.keys(CREDITS).join(","));
@@ -421,9 +421,8 @@ try {
   // that no cell fills. Every neutron that reaches the gap is lost, and
   // transport stops with a Rust panic ("Maximum lost particles exceeded").
   // pyo3 turns the panic into PanicException, and the interpreter carries on.
-  // Until core#396 a zero direction vector was the trigger, and until the
-  // source check before transport a source outside the sphere; both raise
-  // ValueError now. If core comes to raise an ordinary exception for lost
+  // A zero direction vector or a source outside the sphere will not do as the
+  // trigger: both raise ValueError. If yamc comes to raise an ordinary exception for lost
   // particles too, this needs another input that panics.
   //
   // 100 histories, not the example's run to convergence. The first panic

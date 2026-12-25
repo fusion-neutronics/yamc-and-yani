@@ -63,7 +63,7 @@ pip install -e packages/yamc
 
 ### Check which build is installed
 
-`yamc.__version__` is the installed `yamc` version. `yamc.__commit__` is the full git hash of the core commit the extension was built from, and `yamc.__commit_dirty__` is `True` if tracked files differed from that commit when it was built. Both are `None` for a build made outside a git checkout.
+`yamc.__version__` is the installed `yamc` version. `yamc.__commit__` is the full git hash of the commit the extension was built from, and `yamc.__commit_dirty__` is `True` if tracked files differed from that commit when it was built. Both are `None` for a build made outside a git checkout.
 
 ```bash
 python -c "import yamc; print(yamc.__version__, yamc.__commit__, yamc.__commit_dirty__)"

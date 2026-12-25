@@ -783,7 +783,7 @@ pub struct Provenance {
     pub created_utc: String,
     /// What wrote the directory, recorded as `converter` in every
     /// `provenance.json` and the manifest: the package and version that ran
-    /// the conversion and the core commit it was built from, such as
+    /// the conversion and the commit it was built from, such as
     /// `"yani-python 0.22.1 (core 250c439e...)"`. Supplied by the caller,
     /// since only the binding knows the commit it was compiled from.
     pub converter: String,

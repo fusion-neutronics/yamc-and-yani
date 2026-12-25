@@ -1,4 +1,4 @@
-"""with_source_strength and TallyResult.units / to (core#710).
+"""with_source_strength and TallyResult.units / to.
 
 A Li6 sphere under a 1 MeV point source, tallied in its one cell (which has
 a volume) and on a mesh, so every conversion has a volume to divide by.

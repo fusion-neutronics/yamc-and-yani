@@ -20,7 +20,7 @@ name: Commit authors
 # unverified text that anyone can write anything into. They are complements: one
 # says the commit is pugwash78's, the other says it claims nobody else.
 #
-# This file is kept byte-identical across the fusion-neutronics repositories
+# This file is kept byte-identical across the repositories
 # that use it, so it is written to name no repository but the one the miss
 # happened in.
 #

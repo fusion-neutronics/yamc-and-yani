@@ -1487,7 +1487,7 @@ impl PyTransportResults {
     /// data origin was unreachable and the newest complete cached release was
     /// used; always False for a local folder) and ``converters``
     /// (every build that wrote the release's files, as its manifest lists
-    /// them: the package, its version and the core commit it was compiled
+    /// them: the package, its version and the commit it was compiled
     /// from, e.g. ``["yani-python 0.22.1 (core 250c439e...)"]``; empty for a
     /// release published before releases recorded them), ``citations`` (what
     /// to cite for the library's data: a list of dicts with ``reference`` and

@@ -5,8 +5,8 @@ and against measurement where an open benchmark exists. Each release's results
 are graded and published, and every result can be inspected, plotted against
 its references, on the verification and validation site:
 
-**[The verification and validation site](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/)**,
-built from [the benchmarks repository](https://github.com/fusion-neutronics/yamc-and-yani-verification-and-validation)
+**[The verification and validation site](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/)**,
+built from [the benchmarks repository](https://github.com/fusion-energy/yamc-and-yani-verification-and-validation)
 and the records attached to each release.
 
 The models, OpenMC's results and the grading live in that repository; the code
@@ -17,13 +17,13 @@ yamc's API is checked against the benchmarks in the same pull request.
 
 | benchmark | what it tests | compared with |
 | --- | --- | --- |
-| [Neutron sphere](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/neutron/sphere.html), [broomstick](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/neutron/broomstick.html) | neutron transport, nuclide by nuclide, flux and reaction-rate spectra | OpenMC |
-| [Photon sphere](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/photon/sphere.html), [broomstick](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/photon/broomstick.html) | photon transport, element by element | OpenMC |
-| [Secondary-photon sphere](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/secondary-photon/sphere.html), [broomstick](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/secondary-photon/broomstick.html) | photons made by neutron reactions | OpenMC |
-| [Decay-photon sphere](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/decay-photon/sphere.html), [broomstick](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/decay-photon/broomstick.html) | D1S decay photons | OpenMC |
-| [Multimaterial slab](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/neutron/multimaterial-slab.html), [tokamak](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/neutron/tokamak.html) | geometry, several materials, cell tallies | OpenMC |
-| [Flux-driven](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/transmutation/material-flux-spectrum.html) and [transport-coupled depletion](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/transmutation/material-reaction-rate.html) | transmutation | OpenMC |
-| [OKTAVIAN aluminium](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/oktavian/al27.html) and [manganese](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/oktavian/mn55.html) spheres | leakage spectra from a 14 MeV source | measurement |
+| [Neutron sphere](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/neutron/sphere.html), [broomstick](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/neutron/broomstick.html) | neutron transport, nuclide by nuclide, flux and reaction-rate spectra | OpenMC |
+| [Photon sphere](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/photon/sphere.html), [broomstick](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/photon/broomstick.html) | photon transport, element by element | OpenMC |
+| [Secondary-photon sphere](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/secondary-photon/sphere.html), [broomstick](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/secondary-photon/broomstick.html) | photons made by neutron reactions | OpenMC |
+| [Decay-photon sphere](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/decay-photon/sphere.html), [broomstick](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/decay-photon/broomstick.html) | D1S decay photons | OpenMC |
+| [Multimaterial slab](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/neutron/multimaterial-slab.html), [tokamak](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/neutron/tokamak.html) | geometry, several materials, cell tallies | OpenMC |
+| [Flux-driven](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/transmutation/material-flux-spectrum.html) and [transport-coupled depletion](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/transmutation/material-reaction-rate.html) | transmutation | OpenMC |
+| [OKTAVIAN aluminium](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/oktavian/al27.html) and [manganese](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/oktavian/mn55.html) spheres | leakage spectra from a 14 MeV source | measurement |
 
 A transport result is graded by χ² per bin against OpenMC's, with both codes'
 statistical uncertainties, so the same bands hold at any particle count:

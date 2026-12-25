@@ -119,10 +119,9 @@ All three run the page end to end and agree on the answer to the last digit
 
 WebKit only started running it recently. It used to reject the solver outright
 -- *"WebAssembly.Module doesn't parse … relaxed simd instructions not
-supported"* -- which was core's dependency rather than this page: `pulp` emitted
+supported"* -- which was the solver's dependency rather than this page: `pulp` emitted
 relaxed SIMD for wasm32 whether or not anything called it, and validation is
-module-wide. Fixed in core by fusion-neutronics/core#464 and picked up here by
-re-vendoring. Safari on macOS is still untested; the WebKit here is the Linux
+module-wide. The solver no longer emits it. Safari on macOS is still untested; the WebKit here is the Linux
 build of the same engine, so it is indicative rather than conclusive.
 
 ## Nuclear data
@@ -134,7 +133,7 @@ up front rather than showing an open-ended spinner.
 ### Reading from the current release
 
 Every library on the origin is published as immutable release folders and one
-mutable pointer (fusion-neutronics/core#309), the layout the `yani` wheel reads:
+mutable pointer, the layout the `yani` wheel reads:
 
 ```
 <keyword>/latest.json                     which release is current
@@ -147,7 +146,7 @@ Per library and once per session, the page reads `latest.json`, then the
 manifest it names, checked against the size and sha256 the pointer gives, and
 fetches every file from under that release's folder. A whole file is checked
 against its manifest line. A byte range is checked per record batch against the
-sha256 the index entry carries (fusion-neutronics/core#323), where it carries
+sha256 the index entry carries, where it carries
 one, since the manifest's hash covers only the whole object. Bytes that differ
 stop the run rather than being solved. The checking is WebCrypto's
 `crypto.subtle`, which only a secure context has: https, `file://` and
@@ -156,7 +155,7 @@ than reading data it cannot check.
 
 `latest.json` is asked for with a `release-check` query naming the one-hour
 window the request is made in (the time in seconds divided by 3600, rounded
-down), as core's clients ask for it. The CDN edge keys its cache on the query
+down), as the wheels' clients ask for it. The CDN edge keys its cache on the query
 string, so every request of one window is one URL, which the edge answers from
 one read of the origin, and the next window is a URL it has not seen, which the
 origin answers. A copy of the pointer at the edge can otherwise outlive the
@@ -276,7 +275,7 @@ the whole-file path gives at that temperature. The same setup through the wheel
 at 294 K gives 4.43825873407959e14 Bq against the page's 4.43825873407960e14,
 which is the last bit.
 
-On yani-core-0.21.3 and core's current fixtures (release 2026-10-12.1) the same
+On yani-core-0.21.3 and the current fixtures (release 2026-10-12.1) the same
 check reads **6.9 MB across 216 range requests where the whole files are
 212.7 MB**, over 24 nuclides, and answers 2.453e14 Bq and 8.507e3 Gy/h. The
 same setup through the wheel (yani-core 0.21.3, on the same fixture files) gave
@@ -362,7 +361,7 @@ again. The drop-the-swallowed-batch path exists for a layout that does not
 hold: it is reachable only from the synthetic fixture, which is why that fixture
 builds the case.
 
-The fixtures are the published objects, so they carry both indexes: core's
+The fixtures are the published objects, so they carry both indexes:
 `scripts/fetch_test_fixtures.py` downloads each nuclide's `version.json`,
 `nuclide.arrow`, `energy.arrow` and `reactions.arrow` as the origin serves them,
 into `~/.cache/yamc` with symlinks under `crates/yamc/tests`. A cache from
@@ -400,7 +399,7 @@ page fetches a library's `fission_yields.arrow` whole, and UKFY-4.2's is 131 MB.
 
 Which library publishes which part, and what to cite for each, is one table,
 `src/libraries.js`, which `app.js`, `python.js` and `verify.mjs` all read. The
-credits are core's (`crates/yamc-nuclide/src/storage/credits.rs`), copied, so a
+credits are the library's (`crates/yamc-nuclide/src/storage/credits.rs`), copied, so a
 reference that changes there changes here too. Under the dropdowns the page
 lists what to cite for the libraries chosen, each library's option carries its
 citation as hover text, and the generated Python carries the list as comments.
@@ -505,7 +504,7 @@ Des. 89 (2014) 1380) was not to hand. The HCLL breeder zone counts only its
 zone, so its steel is low.
 
 The source is `yamc.sources.tokamak_source` with that shape, in H mode, with the
-profile parameters of core's `examples/python/tokamak_plasma_source.py` (after
+profile parameters of `examples/python/tokamak_plasma_source.py` (after
 Fausser et al., Fusion Eng. Des. 87 (2012) 787), a Shafranov shift of
 44.789 cm (the example's 0.44789 is the same shift in metres, and
 `tokamak_source` takes centimetres) and 50:50 D-T fuel: 3516 ring
@@ -819,7 +818,7 @@ does here: move a pulse, add a cooldown, run again. `node bench-solve.mjs
 The material is rebuilt only when something about it changed. That reads like a
 micro-optimisation and is not: the solver decodes each nuclide's cross sections
 into the material it was handed and keeps them there, and the cache behind that
-holds only weak references (fusion-neutronics/core#588), so a rebuilt material
+holds only weak references, so a rebuilt material
 is an empty one and the next solve re-decodes the lot. Rebuilding on every run,
 which is what this did, threw that away every time.
 
@@ -854,18 +853,18 @@ byte-range work rather than anything here, and stays there on yani-core-0.17.0
 at one temperature: 598 ms first, then 80, 73 and 61 ms.
 
 The fixtures still understate the reuse. They carry 21 indexed nuclides where a
-real closure is 462, and core measured the decode at 1.8 s of a 2.3 s call on a
+real closure is 462, and the native solver measured the decode at 1.8 s of a 2.3 s call on a
 ~430-nuclide steel. The bigger the closure, the more of a repeat solve is
 decode, and the more this removes. Against the origin the first solve is the
 fetch: 21 s of the Fe56 run above, against a solve under a second.
 
 Two things that do *not* arrive with a newer solver, and are worth knowing
-before reading core's benchmark table as a promise:
+before reading the native solver's benchmark table as a promise:
 
 - **The parallel findings do not apply.** rayon is a target-gated dependency in
   `yani-transmute` and every parallel site has a sequential wasm arm, because
   the browser has one thread. Findings 5a, 5b, 5c and 4, which are most of
-  core's headline 10.5x and 38x, are simply the sequential code here.
+  the native solver's headline 10.5x and 38x, are simply the sequential code here.
 - **The GIL finding is Python's.** So the wasm-applicable rows are the
   sequential ones, and they are worth about 2x.
 
@@ -1003,8 +1002,8 @@ Firefox and WebKit last ran the page end to end on the solver vendored before
 yani-core-0.11.0, where all three engines agreed to the last digit; only
 Chromium is installed here, so that is what this release was checked against.
 
-`node verify.mjs` is that check; it needs core's fixtures (`YANI_FIXTURES`, or
-core's `fetch_test_fixtures.py`) and skips the form's own run without them. CI
+`node verify.mjs` is that check; it needs the repository's fixtures (`YANI_FIXTURES`, or
+`fetch_test_fixtures.py`) and skips the form's own run without them. CI
 has only what `scripts/fetch-fixtures.mjs` downloads, so there the form solves
 once, in the Python tab's checks, where its numbers are held to the script's
 (see "Checking it" under the Python tab).
@@ -1040,8 +1039,7 @@ preset, the stepped charts sized to the run, and no request for data.
 
 ## The Python tab
 
-An editor that runs `yani` scripts in the page, on Pyodide, beside the form
-(fusion-neutronics/yani-online#38).
+An editor that runs `yani` scripts in the page, on Pyodide, beside the form.
 
 | | |
 | --- | --- |
@@ -1097,7 +1095,7 @@ Emscripten's in-memory filesystem, so reruns fetch nothing. The downloader's
 bar.
 
 The form reads the same release layout with its own fetch (`src/ranges.js` and
-`app.js`, fusion-neutronics/yani-online#40), so the form and the tab read the
+`app.js`), so the form and the tab read the
 same files of the same release.
 
 **Plots.** `show(obj)` draws a plotly figure (with plotly.js inlined from the
@@ -1127,7 +1125,7 @@ the editor (asking first if that would replace code the user wrote).
 
 ```bash
 npm ci
-node build.mjs [--wheel ../core/packages/yani-core/dist/yani_core-...whl]
+node build.mjs [--wheel ../../packages/yani/dist/yani-...whl]
 node scripts/fetch-fixtures.mjs        # once: Fe56, lithium and the chain, 58 MB
 YANI_FIXTURES=.fixtures node verify.mjs
 node serve.mjs                         # http://localhost:8000/, ?data=/fixtures/ for the fixtures
@@ -1146,8 +1144,8 @@ nothing but Pyodide's CDN and PyPI is fetched from another origin. `--live`
 also runs the iron example against the published release and compares it with
 the native wheel's rows, and checks the byte ranges of the release that
 `latest.json` names. With `YANI_FIXTURES=.fixtures` the form's own
-transmutation checks are skipped, as they are in CI, since they need core's
-fixtures in core's layout; the comparison with the script still runs.
+transmutation checks are skipped, as they are in CI, since they need the
+repository's fixtures; the comparison with the script still runs.
 
 Measured here on 2026-10-23 (yani-core 0.21.3 from PyPI, Pyodide 314.0.7,
 Chromium): the first open of the tab starts Python in 2.1 to 2.6 s. The iron

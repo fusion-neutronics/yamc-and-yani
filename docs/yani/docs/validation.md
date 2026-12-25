@@ -5,8 +5,8 @@ release's results are graded against the measurements and against FISPACT-II's
 published results for the same cases, and every case can be inspected, plotted
 against its references, on the verification and validation site:
 
-**[The verification and validation site](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/)**,
-built from [the benchmarks repository](https://github.com/fusion-neutronics/yamc-and-yani-verification-and-validation)
+**[The verification and validation site](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/)**,
+built from [the benchmarks repository](https://github.com/fusion-energy/yamc-and-yani-verification-and-validation)
 and the records attached to each release.
 
 The benchmark data, the other codes' results and the grading live in that
@@ -17,9 +17,9 @@ change to YANI's API is checked against the benchmarks in the same pull request.
 
 | benchmark | what is measured | cases | median difference from the measurement | median difference from FISPACT-II, same data |
 | --- | --- | ---: | ---: | ---: |
-| [FNS decay heat](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/inventory/fns_decay_heat.html) | specific decay heat after a 14 MeV irradiation | 132 | 10.8% | 0.05% |
-| [Effective cross sections](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/inventory/effective_cross_sections.html) | spectrum-averaged cross sections in 23 neutron fields | 365 | 13.3% | 0.28% |
-| [Fission decay heat](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/benchmarks/inventory/fission_decay_heat.html) | decay heat per fission after a burst or a finite irradiation | 13 | 4.3% | none published |
+| [FNS decay heat](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/inventory/fns_decay_heat.html) | specific decay heat after a 14 MeV irradiation | 132 | 10.8% | 0.05% |
+| [Effective cross sections](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/inventory/effective_cross_sections.html) | spectrum-averaged cross sections in 23 neutron fields | 365 | 13.3% | 0.28% |
+| [Fission decay heat](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/benchmarks/inventory/fission_decay_heat.html) | decay heat per fission after a burst or a finite irradiation | 13 | 4.3% | none published |
 
 A difference is the mean of |ln(YANI/reference)| over a case's points, as a
 percentage; the table gives the median over the cases. These are from a

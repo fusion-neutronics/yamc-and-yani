@@ -9622,7 +9622,7 @@ class TransportResults:
         data origin was unreachable and the newest complete cached release was
         used; always False for a local folder) and ``converters``
         (every build that wrote the release's files, as its manifest lists
-        them: the package, its version and the core commit it was compiled
+        them: the package, its version and the commit it was compiled
         from, e.g. ``["yani-python 0.22.1 (core 250c439e...)"]``; empty for a
         release published before releases recorded them), ``citations`` (what
         to cite for the library's data: a list of dicts with ``reference`` and
@@ -11448,11 +11448,11 @@ def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing
     
     Running it again resumes: finished folders are kept and only the rest are
     converted. A folder holds one library built by one build of this package:
-    the same version compiled from the same core commit.
+    the same version compiled from the same commit.
     
     The build is recorded in the release. ``manifest.json`` carries
     ``provenance.builder`` (``"yani-python <version>"``),
-    ``provenance.builder_commit`` (the core commit this extension was compiled
+    ``provenance.builder_commit`` (the commit this extension was compiled
     from, :data:`__commit__`) and ``provenance.builder_dirty``
     (:data:`__commit_dirty__`), both ``null`` when it was built outside a git
     checkout, beside ``provenance.njoy``. Every ``version.json`` and

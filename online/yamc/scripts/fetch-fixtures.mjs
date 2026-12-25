@@ -1,12 +1,12 @@
-// Download the nuclear data verify.mjs runs against, into the layout core's
-// fixtures use (`<dir>/<Name>.arrow/<section>`, neutron nuclides and photon
+// Download the nuclear data verify.mjs runs against, into the layout the
+// repository's fixtures use (`<dir>/<Name>.arrow/<section>`, neutron nuclides and photon
 // elements side by side), with the transmutation chain's subsections under
 // `<dir>/transmutation/<subsection>.arrow/<section>`.
 //
 //   node scripts/fetch-fixtures.mjs [dir]      (default: .fixtures)
 //
 // For CI, which has no fixtures until it fetches them, and locally for what the repository's fixtures
-// lack (photon data for H and O, H3, He3, the chain): serve.mjs reads core's
+// lack (photon data for H and O, H3, He3, the chain): serve.mjs reads those
 // fixtures first and .fixtures/ second. These are the objects of the current
 // published release, byte for byte, each checked against the release
 // manifest's sha256.
@@ -49,7 +49,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   };
   // The CDN caches latest.json, and can go on serving a pointer to a release
   // that has since been deleted. A query string it has not seen is answered
-  // by the origin, as core's scripts/fetch_test_fixtures.py asks. The
+  // by the origin, as scripts/fetch_test_fixtures.py asks. The
   // release's own files never change, so they are fetched as published.
   // YAMC_FIXTURES_RELEASE names a staged release instead, uploaded before
   // latest.json names it, as that script reads it (empty counts as unset).
