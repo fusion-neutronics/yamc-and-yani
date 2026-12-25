@@ -1976,47 +1976,6 @@ fn pack_watt_ab_interleaved(watt_a: &[f64], watt_b: &[f64]) -> Vec<f64> {
 
 // ----------------------------- Tests -----------------------------
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pack_watt_ab_interleaves_pairs() {
-        let ab = pack_watt_ab_interleaved(&[1.0, 2.0, 3.0], &[10.0, 20.0, 30.0]);
-        assert_eq!(ab, vec![1.0, 10.0, 2.0, 20.0, 3.0, 30.0]);
-    }
-
-    #[test]
-    fn pack_mat_f64_meta_places_each_scalar_at_its_column() {
-        // Two materials; verify stride and that each scalar lands at its
-        // COL_* offset (robust to the actual column numbering).
-        let meta = pack_mat_f64_meta(&[1.0, 2.0], &[300.0, 600.0], &[0.1, 0.2], &[0.3, 0.4]);
-        let cols = MAT_F64_COLS as usize;
-        assert_eq!(meta.len(), 2 * cols);
-        assert_eq!(meta[COL_TARGET_MASS as usize], 1.0);
-        assert_eq!(meta[COL_TEMPERATURE_K as usize], 300.0);
-        assert_eq!(meta[COL_FISSION_A as usize], 0.1);
-        assert_eq!(meta[COL_FISSION_B as usize], 0.3);
-        // The URR-atom-density column is a dead slot now: it must
-        // stay zero so the kernel never reads a stale per-material value.
-        assert_eq!(meta[COL_URR_ATOM_DENSITY as usize], 0.0);
-        assert_eq!(meta[cols + COL_TARGET_MASS as usize], 2.0);
-        assert_eq!(meta[cols + COL_URR_ATOM_DENSITY as usize], 0.0);
-    }
-
-    #[test]
-    fn pack_mt_slot_u32_meta_strides_and_places_columns() {
-        let z = [0u32, 0u32];
-        let meta = pack_mt_slot_u32_meta(&[7, 8], &z, &z, &z, &z, &z, &z, &z, &z, &z, &[3, 4]);
-        let cols = MT_SLOT_U32_COLS as usize;
-        assert_eq!(meta.len(), 2 * cols);
-        assert_eq!(meta[COL_EOUT_KIND as usize], 7);
-        assert_eq!(meta[COL_WATT_N_ENERGIES as usize], 3);
-        assert_eq!(meta[cols + COL_EOUT_KIND as usize], 8);
-        assert_eq!(meta[cols + COL_WATT_N_ENERGIES as usize], 4);
-    }
-}
-
 /// Append what the device particle bank holds to `bank` and `source_idx`:
 /// coupled photons, fission progeny and (n,xn) spills share it. An overflow is
 /// a hard error, never a silent drop.
@@ -2065,4 +2024,45 @@ fn read_particle_bank(
         source_idx.extend_from_slice(&bytemuck::cast_slice(&idx)[..n]);
     }
     bank.count += count;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pack_watt_ab_interleaves_pairs() {
+        let ab = pack_watt_ab_interleaved(&[1.0, 2.0, 3.0], &[10.0, 20.0, 30.0]);
+        assert_eq!(ab, vec![1.0, 10.0, 2.0, 20.0, 3.0, 30.0]);
+    }
+
+    #[test]
+    fn pack_mat_f64_meta_places_each_scalar_at_its_column() {
+        // Two materials; verify stride and that each scalar lands at its
+        // COL_* offset (robust to the actual column numbering).
+        let meta = pack_mat_f64_meta(&[1.0, 2.0], &[300.0, 600.0], &[0.1, 0.2], &[0.3, 0.4]);
+        let cols = MAT_F64_COLS as usize;
+        assert_eq!(meta.len(), 2 * cols);
+        assert_eq!(meta[COL_TARGET_MASS as usize], 1.0);
+        assert_eq!(meta[COL_TEMPERATURE_K as usize], 300.0);
+        assert_eq!(meta[COL_FISSION_A as usize], 0.1);
+        assert_eq!(meta[COL_FISSION_B as usize], 0.3);
+        // The URR-atom-density column is a dead slot now: it must
+        // stay zero so the kernel never reads a stale per-material value.
+        assert_eq!(meta[COL_URR_ATOM_DENSITY as usize], 0.0);
+        assert_eq!(meta[cols + COL_TARGET_MASS as usize], 2.0);
+        assert_eq!(meta[cols + COL_URR_ATOM_DENSITY as usize], 0.0);
+    }
+
+    #[test]
+    fn pack_mt_slot_u32_meta_strides_and_places_columns() {
+        let z = [0u32, 0u32];
+        let meta = pack_mt_slot_u32_meta(&[7, 8], &z, &z, &z, &z, &z, &z, &z, &z, &z, &[3, 4]);
+        let cols = MT_SLOT_U32_COLS as usize;
+        assert_eq!(meta.len(), 2 * cols);
+        assert_eq!(meta[COL_EOUT_KIND as usize], 7);
+        assert_eq!(meta[COL_WATT_N_ENERGIES as usize], 3);
+        assert_eq!(meta[cols + COL_EOUT_KIND as usize], 8);
+        assert_eq!(meta[cols + COL_WATT_N_ENERGIES as usize], 4);
+    }
 }

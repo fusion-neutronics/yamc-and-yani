@@ -171,7 +171,7 @@ fn digest(photon: bool, windowed: bool, coupled: bool) -> Option<u64> {
     let (mut model, tally) = model(photon)?;
     if coupled {
         // The neutron run needs photon data for the photons it makes.
-        model.geometry = geometry(true)?;
+        model.geometry = yamc::GeometryKind::Csg(geometry(true)?);
         model.transport_secondary_photons = true;
     }
     if windowed {
