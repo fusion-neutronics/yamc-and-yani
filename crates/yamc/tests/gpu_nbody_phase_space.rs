@@ -118,7 +118,7 @@ fn gpu_nbps_h2_matches_cpu() {
     assert!(
         (0.9..1.1).contains(&ratio),
         "H2 r=20 GPU/CPU flux ratio {ratio:.3} outside [0.9, 1.1] -- \
-         NBodyPhaseSpace E_out sampler may have regressed (pre-fix used \
-         closed-form Q-value fallback for MT 16 (n,2n))"
+         NBodyPhaseSpace E_out sampler may have regressed to the \
+         closed-form Q-value fallback for MT 16 (n,2n)"
     );
 }

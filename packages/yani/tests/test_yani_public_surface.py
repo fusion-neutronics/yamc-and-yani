@@ -116,7 +116,7 @@ def test_the_transmutation_surface_is_intact():
                  "PulseSchedule", "Processing", "NeutronSource", "TransmutationResults",
                  "convert_transmutation", "transmute", "data", "materials", "shapes",
                  "sources"):
-        assert name in yani.__all__, f"yani no longer advertises {name}"
+        assert name in yani.__all__, f"yani does not advertise {name}"
 
 
 def test_the_readback_gate_is_on_this_wheel_too():
@@ -131,7 +131,7 @@ def test_the_readback_gate_is_on_this_wheel_too():
     would quietly drop them from this wheel with every test still green.
     """
     for name in ("read_nuclide_from_arrow", "read_element_from_arrow"):
-        assert name in yani.__all__, f"yani no longer advertises {name}"
+        assert name in yani.__all__, f"yani does not advertise {name}"
 
 
 def test_the_stub_reexports_every_submodule():

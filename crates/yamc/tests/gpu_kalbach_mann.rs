@@ -117,6 +117,6 @@ fn gpu_kalbach_mann_pb208_large_sphere_matches_cpu() {
         (0.85..1.15).contains(&ratio),
         "Pb208 r=20 14 MeV GPU/CPU flux ratio {ratio:.3} outside [0.85, 1.15] -- \
          Kalbach-Mann inelastic continuum sampling may have regressed \
-         (pre-fix was 8.6× from closed-form + isotropic fallback)"
+         (the closed-form + isotropic fallback gives 8.6×)"
     );
 }

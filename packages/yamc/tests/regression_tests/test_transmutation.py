@@ -84,7 +84,7 @@ def run_yamc_transmute(nuclide, with_anything=True):
     # ~3800 chain nuclides (which needs >14 GB of RAM), keeping the test to the
     # few hundred actually reachable.
     reduced = _chain.reduce([nuclide], level=20)
-    # No per-call chain argument any more: export the reduced chain and point
+    # There is no per-call chain argument: export the reduced chain and point
     # the transmutation subsection settings at it.
     tmp_chain = tempfile.mkdtemp(prefix=f"chain_{nuclide}_", suffix=".chain.arrow")
     reduced.to_arrow(tmp_chain)

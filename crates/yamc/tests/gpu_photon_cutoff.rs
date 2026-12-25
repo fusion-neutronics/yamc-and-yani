@@ -169,7 +169,7 @@ fn gpu_photon_cutoff_changes_the_flux() {
         high_cut < 0.75 * default_cut,
         "a 1 MeV cutoff must cut the GPU photon flux well below the 1 keV value \
          (got {high_cut:.6} vs {default_cut:.6}); equal values mean the kernel \
-         is ignoring photon_cutoff_energy again"
+         is ignoring photon_cutoff_energy"
     );
 }
 

@@ -97,7 +97,7 @@ mod tests {
         if !supports_f64_atomic_add(&ctx) {
             println!(
                 "f64 atomic add not supported on this adapter ({}). \
-                 Phase D will need a workaround (CAS loop, atomic u32 halves, \
+                 tallies will need a workaround (CAS loop, atomic u32 halves, \
                  or per-thread tally + reduction).",
                 ctx.adapter_info()
             );

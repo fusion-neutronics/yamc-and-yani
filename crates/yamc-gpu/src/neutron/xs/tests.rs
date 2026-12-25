@@ -842,7 +842,7 @@ fn extracts_mt_16_into_slot_41() {
 /// correctly, so that these channels are sampled as inelastic-branch slots
 /// with weight 1.0 rather than folded into `xs_absorption`.
 #[test]
-fn extracts_slice_f_charged_particle_mts_into_slots_43_to_47() {
+fn extracts_charged_particle_mts_into_slots_43_to_47() {
     // Each entry: (MT, expected slot, distinct flat xs in barns,
     // typical Fe56 Q-value).
     let cases: [(i32, usize, f64, f64); 5] = [
@@ -911,7 +911,7 @@ fn extracts_slice_f_charged_particle_mts_into_slots_43_to_47() {
 /// synthetic nuclide's own absorption value (i.e. `σ_t − σ_e − σ_inelastic`
 /// drops the new MT cleanly) rather than absorbing the 0.5 b.
 #[test]
-fn slice_f_mt_xs_subtracted_from_absorption_derivation() {
+fn charged_particle_mt_xs_subtracted_from_absorption_derivation() {
     let mut nuclide = make_synthetic_nuclide();
     let temp = "294".to_string();
     let energy_grid = nuclide.energy.as_ref().unwrap().get(&temp).unwrap().clone();
@@ -942,7 +942,7 @@ fn slice_f_mt_xs_subtracted_from_absorption_derivation() {
     for i in 0..n_grid {
         assert!(
             (xs_after.xs_absorption[i] - xs_before.xs_absorption[i]).abs() < 1e-12,
-            "absorption[{i}] changed by {} -- slice-F MT should be in xs_inelastic, not xs_absorption",
+            "absorption[{i}] changed by {} -- charged-particle MT should be in xs_inelastic, not xs_absorption",
             xs_after.xs_absorption[i] - xs_before.xs_absorption[i]
         );
         // And the 0.5 b shows up in xs_inelastic at slot 43.

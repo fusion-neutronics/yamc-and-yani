@@ -125,8 +125,8 @@ fn gpu_discrete_level_inelastic_c12_matches_cpu() {
     assert!(
         (0.97..1.03).contains(&ratio),
         "C12 r=35 GPU/CPU flux ratio {ratio:.4} outside [0.97, 1.03] -- \
-         per-MT inelastic Q-value weighting may have regressed (pre-fix the \
-         discrete-level Q collapsed to 0 and the spectrum hardened to ~0.87)"
+         per-MT inelastic Q-value weighting may have regressed (a \
+         discrete-level Q of 0 hardens the spectrum to ~0.87)"
     );
 }
 

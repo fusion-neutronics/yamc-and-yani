@@ -132,7 +132,7 @@ pub enum GpuDispatchError {
         tally_index: usize,
     },
     /// Energy filter must define at least one bin (i.e. `bins.len() >=
-    /// 2`). Lifted as of slice F: arbitrary bin edges (VITAMIN-J,
+    /// 2`). Arbitrary bin edges (VITAMIN-J,
     /// EALF, custom) are passed straight through to the kernel.
     EnergyBinsTooFew {
         tally_index: usize,
@@ -183,9 +183,9 @@ pub enum GpuDispatchError {
     /// A virtual-overlay tally (`response=`, i.e. `multiply_density == false`).
     /// The kernel scores the CELL material's macroscopic XS; the overlay regime
     /// scores a different material's response across the whole geometry, void
-    /// included. The kernel has no machinery for it, and it used to look like an
-    /// ordinary tally to the validator, so the GPU silently returned the plain
-    /// cell-material score (11.8x off for a nuclide response).
+    /// included. The kernel has no machinery for it, so the validator has to
+    /// tell it from an ordinary tally: scored as one it would silently return the
+    /// plain cell-material score (11.8x off for a nuclide response).
     OverlayTallyUnsupported {
         tally_index: usize,
     },
@@ -897,7 +897,7 @@ fn run_on_gpu_dispatch(
         }
     }
 
-    // Coupled neutron->photon production (S6). The model flag is the
+    // Coupled neutron->photon production. The model flag is the
     // opt-in -- same gate the CPU path uses (`has_photons()` is driven by
     // `transport_secondary_photons` for a neutron-source model). When set,
     // the neutron kernel emits secondary photons into a device bank that a
@@ -2544,16 +2544,15 @@ fn default_launch_chunk_size(mem_safe_max: usize) -> usize {
 /// `total_particles` stays out of the RNG key, and capped at `mem_safe_max`
 /// (the tally-shape memory bound).
 ///
-/// It is not bounded by how long the launch runs. A launch whose histories
-/// are long would once run past the driver's watchdog (10 s for amdgpu on the
-/// development APU; a 35 cm H2 sphere at 14 MeV did, in an 80,000-history
-/// launch), so the chunk was capped at a worst-case step budget,
-/// `1e8 / gpu_max_steps_per_particle` histories. At the default cap that is
-/// 1,000 histories, and it cost most of the GPU's throughput on every model
-/// (an iron sphere ran at 6,100 particles/s against 123,000 at 50,000). The
-/// watchdog is now kept by dispatching each launch in slices sized to their
-/// measured run time (`yamc_gpu::common::dispatch_slices`), which leaves the
-/// result unchanged, so the chunk only answers to memory.
+/// It is not bounded by how long the launch runs. One dispatch of long
+/// histories can run past the driver's watchdog (10 s for amdgpu on the
+/// development APU; a 35 cm H2 sphere at 14 MeV does, at 80,000 histories), so
+/// each launch is dispatched in slices sized to their measured run time
+/// (`yamc_gpu::common::dispatch_slices`), which leaves the result unchanged, and
+/// the chunk only answers to memory. Capping the chunk at a worst-case step
+/// budget instead, `1e8 / gpu_max_steps_per_particle` histories or 1,000 at the
+/// default cap, would cost most of the GPU's throughput on every model (an iron
+/// sphere runs at 6,100 particles/s with it against 123,000 at 50,000).
 ///
 /// `YAMC_GPU_LAUNCH_CHUNK` overrides the default (still capped at
 /// `mem_safe_max`) for tuning and for exercising the multi-chunk path in
@@ -2588,7 +2587,7 @@ fn launch_chunk_size(mem_safe_max: usize) -> usize {
 /// The remaining limit is the provisioning itself: `per_history_spill_cap` is a
 /// worst case (a history that touched a distinct bin on every one of its
 /// `max_steps` steps), and a real history touches ~100. So
-/// `gpu_max_steps_per_particle` is now a throughput knob for a fine tally -- lower
+/// `gpu_max_steps_per_particle` is a throughput knob for a fine tally -- lower
 /// it and the chunk grows -- and a model left at the default 100,000 gets
 /// `spill_cap == total_out_len - K` and still lands on a small chunk. Cutting
 /// that over-provisioning is the next step; it needs exact handling of a
@@ -2609,7 +2608,7 @@ fn spill_bounded_mem_safe_max(total_out_len: usize, max_steps: u32, n_tallies: u
 ///   launch size via `launch_chunk_size`, never `total_particles`-derived), so
 ///   the per-particle PCG seed -- keyed off the GLOBAL history index
 ///   `launch_idx * chunk + i` --
-///   no longer depends on `total_particles` (removes it from the RNG key). A
+///   does not depend on `total_particles`. A
 ///   fine tally that would need a large per-history spill shrinks the chunk to
 ///   bound the spill buffer; the chunk still depends only on the tally shape,
 ///   not the total.
@@ -2620,12 +2619,12 @@ fn spill_bounded_mem_safe_max(total_out_len: usize, max_steps: u32, n_tallies: u
 /// - **Finalize.** Per bin: `mean = sum / N`, `m2 = sum_sq − sum^2 / N`
 ///   (clamped `>= 0` against round-off), `n_histories = N` (the true particle
 ///   count). Installed into the tally's `WelfordTallyStats` exactly as the
-///   CPU represents it. The tally-level reliability moments (`agg`) are ZERO for
-///   now (variance-of-variance on GPU is a later enhancement).
+///   CPU represents it. The tally-level reliability moments (`agg`) are ZERO:
+///   the GPU does not compute the variance of the variance.
 ///
 /// Transports EXACTLY `settings.total_particles` histories (the last chunk may
-/// be partial), unlike the batch-means path which dropped the sub-batch
-/// remainder. When `total_particles` is `None` (uncapped) it instead launches
+/// be partial), with no remainder
+/// dropped. When `total_particles` is `None` (uncapped) it instead launches
 /// full-size chunks until `max_runtime` elapses.
 ///
 /// Drives the outer launch/chunk loop for every batch-free GPU path, honouring
@@ -2635,7 +2634,7 @@ fn spill_bounded_mem_safe_max(total_out_len: usize, max_steps: u32, n_tallies: u
 /// a `max_runtime` overshoot of up to one chunk is expected (documented).
 ///
 /// Usage mirrors the existing loops so a capped, budget-free run is
-/// byte-identical to before (same chunk count, same `launch_idx * chunk` seed
+/// a plain loop over the chunks (same chunk count, same `launch_idx * chunk` seed
 /// band): `next()` at the top yields `(launch_idx, launch_n)` or `None` when
 /// the particle cap is reached; `hit_time_budget()` at the bottom (after the
 /// grand accumulators have folded this chunk) reports whether the wall-time
@@ -2694,7 +2693,7 @@ impl LaunchLoop {
 
     /// Next chunk as `(launch_idx, launch_n)`, or `None` when a particle cap is
     /// reached. `launch_idx * chunk` is the chunk's global seed band, so the
-    /// capped, budget-free sequence is identical to the old `0..n_launches`.
+    /// capped, budget-free sequence is `0..n_launches`.
     fn next(&mut self) -> Option<(usize, usize)> {
         let launch_n = match self.cap {
             Some(total) => {
@@ -2820,7 +2819,7 @@ fn run_neutron_per_history(
 
     // Launch chunks until the particle cap is exhausted or `max_runtime`
     // elapses (checked between launches). A capped, budget-free run is
-    // byte-identical to the old `0..n_launches` loop.
+    // the plain `0..n_launches` loop.
     // Lost-particle bookkeeping across this run's launches.
     let mut lost = LostTracker::default();
     // (n,xn) secondaries handed to the device bank because a thread's in-thread
@@ -3612,11 +3611,8 @@ fn neutron_records(bank: &BankedNeutrons) -> BankedNeutrons {
 /// Re-transport every (n,xn) secondary a coupled neutron launch banked, and
 /// hand back one bank holding every photon the whole cascade produced.
 ///
-/// The coupled and mixed passes used to refuse a launch whose bank held any
-/// neutron (`CoupledNxnSpillUnsupported`): their drain was photon-only, so a
-/// spilled secondary would have been filtered out and silently lost. That made
-/// the refusal reachable for any genuinely multiplying material at 14 MeV even
-/// though the neutron-only paths drain banked neutrons. This is the coupled twin of
+/// A photon-only drain would filter a spilled secondary out and silently lose
+/// it, and any genuinely multiplying material at 14 MeV spills some. This is the coupled twin of
 /// [`drain_banked_neutrons`]: generation by generation it pulls the neutron
 /// records out of the bank, relaunches them through the coupled kernel under
 /// their originating source indices so their tallies fold into the right
@@ -4126,7 +4122,7 @@ pub(super) fn run_on_gpu_photon(
 #[cfg(not(target_os = "macos"))]
 const COUPLED_PHOTONS_PER_NEUTRON: usize = 8;
 
-/// Coupled neutron->photon dispatch (S6). Runs the neutron kernel with photon
+/// Coupled neutron->photon dispatch. Runs the neutron kernel with photon
 /// emission enabled, then drains the per-batch secondary-photon bank into the
 /// photon kernel so the produced photons are transported too. Neutron tallies
 /// are scored by the neutron kernel; photon tallies by the photon sub-pass;
@@ -5748,7 +5744,7 @@ fn run_coupled_kernel_path(
         coupled,
         decay,
         // The coupled photon path does not (yet) also branch the fission chain;
-        // keep the legacy fission terminator.
+        // keep the weight-multiply fission terminator.
         &FissionBankInputs::off(),
         photon_bank_capacity,
         max_steps,
@@ -5802,7 +5798,7 @@ fn run_kernel_path(
 }
 
 /// Shared neutron-kernel launch. The single `coupled` + `photon_bank_capacity`
-/// pair selects coupled-off (neutron-only, byte-identical to today) or
+/// pair selects coupled-off (neutron-only) or
 /// coupled-on (secondary photon emission). Both callers route through here so
 /// the ~100-argument `run_multi_cell_transport` call lives in exactly one
 /// place.
@@ -5974,8 +5970,8 @@ fn run_kernel_path_impl(
         // macroscopic totals + AWRs so multi-nuclide materials pick the struck
         // nuclide and use its exact elastic AWR (single-nuclide = no-op).
         &inputs.nuclide_select,
-        // Device fission bank. `off()` keeps the legacy `weight *= nu_bar`
-        // + cap terminator (byte-identical); the fission-bank path passes
+        // Device fission bank. `off()` keeps the `weight *= nu_bar`
+        // + cap terminator; the fission-bank path passes
         // `on()` to branch the fission chain into the device bank.
         fission_bank,
         photon_bank_capacity,

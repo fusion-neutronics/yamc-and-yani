@@ -1381,7 +1381,8 @@ duct, unaimed and far above the windows. So in a run a photon's scatter
 also aims where one of the 26 voxels around its own sees a region. Behind
 the photon offset duct, on four sets of default windows, this raised the
 figure of merit by a third to nearly double on three of them, where 9 to 56
-runs of 1,000 had held half the variance and now more than 100 did. Behind
+runs of 1,000 hold half the variance without it and more than 100 do with
+it. Behind
 the coupled offset duct one set of four had half its variance in one run (a
 figure of merit of 0.9); this raised it to 8.2, and moved the others by 3%
 at most. Through the photon slabs it moved the figure of merit by -16% to

@@ -3540,7 +3540,7 @@ mod tests {
     }
 
     #[test]
-    fn test_5d_backward_compat() {
+    fn test_5d_layout() {
         // When nuclides is empty, 5D indexing with nuclide_bin=0 should
         // produce the same index as a 4D scheme without the nuclide
         // dimension.

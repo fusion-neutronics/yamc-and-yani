@@ -1438,7 +1438,7 @@ pub(crate) fn multi_cell_transport_kernel(
     // (ALSO the per-material aggregate-XS row base), 1 = this material's fine
     // length, 2 = base into `nuc_macro_total` (element units) for the material's
     // first slab. Single-material problems have `[0, fine_len, 0]`, so indexing
-    // is byte-identical to the old single shared fine grid.
+    // needs no special case.
     fine_meta: &[u32],
     // Aggregate macro XS below are flat TIGHT CSR `[sum_m fine_n_m]` on the FINE
     // grid: material `m`'s row starts at `fine_meta[m][COL_FINE_GRID_OFFSET]` and
@@ -1559,9 +1559,7 @@ pub(crate) fn multi_cell_transport_kernel(
     // Every per-MT inelastic pool below (angle / eout / corr / km / evap /
     // maxwell / watt / nbps + xs/q/yield) is keyed per-(material, nuclide)
     // SLAB, not per material -- the leading `mat_slot` factor is the struck
-    // nuclide's global `slab`, not `mat_idx`. Single-nuclide materials have
-    // `slab == mat_idx`'s old row, so the layout (and result) is byte-identical
-    // there. `n_slab = sum_mat n_nuclides`.
+    // nuclide's global `slab`, not `mat_idx`. `n_slab = sum_mat n_nuclides`.
     //
     // Slot indexing:
     //   mat_slot = slab * 41 + slot              // [n_slab × 41]
@@ -1590,12 +1588,12 @@ pub(crate) fn multi_cell_transport_kernel(
     // discriminator, eout/corr/km/evap n_energies, scatter-in-CM
     // flag, n-body count). Indexed as
     // `mt_slot_u32_meta[(mat_slot) * MT_SLOT_U32_COLS + COL_*]`.
-    // Pre-pack each of these was its own per-MT-slot u32 binding;
-    // the pack saves 6 storage-buffer descriptor bindings, head-room the
+    // Packing them saves 6 storage-buffer descriptor bindings over one
+    // binding each, head-room the
     // kernel needs to keep adding distribution samplers without
     // tripping the per-stage descriptor budget.
     //
-    // Per-MT outgoing-energy distribution (slice C). `COL_EOUT_KIND`
+    // Per-MT outgoing-energy distribution. `COL_EOUT_KIND`
     // dispatches between the closed-form Q-value energy
     // (`EOUT_KIND_LEVEL_INELASTIC = 0`) and CDF-inversion sampling
     // from a tabulated `(E_out, cdf)` grid
@@ -1643,13 +1641,13 @@ pub(crate) fn multi_cell_transport_kernel(
     // bracket-bound stretch when the sampled bin is `< n_discrete`.
     // One entry per ae-row (tight CSR).
     eout_n_discrete: &[u32],
-    // Per-MT correlated angle-energy distribution (slice D). When
+    // Per-MT correlated angle-energy distribution. When
     // `eout_kind == EOUT_KIND_CORRELATED = 2` and
     // `mt_slot_u32_meta[..COL_CORR_N_ENERGIES] > 0` for a slot, the
     // kernel samples `E_out` from `corr_x` / `corr_cdf` (same shape
     // pattern as `eout_*` but with smaller caps) and `mu` from a
     // per-`(E_in, E_out)` angular sub-table (`corr_n_mu`, `corr_mu`,
-    // `corr_mu_cdf`). The slice-B per-MT angular table is bypassed
+    // `corr_mu_cdf`). The per-MT angular table is bypassed
     // for these slots since `mu` is joint with `E_out`.
     //
     // Tight CSR layout for the corr buffers, three nesting
@@ -1749,7 +1747,7 @@ pub(crate) fn multi_cell_transport_kernel(
     // When `eout_kind[mat_slot] == EOUT_KIND_KALBACH_MANN` the
     // kernel samples (E_out_cm, mu_cm) from these buffers
     // (replacing the level-inelastic closed-form energy and any
-    // slice-B angular table). Tight CSR layout:
+    // per-MT angular table). Tight CSR layout:
     //   mat_slot   = mat_idx * MT_INELASTIC_COUNT + slot
     //   eg_off_k   = km_ae_offset[mat_slot]      (slot's first ae-row)
     //   x_off      = km_x_offset[eg_off_k + bin] (row's first x-point)
@@ -1788,7 +1786,7 @@ pub(crate) fn multi_cell_transport_kernel(
     // Sampler runs the standard Maxwell-style rejection algorithm
     // (`E_out = -ln((1 - v·xi1)·(1 - v·xi2)) · θ`, accept when
     // `result <= y = (E_in - u) / θ`). mu_sampled stays at the
-    // slice-B / isotropic value already computed above (UAE
+    // angular-table / isotropic value already computed above (UAE
     // angular table when present, isotropic 1 - 2·xi3 otherwise).
     // CSR base: per-(slab,MT) global E_in-row start into evap_energy_grid /
     // evap_u. Slot row count is COL_EVAP_N_ENERGIES.
@@ -1808,7 +1806,7 @@ pub(crate) fn multi_cell_transport_kernel(
     //   COL_MAXWELL_U (in mt_slot_f64_meta)          : restriction energy (eV)
     // Sampler runs the standard 3-uniform Maxwell rejection
     // (`E_out = -θ · (ln r1 + ln r2 · cos²(π/2 · r3))`, retry until
-    // `E_out ≤ E_in - u`). mu stays at the slice-B / isotropic
+    // `E_out ≤ E_in - u`). mu stays at the angular-table / isotropic
     // value already computed above. Same buffer shape as the Evap
     // path but kept distinct so a future nuclide carrying both
     // Maxwell and Evaporation across different MTs needs no
@@ -2027,7 +2025,7 @@ pub(crate) fn multi_cell_transport_kernel(
     // Per-product yield curve on the shared grid, product-major and
     // concatenated material-major. Index `i * n_grid + g` is GLOBAL.
     photon_prod_yield_grid: &[f64],
-    // Per-product outgoing-energy metadata (S1/S3), concatenated material-major
+    // Per-product outgoing-energy metadata, concatenated material-major
     // (one entry per global product, except the AE/CT-strided buffers).
     photon_prod_eout_kind: &[u32],
     photon_prod_line_energy: &[f64],
@@ -2162,9 +2160,8 @@ pub(crate) fn multi_cell_transport_kernel(
     // CPU. Single-nuclide materials never read it.
     nuc_fission_yield: &[f64],
     // Runtime gate for the device fission bank (1 element). When
-    // `fission_bank_enabled[0] == 0` the fission branch keeps the legacy
-    // `weight *= nu_bar` + `FISSION_WEIGHT_CAP` terminator (byte-identical to a
-    // pre-bank run). When `1` it stochastically rounds nu_bar to N, continues
+    // `fission_bank_enabled[0] == 0` the fission branch uses the
+    // `weight *= nu_bar` + `FISSION_WEIGHT_CAP` terminator. When `1` it stochastically rounds nu_bar to N, continues
     // ONE chi-sampled progeny in the current walk (weight unchanged), and
     // appends the other N-1 chi-sampled progeny to the device bank tagged as
     // neutrons -- the GPU twin of CPU `sample_fission_neutrons` + `bank_secondary`.
@@ -2331,7 +2328,7 @@ pub(crate) fn multi_cell_transport_kernel(
     // alive: 1 = transporting, 0 = absorbed or escaped.
     let mut alive = 1u32;
     let mut n_steps = 0u32;
-    // weight: slice-E multiplier for tally accumulation. Starts at the
+    // weight: multiplier for tally accumulation. Starts at the
     // particle's input weight (1.0 for a source neutron, the banked weight for
     // a relaunched fission progeny or spilled secondary) and grows by
     // `MT_YIELDS[slot]` whenever an inelastic
@@ -2342,7 +2339,7 @@ pub(crate) fn multi_cell_transport_kernel(
     // side clones the primary; this is the variance-reduction form).
     let mut weight = weights_in[pos];
 
-    // `angle_interp` is currently unused in the kernel -- slice B
+    // `angle_interp` is currently unused in the kernel, which
     // approximates every (mu, cdf) bracket as piecewise-linear in
     // c → x, which matches Histogram interp exactly and is a fine
     // approximation of LinLin for ~33-point tables. Reading the
@@ -2816,7 +2813,7 @@ pub(crate) fn multi_cell_transport_kernel(
             // (`handle_lost_particle`): it records the diagnostic and aborts
             // the run once `max_lost_particles` is exceeded. Record it here
             // for the same treatment host-side instead of
-            // silently ending the history, which used to make a model with a
+            // silently ending the history, which would let a model with a
             // geometry gap "succeed" on GPU while refusing to run on CPU.
             //
             // A leak through a `boundary='vacuum'` surface never reaches this
@@ -2911,8 +2908,7 @@ pub(crate) fn multi_cell_transport_kernel(
             // + length as the grid). `fine_nuc_base` (col 2) is the material's
             // first-slab base into the nuc buffers. Single-material problems have
             // `fine_off == 0`, `fine_n == fine_log_energy_grid.len()`,
-            // `fine_nuc_base == 0`, so this is bit-identical to the old shared
-            // fine grid.
+            // `fine_nuc_base == 0`.
             let fine_meta_off = mat_idx * 3u32; // stride 3u32 = FINE_META_COLS
             let fine_off: u32 = fine_meta[(fine_meta_off + 0u32) as usize];
             let fine_n: u32 = fine_meta[(fine_meta_off + 1u32) as usize];
@@ -3018,10 +3014,9 @@ pub(crate) fn multi_cell_transport_kernel(
             // per-slab micro-XS >= 0 clamps stay inside the loop.
             //
             // Tight CSR: the URR energy / cdf / xs buffers are
-            // packed without the old MAX_URR_* padding, so the bracket-find
+            // packed without padding, so the bracket-find
             // loops MUST be variable-bound -- a fixed comptime bound would
-            // read past a slab's tight region into the next slab's rows. Same
-            // variable-bound pattern the migrated families use.
+            // read past a slab's tight region into the next slab's rows.
             let mut sigma_e_use = sigma_e;
             let mut sigma_a_use = sigma_a;
             let mut sigma_f_use = sigma_f;
@@ -3397,7 +3392,7 @@ pub(crate) fn multi_cell_transport_kernel(
             //   - skip if the geom cell isn't in the tally's
             //     `CellFilter` (sentinel = u32::MAX)
             //   - binary-search the tally's `log_edges` slice for
-            //     the energy bin (slice F: arbitrary monotonic edges)
+            //     the energy bin (arbitrary monotonic edges)
             //   - score = 1.0 (Flux) | σ_t (Total) | σ_a (Absorption)
             //   - atomic-add `track_length × score × weight` (in
             //     fixed-point) into the indexed slot
@@ -4075,8 +4070,8 @@ pub(crate) fn multi_cell_transport_kernel(
 
                             // Azimuth: the same Marsaglia uniform-azimuth
                             // sampler the neutron scatter uses (statistically
-                            // matches the CPU's uniform phi; S7 is a
-                            // statistical, not bit-exact, acceptance test).
+                            // matches the CPU's uniform phi; the
+                            // comparison is statistical, not bit-exact).
                             let mphi =
                                 crate::common::sampling::marsaglia_phi::marsaglia_cos_sin_phi(
                                     photon_state,
@@ -4114,8 +4109,8 @@ pub(crate) fn multi_cell_transport_kernel(
                             // atomic fetch-add slot reservation + record write,
                             // mirroring `bank_append_kernel`). The banked
                             // photon carries its own child-derived transport
-                            // seed and generation 0; S5 drains and transports
-                            // it.
+                            // seed and generation 0; the photon sub-pass drains
+                            // and transports it.
                             // One unconditional child draw per emitted-photon
                             // attempt: the advance keeps successive photons on
                             // distinct sub-streams, and its output word is the
@@ -4450,8 +4445,7 @@ pub(crate) fn multi_cell_transport_kernel(
                 // Global slab of the struck nuclide: `nuc_off` (the material's
                 // first nuclide) unless the selection below picks another. Used
                 // to index per-nuclide buffers (elastic AWR + elastic angle).
-                // Single-nuclide materials keep `slab == nuc_off`, which equals
-                // the old `mat_idx` row, so behaviour is byte-identical.
+                // Single-nuclide materials keep `slab == nuc_off`.
                 let mut slab = nuc_off;
                 // Reaction-split partials. Default to the material-aggregate
                 // values (exact + byte-identical for single-nuclide materials);
@@ -4664,8 +4658,8 @@ pub(crate) fn multi_cell_transport_kernel(
                 }
 
                 // MT sample. Four-way: elastic / inelastic / fission /
-                // absorption. Fission used to fold into σ_a; slice G
-                // pulls it out so the kernel can sample the surviving
+                // absorption. Fission is kept out of σ_a
+                // so the kernel can sample the surviving
                 // neutron's outgoing energy from a Watt χ-spectrum
                 // and multiply weight by ν̄ (variance-reduction
                 // equivalent of emitting `nu_bar` independent prompt
@@ -4682,10 +4676,10 @@ pub(crate) fn multi_cell_transport_kernel(
                 // `weight *= (sigma_e + sigma_i) / sigma_t`; then the survivor
                 // always scatters, split between elastic and inelastic only.
                 // That is what the production CPU does (`transport/mod.rs`,
-                // `survival_capture`), so the two backends now run the same
+                // `survival_capture`), so the two backends run the same
                 // per-history scheme on fissile materials.
                 //
-                // With the bank OFF the fission branch below is the legacy
+                // With the bank OFF the fission branch below is the
                 // `weight *= nu_bar` multiply, which has no "bank the sites"
                 // form, so that mode keeps sampling fission analog alongside
                 // scatter over `sigma_sf = sigma_e + sigma_i + sigma_f` and
@@ -4840,18 +4834,18 @@ pub(crate) fn multi_cell_transport_kernel(
                             // for the CDF inversion) advance the state ONLY
                             // in this branch -- the inelastic / fission /
                             // absorption branches keep their own draw
-                            // schedule, so RNG-stream parity with their
-                            // pre-fix flow is preserved.
+                            // schedule, so their RNG streams do not
+                            // depend on it.
                             //
                             // ENDF MT 2 elastic at MeV is heavily forward-peaked
-                            // for heavy targets (Pb, Ac, U, …); the pre-fix
-                            // isotropic fallback gave too many particles a
-                            // back-scatter and inflated their residence time in the
+                            // for heavy targets (Pb, Ac, U, …); an
+                            // isotropic fallback would give too many particles a
+                            // back-scatter and inflate their residence time in the
                             // cell, biasing flux / (n,γ) tallies upward (~10% on
                             // the actinide verification spheres). Tabulated CDF
                             // inversion brings GPU within statistical noise of CPU.
                             // Index by the selected nuclide's global `slab`: the
-                            // elastic angular table is now per-(material, nuclide),
+                            // elastic angular table is per-(material, nuclide),
                             // not material-blended. A single-nuclide material has
                             // `slab == nuc_off`, the same row as a `mat_idx`-keyed
                             // layout.
@@ -5166,8 +5160,7 @@ pub(crate) fn multi_cell_transport_kernel(
                         // that MT's Q in the level-inelastic
                         // closed-form energy formula. The angular
                         // sample comes from the per-MT tabulated
-                        // distribution (slice B of the inelastic
-                        // physics work) -- when the table is in CM
+                        // distribution -- when the table is in CM
                         // frame the closed-form energy is interpreted
                         // as the CM-frame outgoing energy and a
                         // two-body kinematics step converts to lab.
@@ -5183,18 +5176,16 @@ pub(crate) fn multi_cell_transport_kernel(
                         // (`crate::neutron::xs`): slots 0..=40 = MT
                         // 51..=91, slots 41–42 = MT 16/17 multi-
                         // neutron-out, slots 43–47 = MT 22/28/32/33/34
-                        // slice-F charged-particle-out + neutron, slots
-                        // 48..=55 = MT 5/23/24/25/37/41/44/45 coverage-
-                        // closure neutron-emitting channels; the
+                        // charged-particle-out + neutron, slots
+                        // 48..=55 = MT 5/23/24/25/37/41/44/45, the other
+                        // neutron-emitting channels; the
                         // launcher asserts the buffer length agrees so
                         // any mismatch fails loudly at the dispatch
                         // boundary.
                         // Per-MT inelastic buffers are keyed per-(material,
                         // nuclide) SLAB, not per material: the
                         // chosen nuclide's own discrete-level / continuum
-                        // inelastic distributions are sampled. Single-nuclide
-                        // materials have `slab == mat_idx`'s old row, so the
-                        // index (and result) is byte-identical.
+                        // inelastic distributions are sampled.
                         let mt_count = MT_INELASTIC_COUNT as u32;
                         let mat_mt_off = slab * mt_count;
                         // SPARSE per-MT inelastic storage. Each (slab,
@@ -5202,13 +5193,12 @@ pub(crate) fn multi_cell_transport_kernel(
                         // n_stored]: the slot's xs at coarse index `k` is
                         // `xs_inelastic_per_mt_sparse[value_offset + (k - i_start)]`
                         // when `i_start <= k < i_start + n_stored`, else 0.0 (the
-                        // dense zeros). The per-slab permt row base mirrors the old
-                        // coarse per-MT CSR base: `coarse_meta` col 2 (the
+                        // dense zeros). The per-slab permt row base is
+                        // `coarse_meta` col 2 (the
                         // material's first-slab row base = nuc_off * mt_count) plus
                         // the slab's offset within the material -- reducing to the
                         // global `slab * mt_count`, the same ordering as
-                        // `q_inelastic_per_mt`. Single-material => `coarse_mt_base
-                        // == 0`, `nuc_off == 0`, so byte-identical.
+                        // `q_inelastic_per_mt`.
                         let coarse_mt_base: u32 = coarse_meta[(coarse_meta_off + 2u32) as usize];
                         let permt_row_base = coarse_mt_base + (slab - nuc_off) * mt_count;
                         // Walk against the SELECTED nuclide's inelastic xs. Reading
@@ -5292,11 +5282,11 @@ pub(crate) fn multi_cell_transport_kernel(
                         // queues them for in-thread transport. The CPU banks
                         // real secondaries the same way, so the per-history
                         // score distribution (and thus standard_deviation) matches;
-                        // weight multiplication gave the correct mean but
+                        // weight multiplication gives the correct mean but
                         // Var(2t) = 4 Var(t) instead of ~2 Var(t). Fractional
-                        // yields keep the legacy weight multiplication (the
+                        // yields use weight multiplication (the
                         // CPU convention), as does a yield of exactly 1
-                        // (multiply by 1.0, bit-identical to the old path).
+                        // (multiply by 1.0).
                         let mut n_out = 1u32;
                         let yield_round = (slot_yield + 0.5) as u32;
                         let mut ydiff = slot_yield - (yield_round as f64);
@@ -5362,9 +5352,7 @@ pub(crate) fn multi_cell_transport_kernel(
                             // the dispatch boundary.
                             // Slab-keyed slot index: the per-MT
                             // angle / eout / corr / km / evap / maxwell / watt /
-                            // nbps pools are now per-(material, nuclide). Single-
-                            // nuclide => `slab * mt_count` equals the old
-                            // `mat_idx * mt_count` row, byte-identical.
+                            // nbps pools are per-(material, nuclide).
                             let mat_slot = slab * mt_count + selected_slot;
                             let n_ae = angle_n_energies[mat_slot as usize];
                             let mut mu_sampled = 1.0 - 2.0 * xi3_k;
@@ -5431,14 +5419,14 @@ pub(crate) fn multi_cell_transport_kernel(
                                 mu_sampled = ang.mu;
                             }
 
-                            // Slice C / D: when the slot has tabulated
+                            // When the slot has tabulated
                             // outgoing-energy data, override the closed-
                             // form `e_cm` (and `mu_sampled` for the
                             // correlated path) with sampled values.
                             // `eout_kind == 1` (CONTINUOUS_TABULAR) and
                             // `eout_kind == 2` (CORRELATED) follow the
                             // same bracket / CDF inversion pattern but
-                            // read different buffers. Slice D adds the
+                            // read different buffers. The latter adds the
                             // CPU-parity bracket-bound stretch
                             // interpolation that maps the sampled E_out
                             // into the incident-energy-interpolated
@@ -5479,8 +5467,8 @@ pub(crate) fn multi_cell_transport_kernel(
                                 state = eout_res.state;
                             } else if kind == 2u32 && n_eout == 0u32 {
                                 // CORRELATED slot. The eout_n_energies
-                                // here is 0 by construction (slice C
-                                // marker only); the actual data lives
+                                // here is 0 by construction (it
+                                // counts continuous tables only); the actual data lives
                                 // in the corr_* buffers and is keyed by
                                 // COL_CORR_N_ENERGIES.
                                 let n_corr_total = mt_slot_u32_meta[(meta_off + 2u32) as usize];
@@ -5522,7 +5510,7 @@ pub(crate) fn multi_cell_transport_kernel(
                                     // (`mu_idx_off = x_off + j`) and a `valid` flag
                                     // (set iff the chosen slice had >= 2 points, so
                                     // both `e_cm` and `mu_sampled` are updated only
-                                    // then -- mirroring the old `if n_x >= 2`).
+                                    // then).
                                     let corr_res =
                                     crate::common::sampling::eout_correlated::sample_correlated_eout(
                                         e_in_inel,
@@ -5543,7 +5531,7 @@ pub(crate) fn multi_cell_transport_kernel(
                                         e_cm_k = corr_res.e_out;
 
                                         // Sample mu from the angular sub-table at
-                                        // (bin_e, j). Replaces the slice-B per-MT
+                                        // (bin_e, j). Replaces the per-MT
                                         // angular sample for correlated slots.
                                         let mu_idx_off = corr_res.mu_idx_off;
                                         let n_mu = corr_n_mu[mu_idx_off as usize];
@@ -5616,7 +5604,7 @@ pub(crate) fn multi_cell_transport_kernel(
                                 //     E = -ln((1 - v·xi1)(1 - v·xi2))
                                 //     accept if E ≤ y
                                 //   E_out = E · θ
-                                // mu_sampled stays at the slice-B
+                                // mu_sampled stays at the per-MT
                                 // angular value (or isotropic fallback)
                                 // already computed above.
                                 let n_tae = mt_slot_u32_meta[(meta_off + 5u32) as usize];
@@ -5694,7 +5682,7 @@ pub(crate) fn multi_cell_transport_kernel(
                                 // via the standard Maxwellian-product
                                 // algorithm for n_bodies ∈ {3, 4, 5}.
                                 // Mu is isotropic in CM (overrides any
-                                // slice-B sample). E_max combines the
+                                // angular-table sample). E_max combines the
                                 // CM-frame source energy with Q.
                                 let n_bodies = mt_slot_u32_meta[(meta_off + 6u32) as usize];
                                 let ap = mt_slot_f64_meta[(mat_slot * 4u32 + 3u32) as usize];
@@ -5714,7 +5702,7 @@ pub(crate) fn multi_cell_transport_kernel(
                                 }
                                 if nb.mu_valid == 1u32 {
                                     // Mu is isotropic for NBPS: override
-                                    // slice-B sample.
+                                    // the angular-table sample.
                                     mu_sampled = nb.mu;
                                 }
                             } else if kind == 6u32 {
@@ -5729,7 +5717,7 @@ pub(crate) fn multi_cell_transport_kernel(
                                 //     c = cos(π/2 · r3)
                                 //     E = -θ · (ln r1 + ln r2 · c²)
                                 //     accept if E ≤ E_in - u
-                                // mu_sampled stays at the slice-B
+                                // mu_sampled stays at the per-MT
                                 // angular value (or isotropic fallback)
                                 // already computed above.
                                 let n_mae = mt_slot_u32_meta[(meta_off + 7u32) as usize];
@@ -5765,7 +5753,7 @@ pub(crate) fn multi_cell_transport_kernel(
                                 //     accept if E ≤ E_in - u
                                 // Bit-matches `sample_watt_spectrum_params`
                                 // in yamc-nuclide::sampling. mu_sampled
-                                // stays at the slice-B angular value.
+                                // stays at the per-MT angular value.
                                 let n_wae = mt_slot_u32_meta[(meta_off + 8u32) as usize];
                                 if n_wae > 0u32 {
                                     // Tight CSR: the slot's E_in rows start at
@@ -6006,14 +5994,14 @@ pub(crate) fn multi_cell_transport_kernel(
                     if xi2 >= p_scatter && xi2 < p_fission_or_scatter {
                         // Fission. The continuing walk gets ONE chi-sampled
                         // outgoing energy (via the shared `sample_fission_chi`
-                        // helper, which preserves the original inline draw order
-                        // bit-for-bit) and an isotropic-in-lab μ
+                        // helper, whose draw order the CPU twin
+                        // shares) and an isotropic-in-lab μ
                         // (`1 - 2·xi3` + the Marsaglia rotation that follows).
                         //
                         // Two transport modes, selected by `fission_bank_enabled`:
-                        //   OFF (`0`): legacy variance-reduction terminator --
+                        //   OFF (`0`): variance-reduction terminator --
                         //     `weight *= nu_bar` then the `FISSION_WEIGHT_CAP`
-                        //     kill. Byte-identical to the pre-bank kernel.
+                        //     kill.
                         //   ON  (`1`): true fission-chain branching.
                         //     Stochastically round nu_bar -> N, keep progeny 0 as
                         //     the current walk (weight UNCHANGED), and append the
@@ -6071,11 +6059,7 @@ pub(crate) fn multi_cell_transport_kernel(
                         mu_lab = 1.0 - 2.0 * xi3;
 
                         if fission_bank_enabled[0] == 0u32 {
-                            // Legacy weight-multiply terminator. RNG stream and
-                            // weight evolution are byte-identical to the pre-bank
-                            // kernel (the only extra work above was refactoring
-                            // the chi draw into a helper -- same draws, same
-                            // order).
+                            // Weight-multiply terminator.
                             weight = weight * nu_bar;
                             if weight > 1000.0_f64 {
                                 alive = 0u32;

@@ -44,14 +44,14 @@ fn correlated_mu_subtables_bounded_and_monotonic() {
                                 // table per corrtable holds ~181k.
                                 assert!(
                                     ang.x.len() < 10_000,
-                                    "correlated mu sub-table has {} points -- the offset bug is back",
+                                    "correlated mu sub-table has {} points -- a wrong end offset",
                                     ang.x.len()
                                 );
                                 // A CDF column must be non-decreasing; a
                                 // concatenation of many distributions is not.
                                 assert!(
                                     ang.c.windows(2).all(|w| w[1] >= w[0] - 1e-9),
-                                    "correlated mu CDF is not monotonic -- the offset bug is back"
+                                    "correlated mu CDF is not monotonic -- a wrong end offset"
                                 );
                             }
                         }

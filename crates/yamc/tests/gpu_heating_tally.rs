@@ -144,11 +144,11 @@ fn gpu_heating_and_damage_tallies_do_not_overflow_fixed_point_accumulator() {
     // damage-energy.
     assert!(
         gpu_heating > 0.0,
-        "GPU heating must be positive (was overflowing pre-fix)"
+        "GPU heating must be positive (a u64 overflow wraps)"
     );
     assert!(
         gpu_damage > 0.0,
-        "GPU damage_energy must be positive (was negative pre-fix from i64 overflow)"
+        "GPU damage_energy must be positive (an i64 overflow makes it negative)"
     );
 
     // The point of this test is **fixed-point overflow**, which gives GPU
@@ -172,15 +172,15 @@ fn gpu_heating_and_damage_tallies_do_not_overflow_fixed_point_accumulator() {
     let in_range = |r: f64| r > 0.3 && r < 3.0;
     assert!(
         in_range(r_heat),
-        "GPU/CPU heating ratio {r_heat:.3} out of [0.5, 2.0] -- fixed-point overflow likely back"
+        "GPU/CPU heating ratio {r_heat:.3} out of [0.3, 3.0] -- fixed-point overflow likely"
     );
     assert!(
         in_range(r_heat_local),
-        "GPU/CPU heating-local ratio {r_heat_local:.3} out of [0.5, 2.0]"
+        "GPU/CPU heating-local ratio {r_heat_local:.3} out of [0.3, 3.0]"
     );
     assert!(
         in_range(r_dmg),
-        "GPU/CPU damage-energy ratio {r_dmg:.3} out of [0.5, 2.0]"
+        "GPU/CPU damage-energy ratio {r_dmg:.3} out of [0.3, 3.0]"
     );
     let _ = (gpu_flux, cpu_flux);
 }

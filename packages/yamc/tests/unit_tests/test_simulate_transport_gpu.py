@@ -722,7 +722,7 @@ def test_simulate_transport_gpu_rejects_photon_particle_filter():
         model.simulate_transport(compute='gpu', total_particles=50, seed=42)
 
 
-def test_simulate_transport_gpu_fission_no_longer_terminates_silently():
+def test_simulate_transport_gpu_fission_does_not_terminate_silently():
     """The kernel samples fission as its own collision
     branch (weight × ν̄, Watt χ-spectrum E_out, isotropic μ) instead of
     folding σ_f into σ_a and terminating the particle. There is no actinide

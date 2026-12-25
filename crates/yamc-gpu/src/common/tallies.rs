@@ -1544,7 +1544,11 @@ mod per_mt_scale_tests {
         let s_sq = sum_sq_fixed_point_scale(DEFAULT_FIXED_POINT_SCALE);
         let x = 1e-4_f64;
         let n = 1_000_000;
-        assert_eq!((x * x * s_sq + 0.5) as u64, 0, "the old flush kept nothing");
+        assert_eq!(
+            (x * x * s_sq + 0.5) as u64,
+            0,
+            "a direct flush keeps nothing"
+        );
         let mut words = (0, 0);
         for _ in 0..n {
             add_square(&mut words, x * x * s_sq);

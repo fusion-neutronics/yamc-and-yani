@@ -4385,14 +4385,14 @@ fn mt_slots_and_yields_layout() {
     assert_eq!(MT_SLOTS[42], 17);
     assert_eq!(MT_YIELDS[42], 3);
     // Charged-particle-out + neutron MTs in slots 43..=47, all yield 1.
-    let slice_f: [(usize, i32); 5] = [
+    let charged: [(usize, i32); 5] = [
         (43, 22), // (n,n'α)
         (44, 28), // (n,n'p)
         (45, 32), // (n,n'd)
         (46, 33), // (n,n't)
         (47, 34), // (n,n'³He)
     ];
-    for (slot, mt) in slice_f {
+    for (slot, mt) in charged {
         assert_eq!(MT_SLOTS[slot], mt, "slot {slot} should hold MT {mt}");
         assert_eq!(
             MT_YIELDS[slot], 1,
