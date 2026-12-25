@@ -1704,6 +1704,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "lzma-rust2",
+ "rustjoy",
 ]
 
 [[package]]
@@ -4944,6 +4945,12 @@ dependencies = [
  "linux-raw-sys 0.12.1",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "rustjoy"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d6ceb86f7f8a4dba7a19163c40b87cbab350b2fc335430d9a85185b3d804bc9"
 
 [[package]]
 name = "rustls"

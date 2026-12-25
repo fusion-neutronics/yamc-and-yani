@@ -220,27 +220,3 @@ pub fn element(element: &str) -> Option<String> {
     let path = nuclide_path(element);
     std::path::Path::new(&path).is_dir().then_some(path)
 }
-
-/// Whether `njoy` is on PATH, for the tests that run the real NJOY.
-///
-/// PATH is searched rather than NJOY run, since NJOY writes its listing
-/// (`output`) wherever it is started. Without one the test is to skip, so this
-/// prints the skip and returns false. `YAMC_REQUIRE_NJOY=1` turns that into a
-/// failure, as `YAMC_REQUIRE_FIXTURES=1` does for the fixtures: CI installs
-/// NJOY and sets it, so a runner that loses NJOY fails rather than passing
-/// every NJOY test having checked nothing, which is how they ran on CI before
-/// it installed NJOY.
-pub fn njoy_on_path() -> bool {
-    let found = std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path)
-            .any(|dir| dir.join("njoy").is_file() || dir.join("njoy.exe").is_file())
-    });
-    if !found {
-        assert!(
-            std::env::var("YAMC_REQUIRE_NJOY").as_deref() != Ok("1"),
-            "YAMC_REQUIRE_NJOY=1, so the NJOY tests must run, but there is no njoy on PATH"
-        );
-        eprintln!("SKIP: no njoy on PATH; this test checked nothing");
-    }
-    found
-}

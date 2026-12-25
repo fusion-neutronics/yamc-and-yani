@@ -363,19 +363,16 @@ pub fn convert_branching(
 ///     An ENDF evaluation, or an ACE table when ``source_format="ace"``.
 /// output_dir : str
 ///     Directory to write ``{nuclide}.arrow/`` into. With
-///     ``source_format="endf"``, NJOY also works in a hidden directory here,
-///     so this disk needs room for its tapes; the directory is removed when
-///     the conversion ends.
+///     ``source_format="endf"``, NJOY's tapes go in a hidden directory here,
+///     so this disk needs room for them; the directory is removed when the
+///     conversion ends.
 /// source_format : {"endf", "ace"}
 ///     ``"endf"`` runs NJOY to reconstruct resonances and Doppler broaden,
 ///     which is the documented route and the only one that can reach an
-///     arbitrary temperature. ``"ace"`` reads a table you already have and
-///     needs no NJOY, at the cost of being stuck with the temperature it was
-///     processed at.
-/// njoy_exec : str, optional
-///     The NJOY executable, for ``source_format="endf"``. Note that FENDL is
-///     processed with the IAEA-NDS fork and upstream NJOY does not reproduce
-///     the official release; both builds succeed, so the wrong choice is quiet.
+///     arbitrary temperature. NJOY is built in (rustjoy, a Rust port of
+///     NJOY2016 that writes the same tapes), so there is nothing to install.
+///     ``"ace"`` reads a table you already have, at the cost of being stuck
+///     with the temperature it was processed at.
 /// temperatures : list[float], optional
 ///     Temperatures in Kelvin. Defaults to NJOY's own default. Ignored for
 ///     ``source_format="ace"``.
@@ -403,7 +400,6 @@ pub fn convert_branching(
     input_path,
     output_dir,
     source_format = "endf",
-    njoy_exec = "njoy",
     temperatures = None,
     library = "",
     data_version = "",
@@ -416,7 +412,6 @@ pub fn convert_neutron_xs(
     input_path: &str,
     output_dir: &str,
     source_format: &str,
-    njoy_exec: &str,
     temperatures: Option<Vec<f64>>,
     library: &str,
     data_version: &str,
@@ -428,8 +423,8 @@ pub fn convert_neutron_xs(
         "ace" => yamc_convert::entry::Source::Ace { path: &input },
         "endf" => yamc_convert::entry::Source::Endf {
             path: &input,
-            njoy_exec,
             temperatures: temperatures.unwrap_or_default(),
+            threads: all_cpus(),
         },
         other => {
             return Err(PyValueError::new_err(format!(
@@ -472,13 +467,10 @@ pub fn convert_neutron_xs(
 /// input_path : str
 ///     Path to the ENDF evaluation.
 /// output_dir : str
-///     Directory to write ``{Nuclide}.arrow/`` into. NJOY also works in a
-///     hidden directory here, so this disk needs room for its tapes; the
-///     directory is removed when the conversion ends.
-/// njoy_exec : str
-///     The NJOY executable. FENDL needs the IAEA-NDS fork; upstream NJOY does
-///     not reproduce the official release, and both builds succeed, so the
-///     wrong choice is quiet.
+///     Directory to write ``{Nuclide}.arrow/`` into. NJOY's tapes go in a
+///     hidden directory here, so this disk needs room for them; the directory
+///     is removed when the conversion ends. NJOY is built in (rustjoy), so
+///     there is nothing to install.
 /// temperatures : list[float], optional
 ///     Temperatures in Kelvin. Defaults to NJOY's own default.
 /// library, data_version, created_utc
@@ -502,7 +494,6 @@ pub fn convert_neutron_xs(
 #[pyo3(signature = (
     input_path,
     output_dir,
-    njoy_exec = "njoy",
     temperatures = None,
     library = "",
     data_version = "",
@@ -513,7 +504,6 @@ pub fn convert_neutron_transport(
     py: Python<'_>,
     input_path: &str,
     output_dir: &str,
-    njoy_exec: &str,
     temperatures: Option<Vec<f64>>,
     library: &str,
     data_version: &str,
@@ -523,8 +513,8 @@ pub fn convert_neutron_transport(
     let input = PathBuf::from(input_path);
     let source = yamc_convert::entry::Source::Endf {
         path: &input,
-        njoy_exec,
         temperatures: temperatures.unwrap_or_default(),
+        threads: all_cpus(),
     };
     let provenance = yamc_convert::entry::Provenance {
         library: library.to_string(),
@@ -769,4 +759,10 @@ pub fn radionuclide_production(
         out.append(entry)?;
     }
     Ok(out.unbind())
+}
+
+/// The threads one conversion gives NJOY: every CPU. The tapes do not depend
+/// on it, and a single conversion is usually all that is running.
+fn all_cpus() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
 }

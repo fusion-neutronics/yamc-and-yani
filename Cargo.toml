@@ -76,6 +76,10 @@ opt-level = 3
 [profile.dev.package.endf]
 opt-level = 2
 
+# NJOY runs in the tests (rustjoy is about six times slower unoptimised).
+[profile.dev.package.rustjoy]
+opt-level = 2
+
 # Flux and offset surfaces find each distance by Newton's method over a
 # Fourier series and march rays with dozens of such evaluations; unoptimized,
 # the flux oracle tests took a minute and a debug-built transport test with

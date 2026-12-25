@@ -14,8 +14,7 @@
 //!    run started, kept on resume) and the builder that wrote the folder
 //!    (package, version, commit and dirty flag), since a rerun by another
 //!    build would mix two converters' output under one manifest;
-//! 4. the NJOY the library needs, when neutron data is built, and the free
-//!    disk a full build needs.
+//! 4. the free disk a full build needs.
 //!
 //! Then the sources are fetched, unpacked and identified, the evaluations are
 //! converted, the chain is built, the gates run, each particle gets its
@@ -60,8 +59,6 @@ pub struct Request<'a> {
     pub nuclides: Option<&'a [String]>,
     /// Neutron temperatures in Kelvin, or `None` for [`TEMPERATURES`].
     pub temperatures: Option<&'a [f64]>,
-    /// The NJOY to run.
-    pub njoy_exec: &'a str,
     /// A folder searched first for source files fetched by hand.
     pub downloads: Option<&'a Path>,
     /// The `manifest.json` of the library's current release, to carry every
@@ -99,7 +96,8 @@ pub struct Report {
     /// Declared failures that converted after all: the recipe's list has
     /// gone stale.
     pub stale_declarations: Vec<String>,
-    /// The NJOY version the neutron data was processed with.
+    /// What processed the neutron and thermal data ([`endf::njoy::ENGINE`]),
+    /// when this build made either.
     pub njoy: Option<String>,
     pub chain_nuclides: usize,
     pub manifest_sha256: String,
@@ -152,13 +150,7 @@ pub fn generate(request: &Request) -> Result<Report, String> {
     }
 
     let neutron = parts.contains(&Part::Neutron);
-    let njoy = if neutron || parts.contains(&Part::Thermal) {
-        let found =
-            endf::njoy::require(request.njoy_exec, recipe.njoy).map_err(|e| e.to_string())?;
-        Some(found.to_string())
-    } else {
-        None
-    };
+    let njoy = (neutron || parts.contains(&Part::Thermal)).then(|| endf::njoy::ENGINE.to_string());
     if (neutron || parts.contains(&Part::Thermal)) && request.nuclides.is_none() {
         check_disk(root, recipe.disk_bytes)?;
     }
@@ -194,7 +186,6 @@ pub fn generate(request: &Request) -> Result<Report, String> {
         library: recipe.keyword,
         release: &release,
         converter: &converter,
-        njoy_exec: request.njoy_exec,
         temperatures,
         particles: &particles,
         nuclides: request.nuclides,
@@ -795,7 +786,6 @@ mod tests {
             parts: None,
             nuclides: None,
             temperatures: None,
-            njoy_exec: "njoy",
             downloads: None,
             carry: None,
             builder,

@@ -4,8 +4,7 @@
 //! at incident energies up to 200 MeV (see `tools/make_law2_photon_endf.py`).
 //! ACER writes it with zero probability from 0.0253 eV up, which the converter
 //! refuses to publish; the conversion takes the line from the evaluation
-//! instead, so `heating-local` gets the 2.2233 MeV each capture emits. Skips
-//! without `njoy` on PATH.
+//! instead, so `heating-local` gets the 2.2233 MeV each capture emits.
 
 use std::collections::HashSet;
 
@@ -19,9 +18,6 @@ const EVALUATION: &[u8] = include_bytes!("../../endf/fixtures/synthetic-law2-pho
 
 #[test]
 fn a_law_2_capture_photon_carries_its_energy() {
-    if !yamc_test_cache::njoy_on_path() {
-        return;
-    }
     let tmp = tempfile::tempdir().expect("tempdir");
     let path = tmp.path().join("synthetic-law2-photon.endf");
     let mut text = Vec::new();
@@ -31,7 +27,7 @@ fn a_law_2_capture_photon_carries_its_energy() {
     let dir = convert_neutron_transport(
         &Source::Endf {
             path: &path,
-            njoy_exec: "njoy",
+            threads: 1,
             temperatures: vec![294.0],
         },
         tmp.path(),

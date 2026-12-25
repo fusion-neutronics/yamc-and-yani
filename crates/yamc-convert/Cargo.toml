@@ -15,7 +15,8 @@ path = "src/lib.rs"
 # Same shape as yani-convert: the parser plus the schema, and nothing that
 # reaches the transport engine itself.
 [dependencies]
-endf = { path = "../endf" }
+# `njoy`: the evaluations are processed in process, with rustjoy.
+endf = { path = "../endf", features = ["njoy"] }
 nuclear-data-schema = { path = "../nuclear-data-schema" }
 # The redundant-MT sums (`yamc_nuclide::synthesis`) are shared with the
 # loader, which builds the transport lookup from them at load time. `arrow` is

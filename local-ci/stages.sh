@@ -39,10 +39,8 @@ stage_lint() {
 # ci-rust.yml build_and_test.
 stage_rust() {
     fixtures
-    venv njoy /usr/bin/python3 --extra-index-url https://shimwell.github.io/wheels njoy2016==2016.80.post8
-    command -v njoy
     step build; cargo build --workspace; cargo build -p yamc-convert --bins
-    step nextest; YAMC_REQUIRE_FIXTURES=1 YAMC_REQUIRE_NJOY=1 cargo nextest run --workspace --profile ci
+    step nextest; YAMC_REQUIRE_FIXTURES=1 cargo nextest run --workspace --profile ci
     step doc tests; cargo test --workspace --doc --exclude yamc-python --exclude yani-python
     step cargo doc; cargo doc --workspace --no-deps
     step examples

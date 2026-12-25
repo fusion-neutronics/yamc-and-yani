@@ -178,20 +178,15 @@ fn a_marked_directory_missing_a_required_table_is_not_complete() {
 /// The transport scope's wider set, when this machine can produce one.
 ///
 /// Needs NJOY: the transport route refuses ACE, since an ACE table carries no
-/// MF=1/MT=458. Announces a loud skip rather than passing quietly without it,
-/// as the other NJOY-gated tests here do.
+/// MF=1/MT=458.
 #[test]
 fn a_finished_neutron_transport_conversion_is_complete() {
-    if !yamc_test_cache::njoy_on_path() {
-        return;
-    }
-
     let tmp = tempfile::tempdir().expect("tempdir");
     let evaluation = fixture("n-003_Li_006.endf", tmp.path());
     let dir = yamc_convert::entry::convert_neutron_transport(
         &yamc_convert::entry::Source::Endf {
             path: &evaluation,
-            njoy_exec: "njoy",
+            threads: 1,
             temperatures: vec![294.0],
         },
         tmp.path(),

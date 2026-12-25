@@ -562,6 +562,53 @@ coolant) cannot be modelled on ``tendl-2025``. This is a gap in the library as
 published. Use another library for a model that contains them;
 ``tendl-2017`` carries all five.
 
+### Light nuclides in TENDL-2025
+
+TENDL-2025's Li6 and Li7 have no triton channel below 30 MeV: no (n,t), no
+tritium production (MT 205) and no breakup levels that name a triton, so
+lithium taken from it breeds no tritium. The activated-sphere example breeds
+no tritium in a year on ``tendl-2025``, against about 11 g on the others. A
+run that loads either nuclide from ``tendl-2025`` warns once. For a breeder,
+blanket or lithium-bearing shield, take lithium from another library with
+``set_neutron_cross_section_data_entry("Li6", "endf-b8.1")``, and the same for
+Li7.
+
+Its light nuclides also disagree with themselves. Each of these files gives a
+non-elastic cross section (MT 3) larger than the reactions listed under it add
+up to. Processing builds the total from the listed reactions, as NJOY does,
+because a reaction the file does not list has no products to transport, so the
+total a run uses is below the file's own total (MT 1). At 14.06 MeV:
+
+| Nuclide | File's total (b) | Total used (b) | Median of the other five libraries (b) |
+|---|---|---|---|
+| Li6 | 1.080 | 0.837 | 1.446 |
+| Li7 | 1.359 | 1.124 | 1.439 |
+| Be9 | 1.912 | 1.796 | 1.524 |
+| B11 | 1.587 | 1.522 | 1.415 |
+| C12 | 1.733 | 1.512 | 1.316 |
+| N14 | 1.557 | 1.524 | 1.570 |
+| O16 | 1.441 | 1.391 | 1.590 |
+| O17 | 1.965 | 1.788 | 1.681 |
+| F19 | 2.094 | 1.870 | 1.746 |
+
+Neither column agrees with the other libraries, so the missing part is not a
+correction that would bring TENDL-2025 back in line: C12's file total is 32%
+above theirs and the total used is 15% above. B10's file gives 216,000 b for
+both MT 1 and MT 3 at 14 MeV, which is a fault in the file; built from its
+reactions, the total is 1.65 b, 11% above the median of the other four
+libraries that carry B10. Be9 differs below 14 MeV too, with an elastic cross
+section 38% above ENDF/B-VIII.1's at 5 MeV, and a 10 cm beryllium sphere
+around a 14.06 MeV source leaks 1.47 neutrons per source neutron on
+``tendl-2025`` against 1.60 to 1.61 on the other five.
+
+Over the whole archive, 152 of the 2850 evaluations give an MT 3 that differs
+from their listed reactions by more than 1% of the total at 14.06 MeV: 22
+light nuclides from Li to Ne, 126 neutron-deficient isotopes from Au to Th (by
+up to 46%), and four others by under 3%. Every stable nuclide heavier than
+neon agrees within 1%. For a model where light nuclides carry the physics (a
+breeder, a beryllium multiplier, a ceramic or a coolant), take them from
+another library and keep ``tendl-2025`` for the rest.
+
 ### Temperatures and size
 
 All six are converted at the same six temperatures, 250, 293.6, 600, 900, 1200 and

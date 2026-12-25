@@ -19,9 +19,18 @@ categories = ["science", "parser-implementations"]
 # simulation-ready projection build those on top rather than paying for them
 # here. Keep the dependencies to small pure-Rust ones, so the crate can go in
 # the wasm and plotting builds.
+#
+# The `njoy` feature runs NJOY decks in process with rustjoy, a Rust port of
+# NJOY2016 that has no dependencies of its own, for the crates that process
+# evaluations. The wasm and plotting builds leave it off. Pinned to one
+# crates.io release: `njoy::ENGINE` names it, and a test checks the two agree.
 [dependencies]
 # `erfc` for the free-gas Doppler kernel: `f64::erfc` is not stable.
 libm = "0.2.16"
+rustjoy = { version = "=0.6.0", optional = true }
+
+[features]
+njoy = ["dep:rustjoy"]
 
 # Tests only, and so not a dependency of anything that uses this crate. The
 # fixtures in `fixtures/` and the golden dumps in `tests/golden/` are stored
