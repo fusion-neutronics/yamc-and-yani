@@ -1,69 +1,63 @@
-"""CSG-vs-mesh transport agreement (mesh-independence).
+"""CSG-vs-mesh transport agreement.
 
-A solid meshed via the yamm scene mesher must transport equivalently to the
-analytic CSG solid. The sphere is the key guard: it meshes via the
-structured-grid fallback, whose seam/pole vertices are coincident but distinct.
-Without welding them into shared indices the surface leaks in ray-fire (~66% of
-the flux escaped before the fix); this test pins that the mesh sphere now agrees
-with CSG to within statistics.
+A solid meshed from CAD must transport like the analytic CSG solid. The sphere is the key
+guard: its mesh closes at the two poles and along its seam, where vertices meshed apart are
+welded into one. Without that weld the surface leaks in ray-fire (about 66% of the flux escaped
+before the fix); these tests pin that the mesh agrees with CSG to within statistics.
 """
-
-import os
-import tempfile
 
 import numpy as np
 import pytest
 import yamc
 
 cq = pytest.importorskip("cadquery")
-from yamc.cad.mesher import _CadMesher  # noqa: E402
 
 
 def _material():
-    m = yamc.Material(
-        composition={"Be9": 1.0}, density=1.85, name="beryllium", temperature=294
-    )
+    m = yamc.Material(composition={"Be9": 1.0}, density=1.85, name="beryllium", temperature=294)
     m.read_nuclear_data({"Be9": "tests/Be9.arrow"})
     return m
 
 
 def _total_flux(geometry, material, source):
-    # Over the sphere's material only: the mesh model gets a void margin out
-    # to its vacuum box, which the CSG model (vacuum at the sphere) does not
-    # have, and an unfiltered tally would count the flux there too.
+    # Over the material only: the mesh model gets a void margin out to its vacuum box,
+    # which the CSG model (vacuum at its surface) does not have.
     tally = yamc.Tally(scores=["flux"], materials=material, name="flux")
     model = yamc.Model(geometry=geometry, tallies=[tally], source=source)
     results = model.simulate_transport(total_particles=50_000, seed=42)
+    assert len(model.lost_particles) == 0
     return float(np.sum(results[tally].mean))
 
 
-def test_sphere_mesh_matches_csg():
+@pytest.mark.parametrize("shape", ["sphere", "torus"])
+def test_mesh_matches_csg(shape):
     source = yamc.NeutronSource(
-        energy=yamc.sources.Discrete([14.06e6], [1.0]), position=(0, 0, 0)
+        energy=yamc.sources.Discrete([14.06e6], [1.0]),
+        position=(0, 0, 0) if shape == "sphere" else (20, 0, 0),
     )
-
-    # Analytic CSG sphere.
-    s = yamc.Sphere(radius=10, boundary="vacuum")
     csg_material = _material()
-    csg = yamc.Geometry([yamc.Cell(name="s", region=s.below, material=csg_material)])
-    f_csg = _total_flux(csg, csg_material, source)
+    if shape == "sphere":
+        region = yamc.Sphere(radius=10, boundary="vacuum").below
+        solid = cq.Workplane().sphere(10)
+    else:
+        torus = yamc.Torus(axis="z", r_major=20, r_minor=5)
+        box = yamc.Sphere(radius=40, boundary="vacuum")
+        region = torus.below
+        solid = cq.Workplane().add(cq.Solid.makeTorus(20, 5))
+    cells = [yamc.Cell(name="s", region=region, material=csg_material)]
+    if shape == "torus":
+        cells.append(yamc.Cell(name="void", region=torus.above & box.below))
+    f_csg = _total_flux(yamc.Geometry(cells), csg_material, source)
 
-    # Same sphere via CadQuery -> yamm scene mesher -> Arrow -> MeshGeometry.
-    asm = cq.Assembly()
-    asm.add(cq.Workplane().sphere(10), name="beryllium")
-    c2y = _CadMesher()
-    c2y.add_cadquery_object(asm, ["beryllium"])
-    c2y.mesh()
-    path = os.path.join(tempfile.mkdtemp(), "sphere.arrow")
-    c2y.to_arrow(path)
     mesh_material = _material()
-    f_mesh = _total_flux(
-        yamc.MeshGeometry.from_arrow(path, {"beryllium": mesh_material}), mesh_material, source
+    geometry = yamc.MeshGeometry.from_cadquery(
+        cq.Assembly().add(solid, name="beryllium"),
+        {"beryllium": mesh_material},
+        tolerance=0.01,
+        angular_tolerance=0.05,
     )
+    f_mesh = _total_flux(geometry, mesh_material, source)
 
     assert f_csg > 0.0 and f_mesh > 0.0
     rel = abs(f_mesh - f_csg) / f_csg
-    assert rel < 0.05, (
-        f"mesh sphere flux {f_mesh:.4e} differs from CSG {f_csg:.4e} "
-        f"by {rel * 100:.1f}% (surface not watertight for ray-fire?)"
-    )
+    assert rel < 0.02, f"mesh {shape} flux {f_mesh:.4e} differs from CSG {f_csg:.4e} by {rel:.1%}"

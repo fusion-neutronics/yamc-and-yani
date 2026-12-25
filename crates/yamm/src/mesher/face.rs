@@ -96,9 +96,16 @@ pub fn mesh_face_with(input: &FaceInput, splits: BoundarySplits) -> Result<FaceO
         boundary_loops.push(constraint_offset..constraint_offset + hole_loop_len);
     }
 
+    // Points the caller placed go in after every wire's, so the output's first
+    // `num_boundary` vertices stay the wires' own.
+    let num_boundary = all_vertices.len();
+    if let MeshMode::Steiner { points } = &input.mode {
+        all_vertices.extend(points.iter().copied());
+    }
+
     // Step 3: Build CDT input
     let (max_edge_length, min_angle, mut size_field) = match &input.mode {
-        MeshMode::Coarse => (None, None, None),
+        MeshMode::Coarse | MeshMode::Steiner { .. } => (None, None, None),
         MeshMode::Fine { target_edge_length } => (Some(*target_edge_length), Some(20.0), None),
         MeshMode::Adaptive { size_field } => (None, Some(20.0), Some((**size_field).clone())),
     };
@@ -151,6 +158,7 @@ pub fn mesh_face_with(input: &FaceInput, splits: BoundarySplits) -> Result<FaceO
     // other, and the boundary stays the input's.
     let n_orig = cdt_output
         .num_original_vertices
+        .min(num_boundary)
         .min(cdt_output.vertices.len());
     let mut interior_uv_vertices: Vec<[f64; 2]> = cdt_output.vertices[n_orig..].to_vec();
     let mut boundary_uv_vertices: Vec<[f64; 2]> = cdt_output.vertices[..n_orig].to_vec();
@@ -439,6 +447,32 @@ mod tests {
         let output = mesh_face(&input).unwrap();
         assert!(output.triangles.len() > 2);
         assert!(!output.interior_uv_vertices.is_empty());
+    }
+
+    #[test]
+    fn mesh_square_face_with_steiner_points() {
+        let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        let input = FaceInput {
+            face_id: 3,
+            boundary_edges: (0..4)
+                .map(|k| EdgeInput {
+                    edge_id: k as u64,
+                    uv_points: vec![corners[k], corners[(k + 1) % 4]],
+                    reversed: false,
+                })
+                .collect(),
+            holes: vec![],
+            is_planar: false,
+            mode: MeshMode::Steiner {
+                points: vec![[5.0, 5.0]],
+            },
+        };
+        let output = mesh_face(&input).unwrap();
+        assert_eq!(output.num_boundary_vertices, 4);
+        assert_eq!(output.interior_uv_vertices, vec![[5.0, 5.0]]);
+        // Every triangle fans from the point to one side of the square.
+        assert_eq!(output.triangles.len(), 4);
+        assert!(output.triangles.iter().all(|t| t.contains(&4)));
     }
 
     #[test]

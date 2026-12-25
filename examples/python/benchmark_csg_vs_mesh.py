@@ -12,7 +12,7 @@ energy-binned flux tally (VITAMIN-J-175).  Results are compared with
 reduced chi-squared and plotted.
 
 Requirements:
-    pip install yamc[cad] matplotlib numpy
+    pip install yamc cadquery matplotlib numpy
 """
 
 import tempfile

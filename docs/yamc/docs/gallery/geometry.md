@@ -181,8 +181,8 @@ print(f"plasma: {shape.volume() / 1e6:.0f} m3")
 Shapes that CSG cannot describe come from CAD. ``MeshGeometry.from_cadquery``
 meshes a [CadQuery](https://cadquery.readthedocs.io/) assembly for transport,
 with the materials keyed by the parts' names. A blanket module with rounded
-edges and four coolant pipes running through its breeder (install with
-``pip install "yamc[cad]"``):
+edges and four coolant pipes running through its breeder (the assembly is
+built with CadQuery, ``pip install cadquery``):
 
 ```python
 import cadquery as cq

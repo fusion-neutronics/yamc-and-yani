@@ -65,6 +65,11 @@ yamt = { path = "../yamt", features = ["arrow"] }
 # used from src/cad.rs and src/cad_scene.rs behind the `cad` feature. Shared
 # with cad-to-dagmc so the two use the same meshing algorithms.
 yamm = { path = "../yamm", optional = true }
+# CAD (STEP reading and imprinting; yamm meshes). 2.6 is the first release with STEP
+# material reading, imprinting on more than one thread and a face's share of a solid's volume.
+# The branch adds an imprint within a contact tolerance (springcraft-ai/springrep#1037): back to
+# crates.io once a release has it.
+springrep = { git = "https://github.com/shimwell/springrep", branch = "contact-tolerance", optional = true }
 yani = { path = "../yani" }
 yani-transmute = { path = "../yani-transmute", features = ["arrow", "download"] }
 # Shared transmutation bindings. Its `entry-point` feature is left off, so only
@@ -111,7 +116,7 @@ download-tls = [
 # Build gate for the `stub_gen` binary (see [[bin]] above).
 stub-gen = []
 mesh = ["yamc/mesh"]
-cad = ["mesh", "yamc/cad", "dep:yamm"]
+cad = ["mesh", "yamc/cad", "dep:yamm", "dep:springrep"]
 mpi = ["yamc/mpi"]
 gpu = ["yamc/gpu", "dep:yamc-gpu"]
 debug_xs = ["yamc/debug_xs"]

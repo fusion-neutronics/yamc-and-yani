@@ -481,7 +481,9 @@ impl PyMeshGeometry {
     /// Mesh a CadQuery assembly and return it as a geometry, ready for
     /// transport. No file is written; save it with :meth:`to_arrow` if wanted.
     ///
-    /// Needs the ``cad`` extra (``pip install "yamc[cad]"``).
+    /// cadquery writes the assembly to STEP, and from there it is read,
+    /// imprinted and meshed as :meth:`from_step` does. yamc does not import
+    /// cadquery itself: it is needed only to build the assembly.
     ///
     /// Args:
     ///     assembly (cadquery.Assembly): The CAD, with named parts.
@@ -518,9 +520,8 @@ impl PyMeshGeometry {
     ///     tolerance (float | dict): Chordal deflection of the surface mesh
     ///         (*length_unit*), for every solid or a dict by material tag or 1-based
     ///         solid id; smaller makes more triangles on curved surfaces.
-    ///         A surface two solids share takes the finer of their values,
-    ///         and curved surfaces are moved off the CAD so each solid's mesh
-    ///         encloses its CAD volume. Default 0.5 cm.
+    ///         A surface two solids share takes the finer of their values.
+    ///         Default 0.5 cm.
     ///     angular_tolerance (float | dict): Angular deflection (radians), as
     ///         *tolerance*. Default 0.2.
     ///     fidelity_check (bool): Refuse (``MeshFidelityError``) a mesh whose
@@ -528,8 +529,7 @@ impl PyMeshGeometry {
     ///         are open or cross themselves. Default True.
     ///     imprint (bool): Imprint the assembly first, so touching solids
     ///         share a surface (a conformal mesh). ``False`` meshes each solid
-    ///         on its own, faster on a large assembly, and the mesh is tracked
-    ///         discontinuously. Default True.
+    ///         on its own, and the mesh is tracked discontinuously. Default True.
     ///     contact_tolerance (float | None): With ``imprint=False``, the
     ///         distance (*length_unit*) within which solids count as touching. Defaults
     ///         to twice the largest deflection.
@@ -538,7 +538,6 @@ impl PyMeshGeometry {
     ///         ``OverlappingSolidsError``, ``"smaller_wins"`` (with
     ///         ``imprint=False``) gives each overlap to the smaller solid,
     ///         ``"ignore"`` skips the check.
-    ///     imprint_threads (int | "all"): Threads for imprinting. Default all.
     ///     mesh_threads (int | "all"): Threads for meshing surfaces and tets.
     ///         Default all; the mesh is the same on any number.
     ///
@@ -585,9 +584,103 @@ impl PyMeshGeometry {
         if let Some(extra) = mesh_options {
             options.update(extra.as_mapping())?;
         }
-        py.import("yamc.cad.mesher")?
+        py.import("yamc.cad._springrep")?
             .getattr("_mesh_geometry_from_cadquery")?
             .call((assembly, materials), Some(&options))?
+            .cast_into::<Self>()
+            .map(Bound::unbind)
+            .map_err(Into::into)
+    }
+
+    /// Read, imprint and mesh a STEP file and return it as a geometry, ready
+    /// for transport.
+    ///
+    /// springrep, the CAD kernel built into yamc, reads the file and imprints
+    /// its solids so that touching solids share their contact faces (a
+    /// conformal mesh). yamc's mesher then meshes every face once from
+    /// springrep's geometry, and the mesh is checked for solids that overlap
+    /// and against the exact CAD. The file's own length unit is read from it.
+    ///
+    /// Args:
+    ///     step (str | os.PathLike | bytes): The STEP file, or its contents.
+    ///     materials (dict[str, Material]): Material of each volume, keyed by
+    ///         its tag. A volume left out is void.
+    ///     material_tags (list[str] | str): How each solid is tagged:
+    ///         ``"step_names"`` (default) uses the name of the product holding
+    ///         it, ``"step_instances"`` the name of the assembly instance that
+    ///         places it, ``"step_materials"`` the material the file gives it,
+    ///         or a list gives one tag per solid in file order.
+    ///     tet_volumes (list[str] | None): As for :meth:`from_cadquery`.
+    ///     target_edge_length (float | dict[str, float] | None): As for
+    ///         :meth:`from_cadquery`.
+    ///     implicit_complement_material (Material | None): As for
+    ///         :meth:`from_arrow`.
+    ///     graveyard_offset (float | None): As for :meth:`from_arrow`.
+    ///     boundary_tags (dict[str, list[int] | str] | None): As for
+    ///         :meth:`from_cadquery`.
+    ///     length_unit (str): The unit of *target_edge_length*,
+    ///         *graveyard_offset*, *tolerance* and *contact_tolerance*:
+    ///         ``"mm"``, ``"cm"`` (default) or ``"m"``. The file's own lengths
+    ///         are read in its unit.
+    ///     tolerance (float | dict): As for :meth:`from_cadquery`.
+    ///     angular_tolerance (float | dict): As for :meth:`from_cadquery`.
+    ///     fidelity_check (bool): As for :meth:`from_cadquery`.
+    ///     imprint (bool): As for :meth:`from_cadquery`.
+    ///     contact_tolerance (float | None): As for :meth:`from_cadquery`.
+    ///     overlaps (str): As for :meth:`from_cadquery`.
+    ///     mesh_threads (int | "all"): As for :meth:`from_cadquery`.
+    ///
+    /// Raises:
+    ///     ValueError: For a file springrep cannot read or a solid it refuses.
+    ///     OverlappingSolidsError: For solids that share material.
+    ///     MeshFidelityError: For a mesh far from the CAD.
+    ///
+    /// Examples:
+    ///     >>> geometry = yamc.MeshGeometry.from_step(
+    ///     ...     "reactor.step",
+    ///     ...     materials={"breeder": breeder, "structure": steel},
+    ///     ...     material_tags="step_materials",
+    ///     ... )
+    #[classmethod]
+    #[pyo3(signature = (step, materials, *, material_tags=None, tet_volumes=None, target_edge_length=None, implicit_complement_material=None, graveyard_offset=None, boundary_tags=None, length_unit="cm", **mesh_options))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_step<'py>(
+        cls: &Bound<'py, pyo3::types::PyType>,
+        #[gen_stub(override_type(type_repr = "str | os.PathLike[str] | bytes", imports=("os")))]
+        step: &Bound<'py, PyAny>,
+        materials: &Bound<'py, PyDict>,
+        #[gen_stub(override_type(type_repr = "list[str] | str | None"))] material_tags: Option<
+            &Bound<'py, PyAny>,
+        >,
+        tet_volumes: Option<Vec<String>>,
+        #[gen_stub(override_type(type_repr = "float | dict[str, float] | None"))]
+        target_edge_length: Option<&Bound<'py, PyAny>>,
+        implicit_complement_material: Option<&Bound<'py, PyMaterial>>,
+        graveyard_offset: Option<f64>,
+        #[gen_stub(override_type(type_repr = "dict[str, list[int] | str] | None"))]
+        boundary_tags: Option<&Bound<'py, PyDict>>,
+        length_unit: &str,
+        mesh_options: Option<&Bound<'py, PyDict>>,
+    ) -> PyResult<Py<Self>> {
+        let py = cls.py();
+        let scale = yamt::cm_per_length_unit(length_unit)
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        let options = PyDict::new(py);
+        options.set_item("cm_per_unit", scale)?;
+        if let Some(tags) = material_tags {
+            options.set_item("material_tags", tags)?;
+        }
+        options.set_item("tet_volumes", tet_volumes)?;
+        options.set_item("target_edge_length", target_edge_length)?;
+        options.set_item("implicit_complement_material", implicit_complement_material)?;
+        options.set_item("graveyard_offset", graveyard_offset)?;
+        options.set_item("boundary_tags", boundary_tags)?;
+        if let Some(extra) = mesh_options {
+            options.update(extra.as_mapping())?;
+        }
+        py.import("yamc.cad._springrep")?
+            .getattr("_mesh_geometry_from_step")?
+            .call((step, materials), Some(&options))?
             .cast_into::<Self>()
             .map(Bound::unbind)
             .map_err(Into::into)

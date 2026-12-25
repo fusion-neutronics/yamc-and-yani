@@ -14,7 +14,7 @@
 # into one PDF, linked from the nav. Chromium rather than WeasyPrint because
 # the maths is typeset by MathJax, which needs a browser to run.
 #
-# Build, from this directory: pip install "yamc[all]" -r docs/requirements.txt;
+# Build, from this directory: pip install yamc -r docs/requirements.txt;
 #   playwright install chromium; mkdocs build
 site_name: yamc
 site_description: Yet Another Monte Carlo -- neutron and photon transport

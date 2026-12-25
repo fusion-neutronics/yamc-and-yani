@@ -17,7 +17,7 @@ The same CAD is meshed both ways and transported from the same source with the
 same seed; the fluxes agree to a few hundredths of a percent.
 
 Requirements:
-    pip install yamc[cad]
+    pip install yamc cadquery
 """
 
 import cadquery as cq

@@ -341,15 +341,13 @@ def test_mesh_is_refused_for_n1s_and_away_from_the_activated_cells():
 def _tet_ball(tmp_path):
     """The iron ball of `_model`, as a tet mesh."""
     cq = pytest.importorskip("cadquery")
-    from yamc.cad.mesher import _CadMesher
 
     assembly = cq.Assembly()
     assembly.add(cq.Workplane().sphere(2.0), name="rod")
-    c2y = _CadMesher()
-    c2y.add_cadquery_object(assembly, material_tags=["rod"])
-    c2y.mesh(tet_volumes=["rod"], target_edge_length=1.0)
     path = os.path.join(tmp_path, "ball.arrow")
-    c2y.to_arrow(path)
+    yamc.MeshGeometry.from_cadquery(
+        assembly, {}, material_tags=["rod"], tet_volumes=["rod"], target_edge_length=1.0
+    ).to_arrow(path)
     return yamc.MeshGeometry.from_arrow(path, {"rod": _iron()}, graveyard_offset=40.0)
 
 
@@ -366,17 +364,15 @@ def test_tet_mesh_r2s_over_two_volumes_activates_each_material(tmp_path):
     """Two tet-meshed volumes of different irons, scored in one tally: each
     tet keeps its own volume's material (Mn56 from Fe56, Fe53 from Fe54)."""
     cq = pytest.importorskip("cadquery")
-    from yamc.cad.mesher import _CadMesher
 
     ball = cq.Workplane().sphere(2.0)
     assembly = cq.Assembly()
     assembly.add(ball, name="rod")
     assembly.add(cq.Workplane().sphere(3.0).cut(ball), name="skin")
-    c2y = _CadMesher()
-    c2y.add_cadquery_object(assembly, material_tags=["rod", "skin"])
-    c2y.mesh(tet_volumes=["rod", "skin"], target_edge_length=1.0)
     path = os.path.join(tmp_path, "two.arrow")
-    c2y.to_arrow(path)
+    yamc.MeshGeometry.from_cadquery(
+        assembly, {}, material_tags=["rod", "skin"], tet_volumes=["rod", "skin"], target_edge_length=1.0
+    ).to_arrow(path)
     geometry = yamc.MeshGeometry.from_arrow(
         path, {"rod": _iron("Fe56"), "skin": _iron("Fe54")}, graveyard_offset=40.0
     )
@@ -390,15 +386,13 @@ def test_tet_mesh_r2s_over_two_volumes_activates_each_material(tmp_path):
 
 def test_a_tet_spanning_cells_or_a_wrong_mesh_is_refused(tmp_path):
     cq = pytest.importorskip("cadquery")
-    from yamc.cad.mesher import _CadMesher
 
     assembly = cq.Assembly()
     assembly.add(cq.Workplane().box(4, 4, 4), name="box")
-    c2y = _CadMesher()
-    c2y.add_cadquery_object(assembly, material_tags=["box"])
-    c2y.mesh(tet_volumes=["box"], target_edge_length=2.0)
     path = os.path.join(tmp_path, "box.arrow")
-    c2y.to_arrow(path)
+    yamc.MeshGeometry.from_cadquery(
+        assembly, {}, material_tags=["box"], tet_volumes=["box"], target_edge_length=2.0
+    ).to_arrow(path)
     box = yamc.MeshGeometry.from_arrow(path, {}, graveyard_offset=1.0)
     # The box's tets straddle the CSG ball's surface.
     steps = [yamc.Pulse(rate=1e12, duration=(1, "h"))]

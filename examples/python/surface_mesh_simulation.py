@@ -8,7 +8,7 @@ moderator cube), meshes it with ``MeshGeometry.from_cadquery``, saves it as
 Arrow IPC and VTKHDF, and runs a fixed-source neutron transport simulation.
 
 Requirements:
-    pip install "yamc[cad]"
+    pip install yamc cadquery
 """
 
 import tempfile

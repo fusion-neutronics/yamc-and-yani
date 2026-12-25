@@ -5409,6 +5409,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "springrep"
+version = "2.6.1"
+source = "git+https://github.com/shimwell/springrep?branch=contact-tolerance#c5abeae129dead8252932ce4215086a4534d74b1"
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7496,6 +7501,7 @@ dependencies = [
  "rand 0.10.1",
  "rayon",
  "serde_json",
+ "springrep",
  "yamc",
  "yamc-element",
  "yamc-gpu",

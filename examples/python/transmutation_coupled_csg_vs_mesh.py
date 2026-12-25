@@ -9,7 +9,7 @@ Neither geometry hardcodes the volume -- both compute it automatically.
 Transmutation rates should match closely.
 
 Requirements:
-    pip install yamc[cad] cadquery
+    pip install yamc cadquery
 
 Usage:
     python examples/python/transmutation_csg_vs_mesh.py
