@@ -1,17 +1,18 @@
-//! The flattened correlated angle-energy sampler must reproduce the reference
-//! `CorrelatedAngleEnergy::sample`.
+//! The flattened correlated angle-energy sampler must reproduce the
+//! reference `CorrelatedAngleEnergy::sample` it was derived from.
 //!
 //! The CPU transport samples continuum inelastic through the GPU-shared FLAT
 //! path (`InelasticFlatCache` -> `sample_correlated_angle_energy`), not through
-//! `CorrelatedAngleEnergy::sample`, so the two must not drift. Taking the
+//! `CorrelatedAngleEnergy::sample`. The two drifted: the flat path took the
 //! angular sub-table at the LOWER bracketing E_out point instead of the nearer
-//! one puts μ wrong wherever adjacent sub-tables disagree -- which is exactly
+//! one, so μ was wrong wherever adjacent sub-tables disagree -- which is exactly
 //! at a spectrum's falling edge, since the lab energy carries a `±2√(E_in·E_cm)
 //! / (A+1)` μ term.
 //!
-//! On W184 that puts a -6.9% hole in the 12.523-12.840 MeV flux of the V&V
-//! sphere and doubles the population of the bin above it. Taking the lower
-//! sub-table, this test measures 0.954 and 1.996 against the reference.
+//! On W184 that put a -6.9% hole in the 12.523-12.840 MeV flux of the V&V
+//! sphere and doubled the population of the bin above it, the only |z| > 5 bin
+//! in the whole 175-group spectrum. Pre-fix this test measures 0.954 and 1.996
+//! against the reference.
 //!
 //! Data: endf-b8.1 Arrow tables in the fixture cache. Self-skips when absent.
 
@@ -25,8 +26,7 @@ const NUCLIDE: &str = "W184";
 const MT: i32 = 91;
 const E_IN: f64 = 14.06e6;
 const N: usize = 4_000_000;
-/// VITAMIN-J-175 edges spanning the region where the wrong sub-table moves
-/// flux.
+/// VITAMIN-J-175 edges spanning the region the bug moved flux across.
 const EDGES: [f64; 5] = [11.618e6, 12.214e6, 12.523e6, 12.840e6, 13.499e6];
 
 fn data_path() -> String {
@@ -52,10 +52,11 @@ fn flat_correlated_sampler_matches_the_reference_implementation() {
     // section, so defer to it and skip, rather than unwrapping: absent data is
     // not a sampler regression and the two should not fail alike.
     //
-    // Deliberately catching every read error, not just that one. A list of the
-    // sections here would have to track the loader's requirements and would
-    // drift out of step with them. Other tests cover the loader itself; this
-    // one is about the sampler.
+    // Deliberately catching every read error, not just that one. Enumerating the
+    // sections here was tried and got it wrong (the list named one section the
+    // loader no longer reads), and a list that has to track the loader's
+    // requirements will drift out of step with them again. Other
+    // tests cover the loader itself; this one is about the sampler.
     let nuclide = match read_nuclide_from_arrow(std::path::Path::new(&path), &LoadScope::full()) {
         Ok(nuclide) => nuclide,
         Err(e) => {
@@ -116,8 +117,7 @@ fn flat_correlated_sampler_matches_the_reference_implementation() {
         assert!(b > 1000.0, "bin {k} needs statistics, got {b}");
         let ratio = a / b;
         // Independent streams, so allow Monte-Carlo scatter: 5 sigma on the
-        // smaller count is well under the 4.6% / 100% the wrong sub-table
-        // gives.
+        // smaller count is well under the 4.6% / 100% the bug produced.
         let sigma = (1.0 / a + 1.0 / b).sqrt();
         assert!(
             (ratio - 1.0).abs() < (5.0 * sigma).max(0.02),
