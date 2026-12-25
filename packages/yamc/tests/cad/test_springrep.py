@@ -57,6 +57,38 @@ def test_two_touching_boxes_share_one_surface():
     assert len(geometry.exterior_surface_ids()) == 10
 
 
+def _wave_blocks(n, m):
+    """Two blocks meeting on a sine wave, the lower's face a spline through `n` of its points and
+    the upper's one through `m`, so that the two lie a little apart."""
+
+    def block(points, y):
+        xs = [100.0 * k / (points - 1) for k in range(points)]
+        wave = [cq.Vector(x, 10.0 * math.sin(2 * math.pi * x / 100.0), 0) for x in xs]
+        corners = [cq.Vector(100, y, 0), cq.Vector(0, y, 0)]
+        profile = cq.Wire.assembleEdges(
+            [
+                cq.Edge.makeSpline(wave),
+                cq.Edge.makeLine(wave[-1], corners[0]),
+                cq.Edge.makeLine(*corners),
+                cq.Edge.makeLine(corners[1], wave[0]),
+            ]
+        )
+        return cq.Solid.extrudeLinear(cq.Face.makeFromWires(profile), cq.Vector(0, 0, 50))
+
+    return cq.Assembly().add(block(n, -30), name="lower").add(block(m, 30), name="upper")
+
+
+@pytest.mark.parametrize("points", [(60, 60), (300, 301), (100, 101)])
+def test_blocks_with_their_own_fits_of_a_shared_face_share_one_surface(points):
+    geometry = yamc.MeshGeometry.from_cadquery(
+        _wave_blocks(*points), {}, tolerance=0.1, angular_tolerance=0.1
+    )
+    # 6 + 6 faces, one of them shared.
+    assert len(geometry.exterior_surface_ids()) == 10
+    assert not geometry.discontinuous
+    assert geometry.volume_measures == pytest.approx([150000.0, 150000.0], rel=1e-3)
+
+
 def test_nested_spheres_match_their_closed_form_volumes():
     geometry = yamc.MeshGeometry.from_cadquery(
         _nested_spheres(), {"core": _steel()}, tolerance=0.05, angular_tolerance=0.05

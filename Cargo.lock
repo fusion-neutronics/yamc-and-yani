@@ -5404,8 +5404,7 @@ dependencies = [
 [[package]]
 name = "springrep"
 version = "2.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "492a14fd0cd6528f430eaff9c80067c4f86f1c549cd4434722d75b4eb05092a9"
+source = "git+https://github.com/shimwell/springrep?branch=contact-tolerance#c5abeae129dead8252932ce4215086a4534d74b1"
 
 [[package]]
 name = "stable_deref_trait"

@@ -28,6 +28,11 @@ use springrep::mesh::{edge_params, MeshOptions};
 use springrep::rays::Rays;
 use springrep::topo::{Brep, EdgeId, FaceId};
 use springrep::{boolean, measure, step};
+
+/// How far apart, in the file's millimetres, two solids' faces may lie and still be imprinted as
+/// one: solids modelled separately each carry their own fit of the surface they share. Fits of one
+/// profile lie up to a few 1e-5 apart, and no layer that is meant to be there is this thin.
+const CONTACT_TOLERANCE: f64 = 1e-4;
 use yamm::mesher::{mesh_faces_scene, MeshMode, SceneFace, SceneFaceEdge};
 use yamt::mesh::face_volumes::{FaceVolumeMesh, FaceVolumeStats};
 
@@ -189,8 +194,12 @@ impl SpringrepModel {
             let (parts, tags) = read(&step, &tags)?;
             let (parts, contacts) = if imprint && parts.len() > 1 {
                 let refs: Vec<_> = parts.iter().collect();
-                let imprinted =
-                    boolean::imprint(&refs, boolean::Glue::Partial).map_err(springrep_error)?;
+                let glue = boolean::Glue::Partial;
+                // The tolerant imprint refuses some models the exact one takes, such as one
+                // where a face with a seam would have to move.
+                let imprinted = boolean::imprint_within(&refs, glue, CONTACT_TOLERANCE)
+                    .or_else(|_| boolean::imprint(&refs, glue))
+                    .map_err(springrep_error)?;
                 (imprinted.parts, imprinted.contacts)
             } else {
                 (parts, Vec::new())
