@@ -317,12 +317,12 @@ fn register_submodule(
     let modules = py.import("sys")?.getattr("modules")?;
     modules.set_item(format!("{package}._core.{name}"), child)?;
     // Also register the public path, so `from yani.sources import Histogram`
-    // resolves and not just the attribute access `yani.sources.Histogram`. Each
-    // wheel's `__init__.py` used to repeat this for three of the four
-    // submodules, which meant the list could drift from the one above; here a
+    // resolves and not just the attribute access `yani.sources.Histogram`. Repeating
+    // this in each wheel's `__init__.py` would let that list drift from the one
+    // above; here a
     // submodule cannot be added without getting both names. `_decay_photons` is
-    // private but registered the same way: hiding the dotted path bought
-    // nothing, since the attribute was reachable regardless.
+    // private but registered the same way: hiding the dotted path would
+    // buy nothing, since the attribute is reachable regardless.
     modules.set_item(format!("{package}.{name}"), child)?;
     Ok(())
 }

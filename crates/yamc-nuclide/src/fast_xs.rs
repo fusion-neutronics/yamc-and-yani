@@ -5,8 +5,8 @@
 //! collision reads before it knows which reaction happened, and the per-MT
 //! matrices it walks once it does. Every number in it comes from the
 //! reactions the loader has already parsed, and building it is a single pass
-//! over those (Fe56: 6 ms natively), which is less than decoding the file that
-//! used to carry it (28 ms), so it is built on every load rather than read.
+//! over those (Fe56: 6 ms natively), which is less than decoding it from
+//! a file would take (28 ms), so it is built on every load rather than read.
 //!
 //! # What the four summed columns are
 //!

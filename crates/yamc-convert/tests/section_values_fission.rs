@@ -259,9 +259,9 @@ fn total_nu_is_the_derived_total_and_not_the_prompt_yield() {
 /// unreachable from any vendored evaluation and is covered separately by
 /// `a_polynomial_release_term_with_no_coefficients_is_refused`.
 ///
-/// Before this test no column of this section had ever been compared to
-/// anything: the existing hermetic test (`sections.rs:597`) builds the
-/// `FissionEnergyRelease` and stops one call short of the writer.
+/// This is the only test that compares this section's columns to anything: the
+/// other hermetic one (`sections.rs:597`) builds the `FissionEnergyRelease` and
+/// stops one call short of the writer.
 #[test]
 fn fission_photon_carries_both_release_terms_in_their_own_forms() {
     let material = endf_material(U235_ENDF);

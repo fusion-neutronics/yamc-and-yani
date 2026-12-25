@@ -29,8 +29,8 @@ fn temps(values: &[&str]) -> HashSet<String> {
 /// Every reaction's energy grid is a view of the nuclide's grid for its
 /// temperature, not a copy of it.
 ///
-/// This is the largest single saving in the change: on the Fe56 fixture the
-/// loop that used to copy the grid ran 540 times over ~42k points apiece.
+/// This is the largest single saving of borrowing: on the Fe56 fixture a copy
+/// per reaction would be 540 copies of ~42k points apiece.
 #[test]
 fn reaction_grids_are_views_of_the_nuclide_grid() {
     let Some(nuclide) = load("Fe56", &LoadScope::full()) else {

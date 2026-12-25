@@ -23,7 +23,7 @@ change to YANI's API is checked against the benchmarks in the same pull request.
 
 A difference is the mean of |ln(YANI/reference)| over a case's points, as a
 percentage; the table gives the median over the cases. These are from a
-development build of December 2026 (commit `328a526`) with TENDL-2017 cross
+development build of December 2026 with TENDL-2017 cross
 sections and UKAEA's `decay_2012` decay data; the site shows the newest
 release's, and marks every case whose grade moved since the release before.
 

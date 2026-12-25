@@ -1438,8 +1438,8 @@ mod tests {
         unsupported(&t, "LCOMP=0");
     }
 
-    /// Through the material: MF=32 MT=151 is its own section now, no longer
-    /// left unparsed.
+    /// Through the material: MF=32 MT=151 is parsed as its own
+    /// section.
     #[test]
     fn a_material_dispatches_mf32() {
         let mut t = Tape::head(1);

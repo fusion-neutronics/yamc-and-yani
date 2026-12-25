@@ -1,7 +1,7 @@
 # Gates the wasm32-unknown-unknown build for the full `yamc` crate
-# (with `--features wasm`). The original blockers (getrandom feature
-# wiring, faer/rayon → atomic-wait, the silent bit-rot in the
-# wasm-bindgen modules) are resolved.
+# (with `--features wasm`). Things that can break it are getrandom's
+# feature wiring, faer/rayon pulling in atomic-wait, and bit-rot in the
+# wasm-bindgen modules, which no native build compiles.
 # A failure here means a wasm-side regression -- please don't merge it
 # without understanding why.
 name: WASM tests
@@ -85,8 +85,8 @@ jobs:
       # drives `WasmSimulation.fetchNuclearData` against the published data on
       # yamc-data.xsplot.com from inside headless Firefox and runs transport
       # on what arrived. That is the path an exported `Model.to_html()` page
-      # takes, and it once shipped broken (fetching bundles the CDN no longer
-      # served) with nothing here to notice. A failure in that test with an
+      # takes, and nothing else here would notice it fetching files the CDN
+      # does not serve. A failure in that test with an
       # unchanged tree means the published layout moved.
       - name: Test compile
         run: |

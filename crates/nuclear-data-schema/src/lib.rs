@@ -1,18 +1,15 @@
 //! The Arrow schema of the simulation-ready nuclear data format, declared once.
 //!
-//! Before this crate the format was declared in at least three places: the
-//! retired Python converter's `schemas.py`, and `yani`'s `chain_arrow.rs`,
-//! which writes the transmutation subsections itself. The readers named the
-//! same columns a fourth time as string literals scattered through their
-//! parsing code. Nothing connected them, and the failure mode is quiet: a
-//! writer and reader disagreeing about a name can reach published data.
+//! Several writers and readers share it: the converters, `yani`'s
+//! `chain_arrow.rs`, which writes the transmutation subsections itself, and
+//! every loader. If each named the columns itself the failure mode would be
+//! quiet: a writer and reader disagreeing about a name can reach published
+//! data.
 //!
 //! Every consumer builds against these declarations, so a rename is a compile
-//! error rather than a runtime surprise. There is no rendered copy any more:
-//! the JSON manifest and the `emit-schema-manifest` binary that produced it
-//! existed for the Python converter, which read the declarations without
-//! being able to compile against them. Now that every writer and reader is
-//! Rust, the declarations below are the only statement of the format.
+//! error rather than a runtime surprise. Every writer and reader is
+//! Rust, so the declarations below are the only statement of the format and
+//! there is no rendered copy.
 //!
 //! # Layout
 //!

@@ -1,14 +1,13 @@
 //! Building the cross sections for a temperature the library does not carry.
 //!
-//! A material at 450 K against a library holding 294 K and 600 K used to be a
-//! hard failure even though the data brackets the request. It is now served by
+//! A material at 450 K against a library holding 294 K and 600 K is served by
 //! blending the two neighbours ONCE, at load time, into a temperature that is
 //! real from then on: it gets an entry in `loaded_temperatures`, in `reactions`,
 //! in `fast_xs`, in `urr_data` and in the energy map, and every consumer
 //! downstream sees a nuclide with three temperatures rather than two.
 //!
-//! That is the whole design. `Nuclide::get_temp_idx` still returns one index,
-//! `FastXSGrid::lookup` still reads one grid, the GPU extractors still do an
+//! That is the whole design. `Nuclide::get_temp_idx` returns one index,
+//! `FastXSGrid::lookup` reads one grid, the GPU extractors do an
 //! exact label match, and none of them knows interpolation happened. The cost
 //! is paid once per nuclide per synthesised temperature, and the hot path is
 //! untouched.

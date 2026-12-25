@@ -1,9 +1,7 @@
 //! Print incident-energy / cosine point counts for the MT 2 (elastic)
-//! angular distribution on the verification nuclides. Historical
-//! diagnostic from when the GPU flat buffers used fixed per-axis caps
-//! and stride-subsampled anything larger; the GPU now stores these
-//! tables tight / variable-length, so the reference
-//! counts below are kept only as a data-resolution audit.
+//! angular distribution on the verification nuclides, as an audit of the
+//! data's resolution against the reference counts below. The GPU stores
+//! these tables tight / variable-length, so the counts are not caps.
 //!
 //! Source: the elastic reaction's first neutron product's
 //! `AngleEnergyDistribution::UncorrelatedAngleEnergy { angle, .. }`
@@ -15,7 +13,7 @@ use yamc_nuclide::nuclide::load_nuclide;
 use yamc_nuclide::particle_type::ParticleType;
 use yamc_nuclide::reaction_product::AngleEnergyDistribution;
 
-// Reference resolution thresholds (historical GPU cap values).
+// Reference resolution thresholds, for the audit only.
 const MAX_AE: usize = 128;
 const MAX_MU: usize = 256;
 

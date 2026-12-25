@@ -5,10 +5,8 @@
 # additions from __init__.py are declared explicitly below. Type-checkers use
 # this file in preference to __init__.py.
 #
-# Its absence used to be invisible: scripts/check_public_surface.py guarded the
-# top-level check on this file existing, so yani's top-level surface went
-# unchecked while reporting success. That guard is now a hard failure, so this
-# file has to keep up with __init__.py.
+# scripts/check_public_surface.py checks yani's top-level surface against this
+# file and fails if it is missing, so it has to keep up with __init__.py.
 import typing
 
 from ._core import *  # noqa: F401,F403

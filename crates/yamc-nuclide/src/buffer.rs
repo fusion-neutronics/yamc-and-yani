@@ -3,14 +3,13 @@
 //!
 //! Every large numeric array on [`Nuclide`](crate::nuclide::Nuclide),
 //! [`Reaction`](crate::reaction::Reaction) and
-//! [`FastXSGrid`](crate::nuclide::FastXSGrid) used to be a `Vec<f64>`, which
-//! meant the Arrow reader had exactly one way to hand data over: decode the
-//! column, then `.iter().copied().collect()` it into a fresh allocation. Every
-//! consumer paid for that copy, native and browser alike, and the copy was
-//! unavoidable because the field type demanded ownership of a `Vec`.
+//! [`FastXSGrid`](crate::nuclide::FastXSGrid) is one of these. A `Vec<f64>`
+//! field would demand ownership, so the Arrow reader could only decode the
+//! column and `.iter().copied().collect()` it into a fresh allocation, a copy
+//! every consumer would pay for, native and browser alike.
 //!
 //! [`F64Buffer`] wraps [`arrow_buffer::ScalarBuffer<f64>`], which is
-//! "`Arc<Vec<f64>>` with O(1) slicing", so the same field can now hold either:
+//! "`Arc<Vec<f64>>` with O(1) slicing", so the same field can hold either:
 //!
 //! * a view onto an Arrow column's values buffer ([`F64Buffer::share`]), or
 //! * a view onto another `F64Buffer` ([`F64Buffer::slice`] /

@@ -1,7 +1,7 @@
 //! Free functions for building nuclide compositions from elements, enriched
 //! elements, and chemical formulas.
 //!
-//! These were previously methods on `Material` but are now standalone so they
+//! Standalone rather than methods on `Material`, so they
 //! can be composed freely before constructing a material.
 
 use crate::data::{ELEMENT_NAMES, ELEMENT_NUCLIDES, NATURAL_ABUNDANCE};
@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 /// Validate that a fraction type string is `"atom"` or `"mass"`.
 ///
-/// Exactly one accepted spelling per type; anything else (including the old
+/// Exactly one accepted spelling per type; anything else (including
 /// `"weight"`) fails hard.
 pub fn validate_fraction_type(input: &str) -> Result<(), String> {
     match input {

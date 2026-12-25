@@ -10,9 +10,9 @@ use yamc_source::source::{
 };
 
 // Helper conversions between Python objects and the yamc-source types.
-// These were previously `FromPyObject` / `IntoPyObject` impls, but the
-// orphan rule blocks impls of foreign traits on foreign types once those
-// types live in `yamc-source`. Plain functions keep the same behaviour.
+// Plain functions rather than `FromPyObject` / `IntoPyObject` impls, because
+// the orphan rule blocks impls of foreign traits on foreign types, and those
+// types live in `yamc-source`.
 
 pub(crate) fn extract_angular_distribution(ob: &Bound<'_, PyAny>) -> PyResult<AngularDistribution> {
     if let Ok(mono) = ob.extract::<PyMonodirectional>() {

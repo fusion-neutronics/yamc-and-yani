@@ -318,9 +318,8 @@ pub static ELEMENT_NAMES: Lazy<HashMap<&'static str, &'static str>> = Lazy::new(
 
 /// Reaction name to MT number, for every name a reaction goes by.
 ///
-/// Derived from [`endf::reaction_name`] rather than listed here. The list used
-/// to be written out, 414 entries of it, and the two copies could disagree
-/// without anything noticing: the names in this map are the names written into
+/// Derived from [`endf::reaction_name`] rather than listed here, because two
+/// copies could disagree without anything noticing: the names in this map are the names written into
 /// `reactions.arrow`, so a drift between them would make a reaction tally
 /// silently fail to resolve rather than produce a wrong number.
 ///
@@ -330,10 +329,8 @@ pub static ELEMENT_NAMES: Lazy<HashMap<&'static str, &'static str>> = Lazy::new(
 ///
 /// This map is deliberately NOT widened with aliases. The converter writes the
 /// synthesized sums into `reactions.arrow` as `(n,nonelastic)`, `(n,level)` and
-/// `(n,disappear)`, and the 2026-08-21 republish reissued every library with
-/// them. Aliases for the older `(n,non-elastic)`, `(n,inelastic)` and
-/// `(n,disappearance)` spellings would only re-admit labels nothing produces
-/// any more.
+/// `(n,disappear)`. Aliases for the `(n,non-elastic)`, `(n,inelastic)` and
+/// `(n,disappearance)` spellings would only admit labels nothing produces.
 pub static REACTION_MT: Lazy<HashMap<&'static str, i32>> = Lazy::new(|| {
     let mut map = HashMap::new();
 
@@ -485,8 +482,7 @@ mod tests {
             );
         }
 
-        // The table used to be written out by hand with 414 entries. Fewer
-        // than that means the derivation lost something.
+        // Fewer than 414 entries means the derivation lost something.
         assert!(
             REACTION_MT.len() >= 414,
             "REACTION_MT has {} entries, fewer than the 414 the hand-written \

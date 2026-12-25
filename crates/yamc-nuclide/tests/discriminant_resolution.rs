@@ -129,9 +129,9 @@ fn fixture_with_column_replaced(
 
 /// A `distributions.type` nothing accepts must be refused, not dropped.
 ///
-/// Before this, an unknown type fell through `_ => None` and the row's
-/// distribution vanished: the nuclide loaded, the simulation ran, and the
-/// answer was wrong rather than absent.
+/// If an unknown type fell through to `None` the row's distribution would
+/// vanish: the nuclide would load, the simulation would run, and the answer
+/// would be wrong rather than absent.
 #[test]
 fn unknown_distribution_type_is_refused() {
     let tmp = std::env::temp_dir().join("yamc-discriminant-dist-type");
@@ -186,8 +186,8 @@ fn unknown_energy_distribution_type_is_refused() {
 }
 
 /// An unknown `products.particle` must be refused rather than silently becoming
-/// a neutron, which is what the old fallback did: a proton product would have
-/// been transported as a neutron with the proton's yield.
+/// a neutron: a proton product would be
+/// transported as a neutron with the proton's yield.
 #[test]
 fn unknown_product_particle_is_refused() {
     let tmp = std::env::temp_dir().join("yamc-discriminant-particle");

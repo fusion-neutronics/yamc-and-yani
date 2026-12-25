@@ -42,7 +42,7 @@ fn all_names(chain: &HashMap<String, ChainNuclide>) -> Vec<String> {
 /// The magnitudes are deliberately spread: `1.0 + 1.0e-16` rounds back to
 /// `1.0`, so a column that adds the small terms to the large one first loses
 /// them, while one that adds them to each other first does not. That is the
-/// same non-associativity the bug exposed, made loud enough to see in one step.
+/// same non-associativity a varying map order exposes, made loud enough to see in one step.
 fn rates(chain: &HashMap<String, ChainNuclide>) -> HashMap<String, HashMap<String, f64>> {
     chain
         .iter()

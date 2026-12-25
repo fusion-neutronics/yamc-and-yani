@@ -1,6 +1,6 @@
-//! Regression for the reaction-type split: `Nuclide::reaction_partials`
-//! is the analog (survival-off, single-nuclide) replacement for
-//! `sample_reaction_type` + `sample_scattering_constituent`, splitting the
+//! The reaction-type split: `Nuclide::reaction_partials` is the analog
+//! (survival-off, single-nuclide) counterpart of `sample_reaction_type` +
+//! `sample_scattering_constituent`. It splits the
 //! collision into `(sigma_e, sigma_a, sigma_i, sigma_f)` so the transport loop
 //! can partition elastic/inelastic/fission/absorption from a single shared-PCG
 //! `xi2` draw, mirroring the GPU twin.
@@ -9,7 +9,7 @@
 //!   * the four partials sum to the total and match the `collision_xs`
 //!     scatter/fission breakdown (the survival-biasing path's XS source), so
 //!     the analog `xi2` boundaries carry the same marginal channel
-//!     probabilities the legacy two-step selection did;
+//!     probabilities the two-step selection does;
 //!   * `sigma_e` equals the elastic (MT 2) column;
 //!   * the inelastic constituent selector never returns elastic;
 //!   * the selector's cumulative walk visits candidates in the canonical

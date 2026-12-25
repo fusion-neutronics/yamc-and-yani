@@ -143,11 +143,11 @@ fn read_fission_photon_release(
 ///
 /// Sharing skips the copy, but a `ScalarBuffer` view holds an `Arc` on the whole
 /// column, so it pins every row rather than the one it spans. That is a win when
-/// the load keeps every row and a regression when it does not: an MT- or
+/// the load keeps every row and a loss when it does not: an MT- or
 /// temperature-filtered load exists precisely to drop most of the column, and
 /// sharing one cell of it would keep all of it resident. So `share` comes from
-/// [`LoadScope::is_unfiltered`], and a filtered load copies exactly as it did
-/// before, leaving the phase-by-phase batch drops below still effective.
+/// [`LoadScope::is_unfiltered`], and a filtered load copies,
+/// leaving the phase-by-phase batch drops below still effective.
 ///
 /// Used for `nuclide.arrow` and `reactions.arrow`, whose bytes are almost
 /// entirely the grids and cross sections an unfiltered load keeps. The transport
@@ -1170,17 +1170,15 @@ const ENDF_INTERP_HISTOGRAM: i32 = 1;
 /// `energy_dist_interpolation` holds the region breakpoints and then the
 /// interpolation codes, in one column: a continuous energy distribution has no
 /// separate breakpoint column, so the writer concatenates the two ENDF fields
-/// (`yamc-convert/src/distributions.rs`; the retired Python converter did the
-/// same, and published data carries both layouts). Splitting at the halfway
+/// (`yamc-convert/src/distributions.rs`). Splitting at the halfway
 /// point recovers both, since ENDF gives every region one breakpoint and one
 /// code.
 ///
-/// This used to ask whether EVERY value in the column was 1, which conflated the
-/// two halves. A breakpoint is the index of its region's last point, so the
-/// final one is the length of the incident grid, and the test therefore needed a
-/// one-point grid to pass: it never fired on real data, and every distribution
-/// declaring a histogram incident-energy region was silently sampled lin-lin on
-/// both the CPU and GPU paths.
+/// Asking whether EVERY value in the column is 1 would conflate the two halves.
+/// A breakpoint is the index of its region's last point, so the final one is the
+/// length of the incident grid, and that test passes only on a one-point grid:
+/// real distributions declaring a histogram incident-energy region would be
+/// silently sampled lin-lin.
 ///
 /// The rule: histogram only for a
 /// single region whose code says histogram. A multi-region distribution samples
@@ -2041,14 +2039,14 @@ mod tests {
 
     // --- histogram_interp over the concatenated column ---------------------
 
-    /// The shape the bug needed and never got: a one-point incident grid is the
-    /// only way `all(v == 1)` could have been true.
+    /// A one-point incident grid, the only shape on which every value in the
+    /// column is 1, breakpoint included.
     #[test]
     fn a_single_point_histogram_region_is_histogram() {
         assert!(continuous_histogram_interp(&[1, 1], 0).expect("even length"));
     }
 
-    /// The real data the old test got wrong. Mo92/Mo94/Mo96/Mo97/Mo98/Na23 carry
+    /// Real data, where the breakpoint is not 1. Mo92/Mo94/Mo96/Mo97/Mo98/Na23 carry
     /// a 21-point grid, fendl-3.2d C12/Ni61/Ni62/Ni64 an 11-point one, and
     /// jeff-4.0 N15 a 9-point one, each one region declaring histogram.
     #[test]

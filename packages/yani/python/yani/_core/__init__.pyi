@@ -1470,7 +1470,7 @@ class Material:
         Stores the given atoms/barn-cm values verbatim (no normalize-then-recombine
         round-trip), so callers that already hold raw number densities -- e.g. the
         transmutation stepper -- keep full precision. ``density`` then reports the
-        sum of the values. This replaces the old ``Material(comp, density="sum")``.
+        sum of the values.
         
         An empty dict is a material holding nothing yet: a ``Processing``
         destination such as a tank that only receives what is extracted, with
@@ -5048,7 +5048,7 @@ class TransmutationResults:
         Per-edge reaction rates the solve drove one step with.
         
         The rate of each individual production edge, which the solve computes to
-        build the burnup matrix and used to throw away. Without it a consumer
+        build the burnup matrix and would otherwise discard. Without it a consumer
         can enumerate the routes into a product but not weight them, so a route
         carrying 99.9% and one carrying 0.1% look alike.
         

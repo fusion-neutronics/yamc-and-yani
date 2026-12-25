@@ -62,8 +62,8 @@ impl PyEnriched {
     fn new(fraction: f64, target: String, percent: f64, fraction_type: String) -> PyResult<Self> {
         // The same bounds `expand_element_enriched` applies, checked here so a
         // bad value is rejected where it is written rather than wherever the
-        // object is eventually used. An enrichment that is never passed to a
-        // Material used to be silently accepted.
+        // object is eventually used. Otherwise a bad enrichment that is never
+        // passed to a Material would be silently accepted.
         validate_fraction_type(&fraction_type).map_err(PyValueError::new_err)?;
         if !fraction.is_finite() || fraction <= 0.0 {
             return Err(PyValueError::new_err(format!(

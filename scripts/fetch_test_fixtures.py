@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Fetch the nuclear-data fixtures the test suite reads.
 
-The fixtures under ``crates/yamc/tests/*.arrow`` used to be committed binaries
-(~530 MB, re-committed on every library migration). They are published data, not
-source, so this script downloads them into the same cache directory production
+The fixtures under ``crates/yamc/tests/*.arrow`` are published data (~530 MB),
+not source, so they are not committed. This script downloads them into the same cache directory production
 uses (the platform cache directory: ``~/.cache/yamc`` on Linux,
 ``~/Library/Caches/yamc`` on macOS, ``%LOCALAPPDATA%\\yamc`` on Windows) and
 symlinks them into place. The fixtures keep their own flat layout there

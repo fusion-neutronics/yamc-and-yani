@@ -1,6 +1,6 @@
 //! Where the test suites find the nuclear-data fixtures.
 //!
-//! Thirty-five test files used to resolve this themselves, with
+//! Tests must not resolve this themselves, with
 //!
 //! ```ignore
 //! let home = std::env::var("HOME").unwrap_or_else(|_| "/home/user".to_string());
@@ -8,15 +8,14 @@
 //! ```
 //!
 //! which is wrong twice over. `HOME` is not a Windows variable, so
-//! on `windows-latest` every one of those paths resolved under a literal
-//! `/home/<user>`, nothing loaded, and the tests took their "data absent" skip
-//! path and passed while reading nothing. `scripts/fetch_test_fixtures.py`
-//! *does* run on that runner, so the fixtures were downloaded and then never
-//! opened.
+//! on `windows-latest` every such path resolves under a literal
+//! `/home/<user>`, nothing loads, and the tests take their "data absent" skip
+//! path and pass while reading nothing, although
+//! `scripts/fetch_test_fixtures.py` has downloaded the fixtures there.
 //!
 //! The fallback is the other half. A hardcoded developer path as a silent
 //! default turns "this machine has no cache" into "this machine has a cache
-//! somewhere else", which is why the failure was quiet enough to survive.
+//! somewhere else", which makes the failure quiet.
 //! [`root`] panics instead: a test that cannot work out where the fixtures
 //! would be has learned nothing about whether they are there.
 
@@ -34,7 +33,7 @@ pub const LIBRARY: &str = "endf-b8.1";
 /// case) and yield nothing a runner can check, so they skip here and run at
 /// home.
 ///
-/// They used to carry `#[ignore]`, which got the default backwards. `#[ignore]`
+/// `#[ignore]` would get the default backwards. It
 /// means a developer sees them silently not run and has to know to pass
 /// `-- --ignored`, which is exactly the special step nobody should need in
 /// order to run everything locally. Skipping on CI instead means the local
@@ -106,12 +105,11 @@ pub fn nuclide_path(nuclide: &str) -> String {
 /// a panic.
 ///
 /// A directory stamped with a `format_version` this build does not read is
-/// rejected for the same reason, and it is not hypothetical: after the
-/// 2026-09-18 republish moved the libraries to format 2, any cache entry the
-/// fetch script does not refresh is left at format 1, the loader refuses it
-/// with "Unsupported Arrow format version: 1 (this build reads 2)", and a test
-/// written to skip on an absent nuclide panics instead. Three files did on a
-/// developer box carrying a pre-republish U235. Being unable to read a fixture
+/// rejected for the same reason, and it is not hypothetical: when the
+/// libraries move to a new format, any cache entry the fetch script does not
+/// refresh is left at the previous one, the loader refuses it with "Unsupported
+/// Arrow format version", and a test written to skip on an absent nuclide
+/// panics instead. Being unable to read a fixture
 /// is what the caller means by "this machine cannot run that case", however the
 /// directory came to be unreadable.
 ///

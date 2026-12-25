@@ -464,9 +464,9 @@ fn cr52_covariance_round_trips_through_the_section() {
 /// Every LB=0 to 2 block is one table (LT=0) running to the top of the
 /// evaluation, 20 MeV here, with nothing left over for a second.
 ///
-/// The LB=0 to 4 split used to be at NT - NP values, which put the upper half
-/// of the only table in `el`/`fl`: on Ni58 MT=107 `ek` stopped at 4 MeV, and
-/// with odd NP `el` started on an F value.
+/// Splitting LB=0 to 4 at NT - NP values would put the upper half of the only
+/// table in `el`/`fl`: on Ni58 MT=107 `ek` would stop at 4 MeV, and with odd
+/// NP `el` would start on an F value.
 #[test]
 fn every_one_table_block_runs_to_20_mev() {
     use yamc_nuclide::covariance::expand::expand_ni;

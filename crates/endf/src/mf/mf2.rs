@@ -646,9 +646,9 @@ mod tests {
     /// An unresolved range with LRF=1 (Case A) is read, and its records are
     /// consumed so a following range stays aligned.
     ///
-    /// Both readers used to dispatch on LRF here where the format uses LRU, so
-    /// this range matched no branch: its parameters were dropped and its
-    /// records were left on the stream.
+    /// The format dispatches on LRU here. Dispatching on LRF would match no
+    /// branch for this range, dropping its parameters and leaving its records
+    /// on the stream.
     #[test]
     fn an_unresolved_range_with_lrf_1_is_read() {
         // Plain decimals, right-justified in the format's 11-column fields.

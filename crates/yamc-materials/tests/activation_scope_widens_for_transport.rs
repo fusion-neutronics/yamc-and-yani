@@ -1,12 +1,12 @@
 //! A material transmuted first and transported second must still get its
 //! transport data.
 //!
-//! `Material::transmute` now loads the cross sections it needs INTO the
+//! `Material::transmute` loads the cross sections it needs INTO the
 //! material rather than into a private clone, so those entries survive the
 //! call. They are activation-scope entries: the transmutation network's MTs
-//! and none of the transport sections. `ensure_nuclides_loaded` used to skip
-//! any nuclide already present in `nuclide_data`, whatever it was loaded for,
-//! so transport would then look for an MT that is not there.
+//! and none of the transport sections. If `ensure_nuclides_loaded`
+//! skipped any nuclide already present in `nuclide_data`, whatever it was
+//! loaded for, transport would look for an MT that is not there.
 //!
 //! This drives the loader directly rather than through a transmute, because
 //! the property is about `Material`'s own loading and belongs beside it.

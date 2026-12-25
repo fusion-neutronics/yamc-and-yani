@@ -526,7 +526,7 @@ mod tests {
     /// `urr_nuclide_random` must be a deterministic function of (base, za) in
     /// `[0, 1)`, and produce statistically independent streams for the distinct
     /// ZAs of a real multi-isotope material. Correlated per-nuclide
-    /// draws are exactly the bug this decorrelation fixes.
+    /// draws are exactly what this decorrelation prevents.
     #[test]
     fn test_urr_nuclide_random_decorrelated_and_deterministic() {
         // Natural W isotopes.
@@ -664,8 +664,8 @@ mod tests {
     }
 
     /// Regression test: probability-table sampling must preserve the
-    /// table's mean cross-section. Off-by-one in the band lookup biased
-    /// the empirical mean upward by ~20–30% on representative URR tables;
+    /// table's mean cross-section. An off-by-one in the band lookup
+    /// biases the empirical mean upward by ~20–30% on representative URR tables;
     /// here we use a contrived 4-band table whose CDF-weighted means are
     /// exactly known and check the stratified sample reproduces them.
     #[test]

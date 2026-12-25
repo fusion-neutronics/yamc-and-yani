@@ -252,10 +252,10 @@ pub fn get_table(path: impl AsRef<Path>, name: &str) -> Result<Table> {
 /// `2.0.1`, rather than the table name a 1.0-style header opens with.
 ///
 /// A version is only digits and dots. Testing for a dot as the second
-/// character, as this used to, also matched a one-letter thermal table name
+/// character would also match a one-letter thermal table name
 /// such as `k.01t`, `v.01t` or `w.01t` (JEFF-4.0 potassium, vanadium and
-/// tungsten), and the comment line was then read as
-/// numbers.
+/// tungsten), and the comment line would then be read
+/// as numbers.
 fn is_ace_version(word: &str) -> bool {
     word.as_bytes().get(1) == Some(&b'.') && word.bytes().all(|b| b.is_ascii_digit() || b == b'.')
 }

@@ -688,9 +688,9 @@ fn should_graft(
 /// ENDF/B-VIII.1), the ground state of an isomer (Am242_m2 sf -> Am242), the
 /// intermediate of a delayed fission (Tl180 ec/beta+,sf -> Hg180), or wherever
 /// `replace_missing` walked to from an absent one (Ds279_m1 sf -> Fm259). Read
-/// as an edge, the first put the branch back on the parent's own diagonal, so
-/// Cf252 was removed at 0.969 of its decay constant; the rest made atoms that
-/// fission does not make. So every mode containing `sf` is skipped.
+/// as an edge, the first would put the branch back on the parent's own diagonal,
+/// so Cf252 would be removed at 0.969 of its decay constant; the rest would make
+/// atoms that fission does not make. So every mode containing `sf` is skipped.
 ///
 /// Any other mode naming its own parent is a `replace_missing` artifact too:
 /// Es258's EC daughter Cf258 has no decay data, and the walk from it by beta-
@@ -2833,12 +2833,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         super::export_chain_parts(&chain, &dir, Some("test"), "test").expect("export succeeds");
 
-        // Every section export_chain_parts writes, not a subset. The two it
-        // used to skip are where the bug was: reactions/reactions.arrow was
-        // written with the decay_modes schema, so it had no Q column at all.
-        // And `if !path.exists() { continue }` would have hidden it anyway,
-        // which is why a missing file is now a failure: this writer emits all
-        // four unconditionally.
+        // Every section export_chain_parts writes, not a subset, so one written
+        // with another's schema (reactions with decay_modes', say, and so no Q
+        // column) is caught. A missing file is a failure rather than a skip:
+        // this writer emits all four unconditionally.
         for section in [
             "decay/nuclides.arrow",
             "decay/decay_modes.arrow",

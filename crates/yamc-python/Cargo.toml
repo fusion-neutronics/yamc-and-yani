@@ -79,10 +79,10 @@ yani-decay = { path = "../yani-decay" }
 yamc-gpu = { path = "../yamc-gpu", optional = true }
 
 [features]
-# `gpu` is in here because the wheels have always built with it
-# (`--features mesh,cad,gpu` in all three yamc jobs) while the default did
-# not, so a developer's `maturin develop` produced a binary with a capability
-# the published one had. Reproducing a user's bug meant testing something else.
+# `gpu` is in here because the wheels build with it (`--features mesh,cad,gpu`
+# in all three yamc jobs). Without it a developer's `maturin develop` would lack
+# a capability the published wheel has, and reproducing a user's bug would mean
+# testing something else.
 #
 # It is close to free to carry: cubecl and wgpu are compiled by every
 # `cargo build --workspace` already, because yamc-gpu is a workspace member with
@@ -93,10 +93,9 @@ yamc-gpu = { path = "../yamc-gpu", optional = true }
 # gpu-enabled wheel imports fine on a host with no driver.
 #
 # What it does cost is the ~9 gpu-gated CPU-twin tests in `crates/yamc/tests`,
-# which need no adapter and so now run rather than skip under
-# `cargo test --workspace`. That is coverage that was always meant to run:
-# `twin_temperature_parity.rs` says "The twin needs no GPU, so this runs in CI"
-# and until now it did not.
+# which need no adapter and so run rather than skip under
+# `cargo test --workspace`. That is coverage that is meant to run:
+# `twin_temperature_parity.rs` says "The twin needs no GPU, so this runs in CI".
 default = ["mesh", "cad", "download-tls", "gpu"]
 # HTTPS data downloads via the pure-Rust graviola provider (no C toolchain).
 # On by default so wheels and `maturin develop` fetch over HTTPS. Drop it

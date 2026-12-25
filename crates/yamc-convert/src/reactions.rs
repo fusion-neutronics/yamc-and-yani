@@ -17,11 +17,10 @@
 //!
 //! # The label is `endf::reaction_name`, for every row
 //!
-//! Synthesized reactions used to get their own spellings here: `(n,non-elastic)`
-//! for MT 3, `(n,inelastic)` for MT 4, `(n,disappearance)` for MT 101. That was
-//! kept to match the published files, and it meant the format had two
-//! vocabularies for the same MTs, only one of which `yamc_nuclide::REACTION_MT`
-//! could resolve. Reading a label out of a file and tallying it did not work.
+//! Synthesized reactions get no spellings of their own (such as
+//! `(n,non-elastic)` for MT 3). That would give the format two vocabularies for
+//! the same MTs, only one of which `yamc_nuclide::REACTION_MT` can resolve, and
+//! a label read out of a file could not be tallied.
 //!
 //! Nothing reads this column back: the reader keys everything by `mt`, and no
 //! Rust, Python or verification code touches `label`. It is there for a person

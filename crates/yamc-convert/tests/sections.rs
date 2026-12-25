@@ -220,10 +220,9 @@ fn nuclide_section_matches_the_published_file() {
     let mine = read_batch(&dir.join("nuclide.arrow"));
     let theirs = read_batch(&ref_dir.join("nuclide.arrow"));
 
-    // Straight parity now: the published files no longer carry any column this
-    // build does not write. That was checked across the published data before
-    // the compatibility list was deleted, so a mismatch here means the writer
-    // and the published library have genuinely diverged.
+    // Straight parity: the published files carry no column this build does not
+    // write, so a mismatch here means the writer and the published library have
+    // genuinely diverged.
     let names = |b: &arrow_array::RecordBatch| -> Vec<String> {
         b.schema()
             .fields()
@@ -767,15 +766,13 @@ fn a_transport_conversion_loads_under_a_full_scope() {
 
 /// Every label a conversion writes must resolve back to its own MT.
 ///
-/// This is the check that was missing. The converter used to invent spellings
-/// for the synthesized sums (`(n,non-elastic)` for MT 3, `(n,inelastic)` for
-/// MT 4), so the format had two vocabularies and only one of them resolved:
-/// `yamc.Tally(scores=["(n,inelastic)"])` was an "Unknown score" even though
-/// that string came straight out of `reactions.arrow`. 77 of 80 published
-/// nuclides carried the unresolvable spelling.
+/// A spelling invented for a synthesized sum (`(n,inelastic)` for MT 4, say)
+/// would give the format two vocabularies, only one of which resolves:
+/// `yamc.Tally(scores=["(n,inelastic)"])` is an "Unknown score", even if that
+/// string came straight out of `reactions.arrow`.
 ///
-/// Nothing reads the label back, so no test caught it. This one asserts the
-/// round trip a person makes by hand: read a name out of a file, use it as a
+/// Nothing reads the label back, so no other test would catch it. This one
+/// asserts the round trip a person makes by hand: read a name out of a file, use it as a
 /// score.
 #[test]
 fn every_label_written_resolves_back_to_its_mt() {
@@ -837,11 +834,10 @@ fn every_label_written_resolves_back_to_its_mt() {
 
 /// A nuclide with fission PARTIALS must still get its total nu-bar.
 ///
-/// The bug this pins: the total nu-bar was looked up on MT 18 alone. The
-/// parser attaches the ACE NU block to whichever reaction is marked TY = 19,
+/// Looking the total nu-bar up on MT 18 alone is not enough. The parser attaches the ACE NU block to whichever reaction is marked TY = 19,
 /// and for an evaluation that gives chance-by-chance partials rather than the
-/// MT 18 total that is MT 19. So `total_nu.arrow` was silently not written for
-/// U240 and every nuclide like it, and the reader falls back to treating the
+/// MT 18 total that is MT 19. `total_nu.arrow` would then silently not be
+/// written for U240 and every nuclide like it, and the reader falls back to treating the
 /// fission product's own yield as the nu-bar, which is the PROMPT yield.
 ///
 /// That is a several-percent undercount of fission neutrons with nothing on

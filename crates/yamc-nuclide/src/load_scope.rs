@@ -19,7 +19,7 @@ use std::collections::HashSet;
 /// Which sections of a `{Nuclide}.arrow/` directory to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SectionScope {
-    /// Every section. What transport needs, and the historic behaviour.
+    /// Every section. What transport needs.
     #[default]
     Full,
     /// `nuclide.arrow` (the union energy grid) and `reactions.arrow` only.

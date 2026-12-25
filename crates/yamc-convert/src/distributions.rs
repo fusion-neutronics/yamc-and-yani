@@ -495,16 +495,16 @@ const CDF_END_TOLERANCE: f64 = 1e-6;
 /// leaves draws no point covers, and transport falls through to the table's
 /// first point; one that ends long never reaches its last points. Either way
 /// the probabilities no longer describe what transport samples. H1's capture
-/// photon from ACER was one (see [`crate::two_body_photon`]): transport
-/// emitted the right photon by accident, while the mean energy
-/// `heating-local` takes from the probabilities was zero.
+/// photon from ACER is one (see [`crate::two_body_photon`]): transport
+/// emits the right photon by accident, while the mean energy
+/// `heating-local` takes from the probabilities is zero.
 ///
 /// The CDFs checked are the ones written, taken from the ACE table where it
 /// gives one (see [`crate::univariate_flat`]). In the 2026-11-13 releases of
 /// `jendl-5.0`, `jeff-4.0`, `endf-b8.1` and `fendl-3.2d`, and the 2026-11-14
 /// release of `tendl-2025`, no table of any product ends more than this far
 /// from 1 except H1's capture photon in the first two, which the conversion
-/// now restores.
+/// restores.
 pub(crate) fn check_cdfs(
     mt: i32,
     particle: &str,

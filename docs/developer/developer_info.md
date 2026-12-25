@@ -68,7 +68,7 @@ cargo test --workspace
 
 Each crate's integration tests build as ONE binary, `tests/integration.rs`, which
 declares every file under `tests/` as a module (`autotests = false`): linking one
-binary per file used to take most of the test build. A new test file is a line
+binary per file would take most of the test build. A new test file is a line
 there, `#[path = "my_test.rs"] mod my_test;`, and runs as
 `cargo test -p <crate> --test integration my_test::`. A file that changes
 process-wide state (`Config::global()`, `set_storage` or a `WasmSimulation`,
@@ -533,9 +533,9 @@ they can be reused from the browser build, while `yamc-gpu` and `yamc-plot`
 are isolated so they don't pull heavy dependencies (cubecl, plot templating)
 into builds that don't need them.
 
-That isolation is now partly historical for `yamc-gpu`: `yamc-python`'s
+For `yamc-gpu` that isolation is partial: `yamc-python`'s
 `default` includes `gpu`, so a plain `cargo build --workspace` or
-`maturin develop` does build it. The isolation still does real work for the
+`maturin develop` does build it. It does real work for the
 targets that opt out, which reach `yamc` through
 `--no-default-features`: the wasm builds and the ppc64le/riscv64
 cross-checks never compile cubecl. And the crate boundary is what makes

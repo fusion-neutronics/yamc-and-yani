@@ -2339,7 +2339,7 @@ pub fn resolve_path_or_url(
 }
 
 /// Resolve a data path for the nuclide / element loaders to a concrete local
-/// path string, mirroring how both loaders previously inlined this logic.
+/// path string.
 ///
 /// Resolution:
 /// - If `path` is already an Arrow data directory (`*.arrow/`), return it verbatim.

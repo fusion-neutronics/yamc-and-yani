@@ -128,12 +128,12 @@ pub const SECONDARY_SEED_MIX_B: u32 = 0xC2B2_AE35;
 /// An (n,xn) reaction produces extra neutrons that both backends transport
 /// INSIDE the parent history: the CPU banks them on a LIFO stack
 /// (`yamc_physics::util::bank::ParticleBank`), the GPU queues them in an
-/// in-thread FIFO. Before this function existed a secondary simply CONTINUED
-/// the parent's PCG state at the moment it was popped, so what a secondary
-/// sampled depended on WHEN it was scheduled: the two backends drained in
-/// different orders and so produced different physics from the same collision.
+/// in-thread FIFO. If a secondary simply CONTINUED the parent's PCG
+/// state at the moment it was popped, what it sampled would depend on WHEN it
+/// was scheduled, and the two backends, which drain in different orders, would
+/// produce different physics from the same collision.
 ///
-/// Every secondary now gets a stream keyed on its IDENTITY instead, so a
+/// Every secondary gets a stream keyed on its IDENTITY instead, so a
 /// per-particle LIFO bank and a shared flat bank drained by offset give
 /// identical results.
 ///
