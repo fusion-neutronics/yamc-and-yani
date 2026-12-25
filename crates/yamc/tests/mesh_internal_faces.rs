@@ -1,6 +1,6 @@
 //! Transport through a solid cut into parts by internal faces: surfaces with
 //! the solid on both sides (`[v, v]` in `surface_volumes`), as a file from
-//! another writer can have (issues #517 and #533).
+//! another writer can have.
 //!
 //! Point location could not place a point where its every test ray met an
 //! internal face first, so a particle born there, or landing there after a

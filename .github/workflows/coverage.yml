@@ -26,8 +26,8 @@ env:
   # A staged nuclear-data release for scripts/fetch_test_fixtures.py to fetch
   # the test fixtures from instead of the one latest.json names: see the
   # script. 2026-12-24 is ENDF/B-VIII.1 and IRDFF-II at format 3, built with
-  # #301's MT 3 sums, which this build needs and latest.json does not name yet
-  # (#295). Pinned here rather than in the repository variable, which every
+  # the MT 3 sums this version writes, which this build needs and latest.json does not name yet.
+  # Pinned here rather than in the repository variable, which every
   # branch reads, as builds that read only format 2 refuse it. Drop the pin
   # once latest.json names a format-3 release; the repository variable still
   # wins when set.

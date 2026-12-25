@@ -842,7 +842,7 @@ reference window: an importance credited by a few scores is mostly noise.
 Over a coupled case of the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md) (14.1 MeV
 neutrons, 150 cm of concrete with an offset duct, the photon flux at a
 detector behind it; four seeds, figures of merit per CPU second) and the
-tokamak model of issue #26 at a quarter of its density (``t_tokamak_d25``,
+tokamak benchmark at a quarter of its density (``t_tokamak_d25``,
 photon dose outside a 3 m bioshield):
 
 | Case | Windows | Photon result | Figure of merit |
@@ -1977,7 +1977,7 @@ windows did in the run and which steps a few histories carry, with what to
 change (``dose["worker"].diagnose()``; see
 [Is the result to be trusted?](simulate_decay_photons.md#is-the-result-to-be-trusted)).
 
-On the slabs of #124 (a 14.1 MeV point source 20 cm in front of 40 cm of 316
+On two slabs (a 14.1 MeV point source 20 cm in front of 40 cm of 316
 steel or 30 cm of copper, a year at 1e14 n/s, the dose in a 20 cm cube 10 cm
 behind at shutdown and a day later), windows from a four-minute generation on
 8 threads (about 1750 CPU s) gave, over three generations and four seeds of

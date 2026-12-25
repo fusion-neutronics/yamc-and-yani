@@ -1,4 +1,4 @@
-//! A unit square with a square hole, meshed in fine mode (cad-to-dagmc-mesher#184).
+//! A unit square with a square hole, meshed in fine mode.
 //!
 //! Refinement ran on to its 50,000-iteration cap, each pass walking every
 //! triangle, so the eight-edge face took minutes. It must finish promptly,

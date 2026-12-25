@@ -1,9 +1,8 @@
 """Generated weight windows make runs cheaper, for each kind of simulation.
 
 The other weight-window tests check that windows leave the answer alone. Windows
-can pass every one of those and be useless, or worse: #303 left the full-density
-tokamak's windows splitting each history 10,000 ways, and every test stayed
-green. These tests generate windows for a small shield and measure the gain over
+can pass every one of those and be useless, or worse: windows that
+split each history 10,000 ways still leave the answer right. These tests generate windows for a small shield and measure the gain over
 an analog run, the ratio of ``1 / (relative_error**2 * collisions)``.
 
 Work is counted in collisions, not seconds, and every seed is fixed, so a slow

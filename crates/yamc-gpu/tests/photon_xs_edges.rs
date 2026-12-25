@@ -1,5 +1,5 @@
 //! The GPU photon grid holds every subshell edge as a pair of points, so the
-//! kernel's interpolation never spans an edge (#264).
+//! kernel's interpolation never spans an edge.
 //!
 //! Host only: these read the packed arrays the way the kernel does (a
 //! lower-bound search, then linear in ln E) and compare them with the CPU's
@@ -100,7 +100,7 @@ fn every_subshell_edge_is_a_pair_of_grid_points() {
 /// There the kernel's linear interpolation and the CPU's log-log one differ by
 /// at most that share of the interval's change, so the error allowed is a
 /// share of the largest value around the edge rather than of the value read:
-/// the published data starts each subshell at zero on its edge (#263), so just
+/// the published data starts each subshell at zero on its edge, so just
 /// above an edge where no other shell is open the CPU's value is zero.
 #[test]
 fn photoelectric_either_side_of_each_edge_matches_the_cpu() {

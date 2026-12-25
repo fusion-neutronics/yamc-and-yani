@@ -1,4 +1,4 @@
-//! GPU tally errors for bins whose per-history scores are tiny (#95).
+//! GPU tally errors for bins whose per-history scores are tiny.
 //!
 //! A 90 keV photon point source sits at the centre of a 2 cm tungsten sphere,
 //! with the photon flux in the sphere tallied in 1 keV bins. A photon of a few

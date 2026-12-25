@@ -2055,7 +2055,7 @@ impl Model {
         };
         // The run that measured the tally means is part of the pass: its
         // histories and time count in the report (17% of a density ramp
-        // step's budget on the full-density tokamak of #196).
+        // step's budget on the full-density tokamak benchmark).
         let mut report = report;
         if let Some(m) = &means_pass {
             report.n_histories += m.n_histories;
@@ -2300,7 +2300,7 @@ impl Model {
                         // next, and a bin left without a lobe beside ones
                         // that have them roulettes the particles heading the
                         // way that matters against the window for all
-                        // directions (#195).
+                        // directions.
                         if e < IMPORTANCE_MIN_ENTRIES || n < IMPORTANCE_LOBE_MIN_SCORED {
                             for w in face_neighbours(generator.mesh.shape(), v) {
                                 add(w, &mut sums, &mut e, &mut n);
@@ -2749,7 +2749,7 @@ impl Model {
         // the depth distribution).
         let stride = (nv / 30_000).max(1);
         // The rays are independent, so they are traced in parallel: on the
-        // full-density tokamak of #196 one core took 50 s for each estimate.
+        // full-density tokamak benchmark one core took 50 s for each estimate.
         let mut taus: Vec<f64> = (0..nv)
             .into_par_iter()
             .step_by(stride)
@@ -3178,7 +3178,7 @@ impl Model {
     ///
     /// Every window these passes run under is blended between voxel centres
     /// (`interpolated`), and so are the windows returned. Across a shield's
-    /// voxel the windows fall by decades: on the tokamak of #107, at 80% of
+    /// voxel the windows fall by decades: on the tokamak benchmark, at 80% of
     /// its density, the same windows read the neutron dose 9.1e-11 blended
     /// (5%, two seeds within 1.3%) and 1.2e-11 to 2.0e-11 not.
     ///
@@ -3931,8 +3931,7 @@ impl Model {
         Ok((windows, report, importance_credit))
     }
 
-    /// Local windows for `generator.targets`: the corridor-masked density ramp
-    /// of #26.
+    /// Local windows for `generator.targets`: the corridor-masked density ramp.
     ///
     /// 1. Two analog passes at density / N: one from the model's sources and
     ///    one from the targets (particles born uniformly in the target cells,
@@ -6382,7 +6381,7 @@ impl Model {
                                 // this one is the backstop for a chain that grows too
                                 // slowly to trip it.
                                 //
-                                // The allowance scales with the lineages (#36, #171):
+                                // The allowance scales with the lineages:
                                 // MAX_PARTICLES_PER_LINEAGE particles that do not
                                 // start a lineage for the source, each weight-window
                                 // split copy and each shutdown dose stage neutron and
@@ -8627,7 +8626,7 @@ pub const DEFAULT_WINDOW_MESH_MIN_VOXELS: usize = 1_000;
 /// A model whose estimated optical depth (see
 /// `Model::estimate_density_reduction`) exceeds this gets its windows from a
 /// density ramp (see `Model::generate_weight_windows_on_adapted_mesh`). The
-/// benchmark suite's cases reach about 30; the full-density tokamak of #107
+/// benchmark suite's cases reach about 30; the full-density tokamak benchmark
 /// (a 3 m concrete bioshield behind a blanket) about 119, where one
 /// generation never reached its detector.
 pub const DENSITY_RAMP_OPTICAL_DEPTH: f64 = 50.0;
@@ -8636,8 +8635,8 @@ pub const DENSITY_RAMP_OPTICAL_DEPTH: f64 = 50.0;
 /// deepest of the benchmark suite's, whose generations reach their tallies.
 pub const DENSITY_RAMP_START_OPTICAL_DEPTH: f64 = 30.0;
 
-/// The most a density ramp raises the density in one step. On the tokamak of
-/// #107, windows generated at 40% density and carried to 80% read the
+/// The most a density ramp raises the density in one step. On the tokamak
+/// benchmark, windows generated at 40% density and carried to 80% read the
 /// neutron dose there 6 times low, but an importance pass at 80% under them
 /// gave windows that read it right; carried by 1.11 from 90%, windows read
 /// it right at full density with no pass there.
@@ -8681,7 +8680,7 @@ pub const DENSITY_RAMP_START_SHARE: f64 = 0.2;
 /// Most voxels a density ramp's window mesh has. The first generation's mesh
 /// is refined by the density ratio along each axis, the gradients being that
 /// much steeper at the model's density, within this: each importance pass's
-/// histories spread over every bin, and on the tokamak of #107 13,328 voxels
+/// histories spread over every bin, and on the tokamak benchmark 13,328 voxels
 /// of 1.5 m (6 neutron groups) gave windows whose runs agreed.
 pub const DENSITY_RAMP_MAX_VOXELS: usize = 15_000;
 
@@ -8789,7 +8788,7 @@ fn near_cubes(extent: [f64; 3], voxels: usize) -> [usize; 3] {
 /// nothing about the voxels' shape. The rest of the generation then gets the
 /// coarsest mesh, about [`DEFAULT_WINDOW_MESH_MIN_VOXELS`] near cubes, so its
 /// passes spread their histories over the fewest bins. On the quarter-density
-/// tokamak (#137) mean-free-path cubes there, at the voxel limit, left the
+/// tokamak mean-free-path cubes there, at the voxel limit, left the
 /// deep voxels without windows, and the importance pass under them reached
 /// neither detector or only one; on 12 x 12 x 7 voxels it reached both.
 fn chosen_window_shape(extent: [f64; 3], gradient: Option<[f64; 3]>) -> [usize; 3] {
@@ -8967,7 +8966,7 @@ pub(crate) fn windows_from_entered_weight(
 /// windows are as good without it on a generation that resolves 9%. A
 /// full-density tokamak resolves 0.5% to 3%, and there the rescaling carried
 /// windows down to 1e-24 where the guide's lowest was 1e-18, so that
-/// particles split until their history's limits stopped them (#309).
+/// particles split until their history's limits stopped them.
 const KEPT_RESCALE_MIN_SHARE: f64 = 0.25;
 
 /// Put the guide windows a density-ramp step kept, where its pass left the
@@ -8988,7 +8987,7 @@ const KEPT_RESCALE_MIN_SHARE: f64 = 0.25;
 /// voxels beside them keep the guide's: on a 5 m aluminium rod a step of
 /// about 1e5 between neighbouring voxels, across which roulette survivors
 /// carry weights 1e5 times their neighbours', which made the near tally bins
-/// heavy-tailed and biased low (#300).
+/// heavy-tailed and biased low.
 ///
 /// Does nothing where fewer than [`KEPT_RESCALE_MIN_SHARE`] of the bins with
 /// a window are resolved: the ratios of a few bins, each noisy, would then set
@@ -9221,7 +9220,7 @@ const IMPORTANCE_TALLY_MEAN_SHARE: f64 = 0.25;
 /// `Model::importance_windows`). A bin measured worse counts as the least
 /// mean measured that well: on a 5 m aluminium rod the far bins' means came
 /// out up to 1e15 too low, at relative errors near 1, and the windows aimed
-/// almost all the importance at them (#300).
+/// almost all the importance at them.
 const IMPORTANCE_CREDIT_MAX_RELATIVE_ERROR: f64 = 0.5;
 
 /// The relative error at which measuring the tally bins' means stops, within
@@ -9767,7 +9766,7 @@ mod tests {
 
     #[test]
     fn a_density_ramp_climbs_from_the_suites_depth_in_equal_steps() {
-        // The full-density tokamak of #107: an estimated optical depth of 119.
+        // The full-density tokamak benchmark: an estimated optical depth of 119.
         let ramp = density_ramp(118.9);
         assert_eq!(ramp.len(), 3);
         assert!((ramp[0] - DENSITY_RAMP_START_OPTICAL_DEPTH / 118.9).abs() < 1e-12);

@@ -132,7 +132,7 @@ fn generation_gives_the_same_windows_every_run() {
 /// The importance passes run each stage to its share of `total_particles`.
 /// They used to stop each stage on a time limit of a fraction of a second,
 /// so how many histories a stage ran, and the windows, depended on the
-/// machine's load (#207).
+/// machine's load.
 #[test]
 fn generation_with_importance_gives_the_same_windows_every_run() {
     let generator = generator_with(true);
@@ -143,7 +143,7 @@ fn generation_with_importance_gives_the_same_windows_every_run() {
 }
 
 /// The optical-depth estimate that picks the density reduction traces its
-/// rays in parallel (on the full-density tokamak of #196 one core took 50 s
+/// rays in parallel (on the full-density tokamak benchmark one core took 50 s
 /// for each estimate). It gives the same depth on any number of threads.
 #[test]
 fn the_optical_depth_estimate_is_the_same_on_any_number_of_threads() {

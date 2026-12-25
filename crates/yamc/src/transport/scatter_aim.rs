@@ -106,7 +106,7 @@ const _: () = assert!(CANDIDATES_WITH_TOWARD <= CANDIDATES);
 /// free-gas range, or bound by a thermal scattering table. Each is traced
 /// toward the targets, and with nothing drawn toward them the choice among
 /// them rarely matters much, so fewer draws cost less for about the same
-/// variance (#100). Against eight, four cut the CPU of a run by 2% to 21%
+/// variance. Against eight, four cut the CPU of a run by 2% to 21%
 /// on the neutron benchmark cases (water, concrete, offset and dogleg
 /// ducts), the most in water, where most scatters are off hydrogen, and
 /// moved the figure of merit by +25% to -4%. Two cut the CPU by 3% to 31%
@@ -1548,7 +1548,7 @@ impl ScatterAimSetup {
     /// point that sees the detector, so a photon scattered there into the
     /// duct went unaimed and arrived far above the windows, one history
     /// carrying a run; the voxel beside it, across the edge, sees down the
-    /// duct (#97). On default windows behind an offset duct in 90 cm of
+    /// duct. On default windows behind an offset duct in 90 cm of
     /// concrete this raised the photon figure of merit by a third to nearly
     /// double on three window sets of four, where 9 to 56 runs of 1,000 had
     /// held half the variance and now more than 100 did. Behind the coupled

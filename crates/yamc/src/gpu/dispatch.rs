@@ -7382,7 +7382,7 @@ mod tests {
         ));
     }
 
-    // ---- surface currents on the GPU (yamc-and-yani#104) -----------------
+    // ---- surface currents on the GPU -----------------
     //
     // A surface current is scored at each crossing, into the bin its
     // SurfaceFilter gives the crossed surface. These pin the validation, the

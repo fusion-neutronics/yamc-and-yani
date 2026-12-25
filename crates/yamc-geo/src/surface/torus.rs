@@ -264,7 +264,7 @@ mod tests {
     /// its midpoint, whose `d2` is exactly zero and comes out as
     /// round-off of either sign. Round-off past the paper's window made
     /// the solver pick complex or wrong real factors, and the ray
-    /// missed the torus or stopped at a point not on it (#94). Rays
+    /// missed the torus or stopped at a point not on it. Rays
     /// from on and off the surface, along the plane (`dax = 0`) and as
     /// near it as `cos(pi / 2)`, must find the exact next crossing.
     #[test]

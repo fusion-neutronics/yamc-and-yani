@@ -48,7 +48,7 @@
 //!
 //! The march runs on a uniform lethargy grid joined with every point of the
 //! data, so a resonance narrower than the uniform step is still resolved where
-//! it is (#120), and the window integral is carried from point to point, so
+//! it is, and the window integral is carried from point to point, so
 //! the extra points cost one step each.
 //!
 //! The narrow-resonance approximation, which takes the source at its
@@ -78,7 +78,7 @@ pub const MT_ELASTIC: i32 = 2;
 ///
 /// The march grid is this uniform grid joined with every energy point of the
 /// shielded nuclide's own data, so each of its resonances is resolved by its
-/// own points wherever it is, however narrow (#120). The base grid only has to
+/// own points wherever it is, however narrow. The base grid only has to
 /// carry the flux between them, where 24 points per window is within 0.1% of
 /// finer ones.
 const STEPS_PER_WINDOW: usize = 24;
@@ -549,7 +549,7 @@ pub fn flux_shape(
 /// of its resonances, however narrow, is sampled at its peak and on both
 /// sides. On a uniform grid alone, one narrower than a step can fall between
 /// two points and leave no dip in the flux, or have one land on its peak and
-/// the dip drawn two steps wide (#120). The other nuclides' points are left
+/// the dip drawn two steps wide. The other nuclides' points are left
 /// out: their resonances shield this nuclide only where the two overlap, and
 /// each adds as many points again, for every shielded nuclide at every step.
 fn march_grid(own: Option<&Reaction>, step: f64) -> Vec<f64> {
@@ -1018,7 +1018,7 @@ mod tests {
     }
 
     /// A resonance far narrower than a base step dips the flux, and the
-    /// group factor is the one a march fine everywhere finds (#120).
+    /// group factor is the one a march fine everywhere finds.
     #[test]
     fn a_resonance_narrower_than_a_step_is_resolved_by_its_own_points() {
         // A light nucleus, whose window and so whose base step are wide: the

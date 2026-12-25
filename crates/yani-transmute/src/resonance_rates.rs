@@ -835,7 +835,7 @@ fn flux_density(
                 let mut points = vec![glo];
                 // The shape's own points inside the group, ascending. Its
                 // energies fall, so they are one run of them, found by search:
-                // the shape carries every point of the data (#120), and a pass
+                // the shape carries every point of the data, and a pass
                 // over all of them per group would cost more than the rest.
                 let first = shape_energy.partition_point(|&e| e >= ghi);
                 let end = shape_energy.partition_point(|&e| e > glo).max(first);

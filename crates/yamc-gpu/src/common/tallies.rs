@@ -201,7 +201,7 @@ pub const KERMA_SUMSQ_SCALE: f64 = 0.000_976_562_5; // 2^-10
 /// in units of `2^-64` quanta in the low one, carried between them exactly.
 /// The bound above is on the high word; the carries it receives are part of
 /// the same exact sum, so it holds unchanged. A score whose square is a small
-/// fraction of a quantum therefore still counts in full (#95): with the
+/// fraction of a quantum therefore still counts in full: with the
 /// square rounded to whole quanta, a flux tally's squares below `2^-21`
 /// (scores below about `7e-4` cm) vanished and the bin's error went to zero.
 ///
@@ -1536,9 +1536,9 @@ mod per_mt_scale_tests {
         }
     }
 
-    /// #95: a million flux scores of `1e-4` cm. Each square is about 0.01 of a
-    /// quantum at the default scale, so rounding each to whole quanta summed
-    /// to exactly zero. The two words hold the full sum.
+    /// A million flux scores of `1e-4` cm. Each square is about 0.01 of a
+    /// quantum at the default scale, so rounding each to whole quanta would
+    /// sum to exactly zero. The two words hold the full sum.
     #[test]
     fn squares_below_one_quantum_still_count() {
         let s_sq = sum_sq_fixed_point_scale(DEFAULT_FIXED_POINT_SCALE);

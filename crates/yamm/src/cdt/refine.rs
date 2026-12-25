@@ -222,7 +222,7 @@ pub fn refine(cdt: &mut CDT, input: &CDTInput) -> Vec<usize> {
             // A point that lands on an existing vertex, or that the
             // triangulation refuses, adds nothing; chosen again it would
             // hold the loop on one triangle to the iteration cap, every
-            // pass walking every triangle (issue #184). Set it aside.
+            // pass walking every triangle. Set it aside.
             let before = cdt.num_vertices();
             cdt.insert_steiner(cc);
             if cdt.num_vertices() == before {
@@ -704,8 +704,8 @@ pub fn swap_for_valence(output: &mut CDTOutput, seam_verts: Option<&HashSet<usiz
 /// new edge from the midpoint to an opposite vertex must be shorter than the
 /// edge split. Next to a boundary edge longer than the threshold, which is
 /// never split, splitting the interior edges only ever leaves another edge
-/// from near one end of it to the other, and the loop ran forever (issue
-/// #184: a unit square with a hole at a target of 0.3, threshold 0.42).
+/// from near one end of it to the other, and the loop would run forever
+/// (as for a unit square with a hole at a target of 0.3, threshold 0.42).
 ///
 /// This runs BEFORE collapse to ensure sufficient vertex density in
 /// under-refined regions.
@@ -989,7 +989,7 @@ pub fn collapse_short_edges(
             // Fine mode (no size field): no collapse may leave an angle below
             // the 20 degrees refinement works to, unless one was already
             // there. Checked only for area and length, collapses took a
-            // refined mesh at 27 degrees down to 5 (issue #184's face).
+            // refined mesh at 27 degrees down to 5 (a unit square with a square hole).
             let angle_floor = if size_field.is_none() {
                 edge_tris
                     .iter()

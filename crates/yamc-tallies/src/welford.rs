@@ -841,7 +841,7 @@ pub struct ClassFold {
     sums: std::sync::Mutex<rustc_hash::FxHashMap<u32, Vec<f64>>>,
     /// The folded bins' Welford state (`rows x width`), shared by every
     /// worker in stripes of [`FOLD_STRIPE`] bins under a lock each, rather
-    /// than one dense copy per worker (#165): a history touches few bins, so
+    /// than one dense copy per worker: a history touches few bins, so
     /// the workers seldom wait on each other. Each bin takes the same
     /// sequence of updates a worker's own copy would, so a one-thread run
     /// is unchanged to the bit.
@@ -1850,7 +1850,7 @@ mod tests {
         }
     }
 
-    /// A fold's bins are shared rather than held per worker (#165), and on
+    /// A fold's bins are shared rather than held per worker, and on
     /// one worker they take the same updates the worker's own would: an
     /// identity fold reproduces the unfolded tally to the bit, over more
     /// bins than one stripe of the shared state.

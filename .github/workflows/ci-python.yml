@@ -93,8 +93,8 @@ env:
   # A staged nuclear-data release for scripts/fetch_test_fixtures.py to fetch
   # the test fixtures from instead of the one latest.json names: see the
   # script. 2026-12-24 is ENDF/B-VIII.1 and IRDFF-II at format 3, built with
-  # #301's MT 3 sums, which this build needs and latest.json does not name yet
-  # (#295). Pinned here rather than in the repository variable, which every
+  # the MT 3 sums this version writes, which this build needs and latest.json does not name yet.
+  # Pinned here rather than in the repository variable, which every
   # branch reads, as builds that read only format 2 refuse it. Drop the pin
   # once latest.json names a format-3 release; the repository variable still
   # wins when set.
@@ -988,10 +988,9 @@ jobs:
 
   # Test wheels on each platform: one job per wheel job, so each platform's
   # tests wait only for the wheel they install. A single matrix needing all
-  # three wheel jobs skipped every platform's tests when one wheel failed, and
-  # a skipped test reads as green: #281 and #301 merged with no Python test
-  # run after a macOS artifact upload failed, and left 15 regression tests
-  # failing on main. `test-windows` and `test-macos` reuse these steps.
+  # three wheel jobs would skip every platform's tests when one wheel fails, and
+  # a skipped test reads as green, so a failed macOS upload could let a
+  # change merge with no Python test run. `test-windows` and `test-macos` reuse these steps.
   test:
     name: Test on ${{ matrix.os }} / Python ${{ matrix.python-version }}
     needs: [plan, linux]
@@ -1147,7 +1146,7 @@ jobs:
 
   # The CAD pipeline and everything built on it: tests/cad, the unit tests
   # that skip without cadquery, and the CAD examples. The test jobs run
-  # without cadquery, so without this job none of these ran in CI (#717):
+  # without cadquery, so without this job none of these ran in CI:
   # three tests of tests/cad failed on main unseen, and a unit test kept a
   # constructor another PR had removed. Linux only, one Python: the CAD code
   # is pure Python over the same abi3 wheel.

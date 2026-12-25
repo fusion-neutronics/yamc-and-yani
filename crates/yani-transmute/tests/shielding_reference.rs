@@ -136,7 +136,7 @@ fn w186_15_to_25_ev_matches_the_monte_carlo() {
 /// density as over 15 to 25 eV. The uniform march used to sit 2.8% from it at
 /// 1.6 b and 1.6% at 16 b, its own step error in the first partly cancelling
 /// the gap; resolved at the data's points, the march gives its converged
-/// value (#120).
+/// value.
 #[test]
 fn w186_100_to_300_ev_matches_the_monte_carlo() {
     let (Some(data), Some(_)) = (yamc_test_cache::nuclide(ABSORBER), loaded()) else {

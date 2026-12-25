@@ -512,7 +512,7 @@ mod tests {
         }
     }
 
-    /// Issue #133: a stationary tally of 200 sparse bins (a mesh far from
+    /// A stationary tally of 200 sparse bins (a mesh far from
     /// the source, a rarely reached energy group: each scored by 50% down to
     /// 0.2% of histories) stops at every level within a few times the
     /// histories at which every bin's error first projects as converged.

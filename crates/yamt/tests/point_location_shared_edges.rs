@@ -1,5 +1,5 @@
 //! Point location when a parity ray runs through, or within round-off of, an
-//! edge or vertex that facets share (issue #502).
+//! edge or vertex that facets share.
 //!
 //! Parity counts the facets a ray from the point crosses. Facets that share
 //! an edge or vertex each decide alone whether a ray through it meets them,
@@ -70,7 +70,7 @@ fn push_torus(
 
 /// Two nested tori, minor radii 150 and 165 cm on a 24 x 120 grid, as an
 /// imprinted mesh: volume 0 is inside the inner torus, volume 1 between the
-/// two. As in the stellarator layers of #502, the zeta = 0 grid line of both
+/// two. The zeta = 0 grid line of both
 /// lies in the plane y = 0, and theta = pi / 2 is a grid angle, so the
 /// vertices (600, 0, 150) and (600, 0, 165) are straight above (600, 0, 0).
 fn nested_tori() -> MeshGeometry {

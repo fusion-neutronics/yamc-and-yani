@@ -311,7 +311,7 @@ try {
   checkDownloadCounter(out, "gamma shield", "elements");
 
   out = await runCode(examples["Neutrons and photons"]);
-  // 3.026 +/- 0.035 since photon relaxation stopped below the cutoff (#250),
+  // 3.026 +/- 0.035 since photon relaxation stopped below the cutoff,
   // which changed the random stream; 200,000 histories give 3.086 +/- 0.008.
   check(out.includes("Photon heating:  3.026 MeV per source neutron"), "coupled: photon heating", out);
   check(out.includes("Captures on H1: 0.7613 per source neutron"), "coupled: hydrogen captures");
@@ -327,7 +327,7 @@ try {
   // windows to the source rather than the flux peak 1.258e-05 +/- 14%, and
   // smoothing each voxel's flux ratio with its neighbours' before the
   // extrapolation 1.398e-05 +/- 12%. The random stream of photon relaxation
-  // changing (#250) gives 1.272e-05 +/- 13%, and the analog run then scores
+  // changing gives 1.272e-05 +/- 13%, and the analog run then scores
   // in 26 of the 30 layers rather than 27.
   out = await runCode(examples["Weight windows"]);
   check(out.includes("      295    0.000e+00 +/-   0%    1.272e-05 +/-  13%"), "weight windows: only the windows reach the back", out);

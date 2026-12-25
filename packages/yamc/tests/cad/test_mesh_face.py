@@ -121,7 +121,7 @@ print(out.num_boundary_vertices, area, longest, in_hole)
 
 @pytest.mark.parametrize("target", [0.5, 0.3, 0.1, 0.05])
 def test_mesh_face_fine_with_a_hole_reaches_the_target(target):
-    """A unit square with a square hole in fine mode (cad-to-dagmc-mesher#184).
+    """A unit square with a square hole in fine mode.
 
     At 0.3 the long-edge split looped forever and at 0.1 refinement ran to its
     iteration cap. The face stands alone, so refinement now splits a boundary

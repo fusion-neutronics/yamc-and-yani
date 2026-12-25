@@ -2341,9 +2341,9 @@ mod tests {
 
     /// A rise in the relative error that the bin's own variance of the
     /// variance explains passes; the same rise in a bin whose variance is
-    /// well known fails. Issue #133: a sparse bin's error moves by the noise
-    /// of its variance, and judged against 5% alone, some bin of hundreds
-    /// always failed and a run with no stop condition never stopped.
+    /// well known fails. A sparse bin's error moves by the noise of its
+    /// variance: judged against 5% alone, some bin of hundreds would
+    /// always fail and a run with no stop condition would never stop.
     #[test]
     fn a_rise_in_the_error_within_its_own_noise_passes() {
         for (vov, decreasing) in [(0.15, true), (1e-4, false)] {

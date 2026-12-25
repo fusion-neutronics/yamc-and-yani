@@ -1116,7 +1116,7 @@ fn unmodelled_reason(
 /// both cases are real and a run on them should say so; on a reactions
 /// subsection that carries `(n,X)` it lists only those. Whether the run
 /// warns is [`unmodelled_mt5_warning`]'s decision, the same whichever the
-/// reason: the inventory is short by the same atoms (#126).
+/// reason: the inventory is short by the same atoms.
 ///
 /// `mt5` is each parent's MT=5 rate on the same footing as `rates`.
 pub(crate) fn measure_unmodelled_mt5(

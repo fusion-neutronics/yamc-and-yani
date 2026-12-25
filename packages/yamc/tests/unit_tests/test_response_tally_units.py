@@ -1,5 +1,5 @@
 """Per-mass units on a response= tally use the response material's density,
-not the cell's own material (issue #2)."""
+not the cell's own material."""
 
 from pathlib import Path
 

@@ -244,7 +244,7 @@ fn a_just_subcritical_sphere_runs_untouched() {
     run(8.0, 20_000).expect("a just-subcritical sphere must transport normally");
 }
 
-/// Splitting windows must not make a subcritical sphere look critical (#36).
+/// Splitting windows must not make a subcritical sphere look critical.
 /// Each split copy starts a fission chain of its own, so a history of the 8 cm
 /// sphere under windows far below the source weight leads tens of thousands of
 /// particles. A fixed ceiling of 50,000 per history refused it as "at or above

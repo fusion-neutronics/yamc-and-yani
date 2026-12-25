@@ -1,4 +1,4 @@
-"""Every Material gets a unique id when it is built (issue #422).
+"""Every Material gets a unique id when it is built.
 
 ``Tally(materials=...)`` used to print a Rust panic and raise for a material
 made without ``id=``, because ids were only handed out when a Geometry was

@@ -318,7 +318,7 @@ pub const IMPORTANCE_PHOTON_COPIES: u32 = 8;
 /// (72 to 254 particles a history against 5,950 to 18,600), and the windows
 /// gained 12% to 30% on the steel slab of the shutdown dose benchmarks, -3%
 /// to 6% on the copper one, and 0.92 to 4.2 times per step on the
-/// maintenance example (#85).
+/// maintenance example.
 const IMPORTANCE_FIRST_SHARE: f64 = 0.25;
 
 /// Source neutrons per stage the windows are scaled at.
@@ -918,7 +918,7 @@ fn windows_from_importance(
         // `Model::generate_weight_windows`). Decay photons are emitted
         // evenly over directions, so a run sends their copies into them.
         // Neutron windows get none: with them as well, the figure of merit
-        // was 0.96 to 1.00 of the photon lobes' alone (#87).
+        // was 0.96 to 1.00 of the photon lobes' alone.
         let direction_lobes = tally
             .by_direction
             .as_deref()

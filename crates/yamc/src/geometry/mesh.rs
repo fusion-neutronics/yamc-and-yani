@@ -1365,7 +1365,7 @@ mod tests {
         );
     }
 
-    /// Issue #503: a model, a mesh body and a tally each take a clone of the
+    /// A model, a mesh body and a tally each take a clone of the
     /// geometry, so a clone must share the mesh rather than copy it, while
     /// the parts a model changes (cells, materials, the vacuum box) stay its
     /// own.

@@ -2,7 +2,7 @@
 
 Each case is a concrete shield between a point source and a detector cell,
 with or without a duct through it, small enough that an analog reference is
-affordable. The cases rebuild the suite issue #27 judged entry splitting on:
+affordable. They are
 solid shields at several window voxel sizes, straight, offset and dogleg
 ducts, for neutrons, photons and a coupled neutron-photon run.
 
@@ -373,7 +373,7 @@ def _shield_case(
     )
 
 
-# Model B of issue #26: a tokamak whose blanket, vessel and bioshield put about
+# A tokamak whose blanket, vessel and bioshield put about
 # eighteen decades of neutron attenuation between the plasma and a detector
 # outside the bioshield, where the photons' dose is about 170 times the
 # neutrons'. Lengths in cm.
@@ -390,7 +390,7 @@ HALL_HALF_HEIGHT = 900.0  # floor and roof inner faces at -/+ this
 
 
 def _tokamak_case(name, *, density_factor=1.0, description=""):
-    """Model B of issue #26: a parametric tokamak plasma source, a 2 cm steel
+    """A parametric tokamak plasma source, a 2 cm steel
     first wall, 1 m of Li4SiO4 blanket and a 20 cm steel vessel following the
     plasma's shape (the steel :data:`STEEL`), an air hall, and a 3 m concrete
     bioshield (wall, floor and roof) with a 1 m detector cube outside the wall
@@ -398,7 +398,7 @@ def _tokamak_case(name, *, density_factor=1.0, description=""):
     from a coupled run.
 
     ``density_factor`` scales every material's density: at 0.25 the shielding
-    is shallow enough for an analog reference, which is how #26 checked the
+    is shallow enough for an analog reference, which checks the
     local method where no reference exists at full density."""
     shape = yamc.sources.TokamakShape(**TOKAMAK_SHAPE)
     plasma = yamc.FluxSurface(shape, rho=1.0)
@@ -543,7 +543,7 @@ def _registry():
 
 
 TOKAMAKS = {
-    # Model B of #26 at full density, and at 25% density, where an analog
+    # The tokamak at full density, and at 25% density, where an analog
     # run reaches the detector and gives a reference (at 40%, 3e6 analog
     # histories scored the photon dose once and the neutron dose never).
     "t_tokamak": dict(density_factor=1.0),

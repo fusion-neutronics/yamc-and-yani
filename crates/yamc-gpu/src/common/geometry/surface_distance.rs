@@ -844,7 +844,7 @@ mod tests {
     /// test kernel takes them, from points on circular and elliptical
     /// tori (unit-sized and at the 907 cm blanket scale) along a
     /// direction fan and a fan perpendicular to the axis (whose quartic
-    /// has `d2` exactly zero, #94): flagged exactly on the surface,
+    /// has `d2` exactly zero): flagged exactly on the surface,
     /// flagged after the 1e-8 cm crossing nudge, and unflagged from
     /// off-surface points.
     fn torus_cases() -> Vec<[f64; 10]> {

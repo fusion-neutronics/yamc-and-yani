@@ -1,4 +1,4 @@
-"""A mesh solid cut into parts by internal faces (issues #517 and #533).
+"""A mesh solid cut into parts by internal faces.
 
 An internal face is a surface with the same volume on both sides (``[v, v]``
 in ``surface_volumes``), as a mesh from another writer can have. The 30 cm

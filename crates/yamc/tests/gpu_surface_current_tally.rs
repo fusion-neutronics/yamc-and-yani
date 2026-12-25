@@ -1,4 +1,4 @@
-//! Surface current tallies on the GPU, on-hardware (yamc-and-yani#104).
+//! Surface current tallies on the GPU, on-hardware.
 //!
 //! `current-above`, `current-below` and `current-net` are scored at each
 //! surface crossing, before a vacuum surface kills the particle, with the

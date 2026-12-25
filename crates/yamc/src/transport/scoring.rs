@@ -276,7 +276,7 @@ pub(crate) fn score_collision_event(
 /// which deposits every electron's and positron's kinetic energy at the
 /// collision. Transport also banks their bremsstrahlung, which is tracked
 /// and scored again where it is absorbed: in tungsten at 6 MeV that counted
-/// 12% more energy than the source emitted (#600). Taking off what was
+/// 12% more energy than the source emitted. Taking off what was
 /// banked, at the collision that banked it, makes the expected deposit the
 /// coefficient less the bremsstrahlung, for every channel and lepton
 /// spectrum alike, and leaves nothing to take off when the electrons

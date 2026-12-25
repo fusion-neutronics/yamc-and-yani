@@ -1,5 +1,5 @@
 //! Set each nuclide's radiative capture photon products against the energy a
-//! capture releases, as the loader does before it warns (issue #46). Give a
+//! capture releases, as the loader does before it warns. Give a
 //! library keyword and the nuclides to scan:
 //!
 //!   cargo run -p yamc-nuclide --features download-tls --release \

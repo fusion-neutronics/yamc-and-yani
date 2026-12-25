@@ -51,7 +51,7 @@ const CUBIC_RESCALE: f64 = 3.488_062_137_979_395_6e102;
 /// division and square root Vulkan does not require to be correctly
 /// rounded). Outside the paper's window the sign of that round-off then
 /// chooses between real and complex factors, and the ray misses the
-/// torus or stops at a point that is not on it (#94). 64 epsilons leave
+/// torus or stops at a point that is not on it. 64 epsilons leave
 /// a wide margin. The residual still decides inside the window, so
 /// widening it only adds a candidate: a `d2` that is really nonzero
 /// gives the `d2 = 0` factorisation a residual of its own size, which

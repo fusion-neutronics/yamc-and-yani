@@ -2,8 +2,8 @@
 //!
 //! Natural iron, one 365-day year at 1e14 n/cm^2/s spread evenly over 13 to
 //! 15 MeV, TENDL-2025 cross sections and reactions with the ENDF/B-VIII.1
-//! decay data and fission yields, the defaults a Python run takes. Issue #300
-//! gives the gas this makes, computed by hand from the inventory, as H1 600.7,
+//! decay data and fission yields, the defaults a Python run takes. The
+//! gas this makes is, computed by hand from the inventory, as H1 600.7,
 //! H2 13.3 and He4 142.4 appm. The method has to agree with that arithmetic
 //! exactly, and the inventory has to still say roughly those numbers.
 //!

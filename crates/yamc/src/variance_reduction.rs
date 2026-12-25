@@ -348,7 +348,7 @@ pub const LOBE_MIN_SHARE: f64 = 0.1;
 pub const LOBE_MAX_SHARE: f64 = 0.9;
 
 /// The most a direction lobe raises a window (see
-/// [`DirectionLobe::window_factor`]). With the share fitted per bin (#88),
+/// [`DirectionLobe::window_factor`]). With the share fitted per bin,
 /// raises bounded only by `1 / (1 - share)`, up to tenfold, gained at most
 /// 4% of the figure of merit on two of seven benchmark figures and lost 2%
 /// to 14% on the other five, against the same lobes raising at most
@@ -452,7 +452,7 @@ impl DirectionLobe {
     /// to the scores'. The first alone cannot tell the share `a` from the
     /// concentration (a wide lobe carrying all of the importance and a
     /// narrow one carrying part of it move the mean alike); the second
-    /// can (#88).
+    /// can.
     pub fn fit(sums: &[f64; yamc_tallies::importance::DIRECTION_SUMS]) -> Option<Self> {
         let (score, weight) = (sums[3], sums[7]);
         if !(score > 0.0 && weight > 0.0) {
@@ -1817,7 +1817,7 @@ pub const AUTO_GROUPS_PER_DECADE: usize = 2;
 /// The extrapolation raises each group's ratio of the two passes' flux to the
 /// power `N - 1`, so a few percent of noise in a group few histories reach
 /// becomes a window off by orders of magnitude: on a coupled steel and
-/// concrete shield (#131), generated in 40 s on 4 threads, adjacent photon
+/// concrete shield, generated in 40 s on 4 threads, adjacent photon
 /// groups' windows sat up to 1e10 times apart, and the importance pass
 /// run under them split nearly every history to the budget. The flux of
 /// every group summed is resolved further than any one group's.
@@ -3883,7 +3883,7 @@ mod tests {
 
     /// Importances whose scores head about the same way on average, a wide
     /// lobe carrying nearly all of it and a narrow one carrying under half,
-    /// are told apart by the scores' second moment (#88).
+    /// are told apart by the scores' second moment.
     #[test]
     fn a_lobe_share_is_told_apart_from_its_concentration() {
         let z = [0.0, 0.0, 1.0];

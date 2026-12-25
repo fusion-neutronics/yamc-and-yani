@@ -1,4 +1,4 @@
-//! Displacement damage on a transport-coupled transmutation (issue #91).
+//! Displacement damage on a transport-coupled transmutation.
 //!
 //! Each step's tallied flux, folded with MT=444, has to give the damage energy
 //! the transport's own track-length damage-energy tally scores over the same

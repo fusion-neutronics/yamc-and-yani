@@ -1,7 +1,7 @@
 //! A material with no temperature transmutes where it transports: at the only
 //! temperature its data carries, else at the 294 K default.
 //!
-//! Transport has resolved an unset temperature that way since core #355, and
+//! Transport resolves an unset temperature that way, and
 //! the Python constructors document it. The flux-given transmutation did not:
 //! it read each nuclide at the lowest temperature it had loaded, so an
 //! unlabelled material activated at 250 K against ENDF/B-VIII.1, whose ladder

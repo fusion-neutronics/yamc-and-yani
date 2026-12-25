@@ -3,7 +3,7 @@
 //! An unshielded call loads each nuclide without MT=1 and MT=2, which only the
 //! shielding needs, and keeps it on the material. A shielded call after it
 //! reused that copy, found no elastic for the slowing-down solve, and gave the
-//! dilute answer with no warning (issue #62).
+//! dilute answer with no warning.
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 

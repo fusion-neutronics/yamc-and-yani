@@ -158,7 +158,7 @@ def test_an_element_holding_none_of_its_cells_is_refused():
 @pytest.mark.parametrize("mesh_given", [True, False])
 def test_window_generation_refuses_an_element_holding_none_of_its_cells(mesh_given):
     """As a run does, before it starts (with the generation's error type, as for its other
-    checks): sampling such a source spins, then panics (#306)."""
+    checks): sampling such a source spins, then panics."""
     geometry, inner, _, mesh = _iron_ball()
     model = yamc.Model(
         geometry=geometry,

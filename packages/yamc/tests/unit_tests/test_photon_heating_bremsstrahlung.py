@@ -1,4 +1,4 @@
-"""Track-length photon heating with thick-target bremsstrahlung (issue #600).
+"""Track-length photon heating with thick-target bremsstrahlung.
 
 The track-length coefficient deposits every electron's and positron's kinetic
 energy at the collision. With the default ``electron_treatment="ttb"`` the
