@@ -39,20 +39,16 @@ use yamc_tallies::Estimator;
 
 const SHELL_ID: u32 = 2;
 
-/// Fe56 with photon data, or half U235 and half U238 without.
+/// Fe56 with photon data, or U235 without.
 fn material(fissile: bool) -> Option<Material> {
-    let (nuclides, density): (&[&str], f64) = if fissile {
-        (&["U235", "U238"], 19.0)
+    let (nuclide, density) = if fissile {
+        ("U235", 19.0)
     } else {
-        (&["Fe56"], 7.874)
+        ("Fe56", 7.874)
     };
-    let mut paths = HashMap::new();
-    for n in nuclides {
-        paths.insert(n.to_string(), yamc_test_cache::nuclide(n)?);
-    }
-    let share = 1.0 / nuclides.len() as f64;
+    let paths = HashMap::from([(nuclide.to_string(), yamc_test_cache::nuclide(nuclide)?)]);
     let mut m = Material::new(
-        nuclides.iter().map(|n| (n.to_string(), share)).collect(),
+        HashMap::from([(nuclide.to_string(), 1.0)]),
         "atom",
         "g/cm3",
         Some(density),
