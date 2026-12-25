@@ -40,6 +40,7 @@ def generate(
     local: bool = False,
     coupled: bool = False,
     default: bool = False,
+    seed: int = 12345,
 ) -> None:
     """Generate DeGVR windows for every particle of the case, once, and save
     them, so every arm and seed uses the same windows. Windows with
@@ -48,7 +49,7 @@ def generate(
     those of a user who sets nothing (``default``, arm ``wwd``): every choice
     automatic, aimed at the case's tallies."""
     if default:
-        _generate_default(case_name, histories, threads)
+        _generate_default(case_name, histories, threads, seed)
         return
     tag = "_localc" if local and coupled else "_local" if local else "_auto" if energy_bins == "auto" else ""
     case = cases.build(case_name)
@@ -63,7 +64,7 @@ def generate(
             mesh=case.window_mesh, particle=list(case.particles), targets=detector
         )
         both = model.generate_weight_windows(
-            generator, total_particles=histories, seed=12345, threads=threads
+            generator, total_particles=histories, seed=seed, threads=threads
         )
         for windows in both:
             windows.to_arrow(str(_windows_path(case_name, windows.particle, tag)))
@@ -89,7 +90,7 @@ def generate(
             targets=detector if local else None,
         )
         generated = model.generate_weight_windows(
-            generator, total_particles=histories, seed=12345, threads=threads
+            generator, total_particles=histories, seed=seed, threads=threads
         )
         for windows in generated if isinstance(generated, list) else [generated]:
             windows.to_arrow(str(_windows_path(case_name, windows.particle, tag)))
@@ -102,7 +103,7 @@ def generate(
             )
 
 
-def _generate_default(case_name: str, histories: int, threads: int | None) -> None:
+def _generate_default(case_name: str, histories: int, threads: int | None, seed: int) -> None:
     """Windows from ``Model.generate_weight_windows`` with no generator, aimed at
     the tallies in the case's ``extra["target_tallies"]``, or at all of them
     but its global one."""
@@ -127,7 +128,7 @@ def _generate_default(case_name: str, histories: int, threads: int | None) -> No
     )
     (OUT / "windows").mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
-    generated = model.generate_weight_windows(total_particles=histories, seed=12345, threads=threads)
+    generated = model.generate_weight_windows(total_particles=histories, seed=seed, threads=threads)
     for windows in generated if isinstance(generated, list) else [generated]:
         windows.to_arrow(str(_windows_path(case_name, windows.particle, "_default")))
     print(f"{case_name}: default windows in {time.perf_counter() - t0:.1f} s")
@@ -247,6 +248,7 @@ def main() -> None:
         action="store_true",
         help="windows with every setting automatic, aimed at the case's tallies",
     )
+    g.add_argument("--seed", type=int, default=12345, help="the generation's random seed")
     r = sub.add_parser("run")
     r.add_argument("case")
     r.add_argument("arm")
@@ -261,7 +263,7 @@ def main() -> None:
     elif a.cmd == "generate":
         names = cases.CASES if a.cases == ["all"] else a.cases
         for name in names:
-            generate(name, a.histories, a.threads, a.energy_bins, a.local, a.coupled, a.default)
+            generate(name, a.histories, a.threads, a.energy_bins, a.local, a.coupled, a.default, a.seed)
     else:
         if (a.histories is None) == (a.seconds is None):
             ap.error("give one of --histories and --seconds")
