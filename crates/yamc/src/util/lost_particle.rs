@@ -29,55 +29,37 @@ pub struct LostParticle {
 }
 
 impl LostParticle {
-    /// Print a diagnostic message for this lost particle to stderr.
-    pub fn print_diagnostic(&self) {
-        let ptype = match self.particle_type {
-            ParticleType::Neutron => "Neutron",
-            ParticleType::Photon => "Photon",
+    /// What happened to this particle, with the source that replays it.
+    pub fn diagnostic(&self) -> String {
+        let (kind, source) = match self.particle_type {
+            ParticleType::Neutron => ("Neutron", "NeutronSource"),
+            ParticleType::Photon => ("Photon", "PhotonSource"),
         };
-
-        let cell_info = match (&self.last_cell_name, self.last_cell_id) {
-            (Some(name), Some(id)) => format!("\"{}\" (ID: {})", name, id),
-            (None, Some(id)) => format!("ID: {}", id),
-            (Some(name), None) => format!("\"{}\"", name),
+        let cell = match (&self.last_cell_name, self.last_cell_id) {
+            (Some(name), Some(id)) => format!("\"{name}\" (ID: {id})"),
+            (None, Some(id)) => format!("ID: {id}"),
+            (Some(name), None) => format!("\"{name}\""),
             (None, None) => "unknown".to_string(),
         };
-
-        let surface_info = match self.surface_id {
-            Some(id) => format!("ID: {}", id),
+        let surface = match self.surface_id {
+            Some(id) => format!("ID: {id}"),
             None => "unknown".to_string(),
         };
-
-        eprintln!("  =======  LOST PARTICLE  =======");
-        eprintln!("  Particle type:   {}", ptype);
-        eprintln!("  Energy:          {:.6e} eV", self.energy);
-        eprintln!(
-            "  Position:        [{:.12e}, {:.12e}, {:.12e}] cm",
-            self.position[0], self.position[1], self.position[2]
-        );
-        eprintln!(
-            "  Direction:       [{:.12e}, {:.12e}, {:.12e}]",
-            self.direction[0], self.direction[1], self.direction[2]
-        );
-        eprintln!("  Last cell:       {}", cell_info);
-        eprintln!("  Surface crossed: {}", surface_info);
-        eprintln!();
-        eprintln!("  To replay this particle:");
-        eprintln!("    source = yamc.NeutronSource(");
-        eprintln!(
-            "        position=yamc.Point({:.12e}, {:.12e}, {:.12e}),",
-            self.position[0], self.position[1], self.position[2]
-        );
-        eprintln!(
-            "        energy=yamc.Discrete([{:.6e}], [1.0]),",
-            self.energy
-        );
-        eprintln!(
-            "        direction=yamc.Monodirectional([{:.12e}, {:.12e}, {:.12e}]),",
-            self.direction[0], self.direction[1], self.direction[2]
-        );
-        eprintln!("    )");
-        eprintln!("  ===============================");
+        // `{:?}` prints the shortest digits that read back as the same number.
+        let [x, y, z] = self.position;
+        let [u, v, w] = self.direction;
+        let energy = self.energy;
+        format!(
+            "{kind} lost at ({x:?}, {y:?}, {z:?}) cm
+  Last cell:       {cell}
+  Surface crossed: {surface}
+  To replay this particle:
+    source = yamc.{source}(
+        position=({x:?}, {y:?}, {z:?}),
+        energy={energy:?},
+        direction=yamc.sources.Monodirectional(({u:?}, {v:?}, {w:?})),
+    )"
+        )
     }
 }
 
@@ -88,66 +70,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_lost_particle_diagnostic_with_all_fields() {
-        let lp = LostParticle {
-            particle_type: ParticleType::Neutron,
-            position: [1.0, 2.0, 3.0],
-            direction: [0.0, 0.0, 1.0],
-            energy: 1e6,
-            last_cell_index: Some(0),
-            last_cell_id: Some(5),
-            last_cell_name: Some("fuel".to_string()),
-            surface_id: Some(10),
-        };
-        // Should not panic
-        lp.print_diagnostic();
-    }
-
-    #[test]
-    fn test_lost_particle_diagnostic_minimal() {
-        let lp = LostParticle {
+    fn diagnostic_names_the_cell_and_replays_every_digit() {
+        let mut lost = LostParticle {
             particle_type: ParticleType::Photon,
-            position: [0.0, 0.0, 0.0],
-            direction: [1.0, 0.0, 0.0],
-            energy: 500.0,
-            last_cell_index: None,
-            last_cell_id: None,
-            last_cell_name: None,
-            surface_id: None,
-        };
-        // Should not panic even with all None fields
-        lp.print_diagnostic();
-    }
-
-    #[test]
-    fn test_lost_particle_cell_info_formatting() {
-        // name + id
-        let lp = LostParticle {
-            particle_type: ParticleType::Neutron,
-            position: [0.0; 3],
-            direction: [0.0, 0.0, 1.0],
-            energy: 1.0,
-            last_cell_index: None,
+            position: [0.1 + 0.2, 0.0, -5.0],
+            direction: [0.0, 0.0, -1.0],
+            energy: 1234567.891234,
+            last_cell_index: Some(0),
             last_cell_id: Some(3),
             last_cell_name: Some("moderator".to_string()),
-            surface_id: None,
+            surface_id: Some(10),
         };
-        lp.print_diagnostic();
+        let text = lost.diagnostic();
+        for expected in [
+            "\"moderator\" (ID: 3)",
+            "Surface crossed: ID: 10",
+            "yamc.PhotonSource(",
+            "position=(0.30000000000000004, 0.0, -5.0)",
+            "energy=1234567.891234,",
+        ] {
+            assert!(text.contains(expected), "no {expected:?} in {text}");
+        }
 
-        // id only
-        let lp2 = LostParticle {
-            last_cell_name: None,
-            last_cell_id: Some(7),
-            ..lp.clone()
-        };
-        lp2.print_diagnostic();
-
-        // name only
-        let lp3 = LostParticle {
-            last_cell_name: Some("void".to_string()),
-            last_cell_id: None,
-            ..lp
-        };
-        lp3.print_diagnostic();
+        lost.last_cell_name = None;
+        assert!(lost.diagnostic().contains("Last cell:       ID: 3"));
+        lost.last_cell_id = None;
+        lost.surface_id = None;
+        let text = lost.diagnostic();
+        assert!(text.contains("Last cell:       unknown"));
+        assert!(text.contains("Surface crossed: unknown"));
     }
 }

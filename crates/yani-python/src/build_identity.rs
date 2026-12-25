@@ -1,4 +1,4 @@
-//! Which build of core this extension is, as the data it writes records it.
+//! Which build of this repository this extension is, as the data it writes records it.
 //!
 //! `build.rs` sets `YANI_BUILD_COMMIT` and `YANI_BUILD_DIRTY` at compile time
 //! (exposed as `__commit__` and `__commit_dirty__`); every converter and
@@ -14,8 +14,8 @@ use std::sync::OnceLock;
 use nuclear_data_schema::BuildIdentity;
 use pyo3::prelude::*;
 
-/// The core commit this extension was compiled from, `None` outside a git
-/// checkout of core.
+/// The commit this extension was compiled from, `None` outside a git
+/// checkout of this repository.
 pub const COMMIT: Option<&str> = option_env!("YANI_BUILD_COMMIT");
 
 /// Whether a tracked file differed from [`COMMIT`] when this was compiled,

@@ -23,9 +23,9 @@ The spectrum and the winding pack are those of the
 [magnet decay heat example](magnet_decay_heat.md): a 316L jacket, copper,
 Nb3Sn and glass insulation, mixed by volume, behind the blanket and vacuum
 vessel. For a real machine the spectrum comes from a transport calculation,
-which [yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) does
+which [yamc](https://fusion-energy.github.io/yamc-and-yani/yamc/) does
 with its
-[flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra);
+[flux spectrum tally](https://fusion-energy.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra);
 its statistical uncertainty can be passed in too, as `flux_standard_deviation` on the
 `Pulse`.
 

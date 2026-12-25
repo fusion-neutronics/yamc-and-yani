@@ -387,7 +387,7 @@ impl<'a> MixtureTotal<'a> {
 }
 
 impl MixtureTotal<'_> {
-    /// [`MixtureTotal::at`] for a walk down in energy: each entry keeps its
+    /// `MixtureTotal::at` for a walk down in energy: each entry keeps its
     /// place on its grid between calls, so a step costs a move of a point or
     /// two rather than a search of the whole grid.
     fn descending(&self) -> DescendingMixture<'_> {
@@ -401,7 +401,7 @@ impl MixtureTotal<'_> {
     }
 }
 
-/// [`MixtureTotal::at`] at energies that only fall, the same sum in the same
+/// `MixtureTotal::at` at energies that only fall, the same sum in the same
 /// order of the same values.
 struct DescendingMixture<'a> {
     entries: Vec<(f64, Descending<'a>)>,

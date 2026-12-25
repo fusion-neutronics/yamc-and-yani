@@ -1218,7 +1218,7 @@ jobs:
 
 
   # The V&V models in vv/, each built from its spec in the pinned benchmarks
-  # repository and run with a handful of particles (fusion-neutronics/yamc-and-yani#106).
+  # repository and run with a handful of particles.
   # It catches an API change that breaks the V&V in the pull request that makes
   # it. Too few particles to judge physics; the full comparison is the release check.
   vv:
@@ -1242,7 +1242,7 @@ jobs:
       - name: Check out the benchmarks at that tag
         uses: actions/checkout@v7
         with:
-          repository: fusion-neutronics/yamc-and-yani-verification-and-validation
+          repository: fusion-energy/yamc-and-yani-verification-and-validation
           ref: ${{ steps.benchmarks.outputs.tag }}
           path: vv/.benchmarks/${{ steps.benchmarks.outputs.tag }}
 
@@ -1286,7 +1286,7 @@ jobs:
       - name: Check out the benchmarks at that tag
         uses: actions/checkout@v7
         with:
-          repository: fusion-neutronics/yamc-and-yani-verification-and-validation
+          repository: fusion-energy/yamc-and-yani-verification-and-validation
           ref: ${{ steps.benchmarks.outputs.tag }}
           path: vv/.benchmarks/${{ steps.benchmarks.outputs.tag }}
 

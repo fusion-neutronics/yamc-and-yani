@@ -71,7 +71,7 @@ pub struct Provenance {
     pub data_version: String,
     pub created_utc: String,
     /// What wrote the folder, recorded in its `version.json` as `converter`:
-    /// the package and version that ran the conversion and the core commit it
+    /// the package and version that ran the conversion and the commit it
     /// was built from, such as `"yani-python 0.22.1 (core 250c439e...)"`.
     /// Supplied by the caller, since only the binding knows the commit it was
     /// compiled from.

@@ -38,8 +38,24 @@ def test_no_boundary_ahead_is_lost_in_the_outer_cell():
 
 def test_no_boundary_ahead_trips_the_default_cap():
     model = _model("transmission", outer_cell=True)
-    with pytest.raises(BaseException, match="Maximum lost particles exceeded"):
+    with pytest.raises(ValueError, match="Maximum lost particles exceeded"):
         model.simulate_transport(total_particles=20, seed=1, threads=1)
+    assert len(model.lost_particles) == 11
+
+
+def test_the_first_lost_particle_is_printed_once_and_its_source_replays_it(capfd):
+    model = _model("transmission", outer_cell=True, max_lost_particles=1000)
+    model.simulate_transport(total_particles=20, seed=1, threads=1)
+    printed = capfd.readouterr().err
+    assert printed.count("To replay this particle:") == 1
+    snippet = printed[printed.index("source = ") : printed.index("\n    )") + 6]
+    scope = {"yamc": yamc}
+    exec(snippet, scope)
+    first = model.lost_particles[0]
+    particle = scope["source"].sample()
+    assert tuple(particle.position) == tuple(first.position)
+    assert tuple(particle.direction) == pytest.approx(tuple(first.direction), abs=1e-15)
+    assert particle.energy == first.energy
 
 
 def test_vacuum_boundary_loses_nothing():

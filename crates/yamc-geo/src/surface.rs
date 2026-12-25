@@ -177,6 +177,110 @@ pub enum ConeSheet {
 }
 
 impl SurfaceKind {
+    /// Check that the parameters describe a surface: every number finite,
+    /// every radius positive, and a quadric that is not identically constant.
+    pub fn check(&self) -> Result<(), String> {
+        let finite =
+            |parameters: &[(&str, f64)]| match parameters.iter().find(|(_, v)| !v.is_finite()) {
+                Some((name, v)) => Err(format!("{} {name} must be finite, not {v}", self.name())),
+                None => Ok(()),
+            };
+        let radius = |name: &str, r: f64| {
+            if r > 0.0 && r.is_finite() {
+                return Ok(());
+            }
+            Err(format!(
+                "{} {name} must be positive and finite, not {r}",
+                self.name()
+            ))
+        };
+        match self {
+            SurfaceKind::Plane { a, b, c, d } => {
+                finite(&[("a", *a), ("b", *b), ("c", *c), ("offset", *d)])
+            }
+            SurfaceKind::Sphere {
+                x0,
+                y0,
+                z0,
+                radius: r,
+            } => {
+                finite(&[("x0", *x0), ("y0", *y0), ("z0", *z0)])?;
+                radius("radius", *r)
+            }
+            SurfaceKind::Cylinder {
+                origin, radius: r, ..
+            } => {
+                finite(&[("x0", origin[0]), ("y0", origin[1]), ("z0", origin[2])])?;
+                radius("radius", *r)
+            }
+            SurfaceKind::ZTorus {
+                x0,
+                y0,
+                z0,
+                a,
+                b,
+                c,
+            }
+            | SurfaceKind::XTorus {
+                x0,
+                y0,
+                z0,
+                a,
+                b,
+                c,
+            }
+            | SurfaceKind::YTorus {
+                x0,
+                y0,
+                z0,
+                a,
+                b,
+                c,
+            } => {
+                finite(&[("x0", *x0), ("y0", *y0), ("z0", *z0)])?;
+                radius("r_major", *a)?;
+                radius("r_minor", *b)?;
+                radius("r_minor_2", *c)
+            }
+            SurfaceKind::Quadric {
+                a,
+                b,
+                c,
+                d,
+                e,
+                f,
+                g,
+                h,
+                j,
+                k,
+            } => {
+                let varying = [
+                    ("a", *a),
+                    ("b", *b),
+                    ("c", *c),
+                    ("d", *d),
+                    ("e", *e),
+                    ("f", *f),
+                    ("g", *g),
+                    ("h", *h),
+                    ("j", *j),
+                ];
+                finite(&varying)?;
+                finite(&[("k", *k)])?;
+                if varying.iter().all(|(_, v)| *v == 0.0) {
+                    return Err(
+                        "a Quadric needs at least one non-zero coefficient besides k".to_string(),
+                    );
+                }
+                Ok(())
+            }
+            SurfaceKind::Cone { apex, .. } => {
+                finite(&[("x0", apex[0]), ("y0", apex[1]), ("z0", apex[2])])
+            }
+            SurfaceKind::Flux { .. } | SurfaceKind::Implicit { .. } => Ok(()),
+        }
+    }
+
     /// Short name of the kind, for messages.
     pub fn name(&self) -> &'static str {
         match self {

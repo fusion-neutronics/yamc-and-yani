@@ -34,7 +34,7 @@
 //! The source is uniform within a region, so cells with a steep flux gradient
 //! should be split, or a mesh used. A region is sampled where it was
 //! activated and carried to where it is in the step's configuration by
-//! [`decay_site`], as N1S emitters are: a cell of a moved body moves with it,
+//! `decay_site`, as N1S emitters are: a cell of a moved body moves with it,
 //! a cell of a body taken out emits nothing, and a host cell's activation
 //! that a body now covers is displaced to a free point of the host. The pulses must all
 //! irradiate one configuration with one source. Voxels no neutron reaches are
@@ -42,7 +42,7 @@
 //!
 //! Standard deviations carry the neutron transport's noise as well as the
 //! photon transport's: each region is also solved from each of
-//! [`NEUTRON_GROUPS`] groups of the rates transport's chunks, and each decay
+//! `NEUTRON_GROUPS` groups of the rates transport's chunks, and each decay
 //! photon carries its emission in every group over the nominal one, as it
 //! does a data replica's below.
 //!
@@ -217,7 +217,7 @@ fn point_in<R: rand::Rng>(
 
 /// Where a region's photons are born: uniformly over the points of `cell`
 /// within `within`, where the region was activated (configuration 0), then
-/// carried to the observed configuration by [`decay_site`].
+/// carried to the observed configuration by `decay_site`.
 struct Site {
     cell: usize,
     within: Element,
@@ -382,7 +382,7 @@ struct Activated {
     atoms: Vec<HashMap<String, f64>>,
     /// The replicas' inventories, and the atoms per unit of their density.
     replicas: Option<(yani_transmute::uncertainty::Ensemble, f64)>,
-    /// Per group of [`NEUTRON_GROUPS`], the radionuclides' atoms at every
+    /// Per group of `NEUTRON_GROUPS`, the radionuclides' atoms at every
     /// composition, solved from that group's rates.
     groups: Option<Vec<Vec<HashMap<String, f64>>>>,
 }
@@ -606,7 +606,7 @@ enum Regions<'a> {
 /// solved through `steps` on the rates the flights inside it scored.
 ///
 /// With `neutron_groups` and no `data`, each region is also solved per group of
-/// [`NEUTRON_GROUPS`].
+/// `NEUTRON_GROUPS`.
 fn activate(
     model: &mut Model,
     regions_of: Regions<'_>,

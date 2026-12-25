@@ -1,6 +1,6 @@
 //! Sequential CPU mirror of the GPU kernel.
 //!
-//! Thin driver around [`super::core::transport_one_particle`] -- one
+//! Thin driver around `super::core::transport_one_particle` -- one
 //! particle at a time, no parallelism. The rayon-parallel variant
 //! lives in [`super::cpu_rayon`] and calls the same per-particle
 //! function so both stay bit-for-bit aligned with the cubecl

@@ -11,7 +11,7 @@
 //! pulses), each transported in its stage's configuration with decay photons
 //! on (N1S). A decay photon is not transported where it is made. For every
 //! *observation view* (a configuration some step is observed in), its emitter
-//! is carried to where it decays in that configuration ([`decay_site`]) and a
+//! is carried to where it decays in that configuration (`decay_site`) and a
 //! copy of the photon is transported from there, in that configuration. Each
 //! copy is tagged with its class: (irradiation stage, observation view,
 //! parent radionuclide).
@@ -240,7 +240,7 @@ pub(crate) fn decay_site<R: rand::Rng + ?Sized>(
 }
 
 /// Draws in a host cell's bounding box to find a point free of bodies for a
-/// displaced emitter ([`decay_site`]) before its copy is dropped: enough for
+/// displaced emitter (`decay_site`) before its copy is dropped: enough for
 /// any host whose free space is over 1e-3 of its box, which only a host
 /// nearly filled by its bodies is not.
 const DISPLACE_DRAWS: usize = 10_000;

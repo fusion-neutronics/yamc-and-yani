@@ -89,11 +89,8 @@ impl Discrete {
                 probabilities.len()
             ));
         }
-        if let Some(i) = energies.iter().position(|e| !e.is_finite()) {
-            return Err(format!(
-                "Discrete energies[{i}] must be a finite number (got {})",
-                energies[i]
-            ));
+        for (i, &energy) in energies.iter().enumerate() {
+            check_finite(&format!("Discrete energies[{i}]"), energy)?;
         }
         // A NaN probability passes the checks below, since every comparison
         // with a NaN is false, and would make every alias weight NaN.
@@ -234,6 +231,13 @@ impl Histogram {
         }
         if boundaries.windows(2).any(|w| w[1] <= w[0]) {
             return Err("Histogram boundaries must be strictly ascending".to_string());
+        }
+        // Zero is a real lowest edge: SCALE-252 and SHEM-361 start there.
+        if boundaries[0] < 0.0 {
+            return Err(format!(
+                "Histogram boundary 0 is {}: an energy cannot be negative",
+                boundaries[0]
+            ));
         }
         // Same hole, same reason: `p < 0.0` is false for a NaN.
         if let Some(i) = probabilities.iter().position(|p| !p.is_finite()) {

@@ -123,6 +123,9 @@ jobs:
         # `kernels` module, which is #[cfg(not(target_os = "macos"))], so
         # --all-targets would fail to compile them on macOS.
         run: cargo clippy --workspace --lib --bins --tests --examples -- -D warnings
+      - name: clippy (benches)
+        if: runner.os == 'Linux'
+        run: cargo clippy --workspace --benches -- -D warnings
       # The cache below is keyed on the release latest.json names, so
       # a new release starts from a fresh cache rather than restoring
       # the files of the old one.
@@ -187,6 +190,8 @@ jobs:
         run: cargo test --workspace --doc --exclude yamc-python --exclude yani-python
       - name: Build Rust docs (public API)
         if: ${{ github.event_name != 'pull_request' || runner.os == 'Linux' }}
+        env:
+          RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --no-deps
       - name: Test yamc examples
         if: ${{ github.event_name != 'pull_request' || runner.os == 'Linux' }}

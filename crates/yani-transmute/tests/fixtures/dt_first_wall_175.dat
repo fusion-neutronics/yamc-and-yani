@@ -1,5 +1,5 @@
 # Neutron flux in the first wall cell of the tokamak verification task
-# (yamc-verification tasks/neutron/tokamak, cell firstwall), tallied by OpenMC
+# (cell firstwall), tallied by OpenMC
 # on ENDF/B-VIII.1 from a 14.06 MeV source, on the 175-group VITAMIN-J
 # structure. Each data line is one group: lower bound [eV], upper bound [eV],
 # flux (arbitrary normalisation).

@@ -1,7 +1,7 @@
 //! `TransmutationResults`: the per-timestep inventories a transmutation
 //! produces, whether it was driven by transport or by a supplied spectrum.
 
-use pyo3::exceptions::{PyIndexError, PyValueError};
+use pyo3::exceptions::{PyIndexError, PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
@@ -376,7 +376,12 @@ enum Derived {
 /// Results from a transmutation calculation.
 ///
 /// Contains material compositions at each timestep for all transmuted materials.
-/// Index 0 is the initial composition, index i is after timestep[i-1].
+/// Index 0 is the initial composition, index i is after timestep[i-1], and a
+/// negative step counts from the end: -1 is the final state.
+///
+/// A method given a ``material_id`` the result does not hold raises
+/// ``KeyError``, and one given a step it does not reach ``IndexError``.
+/// ``None`` means the run did not compute what was asked for.
 #[gen_stub_pyclass]
 #[pyclass(name = "TransmutationResults", subclass, from_py_object)]
 #[derive(Clone)]
@@ -478,12 +483,9 @@ impl PyTransmutationResults {
     /// that material's own when a batch solved materials on different ones.
     /// Empty if the material is not in the results.
     #[pyo3(name = "get_material_times")]
-    fn times_of(&self, material_id: u32) -> Vec<f64> {
-        if self.inner.materials.contains_key(&material_id) {
-            self.inner.times_of(material_id).to_vec()
-        } else {
-            Vec::new()
-        }
+    fn times_of(&self, material_id: u32) -> PyResult<Vec<f64>> {
+        self.known_material(material_id)?;
+        Ok(self.inner.times_of(material_id).to_vec())
     }
 
     /// Duration of each step [s], indexed as ``times``: entry ``i`` is the
@@ -521,6 +523,7 @@ impl PyTransmutationResults {
     ///     >>> doses = [mat.contact_dose(units="uSv/h") for mat in results.step_materials(m.id)[2:]]
     #[pyo3(signature = (material_id, units="s"))]
     fn cooling_times(&self, material_id: u32, units: &str) -> PyResult<Vec<f64>> {
+        self.known_material(material_id)?;
         let factor = yamc_units::convert("s", units).map_err(PyValueError::new_err)?;
         Ok(self
             .inner
@@ -544,10 +547,13 @@ impl PyTransmutationResults {
     ///
     /// Returns:
     ///     List of rates, or None if the material is not in the results.
-    fn get_source_rates(&self, material_id: u32) -> Option<Vec<f64>> {
-        self.inner
+    fn get_source_rates(&self, material_id: u32) -> PyResult<Vec<f64>> {
+        self.known_material(material_id)?;
+        Ok(self
+            .inner
             .get_source_rates(material_id)
             .map(|r| std::iter::once(0.0).chain(r.iter().copied()).collect())
+            .unwrap_or_default())
     }
 
     /// Where a nuclide's uncertainty at one step comes from.
@@ -600,8 +606,10 @@ impl PyTransmutationResults {
         py: Python<'py>,
         material_id: u32,
         nuclide: &str,
-        step: usize,
+        step: isize,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let step = self.state(material_id, step)?;
+        known_nuclide(nuclide)?;
         let Some(b) = self.inner.uncertainty_breakdown(material_id, nuclide, step) else {
             return Ok(None);
         };
@@ -662,8 +670,9 @@ impl PyTransmutationResults {
     fn get_reaction_rate_uncertainty(
         &self,
         material_id: u32,
-        step: usize,
+        step: isize,
     ) -> PyResult<Option<Vec<(String, String, Option<String>, f64, f64)>>> {
+        let step = self.state(material_id, step)?;
         let step = self
             .inner
             .schedule_step(Some(material_id), step)
@@ -785,9 +794,13 @@ impl PyTransmutationResults {
     /// Returns:
     ///     List of atom densities [atoms/barn-cm] at each time point
     ///     (index 0 = initial, index i = after step i).
-    ///     Returns None if material_id not found.
-    fn get_nuclide_evolution(&self, material_id: u32, nuclide: &str) -> Option<Vec<f64>> {
-        self.inner.get_nuclide_evolution(material_id, nuclide)
+    fn get_nuclide_evolution(&self, material_id: u32, nuclide: &str) -> PyResult<Vec<f64>> {
+        self.known_material(material_id)?;
+        known_nuclide(nuclide)?;
+        Ok(self
+            .inner
+            .get_nuclide_evolution(material_id, nuclide)
+            .unwrap_or_default())
     }
 
     /// Get nuclide density at a specific timestep.
@@ -798,9 +811,14 @@ impl PyTransmutationResults {
     ///     step: Timestep index (0 = initial).
     ///
     /// Returns:
-    ///     Atom density [atoms/barn-cm] or None if not found.
-    fn get_nuclide_density(&self, material_id: u32, nuclide: &str, step: usize) -> Option<f64> {
-        self.inner.get_nuclide_density(material_id, nuclide, step)
+    ///     Atom density [atoms/barn-cm]; 0.0 for a nuclide it does not hold.
+    fn get_nuclide_density(&self, material_id: u32, nuclide: &str, step: isize) -> PyResult<f64> {
+        let step = self.state(material_id, step)?;
+        known_nuclide(nuclide)?;
+        Ok(self
+            .inner
+            .get_nuclide_density(material_id, nuclide, step)
+            .unwrap_or(0.0))
     }
 
     /// Get the nuclear-data standard deviation on a nuclide density.
@@ -827,9 +845,17 @@ impl PyTransmutationResults {
     ///     ``get_data_uncertainty_info(material_id)["no_covariance_data"]``,
     ///     which lists exactly
     ///     those nuclides.
-    fn get_nuclide_uncertainty(&self, material_id: u32, nuclide: &str, step: usize) -> Option<f64> {
-        self.inner
-            .get_nuclide_uncertainty(material_id, nuclide, step)
+    fn get_nuclide_uncertainty(
+        &self,
+        material_id: u32,
+        nuclide: &str,
+        step: isize,
+    ) -> PyResult<Option<f64>> {
+        let step = self.state(material_id, step)?;
+        known_nuclide(nuclide)?;
+        Ok(self
+            .inner
+            .get_nuclide_uncertainty(material_id, nuclide, step))
     }
 
     /// Get the standard error of ``get_nuclide_uncertainty``: how far another
@@ -852,10 +878,13 @@ impl PyTransmutationResults {
         &self,
         material_id: u32,
         nuclide: &str,
-        step: usize,
-    ) -> Option<f64> {
-        self.inner
-            .get_nuclide_uncertainty_standard_error(material_id, nuclide, step)
+        step: isize,
+    ) -> PyResult<Option<f64>> {
+        let step = self.state(material_id, step)?;
+        known_nuclide(nuclide)?;
+        Ok(self
+            .inner
+            .get_nuclide_uncertainty_standard_error(material_id, nuclide, step))
     }
 
     /// Get what ``get_nuclide_uncertainty`` is made of: the replicas' spread
@@ -883,10 +912,13 @@ impl PyTransmutationResults {
         &self,
         material_id: u32,
         nuclide: &str,
-        step: usize,
-    ) -> Option<(f64, f64)> {
-        self.inner
-            .get_nuclide_uncertainty_noise(material_id, nuclide, step)
+        step: isize,
+    ) -> PyResult<Option<(f64, f64)>> {
+        let step = self.state(material_id, step)?;
+        known_nuclide(nuclide)?;
+        Ok(self
+            .inner
+            .get_nuclide_uncertainty_noise(material_id, nuclide, step))
     }
 
     /// Get the standard deviation of a nuclide's density at every timestep.
@@ -905,9 +937,12 @@ impl PyTransmutationResults {
         &self,
         material_id: u32,
         nuclide: &str,
-    ) -> Option<Vec<f64>> {
-        self.inner
-            .get_nuclide_uncertainty_evolution(material_id, nuclide)
+    ) -> PyResult<Option<Vec<f64>>> {
+        self.known_material(material_id)?;
+        known_nuclide(nuclide)?;
+        Ok(self
+            .inner
+            .get_nuclide_uncertainty_evolution(material_id, nuclide))
     }
 
     /// Every replica's inventory at one timestep.
@@ -934,9 +969,10 @@ impl PyTransmutationResults {
     fn get_uncertainty_inventories(
         &self,
         material_id: u32,
-        step: usize,
-    ) -> Option<Vec<HashMap<String, f64>>> {
-        self.inner.uncertainty_inventories(material_id, step)
+        step: isize,
+    ) -> PyResult<Option<Vec<HashMap<String, f64>>>> {
+        let step = self.state(material_id, step)?;
+        Ok(self.inner.uncertainty_inventories(material_id, step))
     }
 
     /// Activity at one timestep [Bq], with the nuclear-data spread on it.
@@ -978,10 +1014,11 @@ impl PyTransmutationResults {
         &self,
         py: Python<'_>,
         material_id: u32,
-        step: usize,
+        step: isize,
         by_nuclide: bool,
         units: &str,
     ) -> PyResult<Py<PyAny>> {
+        let step = self.state(material_id, step)?;
         self.derived(
             py,
             material_id,
@@ -1038,10 +1075,11 @@ impl PyTransmutationResults {
         &self,
         py: Python<'_>,
         material_id: u32,
-        step: usize,
+        step: isize,
         by_nuclide: bool,
         units: &str,
     ) -> PyResult<Py<PyAny>> {
+        let step = self.state(material_id, step)?;
         self.derived(
             py,
             material_id,
@@ -1105,11 +1143,12 @@ impl PyTransmutationResults {
         &self,
         py: Python<'_>,
         material_id: u32,
-        step: usize,
+        step: isize,
         units: &str,
         build_up: Option<f64>,
         by_nuclide: bool,
     ) -> PyResult<Py<PyAny>> {
+        let step = self.state(material_id, step)?;
         let (quantity, factor) =
             yani_decay::DoseQuantity::from_units(units).map_err(PyValueError::new_err)?;
         let build_up = yani_decay::BuildUp::new(build_up).map_err(PyValueError::new_err)?;
@@ -1174,9 +1213,10 @@ impl PyTransmutationResults {
     fn get_decay_photon_spectrum_uncertainty(
         &self,
         material_id: u32,
-        step: usize,
+        step: isize,
         units: &str,
     ) -> PyResult<Option<Vec<PyLineEstimate>>> {
+        let step = self.state(material_id, step)?;
         let chain = crate::distribution::resolve_chain(ChainUse::Decay)?.chain;
         Ok(self
             .inner
@@ -1224,6 +1264,7 @@ impl PyTransmutationResults {
         material_id: u32,
         produced: bool,
     ) -> PyResult<Option<BTreeMap<String, Vec<f64>>>> {
+        self.known_material(material_id)?;
         self.inner
             .gas_production(material_id, produced)
             .map_err(PyValueError::new_err)
@@ -1253,9 +1294,10 @@ impl PyTransmutationResults {
     fn get_gas_production_uncertainty(
         &self,
         material_id: u32,
-        step: usize,
+        step: isize,
         produced: bool,
     ) -> PyResult<Option<BTreeMap<String, PyEstimate>>> {
+        let step = self.state(material_id, step)?;
         Ok(self
             .inner
             .gas_production_uncertainty(material_id, step, produced)
@@ -1675,6 +1717,7 @@ impl PyTransmutationResults {
         py: Python<'py>,
         material_id: u32,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        self.known_material(material_id)?;
         match self.inner.uncertainty_info.get(&material_id) {
             None => Ok(None),
             Some(info) => Ok(Some(crate::data_uncertainty::info_to_dict(py, info)?)),
@@ -1722,6 +1765,7 @@ impl PyTransmutationResults {
         py: Python<'py>,
         material_id: u32,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        self.known_material(material_id)?;
         let Some(info) = self.inner.shielding_info.get(&material_id) else {
             return Ok(None);
         };
@@ -1775,6 +1819,7 @@ impl PyTransmutationResults {
         py: Python<'py>,
         material_id: u32,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        self.known_material(material_id)?;
         let Some(info) = self.inner.product_screening.get(&material_id) else {
             return Ok(None);
         };
@@ -1844,6 +1889,7 @@ impl PyTransmutationResults {
         py: Python<'py>,
         material_id: u32,
     ) -> PyResult<Option<Bound<'py, PyList>>> {
+        self.known_material(material_id)?;
         let Some(steps) = self.inner.step_estimates.get(&material_id) else {
             return Ok(None);
         };
@@ -1872,10 +1918,18 @@ impl PyTransmutationResults {
     ///     step: Timestep index (0 = initial).
     ///
     /// Returns:
-    ///     Dict of nuclide -> density [atoms/barn-cm], or None if not found.
-    fn get_material_nuclides(&self, material_id: u32, step: usize) -> Option<HashMap<String, f64>> {
-        let mat = self.inner.get_material(material_id, step)?;
-        Some(mat.nuclides.clone())
+    ///     Dict of nuclide -> density [atoms/barn-cm].
+    fn get_material_nuclides(
+        &self,
+        material_id: u32,
+        step: isize,
+    ) -> PyResult<HashMap<String, f64>> {
+        let step = self.state(material_id, step)?;
+        let mat = self
+            .inner
+            .get_material(material_id, step)
+            .expect("state() checked it");
+        Ok(mat.nuclides.clone())
     }
 
     /// Get material composition at a specific timestep.
@@ -1889,10 +1943,14 @@ impl PyTransmutationResults {
     ///     step: Timestep index (0 = initial).
     ///
     /// Returns:
-    ///     Material object with composition at that timestep, or None if not found.
-    fn get_material(&self, material_id: u32, step: usize) -> Option<PyMaterial> {
-        let mat = self.inner.get_material(material_id, step)?;
-        Some(PyMaterial {
+    ///     Material object with composition at that timestep.
+    fn get_material(&self, material_id: u32, step: isize) -> PyResult<PyMaterial> {
+        let step = self.state(material_id, step)?;
+        let mat = self
+            .inner
+            .get_material(material_id, step)
+            .expect("state() checked it");
+        Ok(PyMaterial {
             internal: mat.clone(),
         })
     }
@@ -1907,16 +1965,17 @@ impl PyTransmutationResults {
     ///     material_id: Material ID number.
     ///
     /// Returns:
-    ///     List[Material]: One material per state; empty if the material is
-    ///     unknown.
-    fn step_materials(&self, material_id: u32) -> Vec<PyMaterial> {
-        self.inner
+    ///     List[Material]: One material per state.
+    fn step_materials(&self, material_id: u32) -> PyResult<Vec<PyMaterial>> {
+        self.known_material(material_id)?;
+        Ok(self
+            .inner
             .materials(material_id)
             .iter()
             .map(|m| PyMaterial {
                 internal: m.clone(),
             })
-            .collect()
+            .collect())
     }
 
     /// Final composition for a material, after the last step. It keeps
@@ -1926,11 +1985,14 @@ impl PyTransmutationResults {
     ///     material_id: Material ID number.
     ///
     /// Returns:
-    ///     Material at the end of the schedule, or None if the material is
-    ///     unknown.
-    fn get_final_material(&self, material_id: u32) -> Option<PyMaterial> {
-        let mat = self.inner.get_final_material(material_id)?;
-        Some(PyMaterial {
+    ///     Material at the end of the schedule.
+    fn get_final_material(&self, material_id: u32) -> PyResult<PyMaterial> {
+        self.known_material(material_id)?;
+        let mat = self
+            .inner
+            .get_final_material(material_id)
+            .expect("known_material() checked it");
+        Ok(PyMaterial {
             internal: mat.clone(),
         })
     }
@@ -1975,6 +2037,7 @@ impl PyTransmutationResults {
     ///         other element's dpa is still given.
     #[pyo3(signature = (material_id, element = None))]
     fn get_dpa(&self, material_id: u32, element: Option<&str>) -> PyResult<Option<Vec<f64>>> {
+        self.known_material(material_id)?;
         let Some(damage) = self.inner.get_displacement_damage(material_id) else {
             return Ok(None);
         };
@@ -2032,6 +2095,7 @@ impl PyTransmutationResults {
         material_id: u32,
         element: Option<&str>,
     ) -> PyResult<Option<Vec<f64>>> {
+        self.known_material(material_id)?;
         let Some(damage) = self.inner.get_displacement_damage(material_id) else {
             return Ok(None);
         };
@@ -2093,9 +2157,10 @@ impl PyTransmutationResults {
     fn get_dpa_uncertainty(
         &self,
         material_id: u32,
-        step: usize,
+        step: isize,
         element: Option<&str>,
     ) -> PyResult<Option<PyEstimate>> {
+        let step = self.state(material_id, step)?;
         self.inner
             .dpa_uncertainty(material_id, step, element)
             .map(|e| e.map(PyEstimate::from))
@@ -2125,9 +2190,10 @@ impl PyTransmutationResults {
     fn get_damage_energy_uncertainty(
         &self,
         material_id: u32,
-        step: usize,
+        step: isize,
         element: Option<&str>,
     ) -> PyResult<Option<PyEstimate>> {
+        let step = self.state(material_id, step)?;
         self.inner
             .damage_energy_uncertainty(material_id, step, element)
             .map(|e| e.map(PyEstimate::from))
@@ -2164,6 +2230,7 @@ impl PyTransmutationResults {
         py: Python<'py>,
         material_id: u32,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        self.known_material(material_id)?;
         let Some(damage) = self.inner.get_displacement_damage(material_id) else {
             return Ok(None);
         };
@@ -2211,13 +2278,14 @@ impl PyTransmutationResults {
     ///         Step 0 is the initial composition, which no step led to.
     ///
     /// Returns:
-    ///     dict[str, dict[str, list[tuple[str | None, float]]]] | None: parent
+    ///     dict[str, dict[str, list[tuple[str | None, float]]]]: parent
     ///     nuclide -> reaction kind -> [(target, rate [1/s])]. A ``target`` of
     ///     ``None`` is a channel naming no single product, which in practice
     ///     means fission, whose products come from the yields rather than from
-    ///     an edge. Empty for a decay-only step, and ``None`` for an unknown material.
+    ///     an edge. Empty for a decay-only step.
     ///
     /// Raises:
+    ///     KeyError: For a material the result does not hold.
     ///     IndexError: For step 0 or a step past this material's last state.
     ///
     /// Examples:
@@ -2232,21 +2300,23 @@ impl PyTransmutationResults {
     ///     ...     for target, rate in edges
     ///     ...     if target == "Mn56"
     ///     ... ]
+    #[gen_stub(override_return_type(
+        type_repr = "dict[str, dict[str, list[tuple[str | None, float]]]]"
+    ))]
     fn get_reaction_rates(
         &self,
         py: Python<'_>,
         material_id: u32,
-        step: usize,
-    ) -> PyResult<Option<Py<PyAny>>> {
+        step: isize,
+    ) -> PyResult<Py<PyAny>> {
+        let step = self.state(material_id, step)?;
         let step = self
             .inner
             .schedule_step(Some(material_id), step)
             .map_err(PyIndexError::new_err)?;
-        let Some(edges) = self.inner.get_reaction_rates(material_id, step) else {
-            return Ok(None);
-        };
+        let edges = self.inner.get_reaction_rates(material_id, step);
         let out = PyDict::new(py);
-        for (parent, kinds) in edges {
+        for (parent, kinds) in edges.into_iter().flatten() {
             let per_kind = PyDict::new(py);
             for (kind, targets) in kinds {
                 let list = PyList::empty(py);
@@ -2257,7 +2327,7 @@ impl PyTransmutationResults {
             }
             out.set_item(parent.as_str(), per_kind).unwrap();
         }
-        Ok(Some(out.into_any().unbind()))
+        Ok(out.into_any().unbind())
     }
 
     /// One channel's reaction rate over one step, resolved onto the groups of
@@ -2320,8 +2390,10 @@ impl PyTransmutationResults {
         material_id: u32,
         nuclide: &str,
         kind: &str,
-        step: usize,
+        step: isize,
     ) -> PyResult<Option<Py<PyAny>>> {
+        let step = self.state(material_id, step)?;
+        known_nuclide(nuclide)?;
         let step = self
             .inner
             .schedule_step(Some(material_id), step)
@@ -2385,7 +2457,7 @@ impl PyTransmutationResults {
     ///     first, each with ``parent``, ``reaction``, ``production`` and
     ///     ``split``. ``split`` is [(target, fraction)] summing to one and
     ///     ordered with the largest share first. Empty for a decay-only step,
-    ///     and None if the material or the step is unknown. A parent absent
+    ///     and None if the run recorded no branching. A parent absent
     ///     from the step's starting composition has production 0.0 and sorts
     ///     last rather than being dropped.
     ///
@@ -2397,8 +2469,9 @@ impl PyTransmutationResults {
         &self,
         py: Python<'_>,
         material_id: u32,
-        step: usize,
+        step: isize,
     ) -> PyResult<Option<Py<PyAny>>> {
+        let step = self.state(material_id, step)?;
         self.require_chain("get_isomeric_branching")?;
         let step = self
             .inner
@@ -2488,7 +2561,7 @@ impl PyTransmutationResults {
     /// Returns:
     ///     dict | None: ``channels``, ``dropped``, ``unmodelled_mt5``,
     ///     ``missing``, ``sources`` and ``mixed``, or
-    ///     None if the material or the step is unknown. Each channel has
+    ///     None if the run recorded no branching. Each channel has
     ///     ``parent``, ``reaction``, ``mt``, ``file`` (6, 9 or 10),
     ///     ``representation`` (``"share"``, ``"absolute"`` or
     ///     ``"multiplicity"``), ``complete``,
@@ -2536,8 +2609,9 @@ impl PyTransmutationResults {
         &self,
         py: Python<'py>,
         material_id: u32,
-        step: usize,
+        step: isize,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let step = self.state(material_id, step)?;
         let step = self
             .inner
             .schedule_step(Some(material_id), step)
@@ -2685,8 +2759,9 @@ impl PyTransmutationResults {
         py: Python<'_>,
         material_id: u32,
         product: &str,
-        step: usize,
+        step: isize,
     ) -> PyResult<Option<Py<PyAny>>> {
+        let step = self.state(material_id, step)?;
         self.require_chain("get_production_routes")?;
         let step = self
             .inner
@@ -2748,9 +2823,10 @@ impl PyTransmutationResults {
         &self,
         py: Python<'_>,
         material_id: u32,
-        step: usize,
+        step: isize,
         units: &str,
     ) -> PyResult<Option<Py<PyAny>>> {
+        let step = self.state(material_id, step)?;
         self.require_chain("get_dominant_nuclides")?;
         let step = self
             .inner
@@ -2976,6 +3052,37 @@ fn duration(seconds: f64) -> String {
 }
 
 impl PyTransmutationResults {
+    /// ``KeyError`` for a material this result does not hold.
+    fn known_material(&self, material_id: u32) -> PyResult<()> {
+        if self.inner.materials.contains_key(&material_id) {
+            return Ok(());
+        }
+        let mut ids: Vec<u32> = self.inner.materials.keys().copied().collect();
+        ids.sort_unstable();
+        Err(PyKeyError::new_err(format!(
+            "no material with id {material_id} in this result, which holds {ids:?}"
+        )))
+    }
+
+    /// The state index ``step`` names in ``material_id``'s results, counting
+    /// from the end when it is negative.
+    fn state(&self, material_id: u32, step: isize) -> PyResult<usize> {
+        self.known_material(material_id)?;
+        let states = self.inner.materials(material_id).len();
+        let index = if step < 0 {
+            step + states as isize
+        } else {
+            step
+        };
+        if (0..states as isize).contains(&index) {
+            return Ok(index as usize);
+        }
+        Err(PyIndexError::new_err(format!(
+            "step {step} is out of range: material {material_id} has states 0 (initial) to {}",
+            states as isize - 1
+        )))
+    }
+
     /// Refuse a getter that answers for every material at once when the
     /// materials do not share one timeline.
     fn one_timeline(&self, getter: &str) -> PyResult<()> {
@@ -2989,6 +3096,17 @@ impl PyTransmutationResults {
              get_material_times(material_id) gives each one's"
         )))
     }
+}
+
+/// ``ValueError`` for a name that is not a nuclide's, which would otherwise read
+/// as one that was not produced.
+fn known_nuclide(name: &str) -> PyResult<()> {
+    if yani::chain::is_nuclide_name(name) {
+        return Ok(());
+    }
+    Err(PyValueError::new_err(format!(
+        "{name:?} is not a nuclide name: give one such as \"Co60\" or \"Ag110_m1\""
+    )))
 }
 
 /// The error a getter raises on a loaded result its data was not reattached

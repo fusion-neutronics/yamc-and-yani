@@ -1,8 +1,8 @@
 # yamc-online
 
-### Online web app [fusion-neutronics.github.io/yamc-and-yani/yamc-online](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/)
+### Online web app [fusion-energy.github.io/yamc-and-yani/yamc-online](https://fusion-energy.github.io/yamc-and-yani/yamc-online/)
 
-Write [yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) Python in the browser and
+Write [yamc](https://fusion-energy.github.io/yamc-and-yani/yamc/) Python in the browser and
 run it there: neutron, photon and coupled transport, variance reduction,
 transmutation and activation, decay photon sources. The API is the one
 `pip install yamc` gives you, so a script that runs here runs locally, and
@@ -39,7 +39,7 @@ activated by a given flux spectrum, and a lithium hydride sphere activated by
 its own transport. They are also in [examples/](examples/) as plain scripts, in the menu's order
 ([examples/order.json](examples/order.json)). A link ending
 `#example=<name>`, such as
-[`#example=water_shield`](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/#example=water_shield),
+[`#example=water_shield`](https://fusion-energy.github.io/yamc-and-yani/yamc-online/#example=water_shield),
 opens that example; the yamc docs' "Run it online" buttons are such links.
 
 ## What the browser cannot do

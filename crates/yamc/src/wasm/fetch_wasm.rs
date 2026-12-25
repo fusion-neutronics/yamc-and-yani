@@ -144,16 +144,16 @@ async fn finish(request: Request) -> Result<Fetched, String> {
             .await
             .map_err(|e| format!("{url}: reading the body: {}", describe(e)))?;
             let bytes = Uint8Array::new(&buffer).to_vec();
-            if let (true, Some((offset, length))) = (partial, span) {
-                if bytes.len() as u64 != length {
-                    // A short span cannot be spliced: the framing still walks,
-                    // and the message header at the cut is read as whatever the
-                    // next bytes happen to be.
-                    return Err(format!(
-                        "{url}: asked for {length} bytes at {offset} and got {}",
-                        bytes.len()
-                    ));
-                }
+            if let (true, Some((offset, length))) = (partial, span)
+                && bytes.len() as u64 != length
+            {
+                // A short span cannot be spliced: the framing still walks,
+                // and the message header at the cut is read as whatever the
+                // next bytes happen to be.
+                return Err(format!(
+                    "{url}: asked for {length} bytes at {offset} and got {}",
+                    bytes.len()
+                ));
             }
             Ok(Fetched::Body { bytes, partial })
         }

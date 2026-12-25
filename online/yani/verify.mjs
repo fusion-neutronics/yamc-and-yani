@@ -62,9 +62,9 @@ const FIXTURE_RELEASE = "fixtures";
 ///
 /// Only the files an activation load reads are listed: per nuclide its
 /// `version.json`, `nuclide.arrow`, `energy.arrow` and `reactions.arrow`, and
-/// the chain's subsections, which core's fixture keeps in directories named
-/// without the `.arrow` the URL carries. Core's fixtures predate the per-batch
-/// sha256 in the byte-range indexes (fusion-neutronics/core#323), so each
+/// the chain's subsections, which the fixtures keep in directories named
+/// without the `.arrow` the URL carries. The fixtures predate the per-batch
+/// sha256 in the byte-range indexes, so each
 /// `version.json` is served with them added from the section it indexes, as
 /// the converter writes them now; the page's per-batch check then runs on
 /// every range it fetches here.
@@ -186,7 +186,7 @@ function noise(length, seed) {
 ///   MT 301   100 kB of heating, which is most of the file and none of the run
 ///
 /// The index is keyed by MT and then by temperature, one batch per pair, the
-/// shape core writes since fusion-neutronics/core#100. Every other MT here has
+/// shape the converter writes. Every other MT here has
 /// the one temperature.
 ///
 /// The energy file is 32 kB of noise carrying a grid per label the reactions
@@ -876,7 +876,7 @@ function checkTables() {
 ///
 /// Every library the page offers has to carry its credit: a dropdown entry
 /// with no citation behind it is a library used without its evaluators being
-/// named. The references are core's (credits.rs), so this checks their shape
+/// named. The references are the library's (credits.rs), so this checks their shape
 /// and the page's use of them, not their text.
 function checkCitations() {
   const offered = Object.keys(LIBRARIES);
@@ -994,7 +994,7 @@ async function checkAssembly() {
   const plain = await assembleNuclideData(plainJobs, [nuclideArrow, nuclideArrow, nuclideArrow], new Map());
   eq(plain.items.length, 3, "an unplanned nuclide hands over every file");
   eq(plain.saved, 0, "and saves nothing");
-  // A 404 on the grids reports the nuclide too: core refuses a load with no
+  // A 404 on the grids reports the nuclide too: the solver refuses a load with no
   // energy.arrow, so handing over the other two would fail later and less
   // clearly.
   const noGrids = await assembleNuclideData(plainJobs, [nuclideArrow, undefined, nuclideArrow], new Map());
@@ -1003,8 +1003,8 @@ async function checkAssembly() {
   eq(gap.missing.has("Li6"), true, "a 404 on the whole-file path reports the nuclide");
 }
 
-/// Check the sha256 checks: the per-batch hashes a byte-range index can carry
-/// (fusion-neutronics/core#323), and the release pointer, manifest and whole
+/// Check the sha256 checks: the per-batch hashes a byte-range index can carry,
+/// and the release pointer, manifest and whole
 /// files. No browser and no network; WebCrypto is Node's.
 async function checkHashes() {
   const { file, energyFile, version } = synthetic();
@@ -1247,7 +1247,7 @@ async function checkLive(names) {
       if (!plan.reactions) {
         fail(`${nuclide}: version.json carries no reaction_ranges this build can plan from`
           + (version.reaction_ranges
-            ? " (it has one in the shape from before fusion-neutronics/core#100; reindex it)"
+            ? " (it has one in an outdated shape; reindex it)"
             : ""));
         continue;
       }
@@ -1877,18 +1877,18 @@ async function main() {
     const sample = `${FIXTURES}/Fe56.arrow/version.json`;
     const version = existsSync(sample) ? JSON.parse(await readFile(sample, "utf8")) : {};
     // Planned from, not merely present: a fixture carrying the one-level index
-    // from before fusion-neutronics/core#100 has the key and is still no index
+    // in the outdated shape has the key and is still no index
     // to this build, and blaming the solver for that reads as the wrong bug.
     const indexed = reactionRanges(version) !== null;
     const stale = !indexed && Boolean(version.reaction_ranges);
     const from = execFileSync("git", ["rev-parse", "--short=8", "HEAD"], { encoding: "utf8" }).trim();
     console.log(
       `skip  MT byte ranges: ${indexed
-        ? `the solver built from ${from} cannot say which MTs a chain needs (core#527)`
+        ? `the solver built from ${from} cannot say which MTs a chain needs`
         : stale
-          ? "these fixtures carry the reaction_ranges shape from before "
-            + "fusion-neutronics/core#100 -- run core's index_reactions over them"
-          : "these fixtures carry no reaction_ranges -- run core's index_reactions over them"}`);
+          ? "these fixtures carry an outdated reaction_ranges shape "
+            + "-- run index_reactions over them"
+          : "these fixtures carry no reaction_ranges -- run index_reactions over them"}`);
   }
 
   const live = await page.evaluate(() => window.__liveness);

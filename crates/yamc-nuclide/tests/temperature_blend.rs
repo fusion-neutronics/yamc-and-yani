@@ -659,9 +659,26 @@ fn a_threshold_that_moves_between_temperatures_blends_without_a_special_case() {
         "at E=1000: got {got}, want {want}"
     );
 
-    // The recovered threshold is the first energy where the blend is non-zero,
-    // which is the lower of the two.
+    // The blend starts where the lower of the two starts.
     assert_eq!(r.threshold_idx, 1);
+}
+
+/// A failure means a blended threshold reaction lost the point of zero cross
+/// section its sources start on, so a group average ramps up to its first
+/// non-zero value from the bottom of the group.
+#[test]
+fn a_blend_keeps_the_zero_at_the_threshold() {
+    let energies = [1.0, 10.0, 100.0, 1000.0];
+    let grid = F64Buffer::from_slice(&energies);
+    let starting_on_zero = |peak: f64| {
+        let mut reaction = Arc::unwrap_or_clone(reaction_at(17, &energies, 1, 294.0));
+        reaction.cross_section = F64Buffer::from_slice(&[0.0, 0.5 * peak, peak]);
+        HashMap::from([(17, Arc::new(reaction))])
+    };
+    let blended = blend_reactions(&starting_on_zero(2.0), &starting_on_zero(4.0), &grid, 0.5);
+    let r = &blended[&17];
+    assert_eq!(r.threshold_idx, 1);
+    assert_eq!(&r.cross_section[..], [0.0, 1.5, 3.0]);
 }
 
 /// A failure means a channel one temperature carries and the other does not is

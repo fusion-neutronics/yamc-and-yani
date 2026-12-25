@@ -2,7 +2,7 @@
 
 YAMC's automatic weight windows are tuned and checked on a suite of shielding
 problems kept in the repository, in
-[`tools/vr_suite`](https://github.com/fusion-neutronics/yamc-and-yani/tree/main/tools/vr_suite).
+[`tools/vr_suite`](https://github.com/fusion-energy/yamc-and-yani/tree/main/tools/vr_suite).
 Every change to how windows are generated or applied is run on it against the
 current defaults and against analog transport, and a change goes in only if
 the suite says it helps. When the [weight windows](weight_windows.md) page
@@ -43,7 +43,7 @@ dogleg (on axis for the first half, then offset). Neutron sources are
 The steel is ITER's 316L(N)-IG with its impurities at their limits, including
 0.05 wt% cobalt, which makes the Co60 behind much of a fusion machine's
 long-term shutdown dose. The suite's
-[README](https://github.com/fusion-neutronics/yamc-and-yani/blob/main/tools/vr_suite/README.md)
+[README](https://github.com/fusion-energy/yamc-and-yani/blob/main/tools/vr_suite/README.md)
 describes each case in full, with which emitters give the shutdown doses.
 
 ## Running it
@@ -177,7 +177,7 @@ Once it is a case, every change to the automatic windows is judged on it, so
 they get better at problems like yours, and a change that would make them
 worse there does not go in.
 
-[Open an issue](https://github.com/fusion-neutronics/yamc-and-yani/issues/new)
+[Open an issue](https://github.com/fusion-energy/yamc-and-yani/issues/new)
 with:
 
 - **The geometry**: a YAMC script, a STEP file (YAMC meshes CAD itself, see

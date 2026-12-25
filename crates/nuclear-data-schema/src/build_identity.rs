@@ -6,7 +6,7 @@
 //! `provenance` (`builder`, `builder_commit`, `builder_dirty`). The stamp is
 //! [`BuildIdentity::stamp`], formatted here once so every writer agrees.
 
-/// The build of core that wrote some data: the package and version that ran
+/// The build of this repository that wrote some data: the package and version that ran
 /// it, and the git commit it was compiled from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildIdentity<'a> {
@@ -14,8 +14,8 @@ pub struct BuildIdentity<'a> {
     /// built from source reports `0.0.0.dev0`, which is why the commit is
     /// recorded beside it.
     pub package: &'a str,
-    /// The full hash of the core commit the package was compiled from, or
-    /// `None` when it was built outside a git checkout of core.
+    /// The full hash of the commit the package was compiled from, or
+    /// `None` when it was built outside a git checkout of this repository.
     pub commit: Option<&'a str>,
     /// Whether a tracked file differed from `commit` when it was compiled.
     /// `None` when the commit is unknown.

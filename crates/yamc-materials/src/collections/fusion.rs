@@ -15,7 +15,7 @@ use super::Collection;
 pub static FUSION: Collection = Collection::new(
     "fusion",
     "specified compositions of fusion materials; each entry cites its own source",
-    "https://github.com/fusion-neutronics/yamc-and-yani/blob/main/crates/yamc-materials/src/collections/fusion.txt",
+    "https://github.com/fusion-energy/yamc-and-yani/blob/main/crates/yamc-materials/src/collections/fusion.txt",
     "mass",
     include_str!("fusion.txt"),
 );

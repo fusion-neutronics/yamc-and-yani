@@ -538,7 +538,7 @@ fn check_clean(builder: &BuildIdentity, partial: bool) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "{} was compiled from core {} with uncommitted changes, so no commit \
+        "{} was compiled from commit {} with uncommitted changes, so no commit \
          describes the library it would build. Commit the changes and rebuild it \
          (maturin develop --release) to build a whole library. A partial build \
          (parts, nuclides or temperatures), which is never published, may use it",

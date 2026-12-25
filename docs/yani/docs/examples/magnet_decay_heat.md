@@ -24,8 +24,8 @@ Behind the blanket and the vessel most of the 14 MeV peak has gone, and the
 flux is dominated by neutrons that have slowed down. A coarse histogram of that
 shape is assumed here. For a real machine the spectrum comes from a transport
 calculation of its geometry, which
-[yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) does: its
-[flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra) gives one per cell, and its group values can be
+[yamc](https://fusion-energy.github.io/yamc-and-yani/yamc/) does: its
+[flux spectrum tally](https://fusion-energy.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra) gives one per cell, and its group values can be
 passed straight in as the `probabilities` below. See
 [Spectra](../usage.md#spectra).
 

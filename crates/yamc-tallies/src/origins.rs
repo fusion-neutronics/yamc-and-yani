@@ -59,7 +59,7 @@ impl OriginTally {
     }
 
     /// The sums as flat `[tally, origin, first, second]` quadruples, for
-    /// sending between MPI ranks; [`Self::from_flat`] reads them back.
+    /// sending between MPI ranks; `Self::from_flat` reads them back.
     pub fn to_flat(&self) -> Vec<f64> {
         let mut out = Vec::new();
         for (t, m) in self.by_tally.iter().enumerate() {

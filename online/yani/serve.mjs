@@ -9,7 +9,7 @@
 // fixtures instead (offline, and what verify.mjs does). The form is not
 // redirected: it fetches from the published origin whatever the URL says.
 //
-// The fixtures are core's crates/yamc/tests (`<Name>.arrow/` per nuclide, and
+// The fixtures are crates/yamc/tests (`<Name>.arrow/` per nuclide, and
 // the chain as `transmutation-endf-b8.1-sfr.arrow/<subsection>/`), filled by
 // `python3 scripts/fetch_test_fixtures.py` at the repository root; set YANI_FIXTURES to point
 // elsewhere. Anything not there is looked for in .fixtures/, which
@@ -21,7 +21,7 @@
 // with its size and sha256, worked out here from the files themselves, so the
 // wheel checks what it reads as it does against the origin. A `version.json`
 // whose byte-range index carries no sha256 per entry (the repository's fixtures predate
-// them) is served with them added, as core's converter adds them to a
+// them) is served with them added, as the converter adds them to a
 // published tree, so the wheel reads byte ranges here as it does from a
 // release that has them.
 //

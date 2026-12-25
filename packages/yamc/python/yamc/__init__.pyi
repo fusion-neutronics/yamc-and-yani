@@ -38,6 +38,7 @@ __commit_dirty__: bool | None
 #
 # `Literal[False]` and not `bool`, matching the setters: `True` is rejected at
 # runtime, so a plain bool here would advertise a spelling that raises.
+nuclear_data: str | None
 neutron_cross_section_data: str | dict[str, str] | None
 photon_cross_section_data: str | dict[str, str] | None
 transmutation_decay_data: str | None

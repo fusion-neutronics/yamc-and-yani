@@ -2,6 +2,7 @@
 Tally. These attributes are configuration knobs (not structural geometry), so
 they are editable after construction and a setter must reflect on the getter."""
 
+import pytest
 import yamc
 
 
@@ -40,15 +41,16 @@ def test_model_run_guard_setters():
     assert model.gpu_max_steps_per_particle == 7777
 
 
-def test_cell_name_setter():
-    """Cell.name is a relabel-able metadata field (like Cell.id)."""
+def test_edits_that_would_be_lost_are_refused():
+    """geometry.cells and model.tallies hand out copies, so they are tuples
+    and a cell's name is read-only."""
     sphere = yamc.Sphere(radius=2.0, boundary="vacuum")
-    cell = yamc.Cell(region=sphere.below, name="inner")
-    assert cell.name == "inner"
-    cell.name = "outer"
-    assert cell.name == "outer"
-    cell.name = None
-    assert cell.name is None
+    geometry = yamc.Geometry([yamc.Cell(region=sphere.below, name="inner")])
+    model = yamc.Model(geometry, tallies=[yamc.Tally(scores=["flux"])])
+    assert isinstance(geometry.cells, tuple) and isinstance(model.tallies, tuple)
+    assert geometry.cells[0].name == "inner"
+    with pytest.raises(AttributeError):
+        geometry.cells[0].name = "outer"
 
 
 def test_tally_name_and_id_setters():

@@ -10,11 +10,11 @@
 //! immediately re-cross it.
 //!
 //! These are faithful ports of the corresponding `yamc-geo` routines:
-//! - [`torus_smallest_positive()`] ↔ `yamc_geo::surface::torus::torus_distance`
+//! - `torus_smallest_positive()` ↔ `yamc_geo::surface::torus::torus_distance`
 //! - [`quadric_smallest_positive()`] ↔ `yamc_geo::surface::quadric::distance`
 //! - [`cone_smallest_positive()`] ↔ `yamc_geo::surface::cone::distance`
 //!
-//! The X/Y/Z tori all route through [`torus_smallest_positive()`] with
+//! The X/Y/Z tori all route through `torus_smallest_positive()` with
 //! their transverse/axial coordinates permuted by the caller, exactly
 //! as the CPU `SurfaceKind::{X,Y,Z}Torus` arms permute into the shared
 //! `torus_distance`. Quadric and cone both reduce to a quadratic and
@@ -372,7 +372,7 @@ pub fn quadratic_smallest_positive_cpu(qa: f64, qb: f64, qc: f64) -> f64 {
     }
 }
 
-/// CPU mirror of [`torus_smallest_positive()`]. Same algorithm.
+/// CPU mirror of `torus_smallest_positive()`. Same algorithm.
 #[allow(clippy::too_many_arguments)]
 pub fn torus_smallest_positive_cpu(
     t1: f64,
@@ -547,7 +547,7 @@ pub fn cone_smallest_positive_cpu(
     }
 }
 
-/// Test kernel: [`torus_smallest_positive`] per thread. `cases` is
+/// Test kernel: `torus_smallest_positive` per thread. `cases` is
 /// stride-10 `[t1, t2, ax, dt1, dt2, dax, a, b, c, on_surface_offset]`.
 #[cube(launch)]
 fn torus_distance_kernel(cases: &[f64], out: &mut [f64]) {
@@ -569,7 +569,7 @@ fn torus_distance_kernel(cases: &[f64], out: &mut [f64]) {
     );
 }
 
-/// Run [`torus_smallest_positive()`] on the GPU for the parity tests;
+/// Run `torus_smallest_positive()` on the GPU for the parity tests;
 /// `cases` as in `torus_distance_kernel`.
 pub fn run_torus_distance(ctx: &crate::GpuContext, cases: &[f64]) -> Vec<f64> {
     assert!(cases.len().is_multiple_of(10));

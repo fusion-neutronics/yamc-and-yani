@@ -170,7 +170,7 @@ pub fn simulate_decay_photons(
     model: &PyModel,
     schedule: &PyPulseSchedule,
     tallies: Vec<PyRef<'_, PyTally>>,
-    total_particles: Option<usize>,
+    #[pyo3(from_py_with = super::particle_count)] total_particles: Option<usize>,
     seed: u64,
     threads: Option<usize>,
     method: &str,
@@ -348,11 +348,6 @@ fn run_limits(
     max_runtime: Option<&Bound<'_, PyAny>>,
     what: &str,
 ) -> PyResult<(Option<usize>, Option<f64>)> {
-    if total_particles == Some(0) {
-        return Err(PyValueError::new_err(
-            "total_particles must be positive (use None for no particle cap)",
-        ));
-    }
     let max_runtime = max_runtime
         .map(crate::distribution::parse_duration)
         .transpose()?;

@@ -40,7 +40,8 @@ def test_each_material_comes_out_as_alone_on_its_own_times():
         assert results.get_material_nuclides(material_id, 2 * pulses) == alone.get_material_nuclides(
             material_id, 2 * pulses
         )
-    assert results.get_material_times(99) == []
+    with pytest.raises(KeyError):
+        results.get_material_times(99)
     for getter in ("times", "timesteps", "num_steps"):
         with pytest.raises(ValueError, match="get_material_times"):
             getattr(results, getter)
@@ -54,7 +55,7 @@ def test_step_queries_use_the_selected_materials_schedule(order):
     )
     assert results.get_reaction_rates(2, 2) == {}
     assert results.get_production_routes(2, "Fe56", 2) is not None
-    with pytest.raises(IndexError, match="past the last step, 1"):
+    with pytest.raises(IndexError, match="states 0 \\(initial\\) to 1"):
         results.get_reaction_rates(1, 2)
     with pytest.raises(IndexError, match="initial composition"):
         results.get_reaction_rates(2, 0)

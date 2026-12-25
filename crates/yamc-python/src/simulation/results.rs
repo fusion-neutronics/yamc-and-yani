@@ -364,13 +364,16 @@ impl PyTallyResult {
     /// history scores together. Results without the per-history total sum
     /// the per-bin variances instead, which overstates it for a mesh tally.
     #[getter]
-    pub fn aggregate_figure_of_merit(&self) -> f64 {
-        self.inner.aggregate_figure_of_merit
+    pub fn aggregate_figure_of_merit(&self) -> PyResult<f64> {
+        self.one_score()?;
+        Ok(self.inner.aggregate_figure_of_merit)
     }
 
     /// Mean of the per-history total score (the tally total), in ``units``.
     /// Raises ``ValueError`` after a per-volume ``to``, when the bins were
-    /// divided by different volumes and their total has no unit.
+    /// divided by different volumes and their total has no unit. This and
+    /// the other ``aggregate_`` values also raise it for a tally of several
+    /// scores, whose total has no meaning.
     #[getter]
     pub fn aggregate_mean(&self) -> PyResult<f64> {
         Ok(self.inner.aggregate_mean() * self.uniform_scale()?)
@@ -386,34 +389,39 @@ impl PyTallyResult {
 
     /// Relative error of the per-history total.
     #[getter]
-    pub fn aggregate_relative_error(&self) -> f64 {
-        self.inner.aggregate_relative_error()
+    pub fn aggregate_relative_error(&self) -> PyResult<f64> {
+        self.one_score()?;
+        Ok(self.inner.aggregate_relative_error())
     }
 
     /// Variance of the variance of the per-history total -- a sensitive
     /// reliability metric (large values flag an unreliable error estimate).
     #[getter]
-    pub fn aggregate_variance_of_variance(&self) -> f64 {
-        self.inner.aggregate_variance_of_variance()
+    pub fn aggregate_variance_of_variance(&self) -> PyResult<f64> {
+        self.one_score()?;
+        Ok(self.inner.aggregate_variance_of_variance())
     }
 
     /// Skewness of the per-history total score distribution.
     #[getter]
-    pub fn aggregate_skewness(&self) -> f64 {
-        self.inner.aggregate_skewness()
+    pub fn aggregate_skewness(&self) -> PyResult<f64> {
+        self.one_score()?;
+        Ok(self.inner.aggregate_skewness())
     }
 
     /// Excess kurtosis of the per-history total score distribution.
     #[getter]
-    pub fn aggregate_kurtosis(&self) -> f64 {
-        self.inner.aggregate_kurtosis()
+    pub fn aggregate_kurtosis(&self) -> PyResult<f64> {
+        self.one_score()?;
+        Ok(self.inner.aggregate_kurtosis())
     }
 
     /// Slope of the large-score PDF tail (the tally's variance is well
     /// defined only when this exceeds 3). 0.0 if not estimable.
     #[getter]
-    pub fn aggregate_tail_slope(&self) -> f64 {
-        self.inner.aggregate_tail_slope()
+    pub fn aggregate_tail_slope(&self) -> PyResult<f64> {
+        self.one_score()?;
+        Ok(self.inner.aggregate_tail_slope())
     }
 
     /// The statistical-reliability checks (pass/fail verdict).
@@ -584,9 +592,23 @@ impl PyTallyResult {
                     .join(" × ")
             }
         };
+        let one_score = self.one_score().is_ok();
         let mean = match (self.aggregate_mean(), self.aggregate_standard_deviation()) {
             (Ok(m), Ok(s)) => format!("{} ± {}", num(m), num(s)),
-            _ => "per-bin volumes differ".to_string(),
+            _ if one_score => "per-bin volumes differ".to_string(),
+            _ => self.inner.score_means().map_or_else(
+                || "per bin".to_string(),
+                |means| {
+                    let named = means
+                        .iter()
+                        .map(|(name, m, _)| format!("{name} {}", num(*m)));
+                    esc(&named.collect::<Vec<_>>().join(", "))
+                },
+            ),
+        };
+        // Of the total, so only for one score.
+        let total = |v: PyResult<f64>, unit: &str| {
+            v.map_or_else(|_| "per bin".to_string(), |v| format!("{}{unit}", num(v)))
         };
         let units = esc(&self.units().join(", "));
         let stats = kv(&[
@@ -594,9 +616,12 @@ impl PyTallyResult {
             ("units", units),
             (
                 "relative error",
-                format!("{}%", num(self.aggregate_relative_error() * 100.0)),
+                total(self.aggregate_relative_error().map(|v| v * 100.0), "%"),
             ),
-            ("figure of merit", num(self.aggregate_figure_of_merit())),
+            (
+                "figure of merit",
+                total(self.aggregate_figure_of_merit(), ""),
+            ),
             ("shape", esc(&shape)),
             ("particles", format!("{}", self.inner.n_histories)),
         ]);
@@ -618,7 +643,20 @@ impl PyTallyResult {
 }
 
 impl PyTallyResult {
+    /// Scores have different units, or count the same events twice, so a
+    /// total over several means nothing.
+    fn one_score(&self) -> PyResult<()> {
+        if self.inner.tally.scores.len() < 2 {
+            return Ok(());
+        }
+        Err(pyo3::exceptions::PyValueError::new_err(
+            "this tally has several scores, whose total has no meaning; read mean and \
+             standard_deviation per bin, or use one tally per score",
+        ))
+    }
+
     fn uniform_scale(&self) -> PyResult<f64> {
+        self.one_score()?;
         self.inner.uniform_scale().ok_or_else(|| {
             pyo3::exceptions::PyValueError::new_err(
                 "the bins were divided by different volumes, so their total has no unit; \
@@ -1487,7 +1525,7 @@ impl PyTransportResults {
     /// data origin was unreachable and the newest complete cached release was
     /// used; always False for a local folder) and ``converters``
     /// (every build that wrote the release's files, as its manifest lists
-    /// them: the package, its version and the core commit it was compiled
+    /// them: the package, its version and the commit it was compiled
     /// from, e.g. ``["yani-python 0.22.1 (core 250c439e...)"]``; empty for a
     /// release published before releases recorded them), ``citations`` (what
     /// to cite for the library's data: a list of dicts with ``reference`` and
@@ -1672,13 +1710,18 @@ impl PyTransportResults {
                     checks.n_evaluated()
                 )
             };
-            let mean = tr.aggregate_mean().map_or_else(|_| "n/a".to_string(), num);
+            let mean = tr
+                .aggregate_mean()
+                .map_or_else(|_| "per bin".to_string(), num);
             rows.push(vec![
                 esc(&name),
                 esc(&shape),
                 mean,
                 esc(&tr.units().join(", ")),
-                format!("{}%", num(tr.aggregate_relative_error() * 100.0)),
+                tr.aggregate_relative_error().map_or_else(
+                    |_| "per bin".to_string(),
+                    |v| format!("{}%", num(v * 100.0)),
+                ),
                 check_cell,
             ]);
         }

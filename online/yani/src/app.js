@@ -56,7 +56,7 @@ const CHAIN_SECTIONS = {
   reactions: [["reactions.arrow", true]],
   fission_yields: [["fission_yields.arrow", true]],
   // Optional as a whole, not just per-file. The isomeric-branching overlay is
-  // an overlay: `parse_chain_parts` takes it as an Option, and core's config
+  // an overlay: `parse_chain_parts` takes it as an Option, and yani's config
   // defaults `transmutation_branch_ratios` to None. Marking its file required
   // makes a library that does not publish one fail the entire chain load,
   // which is what it did.
@@ -254,8 +254,8 @@ class Solver {
 /// the one blob the worker is made of.
 ///
 /// This is the same shape `wasm-pack build --target no-modules` would produce,
-/// done at boot instead of in core's build, so this repository keeps vendoring
-/// a single `--target web` package.
+/// done at boot instead of in the wasm build, so one `--target web` package is
+/// enough.
 ///
 /// `import.meta.url` has to go even though the branch using it never runs: it
 /// is a syntax error in a classic script, so the parse fails before anything
@@ -284,7 +284,7 @@ function glueToClassic(source) {
 /// There is no main-thread fallback. Chromium, Firefox and WebKit all start
 /// this worker from `file://`, and a browser that cannot is better off saying
 /// so than quietly freezing on every solve. (WebKit starts the worker and then
-/// rejects the wasm itself, which is a build flag in core rather than anything
+/// rejects the wasm itself, which is a build flag in the solver rather than anything
 /// a fallback could rescue -- see dev-readme.md.)
 async function bootSolver() {
   const glueSource = WASM_JS.startsWith("__")
@@ -640,9 +640,9 @@ async function loadCrossSections(solver, nuclides) {
     if (plan && plan.temperature !== null) {
       temperatures.set(plan.temperature, (temperatures.get(plan.temperature) || 0) + 1);
     }
-    // The union energy grids, their own object since fusion-neutronics/core#100
-    // moved them out of nuclide.arrow. Every cross section is interpolated
-    // against them, so a nuclide without this one cannot activate: core refuses
+    // The union energy grids, their own object
+    // rather than part of nuclide.arrow. Every cross section is interpolated
+    // against them, so a nuclide without this one cannot activate: the solver refuses
     // the load outright rather than answering with no grid. One grid is fetched
     // when the index says where it is, the whole file when it does not.
     //
@@ -746,7 +746,7 @@ function materialSpec() {
 /// The skip is the point, not an optimisation of the call itself. The solver
 /// decodes each nuclide's cross sections into the material it was handed and
 /// keeps them there, and the global cache behind that holds only weak
-/// references (core#588), so a rebuilt material is an empty one and the next
+/// references, so a rebuilt material is an empty one and the next
 /// solve re-decodes every reachable nuclide. Rebuilding on every run, which is
 /// what this did, threw that away every time.
 ///
@@ -1370,7 +1370,7 @@ async function showMode(mode) {
   if (!/^https?:$/.test(location.protocol)) {
     scriptUnavailable(
       "The Python tab runs on Pyodide, which a page opened from a file cannot start. " +
-      "It works on https://fusion-neutronics.github.io/yamc-and-yani/yani-online/, or on a copy served over http.");
+      "It works on https://fusion-energy.github.io/yamc-and-yani/yani-online/, or on a copy served over http.");
     return null;
   }
   $("script-mode").hidden = false;

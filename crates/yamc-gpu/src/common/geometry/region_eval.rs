@@ -166,8 +166,8 @@ pub fn surface_evaluate(
 
 /// Cosine between the direction `(dx, dy, dz)` and the unit normal of surface
 /// `s` at `(px, py, pz)`, the normal pointing to the surface's `Above` side
-/// (where [`surface_evaluate`] is positive). The normal is the gradient of
-/// [`surface_evaluate`] by central differences with step
+/// (where `surface_evaluate` is positive). The normal is the gradient of
+/// `surface_evaluate` by central differences with step
 /// `h = 1e-6 * (1 + max(|px|, |py|, |pz|))`, exactly as the CPU transport's
 /// `scoring::surface_normal` takes it, so a surface-current tally decides
 /// above and below the same way on both backends. Clamped to `[-1, 1]`;
@@ -319,7 +319,7 @@ pub fn region_contains(
 
 // ----------------------- CPU mirrors -----------------------
 
-/// CPU twin of [`surface_evaluate()`]. Same formulas, plain Rust, so the
+/// CPU twin of `surface_evaluate()`. Same formulas, plain Rust, so the
 /// rayon / sequential CPU transport paths resolve the identical cell.
 pub fn surface_evaluate_cpu(
     surface_types: &[u32],

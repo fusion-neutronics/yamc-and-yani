@@ -119,12 +119,13 @@ def test_a_cooldown_step_reports_no_edges():
     assert results.get_reaction_rates(MAT_ID, 2) == {}
 
 
-def test_an_unknown_material_is_none_and_a_step_outside_the_schedule_refused():
-    """None for a material not in the results, distinct from an empty step;
+def test_an_unknown_material_and_a_step_outside_the_schedule_are_refused():
+    """KeyError for a material not in the results, distinct from an empty step;
     step 0, the initial composition, and a step past the schedule are errors."""
     results = _run("independent")
 
-    assert results.get_reaction_rates(material_id=999, step=1) is None
+    with pytest.raises(KeyError):
+        results.get_reaction_rates(material_id=999, step=1)
     for step in (0, 2):
         with pytest.raises(IndexError, match="step"):
             results.get_reaction_rates(material_id=MAT_ID, step=step)

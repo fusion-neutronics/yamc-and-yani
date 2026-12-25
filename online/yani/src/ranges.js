@@ -9,7 +9,7 @@
 //
 // Each nuclide's `version.json` names where every batch sits (`reaction_ranges`
 // keyed by MT and then by temperature, `energy_ranges` keyed by temperature;
-// both written by core's converter since fusion-neutronics/core#100 and #109).
+// both written by the converter).
 // An activation run reads the handful of channels its chain names, at the one
 // temperature the material is at, and none of the full-grid transport MTs or
 // the other five or six temperatures, which together are nearly all of every
@@ -48,8 +48,8 @@ export const COALESCE_GAP = 16 * 1024;
 /// `[off, len]` or `[off, len, sha256]` as `version.json` spells a range, or
 /// `null` for anything else.
 ///
-/// The third element is the hex sha256 of exactly those bytes, which core's
-/// converter writes per batch (fusion-neutronics/core#323) so that a reader
+/// The third element is the hex sha256 of exactly those bytes, which the
+/// converter writes per batch so that a reader
 /// fetching a batch by range can check it, since the release manifest's hash
 /// covers only the whole object. An index without it is read as before and its
 /// ranges go unchecked; one with a third element that is not a sha256 is
@@ -66,13 +66,13 @@ function range(value) {
 /// Read the reaction byte-range index out of a nuclide's parsed `version.json`.
 ///
 /// `mts` maps each MT to a map of temperature label (`"294K"`, as the file
-/// spells it) to the range of the record batch carrying that cross section
-/// (fusion-neutronics/core#100). A file written one batch per MT lists the same
+/// spells it) to the range of the record batch carrying that cross section.
+/// A file written one batch per MT lists the same
 /// range under each temperature the batch carries.
 ///
-/// `null` when there is no index, which is what a library converted before core
+/// `null` when there is no index, which is what a library converted before the converter
 /// grew one looks like, and also what an index in the shape from before the
-/// temperature split looks like (`mt -> [off, len]`): core's reader treats that
+/// temperature split looks like (`mt -> [off, len]`): the solver's reader treats that
 /// the same way, and the published `version.json` is reindexed rather than read
 /// two ways. Callers fall back to fetching the whole file, so this is a normal
 /// answer rather than an error.
@@ -105,9 +105,9 @@ export function reactionRanges(version) {
 /// `version.json`.
 ///
 /// `temperatures` maps each label the section holds to the range of the batch
-/// carrying that temperature's union grid (fusion-neutronics/core#109). It can
+/// carrying that temperature's union grid. It can
 /// name a grid no reaction is tabulated at: the NJOY route publishes a 0 K grid
-/// that way, and core's `EnergyRanges` keeps it for the same reason this does,
+/// that way, and the solver's `EnergyRanges` keeps it for the same reason this does,
 /// so that an index describes the whole object.
 ///
 /// `null` when there is no index, which is what data published between the
@@ -326,7 +326,7 @@ export function planNuclide(version, wantedMts, wantedKelvin, gap = COALESCE_GAP
 ///
 ///     schema ++ batches ++ EOS
 ///
-/// which is the shape core's `splice_stream` produces and its round-trip test
+/// which is the shape the solver's `splice_stream` produces and its round-trip test
 /// asserts decodes to the same batches as the whole file.
 ///
 /// Note this is a *stream*, not a file: no `ARROW1` magic, no footer. A reader
@@ -488,7 +488,7 @@ export const rangeHeader = ({ off, len }) => `bytes=${off}-${off + len - 1}`;
 // --- the release layout -----------------------------------------------------
 //
 // Every library on the origin is published as immutable release folders and
-// one mutable pointer (core's yamc-nuclide/src/storage/release.rs):
+// one mutable pointer (yamc-nuclide/src/storage/release.rs):
 //
 //   <origin>/<keyword>/latest.json                 which release is current
 //   <origin>/<keyword>/<release>/manifest.json     every file, bytes and sha256

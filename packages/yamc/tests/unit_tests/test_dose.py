@@ -549,8 +549,9 @@ class TestEnergyFunctionInterpolation:
         tally = yamc.Tally(scores=["flux"], dose_coefficients=("neutron", "AP"))
         assert tally.energy_function[3] == "log-log"
 
-    def test_interpolating_outside_the_grid_clamps(self):
+    def test_interpolating_outside_the_grid_is_refused(self):
         air = yamc.data.mass_energy_absorption_coefficient("air")
 
-        assert air.interpolate(1.0) == air.interpolate(min(air.energy))
-        assert air.interpolate(1.0e12) == air.interpolate(max(air.energy))
+        for energy in (1.0, 1.0e12):
+            with pytest.raises(ValueError, match="outside the tabulated range"):
+                air.interpolate(energy)

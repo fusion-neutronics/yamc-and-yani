@@ -218,8 +218,7 @@ fn same_channels(group: &'static str, lower: &[i32], upper: &[i32]) -> Result<()
 /// Every reaction is evaluated with [`Reaction::cross_section_at`], which
 /// already returns zero below a threshold, so a threshold that MOVES between
 /// the two temperatures smears out of the pointwise blend without a special
-/// case. The blended threshold is then recovered by trimming the leading exact
-/// zeros, which is the same convention the loader uses.
+/// case. The blended reaction starts where the first of its sources starts.
 pub fn blend_reactions(
     lo: &HashMap<i32, Arc<Reaction>>,
     hi: &HashMap<i32, Arc<Reaction>>,
@@ -252,7 +251,15 @@ pub fn blend_reactions(
             })
             .collect();
 
-        let threshold_idx = values.iter().position(|&v| v != 0.0).unwrap_or(0);
+        // Not the first non-zero value: published data starts a threshold
+        // reaction on a point of zero, and without it an integral over the
+        // reaction has no lower end to rise from.
+        let start = [lo.get(&mt), hi.get(&mt)]
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r.energy.first().copied())
+            .fold(f64::INFINITY, f64::min);
+        let threshold_idx = energies.partition_point(|&e| e < start);
         out.insert(
             mt,
             Arc::new(Reaction {

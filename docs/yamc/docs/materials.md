@@ -158,7 +158,7 @@ print(mat.name)                  # "iron"
 print(mat.nuclides)             # [("Fe54", 0.0585), ("Fe56", 0.9175), ...]
 print(mat.density)              # 7.874
 print(mat.density_units)        # "g/cm3"
-print(mat.temperature)          # "294"
+print(mat.temperature)          # 294.0
 print(mat.average_molar_mass()) # g/mol
 ```
 

@@ -267,6 +267,22 @@ impl Config {
         }
     }
 
+    /// Refuse a transmutation `source` for `setting` that is neither a library
+    /// keyword nor a path that exists.
+    pub fn check_transmutation_source(setting: &str, source: &str) -> Result<(), String> {
+        if !source.trim().is_empty()
+            && (crate::url_cache::is_keyword(source)
+                || crate::storage::exists(std::path::Path::new(source)))
+        {
+            return Ok(());
+        }
+        Err(format!(
+            "invalid source '{source}' for {setting}: expected a library keyword ({}) or an \
+             existing data path",
+            crate::url_cache::KEYWORDS.join(", ")
+        ))
+    }
+
     /// Set a cross section file path for a nuclide, or set a global default if only a keyword/directory is provided
     pub fn set_cross_section(&mut self, nuclide_or_keyword: &str, path: Option<&str>) {
         refuse_chain_only(path.unwrap_or(nuclide_or_keyword));
@@ -472,6 +488,9 @@ impl Config {
                      the same source could never supply one"
                 ));
             }
+        }
+        for source in &sources {
+            Self::check_transmutation_source("transmutation_branch_ratios", source)?;
         }
         self.transmutation_branch_ratios = setting;
         Ok(())

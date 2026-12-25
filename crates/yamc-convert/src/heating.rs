@@ -28,7 +28,7 @@ use endf::{FissionEnergyRelease, IncidentNeutron, Material};
 /// fissile nuclide.
 ///
 /// The range check is the part that matters. `Tabulated1D::eval` CLAMPS below
-/// the first abscissa, returning y[0], which is right for a cross section
+/// the first abscissa, returning `y[0]`, which is right for a cross section
 /// tabulated from the bottom of the grid and wrong for a threshold reaction
 /// that starts partway up it. HEATR writes MT 318, the fission KERMA, only
 /// over the fission range: for Pa233 that is 248 points starting at 105.8 eV
@@ -48,7 +48,7 @@ use endf::{FissionEnergyRelease, IncidentNeutron, Material};
 /// Only Pa233 was visible: its MT 301 dips to 20.9 eV-barn below the
 /// threshold, so a 2.2e-6 offset is a 1.2e-7 relative error. Th232's MT 318
 /// starts exactly on the MT 18 threshold point where sigma_f is still zero, so
-/// its y[0] is 1e-14 and the offset is unmeasurable.
+/// its `y[0]` is 1e-14 and the offset is unmeasurable.
 fn file3_xs(material: &Material, mt: i32, energies: &[f64]) -> Vec<f64> {
     let Some(section) = material.mf3(mt) else {
         return vec![0.0; energies.len()];
