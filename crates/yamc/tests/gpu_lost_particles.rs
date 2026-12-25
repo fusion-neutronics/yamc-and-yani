@@ -6,12 +6,14 @@
 //! history, so a model with a geometry gap "succeeded" on `compute='gpu'` with
 //! a quietly truncated tally while the same model aborted on `compute='cpu'`.
 //!
-//! Three cells of the matrix:
+//! Four cells of the matrix:
 //! - sound geometry: zero losses on both backends (guards against a false
 //!   positive turning healthy leaks into lost particles),
 //! - geometry with a gap and a raised cap: the GPU reports losses and returns,
 //! - geometry with a gap at the default cap: the GPU aborts, and the
-//!   diagnostics are on the model.
+//!   diagnostics are on the model,
+//! - geometry with a gap in a run that carries photons too: the neutrons lost
+//!   are counted, not only the photons.
 //!
 //! Self-skips if the endf-b8.1 Fe56 cache or an f64 GPU is absent. Run it:
 //!   cargo test -p yamc --features gpu --release \
@@ -27,6 +29,7 @@ use yamc::geometry::Geometry;
 use yamc::gpu::{GpuDispatchError, GpuRunResult};
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
+use yamc_particle::particle::ParticleType;
 use yamc_source::distribution::angular::AngularDistribution;
 use yamc_source::distribution::energy::Discrete;
 use yamc_source::distribution::spatial::Point;
@@ -71,7 +74,8 @@ fn sphere(id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
     })
 }
 
-fn iron() -> Material {
+/// Iron, with the photon data of its element when `photon_data` is given.
+fn iron(photon_data: Option<&HashMap<String, String>>) -> Material {
     let mut material = Material::new(
         HashMap::from([(NUCLIDE.to_string(), 1.0)]),
         "atom",
@@ -82,7 +86,10 @@ fn iron() -> Material {
     material.set_material_id(1);
     material.set_temperature("294");
     let nm = HashMap::from([(NUCLIDE.to_string(), cache_dir(NUCLIDE))]);
-    material.read_nuclear_data(&nm, None).unwrap();
+    material.read_nuclear_data(&nm, photon_data).unwrap();
+    if let Some(photon_data) = photon_data {
+        material.init_photon_data(photon_data).unwrap();
+    }
     material
 }
 
@@ -90,7 +97,7 @@ fn iron() -> Material {
 /// `INNER_R + gap`. With `gap > 0` the band between the two is covered by no
 /// cell, so every particle that reaches it is lost. `gap == 0.0` is the same
 /// model with the two cells flush, which must lose nothing.
-fn shells_with_gap(gap: f64) -> Geometry {
+fn shells_with_gap(gap: f64, material: Material) -> Geometry {
     let inner = sphere(1, INNER_R, BoundaryType::Transmission);
     let shell_in = sphere(2, INNER_R + gap, BoundaryType::Transmission);
     let outer = sphere(3, OUTER_R, BoundaryType::Vacuum);
@@ -103,7 +110,7 @@ fn shells_with_gap(gap: f64) -> Geometry {
         Cell::new(Some(1), core, Some("iron".into()), Some(0)),
         Cell::new(Some(2), shell, Some("iron".into()), Some(0)),
     ];
-    Geometry::new(cells, vec![Arc::new(iron())]).unwrap()
+    Geometry::new(cells, vec![Arc::new(material)]).unwrap()
 }
 
 fn neutron_source() -> ParticleSource {
@@ -129,7 +136,7 @@ fn cell_flux_tally() -> Arc<Tally> {
 
 fn build(gap: f64, max_lost: usize) -> (Model, TransportSettings) {
     let mut model = Model::new(
-        shells_with_gap(gap),
+        shells_with_gap(gap, iron(None)),
         vec![neutron_source()],
         vec![cell_flux_tally()],
     );
@@ -239,4 +246,40 @@ fn gap_aborts_on_gpu_at_default_cap() {
         !model.lost_particles.is_empty(),
         "diagnostics must survive the abort on Model::lost_particles"
     );
+}
+
+/// A run that carries photons, secondary or from a source of their own, counts
+/// the neutrons its geometry loses.
+#[test]
+fn neutrons_lost_beside_photons_are_counted() {
+    let Some(element) = yamc_test_cache::element("Fe") else {
+        eprintln!("skipping neutrons_lost_beside_photons_are_counted: photon data absent");
+        return;
+    };
+    if !data_present(NUCLIDE) || !gpu_available() {
+        eprintln!("skipping neutrons_lost_beside_photons_are_counted: data/GPU absent");
+        return;
+    }
+    let photon_data = HashMap::from([("Fe".to_string(), element)]);
+    for photon_source in [false, true] {
+        let (mut model, settings) = build(0.1, usize::MAX);
+        model.geometry = yamc::GeometryKind::Csg(shells_with_gap(0.1, iron(Some(&photon_data))));
+        model.transport_secondary_photons = true;
+        if photon_source {
+            let ParticleSource::Neutron(source) = neutron_source() else {
+                unreachable!("the source emits neutrons")
+            };
+            model.sources.push(ParticleSource::Photon(source));
+        }
+        run_gpu_retry(&mut model, &settings).expect("raised cap must not abort");
+        let neutrons = model
+            .lost_particles
+            .iter()
+            .filter(|p| p.particle_type == ParticleType::Neutron)
+            .count();
+        assert!(
+            neutrons > 0,
+            "no lost neutron was reported (photon source: {photon_source})"
+        );
+    }
 }
