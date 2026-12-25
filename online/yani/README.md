@@ -1,8 +1,8 @@
 # yani-online
 
-### Online web app [fusion-neutronics.github.io/yamc-and-yani/yani-online](https://fusion-neutronics.github.io/yamc-and-yani/yani-online/)
+### Online web app [fusion-energy.github.io/yamc-and-yani/yani-online](https://fusion-energy.github.io/yamc-and-yani/yani-online/)
 
-[YANI](https://fusion-neutronics.github.io/yamc-and-yani/yani/) **Y**et **A**nother **N**uclide **I**nventory in the browser.
+[YANI](https://fusion-energy.github.io/yamc-and-yani/yani/) **Y**et **A**nother **N**uclide **I**nventory in the browser.
 Build a material, build an irradiation and cooling schedule, run a real transmutation, and read back inventory, activity, decay heat, contact dose rate and decay photon lines.
 
 The solver is the same Rust that ships in the `yani` wheel, compiled to
@@ -58,7 +58,7 @@ scriptable, and against data already on disk rather than fetched per run:
 pip install yani
 ```
 
-The [documentation](https://fusion-neutronics.github.io/yamc-and-yani/yani/) covers the API.
+The [documentation](https://fusion-energy.github.io/yamc-and-yani/yani/) covers the API.
 **Download this setup as Python** on the page writes the material, the data
 sources, the spectrum and the schedule out as a script that reproduces them,
 with the same plots.

@@ -1723,11 +1723,11 @@ Running it again resumes: a folder finished for this release is kept and only th
 rest are converted, so an interrupted build continues where it stopped. The
 release stamp is the date the build started, kept on every resume. A folder holds
 one library built by one build of the package: the same version compiled from the
-same core commit, with the same dirty flag. A resume by any other build is
+same commit, with the same dirty flag. A resume by any other build is
 refused rather than mixed.
 
 The build is recorded in the release. The manifest's `provenance` carries
-`builder` (`"yani-python 0.28.0"`), `builder_commit` (the core commit the wheel
+`builder` (`"yani-python 0.28.0"`), `builder_commit` (the commit the wheel
 was compiled from, `yani.__commit__`) and `builder_dirty`
 (`yani.__commit_dirty__`), both `null` for a wheel built outside a git checkout,
 beside `njoy`. Every `version.json` and `provenance.json` carries the same as
@@ -1912,7 +1912,7 @@ yani.convert_photon("photoat-026_Fe_000.endf", "out/photon",
 `convert_photonuclear` keeps a photonuclear evaluation (TENDL's gamma
 sublibrary) as evaluated, its MF=3 cross sections on their own grids and every
 original section, without NJOY. It is for yamc; see
-[TENDL photonuclear data](https://fusion-neutronics.github.io/yamc-and-yani/yamc/nuclear_data_libraries/#tendl-photonuclear-data) in the yamc docs.
+[TENDL photonuclear data](https://fusion-energy.github.io/yamc-and-yani/yamc/nuclear_data_libraries/#tendl-photonuclear-data) in the yamc docs.
 
 NJOY is needed for the ENDF route and nothing avoids it: an ENDF evaluation
 describes the resonance region with resonance parameters rather than pointwise

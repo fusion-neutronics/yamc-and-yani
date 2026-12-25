@@ -83,30 +83,112 @@ impl PySurface {
                 None => format!("({}, {}, {})", axis[0], axis[1], axis[2]),
             }
         }
+        use yamc::geo::SurfaceKind::*;
+        // " x0=…" for each coordinate that is not zero.
+        let centre = |p: [f64; 3]| {
+            ["x0", "y0", "z0"]
+                .iter()
+                .zip(p)
+                .filter(|(_, v)| *v != 0.0)
+                .map(|(n, v)| format!("{n}={v}, "))
+                .collect::<String>()
+        };
+        let torus = |axis: &str, p: [f64; 3], a: f64, b: f64, c: f64| {
+            let second = if b == c {
+                String::new()
+            } else {
+                format!(", r_minor_2={c}")
+            };
+            format!(
+                "Torus(axis={axis}, {}r_major={a}, r_minor={b}{second})",
+                centre(p)
+            )
+        };
         let kind = match &self.inner.kind {
-            yamc::geo::SurfaceKind::Plane { a, b, c, .. } => {
-                format!("Plane(axis={})", axis_label(&[*a, *b, *c]))
+            Plane { a, b, c, d } => {
+                format!("Plane(axis={}, offset={d})", axis_label(&[*a, *b, *c]))
             }
-            yamc::geo::SurfaceKind::Sphere { .. } => "Sphere".to_string(),
-            yamc::geo::SurfaceKind::Cylinder { axis, .. } => {
-                format!("Cylinder(axis={})", axis_label(axis))
+            Sphere { x0, y0, z0, radius } => {
+                format!("Sphere({}radius={radius})", centre([*x0, *y0, *z0]))
             }
-            yamc::geo::SurfaceKind::ZTorus { .. } => "Torus(axis=z)".to_string(),
-            yamc::geo::SurfaceKind::XTorus { .. } => "Torus(axis=x)".to_string(),
-            yamc::geo::SurfaceKind::YTorus { .. } => "Torus(axis=y)".to_string(),
-            yamc::geo::SurfaceKind::Quadric { .. } => "Quadric".to_string(),
-            yamc::geo::SurfaceKind::Cone { axis, sheet, .. } => match sheet {
-                ConeSheet::Both => format!("Cone(axis={})", axis_label(axis)),
-                ConeSheet::Positive => format!("Cone(axis={}, sheet='+')", axis_label(axis)),
-                ConeSheet::Negative => format!("Cone(axis={}, sheet='-')", axis_label(axis)),
-            },
-            yamc::geo::SurfaceKind::Flux { offset, .. } if *offset == 0.0 => {
-                "FluxSurface".to_string()
+            Cylinder {
+                axis,
+                origin,
+                radius,
+            } => {
+                format!(
+                    "Cylinder(axis={}, {}radius={radius})",
+                    axis_label(axis),
+                    centre(*origin)
+                )
             }
-            yamc::geo::SurfaceKind::Flux { offset, .. } => {
+            ZTorus {
+                x0,
+                y0,
+                z0,
+                a,
+                b,
+                c,
+            } => torus("z", [*x0, *y0, *z0], *a, *b, *c),
+            XTorus {
+                x0,
+                y0,
+                z0,
+                a,
+                b,
+                c,
+            } => torus("x", [*x0, *y0, *z0], *a, *b, *c),
+            YTorus {
+                x0,
+                y0,
+                z0,
+                a,
+                b,
+                c,
+            } => torus("y", [*x0, *y0, *z0], *a, *b, *c),
+            Quadric {
+                a,
+                b,
+                c,
+                d,
+                e,
+                f,
+                g,
+                h,
+                j,
+                k,
+            } => {
+                let terms: Vec<String> = ["a", "b", "c", "d", "e", "f", "g", "h", "j", "k"]
+                    .iter()
+                    .zip([a, b, c, d, e, f, g, h, j, k])
+                    .filter(|(_, v)| **v != 0.0)
+                    .map(|(n, v)| format!("{n}={v}"))
+                    .collect();
+                format!("Quadric({})", terms.join(", "))
+            }
+            Cone {
+                apex,
+                axis,
+                tan2_theta,
+                sheet,
+            } => {
+                let sheet = match sheet {
+                    ConeSheet::Both => "",
+                    ConeSheet::Positive => ", sheet='+'",
+                    ConeSheet::Negative => ", sheet='-'",
+                };
+                format!(
+                    "Cone(axis={}, {}opening_angle={}{sheet})",
+                    axis_label(axis),
+                    centre(*apex),
+                    crate::html_repr::num(tan2_theta.sqrt().atan().to_degrees())
+                )
+            }
+            Flux { offset, .. } if *offset == 0.0 => "FluxSurface".to_string(),
+            Flux { offset, .. } => {
                 format!("OffsetSurface(distance={offset:?})")
             }
-            yamc::geo::SurfaceKind::Implicit { formula } => {
+            Implicit { formula } => {
                 format!("ImplicitSurface('{}')", formula.brief())
             }
         };
@@ -382,6 +464,17 @@ fn parallel_basis_index(axis: &[f64; 3]) -> Option<usize> {
     (0..3).find(|&k| axis[k].abs() == 1.0 && (0..3).all(|i| i == k || axis[i] == 0.0))
 }
 
+/// `surface` with its name and an id, once its parameters are checked.
+fn finish(mut surface: Surface, name: Option<String>) -> PyResult<PySurface> {
+    surface.kind.check().map_err(PyValueError::new_err)?;
+    if let Some(name) = name {
+        surface = surface.with_name(name);
+    }
+    Ok(PySurface {
+        inner: std::sync::Arc::new(surface.with_auto_id()),
+    })
+}
+
 /// Create a plane surface perpendicular to a direction.
 ///
 /// The plane is the set of points where `n·(x, y, z) = offset`, with `n` the
@@ -411,13 +504,8 @@ pub fn Plane(
 ) -> PyResult<PySurface> {
     let n = parse_axis(axis)?;
     let boundary_validated = parse_boundary(boundary)?;
-    let mut surface = Surface::new_plane(n[0], n[1], n[2], offset, surface_id, boundary_validated);
-    if let Some(nm) = name {
-        surface = surface.with_name(nm);
-    }
-    Ok(PySurface {
-        inner: std::sync::Arc::new(surface.with_auto_id()),
-    })
+    let surface = Surface::new_plane(n[0], n[1], n[2], offset, surface_id, boundary_validated);
+    finish(surface, name)
 }
 
 /// Create a sphere surface.
@@ -426,7 +514,7 @@ pub fn Plane(
 ///     x0: X-coordinate of the sphere center (default: 0.0)
 ///     y0: Y-coordinate of the sphere center (default: 0.0)
 ///     z0: Z-coordinate of the sphere center (default: 0.0)
-///     radius: Radius of the sphere (default: 1.0)
+///     radius: Radius of the sphere in cm
 ///     surface_id: Optional surface ID
 ///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
 ///
@@ -435,7 +523,7 @@ pub fn Plane(
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[allow(non_snake_case)]
-#[pyo3(signature = (x0 = 0.0, y0 = 0.0, z0 = 0.0, radius = 1.0, surface_id = None, boundary = None, name = None))]
+#[pyo3(signature = (x0 = 0.0, y0 = 0.0, z0 = 0.0, *, radius, surface_id = None, boundary = None, name = None))]
 pub fn Sphere(
     x0: f64,
     y0: f64,
@@ -446,13 +534,8 @@ pub fn Sphere(
     name: Option<String>,
 ) -> PyResult<PySurface> {
     let boundary_validated = parse_boundary(boundary)?;
-    let mut surface = Surface::sphere(x0, y0, z0, radius, surface_id, boundary_validated);
-    if let Some(n) = name {
-        surface = surface.with_name(n);
-    }
-    Ok(PySurface {
-        inner: std::sync::Arc::new(surface.with_auto_id()),
-    })
+    let surface = Surface::sphere(x0, y0, z0, radius, surface_id, boundary_validated);
+    finish(surface, name)
 }
 
 /// Create a cylinder surface.
@@ -465,7 +548,7 @@ pub fn Sphere(
 /// Args:
 ///     axis: Cylinder axis - 'x'/'y'/'z' or a direction vector. The axis is an
 ///         undirected line: its sign and magnitude don't matter.
-///     radius: Cylinder radius (default: 1.0)
+///     radius: Cylinder radius in cm
 ///     surface_id: Optional surface ID
 ///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
 ///     name: Optional surface name
@@ -475,7 +558,7 @@ pub fn Sphere(
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[allow(non_snake_case, clippy::too_many_arguments)]
-#[pyo3(signature = (axis, x0 = None, y0 = None, z0 = None, radius = 1.0, surface_id = None, boundary = None, name = None))]
+#[pyo3(signature = (axis, x0 = None, y0 = None, z0 = None, *, radius, surface_id = None, boundary = None, name = None))]
 pub fn Cylinder(
     axis: &Bound<'_, PyAny>,
     x0: Option<f64>,
@@ -502,13 +585,8 @@ pub fn Cylinder(
     }
     let origin = [x0.unwrap_or(0.0), y0.unwrap_or(0.0), z0.unwrap_or(0.0)];
     let boundary_validated = parse_boundary(boundary)?;
-    let mut surface = Surface::new_cylinder(a, origin, radius, surface_id, boundary_validated);
-    if let Some(nm) = name {
-        surface = surface.with_name(nm);
-    }
-    Ok(PySurface {
-        inner: std::sync::Arc::new(surface.with_auto_id()),
-    })
+    let surface = Surface::new_cylinder(a, origin, radius, surface_id, boundary_validated);
+    finish(surface, name)
 }
 
 /// Create a general quadric surface (``Quadric``):
@@ -543,14 +621,9 @@ pub fn Quadric(
     name: Option<String>,
 ) -> PyResult<PySurface> {
     let boundary_validated = parse_boundary(boundary)?;
-    let mut surface =
+    let surface =
         Surface::new_quadric(a, b, c, d, e, f, g, h, j, k, surface_id, boundary_validated);
-    if let Some(nm) = name {
-        surface = surface.with_name(nm);
-    }
-    Ok(PySurface {
-        inner: std::sync::Arc::new(surface.with_auto_id()),
-    })
+    finish(surface, name)
 }
 
 /// Create a cone surface. The apex is at ``(x0, y0, z0)`` (default: origin);
@@ -608,7 +681,7 @@ pub fn Cone(
     let t = (opening_angle * std::f64::consts::PI / 180.0).tan();
     let tan2_theta = t * t;
     let boundary_validated = parse_boundary(boundary)?;
-    let mut surface = Surface::new_cone(
+    let surface = Surface::new_cone(
         [x0, y0, z0],
         a,
         tan2_theta,
@@ -616,12 +689,7 @@ pub fn Cone(
         surface_id,
         boundary_validated,
     );
-    if let Some(nm) = name {
-        surface = surface.with_name(nm);
-    }
-    Ok(PySurface {
-        inner: std::sync::Arc::new(surface.with_auto_id()),
-    })
+    finish(surface, name)
 }
 
 /// A truncated right circular cone (conical frustum), closed by its two end
@@ -776,8 +844,8 @@ fn region(expr: crate::geometry::PyRegionExpr) -> crate::geometry::PyRegion {
 ///         NOT yet supported (a torus is degree-4 and the engine only has
 ///         axis-locked variants); an oblique vector raises
 ///         ValueError.
-///     r_major: Major radius (default: 1.0)
-///     r_minor: Minor radius along the symmetry axis (default: 0.5)
+///     r_major: Major radius in cm
+///     r_minor: Minor radius along the symmetry axis, in cm
 ///     r_minor_2: Minor radius in the transverse plane. Defaults to `r_minor`
 ///         (a circular cross-section); set it different from `r_minor` for an
 ///         elliptical cross-section.
@@ -790,7 +858,7 @@ fn region(expr: crate::geometry::PyRegionExpr) -> crate::geometry::PyRegion {
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[allow(non_snake_case, clippy::too_many_arguments)]
-#[pyo3(signature = (axis, x0 = 0.0, y0 = 0.0, z0 = 0.0, r_major = 1.0, r_minor = 0.5, r_minor_2 = None, surface_id = None, boundary = None, name = None))]
+#[pyo3(signature = (axis, x0 = 0.0, y0 = 0.0, z0 = 0.0, *, r_major, r_minor, r_minor_2 = None, surface_id = None, boundary = None, name = None))]
 pub fn Torus(
     axis: &Bound<'_, PyAny>,
     x0: f64,
@@ -810,7 +878,7 @@ pub fn Torus(
     let c = r_minor_2.unwrap_or(r_minor);
     // The engine only has axis-locked X/Y/ZTorus variants. An arbitrary-axis
     // torus (degree-4, not a quadric) needs a new engine variant.
-    let mut surface = match parallel_basis_index(&a) {
+    let surface = match parallel_basis_index(&a) {
         Some(0) => Surface::new_xtorus(
             x0,
             y0,
@@ -847,12 +915,7 @@ pub fn Torus(
             ));
         }
     };
-    if let Some(nm) = name {
-        surface = surface.with_name(nm);
-    }
-    Ok(PySurface {
-        inner: std::sync::Arc::new(surface.with_auto_id()),
-    })
+    finish(surface, name)
 }
 
 /// Create a flux surface of a stellarator or tokamak plasma shape.
@@ -909,13 +972,8 @@ pub fn FluxSurface(
             shape.get_type().name()?
         )));
     };
-    let mut surface = built.map_err(PyValueError::new_err)?;
-    if let Some(nm) = name {
-        surface = surface.with_name(nm);
-    }
-    Ok(PySurface {
-        inner: std::sync::Arc::new(surface.with_auto_id()),
-    })
+    let surface = built.map_err(PyValueError::new_err)?;
+    finish(surface, name)
 }
 
 /// Create the surface at a fixed distance outside (or inside) a flux surface.
@@ -955,7 +1013,7 @@ pub fn OffsetSurface(
     name: Option<String>,
 ) -> PyResult<PySurface> {
     let boundary_validated = parse_boundary(boundary)?;
-    let mut surface = base
+    let surface = base
         .inner
         .offset(distance, surface_id, boundary_validated)
         .map_err(PyValueError::new_err)?;
@@ -964,12 +1022,7 @@ pub fn OffsetSurface(
             .import("warnings")?
             .call_method1("warn", (message,))?;
     }
-    if let Some(nm) = name {
-        surface = surface.with_name(nm);
-    }
-    Ok(PySurface {
-        inner: std::sync::Arc::new(surface.with_auto_id()),
-    })
+    finish(surface, name)
 }
 
 /// Create a surface from a formula: the points where ``formula`` is zero.
@@ -1064,12 +1117,7 @@ pub fn ImplicitSurface(
 ) -> PyResult<PySurface> {
     let boundary_validated = parse_boundary(boundary)?;
     let formula = yamc::geo::ImplicitFormula::new(formula).map_err(PyValueError::new_err)?;
-    let mut surface =
+    let surface =
         Surface::new_implicit(std::sync::Arc::new(formula), surface_id, boundary_validated);
-    if let Some(nm) = name {
-        surface = surface.with_name(nm);
-    }
-    Ok(PySurface {
-        inner: std::sync::Arc::new(surface.with_auto_id()),
-    })
+    finish(surface, name)
 }

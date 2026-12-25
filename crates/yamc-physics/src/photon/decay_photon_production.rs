@@ -497,7 +497,7 @@ fn get_reaction_xs_vector(fast_grid: &FastXSGrid, mt: i32) -> Option<F64Buffer> 
 }
 
 /// Sample an energy from a discrete probability mass function.
-/// energies[i] with probability proportional to intensities[i].
+/// `energies[i]` with probability proportional to `intensities[i]`.
 fn sample_discrete_energy<R: rand::Rng>(energies: &[f64], intensities: &[f64], rng: &mut R) -> f64 {
     let total: f64 = intensities.iter().sum();
     if total <= 0.0 || energies.is_empty() {

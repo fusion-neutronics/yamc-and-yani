@@ -831,7 +831,7 @@ the collision energies.
 
 A short scouting run first finds the nuclides the material can populate, so
 only those are tallied. Each step is then solved with the
-[yani](https://fusion-neutronics.github.io/yamc-and-yani/yani/) CRAM-48 solver
+[yani](https://fusion-energy.github.io/yamc-and-yani/yani/) CRAM-48 solver
 ([Pusa 2016](#references)). In "independent" mode transport runs once and its
 rates are scaled by each step's source rate.
 

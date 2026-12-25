@@ -2478,7 +2478,7 @@ fn replica_chains(
 /// One replica's edits to the chain's nuclear data, applied to a copy.
 #[derive(Default)]
 pub(crate) struct ChainEdits {
-    /// Perturbed half-lives [s].
+    /// Perturbed half-lives \[s\].
     pub(crate) half_lives: HashMap<String, f64>,
     /// Perturbed decay branching ratios, one per row of the parent's `decays`.
     pub(crate) decay_branchings: HashMap<String, Vec<f64>>,

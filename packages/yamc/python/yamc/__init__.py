@@ -1,8 +1,8 @@
 """yamc -- Yet Another Monte Carlo code."""
 
-import os
-import sys
-import types
+import os as _os
+import sys as _sys
+import types as _types
 
 # Single source of truth for the version: the installed package metadata
 # (populated by maturin from pyproject's ``[project].version``). Read it at
@@ -23,12 +23,12 @@ except _PackageNotFoundError:  # pragma: no cover - only without an installed di
 # its default shader width. The driver reads this once, when the GPU is first
 # used, so it is set here; a value the user has set is left alone. Other
 # drivers ignore it.
-os.environ.setdefault("RADV_PERFTEST", "cswave32")
+_os.environ.setdefault("RADV_PERFTEST", "cswave32")
 
 from yamc._core import *  # noqa: E402,F401,F403
 
 # The git commit the extension was built from, and whether a tracked file
-# differed from it. None when it was not built from a git checkout of core.
+# differed from it. None when it was not built from a git checkout of this repository.
 from yamc._core import __commit__, __commit_dirty__  # noqa: F401
 
 # Re-export submodules. sources (distribution zoo), parallel (MPI/GPU
@@ -83,7 +83,18 @@ from yamc._core import (  # noqa: F811
 # Module-level properties for transport and transmutation data
 # ---------------------------------------------------------------------------
 
-class _YamcModule(types.ModuleType):
+_DATA_SETTINGS = (
+    "neutron_cross_section_data",
+    "photon_cross_section_data",
+    "transmutation_decay_data",
+    "transmutation_reactions",
+    "transmutation_fission_yields",
+    "transmutation_branch_ratios",
+)
+_SETTINGS = ("nuclear_data", *_DATA_SETTINGS, "verbose")
+
+
+class _YamcModule(_types.ModuleType):
     """Module subclass exposing particle data and the per-subsection
     transmutation_* sources as properties."""
 
@@ -93,7 +104,26 @@ class _YamcModule(types.ModuleType):
                 "cross_section_data was removed; set neutron_cross_section_data "
                 "and photon_cross_section_data independently"
             )
+        # A misspelt setting would otherwise be stored and never read.
+        if not (
+            name.startswith("_") or hasattr(self, name) or isinstance(value, _types.ModuleType)
+        ):
+            raise AttributeError(f"{__name__} has no setting {name!r}; it has {_SETTINGS}")
         super().__setattr__(name, value)
+
+    @property
+    def nuclear_data(self):
+        """One library for every setting: the string all of them hold, or
+        None when they differ. Setting it sets the neutron and photon cross
+        sections, the decay data, reactions, fission yields and branch ratios;
+        set any of those afterwards to take it from another library."""
+        first, *others = (getattr(self, name) for name in _DATA_SETTINGS)
+        return first if all(first == other for other in others) else None
+
+    @nuclear_data.setter
+    def nuclear_data(self, value):
+        for name in _DATA_SETTINGS:
+            setattr(self, name, value)
 
     @property
     def neutron_cross_section_data(self):
@@ -152,7 +182,13 @@ class _YamcModule(types.ModuleType):
         _set_transmutation_branch_ratios(value)
 
 
-sys.modules[__name__].__class__ = _YamcModule
+_sys.modules[__name__].__class__ = _YamcModule
+
+# The properties above are how these are read and set.
+for _name in (*_DATA_SETTINGS, "verbose"):
+    globals().pop(f"get_{_name}", None)
+    globals().pop(f"set_{_name}", None)
+del _name
 
 
 

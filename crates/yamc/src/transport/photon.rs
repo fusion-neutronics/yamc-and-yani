@@ -9,7 +9,7 @@ use crate::transport::scatter_aim::{ScatterAim, Toward};
 pub(crate) struct PhotonCollision {
     /// The sampled reaction's MT number.
     pub mt: i32,
-    /// The energy [eV] of every secondary photon banked: fluorescence,
+    /// The energy \[eV\] of every secondary photon banked: fluorescence,
     /// annihilation and thick-target bremsstrahlung (for the analog heating).
     pub banked: f64,
     /// The part of `banked` that is thick-target bremsstrahlung from the
@@ -164,7 +164,7 @@ fn collide_with_element<R: rand::Rng + ?Sized>(
 }
 
 /// Bank one charged particle's thick-target bremsstrahlung (TTB) photons
-/// into `particle_bank`, returning the total banked photon energy [eV].
+/// into `particle_bank`, returning the total banked photon energy \[eV\].
 ///
 /// No-op (returns `0.0`, draws no random numbers) when the material has no
 /// TTB data or the electron/positron energy is at or below `photon_cutoff`

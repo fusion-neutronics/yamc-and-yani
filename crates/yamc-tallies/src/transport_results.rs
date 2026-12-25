@@ -396,12 +396,14 @@ impl TransportResults {
     }
 
     /// The bytes of the Arrow IPC file [`Self::to_arrow`] writes.
+    #[cfg(feature = "arrow")]
     pub fn to_arrow_bytes(&self) -> Result<Vec<u8>, String> {
         crate::arrow_io::transport_results_arrow_bytes(self)
     }
 
     /// A `TransportResults` back from the bytes [`Self::to_arrow_bytes`]
     /// returned.
+    #[cfg(feature = "arrow")]
     pub fn from_arrow_bytes(bytes: &[u8]) -> Result<Self, String> {
         crate::arrow_io::transport_results_from_arrow_bytes(bytes)
     }

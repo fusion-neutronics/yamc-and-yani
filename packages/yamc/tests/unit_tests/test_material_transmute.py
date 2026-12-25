@@ -84,15 +84,34 @@ def test_transmute_requires_source_on_irradiation_pulse():
         )
 
 
-def test_transmute_rejects_non_histogram_energy():
-    # The pulse source energy must be a Histogram (binned groups are needed to
-    # collapse the multigroup cross sections); a Discrete energy is rejected.
+def _mn56(energy, **pulse):
+    source = yamc.NeutronSource(energy=energy)
     iron = _make_iron()
-    src = yamc.NeutronSource(energy=yamc.sources.Discrete([14.06e6], [1.0]))
-    with pytest.raises(ValueError, match="must be a Histogram"):
-        iron.transmute(
-            schedule=yamc.PulseSchedule([yamc.Pulse(rate=RATE, duration=DAY, source=src)]),
-        )
+    schedule = yamc.PulseSchedule([yamc.Pulse(rate=RATE, duration=DAY, source=source, **pulse)])
+    return iron.transmute(schedule).get_nuclide_density(iron.id, "Mn56", -1)
+
+
+def test_any_energy_distribution_is_a_spectrum():
+    """A line is the narrow group it stands for, lines add by their share, and
+    a uniform is one group."""
+    line = _mn56(14.06e6)
+    assert line > 0
+    assert line == pytest.approx(
+        _mn56(yamc.sources.Histogram([14.059e6, 14.061e6], [1.0])), rel=1e-3
+    )
+    # Fe56(n,p) is closed at 1 eV.
+    assert _mn56(yamc.sources.Discrete([14.06e6, 1.0], [1.0, 3.0])) == pytest.approx(
+        line / 4, rel=1e-3
+    )
+    assert _mn56(yamc.sources.Uniform(5e6, 15e6)) == _mn56(
+        yamc.sources.Histogram([5e6, 15e6], [1.0])
+    )
+    assert _mn56(yamc.sources.Normal(14.06e6, 1e3)) == pytest.approx(line, rel=1e-3)
+
+
+def test_a_flux_error_needs_groups():
+    with pytest.raises(ValueError, match="flux error is given per group"):
+        _mn56(14.06e6, flux_standard_deviation=[0.1])
 
 
 # --- qualitative behaviour ----------------------------------------------------
@@ -286,7 +305,8 @@ def test_every_accessor_shares_the_index_of_times():
     assert results.get_source_rates(mat_id) == [0.0, RATE, 0.0]
     assert results.cooling_times(mat_id) == [-DAY, 0.0, DAY]
     assert results.cooling_times(mat_id, units="d") == [pytest.approx(-1.0), 0.0, pytest.approx(1.0)]
-    assert results.cooling_times(mat_id + 1) == []
+    with pytest.raises(KeyError):
+        results.cooling_times(mat_id + 1)
     assert dict(steps[1].nuclides) == dict(results.get_material(mat_id, 1).nuclides)
     assert dict(steps[-1].nuclides) == dict(
         results.get_final_material(mat_id).nuclides
@@ -367,7 +387,8 @@ def test_no_rate_spectrum_where_there_is_no_rate():
     # A nuclide the material never loaded, and a kind that names no MT.
     assert ask(mat_id, "U235", "(n,gamma)", 1) is None
     assert ask(mat_id, "Fe56", "(n,banana)", 1) is None
-    assert ask(9999, "Fe56", "(n,gamma)", 1) is None
+    with pytest.raises(KeyError):
+        ask(9999, "Fe56", "(n,gamma)", 1)
 
 
 # --- product screening ---------------------------------------------------------

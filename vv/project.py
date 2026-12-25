@@ -162,7 +162,7 @@ def _check_buildable(spec: str, wasm: bool) -> None:
 class BuildProject(SpecProject):
     """The specs run by named builds of one of this repository's packages, published on its releases."""
 
-    repository = "fusion-neutronics/yamc-and-yani"
+    repository = "fusion-energy/yamc-and-yani"
 
     package = ""
     names: tuple[str, ...] = ()

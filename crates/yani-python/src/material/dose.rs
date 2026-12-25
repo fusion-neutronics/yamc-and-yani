@@ -1,5 +1,6 @@
 //! Python bindings for dose coefficient functions.
 
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 use yamc_nuclide::data::effective_dose::{
@@ -269,10 +270,16 @@ impl PyPhotonCoefficients {
 
     /// The coefficient at ``energy`` (eV), log-log interpolated.
     ///
-    /// Energies outside the tabulated range return the nearest end value rather
-    /// than extrapolating: the tabulation stops where the data does.
-    fn interpolate(&self, energy: f64) -> f64 {
-        self.table.interpolate(energy)
+    /// Raises:
+    ///     ValueError: if ``energy`` is outside the tabulated range.
+    fn interpolate(&self, energy: f64) -> PyResult<f64> {
+        let (low, high) = (self.table.min_energy(), self.table.max_energy());
+        if (low..=high).contains(&energy) {
+            return Ok(self.table.interpolate(energy));
+        }
+        Err(PyValueError::new_err(format!(
+            "{energy:e} eV is outside the tabulated range, {low:e} to {high:e} eV"
+        )))
     }
 
     /// Repackage as the ``(energy, coefficients, units, interpolation)`` tuple

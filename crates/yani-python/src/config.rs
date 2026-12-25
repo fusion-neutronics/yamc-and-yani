@@ -2,7 +2,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use pyo3_stub_gen::derive::gen_stub_pyfunction;
-use yamc_nuclide::config::{BranchSources, CrossSectionSource, SubsectionSource, CONFIG};
+use yamc_nuclide::config::{BranchSources, Config, CrossSectionSource, SubsectionSource, CONFIG};
 
 /// Refuse a chain-only library keyword (`irdff-ii`, `ukdd-2020`, ...) where
 /// it is asked to be something other than the source of the one subsection it
@@ -250,6 +250,8 @@ fn subsection_source(
         )),
         Some(SubsectionArg::Source(source)) => {
             refuse_chain_only(&source, Some(subsection), role)?;
+            Config::check_transmutation_source(&format!("transmutation_{subsection}"), &source)
+                .map_err(PyValueError::new_err)?;
             Ok(SubsectionSource::Set(source))
         }
     }
@@ -318,6 +320,8 @@ pub fn get_transmutation_decay_data() -> Option<String> {
 pub fn set_transmutation_decay_data(value: Option<&str>) -> PyResult<()> {
     if let Some(source) = value {
         refuse_chain_only(source, Some("decay"), "the decay-data source")?;
+        Config::check_transmutation_source("transmutation_decay_data", source)
+            .map_err(PyValueError::new_err)?;
     }
     CONFIG
         .lock()

@@ -9,8 +9,8 @@ two extension modules in one process, so ``yamc.Material`` and ``yani.Material``
 are distinct types and the nuclear-data configuration exists twice.
 """
 
-import sys
-import types
+import sys as _sys
+import types as _types
 from importlib.metadata import (
     PackageNotFoundError as _PackageNotFoundError,
     version as _pkg_version,
@@ -24,7 +24,7 @@ except _PackageNotFoundError:  # pragma: no cover - only without an installed di
 from yani._core import *  # noqa: F401,F403
 
 # The git commit the extension was built from, and whether a tracked file
-# differed from it. None when it was not built from a git checkout of core.
+# differed from it. None when it was not built from a git checkout of this repository.
 from yani._core import __commit__, __commit_dirty__  # noqa: F401
 
 # PyO3 submodules of _core, same shape as yamc's.
@@ -69,7 +69,18 @@ from yani._core import (  # noqa: F811
 # done, so a new submodule cannot arrive with only one of the two names.
 
 
-class _YaniModule(types.ModuleType):
+_DATA_SETTINGS = (
+    "neutron_cross_section_data",
+    "photon_cross_section_data",
+    "transmutation_decay_data",
+    "transmutation_reactions",
+    "transmutation_fission_yields",
+    "transmutation_branch_ratios",
+)
+_SETTINGS = ("nuclear_data", *_DATA_SETTINGS, "verbose")
+
+
+class _YaniModule(_types.ModuleType):
     """Module subclass exposing the nuclear-data sources as properties, so
     ``yani.neutron_cross_section_data = "endf-b8.1"`` reads like a setting rather than
     a function call. Same six settings, and the same global state, as yamc.
@@ -81,7 +92,26 @@ class _YaniModule(types.ModuleType):
                 "cross_section_data was removed; set neutron_cross_section_data "
                 "and photon_cross_section_data independently"
             )
+        # A misspelt setting would otherwise be stored and never read.
+        if not (
+            name.startswith("_") or hasattr(self, name) or isinstance(value, _types.ModuleType)
+        ):
+            raise AttributeError(f"{__name__} has no setting {name!r}; it has {_SETTINGS}")
         super().__setattr__(name, value)
+
+    @property
+    def nuclear_data(self):
+        """One library for every setting: the string all of them hold, or
+        None when they differ. Setting it sets the neutron and photon cross
+        sections, the decay data, reactions, fission yields and branch ratios;
+        set any of those afterwards to take it from another library."""
+        first, *others = (getattr(self, name) for name in _DATA_SETTINGS)
+        return first if all(first == other for other in others) else None
+
+    @nuclear_data.setter
+    def nuclear_data(self, value):
+        for name in _DATA_SETTINGS:
+            setattr(self, name, value)
 
     @property
     def neutron_cross_section_data(self):
@@ -140,7 +170,13 @@ class _YaniModule(types.ModuleType):
         _set_transmutation_branch_ratios(value)
 
 
-sys.modules[__name__].__class__ = _YaniModule
+_sys.modules[__name__].__class__ = _YaniModule
+
+# The properties above are how these are read and set.
+for _name in (*_DATA_SETTINGS, "verbose"):
+    globals().pop(f"get_{_name}", None)
+    globals().pop(f"set_{_name}", None)
+del _name
 
 
 # `Enriched` and `enriched()` are a pyclass and pyfunction in the bindings

@@ -24,10 +24,10 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://fusion-neutronics.github.io/yamc-and-yani/yani/"
-Documentation = "https://fusion-neutronics.github.io/yamc-and-yani/yani/"
-Repository = "https://github.com/fusion-neutronics/yamc-and-yani"
-Issues = "https://github.com/fusion-neutronics/yamc-and-yani/issues"
+Homepage = "https://fusion-energy.github.io/yamc-and-yani/yani/"
+Documentation = "https://fusion-energy.github.io/yamc-and-yani/yani/"
+Repository = "https://github.com/fusion-energy/yamc-and-yani"
+Issues = "https://github.com/fusion-energy/yamc-and-yani/issues"
 
 [project.optional-dependencies]
 # For working on yani, not for using it. CI installs the wheel with "test".

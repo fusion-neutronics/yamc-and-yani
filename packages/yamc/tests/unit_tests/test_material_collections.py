@@ -118,7 +118,7 @@ def test_material_applies_overrides():
     )
     assert m.name == "bioshield"
     assert m.density == pytest.approx(1.8)
-    assert m.temperature == "600"
+    assert m.temperature == 600
     assert m.volume == pytest.approx(100.0)
     assert m.transmutable is True
     assert m.id == 7
@@ -140,7 +140,7 @@ def test_material_rejects_a_bad_density():
 
 def test_material_sets_temperature_in_one_call():
     steel = pnnl.material("Steel, Stainless 316", temperature=600)
-    assert steel.temperature == "600"
+    assert steel.temperature == 600
     assert steel.density == pytest.approx(pnnl["Steel, Stainless 316"].density)
 
 

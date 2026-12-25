@@ -17,7 +17,14 @@ yamc.photon_cross_section_data = "endf-b8.1"
 ```
 
 A run that transports only neutrons needs only the first line, and one that
-transports only photons needs only the second.
+transports only photons needs only the second. To take everything from one
+library, transmutation data included, set it once:
+
+```python
+yamc.nuclear_data = "endf-b8.1"
+```
+
+Any of the separate settings can still be set after it.
 
 ### Nuclear data settings
 
@@ -355,7 +362,7 @@ release of each library they used:
 ``TransmutationResults.data_releases``, each mapping a keyword to its
 ``release``, ``manifest_sha256``, ``format_version``, ``offline`` and
 ``converters`` (each build that wrote the release's files: the package, its
-version and the core commit it was compiled from).
+version and the commit it was compiled from).
 ``yamc.combine_results`` refuses runs that read different releases of one
 library.
 
@@ -626,7 +633,7 @@ with ``carried_from`` and ``carried_parts`` for a build given ``carry``: the
 in ``parts`` is carried unchanged into the new release.
 
 The release records the build that wrote it: ``manifest.json`` carries the
-package and version (``provenance.builder``), the core commit
+package and version (``provenance.builder``), the commit
 (``provenance.builder_commit``, as ``yamc.__commit__``) and whether the tree had
 uncommitted changes (``provenance.builder_dirty``, as ``yamc.__commit_dirty__``),
 and lists each distinct build as ``converters``. A resume must be the same
@@ -805,8 +812,8 @@ an actinide-bearing material in which nothing is to fission:
 
 <!-- doctest: skip -->
 ```python
-yamc.set_transmutation_reactions(False)       # decay only, no reaction topology
-yamc.set_transmutation_fission_yields(False)  # nothing here fissions
+yamc.transmutation_reactions = False       # decay only, no reaction topology
+yamc.transmutation_fission_yields = False  # nothing here fissions
 ```
 
 ``False`` is not the same as leaving a part unset, which is refused by any

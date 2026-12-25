@@ -9,7 +9,7 @@
 //! (weight 0). The survival probability leaves the expected weight
 //! unchanged, so the roulette is variance-neutral (unbiased).
 //!
-//! [`weight_cutoff_roulette`] is the single `#[cube]` source of the
+//! `weight_cutoff_roulette` is the single `#[cube]` source of the
 //! decision arithmetic, shared by the transport kernel and its CPU twin
 //! (`shared.rs`); [`weight_cutoff_roulette_cpu`] is its exact CPU mirror.
 //! `gpu_weight_cutoff_roulette_matches_cpu` pins the GPU result to the CPU
@@ -38,7 +38,7 @@ pub fn weight_cutoff_roulette(weight: f64, weight_survive: f64, xi: f64) -> f64 
     out
 }
 
-/// CPU twin of [`weight_cutoff_roulette`]. Identical arithmetic so the
+/// CPU twin of `weight_cutoff_roulette`. Identical arithmetic so the
 /// transport CPU mirror stays bit-for-bit with the kernel.
 pub fn weight_cutoff_roulette_cpu(weight: f64, weight_survive: f64, xi: f64) -> f64 {
     if xi < weight / weight_survive {
@@ -48,7 +48,7 @@ pub fn weight_cutoff_roulette_cpu(weight: f64, weight_survive: f64, xi: f64) -> 
     }
 }
 
-/// Validation kernel: one [`weight_cutoff_roulette`] evaluation per thread.
+/// Validation kernel: one `weight_cutoff_roulette` evaluation per thread.
 /// Reads `(weight, weight_survive, xi)` triples and writes the helper's
 /// output weight. For test/validation use only.
 #[cfg(test)]
@@ -64,7 +64,7 @@ fn weight_cutoff_roulette_kernel(weights: &[f64], survives: &[f64], xis: &[f64],
     );
 }
 
-/// Run [`weight_cutoff_roulette`] on the GPU for each `(weight,
+/// Run `weight_cutoff_roulette` on the GPU for each `(weight,
 /// weight_survive, xi)` triple. For test/validation use.
 #[cfg(test)]
 fn run_weight_cutoff_roulette(

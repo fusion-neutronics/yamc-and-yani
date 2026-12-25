@@ -38,9 +38,9 @@ yani.transmutation_fission_yields = "endf-b8.1"
 The spectrum in a lithium-lead blanket is softened by the lead, with many
 neutrons slowed to where Li6 captures them best. A coarse histogram of that
 shape is assumed here. For a real blanket it comes from a transport
-calculation, which [yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/)
+calculation, which [yamc](https://fusion-energy.github.io/yamc-and-yani/yamc/)
 does with its
-[flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
+[flux spectrum tally](https://fusion-energy.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
 
 The breeder is a cubic metre of Pb-17Li enriched to 90% Li6. The tank is
 outside the machine and is never irradiated. It starts empty, holding only

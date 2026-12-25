@@ -12,10 +12,10 @@
 //! textbook case), and a material that passes a dose or clearance limit only
 //! to fail it again later has not met it.
 //!
-//! The search samples the decay at [`PER_DECADE`] times per decade of time,
+//! The search samples the decay at `PER_DECADE` times per decade of time,
 //! starting before the shortest reachable half-life and running until
 //! every radionuclide has decayed through
-//! [`HALF_LIVES`] of its half-life, finds the last sample that is over the
+//! `HALF_LIVES` of its half-life, finds the last sample that is over the
 //! limit, and bisects the interval after it. A quantity that dips below the
 //! limit and back between two samples, an eighth of a decade apart, is the one
 //! thing it can miss.
@@ -44,7 +44,7 @@ pub struct Decay<'a> {
     names: Vec<String>,
     n0: Vec<f64>,
     triplets: Vec<(usize, usize, f64)>,
-    /// Range of half-lives of nuclides present or reachable [s].
+    /// Range of half-lives of nuclides present or reachable \[s\].
     shortest_half_life: f64,
     longest_half_life: f64,
 }
@@ -100,7 +100,7 @@ impl<'a> Decay<'a> {
             .collect())
     }
 
-    /// The decay time [s] after which `holds` is true for good, where `holds`
+    /// The decay time \[s\] after which `holds` is true for good, where `holds`
     /// is asked of the inventory. Zero when it holds from the start.
     pub fn time_until<E: From<String>>(
         &self,
@@ -155,7 +155,7 @@ impl<'a> Decay<'a> {
 }
 
 /// How long `material` must decay before the quantity `units` measures stays
-/// below `limit` (in `units`) [s].
+/// below `limit` (in `units`) \[s\].
 pub fn time_below(
     material: &Material,
     limit: f64,
@@ -210,7 +210,7 @@ pub fn clearance_inventory(
     Ok(inventory)
 }
 
-/// How long `material` must decay before it meets `limit_set` for good [s].
+/// How long `material` must decay before it meets `limit_set` for good \[s\].
 pub fn time_to_clear(
     material: &Material,
     limit_set: &str,

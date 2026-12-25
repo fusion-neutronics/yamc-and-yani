@@ -40,10 +40,10 @@ test = ["pytest", "pyarrow", "h5py", "xarray", "pandas>=2.2"]
 dev = ["yamc[test]", "maturin>=1.16", "cadquery>=2.8.0", "mypy", "matplotlib", "tqdm"]
 
 [project.urls]
-Homepage = "https://fusion-neutronics.github.io/yamc-and-yani/yamc/"
-Documentation = "https://fusion-neutronics.github.io/yamc-and-yani/yamc/"
-Repository = "https://github.com/fusion-neutronics/yamc-and-yani"
-Issues = "https://github.com/fusion-neutronics/yamc-and-yani/issues"
+Homepage = "https://fusion-energy.github.io/yamc-and-yani/yamc/"
+Documentation = "https://fusion-energy.github.io/yamc-and-yani/yamc/"
+Repository = "https://github.com/fusion-energy/yamc-and-yani"
+Issues = "https://github.com/fusion-energy/yamc-and-yani/issues"
 
 [tool.maturin]
 python-source = "python"

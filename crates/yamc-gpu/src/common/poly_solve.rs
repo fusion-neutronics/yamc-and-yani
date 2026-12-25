@@ -16,12 +16,12 @@
 //!
 //! cubecl-spirv emits no valid f64 `cbrt` on the AMD/RADV path (see
 //! `polyfills`), so Cardano's formula for a resolvent cubic with one
-//! real root takes its cube root from [`cbrt_f64()`], a product of
+//! real root takes its cube root from `cbrt_f64()`, a product of
 //! repeated square roots refined by Newton. The three-real-root case is
 //! Newton from a bound on both sides, as in `yamc-geo`. The paper's own
 //! Newton polish of `phi0` follows, so the two solvers agree to
 //! round-off. Both count `d2` as zero within the same window,
-//! [`D2_ZERO_WINDOW`], wider than the paper's. Each `#[cube]` function
+//! `D2_ZERO_WINDOW`, wider than the paper's. Each `#[cube]` function
 //! has a plain Rust `_cpu` twin with identical arithmetic, which the
 //! rayon CPU transport path uses and the parity tests compare against
 //! the GPU.
@@ -116,7 +116,7 @@ pub fn cbrt_f64(y: f64) -> f64 {
 
 /// Dominant (largest magnitude) real root of `x^3 + g x + h` with
 /// `+ - * / sqrt` only: Newton from `-sign(R) 2 sqrt(Q)` for three real
-/// roots (`Q = -g/3`, `R = h/2`), Cardano with [`cbrt_f64`] for one.
+/// roots (`Q = -g/3`, `R = h/2`), Cardano with `cbrt_f64` for one.
 #[cube]
 fn dominant_cubic_root(g: f64, h: f64) -> f64 {
     let q = -g / 3.0;
@@ -640,7 +640,7 @@ fn finite_cpu(x: f64) -> bool {
     ((x.to_bits() >> 52) & 0x7FF) != 0x7FF
 }
 
-/// CPU twin of [`cbrt_f64()`].
+/// CPU twin of `cbrt_f64()`.
 pub fn cbrt_f64_cpu(y: f64) -> f64 {
     if y <= 0.0 {
         return 0.0;

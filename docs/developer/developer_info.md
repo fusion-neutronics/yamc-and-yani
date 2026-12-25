@@ -5,7 +5,7 @@ This guide shows how to clone, build, test, and generate documentation for the p
 ## 1. Clone the Repository
 
 ```bash
-git clone https://github.com/fusion-neutronics/yamc-and-yani.git
+git clone https://github.com/fusion-energy/yamc-and-yani.git
 cd yamc-and-yani
 ```
 
@@ -16,7 +16,7 @@ Install Rust by following the [official Rust installation guide](https://rust-la
 
 ## 3. Build Rust Package:
 
-The project is a Cargo workspace of 24 crates. See [Workspace Layout](#workspace-layout) below for what lives where. Build everything with:
+The project is a Cargo workspace of 27 crates. See [Workspace Layout](#workspace-layout) below for what lives where. Build everything with:
 
 ```bash
 cargo build
@@ -152,7 +152,7 @@ list them. Both are defined in `packages/yamc/pyproject.toml`, and CI installs
 each wheel with `[test]`, so a new test dependency is added there and nowhere
 else. yani has the same two extras (`packages/yani[test]`, `packages/yani[dev]`).
 
-For an MPI-enabled build (which requires the `mpi` cargo feature and a local MPI install), see the [installation guide](https://fusion-neutronics.github.io/yamc-and-yani/yamc/installation/).
+For an MPI-enabled build (which requires the `mpi` cargo feature and a local MPI install), see the [installation guide](https://fusion-energy.github.io/yamc-and-yani/yamc/installation/).
 
 > You can also build the extension directly with [maturin](https://www.maturin.rs/) from inside the package directory (for example `cd packages/yamc && maturin develop`, or `maturin build` to produce a standalone abi3 wheel) if you want finer control over the cargo features or build profile. maturin has no flag that points at a pyproject, its `-m` takes a Cargo manifest, so the package directory has to be the working directory. See the [maturin documentation](https://www.maturin.rs/) for details.
 
@@ -206,21 +206,16 @@ different estimators retain statistical tolerances.
 
 Validation against an independent transport code lives in `vv/` in this
 repository, which builds each benchmark model in yamc from a spec in
-[yamc-and-yani-verification-and-validation](https://github.com/fusion-neutronics/yamc-and-yani-verification-and-validation)
+[yamc-and-yani-verification-and-validation](https://github.com/fusion-energy/yamc-and-yani-verification-and-validation)
 (#106) and grades it against the OpenMC records stored beside the spec. Every
 pull request builds and runs each of those models with a handful of particles
 (`pytest vv/tests`), so an API change that breaks one fails there; see
 `vv/README.md`. The full comparison runs locally rather than in CI, as the
 release check (see [Before tagging a yamc release](#before-tagging-a-yamc-release)).
 Each release's graded results are shown on the
-[V&V site](https://fusion-neutronics.github.io/yamc-and-yani-verification-and-validation/),
+[V&V site](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/),
 built from that repository and the records attached to the releases.
-The older
-[yamc-verification-and-validation](https://github.com/fusion-neutronics/yamc-verification-and-validation)
-still holds `yamc_verify.core_validation`, which compares these same
-regression cases (neutron transport, coupled transport, N1S and like-for-like
-depletion) with fresh reference results. Only that V&V comparison removes MT=5,
-to match the reference code's depletion chain. A self-reference update must
+A self-reference update must
 also be reviewed against this independent validation; updating the goldens
 alone does not establish correctness.
 
@@ -385,12 +380,12 @@ release with this call and then uploads it.
 
 ### Build provenance
 
-Every release records which build of core produced it, the way simulation
+Every release records which build of this repository produced it, the way simulation
 results record `__commit__`. The identity is `nuclear_data_schema::BuildIdentity`:
 the package and version of the wheel that wrote it (`yani-python 0.22.1`, or
 `yamc-python 0.24.0` for data a yamc converter wrote; the version is the
 installed `yani` or `yamc` distribution's, `unknown` without one), the
-core commit the extension was compiled from and whether the tree had uncommitted changes, both from the
+commit the extension was compiled from and whether the tree had uncommitted changes, both from the
 `YANI_BUILD_COMMIT` and `YANI_BUILD_DIRTY` that `crates/yani-python/build.rs`
 embeds (`yani.__commit__`, `yani.__commit_dirty__`). Both are null for an
 extension built outside a git checkout. It is written to:

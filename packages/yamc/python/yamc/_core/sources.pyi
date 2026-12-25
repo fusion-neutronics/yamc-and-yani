@@ -74,7 +74,7 @@ class Discrete:
         Examples:
             >>> import yamc
             >>> # 14.06 MeV neutrons (D-T fusion)
-            >>> energy_dist = yamc.Discrete([14.06e6], [1.0])
+            >>> energy_dist = sources.Discrete([14.06e6], [1.0])
         """
     def sample(self) -> builtins.float:
         r"""
@@ -194,7 +194,7 @@ class Uniform:
         Examples:
             >>> import yamc
             >>> # Uniform distribution from 1 MeV to 20 MeV
-            >>> energy_dist = yamc.Uniform(1e6, 20e6)
+            >>> energy_dist = sources.Uniform(1e6, 20e6)
         """
     def sample(self) -> builtins.float:
         r"""
@@ -248,7 +248,7 @@ class Normal:
         Examples:
             >>> import yamc
             >>> # Normal distribution centered at 14.06 MeV
-            >>> energy_dist = yamc.Normal(14.06e6, 0.1e6)
+            >>> energy_dist = sources.Normal(14.06e6, 0.1e6)
         """
     def sample(self) -> builtins.float:
         r"""
@@ -277,7 +277,7 @@ class Isotropic:
         
         Examples:
             >>> import yamc
-            >>> angle_dist = yamc.Isotropic()
+            >>> angle_dist = sources.Isotropic()
         """
     def sample(self) -> builtins.list[builtins.float]:
         r"""
@@ -334,7 +334,7 @@ class Monodirectional:
         Examples:
             >>> import yamc
             >>> # Particles emitted in +z direction
-            >>> angle_dist = yamc.Monodirectional([0.0, 0.0, 1.0])
+            >>> angle_dist = sources.Monodirectional([0.0, 0.0, 1.0])
         """
     def sample(self) -> builtins.list[builtins.float]:
         r"""
@@ -364,7 +364,7 @@ class CylindricalRing:
     
     Args:
         radius: Radius in cm, or its distribution (e.g., ``300.0`` for a
-            thin ring, or ``yamc.Uniform(200, 400)`` for an annulus).
+            thin ring, or ``sources.Uniform(200, 400)`` for an annulus).
         phi: Distribution of azimuthal angle in radians. Defaults to a full
             turn, ``Uniform(0, 2*pi)``.
         z: Axial coordinate in cm relative to ``origin``, or its distribution.
@@ -379,9 +379,9 @@ class CylindricalRing:
     Examples:
         >>> import yamc
         >>> # Ring source at radius=300 cm in the midplane
-        >>> space = yamc.CylindricalRing(radius=300.0)
+        >>> space = sources.CylindricalRing(radius=300.0)
         >>> # An annulus 1 m tall
-        >>> space = yamc.CylindricalRing(radius=yamc.Uniform(200, 400), z=yamc.Uniform(-50, 50))
+        >>> space = sources.CylindricalRing(radius=sources.Uniform(200, 400), z=sources.Uniform(-50, 50))
     """
     @property
     def origin(self) -> builtins.list[builtins.float]:

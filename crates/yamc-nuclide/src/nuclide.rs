@@ -1535,7 +1535,7 @@ impl Nuclide {
             *self = loaded_nuclide;
             Ok(())
         } else {
-            Err(format!("No configuration found for nuclide '{nuclide_name}'. Set yamc.neutron_cross_section_data to configure data sources.").into())
+            Err(format!("No configuration found for nuclide '{nuclide_name}'. Set neutron_cross_section_data to configure data sources.").into())
         }
     }
 

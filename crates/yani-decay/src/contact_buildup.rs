@@ -53,7 +53,7 @@ const UNSTABLE: [(u32, &str); 11] = [
 
 /// The per-element table.
 struct Table {
-    /// Line energies [eV], ascending.
+    /// Line energies \[eV\], ascending.
     energies: Vec<f64>,
     /// `[air, effective]` build-up per element (index Z - 1), per energy.
     factors: Vec<[Vec<f64>; 2]>,
@@ -165,7 +165,7 @@ impl MaterialBuildUp {
         }
     }
 
-    /// The build-up at `energy` [eV] for `quantity`.
+    /// The build-up at `energy` \[eV\] for `quantity`.
     pub(crate) fn at(&self, energy: f64, quantity: DoseQuantity) -> f64 {
         let f = &self.log_factors[response_index(quantity)];
         let x = energy.ln();
@@ -181,7 +181,7 @@ impl MaterialBuildUp {
         ((1.0 - w) * f[i] + w * f[i + 1]).exp()
     }
 
-    /// The tabulated energies [eV], where the factor's slope changes.
+    /// The tabulated energies \[eV\], where the factor's slope changes.
     pub(crate) fn energies() -> &'static [f64] {
         &table().energies
     }

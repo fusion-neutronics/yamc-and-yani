@@ -12,7 +12,7 @@
 //!
 //! This module is pure 2-D geometry (no 3-D mesh interaction) so it is small and
 //! directly unit-testable. The caller projects a flat face to 2-D, runs
-//! [`triangulate`], and lifts the resulting triangles back (the 3-D installation
+//! `triangulate`, and lifts the resulting triangles back (the 3-D installation
 //! into the tet mesh - cavity facet recovery - is a separate step).
 //!
 //! Predicates are plain `f64` (orient2d / in-circle). The flat-face vertices a

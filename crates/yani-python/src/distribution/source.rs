@@ -19,9 +19,13 @@ pub(crate) fn extract_angular_distribution(ob: &Bound<'_, PyAny>) -> PyResult<An
         Ok(mono.inner.clone())
     } else if let Ok(iso) = ob.extract::<PyIsotropic>() {
         Ok(iso.inner.clone())
+    } else if let Ok([u, v, w]) = ob.extract::<[f64; 3]>() {
+        AngularDistribution::new_monodirectional(u, v, w)
+            .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)
     } else {
         Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-            "Expected Isotropic or Monodirectional",
+            "direction must be a vector (u, v, w) to beam along, sources.Isotropic() or \
+             sources.Monodirectional(...)",
         ))
     }
 }
@@ -45,29 +49,32 @@ pub(crate) fn angular_distribution_into_py(
 pub(crate) fn extract_source_energy_distribution(
     ob: &Bound<'_, PyAny>,
 ) -> PyResult<SourceEnergyDistribution> {
-    if let Ok(discrete) = ob.extract::<PyDiscrete>() {
-        Ok(SourceEnergyDistribution::Discrete(discrete.inner.clone()))
+    let distribution = if let Ok(discrete) = ob.extract::<PyDiscrete>() {
+        SourceEnergyDistribution::Discrete(discrete.inner.clone())
     } else if let Ok(histogram) = ob.extract::<PyHistogram>() {
-        Ok(SourceEnergyDistribution::Histogram(histogram.inner.clone()))
+        SourceEnergyDistribution::Histogram(histogram.inner.clone())
     } else if let Ok(uniform) = ob.extract::<PyUniform>() {
-        Ok(SourceEnergyDistribution::Uniform(uniform.inner.clone()))
+        SourceEnergyDistribution::Uniform(uniform.inner.clone())
     } else if let Ok(normal) = ob.extract::<PyNormal>() {
-        Ok(SourceEnergyDistribution::Normal(normal.inner.clone()))
+        SourceEnergyDistribution::Normal(normal.inner.clone())
     } else if let Ok(energy_val) = ob.extract::<f64>() {
-        yamc_source::distribution::check_finite("energy", energy_val)
-            .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
-        match yamc_source::distribution::energy::Discrete::new(vec![energy_val], vec![1.0]) {
-            Ok(discrete) => Ok(SourceEnergyDistribution::Discrete(discrete)),
-            Err(e) => Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-                "Invalid energy value: {}",
-                e
-            ))),
+        if !(energy_val > 0.0 && energy_val.is_finite()) {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                "energy must be a positive, finite number of eV (got {energy_val})"
+            )));
         }
+        yamc_source::distribution::energy::Discrete::new(vec![energy_val], vec![1.0])
+            .map(SourceEnergyDistribution::Discrete)
+            .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?
     } else {
-        Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-            "Energy must be a Discrete, Histogram, Uniform, or Normal distribution or a float (e.g., yamc.Histogram([0.0, 1e6, 20e6], [0.3, 0.7]) or yamc.Discrete([14.06e6], [1.0]) or 14.06e6)",
-        ))
-    }
+        return Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(
+            "energy must be a number of eV, such as 14.06e6, or an energy distribution, such as sources.Histogram([1.0, 1e6, 20e6], [0.3, 0.7])",
+        ));
+    };
+    distribution
+        .check()
+        .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
+    Ok(distribution)
 }
 
 pub(crate) fn source_energy_distribution_into_py(
@@ -397,7 +404,7 @@ particle_source_pyclass! {
     py_name = "NeutronSource",
     variant = Neutron,
     struct_doc = " A neutron particle source with spatial, energy, and angular distributions.",
-    new_doc = " Create a neutron source.\n\n Args:\n     position: Birth location. Pass a tuple/list ``(x, y, z)`` in cm for a fixed\n            point (recommended), or a spatial distribution object\n            (yamc.sources.CylindricalRing, yamc.sources.MeshDistribution) for finer control.\n            Defaults to the origin (0, 0, 0).\n     energy: Birth energy. Pass a float in eV for a single energy (recommended),\n            or an energy distribution (yamc.Discrete, yamc.Uniform, yamc.Normal)\n            for a spectrum. Defaults to 14.06 MeV (D-T fusion).\n     direction: Angular distribution (e.g., yamc.Isotropic()).\n            Defaults to Isotropic.\n     strength: Source strength for multi-source weighting. Defaults to 1.0.\n\n Returns:\n     NeutronSource: A neutron source.\n\n Raises:\n     ValueError: If ``position`` has a NaN or infinite coordinate, ``energy``\n         is a NaN or infinite number, or ``strength`` is NaN, infinite or\n         negative. The message names the parameter and its value.",
+    new_doc = " Create a neutron source.\n\n Args:\n     position: Birth location. Pass a tuple/list ``(x, y, z)`` in cm for a fixed\n            point (recommended), or a spatial distribution object\n            (yamc.sources.CylindricalRing, yamc.sources.MeshDistribution) for finer control.\n            Defaults to the origin (0, 0, 0).\n     energy: Birth energy. Pass a float in eV for a single energy (recommended),\n            or an energy distribution (sources.Discrete, sources.Uniform, sources.Normal)\n            for a spectrum. Defaults to 14.06 MeV (D-T fusion).\n     direction: Angular distribution (e.g., sources.Isotropic()).\n            Defaults to Isotropic.\n     strength: Source strength for multi-source weighting. Defaults to 1.0.\n\n Returns:\n     NeutronSource: A neutron source.\n\n Raises:\n     ValueError: If ``position`` has a NaN or infinite coordinate, ``energy``\n         is a NaN or infinite number, or ``strength`` is NaN, infinite or\n         negative. The message names the parameter and its value.",
 }
 
 particle_source_pyclass! {
@@ -405,7 +412,7 @@ particle_source_pyclass! {
     py_name = "PhotonSource",
     variant = Photon,
     struct_doc = " A photon particle source with spatial, energy, and angular distributions.",
-    new_doc = " Create a photon source.\n\n Args:\n     position: Birth location. Pass a tuple/list ``(x, y, z)`` in cm for a fixed\n            point (recommended), or a spatial distribution object\n            (yamc.sources.CylindricalRing, yamc.sources.MeshDistribution) for finer control.\n            Defaults to the origin (0, 0, 0).\n     energy: Birth energy. Pass a float in eV for a single energy (recommended),\n            or an energy distribution (yamc.Discrete, yamc.Uniform, yamc.Normal)\n            for a spectrum. Required: photons have no default birth energy, so\n            omitting this raises a ValueError.\n     direction: Angular distribution (e.g., yamc.Isotropic()).\n            Defaults to Isotropic.\n     strength: Source strength for multi-source weighting. Defaults to 1.0.\n\n Returns:\n     PhotonSource: A photon source.\n\n Raises:\n     ValueError: If ``energy`` is omitted, ``position`` has a NaN or infinite\n         coordinate, ``energy`` is a NaN or infinite number, or ``strength`` is\n         NaN, infinite or negative. The message names the parameter and its\n         value.",
+    new_doc = " Create a photon source.\n\n Args:\n     position: Birth location. Pass a tuple/list ``(x, y, z)`` in cm for a fixed\n            point (recommended), or a spatial distribution object\n            (yamc.sources.CylindricalRing, yamc.sources.MeshDistribution) for finer control.\n            Defaults to the origin (0, 0, 0).\n     energy: Birth energy. Pass a float in eV for a single energy (recommended),\n            or an energy distribution (sources.Discrete, sources.Uniform, sources.Normal)\n            for a spectrum. Required: photons have no default birth energy, so\n            omitting this raises a ValueError.\n     direction: Angular distribution (e.g., sources.Isotropic()).\n            Defaults to Isotropic.\n     strength: Source strength for multi-source weighting. Defaults to 1.0.\n\n Returns:\n     PhotonSource: A photon source.\n\n Raises:\n     ValueError: If ``energy`` is omitted, ``position`` has a NaN or infinite\n         coordinate, ``energy`` is a NaN or infinite number, or ``strength`` is\n         NaN, infinite or negative. The message names the parameter and its\n         value.",
 }
 
 /// The sources a `sample_n` call draws from: one `NeutronSource` or

@@ -125,7 +125,7 @@ fn a_new_temperature_gives_the_fresh_model_answer() {
     let outer_before = Arc::clone(&model.geometry.materials()[1]);
 
     model
-        .set_material_temperature(id(&model, 0), "900")
+        .set_material_temperature(id(&model, 0), 900.0)
         .unwrap();
     let updated = run(&mut model);
     assert!(
@@ -179,7 +179,7 @@ fn bad_requests_are_errors() {
     let mut model = shells(fe56(&path, "294", 7.8), fe56(&path, "294", 7.8));
     let missing = u32::MAX - 1;
     assert!(model
-        .set_material_temperature(missing, "600")
+        .set_material_temperature(missing, 600.0)
         .unwrap_err()
         .contains(&missing.to_string()));
     assert!(model.set_material_density(missing, 1.0).is_err());

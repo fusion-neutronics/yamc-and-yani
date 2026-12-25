@@ -24,10 +24,18 @@ impl PyElement {
     ///
     /// Args:
     ///     name (str): Element symbol (e.g. "Fe", "U", "H").
-    fn new(name: String) -> Self {
-        Self {
-            inner: Element::new(name),
+    ///
+    /// Raises:
+    ///     ValueError: If ``name`` is not an element symbol.
+    fn new(name: String) -> PyResult<Self> {
+        if !yamc_nuclide::data::ELEMENT_NAMES.contains_key(name.as_str()) {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "{name:?} is not an element symbol, such as \"Fe\""
+            )));
         }
+        Ok(Self {
+            inner: Element::new(name),
+        })
     }
 
     fn __repr__(&self) -> String {

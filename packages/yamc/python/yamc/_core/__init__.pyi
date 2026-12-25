@@ -382,11 +382,6 @@ class Cell:
         Returns:
             String name or None
         """
-    @name.setter
-    def name(self, value: typing.Optional[builtins.str]) -> None:
-        r"""
-        Set the cell's name label.
-        """
     @property
     def material(self) -> typing.Optional[Material]:
         r"""
@@ -413,7 +408,7 @@ class Cell:
         r"""
         Return the boundary type and distance to the closest surface, or None if no intersection
         """
-    def __new__(cls, region: Region, id: typing.Optional[builtins.int] = None, name: typing.Optional[builtins.str] = None, material: typing.Optional[Material] = None, volume: typing.Optional[builtins.float] = None, bodies: typing.Optional[typing.Sequence[Body]] = None) -> Cell:
+    def __new__(cls, region: Region, *, id: typing.Optional[builtins.int] = None, name: typing.Optional[builtins.str] = None, material: typing.Optional[Material] = None, volume: typing.Optional[builtins.float] = None, bodies: typing.Optional[typing.Sequence[Body]] = None) -> Cell:
         r"""
         Create a cell from a region, with an optional material and optional
         bodies.
@@ -1390,6 +1385,9 @@ class Element:
         
         Args:
             name (str): Element symbol (e.g. "Fe", "U", "H").
+        
+        Raises:
+            ValueError: If ``name`` is not an element symbol.
         """
     def __repr__(self) -> builtins.str: ...
     def get_nuclides(self) -> builtins.list[builtins.str]:
@@ -1744,12 +1742,13 @@ class Geometry:
         >>> geometry = yamc.Geometry([cell])
     """
     @property
-    def cells(self) -> builtins.list[Cell]:
+    def cells(self) -> tuple[Cell, ...]:
         r"""
         List of all cells in the geometry.
         
         Returns:
-            List of Cell objects
+            Tuple of Cell objects: the cells are fixed when the geometry is
+            built
         """
     def __new__(cls, cells: typing.Sequence[Cell]) -> Geometry: ...
     def __repr__(self) -> builtins.str: ...
@@ -2249,7 +2248,7 @@ class Material:
         Get the name of the material
         """
     @name.setter
-    def name(self, value: builtins.str) -> None:
+    def name(self, value: typing.Optional[builtins.str]) -> None:
         r"""
         Set the name of the material
         """
@@ -2329,9 +2328,9 @@ class Material:
         Material volume in cm^3, if set.
         """
     @volume.setter
-    def volume(self, value: builtins.float) -> None:
+    def volume(self, value: typing.Optional[builtins.float]) -> None:
         r"""
-        Set the material volume (cm^3).
+        Set the material volume (cm^3), or clear it with None.
         """
     @property
     def density(self) -> builtins.float:
@@ -2346,21 +2345,13 @@ class Material:
         Density units string ("g/cm3", "kg/m3", or "atom/barn-cm").
         """
     @property
-    def temperature(self) -> builtins.str:
+    def temperature(self) -> typing.Optional[builtins.float]:
         r"""
-        Temperature label in Kelvin (e.g. "293").
+        Temperature in kelvin, or None when it is not set: the material then
+        uses the only temperature its data has, else 294 K.
         """
     @temperature.setter
-    def temperature(self, value: typing.Any) -> None:
-        r"""
-        Set current temperature label.
-        
-        Takes a number or a label. The label form matters because the getter
-        returns one: without it ``m.temperature = m.temperature`` raised
-        ``ValueError``, which is a defect on its own and becomes a sharper one
-        now that a non-integer temperature is legitimate input. Both spellings
-        name one temperature, since the core normalises the ``K`` suffix away.
-        """
+    def temperature(self, value: builtins.float) -> None: ...
     @property
     def reaction_mts(self) -> builtins.list[builtins.int]:
         r"""
@@ -2997,8 +2988,9 @@ class Material:
         Transmute this material over an irradiation/cooling schedule, without
         re-running transport.
         
-        Each irradiation ``Pulse`` carries a ``NeutronSource`` whose energy is a
-        ``Histogram`` (the multigroup spectrum); the pulse ``rate`` is the total
+        Each irradiation ``Pulse`` carries a ``NeutronSource`` whose energy is
+        the spectrum: a ``sources.Histogram`` of groups, or a single energy; the
+        pulse ``rate`` is the total
         flux magnitude [n/cm²/s]. The spectrum collapses cross sections into
         one-group reaction rates, scaled by ``rate``. A ``Cooldown`` is a
         decay-only step. Different pulses may carry different spectra (e.g. a DD
@@ -3006,8 +2998,7 @@ class Material:
         
         Args:
             schedule (PulseSchedule): The irradiation/cooling timeline. Every
-                irradiation ``Pulse`` must carry a ``NeutronSource`` whose energy
-                is a ``Histogram``; its ``rate`` is the flux magnitude [n/cm²/s].
+                irradiation ``Pulse`` must carry a ``NeutronSource``; its ``rate`` is the flux magnitude [n/cm²/s].
                 The source's position/direction are ignored (no transport runs).
                 Use ``Cooldown`` for decay-only steps.
         
@@ -3123,8 +3114,7 @@ class Material:
                 solve populates, which is exact.
         
         Raises:
-            ValueError: If an irradiation pulse lacks a NeutronSource, its energy
-                is not a Histogram, a transmutation source the schedule reads is
+            ValueError: If an irradiation pulse lacks a NeutronSource, a transmutation source the schedule reads is
                 unset, or on other invalid inputs.
         
         Examples:
@@ -3992,12 +3982,13 @@ class Model:
     @variance_reduction.setter
     def variance_reduction(self, value: SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows | typing.Sequence[SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows] | None) -> None: ...
     @property
-    def tallies(self) -> builtins.list[Tally]:
+    def tallies(self) -> tuple[Tally, ...]:
         r"""
         List of tallies to score during simulation.
         
         Returns:
-            List of Tally objects
+            Tuple of Tally objects: the tallies are fixed when the model is
+            built
         """
     @property
     def lost_particles(self) -> builtins.list[LostParticle]:
@@ -4925,9 +4916,9 @@ class NeutronSource:
                    (yamc.sources.CylindricalRing, yamc.sources.MeshDistribution) for finer control.
                    Defaults to the origin (0, 0, 0).
             energy: Birth energy. Pass a float in eV for a single energy (recommended),
-                   or an energy distribution (yamc.Discrete, yamc.Uniform, yamc.Normal)
+                   or an energy distribution (sources.Discrete, sources.Uniform, sources.Normal)
                    for a spectrum. Defaults to 14.06 MeV (D-T fusion).
-            direction: Angular distribution (e.g., yamc.Isotropic()).
+            direction: Angular distribution (e.g., sources.Isotropic()).
                    Defaults to Isotropic.
             strength: Source strength for multi-source weighting. Defaults to 1.0.
         
@@ -5407,8 +5398,8 @@ class PhotonCoefficients:
         r"""
         The coefficient at ``energy`` (eV), log-log interpolated.
         
-        Energies outside the tabulated range return the nearest end value rather
-        than extrapolating: the tabulation stops where the data does.
+        Raises:
+            ValueError: if ``energy`` is outside the tabulated range.
         """
     def as_energy_function(self) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.str, builtins.str]:
         r"""
@@ -5537,10 +5528,10 @@ class PhotonSource:
                    (yamc.sources.CylindricalRing, yamc.sources.MeshDistribution) for finer control.
                    Defaults to the origin (0, 0, 0).
             energy: Birth energy. Pass a float in eV for a single energy (recommended),
-                   or an energy distribution (yamc.Discrete, yamc.Uniform, yamc.Normal)
+                   or an energy distribution (sources.Discrete, sources.Uniform, sources.Normal)
                    for a spectrum. Required: photons have no default birth energy, so
                    omitting this raises a ValueError.
-            direction: Angular distribution (e.g., yamc.Isotropic()).
+            direction: Angular distribution (e.g., sources.Isotropic()).
                    Defaults to Isotropic.
             strength: Source strength for multi-source weighting. Defaults to 1.0.
         
@@ -5701,15 +5692,15 @@ class Pulse:
         Args:
             rate: For ``Model.simulate_transmutation``, the source emission rate
                 in particles/second (n/s). For ``Material.transmute``, the total
-                flux magnitude [n/cm^2/s] (the source's ``Histogram`` energy gives
+                flux magnitude [n/cm^2/s] (the source's energy distribution gives
                 the spectrum shape).
             duration: A number of seconds, or a ``(value, unit)`` tuple such as
                 ``(1, "a")`` or ``(30, "d")``. Units: s (and ms, us, ns), min, h,
                 d, and a for a year (annum, 365.25 days).
             source: The NeutronSource for this campaign. Defaults to ``None``,
                 which ``Model.simulate_transmutation`` accepts (transport uses the
-                model's source); ``Material.transmute`` requires a source whose
-                energy is a ``Histogram`` and ignores its position/direction.
+                model's source); ``Material.transmute`` requires one and
+                reads only its energy distribution.
             flux_standard_deviation: Per-bin standard deviation of the flux, in the same
                 units and the same order as the ``Histogram`` values. Optional,
                 and omitting it is the common case: a spectrum taken from a
@@ -7228,7 +7219,9 @@ class TallyResult:
         r"""
         Mean of the per-history total score (the tally total), in ``units``.
         Raises ``ValueError`` after a per-volume ``to``, when the bins were
-        divided by different volumes and their total has no unit.
+        divided by different volumes and their total has no unit. This and
+        the other ``aggregate_`` values also raise it for a tally of several
+        scores, whose total has no meaning.
         """
     @property
     def aggregate_standard_deviation(self) -> builtins.float:
@@ -7674,7 +7667,12 @@ class TransmutationResults:
     Results from a transmutation calculation.
     
     Contains material compositions at each timestep for all transmuted materials.
-    Index 0 is the initial composition, index i is after timestep[i-1].
+    Index 0 is the initial composition, index i is after timestep[i-1], and a
+    negative step counts from the end: -1 is the final state.
+    
+    A method given a ``material_id`` the result does not hold raises
+    ``KeyError``, and one given a step it does not reach ``IndexError``.
+    ``None`` means the run did not compute what was asked for.
     """
     @property
     def data_gaps(self) -> dict:
@@ -7819,7 +7817,7 @@ class TransmutationResults:
             >>> years = results.cooling_times(m.id, units="a")[2:]
             >>> doses = [mat.contact_dose(units="uSv/h") for mat in results.step_materials(m.id)[2:]]
         """
-    def get_source_rates(self, material_id: builtins.int) -> typing.Optional[builtins.list[builtins.float]]:
+    def get_source_rates(self, material_id: builtins.int) -> builtins.list[builtins.float]:
         r"""
         The rate each step drove a material at, indexed as ``times``: entry
         ``i`` is the step that ends at ``times[i]``, zero for a cooldown, and
@@ -7906,7 +7904,7 @@ class TransmutationResults:
             step: The step that ends at ``times[step]``, as
                 ``get_reaction_rates`` takes it.
         """
-    def get_nuclide_evolution(self, material_id: builtins.int, nuclide: builtins.str) -> typing.Optional[builtins.list[builtins.float]]:
+    def get_nuclide_evolution(self, material_id: builtins.int, nuclide: builtins.str) -> builtins.list[builtins.float]:
         r"""
         Get the evolution of a specific nuclide over all timesteps.
         
@@ -7917,9 +7915,8 @@ class TransmutationResults:
         Returns:
             List of atom densities [atoms/barn-cm] at each time point
             (index 0 = initial, index i = after step i).
-            Returns None if material_id not found.
         """
-    def get_nuclide_density(self, material_id: builtins.int, nuclide: builtins.str, step: builtins.int) -> typing.Optional[builtins.float]:
+    def get_nuclide_density(self, material_id: builtins.int, nuclide: builtins.str, step: builtins.int) -> builtins.float:
         r"""
         Get nuclide density at a specific timestep.
         
@@ -7929,7 +7926,7 @@ class TransmutationResults:
             step: Timestep index (0 = initial).
         
         Returns:
-            Atom density [atoms/barn-cm] or None if not found.
+            Atom density [atoms/barn-cm]; 0.0 for a nuclide it does not hold.
         """
     def get_nuclide_uncertainty(self, material_id: builtins.int, nuclide: builtins.str, step: builtins.int) -> typing.Optional[builtins.float]:
         r"""
@@ -8794,7 +8791,7 @@ class TransmutationResults:
             ...     if e is not None:
             ...         print(step, e["density_nuclide"], e["density"], e["density_noise"])
         """
-    def get_material_nuclides(self, material_id: builtins.int, step: builtins.int) -> typing.Optional[builtins.dict[builtins.str, builtins.float]]:
+    def get_material_nuclides(self, material_id: builtins.int, step: builtins.int) -> builtins.dict[builtins.str, builtins.float]:
         r"""
         Get material composition at a specific timestep as a dict.
         
@@ -8803,9 +8800,9 @@ class TransmutationResults:
             step: Timestep index (0 = initial).
         
         Returns:
-            Dict of nuclide -> density [atoms/barn-cm], or None if not found.
+            Dict of nuclide -> density [atoms/barn-cm].
         """
-    def get_material(self, material_id: builtins.int, step: builtins.int) -> typing.Optional[Material]:
+    def get_material(self, material_id: builtins.int, step: builtins.int) -> Material:
         r"""
         Get material composition at a specific timestep.
         
@@ -8818,7 +8815,7 @@ class TransmutationResults:
             step: Timestep index (0 = initial).
         
         Returns:
-            Material object with composition at that timestep, or None if not found.
+            Material object with composition at that timestep.
         """
     def step_materials(self, material_id: builtins.int) -> builtins.list[Material]:
         r"""
@@ -8832,10 +8829,9 @@ class TransmutationResults:
             material_id: Material ID number.
         
         Returns:
-            List[Material]: One material per state; empty if the material is
-            unknown.
+            List[Material]: One material per state.
         """
-    def get_final_material(self, material_id: builtins.int) -> typing.Optional[Material]:
+    def get_final_material(self, material_id: builtins.int) -> Material:
         r"""
         Final composition for a material, after the last step. It keeps
         ``material_id``, as ``get_material`` says.
@@ -8844,8 +8840,7 @@ class TransmutationResults:
             material_id: Material ID number.
         
         Returns:
-            Material at the end of the schedule, or None if the material is
-            unknown.
+            Material at the end of the schedule.
         """
     def get_dpa(self, material_id: builtins.int, element: typing.Optional[builtins.str] = None) -> typing.Optional[builtins.list[builtins.float]]:
         r"""
@@ -9001,7 +8996,7 @@ class TransmutationResults:
         Args:
             material_id: Material ID number.
         """
-    def get_reaction_rates(self, material_id: builtins.int, step: builtins.int) -> typing.Optional[typing.Any]:
+    def get_reaction_rates(self, material_id: builtins.int, step: builtins.int) -> dict[str, dict[str, list[tuple[str | None, float]]]]:
         r"""
         Per-edge reaction rates the solve drove one step with.
         
@@ -9023,13 +9018,14 @@ class TransmutationResults:
                 Step 0 is the initial composition, which no step led to.
         
         Returns:
-            dict[str, dict[str, list[tuple[str | None, float]]]] | None: parent
+            dict[str, dict[str, list[tuple[str | None, float]]]]: parent
             nuclide -> reaction kind -> [(target, rate [1/s])]. A ``target`` of
             ``None`` is a channel naming no single product, which in practice
             means fission, whose products come from the yields rather than from
-            an edge. Empty for a decay-only step, and ``None`` for an unknown material.
+            an edge. Empty for a decay-only step.
         
         Raises:
+            KeyError: For a material the result does not hold.
             IndexError: For step 0 or a step past this material's last state.
         
         Examples:
@@ -9144,7 +9140,7 @@ class TransmutationResults:
             first, each with ``parent``, ``reaction``, ``production`` and
             ``split``. ``split`` is [(target, fraction)] summing to one and
             ordered with the largest share first. Empty for a decay-only step,
-            and None if the material or the step is unknown. A parent absent
+            and None if the run recorded no branching. A parent absent
             from the step's starting composition has production 0.0 and sorts
             last rather than being dropped.
         
@@ -9220,7 +9216,7 @@ class TransmutationResults:
         Returns:
             dict | None: ``channels``, ``dropped``, ``unmodelled_mt5``,
             ``missing``, ``sources`` and ``mixed``, or
-            None if the material or the step is unknown. Each channel has
+            None if the run recorded no branching. Each channel has
             ``parent``, ``reaction``, ``mt``, ``file`` (6, 9 or 10),
             ``representation`` (``"share"``, ``"absolute"`` or
             ``"multiplicity"``), ``complete``,
@@ -9622,7 +9618,7 @@ class TransportResults:
         data origin was unreachable and the newest complete cached release was
         used; always False for a local folder) and ``converters``
         (every build that wrote the release's files, as its manifest lists
-        them: the package, its version and the core commit it was compiled
+        them: the package, its version and the commit it was compiled
         from, e.g. ``["yani-python 0.22.1 (core 250c439e...)"]``; empty for a
         release published before releases recorded them), ``citations`` (what
         to cite for the library's data: a list of dicts with ``reference`` and
@@ -10548,7 +10544,7 @@ def Cone(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z
         A Surface object representing the cone.
     """
 
-def Cylinder(axis: typing.Any, x0: typing.Optional[builtins.float] = None, y0: typing.Optional[builtins.float] = None, z0: typing.Optional[builtins.float] = None, radius: builtins.float = 1.0, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:
+def Cylinder(axis: typing.Any, x0: typing.Optional[builtins.float] = None, y0: typing.Optional[builtins.float] = None, z0: typing.Optional[builtins.float] = None, *, radius: builtins.float, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:
     r"""
     Create a cylinder surface.
     
@@ -10560,7 +10556,7 @@ def Cylinder(axis: typing.Any, x0: typing.Optional[builtins.float] = None, y0: t
     Args:
         axis: Cylinder axis - 'x'/'y'/'z' or a direction vector. The axis is an
             undirected line: its sign and magnitude don't matter.
-        radius: Cylinder radius (default: 1.0)
+        radius: Cylinder radius in cm
         surface_id: Optional surface ID
         boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
         name: Optional surface name
@@ -10741,7 +10737,7 @@ def Quadric(a: builtins.float = 0.0, b: builtins.float = 0.0, c: builtins.float 
         A Surface object representing the quadric
     """
 
-def Sphere(x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.float = 0.0, radius: builtins.float = 1.0, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:
+def Sphere(x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.float = 0.0, *, radius: builtins.float, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:
     r"""
     Create a sphere surface.
     
@@ -10749,7 +10745,7 @@ def Sphere(x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.floa
         x0: X-coordinate of the sphere center (default: 0.0)
         y0: Y-coordinate of the sphere center (default: 0.0)
         z0: Z-coordinate of the sphere center (default: 0.0)
-        radius: Radius of the sphere (default: 1.0)
+        radius: Radius of the sphere in cm
         surface_id: Optional surface ID
         boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
     
@@ -10757,7 +10753,7 @@ def Sphere(x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.floa
         A Surface object representing the sphere
     """
 
-def Torus(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.float = 0.0, r_major: builtins.float = 1.0, r_minor: builtins.float = 0.5, r_minor_2: typing.Optional[builtins.float] = None, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:
+def Torus(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.float = 0.0, *, r_major: builtins.float, r_minor: builtins.float, r_minor_2: typing.Optional[builtins.float] = None, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:
     r"""
     Create a torus surface.
     
@@ -10769,8 +10765,8 @@ def Torus(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, 
             NOT yet supported (a torus is degree-4 and the engine only has
             axis-locked variants); an oblique vector raises
             ValueError.
-        r_major: Major radius (default: 1.0)
-        r_minor: Minor radius along the symmetry axis (default: 0.5)
+        r_major: Major radius in cm
+        r_minor: Minor radius along the symmetry axis, in cm
         r_minor_2: Minor radius in the transverse plane. Defaults to `r_minor`
             (a circular cross-section); set it different from `r_minor` for an
             elliptical cross-section.
@@ -11448,11 +11444,11 @@ def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing
     
     Running it again resumes: finished folders are kept and only the rest are
     converted. A folder holds one library built by one build of this package:
-    the same version compiled from the same core commit.
+    the same version compiled from the same commit.
     
     The build is recorded in the release. ``manifest.json`` carries
     ``provenance.builder`` (``"yani-python <version>"``),
-    ``provenance.builder_commit`` (the core commit this extension was compiled
+    ``provenance.builder_commit`` (the commit this extension was compiled
     from, :data:`__commit__`) and ``provenance.builder_dirty``
     (:data:`__commit_dirty__`), both ``null`` when it was built outside a git
     checkout, beside ``provenance.njoy``. Every ``version.json`` and

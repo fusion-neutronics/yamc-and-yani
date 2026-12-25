@@ -115,7 +115,24 @@ fn expand_composition_entry(
     }
 }
 
+/// Nuclides a printed material lists before "... and N more".
+const SHOWN_NUCLIDES: usize = 20;
+
 impl PyMaterial {
+    /// The largest fractions first, as many as are printed, and how many
+    /// are left out.
+    fn largest_fractions(&self) -> (Vec<(&str, f64)>, usize) {
+        let mut all: Vec<(&str, f64)> = self
+            .internal
+            .nuclides
+            .iter()
+            .map(|(n, f)| (n.as_str(), *f))
+            .collect();
+        all.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+        let left_out = all.len().saturating_sub(SHOWN_NUCLIDES);
+        all.truncate(SHOWN_NUCLIDES);
+        (all, left_out)
+    }
     /// The material's id. Every constructor assigns one and copies keep it, so
     /// this fails only for a material that reached Python some other way.
     pub fn material_id(&self) -> PyResult<u32> {
@@ -179,8 +196,8 @@ impl PyMaterial {
 
     /// Set the name of the material
     #[setter]
-    fn set_name(&mut self, name: String) {
-        self.internal.name = Some(name);
+    fn set_name(&mut self, name: Option<String>) {
+        self.internal.name = name;
     }
 
     /// The thermal scattering tables this material uses, as a dict of table
@@ -365,7 +382,7 @@ impl PyMaterial {
                 })?
             } else {
                 return Err(PyValueError::new_err(
-                    "composition keys must be str (nuclide/element/formula) or yamc.Nuclide",
+                    "composition keys must be str (nuclide/element/formula) or Nuclide",
                 ));
             };
 
@@ -422,10 +439,9 @@ impl PyMaterial {
             internal.volume(Some(v)).map_err(PyValueError::new_err)?;
         }
         if let Some(t) = temperature {
-            if !t.is_finite() {
-                return Err(PyValueError::new_err("temperature must be a finite number"));
-            }
-            internal.set_temperature(format!("{}", t));
+            internal
+                .set_temperature_k(t)
+                .map_err(PyValueError::new_err)?;
         }
         if let Some(tables) = s_alpha_beta {
             internal
@@ -505,10 +521,9 @@ impl PyMaterial {
             internal.volume(Some(v)).map_err(PyValueError::new_err)?;
         }
         if let Some(t) = temperature {
-            if !t.is_finite() {
-                return Err(PyValueError::new_err("temperature must be a finite number"));
-            }
-            internal.set_temperature(format!("{}", t));
+            internal
+                .set_temperature_k(t)
+                .map_err(PyValueError::new_err)?;
         }
         internal
             .assign_material_id(id)
@@ -570,12 +585,15 @@ impl PyMaterial {
         self.internal.volume
     }
 
-    /// Set the material volume (cm^3).
+    /// Set the material volume (cm^3), or clear it with None.
     #[setter]
-    fn set_volume(&mut self, value: f64) -> PyResult<()> {
-        self.internal
-            .volume(Some(value))
-            .map_err(PyValueError::new_err)?;
+    fn set_volume(&mut self, value: Option<f64>) -> PyResult<()> {
+        match value {
+            Some(_) => {
+                self.internal.volume(value).map_err(PyValueError::new_err)?;
+            }
+            None => self.internal.volume = None,
+        }
         Ok(())
     }
 
@@ -586,38 +604,40 @@ impl PyMaterial {
     }
 
     /// String representation of the Material
-    fn __str__(&self) -> PyResult<String> {
-        let mut result = String::from("Material:\n");
-
-        // Add density information
-        if let Some(density) = self.internal.density {
-            result.push_str(&format!(
-                "  Density: {} {}\n",
-                density,
-                self.internal.density_units.as_str()
-            ));
-        } else {
-            result.push_str("  Density: not set\n");
+    fn __str__(&self) -> String {
+        use crate::html_repr::num;
+        let m = &self.internal;
+        let mut out = "Material:\n".to_string();
+        if let Some(name) = &m.name {
+            out.push_str(&format!("  Name: {name}\n"));
         }
-
-        // Add volume information
-        if let Some(volume) = self.internal.volume {
-            result.push_str(&format!("  Volume: {} cm³\n", volume));
-        } else {
-            result.push_str("  Volume: not set\n");
+        if let Some(id) = m.get_material_id() {
+            out.push_str(&format!("  ID: {id}\n"));
         }
-
-        // Add nuclide information
-        result.push_str("  Composition:\n");
-        for (nuclide, fraction) in &self.internal.nuclides {
-            result.push_str(&format!("    {}: {}\n", nuclide, fraction));
+        out.push_str(&match self.density() {
+            Ok(d) => format!("  Density: {} {}\n", num(d), self.density_units()),
+            Err(_) => "  Density: not set\n".to_string(),
+        });
+        if let Some(kelvin) = self.temperature() {
+            out.push_str(&format!("  Temperature: {kelvin} K\n"));
         }
-
-        Ok(result)
+        out.push_str(&match m.volume {
+            Some(v) => format!("  Volume: {} cm³\n", num(v)),
+            None => "  Volume: not set\n".to_string(),
+        });
+        out.push_str("  Composition:\n");
+        let (shown, left_out) = self.largest_fractions();
+        for (nuclide, fraction) in shown {
+            out.push_str(&format!("    {nuclide}: {}\n", num(fraction)));
+        }
+        if left_out > 0 {
+            out.push_str(&format!("    ... and {left_out} more\n"));
+        }
+        out
     }
 
     /// Return the same string as __str__
-    fn __repr__(&self) -> PyResult<String> {
+    fn __repr__(&self) -> String {
         self.__str__()
     }
 
@@ -635,12 +655,12 @@ impl PyMaterial {
         if let Some(id) = self.internal.get_material_id() {
             meta.push(("id", format!("{id}")));
         }
-        match self.internal.density {
-            Some(d) => meta.push((
+        match self.density() {
+            Ok(d) => meta.push((
                 "density",
-                format!("{} {}", num(d), esc(self.internal.density_units.as_str())),
+                format!("{} {}", num(d), esc(&self.density_units())),
             )),
-            None => meta.push((
+            Err(_) => meta.push((
                 "density",
                 "<em style=\"color:#656d76;\">not set</em>".to_string(),
             )),
@@ -654,8 +674,12 @@ impl PyMaterial {
         }
 
         let mut comp_rows: Vec<Vec<String>> = Vec::new();
-        for (nuclide, fraction) in &self.internal.nuclides {
-            comp_rows.push(vec![esc(&nuclide.to_string()), format!("{fraction}")]);
+        let (shown, left_out) = self.largest_fractions();
+        for (nuclide, fraction) in shown {
+            comp_rows.push(vec![esc(nuclide), num(fraction)]);
+        }
+        if left_out > 0 {
+            comp_rows.push(vec![format!("... and {left_out} more"), String::new()]);
         }
         let comp = if comp_rows.is_empty() {
             "<em style=\"color:#656d76;\">no composition</em>".to_string()
@@ -756,42 +780,18 @@ impl PyMaterial {
         })
     }
 
-    /// Temperature label in Kelvin (e.g. "293").
+    /// Temperature in kelvin, or None when it is not set: the material then
+    /// uses the only temperature its data has, else 294 K.
     #[getter]
-    fn temperature(&self) -> String {
-        self.internal.temperature().to_string()
+    fn temperature(&self) -> Option<f64> {
+        yamc_nuclide::temperature::label_to_kelvin(self.internal.temperature())
     }
 
-    /// Set current temperature label.
-    ///
-    /// Takes a number or a label. The label form matters because the getter
-    /// returns one: without it ``m.temperature = m.temperature`` raised
-    /// ``ValueError``, which is a defect on its own and becomes a sharper one
-    /// now that a non-integer temperature is legitimate input. Both spellings
-    /// name one temperature, since the core normalises the ``K`` suffix away.
     #[setter]
-    fn set_temperature(&mut self, temperature: &Bound<'_, pyo3::types::PyAny>) -> PyResult<()> {
-        if let Ok(value) = temperature.extract::<i64>() {
-            self.internal.set_temperature(value.to_string());
-            return Ok(());
-        }
-        if let Ok(value) = temperature.extract::<f64>() {
-            if !value.is_finite() {
-                return Err(PyValueError::new_err("temperature must be a finite number"));
-            }
-            self.internal.set_temperature(format!("{}", value));
-            return Ok(());
-        }
-        // After the numeric arms, so a Python float still takes the float path
-        // and is formatted the way the constructor formats it.
-        if let Ok(label) = temperature.extract::<String>() {
-            self.internal.set_temperature(label);
-            return Ok(());
-        }
-
-        Err(PyValueError::new_err(
-            "temperature must be a number or a temperature label such as '294' or '294K'",
-        ))
+    fn set_temperature(&mut self, kelvin: f64) -> PyResult<()> {
+        self.internal
+            .set_temperature_k(kelvin)
+            .map_err(PyValueError::new_err)
     }
 
     #[cfg(feature = "transport")]
@@ -1598,8 +1598,9 @@ impl PyMaterial {
     /// Transmute this material over an irradiation/cooling schedule, without
     /// re-running transport.
     ///
-    /// Each irradiation ``Pulse`` carries a ``NeutronSource`` whose energy is a
-    /// ``Histogram`` (the multigroup spectrum); the pulse ``rate`` is the total
+    /// Each irradiation ``Pulse`` carries a ``NeutronSource`` whose energy is
+    /// the spectrum: a ``sources.Histogram`` of groups, or a single energy; the
+    /// pulse ``rate`` is the total
     /// flux magnitude [n/cm²/s]. The spectrum collapses cross sections into
     /// one-group reaction rates, scaled by ``rate``. A ``Cooldown`` is a
     /// decay-only step. Different pulses may carry different spectra (e.g. a DD
@@ -1607,8 +1608,7 @@ impl PyMaterial {
     ///
     /// Args:
     ///     schedule (PulseSchedule): The irradiation/cooling timeline. Every
-    ///         irradiation ``Pulse`` must carry a ``NeutronSource`` whose energy
-    ///         is a ``Histogram``; its ``rate`` is the flux magnitude [n/cm²/s].
+    ///         irradiation ``Pulse`` must carry a ``NeutronSource``; its ``rate`` is the flux magnitude [n/cm²/s].
     ///         The source's position/direction are ignored (no transport runs).
     ///         Use ``Cooldown`` for decay-only steps.
     ///
@@ -1724,8 +1724,7 @@ impl PyMaterial {
     ///         solve populates, which is exact.
     ///
     /// Raises:
-    ///     ValueError: If an irradiation pulse lacks a NeutronSource, its energy
-    ///         is not a Histogram, a transmutation source the schedule reads is
+    ///     ValueError: If an irradiation pulse lacks a NeutronSource, a transmutation source the schedule reads is
     ///         unset, or on other invalid inputs.
     ///
     /// Examples:

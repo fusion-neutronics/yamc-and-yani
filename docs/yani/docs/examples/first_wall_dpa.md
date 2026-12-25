@@ -21,8 +21,8 @@ pip install yani matplotlib
 The same first-wall spectrum and Eurofer97 as the
 [gas production example](first_wall_gas_production.md). For a real machine
 the spectrum comes from a transport calculation, which
-[yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) does with its
-[flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
+[yamc](https://fusion-energy.github.io/yamc-and-yani/yamc/) does with its
+[flux spectrum tally](https://fusion-energy.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
 
 ```python
 import yani

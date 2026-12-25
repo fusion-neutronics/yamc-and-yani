@@ -38,7 +38,7 @@ def test_temperature_matches_a_fresh_model():
     updated = _flux(model, tally)
     assert updated != pytest.approx(before, rel=1e-9)
     assert updated == pytest.approx(_flux(*_model(_iron(temperature=900))), rel=1e-12)
-    assert iron.temperature == "294"
+    assert iron.temperature == 294
 
 
 def test_density_matches_a_fresh_model():

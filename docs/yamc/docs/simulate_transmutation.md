@@ -223,11 +223,10 @@ print(results.times)  # cumulative times including t=0
 # Density at a specific step
 density = results.get_nuclide_density(material_id=material.id, nuclide="Co60", step=2)
 
-# Full material at a step. The getters answer None for a material_id or step
-# the run does not have, so a real script checks before using the result.
-mat = results.get_material(material_id=material.id, step=2)
-if mat is not None:
-    print(mat.nuclides)
+# Full material at a step; a negative step counts from the end. A material_id
+# the run does not have raises KeyError, a step it does not reach IndexError.
+mat = results.get_material(material_id=material.id, step=-1)
+print(mat.nuclides)
 
 # All nuclides at a step
 nuclides = results.get_material_nuclides(material_id=material.id, step=2)
@@ -377,9 +376,7 @@ The solve computes the rate of every individual production edge to build its bur
 
 <!-- doctest: skip -->
 ```python
-# None for a material_id or step the run does not have; `or {}` keeps the rest
-# of the page working on a plain dict.
-rates = results.get_reaction_rates(material_id=material.id, step=1) or {}   # the first step
+rates = results.get_reaction_rates(material_id=material.id, step=1)   # the first step
 rates["Fe58"]["(n,2n)"]        # [('Fe57', 1.205e-09)]            # rate in 1/s
 ```
 
@@ -397,8 +394,8 @@ from collections import defaultdict
 
 into = defaultdict(list)
 for parent, kinds in rates.items():
-    for kind, edges in kinds.items():
-        for target, rate in edges:
+    for kind, targets in kinds.items():
+        for target, rate in targets:
             if target is not None:
                 into[target].append((rate, parent, kind))
 

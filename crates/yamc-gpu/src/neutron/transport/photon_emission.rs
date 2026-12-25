@@ -14,8 +14,8 @@
 //! to the global maximum would waste most of the buffer. Instead each
 //! material's sub-table is appended end-to-end and addressed by a per-material
 //! base offset. To keep the shared `#[cube]` samplers
-//! ([`sample_photon_product`](crate::photon::production_select::sample_photon_product),
-//! [`sample_photon_kinematics`](crate::photon::production_kinematics::sample_photon_kinematics))
+//! (`sample_photon_product`,
+//! `sample_photon_kinematics`)
 //! material-local with only a single base parameter, the GLOBAL fields are
 //! rewritten on the host as the sub-tables are concatenated:
 //!

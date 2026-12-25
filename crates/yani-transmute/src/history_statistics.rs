@@ -247,7 +247,7 @@ fn worker_index() -> usize {
 /// tally. Built only by
 /// [`TransmutationTallies::with_history_statistics`](crate::TransmutationTallies::with_history_statistics).
 pub(crate) struct HistoryStatistics {
-    /// Base-grid edges [eV]; bin `c` is `[grid[c], grid[c+1])`, the last runs
+    /// Base-grid edges \[eV\]; bin `c` is `[grid[c], grid[c+1])`, the last runs
     /// to infinity.
     grid: Vec<f64>,
     /// Union-grid bin -> the base-grid bin containing it.

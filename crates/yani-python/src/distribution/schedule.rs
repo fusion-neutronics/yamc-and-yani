@@ -134,7 +134,7 @@ pub struct PyPulse {
     /// The neutron source for this campaign (kept by identity so a schedule can
     /// group steps that share a source). `None` is allowed for
     /// `Model.simulate_transmutation` (transport uses the model's source);
-    /// `Material.transmute` requires a source whose energy is a `Histogram`.
+    /// `Material.transmute` requires a source.
     source: Option<Py<PyAny>>,
     rate: f64,
     duration_seconds: f64,
@@ -166,15 +166,15 @@ impl PyPulse {
     /// Args:
     ///     rate: For ``Model.simulate_transmutation``, the source emission rate
     ///         in particles/second (n/s). For ``Material.transmute``, the total
-    ///         flux magnitude [n/cm^2/s] (the source's ``Histogram`` energy gives
+    ///         flux magnitude [n/cm^2/s] (the source's energy distribution gives
     ///         the spectrum shape).
     ///     duration: A number of seconds, or a ``(value, unit)`` tuple such as
     ///         ``(1, "a")`` or ``(30, "d")``. Units: s (and ms, us, ns), min, h,
     ///         d, and a for a year (annum, 365.25 days).
     ///     source: The NeutronSource for this campaign. Defaults to ``None``,
     ///         which ``Model.simulate_transmutation`` accepts (transport uses the
-    ///         model's source); ``Material.transmute`` requires a source whose
-    ///         energy is a ``Histogram`` and ignores its position/direction.
+    ///         model's source); ``Material.transmute`` requires one and
+    ///         reads only its energy distribution.
     ///     flux_standard_deviation: Per-bin standard deviation of the flux, in the same
     ///         units and the same order as the ``Histogram`` values. Optional,
     ///         and omitting it is the common case: a spectrum taken from a
@@ -1413,8 +1413,8 @@ impl PyPulseSchedule {
 
     /// Build the per-spectrum / per-step plan for `Material.transmute`.
     ///
-    /// Each irradiation `Pulse` must carry a `NeutronSource` whose energy is a
-    /// `Histogram` (the spectrum); its `rate` is the total flux magnitude
+    /// Each irradiation `Pulse` must carry a `NeutronSource`, whose energy
+    /// distribution is the spectrum; its `rate` is the total flux magnitude
     /// [n/cm^2/s]. Distinct sources (by Python identity) become distinct
     /// spectra, collapsed once each (and again at every later step's
     /// starting composition when self-shielded). A `Cooldown` is a decay-only
@@ -1450,7 +1450,7 @@ impl PyPulseSchedule {
                     {
                         Some(j) => j,
                         None => {
-                            spectra.push(histogram_spectrum(src_b, sigma)?);
+                            spectra.push(multigroup_spectrum(src_b, sigma)?);
                             distinct.push((src.clone_ref(py), sigma.cloned()));
                             spectra.len() - 1
                         }
@@ -1463,8 +1463,8 @@ impl PyPulseSchedule {
                 None => {
                     if core_steps[i].is_pulse {
                         return Err(PyValueError::new_err(
-                            "Material.transmute irradiation pulses must carry a NeutronSource \
-                             whose energy is a Histogram (the spectrum); use Cooldown for \
+                            "Material.transmute irradiation pulses must carry a NeutronSource, \
+                             whose energy is the spectrum; use Cooldown for \
                              decay-only steps",
                         ));
                     }
@@ -1573,9 +1573,9 @@ impl PyPulseSchedule {
 }
 
 /// Extract a normalized multigroup spectrum from a pulse's `NeutronSource`,
-/// whose energy must be a `Histogram`. The per-group probabilities are
+/// of any energy distribution. The per-group probabilities are
 /// normalized to masses (only the shape matters; `rate` carries the magnitude).
-fn histogram_spectrum(
+fn multigroup_spectrum(
     src: &Bound<'_, PyAny>,
     flux_error: Option<&FluxErrorInput>,
 ) -> PyResult<yani_transmute::MultigroupSpectrum> {
@@ -1592,49 +1592,46 @@ fn histogram_spectrum(
             ));
         }
     };
-    match energy {
-        SourceEnergyDistribution::Histogram(h) => {
-            let probs = h.probabilities();
-            let total: f64 = probs.iter().sum();
-            if total <= 0.0 {
-                return Err(PyValueError::new_err(
-                    "Material.transmute pulse source Histogram has zero total probability",
-                ));
-            }
-            let masses: Vec<f64> = probs.iter().map(|p| p / total).collect();
-            // The sigma is given against the Histogram's own values, so it is
-            // relativized against those rather than against `masses`: the two
-            // differ by the normalization, which divides out of a relative
-            // error but not an absolute one.
-            let flux_error = match flux_error {
-                None => None,
-                Some(FluxErrorInput::StandardDeviation(sigma)) => Some(
-                    yani_transmute::flux_uncertainty::FluxError::RelativeStandardDeviation(
-                        yani_transmute::flux_uncertainty::relative_standard_deviation(probs, sigma)
-                            .map_err(PyValueError::new_err)?,
-                    ),
-                ),
-                Some(FluxErrorInput::Covariance(cov)) => Some(
-                    yani_transmute::flux_uncertainty::FluxError::RelativeCovariance(
-                        yani_transmute::flux_uncertainty::RelativeFluxCovariance::from_absolute(
-                            probs, cov,
-                        )
-                        .map_err(PyValueError::new_err)?,
-                    ),
-                ),
-            };
-            Ok(yani_transmute::MultigroupSpectrum {
-                boundaries: h.boundaries().to_vec(),
-                masses,
-                flux_error,
-            })
-        }
-        _ => Err(PyValueError::new_err(
-            "Material.transmute pulse source energy must be a Histogram, e.g. \
-             NeutronSource(energy=yamc.sources.Histogram(boundaries, flux)); the pulse rate \
-             gives the flux magnitude [n/cm^2/s]",
-        )),
+    if flux_error.is_some() && !matches!(energy, SourceEnergyDistribution::Histogram(_)) {
+        return Err(PyValueError::new_err(
+            "a flux error is given per group, so the pulse source's energy must be a \
+             sources.Histogram",
+        ));
     }
+    let (boundaries, probs) = energy.groups();
+    let total: f64 = probs.iter().sum();
+    if total <= 0.0 {
+        return Err(PyValueError::new_err(
+            "Material.transmute pulse source Histogram has zero total probability",
+        ));
+    }
+    let masses: Vec<f64> = probs.iter().map(|p| p / total).collect();
+    // The sigma is given against the Histogram's own values, so it is
+    // relativized against those rather than against `masses`: the two
+    // differ by the normalization, which divides out of a relative
+    // error but not an absolute one.
+    let flux_error = match flux_error {
+        None => None,
+        Some(FluxErrorInput::StandardDeviation(sigma)) => Some(
+            yani_transmute::flux_uncertainty::FluxError::RelativeStandardDeviation(
+                yani_transmute::flux_uncertainty::relative_standard_deviation(&probs, sigma)
+                    .map_err(PyValueError::new_err)?,
+            ),
+        ),
+        Some(FluxErrorInput::Covariance(cov)) => Some(
+            yani_transmute::flux_uncertainty::FluxError::RelativeCovariance(
+                yani_transmute::flux_uncertainty::RelativeFluxCovariance::from_absolute(
+                    &probs, cov,
+                )
+                .map_err(PyValueError::new_err)?,
+            ),
+        ),
+    };
+    Ok(yani_transmute::MultigroupSpectrum {
+        boundaries,
+        masses,
+        flux_error,
+    })
 }
 
 #[cfg(feature = "transport")]

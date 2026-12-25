@@ -1,6 +1,6 @@
 """Data written by this extension records the build that wrote it.
 
-The ``converter`` stamp is the package, its version and the core commit the
+The ``converter`` stamp is the package, its version and the commit the
 extension was compiled from (``yani.__commit__``), so data from a wheel built
 from source, whose version is always 0.0.0.dev0, still traces to a commit.
 """

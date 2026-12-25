@@ -51,7 +51,7 @@ def test_decay_photons_settings_getters():
     assert model.transport_secondary_photons
 
 
-def test_transmutation_data():
+def test_transmutation_data(tmp_path):
     """Test the per-subsection yamc.transmutation_* module attributes.
 
     Each one unsets with ``None``, as there is no default library.
@@ -67,11 +67,11 @@ def test_transmutation_data():
         setattr(mmc, attr, None)
         assert getattr(mmc, attr) is None
 
-        setattr(mmc, attr, "chain.xml")
-        assert getattr(mmc, attr) == "chain.xml"
-
-        setattr(mmc, attr, "other_chain.xml")
-        assert getattr(mmc, attr) == "other_chain.xml"
+        for library in ("endf-b8.1", str(tmp_path)):
+            setattr(mmc, attr, library)
+            assert getattr(mmc, attr) == library
+        with pytest.raises(ValueError, match=attr):
+            setattr(mmc, attr, "chain.xml")
 
         setattr(mmc, attr, None)
         assert getattr(mmc, attr) is None

@@ -391,13 +391,13 @@ fn with_counts(
 ///    radionuclide. Each decay photon is followed as
 ///    [`IMPORTANCE_PHOTON_COPIES`] copies per view, sharing its weight, for
 ///    more photon paths per neutron history; only the first counts towards
-///    a bin's entries. The first [`IMPORTANCE_FIRST_SHARE`] of the pass
+///    a bin's entries. The first `IMPORTANCE_FIRST_SHARE` of the pass
 ///    runs under the flux windows alone; the rest runs under windows made
 ///    from it (as in step 4), so most decay photons are rouletted where
 ///    they are born, and the windows come from both parts' sums. When the
 ///    first part resolves no neutron importance, the rest runs under the
 ///    flux windows too. The pilot and each part sample histories of their
-///    own (see [`pass_seed`]).
+///    own (see `pass_seed`).
 /// 4. **Windows** are the inverse of the importance where a bin was entered
 ///    enough times (by distinct decay photons, for a photon bin), by tracks
 ///    enough of which went on to score (as in

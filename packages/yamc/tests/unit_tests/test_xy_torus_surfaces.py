@@ -29,7 +29,7 @@ def test_axis_tori_permutation_identity():
     zt = yamc.Torus(axis="z", r_major=a, r_minor=b, r_minor_2=c, boundary="vacuum")
     xt = yamc.Torus(axis="x", r_major=a, r_minor=b, r_minor_2=c, boundary="vacuum")
     yt = yamc.Torus(axis="y", r_major=a, r_minor=b, r_minor_2=c, boundary="vacuum")
-    assert "Torus(axis=x)" in repr(xt) and "Torus(axis=y)" in repr(yt)
+    assert "Torus(axis=x, r_major=" in repr(xt) and "Torus(axis=y, r_major=" in repr(yt)
 
     # Source inside the ring at (10, 0, 0) for ZTorus; the permuted
     # positions put it at the same location relative to each torus.

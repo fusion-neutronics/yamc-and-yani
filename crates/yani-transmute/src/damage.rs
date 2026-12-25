@@ -441,7 +441,7 @@ pub(crate) fn ensure_damage_data_loaded(
 
 /// Displacement damage for one material over its schedule.
 ///
-/// `material` holds the data (with MT=444, see [`ensure_damage_data_loaded`])
+/// `material` holds the data (with MT=444, see `ensure_damage_data_loaded`)
 /// and the starting composition in atoms/barn-cm, as the collapse reads them;
 /// `states` are the solve's states, initial first, one more than `steps`.
 /// With `ensemble`, the material's uncertainty replicas, every replica's
@@ -678,7 +678,7 @@ fn fold_steps(
 /// One replica's damage-energy rates, from its own data and flux.
 ///
 /// `data` holds the nuclear data the replica read (the nominal material from
-/// [`ensure_damage_data_loaded`], or that material with the replica's draw
+/// `ensure_damage_data_loaded`, or that material with the replica's draw
 /// applied, its MT=444 moved by what the drawn reactions deposit); `initial`
 /// and `inventories` are its states, the starting one and one per step;
 /// `nominal` the nominal run's per-step flux and `own` the replica's, `None`
@@ -702,7 +702,7 @@ pub fn tallied_replica(
 
 /// Load the MT=444 a damage fold reads into `material`, the starting
 /// composition, for it and every product the states reach that it holds data
-/// for ([`ensure_damage_data_loaded`]).
+/// for (`ensure_damage_data_loaded`).
 pub fn load_damage_data(
     material: &mut Material,
     states: &[Material],
@@ -718,12 +718,12 @@ pub fn load_damage_data(
 /// and corrector in the coupled method; the one transport in the independent
 /// one), `None` for a cooling step or a material the transport did not
 /// reach. Each nuclide's MT=444 is folded against it as the spectrum path
-/// folds it against a given spectrum ([`displacement_damage`]), and the step
+/// folds it against a given spectrum (`displacement_damage`), and the step
 /// adds `source_rates[i] * timesteps[i]` of that rate over the average of its
 /// start and end compositions, `states[i]` and `states[i + 1]`.
 ///
 /// `material` is the starting composition, sum mode; the MT=444 the fold
-/// needs is loaded into it ([`ensure_damage_data_loaded`]).
+/// needs is loaded into it (`ensure_damage_data_loaded`).
 ///
 /// Replica `r` of `ensemble` is accumulated over its own inventories with
 /// `replicas[r]`'s rates ([`tallied_replica`]), so its damage moves with its
@@ -787,7 +787,7 @@ struct ElementSums {
     damage: f64,
 }
 
-/// The arithmetic of [`displacement_damage`], on plain numbers.
+/// The arithmetic of `displacement_damage`, on plain numbers.
 ///
 /// `states[i]` is the composition (atoms/barn-cm) before step `i` and
 /// `states[i + 1]` after it; `steps[i]` is `(dt, Some((spectrum, flux)))` or

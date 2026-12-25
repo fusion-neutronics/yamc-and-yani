@@ -584,6 +584,28 @@ impl TallyResult {
         self.standard_deviation.iter().map(|s| s * s).collect()
     }
 
+    /// Per score, its name, its mean summed over the other axes and its unit;
+    /// `None` when the bins were divided by different volumes.
+    pub fn score_means(&self) -> Option<Vec<(String, f64, String)>> {
+        let scale = self.uniform_scale()?;
+        let axis = self.dim_labels.iter().position(|d| d == "score");
+        let (n, stride) = axis.map_or((1, 1), |a| {
+            (self.shape[a], self.shape[a + 1..].iter().product())
+        });
+        let mut means = vec![0.0; n];
+        for (i, m) in self.mean.iter().enumerate() {
+            means[(i / stride) % n] += m * scale;
+        }
+        let names = self.tally.scores.iter().map(|s| s.name().to_string());
+        Some(
+            names
+                .zip(means)
+                .zip(self.units())
+                .map(|((n, m), u)| (n, m, u))
+                .collect(),
+        )
+    }
+
     /// Mean of the per-history total score (sum over bins). Equals the
     /// bin-summed mean in exact arithmetic.
     pub fn aggregate_mean(&self) -> f64 {
@@ -830,7 +852,14 @@ impl TallyResult {
         } else {
             units.join(", ")
         };
+        let several = self.tally.scores.len() > 1;
         match self.uniform_scale() {
+            // A total over scores of different units has no meaning.
+            Some(_) if several => {
+                for (score, mean, unit) in self.score_means().unwrap_or_default() {
+                    s.push_str(&format!("  mean {score} . . {mean:.4e} {unit}\n"));
+                }
+            }
             Some(k) => s.push_str(&format!(
                 "  mean . . . . . . . {:.4e} +/- {:.2e} {unit}   ({:.2}% rel err)\n",
                 mean * k,
@@ -845,11 +874,13 @@ impl TallyResult {
         if let Some(strength) = self.normalisation.source_strength {
             s.push_str(&format!("  source strength .. {strength}\n"));
         }
-        s.push_str(&format!(
-            "  figure of merit .. {:.3e}\n",
-            self.aggregate_figure_of_merit
-        ));
-        if has_agg {
+        if !several {
+            s.push_str(&format!(
+                "  figure of merit .. {:.3e}\n",
+                self.aggregate_figure_of_merit
+            ));
+        }
+        if has_agg && !several {
             s.push_str(&format!(
                 "  variance of var. . {:.3e}   skewness {:.3}   kurtosis {:.3}\n",
                 self.aggregate_variance_of_variance(),
@@ -990,7 +1021,7 @@ pub struct StatisticalChecks {
     pub mean_stable: Option<bool>,
     /// Relative error decreasing over the last half of the run: it never
     /// rises between two points by more than 5%, or than its own sampling
-    /// noise explains (see [`NOISE_ALPHA`]).
+    /// noise explains (see `NOISE_ALPHA`).
     pub relative_error_decreasing: Option<bool>,
     /// Relative error falling as `1/sqrt(N)` over the last half of the run.
     pub relative_error_rate_ok: Option<bool>,
@@ -1233,7 +1264,7 @@ fn ln_rel_err_variance(p: &ConvergencePoint, last: &ConvergencePoint) -> f64 {
 /// Whether the relative error never rises between consecutive points over
 /// the last half of the run's histories by more than 5%, or than its own
 /// noise explains: its rise above the `1/sqrt(N)` fall within `z` standard
-/// deviations (see [`NOISE_ALPHA`]), judged one-sided over the steps.
+/// deviations (see `NOISE_ALPHA`), judged one-sided over the steps.
 ///
 /// The steps judged are those of [`last_half_of_run`], not every step of the
 /// last half of the points. A point
@@ -1267,7 +1298,7 @@ fn relative_error_decreasing(half: &[ConvergencePoint], family: usize) -> bool {
 /// the last half, or else every point's is within its own noise of the last
 /// point's: `ln FOM = -2 ln R - ln N`, so two points' differ by noise of
 /// standard deviation twice `ln R`'s, judged two-sided over the points (see
-/// [`NOISE_ALPHA`]). `None` when no point has one (a tally that has not
+/// `NOISE_ALPHA`). `None` when no point has one (a tally that has not
 /// scored has nothing to judge).
 fn figure_of_merit_stable(half: &[ConvergencePoint], family: usize) -> Option<bool> {
     let foms: Vec<f64> = half.iter().map(fom_per_history).collect();

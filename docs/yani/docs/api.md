@@ -92,7 +92,7 @@ against either wheel, which the bindings repository pins with a parity test.
 
 The photonuclear converter preserves evaluated MF=3 cross sections and the
 original ENDF sections. It does not enable photon-induced transmutation or
-photon transport; see [TENDL photonuclear data](https://fusion-neutronics.github.io/yamc-and-yani/yamc/nuclear_data_libraries/#tendl-photonuclear-data) in the yamc docs.
+photon transport; see [TENDL photonuclear data](https://fusion-energy.github.io/yamc-and-yani/yamc/nuclear_data_libraries/#tendl-photonuclear-data) in the yamc docs.
 
 ::: yani.convert_photonuclear
 

@@ -62,7 +62,7 @@ yamc-tallies = { path = "../yamc-tallies", features = ["arrow", "mesh"] }
 yamc-plot = { path = "../yamc-plot" }
 yamt = { path = "../yamt", features = ["arrow"] }
 # yamm meshing core (crates/yamm): the scene surface mesher + Rust tet mesher,
-# used from src/cad.rs and src/cad_scene.rs behind the `cad` feature. Shared
+# used from src/geometry/cad.rs and src/geometry/cad_scene.rs behind the `cad` feature. Shared
 # with cad-to-dagmc so the two use the same meshing algorithms.
 yamm = { path = "../yamm", optional = true }
 # CAD (STEP reading and imprinting; yamm meshes). 2.6 is the first release with STEP
@@ -131,7 +131,7 @@ debug_diagnostics = ["yamc/debug_diagnostics"]
 [package.metadata.cargo-machete]
 # getrandom/getrandom_v04: declared only to enable the `wasm_js` entropy
 # backend for the transitive getrandom under wasm32 (no direct `use`).
-# yamm: used from src/cad.rs and src/cad_scene.rs (behind the `cad` feature),
+# yamm: used from src/geometry/cad.rs and src/geometry/cad_scene.rs (behind the `cad` feature),
 # which machete does not evaluate.
 ignored = ["getrandom", "getrandom_v04", "yamm"]
 

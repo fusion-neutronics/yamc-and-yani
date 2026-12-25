@@ -22,8 +22,8 @@ pip install yani matplotlib
 The divertor sits further from the plasma than the first wall and sees more
 scattered neutrons. A coarse histogram of that shape is assumed here. For a
 real machine it comes from a transport calculation, which
-[yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) does with its
-[flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
+[yamc](https://fusion-energy.github.io/yamc-and-yani/yamc/) does with its
+[flux spectrum tally](https://fusion-energy.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
 A transport calculation with the monoblocks in its geometry already has their
 flux dips in its spectrum, if its energy groups are fine enough to resolve
 them, and must not be corrected again. The correction is for a spectrum

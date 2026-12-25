@@ -12,7 +12,7 @@
 // release, byte for byte, each checked against the release manifest's sha256.
 // Only the sections an activation load reads are fetched.
 //
-// The form's own checks in verify.mjs need the repository's fixtures, in core's layout,
+// The form's own checks in verify.mjs need the repository's fixtures, in their own layout,
 // and skip without them. The Python tab's checks do run the form once on these,
 // on Fe56, to hold it to its script's numbers.
 
@@ -47,7 +47,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   };
   // The CDN caches latest.json, and can go on serving a pointer to a release
   // that has since been deleted. A query string it has not seen is answered
-  // by the origin, as core's scripts/fetch_test_fixtures.py asks. The
+  // by the origin, as scripts/fetch_test_fixtures.py asks. The
   // release's own files never change, so they are fetched as published.
   // YAMC_FIXTURES_RELEASE names a staged release instead, uploaded before
   // latest.json names it, as that script reads it (empty counts as unset).

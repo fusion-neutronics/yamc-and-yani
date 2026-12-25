@@ -178,7 +178,7 @@ pub(crate) fn build_client(timeouts: Timeouts) -> reqwest::Result<reqwest::block
 
 /// What a download goes through: an HTTP client, or in a build with no
 /// sockets of its own, the fetcher the host installed
-/// ([`super::url_cache::set_host_fetcher`]).
+/// (`super::url_cache::set_host_fetcher`).
 #[cfg(not(target_os = "emscripten"))]
 type Client = reqwest::blocking::Client;
 #[cfg(target_os = "emscripten")]

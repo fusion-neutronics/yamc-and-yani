@@ -400,7 +400,7 @@ pub fn sample_photon_kinematics_cpu(
 
 /// Test/validation kernel: one photon-kinematics sample per thread, each from
 /// its own `(product_idx, e_in, seed)`; each per-history u32 seed is expanded
-/// to the 64-bit PCG state in-kernel via [`expand_seed`]. The packed table
+/// to the 64-bit PCG state in-kernel via `expand_seed`. The packed table
 /// buffers are shared.
 #[cube(launch)]
 #[allow(clippy::too_many_arguments)]

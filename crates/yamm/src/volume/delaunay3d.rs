@@ -26,7 +26,7 @@ impl Tet {
     }
 }
 
-/// Fast free-list: O(1) push/pop/contains using a Vec stack + Vec<bool> bitmap.
+/// Fast free-list: O(1) push/pop/contains using a Vec stack + `Vec<bool>` bitmap.
 pub(super) struct FreeList {
     stack: Vec<usize>,
     is_free: Vec<bool>,
@@ -2043,12 +2043,12 @@ impl Delaunay3D {
         Some(m)
     }
 
-    /// Like [`oriented_hull_tet`] but any vertex index equal to
+    /// Like `oriented_hull_tet` but any vertex index equal to
     /// `self.vertices.len()` (the not-yet-pushed Steiner point `m`) resolves to
     /// the transient coordinate `pt`. Used by the split primitives during their
     /// validation phase, where a hull child can legitimately have `m` as one of
     /// its three hull-face corners (splitting a hull edge/face). The orientation
-    /// convention is identical to [`oriented_hull_tet`]: the finite face is
+    /// convention is identical to `oriented_hull_tet`: the finite face is
     /// arranged so interior points (here the `interior_seed`) are on the
     /// NEGATIVE side.
     fn oriented_hull_tet_pt(&self, f0: usize, f1: usize, f2: usize, pt: [f64; 3]) -> [usize; 4] {

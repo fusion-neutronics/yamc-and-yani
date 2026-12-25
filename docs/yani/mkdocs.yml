@@ -14,8 +14,8 @@
 #   playwright install chromium; mkdocs build --strict
 site_name: YANI
 site_description: YANI -- Yet Another Nuclide Inventory -- transmutation and activation calculations
-site_url: https://fusion-neutronics.github.io/yamc-and-yani/yani/
-repo_url: https://github.com/fusion-neutronics/yamc-and-yani
+site_url: https://fusion-energy.github.io/yamc-and-yani/yani/
+repo_url: https://github.com/fusion-energy/yamc-and-yani
 docs_dir: docs
 
 theme:
@@ -124,7 +124,7 @@ nav:
   - Overview: index.md
   - Why YANI: why_yani.md
   - Getting started: getting_started.md
-  - Try it online: https://fusion-neutronics.github.io/yamc-and-yani/yani-online/
+  - Try it online: https://fusion-energy.github.io/yamc-and-yani/yani-online/
   - Nuclear data libraries: libraries.md
   - Usage: usage.md
   - Method: method.md
@@ -146,4 +146,4 @@ nav:
   - API reference: api.md
   # Absolute, because the PDF is written by the exporter after the build and
   # is not a file in docs/ for MkDocs to resolve a relative link against.
-  - Download as PDF: https://fusion-neutronics.github.io/yamc-and-yani/yani/yani-documentation.pdf
+  - Download as PDF: https://fusion-energy.github.io/yamc-and-yani/yani/yani-documentation.pdf

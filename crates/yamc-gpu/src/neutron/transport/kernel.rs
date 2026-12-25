@@ -1202,7 +1202,7 @@ pub(crate) fn cyl_mesh_bin_at_kernel(
     out
 }
 
-/// Outcome of [`bank_fission_progeny`]: the advanced PCG state and the
+/// Outcome of `bank_fission_progeny`: the advanced PCG state and the
 /// history's secondary ordinal after the banked progeny were numbered.
 #[derive(CubeType)]
 pub struct BankedProgeny {
@@ -3993,10 +3993,9 @@ pub(crate) fn multi_cell_transport_kernel(
                     // counts how many we have banked so the loop stops once the
                     // sampled count is reached (cubecl-friendly: full-range
                     // loop guarded by a predicate, no early break).
-                    let cap = 16u32; // MAX_PHOTONS_PER_COLLISION
                     let mut emitted = 0u32;
                     let mut pk = 0u32;
-                    while pk < cap {
+                    while pk < MAX_PHOTONS_PER_COLLISION {
                         if emitted < n_photons {
                             // Select the (reaction, product) pair (one child
                             // draw); the returned index is GLOBAL. The per-

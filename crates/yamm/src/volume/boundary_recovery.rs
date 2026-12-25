@@ -141,8 +141,8 @@ pub enum Constraint {
     Face([usize; 3]),
 }
 
-/// Exact test: do the open segments seg1=(verts[s1[0]], verts[s1[1]]) and
-/// seg2=(verts[s2[0]], verts[s2[1]]) cross in their interior?
+/// Exact test: do the open segments `seg1=(verts[s1[0]], verts[s1[1]])` and
+/// `seg2=(verts[s2[0]], verts[s2[1]])` cross in their interior?
 ///
 /// Returns true only if the two segments are coplanar, properly intersect
 /// (not merely touch at a shared endpoint), and the crossing point lies
@@ -3377,7 +3377,7 @@ pub fn face_exists_in_tets(tets: &Delaunay3D, a: usize, b: usize, c: usize) -> b
 
 /// Re-triangulate a face-recovery cavity with a local CONSTRAINED Delaunay.
 ///
-/// Builds ONE local DT from the target face vertices [a,b,c] + every cavity
+/// Builds ONE local DT from the target face vertices \[a,b,c\] + every cavity
 /// vertex, then FORCES the required faces (all cavity boundary faces + the
 /// target) with the standard flip arsenal - a required face (often an adjacent
 /// surface-facet "wall") is generally NOT Delaunay among the local vertex
@@ -3716,7 +3716,7 @@ fn collect_tri_local_candidates(tets: &Delaunay3D, a: usize, b: usize, c: usize)
 /// Recover a missing face via cavity re-triangulation with iterative
 /// cavity enlargement.
 ///
-/// 1. Find the cavity: the tets the open triangle [a,b,c] passes through -
+/// 1. Find the cavity: the tets the open triangle \[a,b,c\] passes through -
 ///    edge-piercing tets, plus (for an UNOBSTRUCTED missing facet)
 ///    the edge-wedge / vertex-cone tets of the triangle "pipe".
 /// 2. Separate surrounding vertices into above/below the face plane

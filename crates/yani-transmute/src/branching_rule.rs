@@ -31,7 +31,7 @@
 //! where its own split above says otherwise, gives a placeholder there and not
 //! a value: JEFF-4.0 has Ta181 (n,gamma) 1/2 to Ta182 and 1/2 to its 16-minute
 //! isomer up to thermal, and 2.4e-5 to the isomer from 1 keV. The rule holds
-//! the evaluation's own split below it (see [`even_split_end`]), records that
+//! the evaluation's own split below it (see `even_split_end`), records that
 //! on the channel ([`Placeholder`]), and the solve warns naming the library
 //! (`TransmutationResults::placeholder_summary`). The data is read as
 //! published; nothing is changed in it.
@@ -95,12 +95,12 @@ const EVEN_SPLIT_TOLERANCE: f64 = 1e-5;
 
 /// The factor, either way, by which some state's share of the evaluation's
 /// own split must differ from an even one for the even split below it to be
-/// read as a placeholder (see [`even_split_end`]).
+/// read as a placeholder (see `even_split_end`).
 const EVEN_SPLIT_DEPARTURE: f64 = 2.0;
 
 /// An MF=9 list's even split at the bottom of its grid, which the
 /// evaluation's own split above contradicts: a placeholder for a split the
-/// evaluation does not give (see [`even_split_end`]). The rule holds that own
+/// evaluation does not give (see `even_split_end`). The rule holds that own
 /// split below it instead.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct Placeholder {
@@ -119,7 +119,7 @@ pub struct Placeholder {
     /// list's order.
     pub held: Vec<(String, f64)>,
     /// The reaction's rate over the material's neutron removal rate, each
-    /// nuclide weighed by its density as [`refuse_clipped_or_held`] weighs
+    /// nuclide weighed by its density as `refuse_clipped_or_held` weighs
     /// it: how much of the material's removal the held split shares out. Zero
     /// where the run weighed no composition.
     pub material_share: f64,
@@ -230,7 +230,7 @@ pub(crate) struct ListRule {
     /// the reactions subsection.
     pub(crate) source: Option<ListSource>,
     /// The even split `curves` hold the evaluation's own split over, when the
-    /// list gives one (see [`even_split_end`]).
+    /// list gives one (see `even_split_end`).
     pub(crate) placeholder: Option<Placeholder>,
 }
 
@@ -277,7 +277,7 @@ pub(crate) struct Point {
     /// The factor a share list's values are multiplied by for their
     /// production (see [`Bound::point`]); one for an absolute list.
     pub(crate) factor: f64,
-    /// The production removed because it could not be represented [barns].
+    /// The production removed because it could not be represented \[barns\].
     pub(crate) clipped: f64,
     /// Whether any value at this energy was held beyond its tabulated range.
     pub(crate) extrapolated: bool,
@@ -621,7 +621,7 @@ pub(crate) struct Bound<'r> {
 }
 
 impl Bound<'_> {
-    /// The transport total at `e` [barns], zero where there is none.
+    /// The transport total at `e` \[barns\], zero where there is none.
     pub(crate) fn total_at(&self, e: f64) -> f64 {
         self.total
             .and_then(|r| r.cross_section_at(e))
