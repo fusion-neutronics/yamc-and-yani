@@ -6,7 +6,9 @@
 //! is nearly full and it is emptied between dispatches. Every record must still
 //! be flown, at its copy's weight and in its source's sample: the outer shell's
 //! neutron and photon flux and their standard deviations are compared with the
-//! CPU's under the same windows.
+//! CPU's under the same windows. Each case banks enough to have the bank emptied
+//! part way through its launch, the fissile one about 24 records per source
+//! neutron.
 //!
 //! Self-skips without the fixtures or an f64 GPU. Run it:
 //!   cargo test -p yamc --features gpu --release \
