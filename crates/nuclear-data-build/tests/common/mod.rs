@@ -71,7 +71,6 @@ pub fn recipe(keyword: &str, sources: Vec<Source>) -> Recipe<'static> {
         keyword: leak(keyword.to_string()),
         sources: Box::leak(sources.into_boxed_slice()),
         parts: &[],
-        njoy: endf::njoy::Flavour::Upstream,
         unconvertible: &[],
         disk_bytes: 0,
     }

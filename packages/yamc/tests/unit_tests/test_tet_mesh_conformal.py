@@ -16,7 +16,6 @@ import pytest
 import yamc
 
 cq = pytest.importorskip("cadquery")
-from yamc.cad.mesher import _CadMesher  # noqa: E402
 
 
 def _faces(vertices, cells, k):
@@ -34,10 +33,9 @@ def _faces(vertices, cells, k):
 
 
 def _check(assembly, tags, edge, tmp_path):
-    mesher = _CadMesher()
-    mesher.add_cadquery_object(assembly, material_tags=tags)
-    mesher.mesh(tet_volumes=tags, target_edge_length=edge)
-    mesher.to_arrow(tmp_path / "m.arrow")
+    yamc.MeshGeometry.from_cadquery(
+        assembly, {}, material_tags=tags, tet_volumes=tags, target_edge_length=edge
+    ).to_arrow(tmp_path / "m.arrow")
     iron = yamc.Material(composition={"Fe56": 1.0}, density=7.8)
     mesh = yamc.MeshGeometry.from_arrow(str(tmp_path / "m.arrow"), {t: iron for t in tags})
 
@@ -88,7 +86,7 @@ def test_a_solid_that_cannot_be_tet_meshed_is_named(monkeypatch):
     monkeypatch.setattr(yamc._core, "mesh_volume_rs", refuse)
     assembly = cq.Assembly()
     assembly.add(cq.Workplane("XY").box(4, 4, 4), name="a")
-    mesher = _CadMesher()
-    mesher.add_cadquery_object(assembly, material_tags=["a"])
-    with pytest.raises(RuntimeError, match=r"solid 1 \('a'\) could not be tet-meshed: meshing"):
-        mesher.mesh(tet_volumes=["a"], target_edge_length=1.0)
+    with pytest.raises(RuntimeError, match=r"volume 'a' could not be tet-meshed: meshing"):
+        yamc.MeshGeometry.from_cadquery(
+            assembly, {}, material_tags=["a"], tet_volumes=["a"], target_edge_length=1.0
+        )

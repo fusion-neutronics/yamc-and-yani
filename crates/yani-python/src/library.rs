@@ -419,10 +419,6 @@ pub fn download_library(
 /// temperatures : list of float, optional
 ///     Neutron temperatures in Kelvin. The default is 250, 293.6, 600, 900, 1200
 ///     and 2500 K. The 0 K grid is always kept.
-/// njoy_exec : str, optional
-///     The NJOY executable. The default is the ``njoy`` installed beside this
-///     Python (``pip install njoy2016``), then the one on PATH. FENDL needs the
-///     IAEA-NDS fork of NJOY, and a refusal says how to build it.
 /// downloads : str, optional
 ///     A folder of source archives fetched by hand, searched first.
 /// carry : str, optional
@@ -442,7 +438,8 @@ pub fn download_library(
 ///     ``"<particle>/<Name>"`` keys), ``not_converted`` (the evaluations the
 ///     library's recipe declares NJOY cannot process, with the reason each
 ///     failed), ``stale_declarations`` (declared ones that converted after all),
-///     ``njoy`` (the NJOY version used, or ``None``), ``chain_nuclides``,
+///     ``njoy`` (what processed the neutron and thermal data, or ``None``:
+///     NJOY is built in, as rustjoy), ``chain_nuclides``,
 ///     ``manifest_sha256``, ``file_count`` and ``total_bytes``.
 ///
 /// Raises
@@ -451,8 +448,8 @@ pub fn download_library(
 ///     An unknown keyword or part, or bad temperatures.
 /// RuntimeError
 ///     The build cannot start (an extension compiled from uncommitted changes
-///     asked for a whole library, the folder or another build in it, the NJOY,
-///     the disk space, or source files that need a browser), or did not
+///     asked for a whole library, the folder or another build in it, the disk
+///     space, or source files that need a browser), or did not
 ///     finish: evaluations that failed and are not declared, a gate that
 ///     failed, or Ctrl-C. Nothing finished is lost, and running again retries
 ///     only what is left. Each failed evaluation's reason is in
@@ -460,7 +457,7 @@ pub fn download_library(
 #[cfg(not(target_os = "emscripten"))]
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (keyword, path, *, parts = None, nuclides = None, temperatures = None, njoy_exec = None, downloads = None, carry = None))]
+#[pyo3(signature = (keyword, path, *, parts = None, nuclides = None, temperatures = None, downloads = None, carry = None))]
 #[allow(clippy::too_many_arguments)]
 pub fn generate_library(
     py: Python<'_>,
@@ -469,7 +466,6 @@ pub fn generate_library(
     parts: Option<Vec<String>>,
     nuclides: Option<Vec<String>>,
     temperatures: Option<Vec<f64>>,
-    njoy_exec: Option<String>,
     downloads: Option<String>,
     carry: Option<String>,
 ) -> PyResult<Py<PyDict>> {
@@ -490,10 +486,6 @@ pub fn generate_library(
              0; the 0 K grid is always kept",
         ));
     }
-    let njoy_exec = match njoy_exec {
-        Some(n) => n,
-        None => default_njoy(py)?,
-    };
     let package = crate::build_identity::package(py);
     let builder = crate::build_identity::identity(&package);
     let stop = AtomicBool::new(false);
@@ -514,7 +506,6 @@ pub fn generate_library(
                     parts: parts.as_deref(),
                     nuclides: nuclides.as_deref(),
                     temperatures: temperatures.as_deref(),
-                    njoy_exec: &njoy_exec,
                     downloads: downloads.as_deref(),
                     carry: carry.as_deref(),
                     builder,
@@ -572,21 +563,4 @@ pub fn generate_library(
     dict.set_item("file_count", report.file_count)?;
     dict.set_item("total_bytes", report.total_bytes)?;
     Ok(dict.unbind())
-}
-
-/// The `njoy` the njoy2016 wheel installs beside this interpreter, or `njoy`
-/// from PATH.
-#[cfg(not(target_os = "emscripten"))]
-fn default_njoy(py: Python<'_>) -> PyResult<String> {
-    let sysconfig = py.import("sysconfig")?;
-    let scripts: String = sysconfig
-        .call_method1("get_path", ("scripts",))?
-        .extract()?;
-    let name = if cfg!(windows) { "njoy.exe" } else { "njoy" };
-    let beside = std::path::Path::new(&scripts).join(name);
-    Ok(if beside.is_file() {
-        beside.to_string_lossy().into_owned()
-    } else {
-        "njoy".to_string()
-    })
 }

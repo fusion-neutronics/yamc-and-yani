@@ -21,7 +21,6 @@ import yamc
 
 try:
     import cadquery as cq
-    from yamc.cad.mesher import _CadMesher
 
     HAS_CADQUERY = True
 except ImportError:
@@ -242,10 +241,9 @@ class TestMeshTransmutation:
         tmpdir = tempfile.mkdtemp(prefix="yamc_test_dep_mesh_")
         arrow_path = os.path.join(tmpdir, "cube.arrow")
 
-        c2y = _CadMesher()
-        c2y.add_cadquery_object(assy, material_tags=["iron"])
-        c2y.mesh(tolerance=0.1, angular_tolerance=0.1)
-        c2y.to_arrow(arrow_path)
+        yamc.MeshGeometry.from_cadquery(
+            assy, {}, material_tags=["iron"], tolerance=0.1, angular_tolerance=0.1
+        ).to_arrow(arrow_path)
 
         iron = _make_iron()
         mesh_geom = yamc.MeshGeometry.from_arrow(arrow_path, {"iron": iron})

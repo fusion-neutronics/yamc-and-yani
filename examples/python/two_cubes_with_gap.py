@@ -14,7 +14,7 @@ Tallies:
   - RegularRectangularMesh covering the full geometry -- flux score (plotted)
 
 Requirements:
-    pip install yamc[cad]
+    pip install yamc cadquery
 """
 
 import cadquery as cq

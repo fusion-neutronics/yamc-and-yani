@@ -28,7 +28,7 @@ yamc with its CAD extra, and FEniCSx with PETSc. FEniCSx is not on PyPI yet;
 Linux, for Python 3.12 or newer and glibc 2.34 or newer (Ubuntu 22.04 on):
 
 ```bash
-pip install "yamc[cad]"
+pip install yamc cadquery
 pip install --extra-index-url https://shimwell.github.io/wheels mpich "fenics-dolfinx[petsc4py]"
 ```
 

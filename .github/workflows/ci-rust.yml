@@ -33,12 +33,13 @@ env:
   CARGO_NET_RETRY: 10
   # A staged nuclear-data release for scripts/fetch_test_fixtures.py to fetch
   # the test fixtures from instead of the one latest.json names: see the
-  # script. 2026-12-23 is ENDF/B-VIII.1 at format 3, which this build needs
-  # and latest.json does not name yet (#295). Pinned here rather than in the
-  # repository variable, which every branch reads, as builds that read only
-  # format 2 refuse it. Drop the pin once latest.json names a format-3
-  # release; the repository variable still wins when set.
-  YAMC_FIXTURES_RELEASE: ${{ vars.YAMC_FIXTURES_RELEASE || '2026-12-23' }}
+  # script. 2026-12-24 is ENDF/B-VIII.1 and IRDFF-II at format 3, built with
+  # #301's MT 3 sums, which this build needs and latest.json does not name yet
+  # (#295). Pinned here rather than in the repository variable, which every
+  # branch reads, as builds that read only format 2 refuse it. Drop the pin
+  # once latest.json names a format-3 release; the repository variable still
+  # wins when set.
+  YAMC_FIXTURES_RELEASE: ${{ vars.YAMC_FIXTURES_RELEASE || '2026-12-24' }}
 
 jobs:
   build_and_test:
@@ -111,16 +112,6 @@ jobs:
             Linux) echo "LD_LIBRARY_PATH=$libdir:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV" ;;
             macOS) echo "DYLD_FALLBACK_LIBRARY_PATH=$libdir:${DYLD_FALLBACK_LIBRARY_PATH:-}" >> "$GITHUB_ENV" ;;
           esac
-      # The converter's NJOY tests (yamc-convert's sections, completion,
-      # njoy_scratch and two_body_photon, and endf's NJOY probe) skip without
-      # `njoy` on PATH, and passed here for months having checked nothing. The
-      # wheel puts `njoy` on PATH on all three runners; the Test step's
-      # YAMC_REQUIRE_NJOY makes sure it stays there.
-      - name: Install NJOY
-        shell: bash
-        run: |
-          python -m pip install --extra-index-url https://shimwell.github.io/wheels njoy2016==2016.80.post8
-          command -v njoy
       - name: Lint
         # Formatting is the same on every OS, and on Windows rustfmt's argument
         # list (every file, as an absolute path under D:\a\yamc-and-yani\...)
@@ -171,9 +162,6 @@ jobs:
           # `/home/<user>`. crates/yamc/tests/fixture_cache_is_readable.rs is what
           # this switch arms.
           YAMC_REQUIRE_FIXTURES: "1"
-          # The same for NJOY, installed above: an NJOY test that finds none
-          # fails rather than skipping (yamc_test_cache::njoy_on_path).
-          YAMC_REQUIRE_NJOY: "1"
           # A pull request on Windows or macOS runs the `ci-pr` profile, which
           # leaves out the slow tests whose answer does not depend on the OS
           # (.config/nextest.toml lists them): Linux runs them on every pull

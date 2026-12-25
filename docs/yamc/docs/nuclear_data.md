@@ -609,10 +609,6 @@ yamc.generate_library("endf-b8.1", "/data/endf-b8.1-few",
 - ``nuclides``: nuclides and element symbols. The chain is always built whole.
 - ``temperatures``: in Kelvin, by default 250, 293.6, 600, 900, 1200 and 2500 K.
   The 0 K grid is always kept.
-- ``njoy_exec``: the NJOY to run. The default is the ``njoy`` the njoy2016
-  wheel (``pip install njoy2016 --index-url https://shimwell.github.io/wheels``)
-  installs beside this Python, then the one on PATH. FENDL needs the IAEA-NDS
-  fork, and the builder refuses any other for it.
 - ``downloads``: a folder of source archives fetched by hand, searched first.
 
 Running it again resumes: a folder finished for this release is kept and only
@@ -640,7 +636,9 @@ given ``parts``, ``nuclides`` or ``temperatures``), since no commit describes
 what it would write; commit the changes and rebuild to build a whole one.
 
 A full build is long, most of it NJOY: on a 32-core machine about 50 minutes
-for ENDF/B-VIII.1, 9 hours for JENDL-5 and a day or more for each TENDL.
+for ENDF/B-VIII.1, 9 hours for JENDL-5 and a day or more for each TENDL. NJOY
+is built in ([rustjoy](https://github.com/nuclidahq/rustjoy), a Rust port of
+NJOY2016 that writes the same tapes), so there is nothing to install.
 
 #### Converting single evaluations
 
@@ -652,7 +650,7 @@ your own or a patched evaluation. Each writes the same folders a library holds:
 # Transport data, through NJOY, with the evaluation's covariance sections.
 yamc.convert_neutron_transport(
     input_path="n-026_Fe_056.endf", output_dir="out/neutron",
-    njoy_exec="njoy", temperatures=[293.6, 600.0], covariance=True)
+    temperatures=[293.6, 600.0], covariance=True)
 
 # Cross sections only, for a rate collapse; from ENDF, or from ACE without NJOY.
 yamc.convert_neutron_xs(

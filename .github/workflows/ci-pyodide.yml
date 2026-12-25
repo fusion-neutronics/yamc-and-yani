@@ -76,12 +76,13 @@ env:
   PYODIDE_BUILD_VERSION: 0.39.1
   # A staged nuclear-data release for scripts/fetch_test_fixtures.py to fetch
   # the test fixtures from instead of the one latest.json names: see the
-  # script. 2026-12-23 is ENDF/B-VIII.1 at format 3, which this build needs
-  # and latest.json does not name yet (#295). Pinned here rather than in the
-  # repository variable, which every branch reads, as builds that read only
-  # format 2 refuse it. Drop the pin once latest.json names a format-3
-  # release; the repository variable still wins when set.
-  YAMC_FIXTURES_RELEASE: ${{ vars.YAMC_FIXTURES_RELEASE || '2026-12-23' }}
+  # script. 2026-12-24 is ENDF/B-VIII.1 and IRDFF-II at format 3, built with
+  # #301's MT 3 sums, which this build needs and latest.json does not name yet
+  # (#295). Pinned here rather than in the repository variable, which every
+  # branch reads, as builds that read only format 2 refuse it. Drop the pin
+  # once latest.json names a format-3 release; the repository variable still
+  # wins when set.
+  YAMC_FIXTURES_RELEASE: ${{ vars.YAMC_FIXTURES_RELEASE || '2026-12-24' }}
 
 jobs:
   pyodide_wheel:
@@ -152,8 +153,9 @@ jobs:
       - name: Generate THIRD-PARTY-LICENSES.html for the wheel
         run: cargo about generate about.hbs --all-features --locked -o "packages/$PROJECT/THIRD-PARTY-LICENSES.html"
 
-      # `--no-default-features` drops download-tls, and for yamc mesh,
-      # cad and gpu as well. Pyodide has no sockets, so downloads go through
+      # `--no-default-features` drops download-tls and gpu; yamc puts mesh
+      # and cad back, so CAD meshing (springrep) works in the browser too.
+      # Pyodide has no sockets, so downloads go through
       # the fetcher the host installs with `_core._set_data_fetcher` (one hook,
       # registered by yani-python for both wheels; in the pages, a helper
       # worker's concurrent fetch() calls, which the Python worker blocks on
@@ -162,7 +164,7 @@ jobs:
       - name: Build the wheel
         working-directory: packages/${{ matrix.project }}
         env:
-          MATURIN_PEP517_ARGS: --no-default-features
+          MATURIN_PEP517_ARGS: --no-default-features${{ matrix.project == 'yamc' && ' --features mesh,cad' || '' }}
         run: pyodide build -o dist
 
       # See `.cargo/config.toml`: pyodide-build's own rustflags are

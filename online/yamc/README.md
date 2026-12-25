@@ -47,8 +47,6 @@ opens that example; the yamc docs' "Run it online" buttons are such links.
 - **One thread.** Pyodide has no threads, so transport runs on one core, about
   2.5 times slower than one native thread. The examples are sized to take
   seconds.
-- **CSG geometry only.** Mesh geometry (`yamc.MeshGeometry`) says so with an
-  error; it needs `pip install yamc`.
 - **About 2 GB of memory for Python.** Roughly 100 nuclides of typical fusion
   materials fit.
 - **Nuclear data is downloaded per nuclide.** Light nuclides are mostly well

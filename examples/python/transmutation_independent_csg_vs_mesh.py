@@ -10,7 +10,7 @@ Builds the same 10 cm iron cube two ways:
            volume from the divergence theorem over surface triangles
 
 Requirements:
-    pip install yamc[cad] cadquery
+    pip install yamc cadquery
 
 Usage:
     python examples/python/transmutation_independent_csg_vs_mesh.py

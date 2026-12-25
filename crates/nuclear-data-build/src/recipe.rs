@@ -13,8 +13,6 @@
 //! of the base archive rather than re-cutting it: a file in a later archive
 //! replaces the file of the same name from an earlier one.
 
-use endf::njoy::Flavour;
-
 /// The part of a library a source file feeds, which is also the ENDF
 /// sublibrary its materials declare (NSUB in MF=1 MT=451).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -191,8 +189,6 @@ pub struct Recipe<'a> {
     /// The parts the published release carries, which is what a build makes
     /// unless asked for others.
     pub parts: &'static [Part],
-    /// The NJOY its neutron evaluations are processed with.
-    pub njoy: Flavour,
     /// The evaluations NJOY cannot process, as `"<particle>/<Name>"`. A full
     /// build without them is complete; one that converts any of them says
     /// the list has gone stale. Each recipe says why next to its list.
@@ -296,7 +292,6 @@ static RECIPES: &[Recipe<'static>] = &[
         keyword: "endf-b8.1",
         sources: ENDF_B8_1,
         parts: FULL,
-        njoy: Flavour::Upstream,
         unconvertible: &[],
         thermal: crate::thermal::ENDF_B8_1,
         // 15 GB without the thermal part, which adds its 0.5 GB archive,
@@ -315,7 +310,6 @@ static RECIPES: &[Recipe<'static>] = &[
             Part::Branching,
             Part::Thermal,
         ],
-        njoy: Flavour::Upstream,
         unconvertible: &[],
         thermal: crate::thermal::JEFF_4_0,
         // 15 GB without the thermal part, which adds its 1.5 GB archive,
@@ -326,7 +320,6 @@ static RECIPES: &[Recipe<'static>] = &[
         keyword: "jendl-5.0",
         sources: JENDL_5_0,
         parts: FULL,
-        njoy: Flavour::Upstream,
         // Every one of its 795 neutron evaluations converts.
         unconvertible: &[],
         thermal: crate::thermal::JENDL_5_0,
@@ -338,7 +331,6 @@ static RECIPES: &[Recipe<'static>] = &[
         keyword: "tendl-2025",
         sources: TENDL_2025,
         parts: TENDL_PARTS,
-        njoy: Flavour::Upstream,
         // PURR stops on both building the unresolved range's probability
         // tables ("bad value for nres or emin>emax, increase dmin", STOP
         // 77): their unresolved range has no resonances to average over, or
@@ -353,7 +345,6 @@ static RECIPES: &[Recipe<'static>] = &[
         keyword: "tendl-2017",
         sources: TENDL_2017,
         parts: TENDL_PARTS,
-        njoy: Flavour::Upstream,
         // HEATR stops on all twelve ("awp is zero for mt 16 particle 4006",
         // STOP 77). Eleven declare their MF=6 MT=16 (n,2n) products with
         // AWP=0 against a ZAP=0 placeholder, which sixbar cannot average;
@@ -388,7 +379,6 @@ static RECIPES: &[Recipe<'static>] = &[
             Part::Reactions,
             Part::Branching,
         ],
-        njoy: Flavour::IaeaFork,
         unconvertible: &[],
         thermal: &[],
         disk_bytes: 8 * GB,
@@ -399,7 +389,6 @@ static RECIPES: &[Recipe<'static>] = &[
         // A dosimetry file, whose release is the isomeric branching of its
         // isotopic evaluations, its levels as evaluated.
         parts: &[Part::Branching],
-        njoy: Flavour::Upstream,
         unconvertible: &[],
         thermal: &[],
         disk_bytes: GB,
@@ -410,7 +399,6 @@ static RECIPES: &[Recipe<'static>] = &[
         keyword: "ukdd-2012",
         sources: UKDD_2012,
         parts: &[Part::Decay],
-        njoy: Flavour::Upstream,
         unconvertible: &[],
         thermal: &[],
         // A 5.5 MB archive that unpacks to 52 MB.
@@ -420,7 +408,6 @@ static RECIPES: &[Recipe<'static>] = &[
         keyword: "ukdd-2020",
         sources: UKDD_2020,
         parts: &[Part::Decay],
-        njoy: Flavour::Upstream,
         unconvertible: &[],
         thermal: &[],
         // A 6.2 MB archive that unpacks to 56 MB.
@@ -430,7 +417,6 @@ static RECIPES: &[Recipe<'static>] = &[
         keyword: "ukfy-4.2",
         sources: UKFY_4_2,
         parts: &[Part::FissionYields],
-        njoy: Flavour::Upstream,
         unconvertible: &[],
         thermal: &[],
         // A 0.21 GB archive that unpacks to 1.56 GB, and about 0.53 GB of

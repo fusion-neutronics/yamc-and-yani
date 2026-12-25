@@ -28,6 +28,13 @@ pub enum MeshMode {
         /// The size field grid with target sizes and metric tensor data.
         size_field: Box<SizeField>,
     },
+    /// No refinement: the boundary and these interior UV points, triangulated as they are. For
+    /// a caller that places the points itself, as a grid at the spacing its surface needs.
+    /// They come back among the output's interior vertices, those the triangulation used first.
+    Steiner {
+        /// Points inside the face, clear of its boundary.
+        points: Vec<[f64; 2]>,
+    },
 }
 
 /// Input for meshing a single face.

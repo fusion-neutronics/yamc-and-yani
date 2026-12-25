@@ -81,8 +81,8 @@ by material they are all void, one colour.
 A ``MeshGeometry`` meshed from CAD plots the same way, and so does a CSG
 geometry with a CAD body filling one of its cells. A divertor-like cassette
 from CadQuery, alone and then placed in a lower port cut through the
-tokamak's wall layers under the plasma, as the fill of a CSG cell (needs
-``pip install "yamc[cad]"``):
+tokamak's wall layers under the plasma, as the fill of a CSG cell (built
+with CadQuery, ``pip install cadquery``):
 
 ```python
 import cadquery as cq

@@ -15,16 +15,14 @@ patched one, or a new one produced by a code such as TALYS.
 
 ## Installing
 
-yani, plus NJOY to reconstruct the resonances and Doppler broaden the
-evaluations. NJOY2016 is not on PyPI; [this wheel](https://github.com/shimwell/wheels)
-puts an `njoy` executable in the environment's `bin/`:
-
 ```bash
 pip install yani matplotlib
-pip install --extra-index-url https://shimwell.github.io/wheels njoy2016
 ```
 
-Any NJOY build works too. Pass its path to the converter as `njoy_exec`.
+NJOY, which reconstructs the resonances and Doppler broadens the evaluations,
+is built into yani ([rustjoy](https://github.com/nuclidahq/rustjoy), a Rust
+port of NJOY2016 that writes the same tapes), so there is nothing else to
+install.
 
 ## Download the evaluations
 

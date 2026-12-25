@@ -69,6 +69,7 @@ __all__ = [
     "SceneFaceOutput",
     "ScorePdf",
     "Sphere",
+    "SpringrepModel",
     "StatisticalChecks",
     "Surface",
     "SurvivalBiasing",
@@ -3463,7 +3464,9 @@ class MeshGeometry:
         Mesh a CadQuery assembly and return it as a geometry, ready for
         transport. No file is written; save it with :meth:`to_arrow` if wanted.
         
-        Needs the ``cad`` extra (``pip install "yamc[cad]"``).
+        cadquery writes the assembly to STEP, and from there it is read,
+        imprinted and meshed as :meth:`from_step` does. yamc does not import
+        cadquery itself: it is needed only to build the assembly.
         
         Args:
             assembly (cadquery.Assembly): The CAD, with named parts.
@@ -3500,9 +3503,8 @@ class MeshGeometry:
             tolerance (float | dict): Chordal deflection of the surface mesh
                 (*length_unit*), for every solid or a dict by material tag or 1-based
                 solid id; smaller makes more triangles on curved surfaces.
-                A surface two solids share takes the finer of their values,
-                and curved surfaces are moved off the CAD so each solid's mesh
-                encloses its CAD volume. Default 0.5 cm.
+                A surface two solids share takes the finer of their values.
+                Default 0.5 cm.
             angular_tolerance (float | dict): Angular deflection (radians), as
                 *tolerance*. Default 0.2.
             fidelity_check (bool): Refuse (``MeshFidelityError``) a mesh whose
@@ -3510,8 +3512,7 @@ class MeshGeometry:
                 are open or cross themselves. Default True.
             imprint (bool): Imprint the assembly first, so touching solids
                 share a surface (a conformal mesh). ``False`` meshes each solid
-                on its own, faster on a large assembly, and the mesh is tracked
-                discontinuously. Default True.
+                on its own, and the mesh is tracked discontinuously. Default True.
             contact_tolerance (float | None): With ``imprint=False``, the
                 distance (*length_unit*) within which solids count as touching. Defaults
                 to twice the largest deflection.
@@ -3520,7 +3521,6 @@ class MeshGeometry:
                 ``OverlappingSolidsError``, ``"smaller_wins"`` (with
                 ``imprint=False``) gives each overlap to the smaller solid,
                 ``"ignore"`` skips the check.
-            imprint_threads (int | "all"): Threads for imprinting. Default all.
             mesh_threads (int | "all"): Threads for meshing surfaces and tets.
                 Default all; the mesh is the same on any number.
         
@@ -3530,6 +3530,59 @@ class MeshGeometry:
             ...     materials={"breeder": breeder, "structure": steel},
             ...     tet_volumes=["breeder", "structure"],
             ...     target_edge_length=2.5,
+            ... )
+        """
+    @classmethod
+    def from_step(cls, step: str | os.PathLike[str] | bytes, materials: dict, *, material_tags: list[str] | str | None = None, tet_volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: float | dict[str, float] | None = None, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, boundary_tags: dict[str, list[int] | str] | None = None, length_unit: builtins.str = 'cm', **mesh_options: typing.Any) -> MeshGeometry:
+        r"""
+        Read, imprint and mesh a STEP file and return it as a geometry, ready
+        for transport.
+        
+        springrep, the CAD kernel built into yamc, reads the file and imprints
+        its solids so that touching solids share their contact faces (a
+        conformal mesh). yamc's mesher then meshes every face once from
+        springrep's geometry, and the mesh is checked for solids that overlap
+        and against the exact CAD. The file's own length unit is read from it.
+        
+        Args:
+            step (str | os.PathLike | bytes): The STEP file, or its contents.
+            materials (dict[str, Material]): Material of each volume, keyed by
+                its tag. A volume left out is void.
+            material_tags (list[str] | str): How each solid is tagged:
+                ``"step_names"`` (default) uses the name of the product holding
+                it, ``"step_instances"`` the name of the assembly instance that
+                places it, ``"step_materials"`` the material the file gives it,
+                or a list gives one tag per solid in file order.
+            tet_volumes (list[str] | None): As for :meth:`from_cadquery`.
+            target_edge_length (float | dict[str, float] | None): As for
+                :meth:`from_cadquery`.
+            implicit_complement_material (Material | None): As for
+                :meth:`from_arrow`.
+            graveyard_offset (float | None): As for :meth:`from_arrow`.
+            boundary_tags (dict[str, list[int] | str] | None): As for
+                :meth:`from_cadquery`.
+            length_unit (str): The unit of *target_edge_length*,
+                *graveyard_offset*, *tolerance* and *contact_tolerance*:
+                ``"mm"``, ``"cm"`` (default) or ``"m"``. The file's own lengths
+                are read in its unit.
+            tolerance (float | dict): As for :meth:`from_cadquery`.
+            angular_tolerance (float | dict): As for :meth:`from_cadquery`.
+            fidelity_check (bool): As for :meth:`from_cadquery`.
+            imprint (bool): As for :meth:`from_cadquery`.
+            contact_tolerance (float | None): As for :meth:`from_cadquery`.
+            overlaps (str): As for :meth:`from_cadquery`.
+            mesh_threads (int | "all"): As for :meth:`from_cadquery`.
+        
+        Raises:
+            ValueError: For a file springrep cannot read or a solid it refuses.
+            OverlappingSolidsError: For solids that share material.
+            MeshFidelityError: For a mesh far from the CAD.
+        
+        Examples:
+            >>> geometry = yamc.MeshGeometry.from_step(
+            ...     "reactor.step",
+            ...     materials={"breeder": breeder, "structure": steel},
+            ...     material_tags="step_materials",
             ... )
         """
     @classmethod
@@ -6208,6 +6261,68 @@ class ScorePdf:
         estimable.
         """
     def __repr__(self) -> builtins.str: ...
+
+@typing.final
+class SpringrepModel:
+    r"""
+    A STEP file read, tagged and (unless asked not to) imprinted by springrep, ready to mesh.
+    
+    Args:
+        step (bytes): The STEP file.
+        cm_per_file_mm (float): Centimetres per millimetre of the file, as read.
+        material_tags (str | list[str]): ``"step_names"`` tags each solid with the name of the
+            product holding it, ``"step_instances"`` with the name of the assembly instance that
+            places it, ``"step_materials"`` with the material the file gives it, and a list gives
+            one tag per solid in file order.
+        imprint (bool): Imprint the solids, so that touching solids share their contact faces.
+    
+    Raises:
+        ValueError: For a file springrep cannot read, a solid it refuses, tags that do not match
+            the solids, or an imprint that fails.
+    """
+    @property
+    def tags(self) -> builtins.list[builtins.str]:
+        r"""
+        The material tag of each solid, in solid id order.
+        """
+    def __new__(cls, step: bytes, cm_per_file_mm: builtins.float, material_tags: str | list[str], imprint: builtins.bool = True) -> SpringrepModel: ...
+    def mesh(self, tolerance: typing.Sequence[builtins.float], angular_tolerance: typing.Sequence[builtins.float], boundary_tags: dict[str, list[int] | str] | None = None, overlaps: builtins.str = 'error', contact_tolerance: typing.Optional[builtins.float] = None, fidelity_check: builtins.bool = True, threads: typing.Optional[builtins.int] = None, preserve_face_volumes: builtins.bool = True) -> dict:
+        r"""
+        Mesh every face once with yamm, check the mesh, and write it as Arrow.
+        
+        Each solid is meshed at its own chordal and angular deflection. A face two solids share
+        takes the finer of their values and an edge the finest of its faces', so the mesh stays
+        watertight. A solid whose curved faces end up at different values is held to a fiftieth
+        of 3V/A, so its own facets cannot sag through a thin wall, and takes the finest of those
+        values if thinner still. A face whose facets fold against its CAD surface is meshed again
+        at half its tolerances, up to four times.
+        
+        Args:
+            tolerance (list[float]): Chordal deflection of each solid, cm.
+            angular_tolerance (list[float]): Angular deflection of each solid, radians.
+            boundary_tags (dict[str, list[int] | str] | None): Boundary conditions by name, each
+                to 1-based surface ids or to ``"exterior"`` for the faces only one solid has.
+            overlaps (str): ``"error"`` and ``"smaller_wins"`` look for solids whose meshes
+                overlap deeper than their facetings explain (twice the larger deflection of the
+                two), or deeper than *contact_tolerance* when it is given; ``"smaller_wins"`` then
+                gives each overlap to the smaller solid of the pair. ``"ignore"`` skips the check.
+            contact_tolerance (float | None): For a model not imprinted, the distance (cm) within
+                which two solids count as touching. Defaults to twice the largest deflection.
+            fidelity_check (bool): Compare the mesh with the CAD and list what is far off.
+            threads (int | None): Threads for the meshing and its checks, or ``None`` for all.
+            preserve_face_volumes (bool): Move the vertices of each curved face and edge, by no
+                more than its deflection, so the face encloses its CAD volume. Off only to compare
+                against.
+        
+        Returns:
+            dict: ``overlaps`` (``(solid_a, solid_b, depth_cm, exposure)``, 1-based, deeper than
+            allowed), ``smaller_wins`` (``(low, high)`` pairs, ``high`` taking the overlap) with
+            ``smaller_wins_lines``, ``problems`` (what the fidelity check found),
+            ``contact_tolerance`` (cm, for a model not imprinted), ``folds_refined`` (faces meshed
+            again), ``face_volumes`` (what keeping the face volumes did, or None when it was off)
+            and ``arrow``, the mesh as Arrow IPC bytes, or None when solids overlap and
+            ``overlaps`` is ``"error"``.
+        """
 
 @typing.final
 class StatisticalChecks:
@@ -10974,7 +11089,7 @@ def convert_branching(neutron_files: typing.Sequence[builtins.str], decay_files:
         earlier conversion left there.
     """
 
-def convert_neutron_transport(input_path: builtins.str, output_dir: builtins.str, njoy_exec: builtins.str = 'njoy', temperatures: typing.Optional[typing.Sequence[builtins.float]] = None, library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, covariance: builtins.bool = False) -> builtins.str:
+def convert_neutron_transport(input_path: builtins.str, output_dir: builtins.str, temperatures: typing.Optional[typing.Sequence[builtins.float]] = None, library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, covariance: builtins.bool = False) -> builtins.str:
     r"""
     Convert an ENDF evaluation into the full neutron transport data set.
     
@@ -10992,13 +11107,10 @@ def convert_neutron_transport(input_path: builtins.str, output_dir: builtins.str
     input_path : str
         Path to the ENDF evaluation.
     output_dir : str
-        Directory to write ``{Nuclide}.arrow/`` into. NJOY also works in a
-        hidden directory here, so this disk needs room for its tapes; the
-        directory is removed when the conversion ends.
-    njoy_exec : str
-        The NJOY executable. FENDL needs the IAEA-NDS fork; upstream NJOY does
-        not reproduce the official release, and both builds succeed, so the
-        wrong choice is quiet.
+        Directory to write ``{Nuclide}.arrow/`` into. NJOY's tapes go in a
+        hidden directory here, so this disk needs room for them; the directory
+        is removed when the conversion ends. NJOY is built in (rustjoy), so
+        there is nothing to install.
     temperatures : list[float], optional
         Temperatures in Kelvin. Defaults to NJOY's own default.
     library, data_version, created_utc
@@ -11019,7 +11131,7 @@ def convert_neutron_transport(input_path: builtins.str, output_dir: builtins.str
         Path to the directory written.
     """
 
-def convert_neutron_xs(input_path: builtins.str, output_dir: builtins.str, source_format: builtins.str = 'endf', njoy_exec: builtins.str = 'njoy', temperatures: typing.Optional[typing.Sequence[builtins.float]] = None, library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, covariance: builtins.bool = False) -> builtins.str:
+def convert_neutron_xs(input_path: builtins.str, output_dir: builtins.str, source_format: builtins.str = 'endf', temperatures: typing.Optional[typing.Sequence[builtins.float]] = None, library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, covariance: builtins.bool = False) -> builtins.str:
     r"""
     Convert an evaluation into the cross-section data an activation
     calculation reads.
@@ -11037,19 +11149,16 @@ def convert_neutron_xs(input_path: builtins.str, output_dir: builtins.str, sourc
         An ENDF evaluation, or an ACE table when ``source_format="ace"``.
     output_dir : str
         Directory to write ``{nuclide}.arrow/`` into. With
-        ``source_format="endf"``, NJOY also works in a hidden directory here,
-        so this disk needs room for its tapes; the directory is removed when
-        the conversion ends.
+        ``source_format="endf"``, NJOY's tapes go in a hidden directory here,
+        so this disk needs room for them; the directory is removed when the
+        conversion ends.
     source_format : {"endf", "ace"}
         ``"endf"`` runs NJOY to reconstruct resonances and Doppler broaden,
         which is the documented route and the only one that can reach an
-        arbitrary temperature. ``"ace"`` reads a table you already have and
-        needs no NJOY, at the cost of being stuck with the temperature it was
-        processed at.
-    njoy_exec : str, optional
-        The NJOY executable, for ``source_format="endf"``. Note that FENDL is
-        processed with the IAEA-NDS fork and upstream NJOY does not reproduce
-        the official release; both builds succeed, so the wrong choice is quiet.
+        arbitrary temperature. NJOY is built in (rustjoy, a Rust port of
+        NJOY2016 that writes the same tapes), so there is nothing to install.
+        ``"ace"`` reads a table you already have, at the cost of being stuck
+        with the temperature it was processed at.
     temperatures : list[float], optional
         Temperatures in Kelvin. Defaults to NJOY's own default. Ignored for
         ``source_format="ace"``.
@@ -11322,7 +11431,7 @@ def enriched(fraction: builtins.float, *, target: builtins.str, percent: builtin
         Enriched: An enrichment specification.
     """
 
-def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing.Optional[typing.Sequence[builtins.str]] = None, nuclides: typing.Optional[typing.Sequence[builtins.str]] = None, temperatures: typing.Optional[typing.Sequence[builtins.float]] = None, njoy_exec: typing.Optional[builtins.str] = None, downloads: typing.Optional[builtins.str] = None, carry: typing.Optional[builtins.str] = None) -> dict:
+def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing.Optional[typing.Sequence[builtins.str]] = None, nuclides: typing.Optional[typing.Sequence[builtins.str]] = None, temperatures: typing.Optional[typing.Sequence[builtins.float]] = None, downloads: typing.Optional[builtins.str] = None, carry: typing.Optional[builtins.str] = None) -> dict:
     r"""
     Build a whole nuclear-data library from its evaluated sources into a folder.
     
@@ -11399,10 +11508,6 @@ def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing
     temperatures : list of float, optional
         Neutron temperatures in Kelvin. The default is 250, 293.6, 600, 900, 1200
         and 2500 K. The 0 K grid is always kept.
-    njoy_exec : str, optional
-        The NJOY executable. The default is the ``njoy`` installed beside this
-        Python (``pip install njoy2016``), then the one on PATH. FENDL needs the
-        IAEA-NDS fork of NJOY, and a refusal says how to build it.
     downloads : str, optional
         A folder of source archives fetched by hand, searched first.
     carry : str, optional
@@ -11422,7 +11527,8 @@ def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing
         ``"<particle>/<Name>"`` keys), ``not_converted`` (the evaluations the
         library's recipe declares NJOY cannot process, with the reason each
         failed), ``stale_declarations`` (declared ones that converted after all),
-        ``njoy`` (the NJOY version used, or ``None``), ``chain_nuclides``,
+        ``njoy`` (what processed the neutron and thermal data, or ``None``:
+        NJOY is built in, as rustjoy), ``chain_nuclides``,
         ``manifest_sha256``, ``file_count`` and ``total_bytes``.
     
     Raises
@@ -11431,8 +11537,8 @@ def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing
         An unknown keyword or part, or bad temperatures.
     RuntimeError
         The build cannot start (an extension compiled from uncommitted changes
-        asked for a whole library, the folder or another build in it, the NJOY,
-        the disk space, or source files that need a browser), or did not
+        asked for a whole library, the folder or another build in it, the disk
+        space, or source files that need a browser), or did not
         finish: evaluations that failed and are not declared, a gate that
         failed, or Ctrl-C. Nothing finished is lost, and running again retries
         only what is left. Each failed evaluation's reason is in

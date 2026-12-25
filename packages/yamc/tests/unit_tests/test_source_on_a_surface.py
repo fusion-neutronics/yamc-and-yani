@@ -75,16 +75,14 @@ def test_a_source_on_a_csg_surface_starts_where_each_particle_heads():
 
 def test_a_source_on_a_shared_mesh_face_starts_where_each_particle_heads(tmp_path):
     cq = pytest.importorskip("cadquery")
-    from yamc.cad.mesher import _CadMesher
 
     assembly = cq.Assembly()
     assembly.add(cq.Workplane().box(10, 10, 10).translate((-5, 0, 0)), name="light")
     assembly.add(cq.Workplane().box(10, 10, 10).translate((5, 0, 0)), name="heavy")
-    c2y = _CadMesher()
-    c2y.add_cadquery_object(assembly, material_tags=["light", "heavy"])
-    c2y.mesh()
     path = os.path.join(tmp_path, "boxes.arrow")
-    c2y.to_arrow(path)
+    yamc.MeshGeometry.from_cadquery(
+        assembly, {}, material_tags=["light", "heavy"]
+    ).to_arrow(path)
 
     def fluxes(x):
         materials = _materials()

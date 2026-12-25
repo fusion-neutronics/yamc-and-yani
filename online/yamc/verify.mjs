@@ -374,8 +374,8 @@ try {
   check((await status()).startsWith("Failed"), "status says Failed");
   check(await page.isVisible('[data-panel="output"]'), "a failed run lands on the Output tab");
 
-  out = await runCode("import yamc\nyamc.MeshGeometry('blanket.vtk')\n");
-  check(out.includes("CSG geometry only"), "mesh geometry says the browser is CSG only", out);
+  out = await runCode("import yamc\nyamc.MeshGeometry.from_step(b'not a STEP file', {})\n");
+  check(out.includes("not an ISO-10303-21 file"), "mesh geometry reads STEP in the browser", out);
 
   out = await runCode("def f(:\n  pass\n");
   check(out.includes("SyntaxError"), "a syntax error is reported", out);

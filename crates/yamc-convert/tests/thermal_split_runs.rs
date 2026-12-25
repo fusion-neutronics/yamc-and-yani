@@ -4,8 +4,6 @@
 //! Zr in ZrH (ENDF/B-VIII.0) has eight temperatures and a mixed elastic
 //! part, so three runs take three, three and two of them, and the incoherent
 //! elastic grids THERMR writes are split with them.
-//!
-//! Needs NJOY, so it announces a loud skip rather than passing without it.
 
 use std::path::{Path, PathBuf};
 
@@ -37,9 +35,6 @@ fn files(dir: &Path) -> Vec<(String, Vec<u8>)> {
 
 #[test]
 fn split_njoy_runs_make_the_table_one_run_makes() {
-    if !yamc_test_cache::njoy_on_path() {
-        return;
-    }
     let tmp = tempfile::tempdir().expect("tempdir");
     let thermal = unpack(ZR_IN_ZRH, &tmp.path().join("tsl-ZrinZrH.endf"));
     let neutron = unpack(ZR90, &tmp.path().join("n-040_Zr_090.endf"));
@@ -52,7 +47,7 @@ fn split_njoy_runs_make_the_table_one_run_makes() {
             zaids: &[40090],
             ace_name: "zrzrh",
             nmix: 1,
-            njoy_exec: "njoy",
+            threads: 1,
             runs,
         };
         let out = tmp.path().join(format!("runs-{runs}"));

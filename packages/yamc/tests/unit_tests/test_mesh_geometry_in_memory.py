@@ -85,7 +85,6 @@ def test_tet_volumes_sum_to_each_volume():
 
 def test_cad_mesh_goes_to_transport_without_a_file(tmp_path):
     cq = pytest.importorskip("cadquery")
-    from yamc.cad.mesher import _CadMesher
 
     assembly = cq.Assembly()
     assembly.add(cq.Workplane("XY").box(2, 2, 2), name="block")
@@ -103,12 +102,6 @@ def test_cad_mesh_goes_to_transport_without_a_file(tmp_path):
     assert sum(mesh.tet_volumes) == pytest.approx(8.0, rel=1e-9)
     assert set(mesh.tet_volume_names) == {"block"}
 
-    # the same mesh _CadMesher writes to a file
-    mesher = _CadMesher()
-    mesher.add_cadquery_object(assembly, material_tags=["block"])
-    mesher.mesh(tet_volumes=["block"], target_edge_length=0.5, tolerance=0.1)
-    mesher.to_arrow(tmp_path / "block.arrow")
-    assert mesh.to_arrow() == (tmp_path / "block.arrow").read_bytes()
 
     results = yamc.Model(
         geometry=mesh,

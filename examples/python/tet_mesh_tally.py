@@ -5,7 +5,7 @@ Pipeline: CadQuery (geometry) -> MeshGeometry.from_cadquery (surfaces, plus
           tets in the fuel) -> transport + tet tally -> VTKHDF (ParaView)
 
 Requirements:
-    pip install "yamc[cad]"
+    pip install yamc cadquery
 """
 
 import tempfile

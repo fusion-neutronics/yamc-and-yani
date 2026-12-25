@@ -9,10 +9,10 @@ Timed, because nothing else is observable from Python: a conversion runs in a
 worker thread while this one keeps reading the clock, and the readings must not
 stop for the length of the conversion. The fixtures convert in milliseconds,
 too short to time, so another process holds each call inside Rust for `HOLD`
-seconds whatever the machine: NJOY is a shell script that sleeps, and every
-other input is a pipe that a second process fills `HOLD` seconds after the
-converter opens it. Both need POSIX, so Windows skips this file; the bindings
-it guards are the same on every platform.
+seconds whatever the machine: every input is a pipe that a second process
+fills `HOLD` seconds after the converter opens it. That needs POSIX, so
+Windows skips this file; the bindings it guards are the same on every
+platform.
 """
 
 import lzma
@@ -31,7 +31,7 @@ import pytest
 import yamc
 
 pytestmark = pytest.mark.skipif(
-    sys.platform == "win32", reason="the stand-ins are a POSIX pipe and a shell script"
+    sys.platform == "win32", reason="the stand-in is a POSIX pipe"
 )
 
 FIXTURES = Path(__file__).resolve().parents[3] / "crates" / "endf" / "fixtures"
@@ -47,7 +47,9 @@ HOLD = 0.3
 #: reopened at once, the pipe would hand it the file again.
 FEED = 'while :; do { sleep "$3"; cat "$1"; } > "$2"; sleep 1; done'
 
-FE56 = "n-026_Fe_056_trimmed.endf.xz"
+#: NJOY processes it in about a second. (The trimmed Fe56 fixture is cut too
+#: far for NJOY: RECONR stops on its MT 4.)
+LI6 = "n-003_Li_006_trimmed.endf.xz"
 NB93 = "n-041_Nb_093_tendl2017_trimmed.endf.xz"
 NB_DECAY = [
     "dec-041_Nb_092.endf.xz",
@@ -84,15 +86,10 @@ def held(tmp_path):
         path.write_text("\n".join(lines))
         return str(path)
 
-    njoy = tmp_path / "njoy"
-    njoy.write_text(f"#!/bin/sh\ncat > /dev/null\nsleep {HOLD}\nexit 1\n")
-    njoy.chmod(0o755)
-
     yield SimpleNamespace(
         plain=plain,
         late=late,
         photonuclear=photonuclear,
-        njoy=str(njoy),
         out=str(tmp_path / "out"),
     )
     for writer in writers:
@@ -100,25 +97,15 @@ def held(tmp_path):
         writer.wait()
 
 
-def _in_njoy(convert):
-    """The stand-in NJOY exits 1 once it has slept, and the conversion says so."""
-
-    def run():
-        with pytest.raises(RuntimeError, match="NJOY exited"):
-            convert()
-
-    return run
-
-
 #: Each binding in crates/yani-python/src/convert.rs, as a call held up by a
 #: stand-in; a binding added there belongs here too. Built on the main thread,
 #: so the worker only converts.
 CASES = {
-    "convert_neutron_xs": lambda h: _in_njoy(
-        partial(yamc.convert_neutron_xs, h.plain(FE56), h.out, njoy_exec=h.njoy)
+    "convert_neutron_xs": lambda h: partial(
+        yamc.convert_neutron_xs, h.late(h.plain(LI6)), h.out
     ),
-    "convert_neutron_transport": lambda h: _in_njoy(
-        partial(yamc.convert_neutron_transport, h.plain(FE56), h.out, njoy_exec=h.njoy)
+    "convert_neutron_transport": lambda h: partial(
+        yamc.convert_neutron_transport, h.late(h.plain(LI6)), h.out
     ),
     "convert_transmutation": lambda h: partial(
         yamc.convert_transmutation,

@@ -21,7 +21,7 @@ To install, make sure you have [pip installed](https://pip.pypa.io/en/stable/ins
 pip install yamc
 ```
 
-This installs the core YAMC transport solver with multi-threading support (via Rayon). MPI is not required.
+This installs the YAMC transport solver with multi-threading support (via Rayon), and CAD meshing: ``MeshGeometry.from_step`` and ``MeshGeometry.from_cadquery`` read, imprint and mesh CAD with springrep, built in. CadQuery is needed only to build an assembly in Python (``pip install cadquery``). MPI is not required.
 
 ### Optional extras
 
@@ -29,19 +29,11 @@ YAMC provides optional extras for additional functionality:
 
 | Extra | Install command | What it adds |
 |-------|----------------|--------------|
-| cad | `pip install "yamc[cad]"` | CAD meshing pipeline, surface and tetrahedral (requires cadquery) |
 | pandas | `pip install "yamc[pandas]"` | pandas DataFrame export of tally results |
 | polars | `pip install "yamc[polars]"` | polars DataFrame export of tally results |
 | xarray | `pip install "yamc[xarray]"` | xarray (labelled N-D array) export of tally results |
-| all | `pip install "yamc[all]"` | cad and viz (does not include pandas, polars or xarray) |
 
-Extras combine, as in `pip install "yamc[all,pandas]"`. The quotes stop shells such as zsh, the default on macOS, from reading the square brackets as a file name pattern.
-
-To install the CAD-to-mesh-to-transport pipeline and the visualization export together:
-
-```bash
-pip install "yamc[all]"
-```
+Extras combine, as in `pip install "yamc[pandas,xarray]"`. The quotes stop shells such as zsh, the default on macOS, from reading the square brackets as a file name pattern.
 
 ### Virtual Environment (Recommended)
 
@@ -50,7 +42,7 @@ Further instructions are in the [Python docs](https://packaging.python.org/en/la
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-pip install "yamc[all]"
+pip install yamc
 ```
 
 ### Install the development version
@@ -66,7 +58,7 @@ To work on the code, clone the repository and install it in editable mode instea
 ```bash
 git clone https://github.com/fusion-neutronics/yamc-and-yani.git
 cd yamc-and-yani
-pip install -e "packages/yamc[all]"
+pip install -e packages/yamc
 ```
 
 ### Check which build is installed
@@ -175,7 +167,7 @@ FROM python:3.11-slim
 RUN apt-get update && apt-get install -y --no-install-recommends libgl1 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install "yamc[all]"
+RUN pip install yamc
 
 WORKDIR /workspace
 CMD ["python"]
