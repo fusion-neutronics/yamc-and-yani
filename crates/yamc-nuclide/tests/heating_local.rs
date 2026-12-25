@@ -44,7 +44,7 @@ fn capture_photons(nuclide: &Nuclide, e: f64) -> f64 {
 }
 
 /// W184's thermal capture spectrum is one coarse lin-lin bin holding 90% of
-/// the probability, where the HEATR tape the row used to be read from gave
+/// the probability, where NJOY's HEATR tape gives
 /// 2.115 MeV per capture. Built from the photon data it is 5.429 MeV, what a
 /// coupled run's photons deposit (5.428 +- 0.024 MeV per absorption in a
 /// large W184 sphere). W186 the same way (4.086 on the tape).

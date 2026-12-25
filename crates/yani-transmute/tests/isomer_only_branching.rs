@@ -3,10 +3,10 @@
 //!
 //! ENDF/B-VIII.1 gives In115 (n,gamma) as one MF=9 yield to In116_m1 (a flat
 //! 0.79) and In115 (n,2n) as one MF=10 partial to In114_m1. The base chain
-//! carries each ground state at 1.0 and the isomer is grafted at 0.0. The fold
-//! used to normalize over the listed states and then re-partition only the
-//! mass they carried, which for a grafted isomer is none, so In115 capture
-//! never made In116_m1, the standard activation-foil product.
+//! carries each ground state at 1.0 and the isomer is grafted at 0.0. A fold
+//! that normalized over the listed states and then re-partitioned only the
+//! mass they carry, which for a grafted isomer is none, would never make
+//! In116_m1, the standard activation-foil product, from In115 capture.
 //!
 //! The synthetic case always runs and checks the split exactly, in what
 //! `get_isomeric_branching` reports and in the inventory. The ENDF/B-VIII.1
@@ -14,7 +14,7 @@
 //! `scripts/fetch_test_fixtures.py` fetches, and self-skip on a machine that
 //! has not run it. Their branching rows are
 //! `tests/fixtures/endf-b8.1-branching-In115-Mo92`, the In115 and Mo92 rows of
-//! ENDF/B-VIII.1's `branching.arrow` as the converter writes it now, with the
+//! ENDF/B-VIII.1's `branching.arrow` as the converter writes it, with the
 //! facts saying each list gives its isomer alone: the published subsection
 //! predates those facts, and the rule refuses a list without them.
 

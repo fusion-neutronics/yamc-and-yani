@@ -1930,9 +1930,9 @@ pub(crate) fn half_life_candidates(
 /// Each is `T` times a lognormal multiplier with mean 1 and variance
 /// `(sigma / T)^2`, so the draws have the evaluation's mean and standard
 /// deviation exactly and are always positive. `T + sigma z` floored at zero
-/// did neither once the sigma was a large share of `T`: JENDL-5.0 states 120
-/// half-lives with a sigma above half of the value and 31 above all of it,
-/// and every floored draw pulled the mean up.
+/// would do neither once the sigma is a large share of `T`: JENDL-5.0 states
+/// 120 half-lives with a sigma above half of the value and 31 above all of
+/// it, and every floored draw pulls the mean up.
 ///
 /// Keyed on the name, like the cross sections, so a nuclide draws the same
 /// half-life in every spectrum and every material of a run: one evaluation is

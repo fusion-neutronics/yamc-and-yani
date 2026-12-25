@@ -277,7 +277,7 @@ class TestDoseCoefficientsParticle:
         assert tally.particle is None
 
     def test_neutron_dose_ignores_secondary_photons(self):
-        """In a coupled run a neutron dose tally without ``particle=`` used to
+        """In a coupled run a neutron dose tally without ``particle=`` must not
         apply the neutron curve to the secondary photons as well."""
         material = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
         material.read_nuclear_data({"Fe56": "tests/Fe56.arrow"}, photon_data={"Fe": "tests/Fe.arrow"})

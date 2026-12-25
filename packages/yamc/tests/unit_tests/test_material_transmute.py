@@ -243,10 +243,10 @@ def test_transmute_does_not_require_the_transmutable_flag():
 def test_transmute_returns_results_carrying_per_edge_rates():
     """``transmute()`` hands back the object whose methods it advertises.
 
-    ``get_reaction_rates`` was registered and documented on the yani wheel but
-    had no producer there: the only thing that built a ``TransmutationResults``
-    was ``Model.simulate_transmutation``, and ``Model`` is yamc-only. This is
-    the transport-free entry point reaching the same quantity.
+    ``get_reaction_rates`` needs a producer on the yani wheel too, where
+    ``Model.simulate_transmutation`` does not exist, since ``Model`` is
+    yamc-only. This is the transport-free entry point reaching the same
+    quantity.
     """
     iron = _make_iron()
     results = iron.transmute(

@@ -1,7 +1,7 @@
 // The Python worker's network, for the requests it makes in batches.
 //
 // The Python worker cannot await anything during a run: yamc's downloader is
-// blocking Rust, so its requests used to be synchronous XMLHttpRequests made
+// blocking Rust, so on its own each request is a synchronous XMLHttpRequest,
 // one after another, a round trip each. When the downloader has a batch of
 // independent requests it hands all of them to this worker and blocks on
 // `Atomics.wait`; this worker fetches them concurrently with ordinary async

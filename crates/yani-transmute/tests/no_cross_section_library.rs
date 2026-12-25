@@ -2,9 +2,9 @@
 //! refused, naming the setting, rather than solved as pure decay.
 //!
 //! The material's own nuclides with no cross sections cannot activate at all,
-//! and before this the solve returned the decay of an unirradiated material,
-//! zero activity, without a word. In a file of its own because it needs the
-//! global configuration empty, which a test sharing a binary with one that
+//! and a solve would return the decay of an unirradiated material, zero
+//! activity, without a word. In a file of its own because it needs the global
+//! configuration empty, which a test sharing a binary with one that
 //! configures it could not rely on.
 
 use std::collections::HashMap;

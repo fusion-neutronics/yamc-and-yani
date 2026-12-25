@@ -1,9 +1,9 @@
 """Integration tests for virtual-overlay tallies (the ``response=`` argument).
 
-``response=`` replaced the old ``mode="microscopic"`` flag:
+What ``response=`` accepts:
 
   * ``response="Fe56"`` / ``response=["Fe56", ...]`` -- microscopic cross
-    sections (barns) at unit density; one bin per nuclide (the old overlay).
+    sections (barns) at unit density; one bin per nuclide.
   * ``response=<Material>`` -- the material's *macroscopic* response, weighting
     each nuclide's microscopic XS by its real atom density; one combined bin.
 """
@@ -138,7 +138,7 @@ def test_overlay_flux_is_refused():
     """`response=` on a flux score is refused at construction.
 
     A response is applied by folding the overlay's microscopic cross section
-    into the score, and flux has none, so the tally used to return plain flux
+    into the score, and flux has none, so the tally would return plain flux
     with the response silently dropped. Score flux in its own tally instead.
     """
     with pytest.raises(ValueError, match="cannot apply to the 'flux' score"):
@@ -297,8 +297,8 @@ def test_overlay_without_resolvable_data_raises():
     """Unresolvable overlay data must raise, not warn and score plain values.
 
     The overlay nuclides' data comes from the global configuration, not from the
-    cell materials, so a run whose global config cannot resolve them used to
-    print a ``[WARNING]`` and then score the un-responded quantity.
+    cell materials, so a run whose global config cannot resolve them would
+    otherwise score the un-responded quantity.
     """
     saved = yamc.neutron_cross_section_data
     yamc.neutron_cross_section_data = {}

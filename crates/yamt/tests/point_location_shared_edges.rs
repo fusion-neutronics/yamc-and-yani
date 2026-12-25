@@ -95,12 +95,12 @@ fn a_point_just_off_a_symmetry_plane_is_put_in_the_volume_it_is_in() {
     // Where yamc reads the cell of a particle born at (600, 0, 0): 1e-10 cm
     // along its flight. With a small y component of flight the point is
     // 1e-11 to 1e-16 cm off the plane y = 0, and a ray along +z from it runs
-    // that close to the edges along the zeta = 0 grid line, and within
-    // 1e-10 cm of the vertices on it. Parity first counted along +z, and that
-    // ray slipped between the facets of the inner torus at 64 of these
-    // points, which were then put between the tori. The rays now cast from
-    // them keep clear of those edges, and an edge a ray does run that close
-    // to is passed over (see the parity tests in point_in_volume.rs).
+    // that close to the edges along the zeta = 0 grid line, and within 1e-10
+    // cm of the vertices on it. Parity counted along +z would put 64 of these
+    // points between the tori, that ray slipping between the facets of the
+    // inner torus. The rays cast from them keep clear of those edges, and an
+    // edge a ray does run that close to is passed over (see the parity tests
+    // in point_in_volume.rs).
     let geom = nested_tori();
     let mut points = Vec::new();
     for k in 11..=16 {
@@ -298,10 +298,10 @@ fn two_boxes(axis: usize) -> MeshGeometry {
 #[test]
 fn a_point_a_hair_off_a_shared_face_is_put_on_its_side_of_it() {
     // Where a particle born on the face is read, 1e-10 cm along its flight:
-    // closer to the face than that when the flight is not square to it. A
-    // ray from A crossing the face that close used to be passed over, so A
-    // did not claim the point, and B, whose bounding box it is outside, was
-    // never asked: the point was put in the implicit complement.
+    // closer to the face than that when the flight is not square to it.
+    // Were a ray from A crossing the face that close passed over, A would
+    // not claim the point, and B, whose bounding box it is outside, would
+    // never be asked: the point would be put in the implicit complement.
     for axis in 0..3 {
         let geom = two_boxes(axis);
         for gap in [1e-13, 1e-12, 1e-11, 5e-11] {

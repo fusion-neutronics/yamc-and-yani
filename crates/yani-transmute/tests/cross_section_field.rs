@@ -383,11 +383,11 @@ fn a_schedule_split_over_two_copies_of_a_spectrum_attributes_the_same() {
 
 /// ENDF/B-VIII.1 W186's MF=33 cells are not PSD as evaluated: a cell is
 /// stated at zero variance with a covariance to others. Clipping the
-/// negative eigenvalues that gives sampled (n,3n) under a fusion spectrum at
-/// a relative sigma of 4.47% against the 4.32% its fold states. The repair
-/// now holds that cell, which has no correlation to keep, and keeps every
-/// other cell's sigma, and the channel is sampled at its evaluated sigma
-/// within sampling error. Skipped where the evaluation is not cached.
+/// negative eigenvalues that gives would sample (n,3n) under a fusion
+/// spectrum at a relative sigma of 4.47% against the 4.32% its fold states.
+/// The repair holds that cell, which has no correlation to keep, and keeps
+/// every other cell's sigma, and the channel is sampled at its evaluated
+/// sigma within sampling error. Skipped where the evaluation is not cached.
 #[test]
 fn w186_n3n_is_sampled_at_its_evaluated_sigma() {
     let dir = yamc_test_cache::root().join("endf-b8.1-W186.arrow");

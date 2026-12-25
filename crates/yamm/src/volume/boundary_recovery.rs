@@ -27,9 +27,8 @@ use super::predicates3d::{in_sphere, orient_3d, orient_3d_sos};
 // Counts how often the O(#tets) crossing-scan FALLBACKS actually fire during
 // segment recovery (the primary path is `first_obstruction`, O(degree)). Reported
 // under YAMM_CARVE_DBG; the counter increments are unconditional but negligible.
-// These confirmed the fallbacks fire ~0× on the casing - i.e. they are NOT the
-// O(#tets) bottleneck (that was `lawson_restore`, since fixed). Kept for the
-// ongoing near-tangent / perf work.
+// On the casing the fallbacks fire ~0×, i.e. they are NOT the O(#tets) bottleneck
+// there.
 static FALLBACK_FSCP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static FALLBACK_FSCP_INCL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static FINDDIR_BOUNDARY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -584,7 +583,7 @@ fn first_segment_crossing_point(tets: &Delaunay3D, a: usize, b: usize) -> Option
 
 /// Fraction of the segment length within which a crossing counts as GRAZING
 /// an endpoint (rejected by the Steiner filter: splitting essentially at an
-/// endpoint spawns a sliver whose faces are grazed again - the historical
+/// endpoint spawns a sliver whose faces are grazed again - a
 /// non-terminating cascade). Shared by the rejection filter and the
 /// past-the-graze rescan below so they can never disagree.
 const GRAZE_T_BAND: f64 = 1e-2;
@@ -596,7 +595,7 @@ const GRAZE_T_BAND: f64 = 1e-2;
 /// endpoint and gets rejected - but the chord crosses many more faces, and
 /// splitting at the first non-grazing one is exactly as conformal and
 /// productive (it removes that crossing). O(#tets); only runs after the
-/// normal pick was rejected, i.e. on the previously-unproductive branch.
+/// normal pick was rejected.
 fn first_segment_crossing_point_past_graze(
     tets: &Delaunay3D,
     a: usize,
@@ -2683,8 +2682,8 @@ enum Obstruction {
 /// endpoint-incident tets - this
 /// examines the tets touching `a`. For a SHORT missing segment the obstruction
 /// is the face shared between an `a`-incident tet and a `b`-incident tet; both
-/// were invisible to the old skip-endpoint scans (the dominant "none" class
-/// identified in the diagnosis).
+/// are invisible to a scan that skips endpoint-incident tets, and this is the
+/// dominant class of segment for which such a scan finds no obstruction.
 ///
 /// The ray a→b enters exactly one finite `a`-incident tet through the solid
 /// angle at `a` subtended by that tet's face opposite `a`. We find it by
@@ -2713,7 +2712,7 @@ fn first_obstruction(tets: &Delaunay3D, a: usize, b: usize) -> Obstruction {
     // angle at `a` subtended by that tet's opposite face. Examining the whole
     // star - endpoint-incident tets included - is the whole point: the
     // obstruction face of a SHORT segment is shared between an `a`-incident tet
-    // and a `b`-incident tet, which the old skip-endpoint scans missed. The
+    // and a `b`-incident tet, which a scan that skips endpoint tets misses. The
     // star is small, so this is cheap, and it never dead-ends on a hull tet.
     //
     // For a finite tet (a, p, q, r) oriented so orient_3d(a,p,q,r) > 0, the exit
@@ -2989,7 +2988,7 @@ fn edge_segment_crossing_point(
 /// Returns true if the edge was successfully recovered.
 pub fn recover_edge_by_flips(tets: &mut Delaunay3D, a: usize, b: usize) -> bool {
     // Unprotected entry point (tests / external callers): no other boundary
-    // elements are protected - identical to the historical behaviour.
+    // elements are protected.
     let empty_s = HashSet::default();
     let empty_f = HashSet::default();
     recover_edge_by_flips_protected(tets, a, b, &empty_s, &empty_f)
@@ -3027,10 +3026,9 @@ pub fn recover_edge_by_flips_protected(
 /// chain of `d` collinear vertices costs O(2^d) invocations - effectively
 /// unbounded, and a stack-overflow risk as well as a time one. Measured: a
 /// `BlanketModule` tet boundary refined to target leaves ~32 collinear vertices
-/// along a formerly 33×-target edge, and recovery then wedges for over 15
-/// minutes inside a SINGLE segment. None of the segment loop's own caps can fire
-/// there, because control never returns to the loop to be checked - which is why
-/// this looked like "the carve grinds" rather than "the carve hangs".
+/// along an edge 33× the target length, and an unbounded recovery wedges for
+/// over 15 minutes inside that SINGLE segment. None of the segment loop's own
+/// caps can fire there, because control never returns to the loop to be checked.
 ///
 /// A budget shared across the whole recursion bounds the tree without capping
 /// legitimate depth (a long collinear chain is a normal thing to recover). It is
@@ -3044,9 +3042,9 @@ pub fn recover_edge_by_flips_protected(
 ///   Circulartorus 5   Nestedtorus 5/7/7/7   Oktavian_2vol 6
 ///   SphereWithMultipleHoles 7   LShaped 8   EllipticCylinder 9   Ellipsoid 13
 ///
-/// So a healthy recovery needs at most 13 marches and 256 is ~20x headroom. The
-/// first version of this bound guessed 20_000 - 1500x the measured need - and
-/// was still slow enough to leave the wedge in place.
+/// So a healthy recovery needs at most 13 marches and 256 is ~20x headroom. A
+/// bound of 20_000, 1500x the measured need, is still slow enough to leave the
+/// wedge in place.
 const FLIP_RECOVER_BUDGET: u32 = 256;
 
 /// March/ring-clear rounds per coplanar-ring recovery attempt. Also the weight
@@ -3071,10 +3069,10 @@ fn recover_edge_by_flips_budgeted(
     let max_iters = 500;
 
     for _ in 0..max_iters {
-        // Charged PER ITERATION, not per invocation. Charging per invocation (the
-        // first version of this bound) still permitted BUDGET × max_iters marches
+        // Charged PER ITERATION, not per invocation. Charging per invocation
+        // would still permit BUDGET × max_iters marches
         // - up to 1e7 - and each march is a walk over a mesh that can be 150k
-        // tets, which is exactly the multi-minute wedge the bound was meant to
+        // tets, which is exactly the multi-minute wedge the bound is meant to
         // stop. Shared across the whole HitsVertex recursion, so it caps total
         // marches per top-level recovery however the tree is shaped.
         if *budget == 0 {
@@ -3096,8 +3094,8 @@ fn recover_edge_by_flips_budgeted(
         // ── first_obstruction-driven recovery ──
         // March from `a` toward `b`. The march examines `a`-incident tets, so it
         // SEES the obstruction even when it is the face shared with a
-        // `b`-incident tet (the dominant "none" class the old skip-endpoint
-        // scans missed). Try the symmetric march from `b` if `a`'s march hits a
+        // `b`-incident tet (the dominant class that a scan skipping endpoint
+        // tets misses). Try the symmetric march from `b` if `a`'s march hits a
         // boundary/degenerate dead end.
         let obs = match first_obstruction(tets, a, b) {
             Obstruction::Boundary => first_obstruction(tets, b, a),
@@ -3209,7 +3207,7 @@ fn recover_edge_by_flips_budgeted(
 /// neither the 2-3 nor the 3-2 flip below may destroy one (the same guard the
 /// rest of segment recovery applies). Without it, this fallback arm re-opens the
 /// neighbour-clobber that the rest of the path closes. Pass an all-empty
-/// `ProtectedBoundary` to recover the historical (unprotected) behaviour.
+/// `ProtectedBoundary` to protect nothing.
 fn try_create_edge_by_flip(
     tets: &mut Delaunay3D,
     a: usize,
@@ -3730,7 +3728,7 @@ fn collect_tri_local_candidates(tets: &Delaunay3D, a: usize, b: usize, c: usize)
 /// they bound the cavity, become required boundary faces of the side
 /// delaunizations, and are therefore PRESERVED. Without this, recovering one
 /// facet destroys its neighbours (the carve then leaks elsewhere). Pass an
-/// empty set for the historical unconstrained behaviour (legacy callers).
+/// empty set to leave the cavity unconstrained.
 fn recover_face_by_cavity(
     tets: &mut Delaunay3D,
     a: usize,
@@ -4520,11 +4518,12 @@ fn ring_flip_destroys_protected(
 fn incident_candidates(tets: &Delaunay3D, v: usize) -> Vec<usize> {
     if tets.index_active() {
         let mut c: Vec<usize> = tets.incident_tets(v).iter().map(|&x| x as usize).collect();
-        // Process in ASCENDING tet-index order, identical to the original
+        // Process in ASCENDING tet-index order, identical to the full
         // `0..tets.tets.len()` scan. The Lawson seed order determines the flip
         // sequence, and that sequence is order-sensitive on degenerate/cospherical
-        // configurations (the thin-wall Pipe/TWC recovery). Matching the old order
-        // keeps the result byte-for-byte identical - this is a pure perf change.
+        // configurations (the thin-wall Pipe/TWC recovery). Matching the scan's
+        // order keeps the result byte-for-byte identical with or without the
+        // index.
         c.sort_unstable();
         c
     } else {
@@ -4901,14 +4900,14 @@ fn push_new_link_faces(
 /// Also returns an edge -> incident-surface-faces index, built in the same pass.
 ///
 /// The index exists because the coplanar-REGION recovery needs the surface faces
-/// incident to one segment, and it used to get them by scanning all of
-/// `cur_faces` - O(#faces) per segment, and its early "crease / not coplanar"
-/// bails do NOT memoize, so a crease segment re-paid that scan every visit. On a
+/// incident to one segment. Scanning all of `cur_faces` for them costs O(#faces)
+/// per segment, and the recovery's early "crease / not coplanar" bails do NOT
+/// memoize, so a crease segment would re-pay that scan every visit. On a
 /// target-sized BlanketModule boundary that is 72210 segments x 48140 faces ~
-/// 3.5e9, which is the wedge that made the carve look like it hung. Returning the
-/// index from HERE rather than building it at the call sites means it cannot go
-/// stale: every place that rebuilds the protected sets rebuilds the index with
-/// them, and the compiler enforces it.
+/// 3.5e9, enough to make the carve look hung. Returning the index from HERE
+/// rather than building it at the call sites means it cannot go stale: every
+/// place that rebuilds the protected sets rebuilds the index with them, and the
+/// compiler enforces it.
 type ProtectedSets = (
     HashSet<(usize, usize)>,
     HashSet<[usize; 3]>,
@@ -5010,16 +5009,16 @@ fn recover_segment_coplanar_ring(
         // The protected boundary is the caller's, which it already maintains
         // incrementally (rebuilt only when `cur_faces` actually changes).
         //
-        // This used to call `protected_sets_from_faces(cur_faces)` HERE, inside
-        // the 32-iteration loop, in a function called once per segment. The
-        // borrow was immutable, so all 32 rebuilds produced identical sets - pure
-        // waste, and O(#faces) each. It was the dominant cost of the whole
-        // conforming carve on planar-dominated geometry, because the coplanar
-        // guard above (orient_3d == 0) is exactly what a flat face satisfies:
-        // BlanketModule with a target-sized boundary (48140 faces, 72210
-        // segments) spent >15 minutes here and never returned to the segment
-        // loop, so none of that loop's caps could fire. Measured with this path
-        // disabled (YAMM_NO_COPL_REGION=1) the same carve finishes in 15.4s.
+        // Do not call `protected_sets_from_faces(cur_faces)` HERE, inside the
+        // 32-iteration loop of a function called once per segment. The borrow is
+        // immutable, so all 32 rebuilds would produce identical sets, at
+        // O(#faces) each. That would be the dominant cost of the whole conforming
+        // carve on planar-dominated geometry, because the coplanar guard above
+        // (orient_3d == 0) is exactly what a flat face satisfies: BlanketModule
+        // with a target-sized boundary (48140 faces, 72210 segments) then spends
+        // >15 minutes here and never returns to the segment loop, so none of that
+        // loop's caps can fire. With this path disabled (YAMM_NO_COPL_REGION=1)
+        // the same carve finishes in 15.4s.
         let protect = ProtectedBoundary {
             active: Constraint::Edge(a, b),
             segments: psegs,
@@ -5204,21 +5203,17 @@ pub fn recover_segments_with_steiner(
     // bail once those exceed a fraction of the boundary size - fast for failure,
     // never triggered by success.
     let n_seg0 = queue.len();
-    // Split budget. Historically a TIGHT cap ((n_seg0/64).clamp(32, 96)) served
-    // as the primary "not converging" detector - at the time fine curved
-    // surfaces COULD NOT converge (the residual was a boundary-protection leak,
-    // since fixed) so bailing fast was right. Now they DO converge (the
-    // EllipticCylinder proxy drains ~180 splits to FULL conformity), so the
-    // tight cap was the last thing forcing convex curved models onto the
-    // fallback. Non-convergence is instead detected by `max_unproductive`
-    // below - a converging recovery accrues ZERO unproductive events (measured:
-    // proxy AND casing both 0), a non-converging one accrues them steadily. So
-    // the split budget is only a generous scale-relative backstop now.
-    // The budget must scale with the INITIALLY MISSING count, not the total
-    // segment count: NestedCylinder has 5112 segments of which 1367 are
-    // missing - n_seg0/8 = 639 splits could never cover the work even with
-    // every split productive. O(missing × degree) to
-    // count (the incidence index is active here).
+    // Split budget: only a generous scale-relative backstop, not the "not
+    // converging" detector. A TIGHT cap such as (n_seg0/64).clamp(32, 96) would
+    // force convex curved models onto the fallback although they DO converge
+    // (the EllipticCylinder proxy drains ~180 splits to FULL conformity).
+    // Non-convergence is instead detected by `max_unproductive` below - a
+    // converging recovery accrues ZERO unproductive events (measured: proxy AND
+    // casing both 0), a non-converging one accrues them steadily. The budget
+    // must scale with the INITIALLY MISSING count, not the total segment count:
+    // NestedCylinder has 5112 segments of which 1367 are missing - n_seg0/8 =
+    // 639 splits could never cover the work even with every split productive.
+    // O(missing × degree) to count (the incidence index is active here).
     let n_missing0 = queue
         .iter()
         .filter(|&&(a, b, _)| !edge_exists_in_tets(tets, a, b))
@@ -5284,8 +5279,8 @@ pub fn recover_segments_with_steiner(
     //   EllipticCylinder        2.5e8   exact
     //   SphereWithMultipleHoles 3.5e8   exact  <- worst success
     //
-    // An earlier 1e8 default was measured to REGRESS EllipticCylinder (1.7e-13 ->
-    // 9.5e-5) by bailing on a healthy carve, which is what this headroom is for.
+    // A 1e8 default bails on EllipticCylinder's healthy carve (fill error 1.7e-13 ->
+    // 9.5e-5), which is what this headroom is for.
     let max_work: u64 = std::env::var("YAMM_MAX_WORK")
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
@@ -5377,8 +5372,8 @@ pub fn recover_segments_with_steiner(
     }
 
     // ── Per-phase timers (gated by YAMM_SEG_PROF) ──
-    // Identified `lawson_restore` as ~71% of recovery (since converted to
-    // O(degree)); now the lens for the next per-split costs (insert, protected).
+    // They split the cost of recovery into flips, crossing scans, inserts,
+    // protected-set rebuilds and the Lawson restore.
     let prof = std::env::var("YAMM_SEG_PROF").is_ok();
     let mut t_flips = 0.0f64;
     let mut t_crossing = 0.0f64;
@@ -5687,8 +5682,8 @@ pub fn recover_segments_with_steiner(
         // march reports a crossing edge but the crossing parameter is exactly
         // at a segment ENDPOINT - the endpoint vertex lies ON the open edge
         // (u, v) (a surface Steiner vertex on an in-plane cap edge; measured
-        // distances 0..4.4e-16). No usable Steiner point exists, so this
-        // previously degenerated into the unproductive midpoint cascade.
+        // distances 0..4.4e-16). No usable Steiner point exists, so without
+        // this case it degenerates into the unproductive midpoint cascade.
         // Resolve TOPOLOGICALLY: split the edge AT the existing vertex
         // ({a,b,x,y} ring -> {a,w,x,y}+{w,b,x,y}; exactly volume-preserving),
         // unless (u, v) is itself a protected boundary segment. Re-queue and
@@ -5794,11 +5789,11 @@ pub fn recover_segments_with_steiner(
             // also why the flip arsenal rejected it: the 2-3 flip's child is
             // near-degenerate). Splitting AT the grazing crossing is
             // conformal, removes the crossing, and CONVERGES here (the
-            // sub-segments then recover by flips) - the historical blanket
-            // rejection turned this whole class into the midpoint cascade
-            // and a guaranteed bail. Keep only a micro guard: a crossing
-            // within 1e-6 of an endpoint would make a near-duplicate vertex;
-            // leave those to the fallback paths.
+            // sub-segments then recover by flips) - a blanket rejection
+            // would turn this whole class into the midpoint cascade and a
+            // guaranteed bail. Keep only a micro guard: a crossing within
+            // 1e-6 of an endpoint would make a near-duplicate vertex; leave
+            // those to the fallback paths.
             crossing_pt = cp.filter(|p| endpoint_clearance2(p, 1e-6));
         }
         if crossing_pt.is_none() {
@@ -5819,19 +5814,19 @@ pub fn recover_segments_with_steiner(
                 continue;
             }
         }
-        // NOTE: a "dust-coplanar covering face"
-        // exemption from the no-progress cap was tried here - the theory
-        // being that midpoint splits on such faces are convergent
-        // conforming-Delaunay refinement. The convergence trace refuted it on
-        // the only models that exercise it (tangential surface intersections:
-        // the queue GROWS super-linearly while segment lengths collapse to
-        // 1e-5 - the small-input-angle divergence), so the exemption only
-        // extended doomed grinds. The cap stays unconditional.
+        // NOTE: a "dust-coplanar covering face" gets no exemption from the
+        // no-progress cap. The theory for one would be that midpoint splits
+        // on such faces are convergent conforming-Delaunay refinement. The
+        // convergence trace refutes it on the only models that exercise it
+        // (tangential surface intersections: the queue GROWS super-linearly
+        // while segment lengths collapse to 1e-5 - the small-input-angle
+        // divergence), so an exemption would only extend doomed grinds. The
+        // cap stays unconditional.
         if crossing_pt.is_none() {
-            // Count UNCONDITIONALLY: this feeds the no-progress bail, and the
-            // historical dbg-gated increment made production runs grind for
-            // minutes through doomed reference/midpoint cascades that a
-            // YAMM_CARVE_DBG run cut off in seconds. Only the grazed/no-cross
+            // Count UNCONDITIONALLY: this feeds the no-progress bail.
+            // Counting only under YAMM_CARVE_DBG would make production runs
+            // grind for minutes through doomed reference/midpoint cascades
+            // that a debug run cuts off in seconds. Only the grazed/no-cross
             // CLASSIFICATION (an extra O(#tets) scan) stays dbg-only.
             let grazed =
                 dbg && (ff_pt.is_some() || first_segment_crossing_point(tets, a, b).is_some());
@@ -8061,13 +8056,11 @@ mod tests {
 
     /// Hull-aware recovery on a cube WITH interior points: after recovery every
     /// one of the 12 boundary triangles must be a proper BOUNDARY INTERFACE -
-    /// present as a face of a live finite tet whose neighbour across that face
-    /// is a HULL tet (`verts[3] == INFINITE`). This is exactly the assertion the
-    /// original P0/P1 unit test was missing: it checked face *presence* but not
-    /// that the hull adopted the same diagonal, so the cube passed the unit test
-    /// yet leaked end-to-end (the carve flooded the interior). The fix routes the
-    /// wrong-diagonal edge through the hull-aware `remove_edge_by_flips` so both the interior
-    /// and the hull adopt the wanted diagonal.
+    /// present as a face of a live finite tet whose neighbour across that face is a HULL tet
+    /// (`verts[3] == INFINITE`). Checking face *presence* alone is not enough: when the hull
+    /// does not adopt the same diagonal, every face is present yet the cube leaks end-to-end
+    /// (the carve floods the interior). The wrong-diagonal edge goes through the hull-aware
+    /// `remove_edge_by_flips` so both the interior and the hull adopt the wanted diagonal.
     #[test]
     fn test_cube_with_interior_all_faces_are_hull_interfaces() {
         // 10-scale cube corners + a 3x3x3 grid of strictly-interior points.

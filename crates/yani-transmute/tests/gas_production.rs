@@ -101,7 +101,7 @@ fn iron_gas_matches_the_hand_calculation() {
         .expect("the chain holds the gas")
         .expect("the material is in the results");
 
-    // The issue's few lines, on the same inventory.
+    // The same quantity by hand, on the same inventory.
     let a0 = results
         .get_material(id, 0)
         .unwrap()
@@ -123,9 +123,9 @@ fn iron_gas_matches_the_hand_calculation() {
     }
     assert_eq!(gas["H1"].len(), steps.len() + 1);
 
-    // And the numbers the issue quotes. Within 1 appm rather than to the
-    // figure quoted: the products' share depends on which of their data the
-    // cache holds, and with the iron alone H1 reads 600.06.
+    // And the reference numbers. Within 1 appm rather than to the figure
+    // quoted: the products' share depends on which of their data the cache
+    // holds, and with the iron alone H1 reads 600.06.
     for (n, expected) in [("H1", 600.7), ("H2", 13.3), ("He4", 142.4)] {
         let got = gas[n][1];
         assert!(

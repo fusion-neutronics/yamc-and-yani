@@ -60,7 +60,7 @@ def test_electron_treatment_invalid_rejected():
 
 
 def test_electron_treatment_ttb_alias_removed():
-    """The boolean electron_treatment_ttb= alias is gone."""
+    """There is no boolean electron_treatment_ttb= argument."""
     with pytest.raises(TypeError):
         yamc.Model(_bare_geometry(), electron_treatment_ttb=False)
 

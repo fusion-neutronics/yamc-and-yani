@@ -9,9 +9,9 @@
 //! within-group weighting from 2000 fine bins over 10 to 400 eV; statistical
 //! errors are 0.05% or less.
 //!
-//! The in-scattering source used to be taken at the unshielded flux, which
-//! refilled the dips: 0.94 over 15 to 25 eV at a 1 cm chord where the
-//! reference gives 0.074, and less shielding the denser the lump.
+//! Taking the in-scattering source at the unshielded flux would refill the
+//! dips: 0.94 over 15 to 25 eV at a 1 cm chord where the reference gives
+//! 0.074, and less shielding the denser the lump.
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
@@ -133,10 +133,9 @@ fn w186_15_to_25_ev_matches_the_monte_carlo() {
 }
 
 /// Within 0.5% from 16 to 1600 b and 4.4% at 1.6 b, the gap growing with
-/// density as over 15 to 25 eV. The uniform march used to sit 2.8% from it at
-/// 1.6 b and 1.6% at 16 b, its own step error in the first partly cancelling
-/// the gap; resolved at the data's points, the march gives its converged
-/// value.
+/// density as over 15 to 25 eV. A uniform march sits 2.8% from it at 1.6 b
+/// and 1.6% at 16 b, its own step error in the first partly cancelling the
+/// gap; resolved at the data's points, the march gives its converged value.
 #[test]
 fn w186_100_to_300_ev_matches_the_monte_carlo() {
     let (Some(data), Some(_)) = (yamc_test_cache::nuclide(ABSORBER), loaded()) else {

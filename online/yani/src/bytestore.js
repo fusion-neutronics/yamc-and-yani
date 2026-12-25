@@ -1,8 +1,8 @@
 // The nuclear data this page has downloaded, shared between the form and the
 // Python tab.
 //
-// The two run separate solvers in separate workers, and each used to download
-// what it needed whatever the other already had. Both now ask through
+// The two run separate solvers in separate workers, and on its own each would
+// download what it needed whatever the other already had. Both ask through
 // `sharedFetch`, which answers what this store holds and goes to the network
 // only for the rest, so whichever runs second reuses what the first fetched.
 //

@@ -3,12 +3,13 @@
 //!
 //! An `(n,n')` isomer rate (In115 to In115m, Rh103 to Rh103m, Nb93 to Nb93m)
 //! is the folded MF=10 partial production itself, so it has no transport
-//! channel's group averages to perturb. The flux draw used to pass it through
-//! at nominal and report nothing: with a fully correlated 10% flux error, a
-//! synthetic In115 gave In114 a relative sigma of 0.097 and In115_m1 one of
-//! 0.0000. The same holds one level down for a split: an isomer-only (n,2n)
-//! list's share is its production over the transport total, and a bin that
-//! moves the isomer's production more than the total has to move the share.
+//! channel's group averages to perturb. A flux draw that passed it through at
+//! nominal and reported nothing would give, with a fully correlated 10% flux
+//! error on a synthetic In115, In114 a relative sigma of 0.097 and In115_m1
+//! one of 0.0000. The same holds one level down for a split: an isomer-only
+//! (n,2n) list's share is its production over the transport total, and a bin
+//! that moves the isomer's production more than the total has to move the
+//! share.
 
 use std::collections::HashMap;
 use std::sync::Arc;

@@ -110,7 +110,7 @@
 //! replicas actually have. The shape (the skew of a small branch) enters only
 //! beyond first order. The linearity check maps each replica's drawn
 //! deviation back onto the directions, so its residual measures how far the
-//! response is from linear in the ratios, as before.
+//! response is from linear in the ratios.
 //!
 //! Only the inventory moves. A parent's per-decay emission (its lines and
 //! decay energy) is the decay scheme's and stays nominal, since no correlation

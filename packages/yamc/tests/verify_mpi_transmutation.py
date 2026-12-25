@@ -5,8 +5,8 @@ Run under ``mpirun``; prints one ``RANKS=<n> <nuclide>=<density>`` line from
 rank 0 plus ``OK``. The wrapper test compares the value against a serial run.
 
 The transmutation accumulators are rank-local while their normalisation
-denominator is global, so before the fix every inventory came out low by exactly
-``1/n_ranks``.
+denominator is global, so without a reduction every inventory comes out low by
+exactly ``1/n_ranks``.
 """
 import math
 import sys

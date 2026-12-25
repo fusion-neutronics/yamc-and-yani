@@ -2,8 +2,8 @@
 
 A solid meshed from CAD must transport like the analytic CSG solid. The sphere is the key
 guard: its mesh closes at the two poles and along its seam, where vertices meshed apart are
-welded into one. Without that weld the surface leaks in ray-fire (about 66% of the flux escaped
-before the fix); these tests pin that the mesh agrees with CSG to within statistics.
+welded into one. Without that weld the surface leaks in ray-fire (about 66% of the flux
+escapes); these tests pin that the mesh agrees with CSG to within statistics.
 """
 
 import numpy as np

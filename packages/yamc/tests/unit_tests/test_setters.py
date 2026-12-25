@@ -18,11 +18,11 @@ def test_total_particles_is_a_per_run_argument():
     import inspect
     import pytest
 
-    # No longer accepted as a constructor kwarg.
+    # Not accepted as a constructor kwarg.
     with pytest.raises(TypeError):
         yamc.Model(_geometry(), total_particles=1000)
 
-    # No longer a readable/settable Model attribute.
+    # Not a readable/settable Model attribute.
     model = yamc.Model(_geometry())
     assert not hasattr(model, "total_particles")
 

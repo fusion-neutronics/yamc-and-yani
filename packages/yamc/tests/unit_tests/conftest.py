@@ -1,9 +1,8 @@
 """Point the per-subsection transmutation settings at the local v2 chain
 fixture for unit tests.
 
-Replaces the old single ``yamc.transmutation_data`` / per-call
-``transmutation_file`` API: sources are now the four ``yamc.transmutation_*``
-settings, so tests set the three network-forming parts to the local fixture.
+The sources are the four ``yamc.transmutation_*`` settings, so tests set the
+three network-forming parts to the local fixture.
 """
 from pathlib import Path
 

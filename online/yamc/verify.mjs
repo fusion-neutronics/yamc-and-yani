@@ -404,8 +404,8 @@ try {
 
   // -- No library is an ordinary error --------------------------------------
   // With no neutron_cross_section_data the load stops with a message naming
-  // the setting, as an exception `except Exception` catches. Before yamc-core
-  // 0.16.0 this was a Rust panic.
+  // the setting, as an exception `except Exception` catches rather than a
+  // Rust panic.
   out = await runCode(
     "import yamc\nyamc.neutron_cross_section_data = None\n" +
     "m = yamc.Material(composition={'Li6': 1.0}, density=0.46)\n" +

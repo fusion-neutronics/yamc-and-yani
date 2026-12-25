@@ -1,7 +1,7 @@
 """Fixed-point sources: position=(x, y, z) tuples and the position getter.
 
-yamc.Point was removed; a fixed point source is given as a plain (x, y, z)
-tuple/list, and ``source.position`` returns that position as a list.
+A fixed point source is given as a plain (x, y, z) tuple/list, and
+``source.position`` returns that position as a list.
 """
 import yamc
 

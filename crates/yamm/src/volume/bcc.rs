@@ -311,7 +311,7 @@ fn hilbert_rotate_3d(x: f64, y: f64, z: f64, octant: u8) -> (f64, f64, f64) {
     }
 }
 
-// Ray casting and inside/outside tests now use TriangleBvh::is_point_inside()
+// Ray casting and inside/outside tests use TriangleBvh::is_point_inside()
 
 fn bounding_box(vertices: &[[f64; 3]]) -> ([f64; 3], [f64; 3]) {
     let mut min = [f64::MAX; 3];

@@ -28,15 +28,15 @@
 //!
 //! # Why it is built rather than read
 //!
-//! The row used to be read off NJOY's second HEATR tape, run with the photons
-//! deposited locally. Its photon energies equal, to four figures, each
+//! NJOY can give the row, from a second HEATR tape run with the photons
+//! deposited locally. That tape's photon energies equal, to four figures, each
 //! spectrum integrated with a trapezoid on `E p(E)`, which is exact only on a
 //! fine grid. W184's thermal capture spectrum has one bin from about 0.45 to
 //! 5.4 MeV holding 90% of the probability, its density falling linearly to
 //! nearly zero across it: the trapezoid puts that bin's mean at its lower
-//! edge where the true mean is a third of the way up, and the tape gave
+//! edge where the true mean is a third of the way up, and the tape gives
 //! 2.1 MeV per capture where the photon data gives 5.4. Forty-three
-//! ground-state nuclides of ENDF/B-VIII.1 were more than 3% low at thermal
+//! ground-state nuclides of ENDF/B-VIII.1 are more than 3% low on it at thermal
 //! (the tungsten, iron, chromium, zirconium and calcium isotopes among them).
 //! A stored MT 901 is therefore never read; the loader builds this one in
 //! its place.

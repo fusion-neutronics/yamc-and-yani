@@ -927,7 +927,7 @@ mod tests {
     fn shared_volume_errors_are_honest_across_seeds() {
         // The interleaved hollow cubes share 488 of the 1000 cm^3 box sampled.
         // Each seed's estimate must sit within its own stated error: chunks
-        // drawing overlapping streams used to understate it several times over.
+        // drawing overlapping streams would understate it several times over.
         let mut v = Vec::new();
         let a = [
             push_box(&mut v, [-5.0; 3], [5.0; 3]),

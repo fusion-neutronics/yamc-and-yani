@@ -70,7 +70,7 @@ fn tet_vertices_are_unique(t: &[usize; 4]) -> bool {
 
 impl TetMesh {
     /// Build from raw vertices and tets, with an explicit on-surface set.
-    /// `None` keeps the historical rule (the leading `n_boundary` vertices).
+    /// `None` pins only the leading `n_boundary` vertices.
     pub fn new_pinned(
         vertices: Vec<[f64; 3]>,
         tets: Vec<[usize; 4]>,

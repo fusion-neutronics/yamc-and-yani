@@ -1,8 +1,7 @@
 """Tests for the typed ``simulate_transport(capture_tracks=...)`` selection.
 
-``capture_tracks`` replaces the old overloaded ``tracks=`` argument. Histories
-are addressed by their global 0-based index, so the captured set is exact and
-independent of thread scheduling:
+Histories are addressed by their global 0-based index, so the captured set is
+exact and independent of thread scheduling:
 
     None            -> off
     int N           -> the first N histories (range(0, N))

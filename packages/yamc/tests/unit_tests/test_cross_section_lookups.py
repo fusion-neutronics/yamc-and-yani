@@ -52,7 +52,7 @@ def test_element_cross_section_is_the_abundance_weighted_isotopes():
 
 
 def test_element_cross_section_equals_a_material_at_one_atom_per_barn_cm():
-    """The workaround the examples used, now built in."""
+    """An element is looked up as a material holding one atom per barn-cm of it."""
     by_element = yamc.Element("Li").microscopic_cross_section(reaction=205, temperature="294")
     material = yamc.Material(composition={"Li": 1.0}, density=1.0, density_units="atom/barn-cm")
     assert by_element == material.macroscopic_cross_section(reaction=205, temperature="294")

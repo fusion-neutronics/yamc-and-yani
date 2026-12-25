@@ -187,7 +187,7 @@ def test_microscopic_cross_section_out_of_range_temperature():
     """A temperature the ladder cannot bracket is refused, and says what it has.
 
     3000 K, not 500 K. Be9 carries 250 through 2500, so 500 sits between 294
-    and 600 and is now served by blending them; the probe has to be outside the
+    and 600 and is served by blending them; the probe has to be outside the
     ladder for this to remain an error-path test.
     """
     from yamc import Nuclide
@@ -259,7 +259,7 @@ def test_microscopic_cross_section_lithium():
     nuc = Nuclide('Li6')
     nuc.read_nuclear_data('tests/Li6.arrow')
 
-    # Li6 now has multiple temperatures, so explicit temperature is required
+    # Li6 has multiple temperatures, so explicit temperature is required
     energy, xs = nuc.microscopic_cross_section(reaction=2, temperature='294')  # Elastic scattering
     assert len(xs) > 0, "Li6 elastic scattering data should not be empty"
     assert len(energy) > 0, "Li6 energy data should not be empty"
@@ -324,8 +324,8 @@ def test_auto_loading_without_config_fails():
     # previously run test happened to leave behind.
     yamc.neutron_cross_section_data = "fendl-3.2d"
 
-    # Clearing with an empty dict must wipe that default too (it previously
-    # only cleared the per-nuclide map, leaving the default in place).
+    # Clearing with an empty dict must wipe that default too, not only the
+    # per-nuclide map.
     yamc.neutron_cross_section_data = {}
 
     try:
@@ -407,8 +407,8 @@ def test_auto_loading_with_manual_loading_combined():
     energy_specific, xs_specific = nuc.microscopic_cross_section(reaction=444, temperature='294')
     assert len(xs_specific) > 0, "Should get temperature-specific MT data"
     
-    # Test error handling for a temperature outside the ladder. 500 used to be
-    # the probe here and is now bracketed by 294 and 600, so it succeeds.
+    # Test error handling for a temperature outside the ladder. 500 would not do: it is bracketed
+    # by 294 and 600, so it succeeds.
     try:
         nuc.microscopic_cross_section(reaction=444, temperature='3000')
         assert False, "Should have raised an error for an out-of-range temperature"

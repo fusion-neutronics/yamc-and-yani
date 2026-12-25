@@ -455,9 +455,9 @@ mod tests {
         );
     }
 
-    /// The element walk read face normals off `TET_FACE_VERTICES`,
-    /// which point inward on a negatively oriented tet, so it picked an entry
-    /// face as its exit and stopped short. Building a `MeshTopology` now fails
+    /// The element walk reads face normals off `TET_FACE_VERTICES`, which
+    /// point inward on a negatively oriented tet, so on one it would pick an
+    /// entry face as its exit and stop short. Building a `MeshTopology` fails
     /// on a negatively oriented tet, so the loaded fixtures are positive.
     #[test]
     fn every_tet_is_positively_oriented() {

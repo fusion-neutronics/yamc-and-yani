@@ -140,9 +140,9 @@ def test_two_solves_in_two_threads_overlap():
     property of the machine and the build, so a threshold calibrated on a fast
     many-core developer box does not survive a small shared CI runner. This
     lands at 0.69 of serial on a 32-core box and 0.84 on a 2-core CI runner,
-    where the old `together < 1.6 * solo` form read 1.38 and 1.66 against a
-    threshold of 1.60 -- passing and failing for reasons that had nothing to do
-    with the GIL.
+    where a `together < 1.6 * solo` form reads 1.38 and 1.66 against a
+    threshold of 1.60 -- passing and failing for reasons that have nothing to
+    do with the GIL.
 
     Serialized on the GIL, two threads can do no better than back to back, so
     `together` would land at or above `serial`. Overlapped, it is below it.

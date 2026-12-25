@@ -2,10 +2,9 @@
 
 This is the readback gate a conversion is checked with. Its whole point is that
 the reader is the CONSUMER: a directory can satisfy every schema and still be
-refused by the loader that has to use it, and the only Python reader before this
-was a second implementation of the format, in the converter package that has
-since been retired, which shared the writer's vocabulary. That is how a
-reaction-name mismatch between writer and reader went unnoticed.
+refused by the loader that has to use it. A second implementation of the reader
+that shares the writer's vocabulary cannot see that, for instance a
+reaction-name mismatch between writer and loader.
 
 The contract tests below need no nuclear data. The two that read real fixtures
 skip without them, as the rest of this suite does.

@@ -31,7 +31,7 @@ _chain = yamc.TransmutationChain.from_arrow(CHAIN_FILE)
 
 # Refusals recorded when the stored self-references were generated. Those
 # references omit MT=5 for these parents and must keep their original meaning.
-# Missing residuals for Co58 and Fe58 now warn and continue; Cr52's impossible
+# Missing residuals for Co58 and Fe58 warn and continue; Cr52's impossible
 # residual multiplicities still refuse the full-chain run.
 FULL_CHAIN_REFUSALS = {
     "Co58": r"MT=5 \(n,anything\) whose residual nuclei the chain does not model",
@@ -63,10 +63,10 @@ def run_yamc_transmute(nuclide, with_anything=True):
     )
     material.read_nuclear_data({nuclide: neutron_path})
 
-    # The spectrum rides on the pulses via a Histogram-energy NeutronSource; the
-    # pulse rate is the flux magnitude. The old per-step multiplier `sr` maps to
-    # rate = sr * sum(flux) (Histogram normalizes the shape), and sr == 0 maps to
-    # a decay-only Cooldown -- equivalent to the previous (flux, multiplier) form.
+    # The spectrum rides on the pulses via a Histogram-energy NeutronSource; the pulse
+    # rate is the flux magnitude. The per-step multiplier `sr` maps to rate = sr *
+    # sum(flux) (Histogram normalizes the shape), and sr == 0 maps to a decay-only
+    # Cooldown.
     spectrum = yamc.NeutronSource(
         energy=yamc.sources.Histogram(TRANSMUTE_ENERGY_GROUPS, TRANSMUTE_MULTIGROUP_FLUX)
     )

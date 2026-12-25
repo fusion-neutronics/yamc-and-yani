@@ -2,10 +2,10 @@
 are negative) raise ValueError where they are given, naming the parameter and
 the value, and a model file is checked the same way as it is loaded.
 
-Before, all of these were accepted: a NaN position or energy surfaced
-mid-transport as lost particles or a NaN tally, a negative strength picked
-sources wrongly without a word, and a NaN tokamak parameter passed checks
-written as ``value <= 0``.
+Accepted, a NaN position or energy would surface mid-transport as lost
+particles or a NaN tally, a negative strength would pick sources wrongly
+without a word, and a NaN tokamak parameter would pass checks written as
+``value <= 0``.
 """
 
 import math

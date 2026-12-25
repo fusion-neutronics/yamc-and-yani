@@ -72,10 +72,10 @@ iterated on without a build step.
 ## Where the solve runs
 
 The solver is in a Worker. A transmutation is one synchronous call into wasm
-that returns when it is finished, so on the main thread it froze the page for
-its whole duration -- no scrolling, no repaint, no way to tell a long solve from
-a hung one. `src/worker.js` owns the wasm session now; the page talks to it over
-a small `{ id, method, args }` protocol and awaits the answers.
+that returns when it is finished, so on the main thread it would freeze the page
+for its whole duration -- no scrolling, no repaint, no way to tell a long solve
+from a hung one. `src/worker.js` owns the wasm session; the page talks to it
+over a small `{ id, method, args }` protocol and awaits the answers.
 
 The worker is **one blob holding one classic script**: the wasm-bindgen glue,
 converted from a module at boot, with `worker.js` appended. Both halves of that
@@ -102,9 +102,8 @@ leaves the fetch loop, the progress bar and the missing-nuclide reporting where
 they were. The bytes are *transferred* into the worker rather than copied, so a
 few hundred MB of cross sections cross for free.
 
-There is no main-thread fallback. It was written and then removed once all three
-engines were measured rather than guessed at: every one of them starts the
-worker, so the failure it was meant to catch does not happen.
+There is no main-thread fallback, because none is needed: all three engines were
+measured rather than guessed at, and every one of them starts the worker.
 
 ### What the engines actually do, from `file://`
 
@@ -117,11 +116,11 @@ worker, so the failure it was meant to catch does not happen.
 All three run the page end to end and agree on the answer to the last digit
 (4.4380e14 Bq peak activity for the Fe56 check).
 
-WebKit only started running it recently. It used to reject the solver outright
+WebKit rejects a solver that contains relaxed SIMD outright
 -- *"WebAssembly.Module doesn't parse … relaxed simd instructions not
-supported"* -- which was the solver's dependency rather than this page: `pulp` emitted
-relaxed SIMD for wasm32 whether or not anything called it, and validation is
-module-wide. The solver no longer emits it. Safari on macOS is still untested; the WebKit here is the Linux
+supported"* -- whether or not anything calls it, since validation is module-wide. The
+solver must therefore emit none, and it does not; its dependency `pulp` is where such
+instructions can come from. Safari on macOS is untested; the WebKit here is the Linux
 build of the same engine, so it is indicative rather than conclusive.
 
 ## Nuclear data
@@ -157,21 +156,19 @@ than reading data it cannot check.
 window the request is made in (the time in seconds divided by 3600, rounded
 down), as the wheels' clients ask for it. The CDN edge keys its cache on the query
 string, so every request of one window is one URL, which the edge answers from
-one read of the origin, and the next window is a URL it has not seen, which the
-origin answers. A copy of the pointer at the edge can otherwise outlive the
-release it names: on 2026-10-17 every library's named a release that had been
-deleted, so every file under it was a 404. Asked for by window, no copy the
-edge serves is older than an hour, however long the zone keeps it, and a
-pointer that moves is seen from the next window on at the latest (at once,
-when the publish purges the edge's copies, as the publishing scripts do). The manifest and the
-release's files are immutable and are asked for plainly, so the edge caches
-them.
+one read of the origin, and the next window is a URL it has not seen, which the origin
+answers. A copy of the pointer at the edge can otherwise outlive the release it names, and
+then every file under that release is a 404. Asked for by window, no copy the edge serves is
+older than an hour, however long the zone keeps it, and a pointer that moves is seen from the
+next window on at the latest (at once, when the publish purges the edge's copies, as the
+publishing scripts do). The manifest and the release's files are immutable and are asked for
+plainly, so the edge caches them.
 
 The release is held for the session, so a pointer that moves mid-session cannot
 mix two releases into one answer, and a reload picks up the new one. A nuclide
 the manifest does not list is not asked for at all. A library with no
-`latest.json` is read from the unversioned paths it was published under before
-releases, unchecked; no other library is.
+`latest.json` is read from the unversioned paths directly under its keyword,
+unchecked; no other library is.
 
 ### Fetching one temperature of the MTs a run reads, rather than files
 
@@ -179,14 +176,14 @@ releases, unchecked; no other library is.
 nuclide's fetch is decided by what it says. Two things follow from that order.
 
 The first is the 404s. A library can publish fewer nuclides than the chain
-names, and an unpublished one used to 404 three times, once per file; now it
-404s on `version.json` and nothing else is asked for it. Against the SFR chain
+names, and an unpublished one 404s once, on `version.json`, rather than three
+times, once per file: nothing else is asked for it. Against the SFR chain
 fixture with an Fe56 material, 441 of the 462 nuclides in the closure are not in
 the fixture set, and the run makes 656 nuclide-data requests where three per
 nuclide would be 1386. Against the origin itself it buys nothing on ENDF/B-8.1,
 which publishes every one of the 462; it is there for the libraries with gaps.
-With a release manifest the page no longer asks: a nuclide the manifest does not
-list gets no request, and the same fixture run makes no 404s at all.
+With a release manifest there is not even that one: a nuclide the manifest does
+not list gets no request, and the same fixture run makes no 404s at all.
 
 The second is the indexes. Each `version.json` carries two: `reaction_ranges`,
 the byte range of every record batch inside `reactions.arrow`, keyed by MT and
@@ -217,12 +214,12 @@ The solver is not told the temperature; the wasm material has none. It reads
 the spliced stream, finds one temperature carrying reactions, and settles on it.
 That is the same rule it applies to a whole file with every temperature in it,
 where it settles on the *lowest*, 250 K on ENDF/B-8.1, and it is also what the
-`yani` wheel does for a material that names no temperature. So the page used to
-answer at 250 K without saying so and now answers at 294 K by default, and the
-Python export writes the temperature onto the material so the wheel reads the
-same one (exactly when the label is published, as a blend of the bracketing
-pair otherwise, where the page takes the nearest). On the Fe56 check the two
-temperatures differ in the tenth significant digit of the peak activity,
+`yani` wheel does for a material that names no temperature. Left to that rule
+the page would answer at 250 K without saying so. It answers at 294 K by
+default, and the Python export writes the temperature onto the material so the
+wheel reads the same one (exactly when the label is published, as a blend of the
+bracketing pair otherwise, where the page takes the nearest). On the Fe56 check
+the two temperatures differ in the tenth significant digit of the peak activity,
 4.4382587336e14 Bq at 250 K against 4.4382587341e14 at 294 K.
 
 Changing the temperature, or the cross-section library, after a run invalidates
@@ -253,14 +250,14 @@ ENDF/B-8.1, whose closure is 462 nuclides, all published:
 | every temperature of the wanted MTs, grids whole | 2774 | 662 MB | 73 s |
 | one temperature of the wanted MTs, one grid | 5019 | 156 MB | 21 s |
 
-The last two are the page before and after this change. Of the 156 MB, the
-reactions are 100 MB in 3304 range requests (seven per nuclide: the wanted
-batches of one MT are now separated from the next MT's by its other five
-temperatures, where before they touched), the grids 32 MB in 785, `version.json`
-13 MB in 462 and `nuclide.arrow` 1.4 MB in 462. The requests are why
-`XS_CONCURRENCY` in app.js is 48 rather than the dozen the chain fetch uses: the
-same run takes 38 s with 12 in flight, 26 s with 24 and 21 s with 48, and no
-less beyond that. A range request costs its round trip, not its bytes.
+The last row is what the page does. Of the 156 MB, the reactions are 100 MB in
+3304 range requests (seven per nuclide: the wanted batches of one MT are
+separated from the next MT's by its other five temperatures, so they do not
+touch), the grids 32 MB in 785, `version.json` 13 MB in 462 and `nuclide.arrow`
+1.4 MB in 462. The requests are why `XS_CONCURRENCY` in app.js is 48 rather than
+the dozen the chain fetch uses: the same run takes 38 s with 12 in flight, 26 s
+with 24 and 21 s with 48, and no less beyond that. A range request costs its
+round trip, not its bytes.
 
 Read from a release, the same run on yani-core-0.21.0 against ENDF/B-8.1
 release 2026-10-12.1, where the closure is 465 nuclides, all published, made
@@ -277,20 +274,15 @@ which is the last bit.
 
 On yani-core-0.21.3 and the current fixtures (release 2026-10-12.1) the same
 check reads **6.9 MB across 216 range requests where the whole files are
-212.7 MB**, over 24 nuclides, and answers 2.453e14 Bq and 8.507e3 Gy/h. The
-same setup through the wheel (yani-core 0.21.3, on the same fixture files) gave
-the same numbers to the last digit on the previous draft of this spectrum, two
-runs where the HCPB now has six: 245495300359330.72 Bq and 8510.860577085987
-Gy/h from both. The answer moves with the default spectrum,
-not the solver. The default is now the tokamak model's HCPB first wall (see
-"Spectrum presets"), which puts 16% of its flux above 5 MeV, where the
-spherical model's HCPB first wall before it put 14% and the coarse "Fusion
-first wall" shape before that 55%; Fe56's activation channels, (n,p) to Mn56
-among them, are threshold reactions. The first version of the tokamak model,
-before the HCPB's shield block, gave 2.4533e14 Bq and 8.506e3 Gy/h; with the
-spherical model's spectrum, as on main, this page and solver answer
-2.1891e14 Bq and 7.551e3 Gy/h on the same fixtures; with the "Fusion first
-wall" shape and yani-core-0.21.0 it was 4.438e14 Bq and 2.711e4 Gy/h.
+212.7 MB**, over 24 nuclides, and answers 2.453e14 Bq and 8.507e3 Gy/h. The same
+setup through the wheel (yani-core 0.21.3, on the same fixture files) gives the
+page's numbers to the last digit, checked on a two-run version of this spectrum,
+where the HCPB has six: 245495300359330.72 Bq and 8510.860577085987 Gy/h from
+both. The answer moves with the spectrum, not the solver. The default is the
+tokamak model's HCPB first wall (see "Spectrum presets"), which puts 16% of its
+flux above 5 MeV. The 4.438e14 Bq and 2.711e4 Gy/h quoted elsewhere on this page
+are for a coarse "Fusion first wall" shape with 55% of its flux there; Fe56's
+activation channels, (n,p) to Mn56 among them, are threshold reactions.
 
 A nuclide that publishes *none* of the wanted MTs plans nothing but the reaction
 schema, and that plan is kept rather than dropped: the solver reads a
@@ -328,10 +320,10 @@ plan asks for, what coalescing merges and drops, the `Range` header's inclusive
 end, and which span belongs to which stream. That last one is where a mistake
 would be silent, so the spans are handed over deliberately out of order: a span
 filed by arrival rather than by plan splices a stream from the right bytes in the
-wrong order, and the loader would read it without complaint. It also caught the
-one real bug in this: `new Array(n)` is sparse and `every` skips holes, so a span
-that never arrived read as a complete set and reached the splice, which threw and
-took the whole run down instead of reporting one nuclide.
+wrong order, and the loader would read it without complaint. A span that never
+arrives is checked too: `new Array(n)` is sparse and `every` skips holes, so such
+a span can read as a complete set and reach the splice, which throws and takes
+the whole run down instead of reporting one nuclide.
 
 `node verify.mjs --live` checks the part no synthetic fixture can, against the
 real origin: that the published indexes describe the published objects, that
@@ -354,12 +346,12 @@ unwanted batch at all. At one temperature there is little left to merge: the
 writer lays one MT's temperatures back to back, so the wanted batch of one MT
 and the wanted batch of the next are separated by five batches nobody asked
 for, and a nuclide comes out at about seven reaction requests and two grid
-requests rather than the three it took when every temperature was wanted.
+requests rather than the three it would take with every temperature wanted.
 Raising the threshold buys requests back at the price of bytes: 256 kB would
 halve the requests and double the bytes, and 1 MB would fetch every temperature
 again. The drop-the-swallowed-batch path exists for a layout that does not
-hold: it is reachable only from the synthetic fixture, which is why that fixture
-builds the case.
+hold: it is reachable only from the synthetic fixture, which is why that
+fixture builds the case.
 
 The fixtures are the published objects, so they carry both indexes:
 `scripts/fetch_test_fixtures.py` downloads each nuclide's `version.json`,
@@ -405,11 +397,11 @@ lists what to cite for the libraries chosen, each library's option carries its
 citation as hover text, and the generated Python carries the list as comments.
 
 Picking a library for a subsection it does not publish is refused by the
-dropdowns rather than left to fail at fetch time. It is worth keeping that way:
-a subsection whose files 404 loads as an *empty* subsection, and since
-yani-core-0.11.0 a solve against one says so -- "the fission-yields subsection is
-not loaded, but 88 nuclides in this material have a non-zero fission rate" --
-where it used to drop those products silently.
+dropdowns rather than left to fail at fetch time. It is worth keeping that way: a
+subsection whose files 404 loads as an *empty* subsection, and a solve against
+one says so -- "the fission-yields subsection is not loaded, but 88 nuclides in
+this material have a non-zero fission rate" -- rather than dropping those
+products silently (yani-core 0.11.0 or later).
 
 ## Spectrum presets
 
@@ -574,7 +566,7 @@ above 0.1 MeV:
   4.35e14 with 66% above 0.1 MeV, and its midplane rings are 4.8e14 and
   5.1e14. On the TF coil they give 3.4e8 n/cm2/s, 1.3e8 of it fast; here the
   coil case front at the inboard midplane sees 4.3e8, 1.7e8 of it above
-  0.1 MeV, 1.3 times theirs in both, now that the inboard build is theirs
+  0.1 MeV, 1.3 times theirs in both, with their inboard build
   (Table 2: 76.0 cm, the rest of the 80 cm a clearance). Martelli et al. give
   5e14 n/cm2/s at the first wall.
 - HCLL, Jaboulay et al. (Table 4, the first 5 cm of each layer at the inboard
@@ -628,14 +620,14 @@ Short of their gates, and saying so in their descriptions, on the page and in
 every data file's header (in bold above): the HCPB, WCCB and WCLL coils (59.4,
 72.0 and 78.9% of their flux in groups under 10% error, against the 80% the
 gate asks) and the WCLL bioshield (35.6% under 10%, against 50%). The coil
-presets are the winding pack's leg alone, under half the cell they were, and
-the HCPB's sits behind the steel block, so its spectrum gets few tracks per
-group: its total is good to 5% and its six runs agree, but its 709 groups are
-not (flux-weighted group error 11%). yamc's reliability checks pass on every
-first-wall, breeder-zone and vessel total of every run but four (9 or 10 of
-11), and on no coil or bioshield total (3 to 10 of 11 pass): those totals are
-heavy-tailed, which is why the gates are on the share of each spectrum in
-well-resolved groups and on the runs agreeing rather than on a total's error.
+presets are the winding pack's leg alone, and the HCPB's sits behind the steel
+block, so its spectrum gets few tracks per group: its total is good to 5% and
+its six runs agree, but its 709 groups are not (flux-weighted group error
+11%). yamc's reliability checks pass on every first-wall, breeder-zone and
+vessel total of every run but four (9 or 10 of 11), and on no coil or
+bioshield total (3 to 10 of 11 pass): those totals are heavy-tailed, which is
+why the gates are on the share of each spectrum in well-resolved groups and on
+the runs agreeing rather than on a total's error.
 
 WCLL's bioshield is the noisy one. Its four runs give 1.31e6, 9.7e5, 7.2e5 and
 7.1e5 n/cm2/s (pooled tail slope 1.8, where yamc wants more than 3), so its
@@ -644,22 +636,21 @@ short check run (three runs of 40,000) gave 6.3e5. A heavy-tailed total is
 more often under its mean than over it, and is pulled up by the rare run that
 draws a heavy history, so the scatter is itself uncertain: read this preset's
 magnitude as known to a factor of about 1.5. Tracks kept for 2,000 of 400,000
-histories of the first version of the WCLL model (before its build was Noce's)
-show where heavy histories come from:
-neutrons that cross 30 to 50 cm of the back end and the vessel between
-collisions arrive where the window is 100 to 850 times under their weight, and
-neutrons with the weights of the inboard vessel's back (windows 13 to 15
-e-foldings down) reach the outboard gap, the void beside the coil and the hall
-200 to 700 times above the windows there, by the voids around the vessel. yamc
-applies windows at collisions, so nothing splits either on the way, and in the
-bioshield, outside the window mesh, nothing splits them at all. Finer voxels
-would not change that, since a window falls the same 200-fold over a 40 cm
-flight however finely it is sampled, and nor would energy groups: through the
-WCLL back end and vessel the flux above 0.1 MeV falls at the same rate as the
-total, within 8% (lambda 6.8 / 6.1 cm against 6.8 / 6.1 in the back end,
-inboard / outboard, and 7.6 / 6.6 against 8.0 / 7.2 in the vessel). What would
-is an importance that knows the streaming paths, such as adjoint (CADIS)
-windows, which yamc does not generate.
+histories of a WCLL model with a build other than Noce's show where heavy
+histories come from: neutrons that cross 30 to 50 cm of the back end and the
+vessel between collisions arrive where the window is 100 to 850 times under
+their weight, and neutrons with the weights of the inboard vessel's back
+(windows 13 to 15 e-foldings down) reach the outboard gap, the void beside the
+coil and the hall 200 to 700 times above the windows there, by the voids
+around the vessel. yamc applies windows at collisions, so nothing splits
+either on the way, and in the bioshield, outside the window mesh, nothing
+splits them at all. Finer voxels would not change that, since a window falls
+the same 200-fold over a 40 cm flight however finely it is sampled, and nor
+would energy groups: through the WCLL back end and vessel the flux above 0.1
+MeV falls at the same rate as the total, within 8% (lambda 6.8 / 6.1 cm
+against 6.8 / 6.1 in the back end, inboard / outboard, and 7.6 / 6.6 against
+8.0 / 7.2 in the vessel). What would is an importance that knows the streaming
+paths, such as adjoint (CADIS) windows, which yamc does not generate.
 
 The deep places are reached with weight windows on a mesh of 10 cm cubes over
 the tokamak, one energy group, set from three runs per blanket: an analog run
@@ -669,11 +660,11 @@ measures the two voids no layer describes, the hall and the hole inside the
 coil, each pooled over all its rings; and the production runs. The coil is
 reached from the hole, the hall and the void where its outboard legs would be
 as well as through the vessel, and the window map takes the easiest of those
-ways. Before it did, the windows rouletted the neutrons crossing the coil up to
-weights their neighbours did not have: on HCLL at 200,000 histories that change
-took the bioshield total from 26% to 9.7% error and its tail slope from 1.8 to
-2.7. DeGVR's generated windows were tried in the pilot and populated neither
-the coil nor the bioshield.
+ways. Without that, the windows roulette the neutrons crossing the coil up to
+weights their neighbours do not have: on HCLL at 200,000 histories taking the
+easiest way brings the bioshield total from 26% to 9.7% error and its tail
+slope from 1.8 to 2.7. DeGVR's generated windows populate neither the coil nor
+the bioshield.
 
 Every run has a fixed seed and history count and no time limit. A run's
 tallies come out the same to the last few bits however its threads finish
@@ -818,9 +809,9 @@ does here: move a pulse, add a cooldown, run again. `node bench-solve.mjs
 The material is rebuilt only when something about it changed. That reads like a
 micro-optimisation and is not: the solver decodes each nuclide's cross sections
 into the material it was handed and keeps them there, and the cache behind that
-holds only weak references, so a rebuilt material
-is an empty one and the next solve re-decodes the lot. Rebuilding on every run,
-which is what this did, threw that away every time.
+holds only weak references, so a rebuilt material is an empty one and the next
+solve re-decodes the lot. Rebuilding on every run would throw that away every
+time.
 
 Measured by `node bench-solve.mjs`, three runs of each of the four
 combinations, against the same fixtures:
@@ -842,15 +833,14 @@ to keep on the material. On 0.12.0 it is worth about 80 ms to about 62 ms, and
 the pair together take a repeat solve from about 95 ms to about 62 ms.
 
 The first solve does not move, because it is dominated by the fetch rather than
-by anything either change touches.
+by anything either of the two touches.
 
-These are smaller than they would have been before the fixtures carried
-`reaction_ranges`. The byte-range fetch means only the activation MTs are
-fetched and decoded, at one temperature 4.9 MB against 177.5 MB, so there is
-far less decode left for keeping the material to save. The first solve fell
-from about 1.3 s to about 0.6 s when the fixtures gained the index, which is the
-byte-range work rather than anything here, and stays there on yani-core-0.17.0
-at one temperature: 598 ms first, then 80, 73 and 61 ms.
+These are smaller than they would be without the fixtures' `reaction_ranges`. The byte-range
+fetch means only the activation MTs are fetched and decoded, at one temperature 4.9 MB
+against 177.5 MB, so there is far less decode left for keeping the material to save. The
+first solve is about 0.6 s with the index and about 1.3 s without it, which is the
+byte-range work rather than anything here. On yani-core-0.17.0 at one temperature it is 598
+ms first, then 80, 73 and 61 ms.
 
 The fixtures still understate the reuse. They carry 21 indexed nuclides where a
 real closure is 462, and the native solver measured the decode at 1.8 s of a 2.3 s call on a
@@ -870,9 +860,9 @@ before reading the native solver's benchmark table as a promise:
 
 Reusing a material has one hazard, which is a cache key that misses a field:
 the page would solve a changed material against the one before it and report
-the old answer as the new one, with nothing to see. `verify.mjs` changes the
-volume, the density and the composition and requires the answer to follow each
-one, and to come back exactly on the way back.
+the previous answer as the new one, with nothing to see. `verify.mjs` changes
+the volume, the density and the composition and requires the answer to follow
+each one, and to come back exactly on the way back.
 
 ## Status
 
@@ -885,18 +875,17 @@ toggles for the axes a scale means something for.
 
 Results are activity, decay heat, contact dose rate, the inventory at each step
 and the decay photon lines. The three time series are plotted against time *after
-shutdown*, the end of the last step that had a flux, not time from the start:
-a decay curve is read from shutdown, and on a log axis the year of irradiation
-ahead of it put every cooling point of the old default within a hundredth of
-"1 year" and stacked them into a vertical line. The default schedule is that
-year at 1e14 n/cm2/s and then ten cooling steps whose cumulative times run
-log-evenly from a second to ten years, the same numbers
-`yani.cooldown_steps((1, "s"), (10, "a"), 10)` gives in the wheel, shown to
-three figures in the unit each fills; measured from shutdown they sit evenly
-across eight and a half decades, which a log axis marks in the units a reader
-thinks in (1 s, 1 min, 1 h, 1 d, 30 d, 1 a, 10 a) rather than in powers of ten
-of years. The pulse itself is at zero and is drawn on a linear axis only, as
-is the irradiation history of a schedule with several pulses. The Python
+shutdown*, the end of the last step that had a flux, not time from the start: a
+decay curve is read from shutdown, and on a log axis a year of irradiation ahead
+of it would put the early cooling points within a hundredth of "1 year" and stack
+them into a vertical line. The default schedule is that year at 1e14 n/cm2/s and
+then ten cooling steps whose cumulative times run log-evenly from a second to ten
+years, the same numbers `yani.cooldown_steps((1, "s"), (10, "a"), 10)` gives in
+the wheel, shown to three figures in the unit each fills; measured from shutdown
+they sit evenly across eight and a half decades, which a log axis marks in the
+units a reader thinks in (1 s, 1 min, 1 h, 1 d, 30 d, 1 a, 10 a) rather than in
+powers of ten of years. The pulse itself is at zero and is drawn on a linear axis
+only, as is the irradiation history of a schedule with several pulses. The Python
 export plots the same axis.
 
 Each series chart names some nuclides and sums the rest as "Other". How many
@@ -906,15 +895,15 @@ method's reference palette, eight slots validated on each surface), not a
 default to tune, and a ninth would be a hue invented rather than assigned.
 Which nuclides is decided by who *leads*: every nuclide that is the largest at
 some step is named, in the order they first lead, and any slot left is filled
-by peak. It used to be the largest peaks, and on aluminium those are Al28,
-Mg27, Na24 and its isomer, every one gone within a week, so from then on the
-whole inventory was the grey line and the chart hid the one thing it exists to
-show, which nuclide dominates at which decade. When more nuclides lead than
-there are slots, the ones leading for more of the log-spaced steps stay, then
-the earlier ones. "Other" can be the largest line at a step where no one
-nuclide dominates, which is a true reading. The Python export ranks its six
-the same way. `verify.mjs` runs aluminium and requires the largest series at
-the first step and at the last to be named.
+by peak. Not simply the largest peaks: on aluminium those are Al28, Mg27, Na24
+and its isomer, every one gone within a week, so from then on the whole
+inventory would be the grey line and the chart would hide the one thing it
+exists to show, which nuclide dominates at which decade. When more nuclides
+lead than there are slots, the ones leading for more of the log-spaced steps
+stay, then the earlier ones. "Other" can be the largest line at a step where
+no one nuclide dominates, which is a true reading. The Python export ranks its
+six the same way. `verify.mjs` runs aluminium and requires the largest series
+at the first step and at the last to be named.
 
 Beside the count are two boxes, **total** and **by nuclide**, on every series
 chart, and every chart opens with both drawn. The total is the first question
@@ -954,10 +943,8 @@ what is driving it. Absorbed dose in air at a build-up
 factor of 2.0, which is what `Material.contact_dose()` defaults to in the wheel,
 so the page and a Python run of the same setup report the same number:
 7550.812379468497 Gy/h from both for the Fe56 check on yani-core-0.21.0, Mn56
-leading in both (2.711e4 against 2.710833e4 before the default spectrum
-changed).
-Bremsstrahlung from decay electrons is not modelled, so a strong beta emitter
-reads low.
+leading in both. Bremsstrahlung from decay electrons is not modelled, so a
+strong beta emitter reads low.
 
 The chart hides itself when the solver predates the field, rather than drawing empty axes -- a dose plot with nothing in it
 reads as a material that gives no dose, which is a different and more alarming
@@ -981,26 +968,22 @@ The spectrum can be pasted against any of the ten neutron group structures the
 solver resolves by name, which is what it lists rather than a subset of them.
 The two photon structures it also knows are deliberately not offered: this is a
 neutron spectrum, and a photon grid pasted into it would resolve and solve and
-mean nothing. (`VITAMIN-J-42` was offered here until the release, and is one of
-the two.)
+mean nothing. (`VITAMIN-J-42` is one of the two.)
 
 A full run has been verified in Chromium from `file://` against real
 ENDF/B-VIII.1 data -- chain load, ranged fetch of one temperature of the cross
 sections and their grid, solve and all five result plots, with a Fe56 material
 whose closure of 462 nuclides the origin publishes in full: 4.4380e14 Bq peak
 activity, and 2.711e4 Gy/h peak contact dose. The same setup run through the
-`yani` Python package at 294 K agrees to the last bit, and at the wheel's own
-default, which is the lowest published temperature, reproduces to the last bit
-what the page answered before it fetched one temperature. (An earlier version of
-this check agreed to 2.1e-10, which is how the composition bug above was found.)
-On yani-core-0.21.0 it was run again, against ENDF/B-8.1 release 2026-10-12.1
-with the page served from `localhost`: 2.1895e14 Bq peak activity and
-7.555e3 Gy/h peak contact dose on the default HCPB spectrum, where the wheel
-(yani-core 0.21.0, 294 K, the same data) gives 218953519632458.28 Bq against the
-page's 218953519632458.25, the last bit, and 7554.745102195669 Gy/h from both.
-Firefox and WebKit last ran the page end to end on the solver vendored before
-yani-core-0.11.0, where all three engines agreed to the last digit; only
-Chromium is installed here, so that is what this release was checked against.
+`yani` Python package at 294 K agrees to the last bit. On yani-core-0.21.0,
+against ENDF/B-8.1 release 2026-10-12.1 with the page served from `localhost`,
+it gives 2.1895e14 Bq peak activity and 7.555e3 Gy/h peak contact dose on the
+default HCPB spectrum, where the wheel (yani-core 0.21.0, 294 K, the same data)
+gives 218953519632458.28 Bq against the page's 218953519632458.25, the last bit,
+and 7554.745102195669 Gy/h from both. Firefox and WebKit last ran the page end
+to end on the solver vendored before yani-core-0.11.0, where all three engines
+agreed to the last digit; only Chromium is installed here, so that is what this
+release was checked against.
 
 `node verify.mjs` is that check; it needs the repository's fixtures (`YANI_FIXTURES`, or
 `fetch_test_fixtures.py`) and skips the form's own run without them. CI
@@ -1147,20 +1130,19 @@ the native wheel's rows, and checks the byte ranges of the release that
 transmutation checks are skipped, as they are in CI, since they need the
 repository's fixtures; the comparison with the script still runs.
 
-Measured here on 2026-10-23 (yani-core 0.21.3 from PyPI, Pyodide 314.0.7,
-Chromium): the first open of the tab starts Python in 2.1 to 2.6 s. The iron
-example on the fixtures is 5.6 s, including plotly's install. Against the
-published release (2026-10-12.1) it fetched **49.1 MB in 92 requests in 7 to
-11 s**, on the deployed page as on a local copy, and printed the same values as
-a native `pip install` of yani-core 0.21.3, to the last bit at every step
-(5.9805e+14 Bq and 144.60 W at shutdown, Mn56; 1.9255e+13 Bq and 0.018027 W ten
-years on, Fe55). Iron's closure reaches 20 nuclides with published cross
-sections.
+Measured here (yani-core 0.21.3 from PyPI, Pyodide 314.0.7, Chromium): the
+first open of the tab starts Python in 2.1 to 2.6 s. The iron example on the
+fixtures is 5.6 s, including plotly's install. Against the published release
+(2026-10-12.1) it fetched **49.1 MB in 92 requests in 7 to 11 s**, on the
+deployed page as on a local copy, and printed the same values as a native
+`pip install` of yani-core 0.21.3, to the last bit at every step (5.9805e+14
+Bq and 144.60 W at shutdown, Mn56; 1.9255e+13 Bq and 0.018027 W ten years
+on, Fe55). Iron's closure reaches 20 nuclides with published cross sections.
 
 The wheel reads byte ranges only where every index entry it needs carries a
-sha256 to check the bytes against. Release 2026-10-10.1's `version.json`s
-carried the indexes without the hashes, so against it the same example fetched
-whole files, 196.6 MB in 210 s, with Fe56's 39 MB `reactions.arrow` among them.
+sha256 to check the bytes against. Release 2026-10-10.1's `version.json`s carry
+the indexes without the hashes, so against it the same example fetches whole
+files, 196.6 MB in 210 s, with Fe56's 39 MB `reactions.arrow` among them.
 2026-10-12.1 carries the hashes. Against the fixtures, which `serve.mjs` gives
 the hashes, the example fetches 21.7 MB.
 
@@ -1172,6 +1154,6 @@ the Python tab gave the same activity, decay heat and contact dose at all 11
 steps, identical or within two units in the last place (218953519632458.25 Bq,
 50.06054473676788 W and 7554.745102195669 Gy/h at shutdown in both), and a
 native yani-core 0.21.3 run of the same script printed the script's values bit
-for bit. The form's live run of that setup makes 5582 requests, and on
-2026-10-23 the origin answered 429 after about a thousand of them in five
-seconds, so it was run with 700 ms of latency added to each request.
+for bit. The form's live run of that setup makes 5582 requests, and the origin
+answers 429 after about a thousand of them in five seconds, so it was run with
+700 ms of latency added to each request.

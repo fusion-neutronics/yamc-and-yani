@@ -1,10 +1,8 @@
 //! Parametric curve evaluation and adaptive discretization.
 //!
-//! First increment of moving edge discretization out of Python/OCC
-//! (the `dag.rs` edge→face DAG TODO). Python extracts each OCC edge's
-//! curve DEFINITION once (analytic parameters or B-spline data) and
-//! Rust evaluates + discretizes - in parallel, without per-point PyO3
-//! or OCC calls.
+//! Python extracts each OCC edge's curve DEFINITION once (analytic
+//! parameters or B-spline data) and Rust evaluates + discretizes - in
+//! parallel, without per-point PyO3 or OCC calls.
 //!
 //! Conformality between faces sharing an edge does NOT depend on this
 //! sampler matching OCC's `GCPnts_TangentialDeflection` bit-for-bit:
@@ -469,7 +467,8 @@ mod tests {
     #[test]
     fn discretize_never_converging_curve_is_bounded() {
         // tolerance = 0 and angular = 0: a curved segment can never pass the
-        // test, so pre-fix it refined to the 1e-9 span floor (~1e9 points).
+        // test, so without a cap it refines to the 1e-9 span floor (~1e9
+        // points).
         let c = Curve3::Circle {
             center: [0.0, 0.0, 0.0],
             x_dir: [1.0, 0.0, 0.0],
@@ -490,7 +489,7 @@ mod tests {
     #[test]
     fn discretize_large_magnitude_params_terminate() {
         // At ~1e15 the float midpoint 0.5*(a+b) aliases to an endpoint while
-        // (b - a) is still ~O(1) >> 1e-9, so pre-fix the loop re-queued the same
+        // (b - a) is still ~O(1) >> 1e-9, so re-queueing would repeat the same
         // segment forever. The midpoint-degeneracy guard must emit instead.
         let c = Curve3::Circle {
             center: [0.0, 0.0, 0.0],

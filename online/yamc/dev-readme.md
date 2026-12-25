@@ -99,7 +99,7 @@ sleeps in `Atomics.wait` until all are answered. The helper reports each
 request to the page on a `MessageChannel`, since the worker cannot pass
 anything on while it sleeps. A single request, and every request on a page
 that is not cross-origin isolated, is a synchronous `XMLHttpRequest` from the
-worker, as before.
+worker.
 
 The helper keeps each release file and byte range it fetches in the browser's
 Cache Storage (`yamc-online-data`, one entry per file, keyed by its URL, or per

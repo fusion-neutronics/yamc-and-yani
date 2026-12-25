@@ -5,13 +5,12 @@ Run under ``mpirun``; prints one ``RANKS=<n> histories=<n> mean=<x>`` line from
 rank 0 plus ``OK``. The wrapper test compares against a serial run.
 
 Each rank transports its own share, so a target tested against a rank's own
-aggregate would stop at the wrong precision. Before the fix the check was skipped
-entirely for ``mpi_size > 1`` and the run went to the particle cap instead.
+aggregate would stop at the wrong precision, and a check skipped under MPI would
+let the run go to the particle cap instead.
 
 With ``--uncapped`` the particle cap is dropped and the convergence target is the
-only stop condition. That combination used to be rejected up front under MPI on
-the grounds that convergence was single-process only; now that the decision is
-collective it terminates, and this is what proves it.
+only stop condition. The decision is collective, so that combination terminates,
+and this is what proves it.
 """
 import sys
 

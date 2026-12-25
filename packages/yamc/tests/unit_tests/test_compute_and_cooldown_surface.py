@@ -1,16 +1,16 @@
-"""API gaps that made a supported thing unaskable.
+"""What a user has to be able to ask for from Python.
 
 None of these change what the engine does. They change whether a user can say
-what they want: two entry points had no `compute=` at all, so the GPU was
-unreachable by construction rather than by a refusal anyone could read, one flag
-was hardcoded so a documented workaround named something Python could not do,
-and a decay curve meant differencing a log series by hand.
+what they want: the entry points take `compute=`, so an unsupported GPU run is
+refused with a reason rather than unreachable, a workaround the documentation
+names is a flag Python can set, and a decay curve does not mean differencing a
+log series by hand.
 
-The `gpu_fission_bank` part is not the full fix. Turning the bank off is an
-escape hatch, and the wanted outcome is the bank working WITH mesh tallies on
-the GPU, which is a device-side change to the fissile per-source path. What is
-fixed here is narrower and true regardless of that: the dispatch error told the
-user to "disable the fission bank" using a flag Python had no way to reach.
+For `gpu_fission_bank`, turning the bank off is an escape hatch, and the wanted
+outcome is the bank working WITH mesh tallies on the GPU, which is a device-side
+change to the fissile per-source path. What is checked here is narrower and true
+regardless of that: the dispatch error tells the user to "disable the fission
+bank", so Python must have a flag that does it.
 """
 
 from pathlib import Path
@@ -132,13 +132,13 @@ def test_gpu_fission_bank_is_settable_after_construction():
 
 
 # --------------------------------------------------------------------------
-# compute= on the two entry points that lacked it
+# compute= on the two entry points that run on the CPU only
 # --------------------------------------------------------------------------
 
 
 def test_simulate_transmutation_names_the_reason_for_cpu_only():
-    """Previously there was no `compute` argument at all, so asking was a
-    TypeError about an unexpected keyword rather than an answer."""
+    """Asking for the GPU gets the reason it is refused, not a
+    TypeError about an unexpected keyword."""
     geom, src = _rod_model()
     model = yamc.Model(geometry=geom, source=src)
     schedule = yamc.PulseSchedule([yamc.Cooldown(duration=(1, "d"))])
@@ -165,9 +165,8 @@ def test_compute_cpu_is_not_the_thing_that_gets_refused():
 
     Asserted by what the error is NOT: with `compute="cpu"` these calls fail for
     their own reasons (this model carries no transmutation chain, and the
-    generator wants a stop condition), and never with the compute rejection.
-    Before this change the same call raised `TypeError: unexpected keyword
-    argument 'compute'`.
+    generator wants a stop condition), and never with the compute rejection. Nor
+    may they raise `TypeError: unexpected keyword argument 'compute'`.
     """
     mesh = yamc.RegularRectangularMesh(
         lower_left=[-3, -3, -3], upper_right=[3, 3, 3], shape=[1, 1, 2]

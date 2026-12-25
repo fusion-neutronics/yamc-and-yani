@@ -2,8 +2,8 @@
 cross-section library. A calculation that reads a transmutation source that is
 unset refuses before any work, naming each such setting and how to set it.
 
-These used to read endf-b8.1 for an unset decay, reactions or fission-yields
-setting, so a run's chain came from a library nobody chose.
+Reading some library for an unset decay, reactions or fission-yields setting
+would give a run a chain from a library nobody chose.
 """
 
 from pathlib import Path

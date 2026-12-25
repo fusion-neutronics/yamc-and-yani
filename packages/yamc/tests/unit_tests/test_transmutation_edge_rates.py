@@ -1,9 +1,9 @@
 """Per-edge reaction rates carried onto TransmutationResults.
 
 The solve computes the rate of every production edge to build its burnup
-matrix, and used to discard them, leaving a consumer able to enumerate the
-routes into a product but not weight them. These tests check that what comes
-back is the rate that actually drove the step, in the same shape from either
+matrix. Discarding them would leave a consumer able to enumerate the routes
+into a product but not weight them. These tests check that what comes back
+is the rate that actually drove the step, in the same shape from either
 method.
 """
 

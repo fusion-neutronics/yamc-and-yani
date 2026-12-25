@@ -34,7 +34,7 @@ const GASES: [(&str, i32); 5] = [
 ];
 
 /// How close the inventory's gas production has to come to the evaluation's
-/// own, relative: the issue's 0.1%.
+/// own, relative.
 const TOLERANCE: f64 = 1.0e-3;
 
 /// A gas whose production is below this share of the parent's whole gas

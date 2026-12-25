@@ -20,24 +20,25 @@ const MT_FISSION: i32 = 18;
 ///
 /// The reaction's cross section is linear between its own grid points, so a
 /// group integral that evaluates at all of them is exact for the cross section
-/// alone. Which points those are used to be found by scanning the whole grid
-/// per group and sorting what came back; the grid ascends -- `cross_section_at`
-/// already binary-searches it, and the Arrow reader enforces it at load -- so
-/// the two predicates that scan filtered on are a pair of bisections and the
-/// answer is a contiguous sub-slice, already sorted and needing no `Vec`.
+/// alone. The grid ascends -- `cross_section_at` already binary-searches it,
+/// and the Arrow reader enforces it at load -- so the two bounds are a pair of
+/// bisections and the answer is a contiguous sub-slice, already sorted and
+/// needing no `Vec`.
 ///
-/// That is `O(grid_len)` per group replaced by `O(log grid_len)`. On CCFE-709
-/// against an 18,000-point grid it is 1.3e7 comparisons per reaction against
-/// 1.4e4, and it removes the per-group allocation and sort with them.
+/// That is `O(log grid_len)` per group, where scanning the grid and sorting
+/// what comes back would be `O(grid_len)`. On CCFE-709 against an 18,000-point
+/// grid it is 1.4e4 comparisons per reaction against 1.3e7, and there is no
+/// per-group allocation or sort.
 ///
-/// **Runs of equal energies are kept**, where the old `Vec::dedup` collapsed
-/// them. ENDF spells a step discontinuity as a repeated energy, and a repeated
-/// energy makes a zero-width trapezoid segment, which is bit-neutral at every
-/// call site: [`group_averaged_xs`] adds it as exactly `+0.0` to a finite
+/// **Runs of equal energies are kept** rather than collapsed.
+/// ENDF spells a step discontinuity as a repeated energy, and a repeated energy
+/// makes a zero-width trapezoid segment, which is bit-neutral at every call
+/// site: [`group_averaged_xs`] adds it as exactly `+0.0` to a finite
 /// accumulator, and every other caller already skips it with a `de <= 0.0`
 /// guard. The non-degenerate segments, their end points, the values at them and
-/// the order they are summed in are all unchanged, which is what makes this
-/// bit-identical rather than merely equivalent.
+/// the order they are summed in are those of the scanned, sorted and
+/// deduplicated point set, so the two are bit-identical rather than merely
+/// equivalent.
 fn interior(grid: &[f64], e_lo: f64, e_hi: f64) -> &[f64] {
     debug_assert!(
         grid.windows(2).all(|w| w[0] <= w[1]),
@@ -149,8 +150,8 @@ impl Iterator for Merged<'_> {
 
 /// Everything one group's trapezoid walk can produce, from one walk.
 ///
-/// Three quantities are wanted over the same points of the same group, and each
-/// used to walk them itself:
+/// Three quantities are wanted over the same points of the same group, and one
+/// walk serves them all:
 ///
 /// * the dilute group average, always;
 /// * the shielded one, when a lump geometry was given;
@@ -723,8 +724,8 @@ pub const ABOVE_EVALUATION_TOLERANCE: f64 = 1.0e-3;
 /// shape inside one. The choice matters wherever `σ` varies strongly across a
 /// group, which for activation means radiative capture in the epithermal range.
 ///
-/// [`Weighting::FlatInEnergy`] is the historical behaviour and remains the
-/// default, so nothing changes unless it is asked for.
+/// [`Weighting::FlatInEnergy`] is the default, so another weight applies only
+/// when it is asked for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Weighting {
     /// `φ(E)` constant inside the group: `σ_g = ∫σ dE / (E_hi - E_lo)`.
@@ -861,8 +862,8 @@ fn add_group_fission_xs_by_yield_point(
     // points are; `FissionYieldSet::new` sorts them, so both slices ascend and
     // the merge is a walk. It keeps duplicates, within a slice and across the
     // two, which the `de <= 0.0` skip below discards exactly as `Vec::dedup`
-    // used to -- so the surviving segments, and the order they are accumulated
-    // in, are unchanged.
+    // would, so the surviving segments, and the order they are accumulated in,
+    // are those of the sorted and deduplicated points.
     let width = e_hi - e_lo;
     let mut prev_e = e_lo;
     let mut prev = term(e_lo);
@@ -1130,9 +1131,9 @@ pub(crate) fn collapse_with_lists(
 /// Everything one nuclide's collapse produces, held rather than written
 /// straight into the shared maps.
 ///
-/// Every `info.*` mutation the loop used to make in place is a field here, so
-/// the work is a pure function of its inputs and the merge is the only thing
-/// that touches shared state.
+/// Every change the loop makes to `info` is a field here, so the work is a
+/// pure function of its inputs and the merge is the only thing that touches
+/// shared state.
 #[derive(Clone)]
 pub(crate) struct NuclideCollapse {
     /// Reaction kind -> one-group rate [1/s].
@@ -1491,11 +1492,11 @@ impl Collapse<'_> {
             // reaction was 709 allocations for the same handful of energies.
             let fy_energies: Vec<f64> = fold_yields.map_or_else(Vec::new, |s| s.energies());
 
-            // A dilute run says what it did not correct for. The
-            // indicator uses only this reaction, which is already loaded, so it
-            // costs no extra data and no geometry -- but it used to walk every
-            // group a second time, with two more `cross_section_at` per window,
-            // to get it. It rides along on the walk below instead.
+            // A dilute run says what it did not correct for. The indicator uses
+            // only this reaction, which is already loaded, so it costs no extra
+            // data and no geometry, and it rides along on the walk below rather
+            // than walking every group a second time, with two more
+            // `cross_section_at` per window.
             //
             // `strongest_possible_suppression` answers 1.0 immediately for a
             // non-positive density, and 1.0 is never reported, so a nuclide the
@@ -2226,11 +2227,11 @@ mod tests {
         assert!(avg.abs() < 1e-10, "Zero-width group should return 0");
     }
 
-    // --- the point set, now that it is a bisection rather than a scan ---
+    // --- the point set: a bisection rather than a scan ---
     //
-    // `interior` finds the same points a full scan used to, but by two
+    // `interior` finds the same points a full scan does, but by two
     // `partition_point` calls, and it keeps runs of equal energies where
-    // `Vec::dedup` collapsed them. These pin the cases where the two could come
+    // `Vec::dedup` collapses them. These pin the cases where the two could come
     // apart.
 
     /// A reaction on an arbitrary grid, so a test can put a boundary exactly on
@@ -2248,8 +2249,8 @@ mod tests {
         }
     }
 
-    /// What the scan-and-sort point set used to be, kept as the reference the
-    /// bisection is compared against.
+    /// The point set by scanning and sorting, the reference the bisection is
+    /// compared against.
     fn scanned_points(grid: &[f64], e_lo: f64, e_hi: f64) -> Vec<f64> {
         let mut points = vec![e_lo];
         points.extend(grid.iter().copied().filter(|&e| e > e_lo && e < e_hi));
@@ -2259,7 +2260,7 @@ mod tests {
         points
     }
 
-    /// The trapezoid rule over the old point set, to the bit.
+    /// The trapezoid rule over the scanned point set, to the bit.
     fn scanned_group_averaged_xs(reaction: &Reaction, e_lo: f64, e_hi: f64) -> f64 {
         if e_lo >= e_hi {
             return 0.0;
@@ -2316,13 +2317,12 @@ mod tests {
     #[test]
     fn a_duplicated_energy_averages_bit_identically() {
         // ENDF spells a step discontinuity as a repeated energy carrying two
-        // different cross sections. The old point set dropped the repeat; the
-        // new one keeps it as a zero-width segment. And a point inside such a
+        // different cross sections. The scanned point set drops the repeat; the
+        // bisected one keeps it as a zero-width segment. And a point inside such a
         // run is the carve-out of the indexed walk: `binary_search_by` documents that
         // any of the matches could be returned, so which cross section
-        // `cross_section_at` hands back there is an implementation detail and
-        // the walk must not index around it. The result must not move either
-        // way.
+        // `cross_section_at` hands back there is an implementation detail and the
+        // walk must not index around it. The result must not move either way.
         //
         // Two grids: a plain pair, and a run of three, so the middle of a run
         // is covered as well as its ends.
@@ -2556,8 +2556,8 @@ mod tests {
     #[test]
     fn a_14_mev_group_selects_the_top_tabulated_point() {
         // The fusion case: a spectrum sitting on the highest tabulated energy
-        // must weight that yield vector alone, not the thermal one that
-        // `yields.first()` used to pick.
+        // must weight that yield vector alone, not the thermal one that comes
+        // first in the list.
         let rxn = flat_reaction((0.0, 2.0e7), 2.0, MT_FISSION);
         let set = fy_set(&[0.0253, 5.0e5, 1.4e7]);
 
@@ -2610,7 +2610,8 @@ mod tests {
         }
     }
 
-    /// The fold over the old concatenate-sort-dedup point set, to the bit.
+    /// The fold over a concatenated, sorted and deduplicated point set, to
+    /// the bit.
     fn scanned_fold(
         reaction: &Reaction,
         fy_set: &FissionYieldSet,
@@ -2670,8 +2671,9 @@ mod tests {
         // is the case where the merge has to emit both and let the zero-width
         // segment fall away; duplicated yield energies are the case where it
         // has to do that within one slice; a repeated cross-section energy is
-        // ENDF's step discontinuity. Compared against the old algorithm rather
-        // than against a property, because bit-identity IS the requirement.
+        // ENDF's step discontinuity. Compared against the sorted algorithm
+        // rather than against a property, because bit-identity IS the
+        // requirement.
         let rxn = on_grid(
             vec![0.0, 1.0e6, 1.0e6, 1.4e7, 2.0e7],
             vec![0.0, 2.0, 3.0, 4.0, 5.0],
@@ -2774,7 +2776,7 @@ mod tests {
 /// `endf::zam` is the crate's own reader for this and already gets the
 /// isomeric suffix right, so it is used rather than another hand-rolled split:
 /// stripping trailing digits from `Ta180_m1` leaves the state index, not the
-/// mass, which is the bug this avoids inheriting.
+/// mass.
 fn mass_number_of(name: &str) -> Option<f64> {
     endf::data::zam(name).ok().map(|(_z, a, _m)| a as f64)
 }

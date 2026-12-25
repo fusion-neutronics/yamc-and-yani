@@ -19,8 +19,8 @@
 //!    missing segment: `S_top` = in-plane faces whose up-side tet is non-flat
 //!    (finite-above or hull), `S_bot` symmetric. The flat tets between them -
 //!    the sandwich - are deleted wholesale; their internal structure is
-//!    irrelevant. Side tets are NEVER touched (the historical Pipe/TWC
-//!    regressions all came from rebuilding healthy neighbours).
+//!    irrelevant. Side tets are NEVER touched (rebuilding healthy
+//!    neighbours is what breaks the Pipe/TWC recovery).
 //! 2. In exact 2-D (drop-axis projection preserves the f64 coordinates;
 //!    orientation via Shewchuk's `orient2d`), copy `S_bot` and recover every
 //!    surface segment of the region by logged flips → sheet `T_c` containing
@@ -72,20 +72,20 @@ enum SideKind {
 /// Hard cap on the size of a coplanar region (faces); a region larger than
 /// this is not the flat-cap class and the analysis bails.
 ///
-/// This was 50_000, which is LARGER than the entire boundary of a fine model
-/// (a target-sized BlanketModule boundary is 48140 faces), so it never bit: the
-/// region BFS walked the whole connected coplanar complex, and a
-/// planar-dominated solid is one enormous complex. Combined with the fact that
-/// this path is entered once per segment, that was the dominant cost of the
-/// conforming carve on such models.
+/// The cap has to be well below the boundary of a fine model (a target-sized
+/// BlanketModule boundary is 48140 faces). A cap above that, such as 50_000,
+/// never bites: the region BFS walks the whole connected coplanar complex, and
+/// a planar-dominated solid is one enormous complex. Combined with the fact
+/// that this path is entered once per segment, that becomes the dominant cost
+/// of the conforming carve on such models.
 ///
 /// CALIBRATED against `copl_region_max` (reported on the `[seg DBG] budget:`
-/// line) over every zoo solid whose carve succeeds - see the commit message for
-/// the table. The cap only needs to admit the flat-cap class this module exists
-/// for; anything bigger is by definition not that class.
-/// Overridable with `YAMM_COPL_REGION_CAP` so the calibration above can be
-/// re-run (measure with a deliberately huge cap, read the high-water, set the
-/// default) without a rebuild. Read once - this is on a per-segment path.
+/// line) over every zoo solid whose carve succeeds. The cap only needs to admit
+/// the flat-cap class this module exists for; anything bigger is by definition
+/// not that class. Overridable with `YAMM_COPL_REGION_CAP` so the calibration
+/// above can be re-run (measure with a deliberately huge cap, read the
+/// high-water, set the default) without a rebuild. Read once - this is on a
+/// per-segment path.
 fn region_cap() -> usize {
     static CAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *CAP.get_or_init(|| {

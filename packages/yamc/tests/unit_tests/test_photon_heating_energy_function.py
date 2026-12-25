@@ -1,14 +1,14 @@
 """Photon heating must apply an energy function as a weight.
 
 The analog photon-heat arm of the collision estimator scores an already-deposited
-eV value. It used to be returned straight through, so an ``energy_function=``
-dropped out-of-range collisions (the gate) but never scaled the ones it kept (the
-weight), while the track-length arm applied both. The same tally therefore
-answered differently based only on the estimator.
+eV value. Returned straight through, it would let an ``energy_function=`` drop
+out-of-range collisions (the gate) but never scale the ones it keeps (the weight),
+while the track-length arm applies both. The same tally would then answer
+differently based only on the estimator.
 
-The fix separates the two factors that had been fused together: ``weight/Sigma_t``,
-which converts a collision into a track-length equivalent and must not touch an eV
-deposit, and ``f(E)``, the user's response function, which applies to every score.
+Two factors have to be kept apart: ``weight/Sigma_t``, which converts a collision
+into a track-length equivalent and must not touch an eV deposit, and ``f(E)``, the
+user's response function, which applies to every score.
 
 These tests run real photon transport rather than poking the scorer, so they cover
 the whole path from the transport dispatch through to the finalised tally.
@@ -76,13 +76,13 @@ def test_track_length_scales_the_same_way():
 
 
 def test_both_estimators_respond_to_the_energy_function_identically():
-    """The property that motivates the fix.
+    """The energy function must act the same way in both estimators.
 
     Absolute collision and track-length photon heating need not agree (they carry
     a known convention difference), so this compares each
     estimator's RESPONSE to the energy function -- the weighted/unweighted ratio.
-    That isolates the energy-function handling from everything else, and it is
-    exactly what disagreed before: one estimator's ratio was f, the other's was 1.
+    That isolates the energy-function handling from everything else: without the
+    weight in the collision arm, one estimator's ratio is f and the other's is 1.
     """
     ef = (ENERGY_GRID, [FLAT] * len(ENERGY_GRID))
     collision_ratio = _score("collision", ef) / _score("collision")
@@ -113,7 +113,7 @@ def test_sloped_energy_function_is_not_a_constant_rescale():
 
 
 def test_out_of_range_energy_function_scores_nothing():
-    """The gate must survive the fix: off the table drops the whole event."""
+    """The gate applies as well as the weight: off the table drops the whole event."""
     # A 1 MeV source cannot reach this window, so every collision is out of range.
     scored = _score("collision", ([1.0e-3, 1.0e-2, 1.0e-1, 1.0], [1.0, 1.0, 1.0, 1.0]))
     assert scored == 0.0, (

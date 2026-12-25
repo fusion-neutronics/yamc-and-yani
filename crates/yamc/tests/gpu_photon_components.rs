@@ -11,10 +11,8 @@
 //! sphere, point Co60-mean source at the centre. Tally Pack carries
 //! 5 cell-only tallies (flux + 4 component MTs); we assert each
 //! GPU component scores within ±25 % of its CPU counterpart. That
-//! tolerance matches the parent test's rationale: Kahn's-method
-//! Compton vs. incoherent-form-factor on CPU, no atomic relaxation,
-//! etc. Wide enough to be a regression catcher, not a physics
-//! fidelity claim.
+//! tolerance matches the parent test's: a regression catcher, not a
+//! physics-fidelity claim.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

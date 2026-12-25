@@ -426,7 +426,7 @@ pub struct TransmutationTallies {
     moment_curves: Vec<MomentCurve>,
     /// Per-history covariance of the flux moments, when asked for with
     /// [`TransmutationTallies::with_history_statistics`]. `None` on the default
-    /// path, which then allocates nothing for it and scores exactly as before.
+    /// path, which then allocates nothing for it.
     statistics: Option<HistoryStatistics>,
     /// The MF=40 covariance the interval productions are scored for, when
     /// asked for with [`TransmutationTallies::with_isomer_intervals`].

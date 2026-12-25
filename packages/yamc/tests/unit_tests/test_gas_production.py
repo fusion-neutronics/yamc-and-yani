@@ -4,8 +4,8 @@ The arithmetic, the refusal of a chain without the gas nuclides and the
 uncertainty fold are pinned in Rust (``crates/yani-transmute/src/gas.rs``), and
 the real-data check against the hand calculation for natural iron in
 ``crates/yani-transmute/tests/gas_production.rs``. What is pinned here is the
-shape a Python caller meets, and that it is the issue's few lines of
-arithmetic on the inventory the same results hold.
+shape a Python caller meets, and that it is a few lines of arithmetic on the
+inventory the same results hold.
 """
 
 import pytest
@@ -53,7 +53,7 @@ def _material(composition, density=0.08):
 
 
 def _by_hand(results, mid):
-    """The issue's lines: change in each gas density over the initial atoms."""
+    """The same by hand: change in each gas density over the initial atoms."""
     a0 = results.get_material(mid, 0).get_atoms_per_barn_cm()
     total = sum(a0.values())
     return [

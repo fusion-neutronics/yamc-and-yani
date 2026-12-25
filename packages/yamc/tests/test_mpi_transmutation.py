@@ -5,9 +5,9 @@ available. Runs ``verify_mpi_transmutation.py`` serially and under
 ``mpirun -n 2``, then compares the reported activation-product density.
 
 The transmutation tallies accumulate rank-local sums but normalise by the
-GLOBAL per-chunk particle count, so before the fix the 2-rank inventory was
-exactly half the serial one (and a quarter at 4 ranks). Per-history seeds are
-keyed to the global particle index, so the reduced result is not merely
+GLOBAL per-chunk particle count, so without a reduction the 2-rank inventory
+is exactly half the serial one (and a quarter at 4 ranks). Per-history seeds
+are keyed to the global particle index, so the reduced result is not merely
 statistically equal but reproduces the serial sum, which is what this asserts.
 """
 

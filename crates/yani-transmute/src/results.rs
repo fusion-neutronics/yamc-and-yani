@@ -60,10 +60,10 @@ pub struct TransmutationResults {
     /// the initial composition. A decay-only step holds an empty map.
     ///
     /// The solve computes the rate of every production edge to build the
-    /// burnup matrix, whose entries are sums over the edges into each product,
-    /// and used to discard the edges themselves. They are the share of a
-    /// product arriving down each route, which is the column a pathway
-    /// analysis is written around.
+    /// burnup matrix, whose entries are sums over the edges into each product.
+    /// The edges themselves are kept here: they are the share of a product
+    /// arriving down each route, which is the column a pathway analysis is
+    /// written around.
     pub reaction_rates: HashMap<u32, Vec<EdgeRates>>,
 
     /// Material ID -> per step, the rate at which neutron reactions removed
@@ -933,9 +933,8 @@ impl TransmutationResults {
     /// One material per schedule step, without the initial composition.
     ///
     /// Indexed as [`Self::timesteps`], so entry `i` is the state at the end of
-    /// step `i`. That is the shape the single-material entry point used to
-    /// return on its own, and it pairs with [`Self::get_reaction_rates`], which
-    /// takes the same index.
+    /// step `i`. It pairs with [`Self::get_reaction_rates`], which takes the
+    /// same index.
     ///
     /// Empty when the material is unknown or was never stepped.
     pub fn step_materials(&self, material_id: u32) -> &[Material] {

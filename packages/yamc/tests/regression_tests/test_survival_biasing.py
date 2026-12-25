@@ -3,8 +3,8 @@
 Survival biasing estimates the same physical means as analog transport, so
 a survival-biased run must reproduce the committed analog reference
 within the same statistical tolerances the analog regression tests use; no
-new reference data is needed. Also covers the new Model API surface
-(defaults, validation, setters).
+new reference data is needed. Also covers the Model API surface (defaults,
+validation, setters).
 """
 
 import pytest

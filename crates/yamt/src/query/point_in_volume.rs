@@ -614,8 +614,8 @@ mod tests {
     fn a_ray_within_round_off_of_an_edge_is_not_counted() {
         // 1e-15 to 1e-16 cm off the plane y = 0, a ray up from (600, 0, 0)
         // runs that close to the edges of the zeta = 0 grid line, next to the
-        // vertex (600, 0, 150). It used to slip between the facets there at
-        // some of these points, and count no crossing from inside the torus.
+        // vertex (600, 0, 150). It must not slip between the facets there and
+        // count no crossing from inside the torus.
         let torus = torus();
         for y in [1e-15, -1e-15, 1e-16, -1e-16] {
             for m in 0..200 {

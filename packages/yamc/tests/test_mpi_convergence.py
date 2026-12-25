@@ -4,11 +4,11 @@ Skipped unless yamc was built with the ``mpi`` feature and ``mpirun`` is
 available. Runs ``verify_mpi_convergence.py`` serially and at 2 ranks, then
 compares where each stopped.
 
-The check used to be wrapped in ``if mpi_size == 1``, so a multi-rank run
-ignored the target and went to the particle cap instead: with a 5% target and a
-200k cap, serial stopped at 20k histories and 2 ranks ran all 200k. The targets
-are now evaluated on rank-folded aggregate moments, with the decision made once
-on root and broadcast, so ranks stop at the same checkpoint.
+A multi-rank run that ignored the target would go to the particle cap instead:
+with a 5% target and a 200k cap, serial stops at 20k histories and 2 ranks
+would run all 200k. The targets are evaluated on rank-folded aggregate moments,
+with the decision made once on root and broadcast, so ranks stop at the same
+checkpoint.
 """
 
 import re
@@ -75,12 +75,10 @@ def test_convergence_target_stops_the_same_way_under_mpi():
 def test_an_uncapped_mpi_run_stops_on_its_convergence_target():
     """An uncapped MPI run with targets set is legal, and terminates.
 
-    It used to be refused before the run started: the guard rejected
-    ``total_particles=None`` with no ``max_runtime`` under MPI because the only
-    stop condition left was convergence, which was then single-process only.
-    The collective gather-fold-broadcast made that reason obsolete, but the
-    guard outlived it, so the one configuration the fix enabled stayed
-    unreachable.
+    With ``total_particles=None`` and no ``max_runtime`` the only stop
+    condition left is convergence. The collective gather-fold-broadcast
+    evaluates it across ranks, so the run must neither be refused up front nor
+    go on forever.
     """
     histories, _ = _run(2, uncapped=True)
     assert histories > 0, "uncapped 2-rank run reported no histories"

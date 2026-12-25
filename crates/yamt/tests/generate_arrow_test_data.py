@@ -14,12 +14,11 @@ Each fixture is built as a CadQuery solid and pushed through the real
 ``yamc.cad`` pipeline (imprint, surface mesh, optional tet mesh, Arrow write),
 so the files always match what the shipping code emits.
 
-This replaces the old ``regenerate_arrow_test_data.py``, which read the
-existing files and rewrote them in the current schema. That reformatting could
-not repair (and so silently preserved) geometric defects in the data: three of
-``box.arrow``'s six cube faces were wound inward while all six senses said
-outward, which made the unit cube measure 0.0 cm3, and it survived every past
-"regeneration".
+The fixtures are rebuilt from CAD rather than read back and rewritten in the
+current schema, because reformatting cannot repair (and so silently preserves)
+geometric defects in the data: a unit cube with three of its six faces wound
+inward while all six senses say outward measures 0.0 cm3, and stays that way
+through every such rewrite.
 
 After writing, each fixture is validated: the triangles bounding every volume
 must be a closed, consistently oriented manifold, wound outward for the sense

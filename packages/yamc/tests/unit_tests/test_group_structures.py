@@ -48,9 +48,9 @@ def test_every_name_resolves_to_usable_edges(name):
 def test_edges_match_what_the_histogram_bins_on(name):
     """The function and the `boundaries` argument are the same data.
 
-    Reading the edges off a throwaway `Histogram` was the only way to get at
-    them before this function existed, so the two must agree, or the plotted
-    energies would not be the ones the source sampled.
+    A `Histogram` built on the structure's name exposes the same edges, so
+    the two must agree, or the plotted energies would not be the ones the
+    source sampled.
     """
     edges = yamc.group_structure(name)
     histogram = yamc.sources.Histogram(name, [1.0] * (len(edges) - 1))

@@ -1,13 +1,11 @@
 """`convert_transmutation` from Python, with no `endf` package installed.
 
-The whole point of moving the parser into this repository. Before it, producing
-transmutation data meant installing the `endf` package from a branch of a fork,
-plus a separate converter distribution resolved by relative path out of a
-sibling checkout. This test asserts the replacement: import the wheel, call one
+Producing transmutation data must need nothing but the wheel: no separate
+parser or converter package. This test asserts it: import the wheel, call one
 function, get a directory yani reads.
 
-It deliberately does NOT import `endf`. If that import ever becomes necessary
-again, this file stops being a fair test of the claim.
+It deliberately does NOT import `endf`. If that import ever becomes necessary,
+this file stops being a fair test of the claim.
 """
 
 import json
@@ -104,7 +102,7 @@ def test_the_output_carries_its_provenance(converted):
 
 
 def test_reactions_carry_q(converted):
-    """The column yani's own writer used to drop.
+    """The writer must not drop the Q-value column.
 
     Read with pyarrow rather than through yamc, so this checks the file rather
     than agreeing with whatever the reader chooses to expose.

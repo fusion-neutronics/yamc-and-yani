@@ -27,31 +27,19 @@ use delaunay3d::Delaunay3D;
 /// (override with YAMM_CONFORMING_TRIGGER).
 ///
 /// Both use sites take the absolute difference, so this fires on overshoot
-/// as well as undershoot - worth saying because overshoot is the case that
-/// went unaddressed for longest. Undershoot is unfilled space; overshoot is
-/// tets crossing the boundary and spilling outside it, which for DAGMC is
-/// space claimed by a solid that its own surface does not enclose.
+/// as well as undershoot. Undershoot is unfilled space; overshoot is tets
+/// crossing the boundary and spilling outside it, which for DAGMC is space
+/// claimed by a solid that its own surface does not enclose.
 ///
-/// History: 1% in the original design, when the conforming carve
-/// routinely fell back on the cylindrical flat-cap family - a tighter
-/// trigger just burned time. A later re-triage then showed the
-/// fill suite's failures concentrated in the **sub-1% under-fill band**
-/// (e.g. NestedCylinder legacy fill 99.49% vs the suite's 99.5% floor)
-/// where the 1% trigger stayed silent. With the coplanar-region recovery
-/// the carve actually SUCCEEDS on that family, so the trigger
-/// dropped to 0.4% - below the fill tolerance of the day, and chosen to sit
-/// "comfortably above legacy's normal accuracy (exact-conforming models sit
-/// at ~0.0–0.1%)".
-///
-/// That last premise turned out to be wrong, and it was the reason a whole
-/// band of models kept an inexact mesh. Measuring the fill sweep instead of
-/// estimating it: 146 of 175 solid measurements are exact to 1e-9, so
-/// legacy's "normal accuracy" is not 0.0–0.1% - it is either exact or
-/// visibly wrong, with nothing in between. Every model that missed sat in
-/// the 1.6e-6 to 4.3e-3 band, i.e. entirely below the 0.4% trigger, so the
-/// carve was never attempted on precisely the solids it exists to fix. With
-/// the trigger here the carve runs on them and 8 of the 11 single-body
-/// cases land at machine precision (1e-13 to 1e-15).
+/// The trigger is far below any fill tolerance because the legacy mesh is
+/// either exact or visibly wrong, with nothing in between: over the fill
+/// sweep, 146 of 175 solid measurements are exact to 1e-9, and every model
+/// that misses sits in the 1.6e-6 to 4.3e-3 band. A looser trigger stays
+/// silent on precisely the solids the carve exists to fix: 0.4% is above
+/// that whole band, and 1% also misses the sub-1% under-fills (e.g.
+/// NestedCylinder legacy fill 99.49% vs the suite's 99.5% floor). With the
+/// trigger here the carve runs on them and 8 of the 11 single-body cases
+/// land at machine precision (1e-13 to 1e-15).
 ///
 /// 1e-8 is set from that same measurement: the largest genuine round-off in
 /// the sweep is 1.4e-9 (SimpleTokamak, whose ~1200-unit coordinates give it
@@ -60,7 +48,7 @@ use delaunay3d::Delaunay3D;
 /// and everything inexact gets the attempt. The attempt remains free of
 /// correctness risk in either direction: the carve self-validates against
 /// the boundary-enclosed volume and falls back to the legacy mesh, so a
-/// solid can only end up as good as it was before.
+/// solid never ends up worse than the legacy mesh.
 const CONFORMING_TRIGGER_DEFAULT: f64 = 1e-8;
 
 /// Reuse a combined `boundary ++ interior` allocation for the returned
@@ -146,11 +134,11 @@ pub fn mesh_volume_ref(input: VolumeInputRef<'_>) -> Result<VolumeOutput> {
     // build, recovery, improvement) scales super-linearly in that count. A
     // target_edge_length that is tiny relative to the model implies an
     // infeasible mesh - e.g. SimpleTokamak (scale ~1200) at target 1.5 implies
-    // ~141 MILLION interior points (~850M tets), which previously GROUND
-    // SILENTLY for >1.5h before being killed. Estimating the count costs
-    // milliseconds (divergence-theorem volume), so refuse loudly and instantly
-    // instead. The cap (default 20M points ≈ 120M tets - already an enormous
-    // mesh) is overridable via YAMM_MAX_INTERIOR_PTS for users who mean it.
+    // ~141 MILLION interior points (~850M tets), which would GRIND SILENTLY
+    // for >1.5h. Estimating the count costs milliseconds (divergence-theorem
+    // volume), so refuse loudly and instantly instead. The cap (default 20M
+    // points ≈ 120M tets - already an enormous mesh) is overridable via
+    // YAMM_MAX_INTERIOR_PTS for users who mean it.
     {
         let h = input.target_edge_length * 2.0 / 3.0_f64.sqrt();
         let enclosed = boundary_enclosed_volume(input.boundary_vertices, input.boundary_triangles);
@@ -491,9 +479,9 @@ pub fn refine_solid_boundaries(
 const FILL_REFUSAL: f64 = 1e-3;
 
 /// Volume enclosed by a triangulated surface. See
-/// [`crate::utils::surface_enclosed_volume`], which this used to duplicate --
-/// the winding-robust, nesting-aware implementation now lives there so callers
-/// outside this module (including Python) get the same answer.
+/// [`crate::utils::surface_enclosed_volume`]: the winding-robust,
+/// nesting-aware implementation lives there so callers outside this module
+/// (including Python) get the same answer.
 fn boundary_enclosed_volume(verts: &[[f64; 3]], tris: &[[usize; 3]]) -> f64 {
     crate::utils::surface_enclosed_volume(verts, tris)
 }
@@ -558,10 +546,11 @@ fn carve_interior(dt: &Delaunay3D, boundary_faces: &[[usize; 3]]) -> Vec<[usize;
     // from the hull). Instead, flood the WHOLE mesh from the hull, toggling a
     // parity bit each time a boundary face is crossed: material = parity ODD
     // (inside an odd number of nested surfaces); the cavity (two crossings in)
-    // is parity EVEN and excluded. Single-shell solids behave identically to
-    // the old flood. Since the recovered surface is a closed separating
-    // complex, parity is path-independent; a parity CONFLICT therefore directly
-    // detects a non-separating defect (reported under YAMM_CARVE_DBG).
+    // is parity EVEN and excluded. Single-shell solids come out as they would
+    // under the binary flood. Since the recovered surface is a closed
+    // separating complex, parity is path-independent; a parity CONFLICT
+    // therefore directly detects a non-separating defect (reported under
+    // YAMM_CARVE_DBG).
     let n = dt.tets.len();
     const UNSEEN: u8 = u8::MAX;
     let mut parity: Vec<u8> = vec![UNSEEN; n];
@@ -591,8 +580,8 @@ fn carve_interior(dt: &Delaunay3D, boundary_faces: &[[usize; 3]]) -> Vec<[usize;
             }
         }
     }
-    // Unvisited finite tets (adjacency-isolated pockets) keep the historical
-    // "unreached ⇒ material" interpretation, but are counted as a defect signal.
+    // Unvisited finite tets (adjacency-isolated pockets) are read as material
+    // ("unreached ⇒ material"), but are counted as a defect signal.
     let mut unvisited = 0usize;
 
     let mut out = Vec::new();
@@ -994,9 +983,9 @@ fn mesh_volume_conforming(
     // tets while `bvol` sums divergence terms over the boundary triangles - two
     // different summations of the same quantity. 1e-4 (relative) is the
     // accumulation bound and is still 1000x tighter than any real defect this
-    // gate guards against (the over/under-shoot bugs were 10-52%). This is NOT a
-    // meshing tolerance and does not mask bugs: the carve's correctness is a
-    // topological invariant; this only bounds summation rounding.
+    // gate guards against (over/under-shoots of 10-52%). This is NOT a meshing
+    // tolerance and does not mask bugs: the carve's correctness is a topological
+    // invariant; this only bounds summation rounding.
     if bvol <= 0.0 || (carved - bvol).abs() > bvol * 1e-4 {
         crate::progress!(
             "    [vol] conforming: carved vol {:.4} != boundary vol {:.4} - fallback",
@@ -1554,12 +1543,11 @@ fn mesh_volume_delaunay(
                 }
             }
         }
-        // n_straddle / v_straddle now mean CUT tets specifically.
-        // PLANE COUNT per cut tet (step 0 of the clipping plan). The clip must cut
-        // a tet by the supporting plane of every boundary triangle overlapping it,
-        // and k distinct planes yield up to 2^k cells - so this distribution is
-        // what decides whether the clip is cheap or explosive, and it is measured
-        // BEFORE any clipping code is written.
+        // n_straddle / v_straddle mean CUT tets specifically. PLANE COUNT per cut
+        // tet. The clip must cut a tet by the supporting plane of every boundary
+        // triangle overlapping it, and k distinct planes yield up to 2^k cells -
+        // so this distribution is what decides whether the clip is cheap or
+        // explosive.
         //
         // Planes are grouped by EXACT coplanarity (orient_3d == 0 against a
         // reference triangle), not by comparing normals with a tolerance: two
@@ -1945,12 +1933,12 @@ fn mesh_volume_delaunay(
     // solids the filter actually gets wrong keeps the common case at zero
     // overhead (the conforming build+recovery is paid only where it buys the
     // fix); solids that need it are coarse/thin (small n) or genuinely require
-    // the recovery (e.g. fine curved CAD, where conforming now succeeds).
-    // The 1% threshold is a TRIGGER, not a tolerance: below it we keep the
-    // legacy mesh (status quo - the volume tests assert 3%); above it we try
-    // to do better. Escape hatch: YAMM_NO_CONFORMING. (YAMM_CONFORMING forces
-    // the attempt unconditionally up front; if that already failed, do not
-    // burn a second identical attempt here.)
+    // the recovery (e.g. fine curved CAD, where conforming succeeds). The 1%
+    // threshold is a TRIGGER, not a tolerance: below it we keep the legacy
+    // mesh (status quo - the volume tests assert 3%); above it we try to do
+    // better. Escape hatch: YAMM_NO_CONFORMING. (YAMM_CONFORMING forces the
+    // attempt unconditionally up front; if that already failed, do not burn a
+    // second identical attempt here.)
     if std::env::var("YAMM_NO_CONFORMING").is_err() && std::env::var("YAMM_CONFORMING").is_err() {
         let legacy_vol: f64 = tets
             .iter()
@@ -2008,11 +1996,11 @@ fn mesh_volume_delaunay(
     // centroid is inside, and tetrahedralise those. The boundary inside the tet
     // is a subset of those planes, so each resulting cell is wholly inside or
     // wholly outside and one centroid test settles it (see volume/clip.rs).
-    // Default ON. The previous default shipped meshes that do not fill their own
-    // boundary - BlanketModule's solid 1 was missing 5.4% of itself, silently, so
-    // anything normalised over that mesh was out by the same amount. Trading that
-    // for a tail-quality regression (the smallest tets get smaller; the
-    // sliver POPULATION is unchanged) is the right way round: the fill error is a
+    // Default ON. Without it the mesher ships meshes that do not fill their own
+    // boundary - BlanketModule's solid 1 is missing 5.4% of itself, silently, so
+    // anything normalised over that mesh is out by the same amount. Trading that
+    // for a worse quality tail (the smallest tets get smaller; the sliver
+    // POPULATION is unchanged) is the right way round: the fill error is a
     // physics error, slivers are a robustness risk.
     //
     // YAMM_NO_CLIP_FILTER reverts to the wholesale keep/drop decision, matching
@@ -2289,10 +2277,10 @@ fn mesh_boundary_only(input: &VolumeInputRef<'_>) -> (VolumeOutput, usize) {
     // Quality parity with the main pipeline: a Delaunay
     // of near-COSPHERICAL boundary points (thin spherical/cylindrical shells -
     // exactly the geometries that reach this path) is full of degenerate
-    // slivers, and this path previously shipped them raw (Oktavian solid 2:
-    // 1,801 zero-volume tets of 28,948 - the worst quality defect in the
-    // zoo). Run the same boundary-/volume-preserving improvement the main
-    // path runs (it demonstrably heals slivers via swaps)...
+    // slivers (Oktavian solid 2: 1,801 zero-volume tets of 28,948), so they
+    // must not be shipped raw. Run the same boundary-/volume-preserving
+    // improvement the main path runs (it demonstrably heals slivers via
+    // swaps)...
     let n_boundary = input.boundary_vertices.len();
     let mut pts: Vec<[f64; 3]> = input.boundary_vertices.to_vec();
     mesh_improve::improve_mesh(
@@ -2417,8 +2405,7 @@ fn remove_overlapping_tets(vertices: &[[f64; 3]], tets: &mut Vec<[usize; 4]>) {
 
     // Phase 1 (parallel): collect every overlapping PAIR. The pair set is a
     // pure geometric predicate (order-independent), so this parallelizes
-    // safely - it was the dominant cost (~370s serial on a 682k-tet mesh once
-    // legacy recover_faces stopped grinding).
+    // safely - it is the dominant cost (~370s serial on a 682k-tet mesh).
     use rayon::prelude::*;
     let cells: Vec<(&(i64, i64, i64), &Vec<usize>)> = grid.iter().collect();
     let mut overlapping: Vec<(usize, usize)> = cells

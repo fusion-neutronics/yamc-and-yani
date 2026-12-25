@@ -1,11 +1,10 @@
 """Every Material gets a unique id when it is built.
 
-``Tally(materials=...)`` used to print a Rust panic and raise for a material
-made without ``id=``, because ids were only handed out when a Geometry was
-built. The ids come from one allocator per process, so these tests assert
-uniqueness, stability and how explicit ids are treated. An absolute value is
-asserted only in a fresh interpreter: in the pytest session it depends on what
-else ran earlier.
+A material made without ``id=`` gets its id at once, not when a Geometry is
+built, so ``Tally(materials=...)`` can use it before then. The ids come from
+one allocator per process, so these tests assert uniqueness, stability and how
+explicit ids are treated. An absolute value is asserted only in a fresh
+interpreter: in the pytest session it depends on what else ran earlier.
 """
 
 import json

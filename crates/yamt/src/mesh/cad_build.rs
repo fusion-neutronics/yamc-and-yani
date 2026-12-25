@@ -1,10 +1,10 @@
 //! Pure mesh-construction kernels used by the CAD export pipeline.
 //!
-//! These were previously per-element Python loops in `yamc.cad`; they are the
-//! compiled core the Python side now calls. `weld_vertices` merges the copies
-//! the faces of a model hold of each point they share into a watertight,
-//! index-shared mesh; `tet_adjacency_flat` exposes the adjacency builder on
-//! the flat arrays the Arrow writer uses.
+//! They are the compiled core that `yamc.cad` calls, rather than looping per
+//! element in Python. `weld_vertices` merges the copies the faces of a model
+//! hold of each point they share into a watertight, index-shared mesh;
+//! `tet_adjacency_flat` exposes the adjacency builder on the flat arrays the
+//! Arrow writer uses.
 
 use std::collections::{BTreeSet, HashMap};
 

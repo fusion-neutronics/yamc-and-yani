@@ -555,16 +555,16 @@ pub fn print_simd_info() {
 mod tests {
     use super::*;
 
-    /// Regression for the phantom edge-band crossing.
+    /// The phantom edge-band crossing must be rejected.
     ///
     /// Two facets share the edge y=0 with a dihedral fold: F1 lies in the
     /// z=0 plane (y >= 0 side), F2 dips away on the y < 0 side. A grazing
     /// ray that crosses the surface on F2's side, a hair past the shared
-    /// edge, also intersects F1's PLANE just outside F1's true extent.
-    /// With a loose barycentric slack (the former 1e-6) the F1 hit is
-    /// accepted: a phantom crossing far from the real surface point that
-    /// desynchronizes adjacency tracking. The 4-wide intersector must
-    /// reject it and report only the true F2 crossing.
+    /// edge, also intersects F1's PLANE just outside F1's true extent. With
+    /// a loose barycentric slack (1e-6, say) the F1 hit is accepted: a
+    /// phantom crossing far from the real surface point that desynchronizes
+    /// adjacency tracking. The 4-wide intersector must reject it and report
+    /// only the true F2 crossing.
     #[test]
     fn no_phantom_hit_in_edge_band_of_folded_neighbour() {
         // F1: (0,0,0) (4,0,0) (0,4,0)  in z = 0
@@ -586,7 +586,7 @@ mod tests {
         ];
 
         // Grazing ray in the x = 2 plane descending slowly: crosses z = 0
-        // at y = -4e-6 (barycentric ~1e-6 beyond F1's edge, inside the old
+        // at y = -4e-6 (barycentric ~1e-6 beyond F1's edge, inside a loose
         // slack), and crosses F2 (surface z = 0.002 * y for y < 0) later.
         let y_cross = -4.0e-6_f64;
         let origin = [2.0, 1.0, 0.01];

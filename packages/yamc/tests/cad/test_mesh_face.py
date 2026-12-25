@@ -123,10 +123,11 @@ print(out.num_boundary_vertices, area, longest, in_hole)
 def test_mesh_face_fine_with_a_hole_reaches_the_target(target):
     """A unit square with a square hole in fine mode.
 
-    At 0.3 the long-edge split looped forever and at 0.1 refinement ran to its
-    iteration cap. The face stands alone, so refinement now splits a boundary
-    segment it comes too close to, and the mesh reaches the target. Run in a
-    subprocess with a time limit so a regression fails rather than hangs.
+    At 0.3 the long-edge split must not loop forever, and at 0.1 refinement
+    must not run to its iteration cap. The face stands alone, so refinement
+    splits a boundary segment it comes too close to, and the mesh reaches the
+    target. Run in a subprocess with a time limit so a regression fails rather
+    than hangs.
     """
     import subprocess
     import sys

@@ -44,11 +44,11 @@ pub(super) fn orient2d(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
 /// termination and success of constrained edge insertion by flips - then
 /// holds verbatim).
 ///
-/// SAFE HERE, unlike the historical 3-D global-SoS attempt: this module's
-/// triangulations are purely COMBINATORIAL bridges (the 3-D caller realizes
-/// them as zero-volume stack tets, which have no geometric validity
-/// requirements), so no symbolic convention ever crosses into the non-SoS
-/// 3-D Delaunay structure.
+/// SAFE HERE, unlike a global SoS in 3-D: this module's triangulations are
+/// purely COMBINATORIAL bridges (the 3-D caller realizes them as
+/// zero-volume stack tets, which have no geometric validity requirements),
+/// so no symbolic convention ever crosses into the non-SoS 3-D Delaunay
+/// structure.
 fn orient2d_sos(pts: &[[f64; 2]], i: u32, j: u32, k: u32) -> f64 {
     let (mut a, mut b, mut c) = (i, j, k);
     let mut sign = 1.0f64;

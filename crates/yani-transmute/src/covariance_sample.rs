@@ -1626,7 +1626,7 @@ struct NuclideDraw {
 /// one coupled block), and goes to the fast solver at any size where `A`'s
 /// would need Jacobi, which is O(n³) per sweep. `S` is a congruence, so `R`
 /// has as many negative eigenvalues as `A`; it is clipped where one is below
-/// `-1e-12` of the largest in magnitude, a threshold that is now relative to
+/// `-1e-12` of the largest in magnitude, a threshold that is relative to
 /// every cell's own variance rather than to the largest.
 ///
 /// Only for a matrix that is PSD to round-off, or one whose remaining
@@ -4552,10 +4552,10 @@ mod tests {
 
     #[test]
     fn a_wide_sigma_never_draws_a_negative_rate() {
-        // The case that used to floor: a relative variance of 9, so a relative
-        // sigma of 3. A Gaussian multiplier `1 + delta` is negative about a
-        // third of the time at that width; an exponential one never is, which
-        // is why there is no floor left to count.
+        // A relative variance of 9, so a relative sigma of 3. A Gaussian
+        // multiplier `1 + delta` is negative about a third of the time at that
+        // width and would need a floor; an exponential one never is, so there
+        // is no floor to count.
         let c = cov(&["(n,gamma)"], vec![9.0]);
         let s = rate_sampler(&BTreeMap::from([("Fe56".to_string(), c)]));
         let rates: ReactionRates = HashMap::from([(
@@ -4574,11 +4574,11 @@ mod tests {
 
     #[test]
     fn the_ensemble_mean_is_the_nominal_rate() {
-        // The property the old form lost. Truncating at zero threw away the
-        // negative tail and kept its probability mass at the boundary, which
-        // pushed the mean up.
-        // A relative variance of 0.25, so a relative sigma of 0.5: `cov` takes
-        // the covariance matrix, not the standard deviations.
+        // Truncating a Gaussian multiplier at zero would throw away the
+        // negative tail and keep its probability mass at the boundary, which
+        // pushes the mean up. A relative variance of 0.25, so a relative sigma
+        // of 0.5: `cov` takes the covariance matrix, not the standard
+        // deviations.
         let c = cov(&["(n,gamma)"], vec![0.25]);
         let s = rate_sampler(&BTreeMap::from([("Fe56".to_string(), c)]));
         let nominal = 1.0e-8;

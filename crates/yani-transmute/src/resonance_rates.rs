@@ -1055,7 +1055,7 @@ impl TransportResonance {
     /// replicas share the machine: 41 CPU-minutes to 1.7 CPU-hours for 128
     /// replicas, three quarters of it the broadening. A self-shielded replica
     /// takes the change here instead on a thinned grid and interpolates the
-    /// rest: 6.9 CPU-seconds a replica on its own, most of which is now the
+    /// rest: 6.9 CPU-seconds a replica on its own, most of which is the
     /// rebuild of the cross sections at 0 K, which the thinning does not
     /// touch.
     ///

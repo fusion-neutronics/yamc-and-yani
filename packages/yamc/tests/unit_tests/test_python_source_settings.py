@@ -17,7 +17,7 @@ def test_python_settings_construction():
 
     geometry = _minimal_geometry()
     model = yamc.Model(geometry, source=src)
-    # source getter now returns a list
+    # source getter returns a list
     assert len(model.source) == 1
     assert isinstance(model.source[0].position, list)
     assert model.source[0].position == [0.0, 0.0, 0.0]

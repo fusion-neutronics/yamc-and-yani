@@ -133,8 +133,7 @@ fn load(dir: &Path) -> Loaded {
 
 /// UKAEA's decay_2012 has In118's isomers at 100 keV (level 1) and 140 keV
 /// (level 2). Neither level is within 3 keV of either, so the two pair with the
-/// two in order: level 3 goes to the second isomer, where it was once sent to
-/// the ground state.
+/// two in order: level 3 goes to the second isomer, not to the ground state.
 #[test]
 fn levels_no_energy_places_pair_with_the_isomers_in_order() {
     let tmp = tempfile::tempdir().expect("tmp");

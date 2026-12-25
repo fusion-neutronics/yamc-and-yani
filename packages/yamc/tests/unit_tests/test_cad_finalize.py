@@ -1,10 +1,9 @@
 """Unit tests for the Rust CAD export finalize kernels.
 
-cad_mesh_labels and cad_mesh_to_arrow replaced the per-element Python loops in
-_CadMesher.to_vtkhdf/to_arrow. These tests pin the Rust kernels against direct
-Python reference implementations of the replaced loops, on data that exercises
-shared faces, unowned faces and solids without a material tag. No cadquery or
-h5py needed.
+cad_mesh_labels and cad_mesh_to_arrow back _CadMesher.to_vtkhdf/to_arrow.
+These tests pin the Rust kernels against direct Python reference
+implementations, one element at a time, on data that exercises shared faces,
+unowned faces and solids without a material tag. No cadquery or h5py needed.
 """
 
 import json

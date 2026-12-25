@@ -276,8 +276,8 @@ mod tests {
         results
     }
 
-    /// The arithmetic the issue writes out by hand, for one step: change in
-    /// each gas density over the initial total, times a million.
+    /// The arithmetic written out by hand, for one step: change in each gas
+    /// density over the initial total, times a million.
     #[test]
     fn appm_is_the_change_over_the_initial_atoms() {
         let start: &[(&str, f64)] = &[("Fe56", 0.08), ("H1", 0.002)];

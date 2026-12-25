@@ -836,7 +836,7 @@ mod subsection_source_tests {
 #[cfg(test)]
 mod transmutation_sources_tests {
     //! A calculation reads the subsections its use names, and an unset one
-    //! refuses it, naming the setting, where it used to read endf-b8.1.
+    //! refuses it, naming the setting, rather than reading a default library.
 
     use super::*;
 

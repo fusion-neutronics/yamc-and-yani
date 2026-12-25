@@ -1,17 +1,17 @@
 """A GPU run must say so when it cannot honour a Model setting.
 
-Three settings the GPU dispatch reads differently from the CPU used to be
-reported only under a verbosity flag the user can switch off, so a
-``verbose=[]`` run did something other than what was asked and said nothing:
+The GPU dispatch reads three settings differently from the CPU. None of them
+may depend on a verbosity flag the user can switch off, or a ``verbose=[]``
+run would do something other than what was asked and say nothing:
 
-- ``tracking_mode``: the kernels always surface-track. The notice is now
+- ``tracking_mode``: the kernels always surface-track. The notice is
   printed to stderr at every ``verbose`` setting.
-- ``convergence_targets``: every GPU launch loop now stops on them, neutron,
-  photon and coupled alike, where the run once went silently to the cap with
-  the targets ignored.
+- ``convergence_targets``: every GPU launch loop stops on them, neutron,
+  photon and coupled alike, rather than going silently to the cap with the
+  targets ignored.
 - ``gpu_max_steps_per_particle``: a launch that truncated histories under-counts
-  the flux. That was a gated warning; it is now an error, so the under-counted
-  tallies are never returned.
+  the flux. That is an error, not a warning, so the under-counted tallies are
+  never returned.
 
 All of these need an f64 Vulkan adapter and skip without one.
 """
@@ -105,9 +105,9 @@ def test_convergence_targets_still_run_on_cpu():
 @needs_gpu
 @pytest.mark.parametrize("mode", ["hybrid", "woodcock"])
 def test_tracking_mode_notice_survives_verbose_off(mode):
-    # verbose=[] used to silence the notice, so a Woodcock or Hybrid request
-    # was dropped without a word. The flux is still unbiased, so the run
-    # proceeds; the point is that the user is told at every verbosity.
+    # verbose=[] must not silence the notice, or a Woodcock or Hybrid request is
+    # dropped without a word. The flux is still unbiased, so the run proceeds; the
+    # point is that the user is told at every verbosity.
     model = _sphere("Fe56", 10.0, tracking_mode=mode)
     with pytest.warns(UserWarning, match="(?s)ignores tracking_mode.*surface-track"):
         model.simulate_transport(total_particles=200, seed=1, compute="gpu")
@@ -124,10 +124,10 @@ def test_surface_tracking_on_gpu_gives_no_notice(recwarn):
 @needs_gpu
 def test_binding_step_cap_is_an_error_on_gpu():
     # 14 MeV neutrons in 35 cm of deuterium scatter many hundreds of times
-    # before leaking, so a 1000-step cap truncates histories and the GPU flux
-    # would come out ~10% low. That used to be a stderr warning gated on
-    # verbose.summary, i.e. nothing at all on this verbose=[] model, with the
-    # under-counted tallies returned as if valid. It is an error now.
+    # before leaking, so a 1000-step cap truncates histories and the GPU flux would
+    # come out ~10% low. A stderr warning gated on verbose.summary would say
+    # nothing at all on this verbose=[] model and return the under-counted tallies
+    # as if valid, so it is an error.
     model = _sphere("H2", 35.0, gpu_max_steps_per_particle=1000)
     with pytest.raises(ValueError, match="gpu_max_steps_per_particle=1000") as exc:
         model.simulate_transport(total_particles=2000, seed=7, compute="gpu")

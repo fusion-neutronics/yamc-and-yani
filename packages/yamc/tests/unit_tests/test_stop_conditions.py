@@ -120,11 +120,11 @@ def test_total_particles_only_runs_exactly_that_many():
 
 
 def test_max_runtime_only_is_not_capped_at_1000():
-    # Regression: a time-only run must NOT stop at a phantom 1000-particle
-    # default. With total_particles=None it runs until the wall-time budget,
-    # so a couple of seconds processes far more than 1000 histories. (The
-    # uncapped chunk ramp checkpoints at 100 then 1100 histories, so even a
-    # slow machine clears 1000 long before a 2 s budget elapses.)
+    # A time-only run must NOT stop at a phantom 1000-particle default. With
+    # total_particles=None it runs until the wall-time budget, so a couple
+    # of seconds processes far more than 1000 histories. (The uncapped chunk
+    # ramp checkpoints at 100 then 1100 histories, so even a slow machine
+    # clears 1000 long before a 2 s budget elapses.)
     model = _build_model()
     results = model.simulate_transport(max_runtime=(2, "s"), seed=1)
     assert results.stop_reason == "max_runtime"
@@ -153,7 +153,7 @@ def test_uncapped_run_stops_on_convergence():
 )
 def test_convergence_target_matching_no_tally_raises(selector, expected):
     # A target that names no tally in the model is never evaluated, so the run
-    # used to treat it as met and stop at the first checkpoint. Fail fast.
+    # could treat it as met and stop at the first checkpoint. Fail fast.
     model = _build_model()
     model.convergence_targets = [
         yamc.ConvergenceTarget("relative_error", 0.01, **selector)

@@ -1,11 +1,11 @@
 //! A flux perturbation must move the rates the run actually used.
 //!
-//! The flux replicas are built from the per-group terms of the collapse, and
-//! those terms used to be computed dilute whatever the run asked for, then
-//! ASSIGNED to the rate. So a run that combined a self-shielding chord with a
-//! per-bin flux sigma had every replica's rate quietly replaced by the dilute
-//! one, even at zero perturbation, and the ensemble drifted off the nominal it
-//! is supposed to spread around.
+//! The flux replicas are built from the per-group terms of the collapse. Were
+//! those terms dilute whatever the run asked for, and ASSIGNED to the rate, a
+//! run that combined a self-shielding chord with a per-bin flux sigma would
+//! have every replica's rate quietly replaced by the dilute one, even at zero
+//! perturbation, and the ensemble would drift off the nominal it is supposed
+//! to spread around.
 //!
 //! Both halves are checked: that the terms are shielded when the run is, and
 //! that the perturbation is a factor on the rate rather than a substitute for

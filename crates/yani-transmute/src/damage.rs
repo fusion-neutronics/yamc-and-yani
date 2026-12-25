@@ -55,7 +55,7 @@
 //! does: one of the starting composition without a threshold makes
 //! [`DisplacementDamage::total_dpa`] refuse, naming it and its atom fraction.
 //! A transmutation product without one (hydrogen and helium from `(n,p)` and
-//! `(n,a)`, rhenium from tungsten) is left out of the total, as before.
+//! `(n,a)`, rhenium from tungsten) is left out of the total.
 //!
 //! # Uncertainty
 //!
@@ -342,8 +342,8 @@ fn elements_of(nuclides: &HashMap<String, f64>) -> BTreeSet<String> {
 ///
 /// A nuclide whose load already covers MT=444 is left as it is. One that does
 /// not is reloaded at its own scope plus MT=444, so nothing it holds is
-/// dropped and the activation load stays as narrow as before when damage is
-/// not asked for.
+/// dropped and the activation load is not widened when damage is not asked
+/// for.
 pub(crate) fn ensure_damage_data_loaded(
     material: &mut Material,
     states: &[Material],
@@ -1026,8 +1026,8 @@ mod tests {
         assert!((a - b).abs() <= 1e-12 * b.abs().max(1e-300), "{a} vs {b}");
     }
 
-    /// The issue's hand check, as arithmetic: 2.05e-9 eV/s per atom of
-    /// tungsten for five minutes at E_d = 90 eV is 2.7e-9 dpa.
+    /// A hand check, as arithmetic: 2.05e-9 eV/s per atom of tungsten for
+    /// five minutes at E_d = 90 eV is 2.7e-9 dpa.
     #[test]
     fn pure_element_is_rate_times_time_over_two_e_d() {
         let w = map(&[("W186", 1.0)]);

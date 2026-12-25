@@ -393,9 +393,9 @@ impl PyMaterial {
                 ));
             };
 
-            // A plain fraction, or an Enriched. The latter used to be read by
-            // `getattr`, which accepted any object carrying those four
-            // attributes and reported a missing one as an AttributeError from
+            // A plain fraction, or an Enriched. The latter is not read by
+            // `getattr`, which would accept any object carrying those four
+            // attributes and report a missing one as an AttributeError from
             // inside the constructor.
             let entry_nuclides = if let Ok(frac_val) = value_obj.extract::<f64>() {
                 expand_composition_entry(&key, frac_val, &fraction_type, None)?

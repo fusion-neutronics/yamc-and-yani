@@ -543,11 +543,11 @@ fn a_n1s_time_correction_without_half_lives_lists_them_as_not_perturbed() {
 
 /// ENDF/B-VIII.1 Pa230 (17.4 d) decays by electron capture to Th230 (0.922 +-
 /// 0.007), beta- to U230 (0.078 +- 0.007) and alpha to Ac226 (3.2e-5 +- 1e-6).
-/// Three modes, every one stating a sigma: held at nominal before, now drawn
-/// with each sigma realised. A daughter fed by one branch alone holds
-/// `r f(t)`, so its density's relative spread is its ratio's: 9.0% on U230
-/// (the activity a reader of an irradiated thorium or protactinium sample
-/// asks about), 3.1% on Ac226, 0.76% on Th230.
+/// Three modes, every one stating a sigma, and all of them are drawn with each
+/// sigma realised. A daughter fed by one branch alone holds `r f(t)`, so its
+/// density's relative spread is its ratio's: 9.0% on U230 (the activity a
+/// reader of an irradiated thorium or protactinium sample asks about), 3.1% on
+/// Ac226, 0.76% on Th230.
 ///
 /// Opt-in, since it reads a whole local library. Set
 /// `YANI_DECAY_BRANCHING_DATA` to a directory holding the published
@@ -674,11 +674,11 @@ fn decay_real(
 }
 
 /// ENDF/B-VIII.1 parents a Gaussian could not draw, each with a mode under
-/// five sigmas from zero, now drawn whole: N16's beta-,alpha (1.2e-5 +-
-/// 5e-6) feeding C12, Np236's alpha (0.002 +- 0.0006) feeding Pa232, and
-/// Am242m's spontaneous fission (1.6e-10 +- 6e-11) beside its alpha to
-/// Np238. A daughter fed by one branch alone holds `r f(t)`, so its relative
-/// spread is its ratio's, here skewed upwards and never below zero, and its
+/// five sigmas from zero, drawn whole: N16's beta-,alpha (1.2e-5 +- 5e-6)
+/// feeding C12, Np236's alpha (0.002 +- 0.0006) feeding Pa232, and Am242m's
+/// spontaneous fission (1.6e-10 +- 6e-11) beside its alpha to Np238. A
+/// daughter fed by one branch alone holds `r f(t)`, so its relative spread
+/// is its ratio's, here skewed upwards and never below zero, and its
 /// first-order contribution is the ratio's sigma.
 ///
 /// Opt-in, as above.

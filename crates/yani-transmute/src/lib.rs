@@ -71,9 +71,9 @@ pub mod xs_perturbation;
 /// A material handed straight to a collapse without going through an entry
 /// point is read where the same rule puts it (`Material::resolved_temperature`),
 /// and `None` where the rule cannot place it. There is no per-nuclide default.
-/// The lowest temperature a nuclide had loaded used to stand in for an unset
-/// one, which read ENDF/B-VIII.1 Fe56 and TENDL-2017 U235 at 250 K, the lowest
-/// they carry, where transport runs the same material at 294 K.
+/// The lowest temperature a nuclide has loaded must not stand in for an unset
+/// one: that would read ENDF/B-VIII.1 Fe56 and TENDL-2017 U235 at 250 K, the
+/// lowest they carry, where transport runs the same material at 294 K.
 pub(crate) fn temperature_of(material: &yamc_materials::Material) -> Option<String> {
     if material.temperature().is_empty() {
         material.resolved_temperature(None).ok()
@@ -81,7 +81,7 @@ pub(crate) fn temperature_of(material: &yamc_materials::Material) -> Option<Stri
         Some(material.temperature().to_string())
     }
 }
-// Re-export from yani (cram, chain, matrix now live there)
+// Re-export from yani (where cram, chain and matrix live)
 pub use yani::{
     build_matrix, build_matrix_triplets, cram48, cram48_sparse, load_chain_parts, ChainNuclide,
     ChainReaction, FissionYieldWeights, LoadedChain, ReactionRates,

@@ -56,9 +56,9 @@ const FIXTURE_RELEASE = "fixtures";
 /// The fixtures as one data release, in the layout the origin publishes:
 /// `latest.json` naming a release called `fixtures`, its `manifest.json`
 /// listing every file with its size and sha256, and the files under
-/// `<keyword>/fixtures/`. The same tree answers for every keyword, as the
-/// unversioned routing before it did: the fixtures are ENDF/B-8.1's, and a
-/// library change is checked by what it refetches, not by what it reads.
+/// `<keyword>/fixtures/`. The same tree answers for every keyword: the
+/// fixtures are ENDF/B-8.1's, and a library change is checked by what it
+/// refetches, not by what it reads.
 ///
 /// Only the files an activation load reads are listed: per nuclide its
 /// `version.json`, `nuclide.arrow`, `energy.arrow` and `reactions.arrow`, and
@@ -115,10 +115,10 @@ async function withRangeHashes(bytes, folder) {
 }
 
 /// The fixture answer to a data-origin URL, `{ path, body }`, or null for
-/// anything the release does not carry. A URL in the unversioned layout the
-/// page used before releases is null too, and counted by the caller. Matched
-/// by path, as the origin matches it, so the query the page puts on
-/// `latest.json` to get past the CDN edge's copy is answered as the pointer.
+/// anything the release does not carry. A URL in the unversioned layout (no
+/// release folder) is null too, and counted by the caller. Matched by path,
+/// as the origin matches it, so the query the page puts on `latest.json` to
+/// get past the CDN edge's copy is answered as the pointer.
 async function fixtureBody(url) {
   const m = new URL(url).pathname.slice(1).match(/^([^/]+)\/(.+)$/);
   if (!m) return null;
@@ -1126,9 +1126,8 @@ async function checkHashes() {
 /// `latest.json`, the manifest it names, then the nuclide's files under the
 /// release folder. Each whole file is checked against its manifest line and
 /// each fetched batch against the sha256 its index gives, which the wheel
-/// needs on every batch before it reads byte ranges at all. The unversioned
-/// `<keyword>/neutron/...` paths this read before releases are gone from the
-/// origin.
+/// needs on every batch before it reads byte ranges at all. The origin has no
+/// unversioned `<keyword>/neutron/...` paths to read instead.
 ///
 /// Byte-exactness is the claim rather than "it decodes", because there is
 /// nothing here that decodes Arrow. It was confirmed once with pyarrow that a
@@ -1340,11 +1339,11 @@ async function main() {
   let ranged = 0;
   let rangedBytes = 0;
   // The whole size of each object a range was asked of, once per object. It is
-  // what the same run would have downloaded before the index existed, and
-  // without it the transfer below is a number with nothing to be small against.
+  // what the same run would download without the index, and without it the
+  // transfer below is a number with nothing to be small against.
   const rangedFull = new Map();
-  // Requests in the unversioned layout from before releases, which the page
-  // should no longer make at all.
+  // Requests in the unversioned layout (no release folder), which the page
+  // should not make at all.
   let unversioned = 0;
   // The query of every `latest.json` request, and every other request that
   // carried one. The pointer has to be asked for by the one-hour window
@@ -1866,8 +1865,9 @@ async function main() {
       `${(rangedBytes / 1048576).toFixed(1)} MB of ${(full / 1048576).toFixed(1)} MB ` +
       `across ${rangedFull.size} objects`);
     // Both files, or the grids are still coming down whole: at one temperature
-    // the grids are a sixth of what they were, and a fetch that left them whole
-    // would pass every check above while paying most of the old bill.
+    // the grids are a sixth of their whole size, and a fetch that left them
+    // whole would pass every check above while paying for bytes the run never
+    // reads.
     for (const file of ["reactions.arrow", "energy.arrow"]) {
       const objects = [...rangedFull.keys()].filter((path) => path.endsWith(`/${file}`)).length;
       if (objects) ok(`  ${file}: ${objects} objects fetched by range`);
@@ -2363,12 +2363,12 @@ async function main() {
   if (back === base) ok("and changing it back restores the original exactly");
   else fail(`composition round trip drifted: ${back.toExponential(6)} against ${base.toExponential(6)}`);
 
-  // Which nuclides get a name. Aluminium is the case that showed the old rule
-  // up: its four largest peaks (Al28, Mg27, Na24 and its isomer) are all gone
-  // within a week, and naming by peak left the whole of the years as the grey
-  // "Other" line. Naming by who leads at some step has to put a name on the
-  // largest series at the last step as well as at the first, and keep the
-  // early leader too.
+  // Which nuclides get a name. Aluminium is the case that tells the rules
+  // apart: its four largest peaks (Al28, Mg27, Na24 and its isomer) are all
+  // gone within a week, so naming by peak leaves the whole of the years as
+  // the grey "Other" line. Naming by who leads at some step has to put a name
+  // on the largest series at the last step as well as at the first, and keep
+  // the early leader too.
   await page.fill('#composition input[data-k="name"]', "Al27");
   await solve();
   const leaders = await page.$eval("#plot-activity", (el) => {
@@ -2418,13 +2418,13 @@ async function main() {
   if (fetched() === beforeStill) ok("a run at the same temperature refetches nothing");
   else fail(`a run at the same temperature made ${fetched() - beforeStill} requests`);
 
-  // A chain library. The chain is parsed once and held, and a change to any of
-  // its four libraries after a run used to change nothing: the dropdown moved
-  // and the old chain solved on. Now it starts the session over, so the chain
-  // and every cross section are fetched again. The fixture server answers for
-  // any library from the one fixture set, so the answer has to come back the
-  // same; what is checked is that the fetch happened, and that the budget said
-  // so before the run.
+  // A chain library. The chain is parsed once and held, so a change to any of
+  // its four libraries after a run has to start the session over, or the
+  // dropdown moves and the held chain solves on. The chain and every cross
+  // section are fetched again. The fixture server answers for any library from
+  // the one fixture set, so the answer has to come back the same; what is
+  // checked is that the fetch happened, and that the budget said so before the
+  // run.
   await page.selectOption("#data-decay", "jeff-4.0");
   await page.waitForFunction(
     () => document.getElementById("budget").textContent.startsWith("The chain libraries changed"),
@@ -2690,7 +2690,7 @@ async function checkPythonTab(browser) {
   };
 
   try {
-    // -- The form starts as it did ------------------------------------------
+    // -- The form does not load the Python tab -------------------------------
     // Pyodide, CodeMirror and the wheel are the Python tab's, and a visitor
     // who never opens it should not wait for, or download, any of them.
     const started = Date.now();

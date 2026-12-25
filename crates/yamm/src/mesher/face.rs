@@ -254,18 +254,17 @@ fn collect_wire_vertices(
     let mut constraints: Vec<[usize; 2]> = Vec::new();
 
     // Junction weld tolerance. DELIBERATELY absolute and tight: a
-    // scale-aware weld (1e-9 x UV span) was tried for GEOUNED's
-    // FWTBM1.step (pcurve corner jogs ~3e-10 that make the boundary
-    // self-intersect), but GEOUNED's RJ24.stp has REAL self-touch gaps
-    // down to the same relative scale (2.4e-13 of span) that must stay
-    // distinct - welding them pinches loops and broke its triangulation
-    // (43 tris lost=0 -> 26 tris lost=6221). No threshold separates the
-    // two regimes; corner jogs are instead handled by the
-    // can_add_constraint guard in the CDT (skip the crossing
-    // constraint), which degrades gracefully. The principled upgrade
-    // EXISTS upstream: the extraction layer's topology-aware junction
-    // snap (apply_junction_snaps - gated on a shared OCC vertex plus a
-    // relative jog-size bound) repairs true jogs before the UVs ever
+    // scale-aware weld (1e-9 x UV span) would suit GEOUNED's FWTBM1.step
+    // (pcurve corner jogs ~3e-10 that make the boundary self-intersect),
+    // but GEOUNED's RJ24.stp has REAL self-touch gaps down to the same
+    // relative scale (2.4e-13 of span) that must stay distinct - welding
+    // them pinches loops and breaks its triangulation (43 tris lost=0 -> 26
+    // tris lost=6221). No threshold separates the two regimes; corner jogs
+    // are instead handled by the can_add_constraint guard in the CDT (skip
+    // the crossing constraint), which degrades gracefully. The principled
+    // upgrade EXISTS upstream: the extraction layer's topology-aware
+    // junction snap (apply_junction_snaps - gated on a shared OCC vertex
+    // plus a relative jog-size bound) repairs true jogs before the UVs ever
     // reach this weld, so this stays a pure exact-duplicate filter.
     let weld_eps = 1e-12;
 
@@ -477,11 +476,11 @@ mod tests {
 
     #[test]
     fn mesh_face_subnormal_coordinates() {
-        // GEOUNED FWTBM1.step regression: a plane face whose pcurve emits
-        // SUBNORMAL v-coordinates (3.2e-45). spade rejects subnormals, and
-        // the old fallback collapsed the boundary loop into a single
-        // vertex - the face silently emitted zero triangles and the solid
-        // leaked thousands of particles. The clamp maps subnormals to 0.
+        // A plane face whose pcurve emits SUBNORMAL v-coordinates
+        // (3.2e-45), as in FWTBM1.step. spade rejects subnormals, and a
+        // fallback that collapses the boundary loop into a single vertex
+        // silently emits zero triangles, so the solid leaks thousands of
+        // particles. The clamp maps subnormals to 0.
         let denormal = 3.196712121740989e-45_f64;
         let pts = [
             [-448.9999999998905, denormal],
@@ -508,8 +507,8 @@ mod tests {
 
     #[test]
     fn mesh_face_self_intersecting_boundary_no_panic() {
-        // GEOUNED FWTBM1.step / RJ24.stp regression: a self-touching UV
-        // boundary produces intersecting constraint edges, and spade's
+        // A self-touching UV boundary, as in FWTBM1.step and RJ24.stp,
+        // produces intersecting constraint edges, and spade's
         // add_constraint PANICS on those - crashing the whole assembly
         // through PyO3. The can_add_constraint guard skips the offending
         // constraint instead; the face may degrade but the run survives.
