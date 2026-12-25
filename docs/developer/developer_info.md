@@ -392,7 +392,7 @@ extension built outside a git checkout. It is written to:
 
 * `manifest.json`, in `provenance`: `builder` (the package and version),
   `builder_commit`, `builder_dirty`, `njoy` (what ran NJOY:
-  `endf::njoy::ENGINE`, such as `rustjoy 0.6.0, NJOY2016 2016.80`),
+  `endf::njoy::ENGINE`, such as `rustjoy 0.7.0+10d56585, NJOY2016 2016.80`),
   `sources` (each archive with its size and sha256) and `built`
   (per part: the `release` and `converter` that built it, and `njoy` for the
   neutron and thermal parts).
