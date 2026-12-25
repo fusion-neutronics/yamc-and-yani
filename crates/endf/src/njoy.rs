@@ -304,10 +304,11 @@ acer / %%%%%%%%%%%%%%%%%%%%%%%% Write out in ACE format %%%%%%%%%%%%%%%%%%%%%%%%
 
 /// What runs the decks, as a release's provenance records it: rustjoy, a
 /// Rust port of NJOY2016 that writes the same tapes as NJOY2016 2016.80 (LANL
-/// commit ab27c64) byte for byte, at the crates.io release the workspace
-/// locks. Tests keep this in step with `Cargo.lock` and with rustjoy's version
-/// constants.
-pub const ENGINE: &str = "rustjoy 0.6.0, NJOY2016 2016.80";
+/// commit ab27c64) byte for byte, at the commit the workspace locks. The
+/// commit follows the version, as rustjoy keeps its last release's version
+/// until the next one. Tests keep this in step with `Cargo.lock` and with
+/// rustjoy's version constants.
+pub const ENGINE: &str = "rustjoy 0.7.0+10d56585, NJOY2016 2016.80";
 
 /// How many threads a deck runs with unless told otherwise: one per CPU.
 fn all_cpus() -> usize {
@@ -1259,12 +1260,10 @@ mod tests {
     #[cfg(feature = "njoy")]
     #[test]
     fn the_engine_has_rustjoys_versions() {
-        let expected = format!(
-            "rustjoy {}, NJOY2016 {}",
-            rustjoy::VERSION,
-            rustjoy::NJOY_VERSION
-        );
-        assert_eq!(ENGINE, expected);
+        let (engine, njoy) = ENGINE.split_once(", ").unwrap();
+        let (version, _commit) = engine.split_once('+').unwrap();
+        assert_eq!(version, format!("rustjoy {}", rustjoy::VERSION));
+        assert_eq!(njoy, format!("NJOY2016 {}", rustjoy::NJOY_VERSION));
     }
 
     #[test]
@@ -1284,12 +1283,14 @@ mod tests {
                 .map(|v| v.trim_end_matches('"').to_string())
                 .unwrap()
         };
-        // A crates.io version names the source; a git pin would need its commit.
-        assert_eq!(
-            field("source"),
-            "registry+https://github.com/rust-lang/crates.io-index"
+        // The version alone does not name a git source, so the commit has to.
+        let source = field("source");
+        let (repository, commit) = source.split_once('#').expect("a git source");
+        assert!(
+            repository.starts_with("git+https://github.com/nuclidahq/rustjoy?rev="),
+            "{source}"
         );
-        let expected = format!("rustjoy {}, ", field("version"));
+        let expected = format!("rustjoy {}+{}, ", field("version"), &commit[..8]);
         assert!(
             ENGINE.starts_with(&expected),
             "ENGINE says {ENGINE:?}, but Cargo.lock has {expected}"
