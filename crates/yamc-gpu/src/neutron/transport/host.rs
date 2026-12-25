@@ -13,6 +13,7 @@ use cubecl::prelude::*;
 // shared `unpack_tally_outputs` helper are in scope. The full
 // explicit list would be ~40 imports; the glob matches the close
 // coupling between the host driver and the kernel it launches.
+use super::kernel::{PAUSE_F64S, PAUSE_U32S};
 use super::*;
 use crate::common::geometry::bvh_cell_finding::build_and_flatten_bvh;
 use crate::common::tallies::TallyVarianceMode;
@@ -1453,13 +1454,35 @@ pub fn run_multi_cell_transport(
     // finish well inside the driver's watchdog (see
     // `crate::common::dispatch_slices`). Every history runs exactly as it would
     // in one dispatch, so the slicing does not change the result.
+    //
+    // Under weight windows no slice is small enough: one history alone may fly
+    // for longer than the watchdog allows. There each dispatch is limited in
+    // steps instead, and `Relay` hands its paused histories to the next.
+    let resumable = vr.params[crate::neutron::variance_reduction::VR_WW_ON] != 0.0;
     let mut slices = crate::common::dispatch_slices::DispatchSlices::new(
         &crate::common::dispatch_slices::NEUTRON_SLICE,
         n,
     );
-    while let Some((start, end)) = slices.next_range() {
-        let range_h = client.create_from_slice(bytemuck::cast_slice(&[start as u32, end as u32]));
-        let groups = ((end - start) as u32).div_ceil(WORKGROUP_SIZE);
+    let mut relay = crate::common::dispatch_slices::Relay::new(n);
+    let threads = if resumable { relay.threads() } else { 0 };
+    let paused_f_len = (threads * PAUSE_F64S).max(1);
+    let paused_u_len = (threads * PAUSE_U32S).max(1);
+    let paused_f_h = client.empty(paused_f_len * std::mem::size_of::<f64>());
+    let paused_u_h = client.empty(paused_u_len * std::mem::size_of::<u32>());
+    loop {
+        let (range, len) = if resumable {
+            match relay.next_dispatch() {
+                Some(list) => (list, threads),
+                None => break,
+            }
+        } else {
+            match slices.next_range() {
+                Some((start, end)) => (vec![start as u32, end as u32], end - start),
+                None => break,
+            }
+        };
+        let range_h = client.create_from_slice(bytemuck::cast_slice(&range));
+        let groups = (len as u32).div_ceil(WORKGROUP_SIZE);
         let dispatched = std::time::Instant::now();
         launch!(
             multi_cell_transport_kernel,
@@ -1467,7 +1490,7 @@ pub fn run_multi_cell_transport(
             CubeCount::Static(groups, 1, 1),
             CubeDim::new_1d(WORKGROUP_SIZE),
             BufferArg::from_raw_parts(seeds_h.clone(), n),
-            BufferArg::from_raw_parts(range_h, 2),
+            BufferArg::from_raw_parts(range_h, range.len()),
             BufferArg::from_raw_parts(energies_h.clone(), n),
             BufferArg::from_raw_parts(positions_h.clone(), positions_in.len()),
             BufferArg::from_raw_parts(dirs_h.clone(), directions_in.len()),
@@ -1713,6 +1736,8 @@ pub fn run_multi_cell_transport(
             BufferArg::from_raw_parts(bank_source_idx_h.clone(), bank_capacity),
             BufferArg::from_raw_parts(lost_count_h.clone(), 1),
             BufferArg::from_raw_parts(lost_f64_h.clone(), lost_records_z.len()),
+            BufferArg::from_raw_parts(paused_f_h.clone(), paused_f_len),
+            BufferArg::from_raw_parts(paused_u_h.clone(), paused_u_len),
             max_steps,
             per_history,
             spill_cap as u32,
@@ -1720,9 +1745,19 @@ pub fn run_multi_cell_transport(
             total_bins as u32,
             mesh_direct,
             surface_tallies,
+            resumable,
         );
         let _ = pollster::block_on(client.sync());
-        slices.record(end - start, dispatched.elapsed());
+        let elapsed = dispatched.elapsed();
+        if resumable {
+            let status = client.read_one(out_alive_h.clone()).unwrap();
+            let status: &[u32] = bytemuck::cast_slice(&status);
+            relay.record(elapsed, |history| {
+                status[history] == crate::neutron::variance_reduction::HISTORY_PAUSED
+            });
+        } else {
+            slices.record(len, elapsed);
+        }
     }
 
     let alive: Vec<u32> = bytemuck::cast_slice(&client.read_one(out_alive_h).unwrap()).to_vec();

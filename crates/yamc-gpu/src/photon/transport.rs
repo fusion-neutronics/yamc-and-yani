@@ -72,7 +72,9 @@ use crate::neutron::transport::{
     mesh_rect_score_src_acc, per_history_spill_cap, rect_mesh_bin_at_kernel, PERHIST_K,
     REGION_CROSS_EPS,
 };
-use crate::neutron::variance_reduction::VarianceReductionInputs;
+use crate::neutron::variance_reduction::{
+    VarianceReductionInputs, HISTORY_PAUSED, WW_SPLIT_COPIES_PER_HISTORY, WW_STACK, WW_STACK_U32,
+};
 use crate::photon::ttb_energy::ttb_photon_energy;
 use crate::photon::xs::photon_xs::MAX_RAYLEIGH_FF;
 use crate::GpuContext;
@@ -148,18 +150,6 @@ pub const DOP_MAX_PZ: u32 = 64;
 /// Per-(material, shell) relaxation-subshell stride. Must match
 /// `yamc_gpu::MAX_COMPTON_RELAX` (the j = l +/- 1/2 doublet, so 2).
 pub const DOP_MAX_RELAX: u32 = 2;
-
-/// Entries of the window-split stack: how deep splits may nest.
-const WW_STACK: usize = 16;
-const WW_STACK_U32: u32 = WW_STACK as u32;
-
-/// Most window-split copies one history makes in all, the CPU's
-/// `WW_SPLIT_COPIES_PER_HISTORY`: past it a photon goes on whole.
-pub const WW_SPLIT_COPIES_PER_HISTORY: u32 = 1_000_000;
-
-/// What [`multi_cell_photon_transport_kernel`] writes to `out_alive` for a
-/// history paused at its dispatch's step limit, to go on in the next.
-const PAUSED: u32 = 2;
 
 /// Floats and integers a paused history keeps: its photon and counters, the
 /// cascade and window-split stacks, and the tally bins it has touched.
@@ -4070,7 +4060,7 @@ fn multi_cell_photon_transport_kernel(
             paused_u[pu + 131 + e] = th_bin[e];
             i += 1u32;
         }
-        out_alive[pos] = PAUSED;
+        out_alive[pos] = HISTORY_PAUSED;
         terminate!();
     }
 
@@ -4829,7 +4819,7 @@ pub fn run_multi_cell_photon_transport(
         if resumable {
             let status = client.read_one(out_alive_h.clone()).unwrap();
             let status: &[u32] = bytemuck::cast_slice(&status);
-            relay.record(elapsed, |history| status[history] == PAUSED);
+            relay.record(elapsed, |history| status[history] == HISTORY_PAUSED);
         } else {
             slices.record(len, elapsed);
         }

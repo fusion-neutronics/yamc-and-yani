@@ -30,7 +30,9 @@ use crate::common::polyfills::{atan2_f64, cos_f64, exp_f64, ln_f64, sin_f64};
 use crate::common::sampling::fission_chi::sample_fission_progeny_energy;
 use crate::neutron::transport::roulette::weight_cutoff_roulette;
 use crate::neutron::transport::windows::{WW_DUE_COLLISION, WW_DUE_STOP, WW_DUE_SURFACE};
-use crate::neutron::variance_reduction::WW_BANK_SLOTS_PER_SOURCE;
+use crate::neutron::variance_reduction::{
+    HISTORY_PAUSED, WW_SPLIT_COPIES_PER_HISTORY, WW_STACK, WW_STACK_U32,
+};
 use crate::photon::production_kinematics::sample_photon_kinematics;
 use crate::photon::production_select::{
     band_channel_factor, photon_product_total, sample_photon_count, sample_photon_product,
@@ -1364,6 +1366,14 @@ fn bank_fission_progeny(
     }
 }
 
+/// Floats and integers a history paused at its dispatch's step limit keeps:
+/// its neutron and counters, the (n,xn) and window-split stacks, and the tally
+/// bins it has touched. The kernel writes and reads them at the offsets its
+/// pause block spells out, which the assertion below ties to the stack sizes.
+pub(super) const PAUSE_F64S: usize = 10 + 8 * PEND_SLOTS + 8 * WW_STACK + PERHIST_K as usize;
+pub(super) const PAUSE_U32S: usize = 19 + 2 * PEND_SLOTS + 4 * WW_STACK + PERHIST_K as usize;
+const _: () = assert!(PEND_SLOTS == 4 && WW_STACK == 16);
+
 #[allow(clippy::manual_clamp, clippy::assign_op_pattern, clippy::identity_op)]
 #[cube(launch)]
 pub(crate) fn multi_cell_transport_kernel(
@@ -2214,6 +2224,10 @@ pub(crate) fn multi_cell_transport_kernel(
     // it aborts the CPU run instead of returning a quietly truncated tally.
     lost_count: &mut [Atomic<u64>],
     lost_f64: &mut [f64],
+    // Each thread's paused history (`PAUSE_F64S` and `PAUSE_U32S` words), when
+    // `resumable`; size-1 dummies otherwise.
+    paused_f: &mut [f64],
+    paused_u: &mut [u32],
     #[comptime] max_steps: u32,
     // When true, accumulate each history's per-bin total in a thread-private
     // touched-list (+ global spill) and flush `sum` + `sum_sq` at history end
@@ -2250,12 +2264,29 @@ pub(crate) fn multi_cell_transport_kernel(
     // so each surface crossing is scored into the entries naming that surface.
     // Off => no crossing scoring is compiled at all (byte-identical).
     #[comptime] surface_tallies: bool,
+    // Weight windows are on, so one history may fly thousands of split copies,
+    // more than a driver's watchdog allows one dispatch: a history pauses at
+    // the dispatch's step limit and goes on in the next, exactly as it would
+    // have. Off => nothing compiled.
+    #[comptime] resumable: bool,
 ) {
     // The history this thread runs: its place in this dispatch's slice of
-    // the launch. A launch dispatched in slices runs every history exactly
-    // as one dispatch would.
-    let pos = ABSOLUTE_POS + launch_range[0] as usize;
-    if pos >= launch_range[1] as usize || pos >= seeds.len() {
+    // the launch, or the one the host gave it. A launch runs every history
+    // exactly as one dispatch would either way.
+    let mut pos = ABSOLUTE_POS + launch_range[0] as usize;
+    let mut end = launch_range[1] as usize;
+    let mut resumed = 0u32;
+    if resumable {
+        end = seeds.len();
+        pos = end;
+        let entry = 1 + 2 * ABSOLUTE_POS;
+        if entry + 1 < launch_range.len() {
+            pos = launch_range[entry] as usize;
+            resumed = launch_range[entry + 1];
+        }
+    }
+    let pos = pos;
+    if pos >= end || pos >= seeds.len() {
         terminate!();
     }
 
@@ -2369,11 +2400,23 @@ pub(crate) fn multi_cell_transport_kernel(
     // a copy split where its parent crossed one.
     let mut pend_surface = Array::<u32>::new(PEND_SLOTS);
     let mut pend_n = 0u32;
+    // Weight-window split copies still to fly. The copies of one split differ
+    // only in the random stream each starts, so one entry holds them all with
+    // how many are left, and the stack need only be as deep as splits nest. A
+    // split with no entry free is not made: the neutron goes on whole, which
+    // loses no weight. The entries live in this thread's slot of the pause
+    // buffers, at `ww_f` and `ww_u`, not in private arrays: on RADV the kernel
+    // hangs with that much more private memory. So a pause need not copy them.
+    let mut ww_n = 0u32;
+    let ww_f = ABSOLUTE_POS * PAUSE_F64S + 42;
+    let ww_u = ABSOLUTE_POS * PAUSE_U32S + 27;
     // Weight-window split copies this history holds, against the split
     // budget per history (`vr_params[7]`), as the CPU's bank counts them:
     // each copy made adds one, and each particle a window or floor roulette
     // kills gives one back.
     let mut ww_splits = 0u32;
+    // The copies it has made in all, against the limit on those.
+    let mut ww_made = 0u32;
     // The window check due at the start of the next step, one of `WW_DUE_*`
     // or 0 for none, and the bin whose window it is at a stop.
     let mut ww_due = 0u32;
@@ -2410,7 +2453,71 @@ pub(crate) fn multi_cell_transport_kernel(
     // past), u32::MAX for none: its torus distance treats that crossing
     // as an exact root.
     let mut on_surface = 4_294_967_295u32;
-    while (alive == 1u32 && step < max_steps) || pend_n > 0u32 {
+    if resumable && resumed == 1u32 {
+        // The words in the order the pause below wrote them.
+        let pf = ABSOLUTE_POS * PAUSE_F64S;
+        let pu = ABSOLUTE_POS * PAUSE_U32S;
+        energy = paused_f[pf + 0];
+        px = paused_f[pf + 1];
+        py = paused_f[pf + 2];
+        pz = paused_f[pf + 3];
+        dx = paused_f[pf + 4];
+        dy = paused_f[pf + 5];
+        dz = paused_f[pf + 6];
+        weight = paused_f[pf + 7];
+        urr_base = paused_f[pf + 8];
+        urr_energy = paused_f[pf + 9];
+        state = ((paused_u[pu + 1] as u64) << 32) | (paused_u[pu] as u64);
+        n_steps = paused_u[pu + 2];
+        walk_seed = paused_u[pu + 3];
+        walk_secondaries = paused_u[pu + 4];
+        urr_held = paused_u[pu + 5];
+        alive = paused_u[pu + 6];
+        th_count = paused_u[pu + 7];
+        spill_count = paused_u[pu + 8];
+        pend_n = paused_u[pu + 9];
+        ww_n = paused_u[pu + 10];
+        ww_splits = paused_u[pu + 11];
+        ww_made = paused_u[pu + 12];
+        ww_due = paused_u[pu + 13];
+        ww_due_bin = paused_u[pu + 14];
+        last_cell = paused_u[pu + 15];
+        step = paused_u[pu + 16];
+        truncated = paused_u[pu + 17];
+        on_surface = paused_u[pu + 18];
+        let mut i = 0u32;
+        while i < pend_n {
+            let e = i as usize;
+            pend_e[e] = paused_f[pf + 10 + e];
+            pend_px[e] = paused_f[pf + 14 + e];
+            pend_py[e] = paused_f[pf + 18 + e];
+            pend_pz[e] = paused_f[pf + 22 + e];
+            pend_dx[e] = paused_f[pf + 26 + e];
+            pend_dy[e] = paused_f[pf + 30 + e];
+            pend_dz[e] = paused_f[pf + 34 + e];
+            pend_w[e] = paused_f[pf + 38 + e];
+            pend_seed[e] = paused_u[pu + 19 + e];
+            pend_surface[e] = paused_u[pu + 23 + e];
+            i += 1u32;
+        }
+        let mut i = 0u32;
+        while i < th_count {
+            let e = i as usize;
+            th_val[e] = paused_f[pf + 170 + e];
+            th_bin[e] = paused_u[pu + 91 + e];
+            i += 1u32;
+        }
+    }
+    // The steps left in this dispatch; without a limit, never spent.
+    let mut steps_left = 1u32;
+    if resumable {
+        steps_left = launch_range[0];
+    }
+    while ((alive == 1u32 && step < max_steps) || pend_n > 0u32 || ww_n > 0u32) && steps_left > 0u32
+    {
+        if resumable {
+            steps_left -= 1u32;
+        }
         if alive == 1u32 && step >= max_steps {
             truncated = 1u32;
         }
@@ -2421,18 +2528,44 @@ pub(crate) fn multi_cell_transport_kernel(
         // secondary starts on the stream its identity picked out when it
         // was queued, not on the tail of whatever the previous
         // walk left behind. Popping frees the slot for a later push.
+        //
+        // Window-split copies wait until no (n,xn) secondary does.
         if alive == 0u32 || step >= max_steps {
-            pend_n -= 1u32;
-            let pi = pend_n as usize;
-            energy = pend_e[pi];
-            px = pend_px[pi];
-            py = pend_py[pi];
-            pz = pend_pz[pi];
-            dx = pend_dx[pi];
-            dy = pend_dy[pi];
-            dz = pend_dz[pi];
-            weight = pend_w[pi];
-            walk_seed = pend_seed[pi];
+            if pend_n > 0u32 {
+                pend_n -= 1u32;
+                let pi = pend_n as usize;
+                energy = pend_e[pi];
+                px = pend_px[pi];
+                py = pend_py[pi];
+                pz = pend_pz[pi];
+                dx = pend_dx[pi];
+                dy = pend_dy[pi];
+                dz = pend_dz[pi];
+                weight = pend_w[pi];
+                walk_seed = pend_seed[pi];
+                on_surface = pend_surface[pi];
+            } else if resumable {
+                // The next copy of the latest split.
+                let wi = (ww_n - 1u32) as usize;
+                let left = paused_u[ww_u + wi] - 1u32;
+                paused_u[ww_u + wi] = left;
+                walk_seed = crate::common::pcg32::secondary_seed(
+                    paused_u[ww_u + 16 + wi],
+                    paused_u[ww_u + 32 + wi] + left,
+                );
+                energy = paused_f[ww_f + 0 + wi];
+                px = paused_f[ww_f + 16 + wi];
+                py = paused_f[ww_f + 32 + wi];
+                pz = paused_f[ww_f + 48 + wi];
+                dx = paused_f[ww_f + 64 + wi];
+                dy = paused_f[ww_f + 80 + wi];
+                dz = paused_f[ww_f + 96 + wi];
+                weight = paused_f[ww_f + 112 + wi];
+                on_surface = paused_u[ww_u + 48 + wi];
+                if left == 0u32 {
+                    ww_n -= 1u32;
+                }
+            }
             state = crate::common::pcg32::expand_seed(walk_seed);
             walk_secondaries = 0u32;
             alive = 1u32;
@@ -2440,7 +2573,6 @@ pub(crate) fn multi_cell_transport_kernel(
             // A popped secondary is its own particle and holds no band yet,
             // matching `Particle::new`'s `NO_URR`.
             urr_held = 0u32;
-            on_surface = pend_surface[pi];
             ww_due = 0u32;
         }
         // 1. Find current cell via stackless BVH traversal (rope
@@ -2587,11 +2719,9 @@ pub(crate) fn multi_cell_transport_kernel(
         // so the run is the one without them. Below the floor or at or below
         // the window the particle plays roulette (one draw); above it
         // it splits into copies of the same state, each on its own
-        // stream keyed by its place in the emission tree, which go on
-        // the pending stack or, when it is full, to the device bank
-        // as an (n,xn) secondary does, or stay with their parent when
-        // the bank has no room for them either.
-        if vr_params[3] != 0.0 && ww_due != 0u32 && cell != 4_294_967_295u32 {
+        // stream keyed by its place in the emission tree, which wait on
+        // the window-split stack.
+        if resumable && vr_params[3] != 0.0 && ww_due != 0u32 && cell != 4_294_967_295u32 {
             let mut ww_bin = ww_due_bin;
             if ww_due != WW_DUE_STOP {
                 ww_bin = super::windows::window_bin_kernel(vr_params, px, py, pz, energy);
@@ -2603,10 +2733,10 @@ pub(crate) fn multi_cell_transport_kernel(
                 + xs_absorption_per_material[ww_row as usize];
             let ww_split = ww_sigma > 0.0;
             if ww_bin != 4_294_967_295u32 {
-                let ww_w =
+                let ww_win =
                     super::windows::window_bounds_kernel(vr_params, ww_bin, px, py, pz, dx, dy, dz);
-                let ww_lower = ww_w.lower;
-                let ww_upper = ww_w.upper;
+                let ww_lower = ww_win.lower;
+                let ww_upper = ww_win.upper;
                 // At a crossing the window acts only on a weight far
                 // enough outside it.
                 if ww_lower >= 0.0
@@ -2629,80 +2759,29 @@ pub(crate) fn multi_cell_transport_kernel(
                             ww_splits = ww_splits.saturating_sub(1u32);
                         }
                     }
-                    if ww_copies >= 2u32 {
+                    // Past the limit on the copies it makes, a history splits
+                    // no more.
+                    let may_make = ww_made + ww_copies <= WW_SPLIT_COPIES_PER_HISTORY;
+                    if ww_copies >= 2u32 && ww_n < WW_STACK_U32 && may_make {
+                        let more = ww_copies - 1u32;
                         weight = weight / (ww_copies as f64);
-                        ww_splits += ww_copies - 1u32;
-                        // Copies with no room anywhere, whose weight
-                        // stays with this particle.
-                        let mut ww_back = 0u32;
-                        let mut ww_k = 1u32;
-                        while ww_k < ww_copies {
-                            let c_seed =
-                                crate::common::pcg32::secondary_seed(walk_seed, walk_secondaries);
-                            if pend_n < PEND_SLOTS_U32 {
-                                let qi = pend_n as usize;
-                                pend_e[qi] = energy;
-                                pend_px[qi] = px;
-                                pend_py[qi] = py;
-                                pend_pz[qi] = pz;
-                                pend_dx[qi] = dx;
-                                pend_dy[qi] = dy;
-                                pend_dz[qi] = dz;
-                                pend_w[qi] = weight;
-                                pend_seed[qi] = c_seed;
-                                pend_surface[qi] = on_surface;
-                                pend_n += 1u32;
-                            } else {
-                                // To the bank while copies fill less
-                                // than their share of it (see
-                                // WW_BANK_SLOTS_PER_SOURCE).
-                                let ccap = (bank_f64.len() / 8) as u64;
-                                let ww_room = ccap - ccap / (WW_BANK_SLOTS_PER_SOURCE + 1u64);
-                                let mut ww_stored = 0u32;
-                                // The bank does not record the surface a
-                                // copy has just crossed, so one made on
-                                // a surface stays with its parent.
-                                if on_surface == 4_294_967_295u32 && bank_count[0].load() < ww_room
-                                {
-                                    let cslot = bank_count[0].fetch_add(1u64);
-                                    if cslot < ccap {
-                                        let f = (cslot * 8u64) as usize;
-                                        bank_f64[f] = energy;
-                                        bank_f64[f + 1] = px;
-                                        bank_f64[f + 2] = py;
-                                        bank_f64[f + 3] = pz;
-                                        bank_f64[f + 4] = dx;
-                                        bank_f64[f + 5] = dy;
-                                        bank_f64[f + 6] = dz;
-                                        bank_f64[f + 7] = weight;
-                                        let u = (cslot * 4u64) as usize;
-                                        bank_u32[u] = PTYPE_NEUTRON;
-                                        bank_u32[u + 1] = cell;
-                                        bank_u32[u + 2] = c_seed;
-                                        bank_u32[u + 3] = BANK_GEN_NXN_SPILL;
-                                        bank_source_idx[cslot as usize] = my_source_idx;
-                                        ww_stored = 1u32;
-                                    } else {
-                                        // Every slot below the
-                                        // capacity is taken (a
-                                        // reservation only lands past
-                                        // it once they all are), so
-                                        // handing this one back
-                                        // cannot give a slot out
-                                        // twice.
-                                        bank_count[0].fetch_sub(1u64);
-                                    }
-                                }
-                                if ww_stored == 0u32 {
-                                    ww_back += 1u32;
-                                }
-                            }
-                            walk_secondaries += 1u32;
-                            ww_k += 1u32;
-                        }
-                        if ww_back > 0u32 {
-                            weight = weight * ((ww_back + 1u32) as f64);
-                        }
+                        ww_splits += more;
+                        ww_made += more;
+                        let wi = ww_n as usize;
+                        paused_u[ww_u + 0 + wi] = more;
+                        paused_u[ww_u + 16 + wi] = walk_seed;
+                        paused_u[ww_u + 32 + wi] = walk_secondaries;
+                        paused_u[ww_u + 48 + wi] = on_surface;
+                        paused_f[ww_f + 0 + wi] = energy;
+                        paused_f[ww_f + 16 + wi] = px;
+                        paused_f[ww_f + 32 + wi] = py;
+                        paused_f[ww_f + 48 + wi] = pz;
+                        paused_f[ww_f + 64 + wi] = dx;
+                        paused_f[ww_f + 80 + wi] = dy;
+                        paused_f[ww_f + 96 + wi] = dz;
+                        paused_f[ww_f + 112 + wi] = weight;
+                        ww_n += 1u32;
+                        walk_secondaries += more;
                     }
                 }
             }
@@ -6303,6 +6382,65 @@ pub(crate) fn multi_cell_transport_kernel(
 
         n_steps = step + 1u32;
         step += 1u32;
+    }
+
+    if resumable && ((alive == 1u32 && step < max_steps) || pend_n > 0u32 || ww_n > 0u32) {
+        // Out of steps for this dispatch: keep everything the loop carries.
+        let pf = ABSOLUTE_POS * PAUSE_F64S;
+        let pu = ABSOLUTE_POS * PAUSE_U32S;
+        paused_f[pf + 0] = energy;
+        paused_f[pf + 1] = px;
+        paused_f[pf + 2] = py;
+        paused_f[pf + 3] = pz;
+        paused_f[pf + 4] = dx;
+        paused_f[pf + 5] = dy;
+        paused_f[pf + 6] = dz;
+        paused_f[pf + 7] = weight;
+        paused_f[pf + 8] = urr_base;
+        paused_f[pf + 9] = urr_energy;
+        paused_u[pu] = (state & 0xFFFF_FFFF) as u32;
+        paused_u[pu + 1] = (state >> 32) as u32;
+        paused_u[pu + 2] = n_steps;
+        paused_u[pu + 3] = walk_seed;
+        paused_u[pu + 4] = walk_secondaries;
+        paused_u[pu + 5] = urr_held;
+        paused_u[pu + 6] = alive;
+        paused_u[pu + 7] = th_count;
+        paused_u[pu + 8] = spill_count;
+        paused_u[pu + 9] = pend_n;
+        paused_u[pu + 10] = ww_n;
+        paused_u[pu + 11] = ww_splits;
+        paused_u[pu + 12] = ww_made;
+        paused_u[pu + 13] = ww_due;
+        paused_u[pu + 14] = ww_due_bin;
+        paused_u[pu + 15] = last_cell;
+        paused_u[pu + 16] = step;
+        paused_u[pu + 17] = truncated;
+        paused_u[pu + 18] = on_surface;
+        let mut i = 0u32;
+        while i < pend_n {
+            let e = i as usize;
+            paused_f[pf + 10 + e] = pend_e[e];
+            paused_f[pf + 14 + e] = pend_px[e];
+            paused_f[pf + 18 + e] = pend_py[e];
+            paused_f[pf + 22 + e] = pend_pz[e];
+            paused_f[pf + 26 + e] = pend_dx[e];
+            paused_f[pf + 30 + e] = pend_dy[e];
+            paused_f[pf + 34 + e] = pend_dz[e];
+            paused_f[pf + 38 + e] = pend_w[e];
+            paused_u[pu + 19 + e] = pend_seed[e];
+            paused_u[pu + 23 + e] = pend_surface[e];
+            i += 1u32;
+        }
+        let mut i = 0u32;
+        while i < th_count {
+            let e = i as usize;
+            paused_f[pf + 170 + e] = th_val[e];
+            paused_u[pu + 91 + e] = th_bin[e];
+            i += 1u32;
+        }
+        out_alive[pos] = HISTORY_PAUSED;
+        terminate!();
     }
 
     // Batch-free per-history variance flush. Emit this history's

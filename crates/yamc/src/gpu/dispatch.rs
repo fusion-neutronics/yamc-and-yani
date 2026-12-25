@@ -310,9 +310,7 @@ impl std::fmt::Display for GpuDispatchError {
             Self::BankNotDrained { pending, launches } => write!(
                 f,
                 "compute='gpu': {pending} banked neutrons were still waiting after {launches} \
-                 launches draining the bank. With weight windows, windows that split far more \
-                 than they roulette do this; check them with check_weight_windows, or run on \
-                 the CPU."
+                 launches draining the bank; run on the CPU."
             ),
             Self::PhotonBankOverflow {
                 overflow,
@@ -630,13 +628,6 @@ const FISSION_PROGENY_PER_NEUTRON: usize = 8;
 /// runs) so it never silently truncates a converging chain.
 const MAX_FISSION_GENERATIONS: usize = 50;
 
-/// The most launches one chunk's bank drain may take when weight windows
-/// split neutrons into it. Each launch transports up to a chunk of banked
-/// copies and banks the copies they split off in turn, so a deep shield needs
-/// far more than a fission chain's generations; windows whose population
-/// grows without bound would never finish, and this stops them with an error.
-const MAX_WINDOW_DRAIN_LAUNCHES: usize = 10_000;
-
 /// Device-bank slots reserved per source neutron for (n,xn) secondaries that
 /// overflow a thread's in-thread pending stack.
 ///
@@ -652,6 +643,11 @@ const MAX_WINDOW_DRAIN_LAUNCHES: usize = 10_000;
 /// never a silent drop.
 #[cfg(not(target_os = "macos"))]
 const NXN_SPILL_SLOTS_PER_SOURCE: usize = 1;
+
+/// The same under weight windows, whose split copies make (n,xn) secondaries
+/// of their own, so a history of many copies may spill more of them.
+#[cfg(not(target_os = "macos"))]
+const NXN_SPILL_SLOTS_PER_SOURCE_WINDOWED: usize = 16;
 
 /// Build the transport inputs for one fission-bank generation: clone the shared
 /// geometry / cross-section inputs and replace the source particle SoA (seeds,
@@ -2889,9 +2885,9 @@ fn run_neutron_per_history(
 
         // Per-history variance is only meaningful with real tallies; with none,
         // run the per-step path. A mesh model uses the per-source direct path,
-        // and so does a model with weight windows, whose split copies spill
-        // to the bank in nearly every launch (so would otherwise redo nearly
-        // every launch below).
+        // and so does a model with weight windows, whose histories of many
+        // copies are long enough that redoing a launch below for one (n,xn)
+        // spill would cost far more than the accumulator.
         let variance = if validated.is_empty() {
             TallyVarianceMode::PerStep
         } else if has_mesh {
@@ -2906,13 +2902,12 @@ fn run_neutron_per_history(
             TallyVarianceMode::PerHistory
         };
         // Slots for (n,xn) secondaries that overflow a thread's in-thread
-        // stack, and for weight-window copies that do.
-        let slots_per_source = NXN_SPILL_SLOTS_PER_SOURCE
-            + if windows {
-                yamc_gpu::neutron::variance_reduction::WW_BANK_SLOTS_PER_SOURCE as usize
-            } else {
-                0
-            };
+        // stack.
+        let slots_per_source = if windows {
+            NXN_SPILL_SLOTS_PER_SOURCE_WINDOWED
+        } else {
+            NXN_SPILL_SLOTS_PER_SOURCE
+        };
         let spill_capacity = launch_n.saturating_mul(slots_per_source).max(1);
 
         let mut kernel = run_kernel_path(
@@ -3025,11 +3020,7 @@ fn run_neutron_per_history(
                     src: kernel.bank_source_idx,
                     count: kernel.bank_count as usize,
                 },
-                if windows {
-                    MAX_WINDOW_DRAIN_LAUNCHES
-                } else {
-                    MAX_FISSION_GENERATIONS
-                },
+                MAX_FISSION_GENERATIONS,
                 &mut lost,
                 &mut per_source_total,
             )?;
