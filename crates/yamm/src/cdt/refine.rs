@@ -1132,3 +1132,89 @@ pub fn collapse_short_edges(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::triangulate;
+    use super::*;
+
+    /// A 4 x 1 strip with one long side cut into short pieces, so that points
+    /// refining the inside land close to the long side left whole.
+    fn strip(boundary_splits: BoundarySplits) -> CDTInput {
+        let mut vertices = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 1.0]];
+        vertices.extend((1..=16).map(|k| [4.0 - 0.25 * k as f64, 1.0]));
+        let n = vertices.len();
+        CDTInput {
+            constraints: (0..n).map(|i| [i, (i + 1) % n]).collect(),
+            vertices,
+            boundary_loops: std::iter::once(0..n).collect(),
+            max_edge_length: Some(0.5),
+            min_angle: Some(20.0),
+            size_field: None,
+            periodic_seams: false,
+            boundary_splits,
+        }
+    }
+
+    fn area(output: &CDTOutput) -> f64 {
+        let v = &output.vertices;
+        output
+            .triangles
+            .iter()
+            .map(|t| tri_area_uv(v[t[0]], v[t[1]], v[t[2]]).abs())
+            .sum()
+    }
+
+    #[test]
+    fn splitting_in_place_adds_points_on_the_boundary() {
+        let output = triangulate(&strip(BoundarySplits::InPlace));
+        assert!(output.num_boundary_splits > 0);
+        assert!(output.split_requests.is_empty());
+        let fixed = output.num_original_vertices..output.num_fixed_vertices();
+        for &[x, y] in &output.vertices[fixed] {
+            assert!(x == 0.0 || x == 4.0 || y == 0.0 || y == 1.0, "({x}, {y})");
+        }
+        assert!((area(&output) - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn reporting_names_the_long_side_and_leaves_the_boundary_whole() {
+        let input = strip(BoundarySplits::Report);
+        let output = triangulate(&input);
+        assert_eq!(output.num_boundary_splits, 0);
+        assert!(
+            output.split_requests.contains(&0),
+            "{:?}",
+            output.split_requests
+        );
+        assert!(output.split_requests.is_sorted());
+        for &[a, b] in &input.constraints {
+            let on_edge = |t: &[usize; 3]| t.contains(&a) && t.contains(&b);
+            assert_eq!(output.triangles.iter().filter(|t| on_edge(t)).count(), 1);
+        }
+        assert!((area(&output) - 4.0).abs() < 1e-9);
+    }
+
+    /// Two thin triangles on the long diagonal of a rhombus become two better
+    /// ones on its short diagonal, unless the edge is on a seam.
+    #[test]
+    fn a_swap_takes_the_diagonal_with_the_better_worst_triangle() {
+        let rhombus = || CDTOutput {
+            vertices: vec![[-2.0, 0.0], [0.0, -1.0], [2.0, 0.0], [0.0, 1.0]],
+            num_original_vertices: 0,
+            triangles: vec![[0, 1, 2], [0, 2, 3]],
+            num_boundary_splits: 0,
+            split_requests: Vec::new(),
+        };
+        let mut output = rhombus();
+        swap_edges(&mut output, None, None);
+        assert!(output
+            .triangles
+            .iter()
+            .all(|t| t.contains(&1) && t.contains(&3)));
+        assert!((area(&output) - 4.0).abs() < 1e-12);
+        let mut seam = rhombus();
+        swap_edges(&mut seam, None, Some(&HashSet::from([0, 2])));
+        assert_eq!(seam.triangles, rhombus().triangles);
+    }
+}
