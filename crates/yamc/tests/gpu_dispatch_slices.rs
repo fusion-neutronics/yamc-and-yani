@@ -74,9 +74,8 @@ fn iron(photon: bool) -> Option<Material> {
     Some(m)
 }
 
-/// A 20 cm iron sphere with a point source of neutrons (14 MeV) or photons
-/// (1.25 MeV), and an energy-binned flux tally.
-fn model(photon: bool) -> Option<(Model, Arc<Tally>)> {
+/// The 20 cm iron sphere, with photon data when `photon`.
+fn geometry(photon: bool) -> Option<Geometry> {
     let sphere = Arc::new(Surface {
         surface_id: Some(1),
         kind: SurfaceKind::Sphere {
@@ -94,7 +93,13 @@ fn model(photon: bool) -> Option<(Model, Arc<Tally>)> {
         None,
         Some(0),
     );
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(iron(photon)?)]).ok()?;
+    Geometry::new(vec![cell], vec![Arc::new(iron(photon)?)]).ok()
+}
+
+/// A 20 cm iron sphere with a point source of neutrons (14 MeV) or photons
+/// (1.25 MeV), and an energy-binned flux tally.
+fn model(photon: bool) -> Option<(Model, Arc<Tally>)> {
+    let geometry = geometry(photon)?;
     let source = Source {
         space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
         angle: AngularDistribution::Isotropic,
@@ -162,8 +167,13 @@ fn windows(photon: bool) -> WeightWindowBounds {
 
 /// A digest of everything the run returned: each tally bin's mean and
 /// standard deviation, and each history's final energy, step count and fate.
-fn digest(photon: bool, windowed: bool) -> Option<u64> {
+fn digest(photon: bool, windowed: bool, coupled: bool) -> Option<u64> {
     let (mut model, tally) = model(photon)?;
+    if coupled {
+        // The neutron run needs photon data for the photons it makes.
+        model.geometry = geometry(true)?;
+        model.transport_secondary_photons = true;
+    }
     if windowed {
         model.variance_reduction = vec![VarianceReduction::WeightWindowBounds(Box::new(windows(
             photon,
@@ -191,10 +201,19 @@ fn digest(photon: bool, windowed: bool) -> Option<u64> {
     Some(h.finish())
 }
 
-/// The digests of the neutron and photon runs, without and with windows.
-fn digests() -> [u64; 4] {
-    [(false, false), (true, false), (false, true), (true, true)]
-        .map(|(photon, windowed)| digest(photon, windowed).expect("the fixtures were checked"))
+/// The digests of the neutron and photon runs, without and with windows, and
+/// of a windowed neutron run that carries its secondary photons.
+fn digests() -> [u64; 5] {
+    [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+        (false, true, true),
+    ]
+    .map(|(photon, windowed, coupled)| {
+        digest(photon, windowed, coupled).expect("the fixtures were checked")
+    })
 }
 
 /// `digests` in a process of its own, with this slice size and step limit.
@@ -230,9 +249,9 @@ fn digests_in_child(slice: &str, steps: &str) -> Vec<u64> {
 fn slicing_a_launch_does_not_change_its_result() {
     if std::env::var(STEPS_ENV).is_ok() {
         // A child: report its digests.
-        let [n, p, nw, pw] = digests();
+        let [n, p, nw, pw, cw] = digests();
         // On a line of its own: on one core libtest leaves its own line open.
-        println!("\nDIGESTS {n} {p} {nw} {pw}");
+        println!("\nDIGESTS {n} {p} {nw} {pw} {cw}");
         return;
     }
     if yamc_gpu::GpuContext::new().is_err() || model(true).is_none() {
@@ -246,7 +265,13 @@ fn slicing_a_launch_does_not_change_its_result() {
     );
     assert_ne!(whole[0], whole[2], "the neutron windows did not act");
     assert_ne!(whole[1], whole[3], "the photon windows did not act");
-    let runs = ["neutron", "photon", "windowed neutron", "windowed photon"];
+    let runs = [
+        "neutron",
+        "photon",
+        "windowed neutron",
+        "windowed photon",
+        "windowed coupled",
+    ];
     for (i, run) in runs.iter().enumerate() {
         assert_eq!(
             whole[i], sliced[i],

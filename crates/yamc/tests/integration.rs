@@ -216,6 +216,8 @@ mod gpu_vacuum_surface_outside_its_cell;
 mod gpu_void_cells;
 #[path = "gpu_weight_windows.rs"]
 mod gpu_weight_windows;
+#[path = "gpu_windows_banked.rs"]
+mod gpu_windows_banked;
 #[path = "heating_local_transport.rs"]
 mod heating_local_transport;
 #[path = "hybrid_mesh_fill.rs"]

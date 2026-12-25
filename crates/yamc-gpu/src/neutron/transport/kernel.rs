@@ -1366,6 +1366,10 @@ fn bank_fission_progeny(
     }
 }
 
+/// Bank slots kept free for each thread while histories fly, more than one
+/// step banks: a collision's secondary photons, or its fission progeny.
+pub(super) const BANK_SLOTS_PER_STEP: u64 = 32;
+
 /// Floats and integers a history paused at its dispatch's step limit keeps:
 /// its neutron and counters, the (n,xn) and window-split stacks, and the tally
 /// bins it has touched. The kernel writes and reads them at the offsets its
@@ -2513,10 +2517,28 @@ pub(crate) fn multi_cell_transport_kernel(
     if resumable {
         steps_left = launch_range[0];
     }
+    // The bank fill at which every history pauses, so the host can empty the
+    // bank before it overflows: room is kept for what each thread may bank in
+    // the step it is on. Only a run that banks photons or fission progeny
+    // checks; the rest bank next to nothing.
+    let mut bank_full = 0u64;
+    if resumable && (coupled_enabled[0] != 0u32 || fission_bank_enabled[0] != 0u32) {
+        let slots = (bank_f64.len() / 8) as u64;
+        let threads = ((launch_range.len() - 1) / 2) as u64;
+        let mut reserve = threads * BANK_SLOTS_PER_STEP;
+        if reserve > slots / 2u64 {
+            reserve = slots / 2u64;
+        }
+        bank_full = slots - reserve;
+    }
     while ((alive == 1u32 && step < max_steps) || pend_n > 0u32 || ww_n > 0u32) && steps_left > 0u32
     {
         if resumable {
             steps_left -= 1u32;
+            // This step still runs, so every dispatch moves its histories on.
+            if bank_full > 0u64 && bank_count[0].load() >= bank_full {
+                steps_left = 0u32;
+            }
         }
         if alive == 1u32 && step >= max_steps {
             truncated = 1u32;

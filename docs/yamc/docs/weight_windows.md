@@ -15,8 +15,8 @@ the variance is reduced.
 
 Weight windows are checked at collisions and, under surface tracking, as
 particles enter window voxels (see [where windows are
-checked](#where-windows-are-checked)). ``compute='gpu'`` runs neutron windows
-only (see [On the GPU](#on-the-gpu)). They compose with the rest
+checked](#where-windows-are-checked)). ``compute='gpu'`` runs most of
+them too (see [On the GPU](#on-the-gpu)). They compose with the rest
 of the ``variance_reduction`` list; see [Models](models.md) for that list and
 for survival biasing.
 
@@ -2134,10 +2134,8 @@ on in the next launch, which does not change its result.
 What the kernel does not play is refused before the run, naming the setting
 to change: windows checked on leaving a voxel, or not at collisions (set
 ``windows.checks = ["collision", "entry"]``), and ``weight_window_maps=True``.
-Neutron windows run on the neutron-only path, so they are refused beside
-secondary or decay photons, a photon source, and the device fission bank
-(``gpu_fission_bank=False`` runs fissile models without it). Photon windows run
-with a photon source and with secondary photons. Scatters go unaimed on the GPU whatever ``scatter_aim`` says, as under
+Neutron and photon windows run with any source, with secondary photons and
+with fission. Scatters go unaimed on the GPU whatever ``scatter_aim`` says, as under
 delta tracking. A shutdown dose's windows run on the CPU only, and so does
 generating windows.
 

@@ -121,9 +121,8 @@ pub enum GpuDispatchError {
     /// (a shutdown dose's windows); refusing keeps the requested technique
     /// honest instead of silently ignoring it.
     VarianceReductionUnsupported,
-    /// Weight windows the kernel cannot honour: it checks neutron windows at
-    /// collisions only, without interpolation or direction lobes. `reason`
-    /// names what these windows ask for and how to turn it off.
+    /// Weight windows the kernels cannot honour. `reason` names what these
+    /// windows ask for and how to turn it off.
     WeightWindowsUnsupported {
         reason: String,
     },
@@ -166,12 +165,11 @@ pub enum GpuDispatchError {
         count: u64,
         capacity: usize,
     },
-    /// Banked neutrons were still waiting after the drain's last launch:
-    /// transporting them would take more launches than `launches`, and
+    /// Banked neutrons were still waiting after the drain's last generation;
     /// dropping them would bias every tally low, so the run stops.
     BankNotDrained {
         pending: usize,
-        launches: usize,
+        generations: usize,
     },
     /// A mixed neutron+photon primary source combined with N1S decay photons
     /// (`use_decay_photons`). Secondary-photon production
@@ -280,15 +278,14 @@ impl std::fmt::Display for GpuDispatchError {
             }
             Self::VarianceReductionUnsupported => write!(
                 f,
-                "compute='gpu' supports survival biasing and neutron weight windows \
+                "compute='gpu' supports survival biasing and weight windows \
                  only; a shutdown dose's windows run on the CPU. Remove that \
                  variance_reduction entry or run on the CPU."
             ),
             Self::WeightWindowsUnsupported { reason } => write!(
                 f,
-                "compute='gpu' checks neutron weight windows at collisions only, \
-                 without interpolation or direction lobes: {reason}. Or run on the \
-                 CPU."
+                "compute='gpu' cannot run these weight windows: {reason}. Or run on \
+                 the CPU."
             ),
             Self::TallyCovarianceUnsupported { tally_index } => write!(
                 f,
@@ -311,10 +308,13 @@ impl std::fmt::Display for GpuDispatchError {
             Self::PhotonDataPrep(msg) => write!(f, "{msg}"),
             Self::InvalidSource(msg) => write!(f, "{msg}"),
             Self::NeutronDataPrep(msg) => write!(f, "{msg}"),
-            Self::BankNotDrained { pending, launches } => write!(
+            Self::BankNotDrained {
+                pending,
+                generations,
+            } => write!(
                 f,
-                "compute='gpu': {pending} banked neutrons were still waiting after {launches} \
-                 launches draining the bank; run on the CPU."
+                "compute='gpu': {pending} banked neutrons were still waiting after \
+                 {generations} generations of them were run; run on the CPU."
             ),
             Self::PhotonBankOverflow {
                 overflow,
@@ -811,7 +811,7 @@ fn run_on_gpu_dispatch(
             crate::variance_reduction::VarianceReduction::SurvivalBiasing(_) => {}
             crate::variance_reduction::VarianceReduction::WeightWindowBounds(w) => {
                 if let Some(reason) = gpu_window_refusal(w, model.tracking_mode)
-                    .or_else(|| gpu_window_path_refusal(w.particle, model))
+                    .or_else(|| gpu_window_path_refusal(model))
                 {
                     return Err(GpuDispatchError::WeightWindowsUnsupported { reason });
                 }
@@ -1012,13 +1012,6 @@ fn run_on_gpu_dispatch(
     // neutron, so a mesh contribution from a fission descendant folds into its
     // source's sample exactly as a cell-bin one does.
     if has_fission_xs && model.gpu_fission_bank {
-        if vr.weight_windows_enabled() {
-            return Err(GpuDispatchError::WeightWindowsUnsupported {
-                reason: "fission progeny share the bank split copies use; set \
-                         gpu_fission_bank=False"
-                    .into(),
-            });
-        }
         return run_neutron_per_history_fissile(
             model,
             settings,
@@ -1066,42 +1059,14 @@ fn gpu_window_refusal(
     None
 }
 
-/// Why the GPU cannot play `particle`'s weight windows on `model`'s transport
-/// path, or `None` when it can. Neutron windows run on the neutron-only path,
-/// not alongside secondary or decay photons or a photon source, whose banks the
-/// split copies would share. (The device fission bank is refused where the
-/// dispatch finds fission, as it routes.) Photon windows run wherever photons
-/// do, their copies staying in their own history's thread, but for the decay
-/// photons of a shutdown dose.
-fn gpu_window_path_refusal(particle: ParticleType, model: &Model) -> Option<String> {
-    if model.use_decay_photons {
-        return Some(
-            "a shutdown dose's windows run on the CPU only; use compute='cpu', or set \
-             use_decay_photons=False"
-                .into(),
-        );
-    }
-    if particle == ParticleType::Photon {
-        return None;
-    }
-    if model.transport_secondary_photons {
-        return Some(
-            "secondary photons share the bank a neutron's split copies use; set \
-             transport_secondary_photons=False, or leave out the neutron windows"
-                .into(),
-        );
-    }
-    if model
-        .sources
-        .iter()
-        .any(|s| s.particle_type() != ParticleType::Neutron)
-    {
-        return Some(
-            "the source emits photons; use a neutron source, or leave out the neutron windows"
-                .into(),
-        );
-    }
-    None
+/// Why the GPU cannot play weight windows on `model`'s transport path, or
+/// `None` when it can: only a shutdown dose's decay photons rule them out.
+fn gpu_window_path_refusal(model: &Model) -> Option<String> {
+    model.use_decay_photons.then(|| {
+        "a shutdown dose's windows run on the CPU only; use compute='cpu', or set \
+         use_decay_photons=False"
+            .into()
+    })
 }
 
 /// Build the kernel's variance-reduction input buffer from the model's
@@ -3513,7 +3478,7 @@ fn drain_banked_neutrons(
     total_out_len: usize,
     flat_scales: &[f64],
     bank: BankedNeutrons,
-    max_launches: usize,
+    max_generations: usize,
     lost: &mut LostTracker,
     per_source_total: &mut [f64],
 ) -> Result<(u64, u64), GpuDispatchError> {
@@ -3523,10 +3488,9 @@ fn drain_banked_neutrons(
     let mut pending_u32 = bank.u32s;
     let mut pending_src = bank.src;
     let mut pending_count = bank.count;
-    for _launch in 0..max_launches {
-        if pending_count == 0 {
-            break;
-        }
+    let mut generations = 0;
+    let mut left_in_generation = pending_count;
+    while pending_count > 0 && generations < max_generations {
         let avail = pending_f64.len() / 8;
         let n_drain = pending_count.min(avail).min(chunk);
         let (gen_inputs, gen_source_idx) =
@@ -3592,11 +3556,16 @@ fn drain_banked_neutrons(
         pending_u32 = next_u32;
         pending_src = next_src;
         pending_count = leftover + new_n;
+        left_in_generation -= n_drain;
+        if left_in_generation == 0 {
+            generations += 1;
+            left_in_generation = pending_count;
+        }
     }
     if pending_count > 0 {
         return Err(GpuDispatchError::BankNotDrained {
             pending: pending_count,
-            launches: max_launches,
+            generations,
         });
     }
     Ok((spilled, relaunched))
@@ -3694,10 +3663,9 @@ fn drain_banked_neutrons_coupled(
             count: 0,
         }
     };
-    for _launch in 0..MAX_FISSION_GENERATIONS {
-        if pending.count == 0 {
-            break;
-        }
+    let mut generations = 0;
+    let mut left_in_generation = pending.count;
+    while pending.count > 0 && generations < MAX_FISSION_GENERATIONS {
         let n_drain = pending.count.min(chunk);
         let (gen_inputs, gen_source_idx) =
             fission_source_inputs(inputs, &pending.f64s, &pending.u32s, &pending.src, n_drain);
@@ -3783,6 +3751,17 @@ fn drain_banked_neutrons_coupled(
         next.src.extend_from_slice(&next_neutrons.src);
         next.count += next_neutrons.count;
         pending = next;
+        left_in_generation -= n_drain;
+        if left_in_generation == 0 {
+            generations += 1;
+            left_in_generation = pending.count;
+        }
+    }
+    if pending.count > 0 {
+        return Err(GpuDispatchError::BankNotDrained {
+            pending: pending.count,
+            generations,
+        });
     }
     Ok((spilled, relaunched, bank))
 }
@@ -6383,21 +6362,16 @@ mod tests {
     }
 
     #[test]
-    fn gpu_windows_run_where_their_copies_have_room() {
+    fn gpu_windows_are_refused_only_beside_decay_photons() {
         let geometry = crate::geometry::Geometry::new(Vec::new(), Vec::new()).unwrap();
         let mut model = Model::new(geometry, Vec::new(), Vec::new());
-        assert_eq!(gpu_window_path_refusal(ParticleType::Neutron, &model), None);
+        assert_eq!(gpu_window_path_refusal(&model), None);
         model.transport_secondary_photons = true;
-        assert!(gpu_window_path_refusal(ParticleType::Neutron, &model)
-            .unwrap()
-            .contains("transport_secondary_photons=False"));
-        assert_eq!(gpu_window_path_refusal(ParticleType::Photon, &model), None);
-        model.transport_secondary_photons = false;
+        assert_eq!(gpu_window_path_refusal(&model), None);
         model.use_decay_photons = true;
-        assert!(gpu_window_path_refusal(ParticleType::Neutron, &model)
+        assert!(gpu_window_path_refusal(&model)
             .unwrap()
             .contains("use_decay_photons=False"));
-        assert!(gpu_window_path_refusal(ParticleType::Photon, &model).is_some());
     }
 
     #[test]
