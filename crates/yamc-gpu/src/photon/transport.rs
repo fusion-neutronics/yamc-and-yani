@@ -157,7 +157,7 @@ const WW_STACK_U32: u32 = WW_STACK as u32;
 /// `WW_SPLIT_COPIES_PER_HISTORY`: past it a photon goes on whole.
 pub const WW_SPLIT_COPIES_PER_HISTORY: u32 = 1_000_000;
 
-/// What [`multi_cell_photon_transport_kernel`] writes to `out_alive` for a
+/// What `multi_cell_photon_transport_kernel` writes to `out_alive` for a
 /// history paused at its dispatch's step limit, to go on in the next.
 const PAUSED: u32 = 2;
 

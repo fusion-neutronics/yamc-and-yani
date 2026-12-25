@@ -18,7 +18,7 @@ use yamc_source::source::SourceEnergyDistribution;
 ///
 /// Args:
 ///     radius: Radius in cm, or its distribution (e.g., ``300.0`` for a
-///         thin ring, or ``yamc.Uniform(200, 400)`` for an annulus).
+///         thin ring, or ``sources.Uniform(200, 400)`` for an annulus).
 ///     phi: Distribution of azimuthal angle in radians. Defaults to a full
 ///         turn, ``Uniform(0, 2*pi)``.
 ///     z: Axial coordinate in cm relative to ``origin``, or its distribution.
@@ -33,9 +33,9 @@ use yamc_source::source::SourceEnergyDistribution;
 /// Examples:
 ///     >>> import yamc
 ///     >>> # Ring source at radius=300 cm in the midplane
-///     >>> space = yamc.CylindricalRing(radius=300.0)
+///     >>> space = sources.CylindricalRing(radius=300.0)
 ///     >>> # An annulus 1 m tall
-///     >>> space = yamc.CylindricalRing(radius=yamc.Uniform(200, 400), z=yamc.Uniform(-50, 50))
+///     >>> space = sources.CylindricalRing(radius=sources.Uniform(200, 400), z=sources.Uniform(-50, 50))
 #[gen_stub_pyclass]
 #[pyclass(name = "CylindricalRing", from_py_object)]
 #[derive(Clone)]

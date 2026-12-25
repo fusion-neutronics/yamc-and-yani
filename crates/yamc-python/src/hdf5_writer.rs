@@ -9,7 +9,7 @@
 //!
 //! A file is described in memory, each dataset as the numpy array it holds,
 //! and written in one go when it is closed. `hdf5-pure` reads each array while
-//! it writes the file, [`BLOCK_BYTES`] at a time
+//! it writes the file, `BLOCK_BYTES` at a time
 //! (`DatasetBuilder::with_data_producer`), so no array is copied whole and the
 //! memory the write adds is about one block, whatever the size of the file.
 //!

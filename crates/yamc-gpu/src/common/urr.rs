@@ -1,5 +1,5 @@
 //! GPU port of the per-nuclide URR probability-table decorrelator
-//! ([`yamc_nuclide::urr::urr_nuclide_random`]), expressed as a cubecl
+//! (`yamc_nuclide::urr::urr_nuclide_random`), expressed as a cubecl
 //! `#[cube]` function so it compiles to SPIR-V on the Vulkan backend.
 //!
 //! In the unresolved resonance range each nuclide's cross section is an
@@ -30,7 +30,7 @@ const URR_TWO_POW_53: f64 = 9_007_199_254_740_992.0;
 /// Derive an independent per-nuclide URR probability-table random in `[0, 1)`
 /// from a per-collision base seed and the nuclide's `ZA` identifier
 /// (`Z * 1000 + A`, or an FNV name-hash fallback). Bit-for-bit twin of
-/// [`yamc_nuclide::urr::urr_nuclide_random`].
+/// `yamc_nuclide::urr::urr_nuclide_random`.
 ///
 /// SplitMix64 finalizer over `base.to_bits() + za * golden`. The u64 add /
 /// multiply wrap (2's complement) on SPIR-V exactly as the CPU
@@ -48,10 +48,10 @@ pub fn urr_nuclide_random(base_seed: f64, za: u32) -> f64 {
     (z >> 11u64) as f64 * (1.0 / URR_TWO_POW_53)
 }
 
-/// CPU twin of [`urr_nuclide_random()`] (explicit wrapping `u64` arithmetic).
+/// CPU twin of `urr_nuclide_random()` (explicit wrapping `u64` arithmetic).
 /// Kept alongside the `#[cube]` function so the host test can compare the
 /// exact bit pattern the GPU compiles from against the canonical
-/// [`yamc_nuclide::urr::urr_nuclide_random`].
+/// `yamc_nuclide::urr::urr_nuclide_random`.
 pub fn urr_nuclide_random_cpu(base_seed: f64, za: u32) -> f64 {
     let mut z = base_seed
         .to_bits()
@@ -63,7 +63,7 @@ pub fn urr_nuclide_random_cpu(base_seed: f64, za: u32) -> f64 {
 }
 
 /// Validation kernel: one `(base_seed, za)` pair per thread through
-/// [`urr_nuclide_random`], writing the result back for a bit-for-bit host
+/// `urr_nuclide_random`, writing the result back for a bit-for-bit host
 /// comparison against the CPU twin.
 #[cube(launch)]
 fn urr_nuclide_random_kernel(base_seeds: &[f64], zas: &[u32], out: &mut [f64]) {
@@ -73,7 +73,7 @@ fn urr_nuclide_random_kernel(base_seeds: &[f64], zas: &[u32], out: &mut [f64]) {
     out[ABSOLUTE_POS] = urr_nuclide_random(base_seeds[ABSOLUTE_POS], zas[ABSOLUTE_POS]);
 }
 
-/// Run [`urr_nuclide_random()`] on the GPU for each `(base_seed, za)` pair.
+/// Run `urr_nuclide_random()` on the GPU for each `(base_seed, za)` pair.
 /// For test/validation use.
 // The output buffer is sized by element count (one f64 per pair), not by the
 // `base_seeds` slice's byte size; they coincide here but the intent is a count.

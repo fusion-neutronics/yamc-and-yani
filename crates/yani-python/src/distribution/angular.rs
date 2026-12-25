@@ -20,7 +20,7 @@ impl PyIsotropic {
     ///
     /// Examples:
     ///     >>> import yamc
-    ///     >>> angle_dist = yamc.Isotropic()
+    ///     >>> angle_dist = sources.Isotropic()
     #[new]
     pub fn new() -> Self {
         PyIsotropic {
@@ -86,7 +86,7 @@ impl PyMonodirectional {
     /// Examples:
     ///     >>> import yamc
     ///     >>> # Particles emitted in +z direction
-    ///     >>> angle_dist = yamc.Monodirectional([0.0, 0.0, 1.0])
+    ///     >>> angle_dist = sources.Monodirectional([0.0, 0.0, 1.0])
     #[new]
     pub fn new(direction: [f64; 3]) -> PyResult<Self> {
         Ok(PyMonodirectional {

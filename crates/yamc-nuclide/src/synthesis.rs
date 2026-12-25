@@ -34,7 +34,7 @@ pub const SYNTHETIC_MTS: [i32; 5] = [1, 3, 4, 27, 101];
 /// says they break up into a triton, and summing it beside those levels put
 /// Li7's (n,n't) into MT 3, and so into the transport total, twice. A
 /// redundant MT that has a sum rule stays (MT 16 beside its own MT 875 to
-/// 890), since [`covered_by_its_own_levels`] keeps it from being added twice.
+/// 890), since `covered_by_its_own_levels` keeps it from being added twice.
 pub fn is_partial(mt: i32, redundant: bool) -> bool {
     !SYNTHETIC_MTS.contains(&mt) && !(redundant && sum_rule(mt).is_none())
 }

@@ -38,7 +38,7 @@
 //!   - Interpolated windows then hold `ln(lower)[G * V]` and
 //!     `ln(upper)[G * V]`, so the kernel blends them without a logarithm.
 //!   - Windows with direction lobes end with [`VR_WW_LOBE_WORDS`] words per
-//!     bin (see [`WindowLobe::pack`]).
+//!     bin (see `WindowLobe::pack`).
 
 #[cfg(not(target_os = "macos"))]
 use crate::common::polyfills::cpu::exp_f64;

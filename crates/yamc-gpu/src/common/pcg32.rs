@@ -127,13 +127,13 @@ pub fn pcg_next_cpu(state: u64) -> (u32, u64) {
     (rand, new_state)
 }
 
-/// CPU twin of [`draw_uniform()`]. Returns `(xi, state)`.
+/// CPU twin of `draw_uniform()`. Returns `(xi, state)`.
 pub fn draw_uniform_cpu(state: u64) -> (f64, u64) {
     let (rand, new_state) = pcg_next_cpu(state);
     ((rand as f64 + 1.0) * (1.0 / 4_294_967_297.0), new_state)
 }
 
-/// Validation kernel for [`draw_uniform`]: one draw per thread from its seed.
+/// Validation kernel for `draw_uniform`: one draw per thread from its seed.
 #[cube(launch)]
 fn draw_uniform_kernel(seeds: &[u32], out_xi: &mut [f64], out_state: &mut [u64]) {
     if ABSOLUTE_POS >= seeds.len() {
@@ -144,7 +144,7 @@ fn draw_uniform_kernel(seeds: &[u32], out_xi: &mut [f64], out_state: &mut [u64])
     out_state[ABSOLUTE_POS] = d.state;
 }
 
-/// Run [`draw_uniform()`] on the GPU for each seed; returns `(xi, advanced_state)`
+/// Run `draw_uniform()` on the GPU for each seed; returns `(xi, advanced_state)`
 /// per seed. For test/validation use.
 // The output buffers are sized by element count (one entry per seed), not by
 // the `seeds` slice's byte size, so `size_of_val(seeds)` would be wrong here.
@@ -171,7 +171,7 @@ pub fn run_draw_uniform(ctx: &GpuContext, seeds: &[u32]) -> (Vec<f64>, Vec<u64>)
     (xi, st)
 }
 
-/// Validation kernel for [`secondary_seed`]: one derived seed per thread, from
+/// Validation kernel for `secondary_seed`: one derived seed per thread, from
 /// the thread's `(parent_seed, ordinal)` pair.
 #[cube(launch)]
 fn secondary_seed_kernel(parents: &[u32], ordinals: &[u32], out: &mut [u32]) {
@@ -181,7 +181,7 @@ fn secondary_seed_kernel(parents: &[u32], ordinals: &[u32], out: &mut [u32]) {
     out[ABSOLUTE_POS] = secondary_seed(parents[ABSOLUTE_POS], ordinals[ABSOLUTE_POS]);
 }
 
-/// Run [`secondary_seed()`] on the GPU for each `(parent, ordinal)` pair. For
+/// Run `secondary_seed()` on the GPU for each `(parent, ordinal)` pair. For
 /// test/validation use.
 // The output buffer is sized by element count (one entry per pair), not by the
 // `parents` slice's byte size, so `size_of_val` would be wrong here.

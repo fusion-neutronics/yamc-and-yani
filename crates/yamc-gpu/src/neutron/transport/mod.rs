@@ -719,10 +719,10 @@ fn tally_score_factor(
 pub(super) struct UrrScore<'a> {
     pub fired: bool,
     /// Added to the smooth MT 102, not used in its place. See
-    /// [`super::urr_perturb::UrrPerturbation::capture_delta`].
+    /// `super::urr_perturb::UrrPerturbation::capture_delta`.
     pub capture_delta: f64,
     pub sigma_elastic: f64,
-    /// See [`super::urr_perturb::UrrPerturbation::slab_deltas`].
+    /// See `super::urr_perturb::UrrPerturbation::slab_deltas`.
     slab_deltas: &'a [(u32, urr_perturb::Partials)],
 }
 

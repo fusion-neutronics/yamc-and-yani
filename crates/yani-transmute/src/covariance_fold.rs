@@ -2836,7 +2836,7 @@ pub struct DamageDeposits {
 pub type DamageInputs = BTreeMap<(String, String), DamageDeposits>;
 
 /// Nuclides loaded whole, with every reaction and their covariance, by name
-/// and temperature label ([`whole_nuclides`]).
+/// and temperature label (`whole_nuclides`).
 ///
 /// On a self-shielded run, what widens each one's field to every partial its
 /// total sums ([`cell_fields_widened`]), so a replica can perturb the partials
