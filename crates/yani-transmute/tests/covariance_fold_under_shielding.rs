@@ -2,11 +2,11 @@
 //!
 //! The relative covariance of a rate is `rᵀ C r / R²`, with `r` the rate's
 //! parts over the covariance intervals and `R` the rate. On a shielded run `R`
-//! is the shielded rate, and `r` used to be the dilute parts regardless, so
-//! the numerator and the denominator were two different integrals and the
-//! relative sigma came out high by about one over the shielding factor. This
+//! is the shielded rate, so `r` must be the shielded parts. With dilute parts
+//! the numerator and the denominator are two different integrals and the
+//! relative sigma comes out high by about one over the shielding factor. This
 //! is the MF=33 counterpart of `flux_uncertainty_under_shielding.rs`, which
-//! fixed the same mismatch for the flux source.
+//! checks the same match for the flux source.
 //!
 //! The covariances here are synthetic, written into the cached Fe56 in place
 //! of what it carries, so the expected sigma is known in closed form. One test

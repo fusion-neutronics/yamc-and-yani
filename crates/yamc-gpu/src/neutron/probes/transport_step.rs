@@ -1,13 +1,11 @@
-//! First end-to-end transport step on the GPU. Combines the Phase A
-//! free-flight sampling with the Phase B XS lookup into one kernel:
-//! per particle, look up `Σ_total(E)` from a tabulated grid, then
-//! sample `d = -ln(ξ) / Σ(E)`.
+//! End-to-end transport step on the GPU. Combines the free-flight sampling
+//! with the XS lookup into one kernel: per particle, look up `Σ_total(E)`
+//! from a tabulated grid, then sample `d = -ln(ξ) / Σ(E)`.
 //!
 //! This is the smallest kernel that does what a real transport step
-//! does for the "distance to next collision" sub-problem. Subsequent
-//! sub-branches add: per-cell tally accumulation (Phase D wired in),
-//! geometry distance-to-surface (Phase C), collision physics and
-//! reaction sampling (Phase E).
+//! does for the "distance to next collision" sub-problem. It leaves out
+//! per-cell tally accumulation, geometry distance-to-surface, collision
+//! physics and reaction sampling.
 //!
 //! The kernel uses only the validated subset of cubecl-spirv ops:
 //! - Polyfill `ln_f64` for the natural log (cubecl-spirv's own `ln` is

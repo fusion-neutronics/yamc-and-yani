@@ -1,20 +1,14 @@
-//! Welford of the variance-algorithm migration: per-history Welford
-//! with per-rayon-worker private accumulator + lazy zero-fold at
-//! finalize. See auto-memory `project-variance-welford-decision`.
+//! Per-history Welford variance with a per-rayon-worker private accumulator +
+//! lazy zero-fold at finalize. These tests verify:
 //!
-//! These tests run ONLY under `--features welford`. They verify:
-//!
-//! 1. `mean` matches the default-features (per-batch) build to ~1e-12
-//!    relative. Algebraically the same total contributions per bin
-//!    divided by the same total particle count, only the summation
-//!    order differs.
-//! 2. `standard_deviation` / `rel_err` differ from the default by sampling
+//! 1. `mean` matches a recorded reference to ~1e-12 relative.
+//! 2. `standard_deviation` / `rel_err` differ from a per-batch estimate by
+//!    sampling
 //!    variance (per-history estimator vs per-batch estimator) but
 //!    both converge to the same `Var(mean_estimate)`. We use a 5σ
 //!    tolerance band based on the per-batch std-error-of-std-error.
 //! 3. `get_n_realizations()` returns the count of source histories
-//!    processed (`particles × batches`), not the batch count. This
-//!    is the realization-unit change Welford introduces.
+//!    processed (`particles × batches`), not the batch count.
 use std::collections::HashMap;
 use std::sync::Arc;
 use yamc::geo::{BoundaryType, Surface, SurfaceKind};
@@ -137,13 +131,8 @@ fn standard_deviation_is_positive_and_reasonable() {
     assert!(rel > 0.0 && rel < 0.1, "relative error out of range: {rel}");
 }
 
-/// Welford mean should match a same-seed same-particles default-features
-/// run to floating-point roundoff (~1e-12 relative).
-///
-/// We can't directly run the default-features path from this test (the
-/// binary's `welford` cfg is build-time), but we can compare
-/// against a hard-coded reference taken from the default build of the
-/// same Li6 fixed-seed sim.
+/// The Welford mean must match a recorded reference for the same seed and
+/// particle count to floating-point roundoff (~1e-12 relative).
 ///
 /// The reference is one realization of the fixed-seed stream (`standard_deviation` here
 /// is 7.8e-3), so any change to draw order or stream seeding (the free-flight

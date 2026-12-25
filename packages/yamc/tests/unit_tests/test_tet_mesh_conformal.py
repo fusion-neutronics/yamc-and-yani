@@ -1,4 +1,4 @@
-"""Tet meshes of imprinted solids are conformal (issue #706).
+"""Tet meshes of imprinted solids are conformal.
 
 Each solid's tet mesher can add points on its boundary, so before the repair
 its tets presented a refined surface where the other solid sharing that

@@ -795,7 +795,7 @@ impl MeshGeometry {
     ///
     /// - the surface folds there, and the facet ahead is a folded one wound
     ///   the wrong way round. The particle is still inside the volume just
-    ///   short of it, and this is where it leaves, as before;
+    ///   short of it, and this is where it leaves;
     /// - the particle is not inside the volume any more: it slipped out
     ///   through a crack, and the facet ahead is the volume's far side seen
     ///   from outside. Crossing it would put the particle on the wrong side,

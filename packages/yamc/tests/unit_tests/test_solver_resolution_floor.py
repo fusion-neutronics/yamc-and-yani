@@ -3,9 +3,9 @@
 CRAM48's LU fill couples every row to the largest density in the solve, so a
 component roughly 22 decades below it carries the solve's arithmetic rather than
 an inventory. That is invisible in the inventory and loud in `decay_heat()`,
-which weights by a decay constant spanning ten orders of magnitude: cooled
-reactor graphite used to report two thirds of its decay heat from B12, a 20.2 ms
-emitter, after a cooldown that should have reduced it by exp(-2.96e6).
+which weights by a decay constant spanning ten orders of magnitude: without a
+floor, cooled reactor graphite reports two thirds of its decay heat from B12, a
+20.2 ms emitter, after a cooldown that should have reduced it by exp(-2.96e6).
 
 The two halves of this file are the two directions the floor has to get right:
 drop the residue after cooling, keep the same nuclide while it is really there.

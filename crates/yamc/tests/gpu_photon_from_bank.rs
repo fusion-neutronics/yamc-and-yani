@@ -1,9 +1,9 @@
-//! GPU coupled neutron->photon drain (slice S5) integration tests.
+//! GPU coupled neutron->photon drain integration tests.
 //!
-//! Exercises the photon kernel's new per-particle initial weight and the
-//! `from_bank` drain adapter against the real Fe-sphere photon transport
-//! path (the same geometry / cross-section setup as the photon
-//! determinism + Co60 tests):
+//! Exercises the photon kernel's per-particle initial weight and the
+//! `from_bank` drain adapter against the real Fe-sphere photon transport path
+//! (the same geometry / cross-section setup as the photon determinism + Co60
+//! tests):
 //!
 //! - **Bank-source equivalence**: a synthetic device bank of N photons,
 //!   drained and transported via `run_photon_transport_from_bank`, yields
@@ -14,10 +14,7 @@
 //!   exactly 2x the tally of an otherwise-identical weight-1.0 photon,
 //!   pinning that Part A applies weight at every score site.
 //!
-//! N is kept small and the photons monoenergetic. That was originally
-//! so the cubecl-spirv 0.10 thread-private-memory race (see
-//! `gpu_photon_determinism.rs`, fixed upstream in 0.11.0-pre.3) could not
-//! perturb the byte-equality assertions; it also keeps the test fast.
+//! N is kept small and the photons monoenergetic, which keeps the test fast.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

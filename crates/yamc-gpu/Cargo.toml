@@ -41,7 +41,7 @@ yamc-physics = { path = "../yamc-physics" }
 # pulled `dirs` -> `option-ext` (MPL-2.0) into the lockfile even while disabled.
 # We drive the wgpu backend through cubecl-wgpu directly. cubecl-runtime is
 # named only for the `Runtime` trait (`WgpuRuntime::client`), which cubecl-core
-# 0.11 no longer re-exports publicly.
+# does not re-export publicly.
 cubecl = { package = "cubecl-core", version = "=0.11.4" }
 cubecl-runtime = "=0.11.4"
 cubecl-wgpu = { version = "=0.11.4", features = ["spirv"] }

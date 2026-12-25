@@ -16,8 +16,8 @@ use crate::types::*;
 /// The first is 2.5 degrees off +z, at an azimuth 8 degrees from that of
 /// every direction whose x and y components are integers up to 2. A model
 /// lying in the xy plane, as a fusion device does, is thinnest along z, and
-/// the closer a ray is to it, the fewer BVH nodes it visits: in the meshes of
-/// issue #502 this one visits 3 to 4% more than +z, and one 10 degrees off
+/// the closer a ray is to it, the fewer BVH nodes it visits: in
+/// nested tokamak layers this one visits 3 to 4% more than +z, and one 10 degrees off
 /// 11 to 17% more. The others are each at least 8 degrees from every
 /// direction whose components are integers up to 2, 4 degrees from those up
 /// to 4, and 14 degrees out of every coordinate plane. The lines all seven
@@ -390,7 +390,7 @@ fn in_box(b: &[f64; 6], point: [f64; 3]) -> bool {
 /// volumes share, one can then count a ray that leaves through the shared
 /// face right at the point and the other, passing that ray over, one that
 /// leaves through the same face further on: each says the point is outside,
-/// and it is put in neither (issue #533). Along one ray the shared face is
+/// and it is put in neither. Along one ray the shared face is
 /// crossed by both or by neither, so their answers agree.
 fn on_one_ray(
     topo: &MeshTopology,
@@ -567,7 +567,7 @@ mod tests {
         Surface::new(&vertices, &triangles)
     }
 
-    /// A torus as in issue #502: major radius 600, minor radius 150, on a
+    /// A torus: major radius 600, minor radius 150, on a
     /// 24 x 120 (theta x zeta) grid, so its zeta = 0 grid line lies in the
     /// plane y = 0 and the vertex (600, 0, 150) is straight above (600, 0, 0).
     fn torus() -> Surface {
@@ -614,8 +614,8 @@ mod tests {
     fn a_ray_within_round_off_of_an_edge_is_not_counted() {
         // 1e-15 to 1e-16 cm off the plane y = 0, a ray up from (600, 0, 0)
         // runs that close to the edges of the zeta = 0 grid line, next to the
-        // vertex (600, 0, 150). It used to slip between the facets there at
-        // some of these points, and count no crossing from inside the torus.
+        // vertex (600, 0, 150). It must not slip between the facets there and
+        // count no crossing from inside the torus.
         let torus = torus();
         for y in [1e-15, -1e-15, 1e-16, -1e-16] {
             for m in 0..200 {

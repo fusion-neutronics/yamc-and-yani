@@ -208,7 +208,7 @@ pub(crate) struct Emitter {
 /// - a cell of a body: moved with the body, by `T_to . T_from^-1`;
 /// - a host cell where a body now is: displaced by the body, to a uniform
 ///   point of the host free of bodies in `to` (drawn from `rng`), as the
-///   activity of a well-mixed gas or liquid filling the host would be (#84).
+///   activity of a well-mixed gas or liquid filling the host would be.
 ///   The activity is kept. A host so full of bodies that
 ///   [`DISPLACE_DRAWS`] draws in its bounding box find no free point drops
 ///   the copy.
@@ -1401,7 +1401,7 @@ mod tests {
         }
     }
 
-    /// #84: air activated around the ball at `x = -30` is observed with the
+    /// Air activated around the ball at `x = -30` is observed with the
     /// ball moved to `x = 30`. No copy is born inside the moved ball; the
     /// air the ball now fills is displaced into the rest of the hall, and
     /// all other air stays where it was made. Observed where it was made,

@@ -1,25 +1,20 @@
-//! GPU Kalbach-Mann inelastic continuum regression test.
+//! GPU Kalbach-Mann inelastic continuum test.
 //!
-//! Pre-fix: Pb208's continuum (MT 91) and multi-neutron-out
-//! channels (MT 16, 17, 28, 32, 33, 37) all use Kalbach-Mann
-//! correlated angle-energy distributions; the GPU kernel had no
-//! KM sampler, so it fell back to closed-form Q-value energy +
-//! isotropic mu. Both are wrong: closed-form gives a single
-//! E_out per E_in (instead of the actual continuum spectrum) and
-//! isotropic mu replaces the forward-peaked compound + precompound
-//! mixture KM systematics produces. The bias compounds over
-//! ~9 inelastic collisions per particle on a 20 cm Pb208 sphere
-//! and pushed the integrated GPU/CPU flux ratio to 8.6×, even
-//! after the elastic-angular fix.
+//! Pb208's continuum (MT 91) and multi-neutron-out channels (MT 16, 17, 28, 32,
+//! 33, 37) all use Kalbach-Mann correlated angle-energy distributions. The
+//! kernel samples (E_out_cm, mu_cm) from the tabulated KM data (PDF + CDF for
+//! E_out, plus per-(E_in, E_out) `r` and `a` parameters for the mu sampler),
+//! then runs the CM→lab kinematics.
 //!
-//! Post-fix: the kernel samples (E_out_cm, mu_cm) from the
-//! tabulated KM data (PDF + CDF for E_out, plus per-(E_in, E_out)
-//! `r` and `a` parameters for the mu sampler), then runs the
-//! existing CM→lab kinematics. The integrated GPU/CPU ratio on
-//! the same model drops from 8.6× to ~1.0.
+//! Falling back to closed-form Q-value energy + isotropic mu is wrong twice:
+//! closed-form gives a single E_out per E_in (instead of the actual continuum
+//! spectrum) and isotropic mu replaces the forward-peaked compound +
+//! precompound mixture KM systematics produces. The bias compounds over ~9
+//! inelastic collisions per particle on a 20 cm Pb208 sphere and pushes the
+//! integrated GPU/CPU flux ratio to 8.6×; with the KM data it is ~1.0.
 //!
-//! Asserts a moderately tight bound on the Pb208 r=20 cm sphere
-//! to catch any regression that disables the KM path.
+//! Asserts a moderately tight bound on the Pb208 r=20 cm sphere to catch any
+//! change that disables the KM path.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
@@ -107,10 +102,9 @@ fn gpu_kalbach_mann_pb208_large_sphere_matches_cpu() {
         eprintln!("skipping -- no GPU with f64 compute available");
         return;
     }
-    // Pb208 r=20 cm with 14 MeV source. Pre-fix this hit GPU/CPU
-    // = 8.6× because every inelastic collision used closed-form
-    // Q-value energy and isotropic mu instead of KM data.
-    // Post-fix the ratio is ~1.0.
+    // Pb208 r=20 cm with 14 MeV source. Closed-form Q-value energy and
+    // isotropic mu for every inelastic collision give GPU/CPU = 8.6×; the KM
+    // data gives ~1.0.
     let (mut cpu_m, cpu_t, settings) = pb208_sphere(42, 20.0, 14.06e6);
     cpu_m.simulate_transport(&settings).unwrap();
     let cpu = cpu_t.get_mean().iter().sum::<f64>();

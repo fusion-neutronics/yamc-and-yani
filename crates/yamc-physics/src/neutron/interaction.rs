@@ -247,8 +247,8 @@ pub use yamc_nuclide::sampling::{sample_maxwell_spectrum, sample_watt_spectrum_p
 /// the outgoing energy is drawn through `sample_fission_chi_flat` and the
 /// isotropic emission angle through the per-particle PCG `pcg` stream, so the
 /// CPU fission chi and the GPU kernel share one sampling implementation.
-/// `FissionChiFlat::None` (an unmigrated/degenerate chi kind) falls back to the
-/// legacy `prompt_product.sample` on `rng`, byte-identical to the prior path.
+/// `FissionChiFlat::None` (a chi kind with no flat form, or a degenerate one)
+/// falls back to `prompt_product.sample` on `rng`.
 ///
 /// On the shared path the PCG draws come in the GPU kernel's fission order,
 /// which is what lets a fission collision stay bit-identical
@@ -363,11 +363,11 @@ pub fn sample_fission_neutrons<R: Rng>(
         );
         neutrons.insert(0, first);
     } else {
-        // Legacy path for chi kinds not yet flattened (e.g. equiprobable
+        // Path for chi kinds with no flat form (e.g. equiprobable
         // Tabulated): all draws on `rng`, not the shared PCG stream. No GPU
-        // counterpart to align with, so every progeny -- the
-        // continuing one included -- takes its energy and angle from the
-        // product's own distribution in emission order.
+        // counterpart to align with, so every progeny -- the continuing one
+        // included -- takes its energy and angle from the product's own
+        // distribution in emission order.
         for _ in 0..n_neutrons {
             let mut new_particle = particle.clone();
             let prompt_product = products[0];

@@ -1,14 +1,14 @@
 """Plots of a CSG cell holding a mesh body must show the mesh body.
 
 ``Model.plot`` / ``Geometry.plot`` return an interactive plot whose HTML is
-normally re-sampled in the browser from the geometry JSON. A body serializes as
-an identity fingerprint rather than triangles, so that sampler cannot see the
-body: the viewer drew the bare CSG frame while the legend listed embedded mesh
-cells that never appeared, and the PNG (rendered server-side) disagreed with the
+normally re-sampled in the browser from the geometry JSON. A body serializes as an
+identity fingerprint rather than triangles, so that sampler cannot see the body:
+re-sampling would draw the bare CSG frame while the legend lists embedded mesh
+cells that never appear, and the PNG (rendered server-side) would disagree with the
 HTML for the same model.
 
-The fix ships the server-rendered, body-resolving raster for models with bodies and
-has the viewer refuse to re-sample. These tests pin both halves.
+So the HTML ships the server-rendered, body-resolving raster for models with bodies
+and has the viewer refuse to re-sample. These tests pin both halves.
 """
 
 import base64

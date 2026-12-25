@@ -831,8 +831,8 @@ impl IsomerRun {
     /// Read `covariance` against `spectra` for the parents in `reachable`.
     ///
     /// `None` when no reachable parent has a stated state its lists produce
-    /// under any spectrum, so a run with nothing to draw takes the path it
-    /// took before this source existed. The report is returned either way.
+    /// under any spectrum, so a run with nothing to draw takes the path of
+    /// a run without this source. The report is returned either way.
     pub(crate) fn new(
         covariance: &IsomerCovariance,
         lists: &Lists,

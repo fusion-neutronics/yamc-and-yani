@@ -1,16 +1,12 @@
 //! GPU against CPU photon flux in the once-scattered band.
 //!
-//! An earlier measurement recorded a GPU excess of 0.8% and 1.4% in the 0.5
-//! to 1 MeV and 1 to 1.5 MeV bands of a 2 MeV photon source in an iron sphere, with the
-//! source band and the total agreeing to 0.2%, and named the Compton chain as
-//! the suspect. The Compton Doppler sampler has since been rewritten on both
-//! backends, so this re-measures
-//! the same three bands and holds them to the CPU in units of the combined
-//! statistical error. Measured on the stack that carries that rewrite: at 1M
+//! Compares three bands of a 2 MeV photon source in an iron sphere and holds
+//! them to the CPU in units of the combined statistical error. The 0.5 to 1 MeV
+//! and 1 to 1.5 MeV bands hold once-scattered photons, so they test the Compton
+//! chain, which the source band and the total hardly see. Measured at 1M
 //! histories the bands are 0.9930 / 0.9995 / 1.0009 of the CPU (z -2.6, -0.1,
 //! +1.0) and with a second seed at 4M histories 1.0014 / 0.9970 / 1.0002 (z
-//! +1.1, -1.6, +0.4), so the excess is gone and what remains changes sign
-//! between seeds.
+//! +1.1, -1.6, +0.4): what differs changes sign between seeds.
 //!
 //! Run it (needs an f64 GPU and the Fe56 / Fe fixtures):
 //!   cargo test -p yamc --features gpu --release \

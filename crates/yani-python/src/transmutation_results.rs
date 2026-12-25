@@ -2261,7 +2261,7 @@ impl PyTransmutationResults {
     /// Per-edge reaction rates the solve drove one step with.
     ///
     /// The rate of each individual production edge, which the solve computes to
-    /// build the burnup matrix and used to throw away. Without it a consumer
+    /// build the burnup matrix and would otherwise discard. Without it a consumer
     /// can enumerate the routes into a product but not weight them, so a route
     /// carrying 99.9% and one carrying 0.1% look alike.
     ///

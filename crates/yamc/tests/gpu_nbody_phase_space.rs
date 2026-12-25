@@ -1,24 +1,20 @@
-//! GPU N-body phase-space regression test.
+//! GPU N-body phase-space test.
 //!
-//! Pre-fix: H2's (n,2n) reaction (MT 16) carries an
-//! `NBodyPhaseSpace` distribution with `n_bodies = 3`. The GPU
-//! kernel had no NBPS sampler so MT 16 fell through to closed-form
-//! Q-value energy + isotropic mu. Post-fix the kernel samples
-//! E_out from the standard NBPS algorithm
-//! (`E_out = E_max · x/(x+y)` with x, y from Maxwellian-product
-//! distributions depending on n_bodies) and mu isotropic in CM.
+//! H2's (n,2n) reaction (MT 16) carries an `NBodyPhaseSpace` distribution with
+//! `n_bodies = 3`. The kernel samples E_out from the standard NBPS algorithm
+//! (`E_out = E_max · x/(x+y)` with x, y from Maxwellian-product distributions
+//! depending on n_bodies) and mu isotropic in CM.
 //!
-//! The integrated flux ratio is dominated by the elastic / capture
-//! channels at deuterium densities, but with a 14 MeV source the
-//! (n,2n) channel does fire. The pre-fix closed-form fallback
-//! biases the (n,2n) outgoing-neutron spectrum and the integrated
-//! flux. Post-fix the sampler matches CPU within statistical noise.
+//! The integrated flux ratio is dominated by the elastic / capture channels at
+//! deuterium densities, but with a 14 MeV source the (n,2n) channel does fire.
+//! A fall-back to closed-form Q-value energy would bias the (n,2n)
+//! outgoing-neutron spectrum and the integrated flux; the sampler matches CPU
+//! within statistical noise.
 //!
-//! NB: H2 elastic at MeV is roughly forward-peaked but with very
-//! light target (AWR ~ 2) the elastic energy loss is large and
-//! dominates the slowing-down. The NBPS fix is a smaller relative
-//! correction than the KalbachMann or Evaporation fixes were on
-//! their respective fixtures.
+//! NB: H2 elastic at MeV is roughly forward-peaked but with very light target
+//! (AWR ~ 2) the elastic energy loss is large and dominates the slowing-down.
+//! NBPS sampling is a smaller relative correction here than KalbachMann or
+//! Evaporation sampling is on their respective fixtures.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
@@ -104,8 +100,7 @@ fn gpu_nbps_h2_matches_cpu() {
         return;
     }
     // H2 sphere, 14 MeV source. MT 16 (n,2n) uses NBPS with
-    // n_bodies = 3. With the fix in place, GPU/CPU integrated
-    // flux ratio should be close to 1.
+    // n_bodies = 3. GPU/CPU integrated flux ratio should be close to 1.
     // Small radius: limited compounding of any per-collision
     // bias, so the integrated flux ratio is a clean measure of
     // whether NBPS is sampling correctly on the (n,2n) channel.

@@ -1,12 +1,11 @@
 //! Host-side dispatcher for inelastic-collision angle / E_out
 //! sampling. Bit-identical to the cubecl kernel's per-MT branch
-//! structure: slice-B angular fallback, then dispatch on the
-//! per-slot `eout_kind` to slice-C (continuous tabular), slice-D
-//! (correlated angle-energy), slice-E (Kalbach-Mann), slice-F
-//! (Evaporation, n-body phase space, Maxwell, Watt), or slice-G
-//! (tabulated equiprobable). Each branch delegates the physics to
-//! the sibling `flat` samplers; this function only owns the layout-
-//! aware data extraction and the dispatch.
+//! structure: per-MT angular table (or isotropic fallback), then dispatch
+//! on the per-slot `eout_kind`: continuous tabular, correlated
+//! angle-energy, Kalbach-Mann, Evaporation, n-body phase space, Maxwell,
+//! Watt, or tabulated equiprobable. Each branch delegates the physics to
+//! the sibling `flat` samplers; this function only owns the layout-aware
+//! data extraction and the dispatch.
 //!
 //! Lives here rather than in yamc-gpu so the CPU production transport,
 //! which builds without the `gpu` feature, and yamc-gpu's host-side twin
@@ -34,16 +33,15 @@ pub const MT_INELASTIC_COUNT: usize = INELASTIC_MT_SLOTS.len();
 /// falls back to `EOUT_KIND_LEVEL_INELASTIC` so the kernel keeps
 /// using its closed-form Q-value energy formula.
 ///
-/// `LevelInelastic` is the original GPU path: the kernel computes
-/// the outgoing energy from `E_cm = (A/(A+1))² · (E − (A+1)/A · |Q|)`
-/// and treats the result as either the CM-frame or lab-frame
-/// outgoing energy depending on `scatter_in_cm`.
+/// For `LevelInelastic` the kernel computes the outgoing energy from `E_cm
+/// = (A/(A+1))² · (E − (A+1)/A · |Q|)` and treats the result as either the
+/// CM-frame or lab-frame outgoing energy depending on `scatter_in_cm`.
 ///
-/// `ContinuousTabular` is the slice-C upgrade: the kernel samples
-/// `E_out` from a per-MT tabulated CDF (`eout_x`, `eout_cdf`) plus
-/// stochastic bracket interpolation between adjacent incident-energy
-/// slices. The kernel applies the same `scatter_in_cm` conversion to
-/// the sampled `E_out` so frame semantics stay consistent.
+/// For `ContinuousTabular` the kernel samples `E_out` from a per-MT
+/// tabulated CDF (`eout_x`, `eout_cdf`) plus stochastic bracket
+/// interpolation between adjacent incident-energy slices. The kernel
+/// applies the same `scatter_in_cm` conversion to the sampled `E_out` so
+/// frame semantics stay consistent.
 pub const EOUT_KIND_LEVEL_INELASTIC: u32 = 0;
 pub const EOUT_KIND_CONTINUOUS_TABULAR: u32 = 1;
 /// Kalbach-Mann correlated angle-energy distribution. The slot's
@@ -55,10 +53,9 @@ pub const EOUT_KIND_KALBACH_MANN: u32 = 3;
 /// for `0 < E_out < E_in - u`. The slot's tabulated `θ(E_in)` lives
 /// in the parallel `evap_*` buffers alongside the restriction
 /// energy `u`. Used by `UncorrelatedAngleEnergy/Evaporation`
-/// (angular comes from the slice-B per-MT table) and the top-level
-/// `Evaporation` AngleEnergy variant (mu is isotropic -- covered by
-/// `n_ae == 0` in the slice-B table). C12 MT 91 / MT 28 are the
-/// canonical examples.
+/// (angular comes from the per-MT angular table) and the top-level
+/// `Evaporation` AngleEnergy variant (mu is isotropic -- covered by `n_ae
+/// == 0` in that table). C12 MT 91 / MT 28 are the canonical examples.
 pub const EOUT_KIND_EVAPORATION: u32 = 4;
 /// N-body phase-space distribution (ENDF File 6, Law 6). The slot's
 /// `n_bodies` (3 / 4 / 5) and `total_mass` (sum of product AWRs)
@@ -127,19 +124,18 @@ pub const EOUT_KIND_WATT: u32 = 7;
 /// 19-nuclide ENDF/B-VIII.0 test set but exists in legacy
 /// libraries and some TENDL evaluations.
 pub const EOUT_KIND_TABULATED: u32 = 8;
-/// `CorrelatedAngleEnergy` (slice D): the kernel samples `E_out`
-/// from a per-MT CDF the same way `ContinuousTabular` does, then
-/// samples `mu` from a per-`(E_in, E_out)` angular CDF (the
-/// `corr_mu_*` buffers) instead of the slice-B per-MT angular
-/// table. Covers Fe56 MT 91 (continuum inelastic) and other
+/// `CorrelatedAngleEnergy`: the kernel samples `E_out` from a per-MT CDF
+/// the same way `ContinuousTabular` does, then samples `mu` from a
+/// per-`(E_in, E_out)` angular CDF (the `corr_mu_*` buffers) instead of the
+/// per-MT angular table. Covers Fe56 MT 91 (continuum inelastic) and other
 /// nuclides that store correlated continuum data.
 pub const EOUT_KIND_CORRELATED: u32 = 2;
 
 /// Sample the outgoing angle and energy for an inelastic collision on
-/// the flat per-MT buffer layout: slice-B tabulated CM angular sample
-/// (with `xi3` isotropic fallback), then the per-slot `eout_kind`
-/// dispatch, then the optional CM-to-lab conversion. Shared by the CPU
-/// production transport and yamc-gpu's host-side twin.
+/// the flat per-MT buffer layout: tabulated CM angular sample (with `xi3`
+/// isotropic fallback), then the per-slot `eout_kind` dispatch, then the
+/// optional CM-to-lab conversion. Shared by the CPU production transport
+/// and yamc-gpu's host-side twin.
 ///
 /// Returns `(mu, e_out, ok)`. `ok == false` means the sampled CM
 /// energy was non-positive or the CM-to-lab conversion failed; `e_out`
@@ -229,14 +225,14 @@ pub fn sample_inelastic_kinematics(
     let mat_slot = slab * MT_INELASTIC_COUNT + selected_slot;
     let n_ae = angle_n_energies[mat_slot] as usize;
 
-    // Slice B: tabulated CM-frame angular sample. Identical shape to
-    // the elastic-angle table (per-slot energy grid → per-bracket
-    // (μ, CDF, PDF) table with linlin/histogram interp) and uses the
-    // same `xi3` isotropic fallback when the slot is empty; delegate
-    // to `yamc-physics::flat::elastic_mu_cm`.
-    // Tight CSR layout: the slot's incident-energy rows start at
-    // this global base; (mu, cdf, pdf) are read from the full arrays via the
-    // per-row global `mu_offset`. No per-axis stride.
+    // Tabulated CM-frame angular sample. Identical shape to the
+    // elastic-angle table (per-slot energy grid → per-bracket (μ, CDF, PDF)
+    // table with linlin/histogram interp) and uses the same `xi3` isotropic
+    // fallback when the slot is empty; delegate to
+    // `yamc-physics::flat::elastic_mu_cm`. Tight CSR layout: the slot's
+    // incident-energy rows start at this global base; (mu, cdf, pdf) are
+    // read from the full arrays via the per-row global `mu_offset`. No
+    // per-axis stride.
     let eg_off = angle_ae_offset[mat_slot] as usize;
     let mut mu_sampled = crate::gpu::flat::elastic_mu_cm::sample_elastic_mu_cm(
         e_in,
@@ -251,22 +247,21 @@ pub fn sample_inelastic_kinematics(
         state,
     );
 
-    // Slice C: override the closed-form `e_cm` with a sampled value
-    // when continuum tabular data is present. Mirrors the GPU
-    // kernel's `eout_kind == 1 && n_eout > 0` branch in the same RNG
-    // order (xi_eeb followed by xi_x, both only drawn when their
-    // guards are taken).
+    // Override the closed-form `e_cm` with a sampled value when continuum
+    // tabular data is present. Mirrors the GPU kernel's `eout_kind == 1 &&
+    // n_eout > 0` branch in the same RNG order (xi_eeb followed by xi_x,
+    // both only drawn when their guards are taken).
     let mut e_cm = e_cm_closed_form;
     let kind = eout_kind[mat_slot];
     let n_eout = eout_n_energies[mat_slot] as usize;
     if kind == EOUT_KIND_CONTINUOUS_TABULAR && n_eout > 0 {
-        // Slice C: per-slot tabulated continuous E_out with optional
-        // discrete head, linlin/histogram per-bracket interp, and a
-        // global `histogram_outer` flag that suppresses both the
-        // stochastic bracket pick and the bracket-bound stretch.
-        // Tight CSR layout: the slot's ae-rows start at
-        // `eg_off_e`; (x, p, cdf) are read from the full arrays via the
-        // per-row global `x_offset`. No per-axis stride.
+        // Per-slot tabulated continuous E_out with optional discrete head,
+        // linlin/histogram per-bracket interp, and a global
+        // `histogram_outer` flag that suppresses both the stochastic
+        // bracket pick and the bracket-bound stretch. Tight CSR layout: the
+        // slot's ae-rows start at `eg_off_e`; (x, p, cdf) are read from the
+        // full arrays via the per-row global `x_offset`. No per-axis
+        // stride.
         let eg_off_e = eout_ae_offset[mat_slot] as usize;
         let hist_outer = eout_histogram_interp[mat_slot] != 0;
         if let Some(e_sampled) =
@@ -287,12 +282,11 @@ pub fn sample_inelastic_kinematics(
             e_cm = e_sampled;
         }
     } else if kind == EOUT_KIND_CORRELATED {
-        // Slice D: correlated angle-energy. E_out and μ come from
-        // the same per-(mat × MT × E_in × E_out) joint distribution
-        // -- μ at the chosen `(bin_e, j)` bin has its own angular
-        // sub-table. The yamc-physics function returns `Some(_, None)`
-        // when the chosen bin has no μ data, so the slice-B μ (or
-        // isotropic fallback) survives.
+        // Correlated angle-energy. E_out and μ come from the same per-(mat
+        // × MT × E_in × E_out) joint distribution -- μ at the chosen
+        // `(bin_e, j)` bin has its own angular sub-table. The yamc-physics
+        // function returns `Some(_, None)` when the chosen bin has no μ
+        // data, so the angular-table μ (or isotropic fallback) survives.
         let n_corr_total = corr_n_energies[mat_slot] as usize;
         if n_corr_total > 0 {
             // Multi-component mixture: the neutron product carried
@@ -343,9 +337,9 @@ pub fn sample_inelastic_kinematics(
             }
         }
     } else if kind == EOUT_KIND_KALBACH_MANN {
-        // Slice E: Kalbach-Mann correlated angle-energy. Override
-        // both `e_cm` (was the closed-form Q-value) and `mu_sampled`
-        // (was the slice-B isotropic / tabulated angular result).
+        // Kalbach-Mann correlated angle-energy. Override both `e_cm` (was
+        // the closed-form Q-value) and `mu_sampled` (was the isotropic /
+        // tabulated angular result).
         let mat_slot = slab * MT_INELASTIC_COUNT + selected_slot;
         let n_e = km_n_energies[mat_slot] as usize;
         if n_e > 0 {
@@ -372,9 +366,8 @@ pub fn sample_inelastic_kinematics(
             }
         }
     } else if kind == EOUT_KIND_EVAPORATION {
-        // Slice F: Evaporation E_out. Overrides `e_cm` only;
-        // `mu_sampled` keeps the slice-B angular value (or
-        // isotropic fallback) sampled above.
+        // Evaporation E_out. Overrides `e_cm` only; `mu_sampled` keeps the
+        // angular-table value (or isotropic fallback) sampled above.
         let mat_slot = slab * MT_INELASTIC_COUNT + selected_slot;
         let n_pts = evap_n_energies[mat_slot] as usize;
         if n_pts > 0 {
@@ -425,9 +418,8 @@ pub fn sample_inelastic_kinematics(
             }
         }
     } else if kind == EOUT_KIND_NBODY_PHASE_SPACE {
-        // Slice G: N-body phase space. Overrides both `e_cm` and
-        // `mu_sampled` (NBPS is isotropic in CM regardless of any
-        // slice-B table).
+        // N-body phase space. Overrides both `e_cm` and `mu_sampled` (NBPS
+        // is isotropic in CM regardless of any angular table).
         let mat_slot = slab * MT_INELASTIC_COUNT + selected_slot;
         if let Some((e_nbps, mu_nbps)) =
             crate::gpu::flat::nbody_phase_space::sample_nbody_phase_space(
@@ -443,9 +435,8 @@ pub fn sample_inelastic_kinematics(
             mu_sampled = mu_nbps;
         }
     } else if kind == EOUT_KIND_MAXWELL {
-        // Maxwell E_out. Overrides `e_cm` only; `mu_sampled` keeps
-        // the slice-B angular value (or isotropic fallback)
-        // sampled above.
+        // Maxwell E_out. Overrides `e_cm` only; `mu_sampled` keeps the
+        // angular-table value (or isotropic fallback) sampled above.
         let mat_slot = slab * MT_INELASTIC_COUNT + selected_slot;
         let n_pts = maxwell_n_energies[mat_slot] as usize;
         if n_pts > 0 {
@@ -463,8 +454,8 @@ pub fn sample_inelastic_kinematics(
             }
         }
     } else if kind == EOUT_KIND_WATT {
-        // Watt-inelastic E_out. Overrides `e_cm` only; `mu_sampled`
-        // keeps the slice-B angular value (or isotropic fallback).
+        // Watt-inelastic E_out. Overrides `e_cm` only; `mu_sampled` keeps
+        // the angular-table value (or isotropic fallback).
         let mat_slot = slab * MT_INELASTIC_COUNT + selected_slot;
         let n_pts = watt_n_energies[mat_slot] as usize;
         if n_pts > 0 {
@@ -485,8 +476,8 @@ pub fn sample_inelastic_kinematics(
     } else if kind == EOUT_KIND_TABULATED {
         // Tabulated equiprobable E_out. Reuses the eout_*
         // buffers -- `cdf` is zero-padded on this branch.
-        // Overrides `e_cm` only; `mu_sampled` keeps the slice-B
-        // value (or isotropic fallback).
+        // Overrides `e_cm` only; `mu_sampled` keeps the angular-table value
+        // (or isotropic fallback).
         let mat_slot = slab * MT_INELASTIC_COUNT + selected_slot;
         let n_eout = eout_n_energies[mat_slot] as usize;
         if n_eout > 0 {

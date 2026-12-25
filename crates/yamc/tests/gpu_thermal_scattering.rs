@@ -1,9 +1,9 @@
 //! Thermal scattering tables on the GPU and in its CPU twin.
 //!
 //! A bound nuclide below its table's energy_max takes the table's elastic
-//! and total cross sections and scatters by the table. The GPU used to refuse
-//! a material with `s_alpha_beta`; it now builds the bound cross sections into
-//! its buffers and samples the table in the kernel with the CPU's draws.
+//! and total cross sections and scatters by the table. The GPU builds the bound
+//! cross sections into its buffers and samples the table in the kernel with the
+//! CPU's draws.
 //!
 //! Neutrons born at 1 eV slow down and thermalise in a graphite sphere
 //! (coherent elastic and inelastic) and a light-water sphere (incoherent

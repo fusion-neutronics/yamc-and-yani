@@ -1,15 +1,13 @@
-//! GPU heating / damage-energy tally regression test.
+//! GPU heating / damage-energy tally test.
 //!
-//! Pre-fix: the GPU per-step contribution scoring scaled every tally
-//! (including KERMA-shape MTs 301 / 901 / 444) by 2^30 before
-//! atomic-adding into a u64 accumulator. For heating values of
-//! order 1e6–1e7 eV/step the sum overflowed u64 within a small
-//! number of source particles, leaving a wrap-around remainder
-//! that read back as ~1% of the CPU answer (or a negative number
-//! for damage-energy after sign-extending into f64). The fix sets
-//! a per-tally fixed-point scale (1.0 for KERMA MTs, 2^30
-//! otherwise) so KERMA contributions accumulate as truncated-eV
-//! integers and never overflow.
+//! The GPU per-step contribution scoring uses a per-tally fixed-point scale:
+//! 1.0 for the KERMA-shape MTs 301 / 901 / 444, 2^30 otherwise. Scaling the
+//! KERMA MTs by 2^30 too, with heating values of order 1e6–1e7 eV/step, would
+//! overflow the u64 accumulator within a small number of source particles,
+//! leaving a wrap-around remainder that reads back as ~1% of the CPU answer (or
+//! a negative number for damage-energy after sign-extending into f64). At scale
+//! 1.0 the KERMA contributions accumulate as truncated-eV integers and never
+//! overflow.
 //!
 //! This test confirms the GPU heating / damage-energy tallies on
 //! a Pb208 sphere come out within ~10% of the CPU values, which
@@ -141,11 +139,9 @@ fn gpu_heating_and_damage_tallies_do_not_overflow_fixed_point_accumulator() {
          heating_local={gpu_heating_local:.4e}  damage_energy={gpu_damage:.4e}"
     );
 
-    // Pre-fix the GPU heating value for this kind of model came out
-    // ~1% of CPU because the u64 accumulator wrapped around from the
-    // 2^30 fixed-point scale; damage-energy went outright negative.
-    // Post-fix, the agreement is whatever the underlying physics
-    // delivers (similar to flux, ~10% on this geometry).
+    // Overflow of the u64 accumulator, as a 2^30 fixed-point scale would cause,
+    // reads back as ~1% of CPU for heating and as a negative value for
+    // damage-energy.
     assert!(
         gpu_heating > 0.0,
         "GPU heating must be positive (was overflowing pre-fix)"
@@ -155,16 +151,11 @@ fn gpu_heating_and_damage_tallies_do_not_overflow_fixed_point_accumulator() {
         "GPU damage_energy must be positive (was negative pre-fix from i64 overflow)"
     );
 
-    // The point of this regression test is the **fixed-point
-    // overflow** bug: pre-fix, GPU heating came out as 1% of CPU
-    // (u64 wrap-around) and GPU damage-energy went outright
-    // negative. Post-fix, both are positive and within an
-    // order-of-magnitude of CPU. Tighter agreement is gated on
-    // separate physics work (URR / smooth-XS gap) which gives the
-    // GPU a systematic ~10–50% offset against CPU on heavy-Z
-    // materials even on flux. We don't enforce that gap here --
-    // any value within [0.5×, 2×] of CPU rules out the overflow
-    // wrap-around.
+    // The point of this test is **fixed-point overflow**, which gives GPU
+    // heating at 1% of CPU (u64 wrap-around) and negative GPU damage-energy.
+    // Tighter agreement than the band below is not the point: the GPU has a
+    // systematic ~10–50% offset against CPU on heavy-Z materials even on flux
+    // (URR / smooth-XS gap).
     let ratio = |a: f64, b: f64| a / b;
     let r_heat = ratio(gpu_heating, cpu_heating);
     let r_heat_local = ratio(gpu_heating_local, cpu_heating_local);
@@ -174,10 +165,9 @@ fn gpu_heating_and_damage_tallies_do_not_overflow_fixed_point_accumulator() {
          damage_energy={r_dmg:.3}"
     );
 
-    // Wider window than physics agreement would justify -- the
-    // pre-fix overflow ratio was ~0.01 (and damage-energy went
-    // negative, which the `> 0` checks above already catch).
-    // 0.3–3× rules that out cleanly even with the systematic
+    // Wider window than physics agreement would justify. Overflow gives a ratio
+    // of ~0.01 (and a negative damage-energy, which the `> 0` checks above
+    // already catch). 0.3–3× rules that out cleanly even with the systematic
     // GPU/CPU heavy-Z physics gap and the small particle count.
     let in_range = |r: f64| r > 0.3 && r < 3.0;
     assert!(

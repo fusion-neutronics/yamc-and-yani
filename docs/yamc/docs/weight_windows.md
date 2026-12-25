@@ -169,9 +169,9 @@ widths are then scaled alike to between 1,000 and 50,000 voxels. The windows
 are generated on that mesh in the time left, and
 ``windows.generation["mesh"]`` records the probe and the gradients.
 
-With tallies to credit, most of that time used to go on the chosen mesh's two
-flux passes, whose windows the importance pass then replaced wherever it
-resolved an importance. So the probe does the flux work for both meshes.
+With tallies to credit, flux passes on the chosen mesh would take most of that
+time, and the importance pass replaces their windows wherever it
+resolves an importance. So the probe does the flux work for both meshes.
 Its flux passes stop at a relative error of 0.2 (or at a looser
 ``relative_error``): they only need windows good enough to carry particles to
 the tallies. They may take a quarter of the probe's time and then a third of
@@ -236,10 +236,10 @@ on water, the straight neutron duct and the neutron dogleg, for 0.86 to 0.99
 times the figure of merit; half the time on solid concrete, for 1.1 times;
 and 0.3 to 0.6 times the time on the offset neutron and photon ducts, for 2.5
 to 3 times the figure of merit pooled over the runs (1.3 to 1.6 times in the
-median run: the old generation's windows there had runs dominated by a single
-history). Behind the coupled offset duct, where a run dominated by a single
+median run: with the mesh's own flux passes, the windows there had runs
+dominated by a single history). Behind the coupled offset duct, where a run dominated by a single
 history came from either generation, the median run's figure of merit is two
-thirds of the old generation's, for 0.9 times its CPU time. Running the
+thirds of that with the mesh's own flux passes, for 0.9 times its CPU time. Running the
 importance pass three times as long as the probe
 rather than as long costs up to 400 more CPU seconds, and repays them before a
 relative error of 0.1% on all of these but the straight duct. Stopping the
@@ -842,7 +842,7 @@ reference window: an importance credited by a few scores is mostly noise.
 Over a coupled case of the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md) (14.1 MeV
 neutrons, 150 cm of concrete with an offset duct, the photon flux at a
 detector behind it; four seeds, figures of merit per CPU second) and the
-tokamak model of issue #26 at a quarter of its density (``t_tokamak_d25``,
+tokamak benchmark at a quarter of its density (``t_tokamak_d25``,
 photon dose outside a 3 m bioshield):
 
 | Case | Windows | Photon result | Figure of merit |
@@ -1293,7 +1293,7 @@ A source's particles are not sent into their birth bin's lobe. Tried on the
 unbounded windows with a fixed share, it lost 4x on the photon offset duct
 (1.1 against 4.3), a quarter on the coupled duct's photons, and gained
 nowhere. With measured shares and the twofold bound, on six generations per
-case (each window set run 1,000 times as above, pooled), it no longer loses
+case (each window set run 1,000 times as above, pooled), it does not lose
 4x but does not pay reliably either: the neutron offset duct lost 12%, the
 coupled duct's photons gained 4%, its neutrons 46% and the photon offset
 duct 20%, and from one generation to the next it ranged from 0.6 to 2.3 of
@@ -1977,7 +1977,7 @@ windows did in the run and which steps a few histories carry, with what to
 change (``dose["worker"].diagnose()``; see
 [Is the result to be trusted?](simulate_decay_photons.md#is-the-result-to-be-trusted)).
 
-On the slabs of #124 (a 14.1 MeV point source 20 cm in front of 40 cm of 316
+On two slabs (a 14.1 MeV point source 20 cm in front of 40 cm of 316
 steel or 30 cm of copper, a year at 1e14 n/s, the dose in a 20 cm cube 10 cm
 behind at shutdown and a day later), windows from a four-minute generation on
 8 threads (about 1750 CPU s) gave, over three generations and four seeds of

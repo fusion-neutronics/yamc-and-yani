@@ -1,5 +1,5 @@
 #!/bin/bash
-# The #27 study: for every case, windows generated once (one group, and
+# The study: for every case, windows generated once (one group, and
 # automatic energy groups), then each arm run for the same wall time per
 # seed. Results append to $VR_SUITE_OUT/results.jsonl; report.py summarises.
 cd "$(dirname "$0")"

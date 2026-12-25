@@ -2292,7 +2292,7 @@ class Material:
         Stores the given atoms/barn-cm values verbatim (no normalize-then-recombine
         round-trip), so callers that already hold raw number densities -- e.g. the
         transmutation stepper -- keep full precision. ``density`` then reports the
-        sum of the values. This replaces the old ``Material(comp, density="sum")``.
+        sum of the values.
         
         An empty dict is a material holding nothing yet: a ``Processing``
         destination such as a tank that only receives what is extracted, with
@@ -6252,14 +6252,14 @@ class Surface:
         r"""
         The below (negative-sense) half-space of this surface, as a `Region`:
         points where `surface.evaluate(p) < 0` (inside a sphere/cylinder, below a
-        plane). Combine with `&`/`|`/`~`. (Replaces the old unary `-surface`.)
+        plane). Combine with `&`/`|`/`~`.
         """
     @property
     def above(self) -> Region:
         r"""
         The above (positive-sense) half-space of this surface, as a `Region`:
         points where `surface.evaluate(p) > 0` (outside a sphere/cylinder, above a
-        plane). Combine with `&`/`|`/`~`. (Replaces the old unary `+surface`.)
+        plane). Combine with `&`/`|`/`~`.
         """
     def __repr__(self) -> builtins.str: ...
     def evaluate(self, point: tuple[builtins.float, builtins.float, builtins.float]) -> builtins.float:
@@ -8791,7 +8791,7 @@ class TransmutationResults:
         Per-edge reaction rates the solve drove one step with.
         
         The rate of each individual production edge, which the solve computes to
-        build the burnup matrix and used to throw away. Without it a consumer
+        build the burnup matrix and would otherwise discard. Without it a consumer
         can enumerate the routes into a product but not weight them, so a route
         carrying 99.9% and one carrying 0.1% look alike.
         

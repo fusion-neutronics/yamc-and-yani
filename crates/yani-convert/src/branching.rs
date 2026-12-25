@@ -790,8 +790,8 @@ fn partial_sum(
 /// holding the set. That matters for the same reason it did in
 /// `Chain::from_endf`: the 552 parents this is usually scoped to
 /// are about 7 GB parsed, and the scoping is a convention of the driver rather
-/// than anything this enforces, so an unscoped call is the 39 GB that used to
-/// be fatal. [`extract_branching`] is this driven over a slice.
+/// than anything this enforces, so an unscoped call that held the set would
+/// need 39 GB. [`extract_branching`] is this driven over a slice.
 pub struct BranchingExtractor {
     mt2type: BTreeMap<i64, String>,
     isomers: endf::radionuclide_production::IsomerTable,

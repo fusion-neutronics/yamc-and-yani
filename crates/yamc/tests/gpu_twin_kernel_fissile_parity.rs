@@ -931,10 +931,10 @@ fn twin_and_dispatch_agree_with_the_bank_on() {
 /// The `matched_stream_*` harnesses compare per-collision TRACES (energies and
 /// reaction classes), which pins the transport and the RNG stream but says
 /// nothing about what each backend SCORES from those collisions. The twin scores
-/// with the GPU's semantics, the production CPU with `transport/scoring.rs`. This
-/// is the only link in the CPU -> twin -> kernel -> dispatch chain that was never
-/// measured, and every other link is now exact (1e-13 or better), while the
-/// end-to-end CPU-vs-GPU flux on this model reads 0.998.
+/// with the GPU's semantics, the production CPU with `transport/scoring.rs`.
+/// This measures that link of the CPU -> twin -> kernel -> dispatch chain;
+/// every other link is exact (1e-13 or better), while the end-to-end CPU-vs-GPU
+/// flux on this model reads 0.998.
 fn compare_cpu_vs_twin(nuclide: &str, density: f64, radius: f64, energy_ev: f64, n: usize) {
     if !data_present(nuclide) {
         eprintln!("skipping cpu-vs-twin {nuclide} -- cache absent");

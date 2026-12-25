@@ -195,7 +195,7 @@ def test_bad_method_and_two_irradiations_are_refused():
 @pytest.mark.parametrize("mesh", [None, "mesh"], ids=["cells", "mesh"])
 def test_a_mass_fraction_material_activates_as_its_atom_fraction_twin(mesh):
     """Pure Fe56 by mass is the same material as by atom, so on one seed the
-    doses match; R2S used to refuse a mass-fraction material after transport."""
+    doses match, and R2S must not refuse a mass-fraction material after transport."""
     steps = [yamc.Pulse(rate=1e12, duration=(1, "h")), yamc.Cooldown(duration=(1, "h"))]
     mesh = mesh and yamc.RegularRectangularMesh(lower_left=[-12, -12, -12],
                                                 upper_right=[12, 12, 12], shape=[1, 1, 1])

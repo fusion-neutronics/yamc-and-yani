@@ -29,14 +29,14 @@ class TestTabulatedSampling:
 
         With no explicit CDF, `p` is a PDF and the CDF comes from trapezoidal
         integration, so `p = [0.0, 0.5, 1.0]` over `x = [-1, 0, 1]` is a rising
-        density, NOT the uniform distribution this test used to claim: the bin
-        weights are 0.25 for [-1, 0] and 0.75 for [0, 1], giving a 3:1 split
-        about zero and a mean near +0.17.
+        density, NOT a uniform distribution: the bin weights are 0.25 for [-1,
+        0] and 0.75 for [0, 1], giving a 3:1 split about zero and a mean near
+        +0.17.
 
-        The old assertion (`abs(mean) < 0.2` over 1000 samples) checked that
-        wrong expectation and sat only ~3 sigma from failing, which is why it
-        flaked on Windows CI at 0.2005. This asserts the real properties with
-        enough samples that neither bound is reachable by chance.
+        A bound of `abs(mean) < 0.2` over 1000 samples would sit only ~3 sigma
+        from failing and would not tell the two distributions apart. This
+        asserts the real properties with enough samples that neither bound is
+        reachable by chance.
         """
         x = [-1.0, 0.0, 1.0]
         p = [0.0, 0.5, 1.0]
@@ -219,8 +219,8 @@ class TestIntegration:
     
     def test_with_nuclide_data(self):
         """Test sampling integration with nuclide data"""
-        # This would test integration with actual nuclide reactions
-        # For now, just test that our interfaces are compatible
+        # Uses a test product, not actual nuclide reactions: this only
+        # checks that the interfaces are compatible
         
         product = yamc._core._create_test_reaction_product()
         

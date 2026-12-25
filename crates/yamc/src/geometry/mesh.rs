@@ -1365,7 +1365,7 @@ mod tests {
         );
     }
 
-    /// Issue #503: a model, a mesh body and a tally each take a clone of the
+    /// A model, a mesh body and a tally each take a clone of the
     /// geometry, so a clone must share the mesh rather than copy it, while
     /// the parts a model changes (cells, materials, the vacuum box) stay its
     /// own.
@@ -1677,10 +1677,10 @@ mod tests {
 
     #[test]
     fn test_mesh_geometry_serializes_for_fingerprint() {
-        // Regression: a Mesh-variant model must fingerprint (combine_results /
-        // simulate_transport), which serializes the geometry to JSON. This
-        // previously errored ("MeshGeometry is not yet JSON-serializable"),
-        // breaking ALL mesh-geometry transport.
+        // A Mesh-variant model must fingerprint (combine_results /
+        // simulate_transport), which serializes the geometry to JSON. A mesh
+        // geometry that cannot be serialized breaks ALL mesh-geometry
+        // transport.
         let mesh = cube_mesh();
 
         let mut water = Material::new(

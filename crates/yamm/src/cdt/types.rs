@@ -37,13 +37,13 @@ pub struct CDTInput {
 /// that is what keeps the triangles next to the boundary from thinning
 /// without end, and the refinement finite. A face's boundary is shared with
 /// its neighbours, though, so a split made by one face alone would open a
-/// crack (issue #70).
+/// crack.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BoundarySplits {
     /// Refine as before: no segment is split on purpose, though a point
     /// landing exactly on a straight segment still splits it. Next to a
     /// boundary segment much longer than the target this can run to the
-    /// iteration cap (issue #184).
+    /// iteration cap.
     #[default]
     Never,
     /// Split the segment at its midpoint in UV. Right when the face's UV

@@ -58,8 +58,7 @@ const CHAIN_SECTIONS = {
   // Optional as a whole, not just per-file. The isomeric-branching overlay is
   // an overlay: `parse_chain_parts` takes it as an Option, and yani's config
   // defaults `transmutation_branch_ratios` to None. Marking its file required
-  // makes a library that does not publish one fail the entire chain load,
-  // which is what it did.
+  // makes a library that does not publish one fail the entire chain load.
   branching: [["branching.arrow", false]],
 };
 
@@ -421,15 +420,13 @@ async function fetchAll(jobs, onProgress, limit = 12) {
 /// as long as it is the one in use, so a pointer that moves mid-session cannot
 /// mix two releases into one answer. Reloading the page picks up a new one.
 ///
-/// A library with no `latest.json` (404) has not been published as a release
-/// yet. TENDL-2025 and TENDL-2017 are in that state until their first
-/// release (due 2026-10-13 to 15), while their files are still at the old
-/// unversioned paths. Those are read for now, with `files` null, so nothing
-/// can be checked and no manifest says which nuclides exist: `legacy` is set,
-/// and the run says which libraries it read that way. Once the library is
-/// released this path stops being taken, with no change here. If the old paths
-/// go first, the chain's required files 404 and the run stops with a message
-/// naming the library.
+/// A library with no `latest.json` (404) has not been published as a release.
+/// Its files are read from the unversioned paths directly under the keyword,
+/// with `files` null, so nothing can be checked and no manifest says which
+/// nuclides exist: `legacy` is set, and the run says which libraries it read
+/// that way. Once a library is released this path is not taken. If the
+/// unversioned files are not there either, the chain's required files 404 and
+/// the run stops with a message naming the library.
 const releases = new Map();
 function releaseOf(keyword) {
   if (!releases.has(keyword)) {
@@ -453,7 +450,7 @@ function releaseOf(keyword) {
   return releases.get(keyword);
 }
 
-/// The libraries this session has read from the old unversioned paths, for the
+/// The libraries this session has read from the unversioned paths, for the
 /// status line. See `releaseOf`.
 const legacyLibraries = new Set();
 
@@ -575,14 +572,14 @@ const XS_CONCURRENCY = 48;
 ///     spliced stream: the wanted MTs at the one published temperature nearest
 ///     the form's, and the grid at that temperature, as range requests.
 ///     Measured on the 462-nuclide closure of Fe56 against ENDF/B-8.1, that is
-///     a fifth of the bytes that every temperature of the wanted MTs was, and a
-///     thirtieth of the whole files.
-///   - anything else: the whole files, which is what this did before.
+///     a fifth of the bytes that every temperature of the wanted MTs takes, and
+///     a thirtieth of the whole files.
+///   - anything else: the whole files.
 ///
 /// Fetching `version.json` first pays for itself on the fallback path too. The
 /// chain names far more nuclides than any one library publishes, and an
-/// unpublished nuclide used to 404 three times; now it 404s once and the rest of
-/// its requests are never issued.
+/// unpublished nuclide 404s once rather than three times: the rest of its
+/// requests are never issued.
 ///
 /// Every fetch here is optional, which is a deliberate difference from the
 /// wheel. The chain names more nuclides than any single library evaluates, so a
@@ -602,8 +599,7 @@ async function loadCrossSections(solver, nuclides) {
   const entry = (nuclide, file) => release.files && release.files.get(path(nuclide, file));
 
   // With a manifest, a nuclide it does not list is not published by this
-  // release, and nothing is asked for it: the 404s are gone, not just
-  // survived.
+  // release, and nothing is asked for it, so it costs no 404 at all.
   const missing = new Set(
     release.files ? nuclides.filter((nuclide) => !entry(nuclide, "version.json")) : []);
   const listed = nuclides.filter((nuclide) => !missing.has(nuclide));
@@ -913,8 +909,8 @@ async function refreshSpectrum() {
 
 /// Report what the current material would have to download.
 ///
-/// Fired by every keystroke and every dropdown, and each answer now takes a
-/// round trip, so replies can arrive out of order. `budgetToken` keeps only the
+/// Fired by every keystroke and every dropdown, and each answer takes a round
+/// trip, so replies can arrive out of order. `budgetToken` keeps only the
 /// newest: a stale answer describes a material the user has already moved on
 /// from, and showing it would be worse than showing nothing.
 let budgetToken = 0;
@@ -1267,9 +1263,9 @@ async function run() {
     // The clock is not decoration. A solve is the one operation with no
     // progress to report -- it is a single call into wasm that returns when it
     // is done -- and a counter that keeps counting is how someone watching can
-    // tell the page is alive rather than wedged. It ticks because the solve is
-    // no longer on this thread; before, it could not have. It counts solving
-    // only, over every solve of the run.
+    // tell the page is alive rather than wedged. It can tick because the solve
+    // is not on this thread. It counts solving only, over every solve of the
+    // run.
     let solving = 0;
     const elapsed = (since = performance.now()) => `${((solving + performance.now() - since) / 1000).toFixed(1)} s`;
     const solve = async () => {

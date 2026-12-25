@@ -1,11 +1,11 @@
 //! GPU `photon_cutoff_energy`, on-hardware.
 //!
-//! The photon kernel used to hardcode the 1 keV default cutoff, so
-//! `Model::photon_cutoff_energy` was a no-op on `compute='gpu'`: the GPU
-//! returned a bit-identical flux for every cutoff while the CPU correctly
-//! killed photons below it (GPU/CPU 2.14 at a 1 MeV cutoff). The cutoff now
-//! rides in the kernel's `run_params` buffer and gates the top-of-step kill and
-//! every secondary-emission site, as it does on the CPU.
+//! The cutoff rides in the kernel's `run_params` buffer and gates the
+//! top-of-step kill and every secondary-emission site, as it does on the CPU. A
+//! kernel with a hardcoded 1 keV cutoff would make
+//! `Model::photon_cutoff_energy` a no-op on `compute='gpu'`: a bit-identical
+//! flux for every cutoff while the CPU correctly kills photons below it
+//! (GPU/CPU 2.14 at a 1 MeV cutoff).
 //!
 //! Self-skips if the endf-b8.1 Fe cache or an f64 GPU is absent. Run it:
 //!   cargo test -p yamc --features gpu --release \
@@ -151,7 +151,8 @@ fn gpu_flux(cutoff: f64) -> f64 {
 
 /// The setting must do something at all: a 1 MeV cutoff on a 2 MeV source kills
 /// every once-scattered photon that drops below it, so the flux must fall well
-/// below the default-cutoff value. Before the fix these were bit-identical.
+/// below the default-cutoff value. A kernel that ignores the cutoff gives
+/// bit-identical values.
 #[test]
 fn gpu_photon_cutoff_changes_the_flux() {
     if !data_present() || !gpu_available() {
@@ -173,10 +174,10 @@ fn gpu_photon_cutoff_changes_the_flux() {
 }
 
 /// And it must cut the same population the CPU cuts. The tolerance is 5%: a
-/// residual ~2% remains at a 1 MeV cutoff from a pre-existing GPU/CPU
-/// difference in the once-scattered photon spectrum (visible at the DEFAULT
-/// cutoff too, as a +1.4% excess in the 1.0-1.5 MeV band), which is a separate
-/// concern from the cutoff. Before the fix this ratio was 2.14.
+/// residual ~2% remains at a 1 MeV cutoff from a separate GPU/CPU difference in
+/// the once-scattered photon spectrum (visible at the DEFAULT cutoff too, as a
+/// +1.4% excess in the 1.0-1.5 MeV band). Ignoring the cutoff gives a ratio of
+/// 2.14.
 #[test]
 fn gpu_photon_cutoff_tracks_cpu() {
     if !data_present() || !gpu_available() {

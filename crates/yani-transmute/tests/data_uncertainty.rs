@@ -2,7 +2,7 @@
 //!
 //! The fixture is built rather than downloaded: a cached Fe56 directory is
 //! copied and the real converter writes the MF=33 section into it from the
-//! committed ENDF evaluation. The published libraries do now carry
+//! committed ENDF evaluation. The published libraries do carry
 //! `covariance.arrow`, but a test that fetched it would assert on whatever the
 //! CDN currently holds and would need a network, so the section is produced
 //! here from an evaluation that is in the tree. The trimmed Fe56 fixture keeps

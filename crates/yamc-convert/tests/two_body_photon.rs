@@ -1,4 +1,4 @@
-//! H1's capture photon through the real NJOY (issue #101).
+//! H1's capture photon through the real NJOY.
 //!
 //! `synthetic-law2-photon.endf` gives the photon as JENDL-5 does, MF=6 LAW=2
 //! at incident energies up to 200 MeV (see `tools/make_law2_photon_endf.py`).

@@ -86,10 +86,9 @@ use yamc_tallies::RegularRectangularMesh;
 /// a coherent scatter, a neutron's elastic scatter off a nuclide at rest,
 /// beside its [`TOWARD`] the targets. Sixteen and thirty-two did worse than eight on the photon benchmark
 /// cases: more draws find a rare streaming direction more often, but cost
-/// more everywhere. With two, too few coherent scatters down a duct were
-/// found before the draw toward the targets was added, and runs behind the
-/// coupled offset duct went heavy; with it, two did no better than eight
-/// overall.
+/// more everywhere. With two, too few coherent scatters down a duct are found
+/// without the draw toward the targets, and runs behind the coupled offset duct
+/// go heavy; with it, two do no better than eight overall.
 pub(crate) const CANDIDATES: usize = 8;
 /// Outcomes drawn from the physical sampler per aimed scatter that also
 /// draws [`TOWARD`] the targets (an incoherent scatter, a photon emitted
@@ -106,7 +105,7 @@ const _: () = assert!(CANDIDATES_WITH_TOWARD <= CANDIDATES);
 /// free-gas range, or bound by a thermal scattering table. Each is traced
 /// toward the targets, and with nothing drawn toward them the choice among
 /// them rarely matters much, so fewer draws cost less for about the same
-/// variance (#100). Against eight, four cut the CPU of a run by 2% to 21%
+/// variance. Against eight, four cut the CPU of a run by 2% to 21%
 /// on the neutron benchmark cases (water, concrete, offset and dogleg
 /// ducts), the most in water, where most scatters are off hydrogen, and
 /// moved the figure of merit by +25% to -4%. Two cut the CPU by 3% to 31%
@@ -1548,7 +1547,7 @@ impl ScatterAimSetup {
     /// point that sees the detector, so a photon scattered there into the
     /// duct went unaimed and arrived far above the windows, one history
     /// carrying a run; the voxel beside it, across the edge, sees down the
-    /// duct (#97). On default windows behind an offset duct in 90 cm of
+    /// duct. On default windows behind an offset duct in 90 cm of
     /// concrete this raised the photon figure of merit by a third to nearly
     /// double on three window sets of four, where 9 to 56 runs of 1,000 had
     /// held half the variance and now more than 100 did. Behind the coupled
@@ -2885,7 +2884,7 @@ mod tests {
     /// solid angle the box fills over 4 pi, over [`EVEN_OVER_BOX`], so with
     /// every importance equal the factor is at most two. With even points
     /// of the box alone, a ray grazing an edge crosses almost none of it
-    /// and the factor had no bound.
+    /// and the factor has no bound.
     #[test]
     fn a_draw_toward_a_box_edge_has_a_bounded_factor() {
         use rand::SeedableRng;

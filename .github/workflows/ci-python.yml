@@ -27,14 +27,12 @@ on:
   # A `v` is allowed on each version (yamc-v0.5.0), and whitespace round a
   # comma is ignored.
   #
-  # There is no bare tag. `0.5.0` used to mean "both, at 0.5.0", and that was
-  # the whole problem: one tag carries one number, so releasing the two together
-  # forced them to share a version for no reason beyond having been released at
+  # There is no bare tag. One carries one number, so releasing the two together
+  # would force them to share a version for no reason beyond being released at
   # the same moment. A change to the transport converter is not a change to the
   # inventory package, and a user reading either version should learn something
-  # true about that package alone. Releasing both at the same number is still
-  # possible, by writing that number twice, but it is now a thing you say rather
-  # than a thing the tag shape imposes.
+  # true about that package alone. To release both at the same number, write
+  # that number twice.
   #
   # THE TAG SETS EACH VERSION. Every wheel job writes the version the tag
   # names into its package's `project.version` (scripts/set-wheel-version.sh)
@@ -93,8 +91,8 @@ env:
   # A staged nuclear-data release for scripts/fetch_test_fixtures.py to fetch
   # the test fixtures from instead of the one latest.json names: see the
   # script. 2026-12-24 is ENDF/B-VIII.1 and IRDFF-II at format 3, built with
-  # #301's MT 3 sums, which this build needs and latest.json does not name yet
-  # (#295). Pinned here rather than in the repository variable, which every
+  # the MT 3 sums this version writes, which this build needs and latest.json does not name yet.
+  # Pinned here rather than in the repository variable, which every
   # branch reads, as builds that read only format 2 refuse it. Drop the pin
   # once latest.json names a format-3 release; the repository variable still
   # wins when set.
@@ -344,22 +342,15 @@ jobs:
 
   # The wasm blobs the yamc wheel ships.
   #
-  # They used to be committed binaries built by hand, and because
-  # `python-source = "python"` in packages/yamc's pyproject copies that
-  # tree verbatim into the wheel, the committed bytes WERE the shipped bytes:
-  # 92 distinct `/home/<user>/.cargo/...` and `/home/<user>/.rustup/...` paths went
-  # into every published wheel. Built here they land on a runner whose home the
-  # remaps in `.cargo/config.toml` cover, so they come out as `/build/...`.
+  # `python-source = "python"` in packages/yamc's pyproject copies that tree
+  # verbatim into the wheel, so a blob built by hand would ship its builder's
+  # `/home/<user>/.cargo/...` paths. Built here they land on a runner whose home
+  # the remaps in `.cargo/config.toml` cover, so they come out as `/build/...`.
   #
   # One Linux build serves all three wheel jobs: wasm32 output does not depend
   # on the host. Building per-job would also mean building on windows-latest,
   # whose home is `C:\Users\runneradmin` and is in neither the remap list nor
-  # anything that would notice, so the Windows wheel would quietly go back to
-  # leaking.
-  #
-  # `crates/yamc-plot/Cargo.toml` has claimed since it was written that "CI
-  # builds them via wasm-pack as part of the yamc-python build". This is that,
-  # finally.
+  # anything that would notice, so the Windows wheel would quietly leak.
   wasm-blobs:
     name: Build the wasm blobs the wheel ships
     needs: [plan]
@@ -465,7 +456,7 @@ jobs:
     needs: [plan, wasm-blobs]
     # A release that does not name yamc has no use for a transport wheel.
     # This is also the job the Linux test jobs below hang off, so skipping it here
-    # is most of the runner time a yani-only release used to burn.
+    # saves most of the runner time of a yani-only release.
     if: needs.plan.outputs.build_yamc == 'true'
     runs-on: ${{ matrix.runs-on }}
     strategy:
@@ -810,9 +801,8 @@ jobs:
       contents: read
 
   # Test MPI build and functionality: the Rust `mpi` feature and the Python
-  # bindings built with it. This is the only MPI job. ci-rust.yml used to run
-  # the Rust half on the same two runners, building and linking open-mpi a
-  # second time.
+  # bindings built with it. This is the only MPI job, Rust half included, so
+  # open-mpi is built and linked once.
   test-mpi:
     name: Test MPI on ${{ matrix.os }}
     needs: [plan]
@@ -988,10 +978,9 @@ jobs:
 
   # Test wheels on each platform: one job per wheel job, so each platform's
   # tests wait only for the wheel they install. A single matrix needing all
-  # three wheel jobs skipped every platform's tests when one wheel failed, and
-  # a skipped test reads as green: #281 and #301 merged with no Python test
-  # run after a macOS artifact upload failed, and left 15 regression tests
-  # failing on main. `test-windows` and `test-macos` reuse these steps.
+  # three wheel jobs would skip every platform's tests when one wheel fails, and
+  # a skipped test reads as green, so a failed macOS upload could let a
+  # change merge with no Python test run. `test-windows` and `test-macos` reuse these steps.
   test:
     name: Test on ${{ matrix.os }} / Python ${{ matrix.python-version }}
     needs: [plan, linux]
@@ -1147,7 +1136,7 @@ jobs:
 
   # The CAD pipeline and everything built on it: tests/cad, the unit tests
   # that skip without cadquery, and the CAD examples. The test jobs run
-  # without cadquery, so without this job none of these ran in CI (#717):
+  # without cadquery, so without this job none of these ran in CI:
   # three tests of tests/cad failed on main unseen, and a unit test kept a
   # constructor another PR had removed. Linux only, one Python: the CAD code
   # is pure Python over the same abi3 wheel.
@@ -1438,10 +1427,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Repo-wide, so it lives in the repo-wide static-checking job. It used to
-      # sit inside the windows wheel build, where it only ran when that wheel
-      # was built and reported a lint failure as a wheel failure. This job has
-      # no `if`, so the lint runs on every event.
+      # Repo-wide, so it lives in the repo-wide static-checking job rather than
+      # in a wheel build, which would report a lint failure as a wheel failure.
+      # This job has no `if`, so the lint runs on every event.
       - name: Check Python formatting and linting
         run: |
           # Pinned: ruff 0.16.0 introduced rules (UP045, pyi handling, ...)
@@ -1954,18 +1942,16 @@ jobs:
     name: Publish yamc to PyPI
     needs: [plan, collect]
     runs-on: ubuntu-latest
-    # The plan, not the tag. Reading `contains(tag_name, 'yamc-')` here
-    # meant this job's own condition was true on every push and pull request,
-    # and only `collect` being skipped kept a wheel off PyPI. The gate now says
-    # false directly, so it does not depend on a second job's skip to be safe.
+    # The plan, not the tag. Reading `contains(tag_name, 'yamc-')` here would
+    # make this job's own condition true on every push and pull request, and
+    # only `collect` being skipped would keep a wheel off PyPI. The plan says
+    # false directly, so this does not depend on a second job's skip to be safe.
     #
-    # `success()` over `needs` used to be left implicit. It is spelled out
-    # instead, because the implicit form does not survive "re-run failed jobs":
-    # when the 0.11.0 release lost its linux wheel to a crates.io blip and the
-    # failed jobs were re-run, `collect` -- which carries a status function --
-    # was re-evaluated and rebuilt the distributions, while this job stayed
-    # skipped and nothing went to PyPI. The condition is otherwise the same one:
-    # the plan must have named the project, and `collect` must have succeeded.
+    # `success()` over `needs` is spelled out, because the implicit form does
+    # not survive "re-run failed jobs": `collect`, which carries a status
+    # function, is re-evaluated and rebuilds the distributions, while this job
+    # would stay skipped and nothing would go to PyPI. The condition is that the
+    # plan named the project and `collect` succeeded.
     if: >-
       ${{ !cancelled() &&
           needs.plan.result == 'success' &&

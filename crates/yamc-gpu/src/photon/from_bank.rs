@@ -15,9 +15,8 @@
 //!
 //! This drain reads the bank back to the host, unpacks it into Vecs, and
 //! the launcher re-uploads those Vecs to the device. That host round-trip
-//! is acceptable for correctness (slice S5) but is an obvious target for a
-//! later on-device drain (compact-in-place / indirect dispatch off the
-//! bank counter) -- a performance concern deferred to a later slice.
+//! gives the right answer; an on-device drain (compact-in-place / indirect
+//! dispatch off the bank counter) would only be faster.
 //!
 //! [`particle_bank`]: crate::common::particle_bank
 
@@ -135,8 +134,8 @@ pub fn drain_bank_to_photon_source(
 /// atomic-relaxation / pair arguments are identical to
 /// [`run_multi_cell_photon_transport`] and forwarded verbatim.
 ///
-/// See the module-level note: the host round-trip is an S5 correctness
-/// simplification; an on-device drain is a later performance concern.
+/// See the module-level note: the host round-trip is a simplification; an
+/// on-device drain would only be faster.
 #[allow(clippy::too_many_arguments)]
 pub fn run_photon_transport_from_bank(
     ctx: &GpuContext,

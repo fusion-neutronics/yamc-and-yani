@@ -372,8 +372,8 @@ pub(super) struct TransportInputs<'a> {
     pub free_gas_threshold: f64,
     /// Per-(material, nuclide) URR probability tables, bound exactly as the
     /// kernel binds them. The mirror perturbs the macroscopic partials with
-    /// these the same way the kernel does, so a URR material is no longer
-    /// invisible to the twin-vs-kernel equivalence tests.
+    /// these the same way the kernel does, so the twin-vs-kernel
+    /// equivalence tests cover URR materials.
     pub urr_meta: &'a [u32],
     pub urr_ae_offset: &'a [u32],
     pub urr_cdf_offset: &'a [u32],
@@ -385,9 +385,7 @@ pub(super) struct TransportInputs<'a> {
 
 /// Validate every buffer-length invariant the per-particle loop
 /// assumes. Pulled out of the drivers so neither has to repeat the
-/// assertion block. Panics on the first violation -- the messages
-/// match the historical ones in `cpu.rs` so existing test failures
-/// stay searchable.
+/// assertion block. Panics on the first violation.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn validate_transport_inputs(
     tallies: &TalliesPack,
@@ -482,7 +480,7 @@ pub(super) fn validate_transport_inputs(
         "surface_boundaries must match surface_types length"
     );
     // Aggregate macro XS ride the per-material FINE grid, tight CSR
-    // `[sum_m fine_n[m]]`. `n_grid` (global) no longer sizes them.
+    // `[sum_m fine_n[m]]`. `n_grid` (global) does not size them.
     assert_eq!(fine_meta.len(), n_materials * FINE_META_COLS as usize);
     let expected_fine_agg: usize = (0..n_materials)
         .map(|m| fine_meta[m * FINE_META_COLS as usize + COL_FINE_N as usize] as usize)
@@ -874,8 +872,7 @@ fn push_fission_progeny(
 /// exactly as the kernel does (so the continuing fission progeny's RNG stream
 /// stays in lockstep). Dispatches on the per-row `fission_eout_kind`
 /// (ContinuousTabular / Maxwell / Evaporation), falling back to the inline
-/// Watt-rejection draw -- the exact logic that previously lived inline in the CPU
-/// twin's fission branch.
+/// Watt-rejection draw.
 ///
 /// Rows are laid out per (nuclide slab, fission channel) plus one delayed row
 /// per slab by `chi_slab_meta`.
@@ -1249,8 +1246,7 @@ pub(super) fn transport_one_particle(
             // FINE_META_COLS `fine_meta` cols GRID_OFFSET / N). `idx_lo_f` /
             // `idx_hi_f` stay RELATIVE to `fine_off`, which doubles as the
             // aggregate-XS row base; `fine_nuc_base` (col 2) is the first-slab
-            // base into the nuc buffers. Single-material => base 0, full length,
-            // so bit-identical to the old single shared fine grid.
+            // base into the nuc buffers. Single-material => base 0, full length.
             let fine_meta_off = mat_idx * FINE_META_COLS as usize;
             let fine_off = inputs.fine_meta[fine_meta_off + COL_FINE_GRID_OFFSET as usize] as usize;
             let fine_n = inputs.fine_meta[fine_meta_off + COL_FINE_N as usize] as usize;
@@ -1275,8 +1271,7 @@ pub(super) fn transport_one_particle(
             // (stride-COARSE_META_COLS `coarse_meta` cols GRID_OFFSET / N).
             // `idx_lo_c` / `idx_hi_c` stay RELATIVE to `coarse_base` (they double
             // as the per-MT-buffer energy index); the base is added only when
-            // reading the grid. Single-material => base 0, full length, so this
-            // is bit-identical to the old single shared coarse grid.
+            // reading the grid. Single-material => base 0, full length.
             let coarse_meta_off = mat_idx * COARSE_META_COLS as usize;
             let coarse_base =
                 inputs.coarse_meta[coarse_meta_off + COL_COARSE_GRID_OFFSET as usize] as usize;
@@ -1661,8 +1656,7 @@ pub(super) fn transport_one_particle(
                 let nuc_count = inputs.mat_nuclide_meta[mat_idx * 2 + 1] as usize;
                 // Global slab of the struck nuclide (see kernel twin): defaults
                 // to the material's first nuclide; the selection below picks
-                // another when `count > 1`. Single-nuclide => `slab == nuc_off`,
-                // the old `mat_idx` row, so behaviour is byte-identical.
+                // another when `count > 1`. Single-nuclide => `slab == nuc_off`.
                 let mut slab = nuc_off;
                 // Reaction-split partials: default to the
                 // material aggregate (exact + byte-identical single-nuclide), a
@@ -1876,8 +1870,7 @@ pub(super) fn transport_one_particle(
                         // (or isotropic fallback when no data).
                         // Index by the selected nuclide's global `slab`:
                         // per-(material, nuclide) elastic
-                        // angular table. Single-nuclide => `slab == nuc_off`,
-                        // the old `mat_idx` row (byte-identical).
+                        // angular table. Single-nuclide => `slab == nuc_off`.
                         let n_ae = inputs.elastic_angle_n_energies[slab] as usize;
                         // Tight CSR layout: the slab's incident-
                         // energy rows start at this global ae-row base; the

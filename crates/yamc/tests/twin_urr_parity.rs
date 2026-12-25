@@ -89,9 +89,9 @@ fn build(comp: &[(&str, f64)], n_mats: usize) -> Option<(Model, Arc<Tally>, Tran
     }
     // `expect`, deliberately. Every reason this could fail that is not the
     // caller's problem has been ruled out by the guard above, so a failure here
-    // is a real regression in material construction and should be loud. The
-    // earlier version swallowed it into a skip, which traded a confusing
-    // failure for a silent one.
+    // is a real regression in material construction and should be loud.
+    // Swallowing it into a skip would trade a confusing failure for a silent
+    // one.
     let mk_mat = |id: u32| -> Arc<Material> {
         let composition: HashMap<String, f64> =
             comp.iter().map(|(n, f)| (n.to_string(), *f)).collect();

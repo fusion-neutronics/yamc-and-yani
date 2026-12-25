@@ -26,10 +26,9 @@ requires_keywords = pytest.mark.skipif(
 def test_temperature_outside_the_ladder_errors_with_the_available_list():
     """A temperature the data cannot bracket is refused, and says what it has.
 
-    3000 K, not 300 K. The probe used to be 300 and the comment claimed
-    fendl-3.2d carried only 294; it carries 250, 294, 600, 900, 1200 and 2500,
-    so 300 is bracketed and is now served by blending 294 and 600. Above the
-    top rung there is nothing to bracket with, which is the case this test is
+    3000 K, not 300 K. fendl-3.2d carries 250, 294, 600, 900, 1200 and 2500,
+    so 300 is bracketed and is served by blending 294 and 600. Above the top
+    rung there is nothing to bracket with, which is the case this test is
     actually about: out of range is an error and never a silent clamp onto the
     nearest rung.
     """
@@ -55,12 +54,12 @@ def test_temperature_outside_the_ladder_errors_with_the_available_list():
 
 @requires_keywords
 def test_a_temperature_between_two_rungs_is_served_by_blending_them():
-    """The behaviour the error above used to stand in for.
+    """A bracketed temperature is served, not refused.
 
-    300 K sits between fendl-3.2d's 294 and 600, so it is no longer a failure.
-    Asserting the totals bracket is what makes this more than "it returned
-    something": a blend that silently fell back to one endpoint, or that
-    scaled the wrong way, would sit outside the two.
+    300 K sits between fendl-3.2d's 294 and 600. Asserting the totals bracket
+    is what makes this more than "it returned something": a blend that
+    silently fell back to one endpoint, or that scaled the wrong way, would
+    sit outside the two.
     """
     yamc.data.clear_nuclide_cache()
     yamc.neutron_cross_section_data = "fendl-3.2d"
@@ -202,7 +201,8 @@ def test_an_unservable_temperature_is_a_value_error_before_transport():
     """A temperature the data cannot serve raises ``ValueError``, not a panic.
 
     Relabelled after loading, so the loader never sees 3000 K and the check
-    falls to transport setup, which used to panic from inside the grid builder.
+    falls to transport setup, which must not panic from inside the grid
+    builder.
     """
     yamc.neutron_cross_section_data = "endf-b8.1"
 

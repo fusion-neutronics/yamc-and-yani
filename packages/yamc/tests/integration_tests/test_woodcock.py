@@ -139,9 +139,9 @@ def test_tracking_mode_rejects_unknown_string():
 # Photon transport under Woodcock tracking
 # ---------------------------------------------------------------------------
 #
-# Woodcock now transports photons too: photon sources, coupled
-# neutron->photon production, and N1S decay photons (all share the
-# banked-secondary path). These mirror the Rust photon Woodcock tests.
+# Woodcock transports photons too: photon sources, coupled neutron->photon
+# production, and N1S decay photons (all share the banked-secondary path).
+# These mirror the Rust photon Woodcock tests.
 
 
 def _build_fe_photon_model(*, source, tracking_mode="surface", photon_only,
@@ -232,10 +232,9 @@ def test_woodcock_coupled_neutron_photon():
 # Free-gas thermal scattering, decay photons, and URR under Woodcock
 # ---------------------------------------------------------------------------
 #
-# These close the remaining "smaller gap" interactions from the Woodcock
-# roadmap: free-gas thermal scattering and N1S decay photons
-# composing with delta tracking, plus an xfail regression that pins the
-# known URR + Woodcock self-shielding bias.
+# Free-gas thermal scattering and N1S decay photons composing with delta
+# tracking, plus an xfail that pins the known URR + Woodcock self-shielding
+# bias.
 
 
 def _collision_flux_match(build_model):
@@ -375,9 +374,9 @@ def test_woodcock_disjoint_bodies_gap_is_zero():
 
     Two disjoint vacuum-bounded Be9 spheres with a +x beam from the
     centre of the first: every mesh bin past body A's boundary (x=3)
-    must be exactly zero under woodcock, exactly as under surface
-    tracking. Before the fix, flights tunneled across the gap into
-    body B and the track-length scorer deposited into gap voxels."""
+    must be exactly zero under woodcock, exactly as under surface tracking.
+    A flight that tunneled across the gap into
+    body B would have the track-length scorer deposit into gap voxels."""
 
     def build(mode):
         s_a = yamc.Sphere(x0=0.0, y0=0.0, z0=0.0, radius=3.0,

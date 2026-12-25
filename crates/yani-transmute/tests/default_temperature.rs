@@ -1,14 +1,14 @@
 //! A material with no temperature transmutes where it transports: at the only
 //! temperature its data carries, else at the 294 K default.
 //!
-//! Transport has resolved an unset temperature that way since core #355, and
-//! the Python constructors document it. The flux-given transmutation did not:
-//! it read each nuclide at the lowest temperature it had loaded, so an
-//! unlabelled material activated at 250 K against ENDF/B-VIII.1, whose ladder
-//! starts there (FENDL-3.2d, TENDL-2017 and TENDL-2025 start there too). Now
-//! it resolves through the same `Material::try_resolve_temperature`, loads
-//! what that picks, and refuses a default the data cannot serve rather than
-//! reading somewhere else.
+//! Transport resolves an unset temperature that way, and the Python
+//! constructors document it. The flux-given transmutation resolves it through
+//! the same `Material::try_resolve_temperature`, loads what that picks, and
+//! refuses a default the data cannot serve rather than reading somewhere
+//! else. Reading each nuclide at the lowest temperature it has loaded would
+//! activate an unlabelled material at 250 K against ENDF/B-VIII.1, whose
+//! ladder starts there (FENDL-3.2d, TENDL-2017 and TENDL-2025 start there
+//! too).
 //!
 //! Data: endf-b8.1 Fe56 in the fixture cache, which carries 250, 294, 600,
 //! 900, 1200 and 2500 K. Self-skips when absent.
@@ -119,8 +119,8 @@ fn an_unset_temperature_transmutes_at_294_k_like_transport() {
     let chain = chain();
 
     let mut unset = fe56(&cache, None);
-    // The state the bug needs: more than one temperature loaded, the lowest
-    // of them below 294 K.
+    // The state this has to tell apart: more than one temperature loaded,
+    // the lowest of them below 294 K.
     let loaded = unset.nuclide_data["Fe56"].loaded_temperatures.clone();
     assert!(
         loaded.len() > 1 && loaded[0] == "250" && loaded.contains(&"294".to_string()),
@@ -185,7 +185,7 @@ fn an_unset_temperature_the_data_cannot_serve_is_refused() {
     // No published library lacks 294 K, so narrow the advertised ladder to
     // one wholly above it: 294 K is then neither listed nor bracketed, and
     // there is more than one temperature to choose from. The 250 K rung is
-    // still loaded, which is what the run used to read without a word.
+    // still loaded, and the run must not read it without a word.
     let mut material = fe56(&cache, None);
     let mut nuclide = (*material.nuclide_data["Fe56"]).clone();
     nuclide.available_temperatures = vec!["600".to_string(), "900".to_string()];

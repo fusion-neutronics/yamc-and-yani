@@ -678,8 +678,8 @@ fn localize_f19_14mev() {
     // Non-triviality: a monodirectional 14 MeV beam in a 5 cm F19 sphere must
     // collide in a substantial fraction of histories, and the already-unified
     // channels (elastic / capture / discrete-level inelastic) must keep a large
-    // bit-identical majority -- a regression here means a previously-unified
-    // path desynced. The continuum/multi-body remainder is not yet unified.
+    // bit-identical majority -- a regression here means a unified path
+    // desynced. The continuum/multi-body remainder is not yet unified.
     assert!(
         rep.both > n / 4,
         "expected a substantial fraction of histories to collide ({} / {n})",
@@ -781,8 +781,8 @@ fn parity_ar38_collision0_spectrum() {
         cpu_n > 1000 && twin_n > 1000,
         "expected MT91 to be well-sampled at 14.06 MeV ({cpu_n} / {twin_n})"
     );
-    // Pre-fix the truncated evaporation band gave -5.0%; MC noise at this N
-    // is ~0.6% on the MT91 mean, so 2% cleanly separates the two.
+    // A truncated evaporation band gives -5.0%; MC noise at this N is ~0.6% on
+    // the MT91 mean, so 2% cleanly separates the two.
     assert!(
         gap.abs() < 2.0,
         "Ar38 MT91 collision-0 outgoing-energy mean gap {gap:+.2}% (twin vs CPU)"
@@ -793,18 +793,18 @@ fn parity_ar38_collision0_spectrum() {
 /// oscillation across 100--300 keV). Fission is ~45% of the collisions here, so
 /// this is the fissile case for the shared fission draw schedule.
 ///
-/// The CPU used to round `nu_bar` into N BEFORE sampling the continuing
-/// progeny's chi and to draw a fresh isotropic cosine for it, while the kernel
-/// samples that chi first and reuses the reaction split's `xi3` as the cosine.
-/// The chi therefore came off a different point of the shared stream on the two
-/// backends, and the MT18 collision-0 outgoing-energy mean sat a percent or so
-/// apart with no fixed sign (+4.3% on U235). That is the first assertion below.
+/// The CPU must sample the continuing progeny's chi before it rounds `nu_bar`
+/// into N, and reuse the reaction split's `xi3` as the cosine, as the kernel
+/// does. Rounding first, or drawing a fresh isotropic cosine, takes the chi off
+/// a different point of the shared stream on the two backends, and the MT18
+/// collision-0 outgoing-energy mean sits a percent or so apart with no fixed
+/// sign (+4.3% on U235). That is the first assertion below.
 ///
-/// The banked progeny then desynced the rest of the walk: the kernel spent a
-/// variable-length Marsaglia azimuth (2 to 16 draws) and a drawn transport seed
-/// on each one, where the CPU spends a single `TAU * xi` and derives the seed
-/// from the emission ordinal. 78.30% of histories were bit-identical; the
-/// second assertion is the end-to-end one.
+/// The banked progeny must not desync the rest of the walk either: the kernel
+/// spends a single `TAU * xi` on the azimuth and derives the transport seed
+/// from the emission ordinal, like the CPU. A variable-length Marsaglia azimuth
+/// (2 to 16 draws) and a drawn seed for each one leave only 78.30% of histories
+/// bit-identical; the second assertion is the end-to-end one.
 #[test]
 fn parity_am240_collision0_spectrum() {
     if !data_present("Am240") {
@@ -897,16 +897,16 @@ fn parity_am240_low_energy_spectrum() {
 ///
 /// Th232, Pa231 and Pa233 are the only three fissionable nuclides in endf-b8.1
 /// whose prompt-fission spectrum is `CorrelatedAngleEnergy` (the other 85 are 74
-/// ContinuousTabular + 11 Maxwell). The GPU host has always packed the table's
-/// E_out marginal into its fission buffers and emitted isotropically in lab;
-/// `transport/fission.rs`'s `prompt_chi_dist` used to recognise only the
-/// uncorrelated form, so the CPU got `FissionChiFlat::None` and fell back to the
-/// legacy `FastRng` sampler, off the shared stream. That read 95.16% of
+/// ContinuousTabular + 11 Maxwell). The GPU host packs the table's E_out
+/// marginal into its fission buffers and emits isotropically in lab, and
+/// `transport/fission.rs`'s `prompt_chi_dist` flattens the same marginal for
+/// the CPU, so this case is held to what every other fissile nuclide is: MT18
+/// bit-equal at collision 0 and every history within rounding. A CPU that
+/// recognised only the uncorrelated form would get `FissionChiFlat::None` and
+/// fall back to the legacy `FastRng` sampler, off the shared stream: 95.16% of
 /// histories identical within rounding, 4838 of 100k first diverging at MT18
-/// with a -1.28% collision-0 gap on the MT18 line. The CPU flattens the same
-/// marginal now, so this case is held to what every other fissile nuclide is:
-/// MT18 bit-equal at collision 0 and every history within rounding. The strict
-/// floor sits below the measured 99.67% for the same reason as U235's.
+/// with a -1.28% collision-0 gap on the MT18 line. The strict floor sits below
+/// the measured 99.67% for the same reason as U235's.
 #[test]
 fn localize_th232_correlated_chi() {
     if !data_present("Th232") {
@@ -1049,7 +1049,7 @@ fn localize_u235_urr_band() {
 /// `localize_u235_14mev` fixture, which is why that one reads 100% and this one
 /// does not).
 ///
-/// Every other link in the CPU -> twin -> kernel -> dispatch chain is now exact
+/// Every other link in the CPU -> twin -> kernel -> dispatch chain is exact
 /// (`gpu_twin_kernel_fissile_parity`), so the ~0.3% of histories diverging here
 /// ARE the -0.2% integral deficit: they slow down through the URR band and pick a
 /// different reaction there. Report-only; see [`localize_u235_urr_band`].

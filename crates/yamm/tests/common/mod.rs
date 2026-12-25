@@ -258,11 +258,11 @@ pub fn assert_positively_oriented(
 /// Hollow cylinder (tube) along +z: inner radius `ri`, outer radius `ro`,
 /// height `h`, `n` circumferential segments. Annular caps, no hub vertex.
 ///
-/// A solid with a bore is the shape that broke the old wholesale
-/// inside/outside filter: the inner wall gives the boundary a second sheet
-/// running through the interior, so tets straddle it and get counted or
-/// discarded whole. Upstream measured its CAD equivalent (NestedCylinder)
-/// under-filling by 0.2595%.
+/// A solid with a bore is the shape a wholesale inside/outside filter
+/// cannot fill: the inner wall gives the boundary a second sheet running
+/// through the interior, so tets straddle it and get counted or discarded
+/// whole. With such a filter its CAD equivalent (NestedCylinder)
+/// under-fills by 0.2595%.
 pub fn tube(ri: f64, ro: f64, h: f64, n: usize) -> (Vec<[f64; 3]>, Vec<[usize; 3]>) {
     let mut verts = Vec::with_capacity(4 * n);
     // Rings, in order: outer-bottom, inner-bottom, outer-top, inner-top.

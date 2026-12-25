@@ -325,7 +325,7 @@ impl Model {
     ///   solved together each step. A material it names that the geometry does
     ///   not hold, a storage tank say, is taken from `receivers`, carried
     ///   unirradiated and reported like the transmutable ones. `None` solves
-    ///   every material independently, as before.
+    ///   every material independently.
     /// * `damage` - Displacement damage to report for every transmutable
     ///   material: each step's tallied flux folded with each nuclide's MT=444
     ///   over the step's compositions

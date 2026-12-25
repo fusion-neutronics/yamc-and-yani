@@ -206,9 +206,9 @@ pub(crate) const DEGVR_TAU_TARGET: f64 = 7.0;
 /// did not grow with depth as `tau / 7` does. `max(5, tau / 7)` cost 1.18 times
 /// the best `N` of each model on average (1.7 at worst) and `max(2, tau / 7)`
 /// 1.39 (3.0). The gain came from the 3D models and the slabs at optical depths
-/// of 10.5 and 21.5, where the earlier rule gave `N` of 2 to 3.2; at 32.5 the
-/// new rule cost 8% more. A floor of 4 did as well in the slabs but worse in
-/// 3D (1.41 against 1.19).
+/// of 10.5 and 21.5, where `max(2, tau / 7)` gave `N` of 2 to 3.2; at 32.5
+/// `max(5, tau / 7)` cost 8% more. A floor of 4 did as well in the slabs but
+/// worse in 3D (1.41 against 1.19).
 ///
 /// The floor assumes the default per-pass relative error of 10%, which the
 /// extrapolation multiplies by up to `N - 1`. Part of the small-`N` production
@@ -348,7 +348,7 @@ pub const LOBE_MIN_SHARE: f64 = 0.1;
 pub const LOBE_MAX_SHARE: f64 = 0.9;
 
 /// The most a direction lobe raises a window (see
-/// [`DirectionLobe::window_factor`]). With the share fitted per bin (#88),
+/// [`DirectionLobe::window_factor`]). With the share fitted per bin,
 /// raises bounded only by `1 / (1 - share)`, up to tenfold, gained at most
 /// 4% of the figure of merit on two of seven benchmark figures and lost 2%
 /// to 14% on the other five, against the same lobes raising at most
@@ -452,7 +452,7 @@ impl DirectionLobe {
     /// to the scores'. The first alone cannot tell the share `a` from the
     /// concentration (a wide lobe carrying all of the importance and a
     /// narrow one carrying part of it move the mean alike); the second
-    /// can (#88).
+    /// can.
     pub fn fit(sums: &[f64; yamc_tallies::importance::DIRECTION_SUMS]) -> Option<Self> {
         let (score, weight) = (sums[3], sums[7]);
         if !(score > 0.0 && weight > 0.0) {
@@ -1682,7 +1682,7 @@ impl WeightWindowBounds {
             ));
         }
         for (i, (&lo, &hi)) in self.lower_bounds.iter().zip(&self.upper_bounds).enumerate() {
-            // A NaN window used to pass and act as no window at all.
+            // A NaN window would otherwise pass and act as no window at all.
             if !lo.is_finite() || !hi.is_finite() {
                 return Err(format!(
                     "WeightWindowBounds bounds must be finite: lower {lo}, upper {hi} at index {i}"
@@ -1817,7 +1817,7 @@ pub const AUTO_GROUPS_PER_DECADE: usize = 2;
 /// The extrapolation raises each group's ratio of the two passes' flux to the
 /// power `N - 1`, so a few percent of noise in a group few histories reach
 /// becomes a window off by orders of magnitude: on a coupled steel and
-/// concrete shield (#131), generated in 40 s on 4 threads, adjacent photon
+/// concrete shield, generated in 40 s on 4 threads, adjacent photon
 /// groups' windows sat up to 1e10 times apart, and the importance pass
 /// run under them split nearly every history to the budget. The flux of
 /// every group summed is resolved further than any one group's.
@@ -2375,7 +2375,7 @@ impl WeightWindowGeneratorDeGVR {
     /// passes' noise by about `N`; the window of a voxel the passes resolved
     /// stays almost as it was. The error is
     /// `sqrt(r_F^2 + (N - 1)^2 / sum of the weights)`. A voxel without both
-    /// fluxes gets 0 (no window) and a NaN error, as before.
+    /// fluxes gets 0 (no window) and a NaN error.
     pub fn extrapolate_smoothed(
         &self,
         fiducial: &[f64],
@@ -3883,7 +3883,7 @@ mod tests {
 
     /// Importances whose scores head about the same way on average, a wide
     /// lobe carrying nearly all of it and a narrow one carrying under half,
-    /// are told apart by the scores' second moment (#88).
+    /// are told apart by the scores' second moment.
     #[test]
     fn a_lobe_share_is_told_apart_from_its_concentration() {
         let z = [0.0, 0.0, 1.0];
@@ -3903,9 +3903,8 @@ mod tests {
         assert_eq!(lobe.share, LOBE_MAX_SHARE);
     }
 
-    /// Windows saved with lobes before they carried a share are refused,
-    /// naming the missing column, not read with lobes it would have to make
-    /// up.
+    /// Windows saved with lobes but no share are refused, naming the missing
+    /// column, not read with lobes it would have to make up.
     #[cfg(feature = "arrow")]
     #[test]
     fn lobes_saved_without_a_share_are_refused() {

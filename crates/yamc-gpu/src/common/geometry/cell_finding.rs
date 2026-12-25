@@ -1,4 +1,4 @@
-//! Find which cell each particle is in (Phase C foundation).
+//! Find which cell each particle is in.
 //!
 //! For multi-cell transport the kernel needs to know the cell index
 //! for every particle, so that XS lookups and tally bin selection can

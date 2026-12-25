@@ -3,11 +3,11 @@
 //!
 //! Under implicit capture the CPU banks fission progeny from the pre-discount
 //! weight, scaled by `sigma_f / sigma_t`, discounts the survivor by absorption
-//! INCLUDING fission and scatters it. The GPU used to remove only capture and
-//! sample fission analog alongside scatter. Both are unbiased, so the flux mean
-//! never said which was running; the per-history variance and the fission-rate
-//! tally did, and so did the loss of per-history comparability between the
-//! backends. With the kernel on the same scheme, flux and fission rate agree
+//! INCLUDING fission and scatters it. Removing only capture and sampling
+//! fission analog alongside scatter would be unbiased too, so the flux mean
+//! cannot say which scheme is running; the per-history variance and the
+//! fission-rate tally can, and so can the per-history comparability between the
+//! backends. With the kernel on the CPU's scheme, flux and fission rate agree
 //! in mean AND in the per-history standard deviation the tallies report.
 //!
 //! Two fixtures. U240 is the fissionable this one runs on (its partial

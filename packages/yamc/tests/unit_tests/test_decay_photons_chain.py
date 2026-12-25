@@ -152,8 +152,8 @@ def test_chain_spontaneous_fission_names_no_daughter():
 def test_chain_absent_target_is_none_not_the_string():
     """A channel with no named product carries None, in both getters.
 
-    The declared type has always been `str | None`; `reactions` used to put the
-    string "None" there, which is a nuclide name that matches nothing.
+    The declared type is `str | None`. The string "None" would be a nuclide
+    name that matches nothing.
     """
     chain = yamc.TransmutationChain.from_arrow(CHAIN_FILE)
 

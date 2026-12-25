@@ -1,8 +1,8 @@
 //! The built-in energy group structures, as data rather than as a spelling.
 //!
-//! A name like `"CCFE-709"` was previously only usable as an argument (a
-//! `Histogram`'s `boundaries`, a `Tally`'s `energy_bins`), which
-//! left a caller holding 709 flux values with no access to the energies they
+//! A name like `"CCFE-709"` works as an argument (a `Histogram`'s
+//! `boundaries`, a `Tally`'s `energy_bins`), but the name alone
+//! leaves a caller holding 709 flux values with no access to the energies they
 //! belong to. These two functions hand over the edges themselves, so a
 //! spectrum can be plotted, tabulated, or folded against a cross section on
 //! its own grid.

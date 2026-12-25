@@ -1,10 +1,9 @@
 //! A material built without a temperature transports at the 294 K default.
 //!
-//! An unset temperature used to reach `resolve_temperature` with the full
-//! temperature ladder loaded and no rule to pick from it, so the run panicked
-//! with "Temperature not specified or not available" even though the data had
-//! a 294 K entry. Now the default is applied when every nuclide can serve it,
-//! and when one cannot, transport setup returns an error rather than panicking.
+//! An unset temperature gives `resolve_temperature` no rule to pick from the
+//! full temperature ladder, so the default is applied when every nuclide can
+//! serve it. When one cannot, transport setup returns an error rather than
+//! panicking.
 //!
 //! Data: endf-b8.1 Fe56 in the fixture cache. Self-skips when absent.
 
@@ -46,7 +45,7 @@ fn unlabelled_fe56(path: &str) -> Material {
     material
 }
 
-/// The issue's model: a 10 cm vacuum-bounded sphere of `material`, a
+/// A 10 cm vacuum-bounded sphere of `material`, a
 /// 14.06 MeV point source at the centre and a flux tally.
 fn sphere_model(material: Material) -> Model {
     let sphere = Surface {

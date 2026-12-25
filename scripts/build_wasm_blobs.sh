@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Build the wasm blobs the yamc wheel ships.
 #
-# These used to be committed binaries. They are not any more, because
-# `python-source = "python"` copies that tree verbatim into the wheel, so a
-# hand-built blob put its builder's home directory into every published wheel:
-# 92 distinct `/home/<user>/.cargo/...` and `/home/<user>/.rustup/...` paths, found by
-# `scripts/check_binary_paths.py`. CI builds them now (the `wasm-blobs` job in
+# These are not committed, because `python-source = "python"` copies that tree
+# verbatim into the wheel, so a hand-built blob would put its builder's
+# `/home/<user>/.cargo/...` and `/home/<user>/.rustup/...` paths into every
+# published wheel (`scripts/check_binary_paths.py` looks for them). CI builds
+# them (the `wasm-blobs` job in
 # `.github/workflows/ci-python.yml`), and this script is the same build for
 # anyone who needs them locally, for `maturin develop` or `Model.to_html()`.
 #

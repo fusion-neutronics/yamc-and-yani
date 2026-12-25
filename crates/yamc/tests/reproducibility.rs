@@ -296,7 +296,7 @@ fn test_reproducibility_with_same_seed() {
         "Should have same number of tallies"
     );
 
-    // Check absorption tally (index 0) - no leakage tally anymore
+    // Check absorption tally (index 0)
     // Track-length estimation uses f64 arithmetic, so we allow ULP-level tolerance
     let mean1 = model1.tallies[0].get_mean()[0];
     let mean2 = model2.tallies[0].get_mean()[0];

@@ -215,8 +215,8 @@ fn covered_by_its_own_levels(mt: i32, partials: &BTreeMap<i32, Vec<f64>>) -> boo
 /// hand-written copy.
 ///
 /// Exposed rather than inlined into [`synthesize`] because the difference is
-/// not only tidiness: the lookup used to reach the same quantity as
-/// `MT 3 - MT 27`, which cancels the absorption back out and loses the low bits
+/// not only tidiness: reaching the same quantity as
+/// `MT 3 - MT 27` cancels the absorption back out and loses the low bits
 /// of everything smaller than it. See [`crate::fast_xs`].
 pub fn non_elastic_scattering(partials: &BTreeMap<i32, Vec<f64>>, n_energy: usize) -> Vec<f64> {
     let mut out = vec![0.0; n_energy];
@@ -364,8 +364,8 @@ mod tests {
         let direct = elastic + non_elastic_scattering(&partials, 1)[0];
         assert_eq!(direct, elastic);
 
-        // Pin the arithmetic that used to be here, so this cannot come back
-        // looking like a harmless simplification.
+        // Pin what the subtraction loses, so it cannot come in looking like a
+        // harmless simplification.
         let by_subtraction = elastic + derived[&3][0] - derived[&27][0];
         assert!(
             by_subtraction < elastic,

@@ -3,10 +3,9 @@
 //! yamc CSG has no auto-generated implicit-complement cell; the modeller
 //! writes the "rest of space" explicitly as an *unbounded* cell, e.g. the
 //! `outer.above` halfspace (or `~region`). That cell's bounding box is
-//! non-finite, which used to be rejected outright by the GPU translator
-//! (`CellRegionUnsupported { reason: "cell has unbounded extent" }`).
+//! non-finite, so the bounding box alone cannot place it on the GPU.
 //!
-//! The GPU now supports a *vacuum* (material-less) implicit complement:
+//! The GPU supports a *vacuum* (material-less) implicit complement:
 //! `translate_cells` emits an empty sentinel AABB for the unbounded cell
 //! so the kernel can never match it, and any particle that reaches that
 //! region is treated as having left the geometry (history terminates).
@@ -156,8 +155,8 @@ fn gpu_implicit_complement_sphere_vacuum_matches_cpu() {
     cpu_m.simulate_transport(&settings).unwrap();
     let cpu_flux = cpu_t.get_mean().iter().sum::<f64>();
 
-    // GPU run -- this is the path that the unbounded implicit-complement
-    // cell used to make impossible (it errored in `translate_cells`).
+    // GPU run -- this is the path that has to accept the unbounded
+    // implicit-complement cell.
     let (mut gpu_m, gpu_t, settings) = model_with_flux_tally(seed, radius, n_particles);
     yamc::gpu::run_on_gpu(&mut gpu_m, &settings)
         .expect("GPU dispatch must succeed with a vacuum implicit complement");

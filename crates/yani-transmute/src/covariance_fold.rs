@@ -289,8 +289,7 @@ pub struct Coverage {
     /// the larger shortfall kept. The partials are taken under the
     /// within-group flux the collapse used, flat or shielded, so a rate
     /// computed some other way, a tallied one among them, can land here.
-    /// Reported rather than clamped away, since the clamp is what used to
-    /// hide it.
+    /// Reported rather than clamped away, since a clamp would hide it.
     ///
     /// Under the `1/E` within-group weight (`Weighting::OneOverE`) a dilute
     /// run can land here too. A partial over the part of a group a covariance
@@ -593,11 +592,11 @@ impl FluxDensity<'_> {
     /// The groups that can overlap `[a, b]`, as a range over `flux`.
     ///
     /// A covariance block's energy grid is coarse -- a handful of intervals --
-    /// while the flux grid is the user's, up to 1968 groups, so both integrals
-    /// below used to walk every group to find the two or three that overlap.
-    /// The boundaries ascend (`transmute_material_shielded` refuses a spectrum
+    /// while the flux grid is the user's, up to 1968 groups, so walking every
+    /// group to find the two or three that overlap would be mostly waste. The
+    /// boundaries ascend (`transmute_material_shielded` refuses a spectrum
     /// where they do not), so the ends bisect. Bit-identical: the groups this
-    /// leaves out are exactly the ones the `lo >= hi` guard skipped, and the
+    /// leaves out are exactly the ones the `lo >= hi` guard skips, and the
     /// ones it keeps are summed in the same order.
     fn overlapping(&self, a: f64, b: f64) -> std::ops::Range<usize> {
         // Group `g` spans `[boundaries[g], boundaries[g + 1]]`, so it can
@@ -4401,7 +4400,7 @@ mod stated_variance_tests {
     /// ENDF/B-VIII.1 W186 `(n,gamma)` in miniature: one block over the whole
     /// range whose first interval, the resonance range up to 10 keV, has a
     /// variance of zero. Spanning that interval states nothing about it, so
-    /// the rate from there is uncovered, where it used to read as covered.
+    /// the rate from there is uncovered.
     #[test]
     fn a_zero_variance_resonance_range_reads_as_uncovered() {
         let grid = [1.0e-5, 1.0e4, 2.0e7];
@@ -4500,9 +4499,9 @@ mod stated_variance_tests {
     }
 
     /// A block with a variance on every interval across the whole flux range
-    /// reads exactly one, where the old share, its partials over the rate,
-    /// read one to rounding. So a channel whose covariance is stated
-    /// everywhere does not move.
+    /// reads exactly one, where its partials over the rate read one only to
+    /// rounding. So a channel whose covariance is stated everywhere is
+    /// covered in full.
     #[test]
     fn a_block_with_variance_everywhere_reads_one() {
         let grid = [1.0e-5, 0.5, 1.0e4, 3.0e6, 2.0e7];
@@ -4525,8 +4524,8 @@ mod stated_variance_tests {
     }
 
     /// A block stated on every interval of a grid that spans part of the
-    /// range reads what the old share did, its partials over the rate, to
-    /// rounding: the two differ only in how the same integral is grouped.
+    /// range reads what its partials over the rate give, to rounding: the
+    /// two differ only in how the same integral is grouped.
     #[test]
     fn a_block_with_variance_on_part_of_the_range_is_unchanged() {
         let grid = [1.0, 1.0e3, 1.0e6];
@@ -4669,8 +4668,8 @@ mod stated_variance_tests {
 
     /// Partials above the rate are an inconsistency between the numerator and
     /// the denominator, not a coverage of more than all of it. The excess is
-    /// reported, where it used to be clamped silently, and the share, measured
-    /// against the fold's own integral, reads what it would anyway.
+    /// reported rather than clamped silently, and the share, measured against
+    /// the fold's own integral, reads what it would anyway.
     #[test]
     fn partials_above_the_rate_are_reported_not_clamped_away() {
         let grid = [1.0e-5, 1.0e4, 2.0e7];
@@ -5463,10 +5462,10 @@ mod same_evaluation_tests {
     /// ENDF-102 section 32 adds the MF=32 resonance-parameter contribution to
     /// MF=33's. A derived cross block next to the tape's block of the same
     /// pair is a second contribution, not a copy of it, whichever way round
-    /// either is written: the reaction order the converter used to write in,
-    /// elastic, capture, fission, put (102, 18) against the tape's (18, 102)
-    /// for 13 JEFF-4.0 and TENDL-2017 actinides, and the fold kept only the
-    /// tape's and reported a false disagreement.
+    /// either is written: a converter writing in the reaction order elastic,
+    /// capture, fission puts (102, 18) against the tape's (18, 102) for 13
+    /// JEFF-4.0 and TENDL-2017 actinides, and a fold that kept only the
+    /// tape's would report a false disagreement.
     #[test]
     fn an_mf32_derived_cross_block_adds_to_the_tape_block() {
         for (tape, extra) in [
@@ -6779,7 +6778,7 @@ mod lumped_tests {
 
     /// A level sum with a derivation of its own on the tape keeps it: no
     /// derivation from its levels is added, and one naming a lump whose sum
-    /// cannot be built is skipped and counted as before.
+    /// cannot be built is skipped and counted.
     #[test]
     fn a_derivation_on_the_level_sum_on_the_tape_is_kept() {
         let blocks = [

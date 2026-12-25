@@ -33,8 +33,8 @@ pub mod threshold_table;
 pub mod urr;
 
 // Grouped subsystems. Each subfolder's child modules are re-exported at the
-// crate root below so the historic flat `yamc_nuclide::<module>` paths (and the
-// internal `crate::<module>` paths) keep resolving unchanged after the move.
+// crate root below, so the flat `yamc_nuclide::<module>` paths (and the
+// internal `crate::<module>` paths) resolve.
 pub mod secondary;
 pub use secondary::{sampling, secondary_correlated, secondary_kalbach, secondary_uncorrelated};
 

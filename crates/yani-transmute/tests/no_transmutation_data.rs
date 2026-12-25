@@ -1,7 +1,7 @@
 //! Loading the configured chain for an irradiation with a source it reads
 //! unset is refused, naming each such setting, before anything is resolved or
-//! read, where an unset decay, reactions or fission-yields setting used to
-//! read endf-b8.1.
+//! read. No library stands in for an unset decay, reactions or fission-yields
+//! setting.
 //!
 //! In a file of its own because it needs the global configuration in a known
 //! state, which a test sharing a binary with one that configures it could not
@@ -49,7 +49,8 @@ fn unset_sources_are_refused_before_anything_is_read() {
         "{decay}"
     );
 
-    // Turned off is a choice: the irradiation now gets as far as the folder too.
+    // Turned off is a choice: the irradiation then gets as far as the folder
+    // too.
     {
         let mut config = Config::global();
         config.transmutation_reactions = SubsectionSource::Off;

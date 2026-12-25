@@ -588,8 +588,8 @@ mod tests {
     /// And reproduces it even when the terms describe a different weighting.
     ///
     /// The terms are a shape, not a substitute for the rate. Assigning their
-    /// sum instead of scaling by it is how a shielded rate used to be replaced
-    /// by a dilute one at zero perturbation.
+    /// sum instead of scaling by it would replace a shielded rate by a dilute
+    /// one at zero perturbation.
     #[test]
     fn an_unperturbed_replica_does_not_replace_the_rate_with_the_terms() {
         // A rate 30% below what the terms sum to, which is roughly what

@@ -1492,7 +1492,7 @@ mod tests {
         data.triangle_aabbs.push(data.triangle_aabbs[tri]);
     }
 
-    /// Issue #515: a volume whose boundary lists a facet twice is refused,
+    /// A volume whose boundary lists a facet twice is refused,
     /// whether the copy faces the same way (a copy) or the opposite way (a
     /// contradiction), and the message names the triangles.
     #[test]
@@ -2018,7 +2018,7 @@ mod tests {
     }
 
     /// No column carries another table's rows: the file is the data plus a
-    /// fixed overhead (#504 measured 184 B per row in the old layout).
+    /// fixed overhead (a layout that carries them costs 184 B per row).
     #[test]
     fn test_file_holds_only_the_data() {
         let path = temp_path("size");

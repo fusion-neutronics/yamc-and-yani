@@ -1,9 +1,8 @@
 //! Reading `covariance.arrow`, and reading a directory that has none.
 //!
-//! The absence case is the one with a promise attached. Every `{Nuclide}.arrow/`
-//! published before this section existed has no such file, and most evaluations
-//! have no MF=33 at all, so a missing file has to load exactly as it does today
-//! rather than becoming an error or a zero. The schema says so; this is what
+//! The absence case is the one with a promise attached. Most evaluations have
+//! no MF=33 at all, so their `{Nuclide}.arrow/` has no such file, and it has to
+//! load without covariance rather than becoming an error or a zero. The schema says so; this is what
 //! holds it to it.
 
 use std::collections::HashSet;

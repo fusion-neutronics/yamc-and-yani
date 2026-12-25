@@ -124,13 +124,13 @@ def test_source_in_implicit_complement_locates_correctly():
     """A source in the gap between two volumes must be located in the
     implicit complement, stream to both cubes, and lose nothing.
 
-    Regression guard: point_in_volume once routed its parity count
-    through the nearest-hit-pruned BVH traversal, so find_volume claimed
-    almost any point for the first tested volume. Every history whose
-    source was NOT inside volume 0 was born in the wrong cell, and the
-    adjacency walk stayed one volume out of phase forever (2.1x flux
-    error on the reactor radial build). All older tests
-    sourced inside the first volume, which is why this went unseen.
+    point_in_volume must not route its parity count through the
+    nearest-hit-pruned BVH traversal: find_volume would then claim almost any
+    point for the first tested volume. Every history whose source is NOT
+    inside volume 0 would be born in the wrong cell, and the adjacency walk
+    stay one volume out of phase forever (2.1x flux error on the reactor
+    radial build). A test that sources inside the first volume cannot see
+    this.
     """
     path = os.path.join(tempfile.mkdtemp(prefix="yamc_verify_"), "gap.arrow")
     _write_two_cubes(path, overlap=False)  # cubes at x=[0,10] and x=[30,40]

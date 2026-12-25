@@ -4,7 +4,7 @@
 //! one volume per material group). An internal face bounds nothing, so it
 //! must change neither which volume a point is in nor where a ray leaves it.
 //!
-//! The meshes are those of issues #517 and #533: a box with one internal
+//! The meshes are a box with one internal
 //! face, its octants, a 27-cell cube (also turned off the axes), slabs in
 //! four layers, a torus shell in four layers, cylinder shells in radial and
 //! axial segments, and a closed internal surface. Point location passed over

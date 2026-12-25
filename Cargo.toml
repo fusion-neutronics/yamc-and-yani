@@ -5,10 +5,10 @@ resolver = "2"
 [workspace.package]
 rust-version = "1.99"
 
-# There was no `[profile.*]` anywhere in this repo, so every release build --
-# including the wheels published to PyPI, which the four `maturin-action` jobs
-# in `.github/workflows/ci-python.yml` all build with `--release` -- used
-# cargo's defaults of `lto = false` and `codegen-units = 16`. Most of the
+# This applies to every release build, including the wheels published to PyPI,
+# which the four `maturin-action` jobs in `.github/workflows/ci-python.yml` all
+# build with `--release`. Cargo's defaults are `lto = false` and
+# `codegen-units = 16`. Most of the
 # transmutation collapse's cost is in calls that cross a crate boundary
 # (`Reaction::cross_section_at` and the `F64Buffer` `Deref`, from
 # `yani-transmute` into `yamc-nuclide`), and without LTO none of them inline.
@@ -27,16 +27,13 @@ lto = "thin"
 # error in the bindings into a killed interpreter.
 panic = "unwind"
 
-# Dev and test builds carried full DWARF, and this workspace cannot afford it.
-# There was no `[profile.dev]`, so cargo's default `debug = 2` applied to every
-# `cargo test`: full type and variable-location info for arrow, faer, wgpu,
-# cubecl, rustpython and nalgebra, plus a copy in each of the ~40 test
-# binaries. A local `target/debug` reached 103 GB, and CI does not have that:
-# on 2026-09-02 the ubuntu runner logged "Free space left: 0 MB" and one second
-# later `ld` died with SIGBUS writing its own mmapped output, which is what a
-# full filesystem looks like from inside the linker rather than a clean ENOSPC.
-# The same failure hit `main` and an unrelated pull request in the same hour, so
-# it was the workspace outgrowing the runner and not anything either change did.
+# This workspace cannot afford full DWARF in dev and test builds. Cargo's
+# default `debug = 2` puts full type and variable-location info for arrow, faer,
+# wgpu, cubecl, rustpython and nalgebra in every `cargo test`, plus a copy in
+# each of the ~40 test binaries. That takes `target/debug` to about 103 GB,
+# which fills a CI runner's disk. `ld` then dies with SIGBUS writing its own
+# mmapped output, which is what a full filesystem looks like from inside the
+# linker rather than a clean ENOSPC.
 #
 # `line-tables-only` keeps the line-number program and drops the rest, so a
 # panic backtrace still names the file and line that panicked, which is what

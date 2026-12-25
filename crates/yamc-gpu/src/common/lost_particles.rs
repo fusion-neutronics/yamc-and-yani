@@ -4,9 +4,9 @@
 //! does not cover the space it reached. On the CPU this is a hard, loud
 //! failure (`handle_lost_particle` in `yamc::transport`, which records a
 //! `LostParticle` and aborts the run once `max_lost_particles` is
-//! exceeded). The GPU kernels used to just end the history, so a model
-//! with a geometry gap returned quietly wrong tallies on `compute='gpu'`
-//! while the same model refused to run on `compute='cpu'`.
+//! exceeded). A GPU kernel that just ended the history would return quietly
+//! wrong tallies on `compute='gpu'` for a model with a geometry gap, while
+//! the same model refuses to run on `compute='cpu'`.
 //!
 //! This module gives both kernels the counting + record-keeping half of
 //! the CPU behaviour, using the same atomic slot-reservation protocol as

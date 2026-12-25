@@ -2,8 +2,7 @@
 //
 // Arrow IPC is the only supported nuclear data format; this module is a thin
 // wrapper over `nuclide_arrow::read_nuclide_from_arrow` with file-extension
-// validation. A trait+enum abstraction here originally supported JSON/HDF5
-// alongside Arrow, but those formats were removed.
+// validation.
 
 use crate::load_scope::LoadScope;
 use crate::nuclide::Nuclide;

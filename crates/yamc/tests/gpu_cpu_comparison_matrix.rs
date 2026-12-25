@@ -369,7 +369,7 @@ fn single_particle_table(
         for survival in [false, true] {
             let cpu = run_cpu(source_fn, particle, scores, estimator, survival, secondary);
             for (i, (name, score)) in scores.iter().enumerate() {
-                // The GPU now supports survival biasing (implicit capture); run
+                // The GPU supports survival biasing (implicit capture); run
                 // it the same as analog. Implicit capture is unbiased, so the
                 // GPU-survival flux must match the CPU within MC error.
                 let gpu =
@@ -946,7 +946,7 @@ fn cpu_only_table() {
         (g, t)
     };
 
-    // -- Survival biasing (variance reduction) -- now SUPPORTED on the GPU
+    // -- Survival biasing (variance reduction) -- SUPPORTED on the GPU
     // (implicit capture). It is unbiased, so the GPU survival flux must track
     // CPU survival within MC error; report the ratio rather than a rejection.
     {
@@ -1042,7 +1042,7 @@ fn cpu_only_table() {
     // -- Hybrid tracking --
     tracking_row("Hybrid tracking", TrackingMode::Hybrid);
 
-    // -- N1S decay photons -- now SUPPORTED on the GPU (coupled decay-photon
+    // -- N1S decay photons -- SUPPORTED on the GPU (coupled decay-photon
     // bank). N1S needs the transmutation chain; it is set process-globally and
     // only read when `use_decay_photons=true`, so it does not perturb the other
     // (non-N1S) rows. The photon flux is binned by `parent_nuclides=["Mn56"]`
@@ -1082,9 +1082,8 @@ fn n1s_row() {
     // N1S requires the transmutation chain via the global config. Set it once;
     // only N1S rows read it, so non-N1S rows are unaffected.
     {
-        // Per-subsection transmutation config (the single-file setter was
-        // removed in the transmutation split); point all three parts at the
-        // v2 fixture directory, which resolve_subsection splits into
+        // Per-subsection transmutation config: point all three parts at the v2
+        // fixture directory, which resolve_subsection splits into
         // decay/reactions/fission_yields subdirs.
         let mut cfg = yamc_nuclide::config::Config::global();
         cfg.transmutation_decay_data = Some(chain_path());

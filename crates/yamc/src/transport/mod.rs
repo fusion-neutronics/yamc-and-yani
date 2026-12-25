@@ -204,8 +204,8 @@ pub(crate) struct TransportCtx<'a> {
 ///
 /// Called from the inner transport loop. Hot path: fires once per
 /// particle step.
-/// `#[inline(always)]` here (rather than just `#[inline]`) closes a
-/// ~1% regression observed when LLVM declined to inline the body --
+/// `#[inline(always)]` here (rather than just `#[inline]`) avoids a ~1%
+/// slowdown when LLVM declines to inline the body --
 /// the function returns a non-trivial struct, which raises its
 /// inline-cost estimate above the default threshold.
 #[inline(always)]
@@ -1848,9 +1848,8 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                     ctx.replica,
                 );
             }
-            // Mirror handle_surface_crossing's vacuum branch: a clean
-            // leak with the live weight (not the old silent
-            // weight-zeroing kill).
+            // Mirror handle_surface_crossing's vacuum branch: a clean leak with
+            // the live weight.
             tracker.record_termination(
                 particle.position,
                 particle.direction,
@@ -2250,7 +2249,7 @@ pub(crate) fn aim_even_emission(
 /// a fixed share and an unbounded raise, and with measured shares and the
 /// twofold bound they lost 12% on the neutron offset duct and gained 4% to
 /// 46% on the others, the windows of one generation from the next ranging
-/// from 0.6 to 2.3 (#86).
+/// from 0.6 to 2.3.
 #[inline]
 fn biases_emission(ctx: &TransportCtx, particle: yamc_particle::particle::ParticleType) -> bool {
     ctx.weight_windows
@@ -2876,9 +2875,9 @@ pub(crate) fn apply_window_at<T: Tracker>(
         }
     }
     // Absolute weight floor: a roulette with the floor as the survival weight,
-    // so the weight is kept in expectation. Killing outright here used to bias
+    // so the weight is kept in expectation. Killing outright here would bias
     // low every tally such particles would have reached, whenever a floor
-    // reached into the windows.
+    // reaches into the windows.
     if w < ww.weight_floor {
         let xi: f64 = rng.random();
         let survived = weight_cutoff_roulette(w, ww.weight_floor, xi);
@@ -2924,8 +2923,8 @@ pub(crate) fn apply_window_at<T: Tracker>(
         // when the budget is spent the particle is left intact (weight w, no
         // split). Nothing is ever discarded, so tallies stay unbiased; the
         // budget only caps how far a deep, heavily-splitting history grows the
-        // population. (A hard per-history particle cap that dropped queued split
-        // particles used to destroy their weight and bias DeGVR flux low.)
+        // population. (A hard per-history particle cap that dropped queued
+        // split particles would destroy their weight and bias DeGVR flux low.)
         let needed = (w / upper).ceil();
         let n_target = (needed as u64).clamp(1, ww.max_split as u64);
         let n = n_target.min(1 + ww_split_budget_left(particle_bank)); // total copies including the original
@@ -3483,10 +3482,9 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                         }
                     } else {
                         // Legacy path (survival biasing or multi-nuclide): pick
-                        // the constituent from FastRng and route by MT. The
-                        // elastic arm draws `xi3` here so its PCG schedule is
-                        // unchanged from before the seed was threaded out of
-                        // `scatter_elastic`.
+                        // the constituent from FastRng and route by MT. The elastic
+                        // arm draws `xi3` here, as the first draw of its PCG
+                        // schedule.
                         let constituent_reaction = nuclide.sample_scattering_constituent(
                             particle.energy,
                             material.temperature(),
@@ -3503,8 +3501,7 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                         // Handle the sampled constituent reaction. Elastic and
                         // inelastic can terminate the history early (degenerate
                         // CM speed / no outgoing particles); they return `false`
-                        // to signal the caller to return immediately, exactly as
-                        // the original inline `return`s did.
+                        // to signal the caller to return immediately.
                         let proceed = match constituent_reaction.mt_number {
                             2 => {
                                 let xi3 = next_xi(pcg);

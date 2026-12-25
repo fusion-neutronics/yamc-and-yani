@@ -3,11 +3,10 @@ a library, and says how to configure one.
 
 There is no default neutron library (the neutron library is the
 calculation's central choice; nor is there a default transmutation library,
-see test_no_transmutation_data.py), so
-with ``yamc.neutron_cross_section_data`` unset these used to either panic with a
-message about file paths, which Python sees as a ``PanicException`` that
-``except Exception`` does not catch, or, for ``Material.transmute``, run and
-return zero activity.
+see test_no_transmutation_data.py), so with ``yamc.neutron_cross_section_data``
+unset these must neither panic with a message about file paths, which Python
+sees as a ``PanicException`` that ``except Exception`` does not catch, nor, for
+``Material.transmute``, run and return zero activity.
 """
 
 import pytest

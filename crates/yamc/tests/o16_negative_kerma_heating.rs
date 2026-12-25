@@ -1,5 +1,4 @@
-//! Regression test: O16 neutron heating must fold in its
-//! physically NEGATIVE KERMA (MT 301).
+//! O16 neutron heating must fold in its physically NEGATIVE KERMA (MT 301).
 //!
 //! In ENDF/B-VIII.1 the O16 macroscopic heating cross section (MT 301)
 //! is negative across roughly 7.4-13 MeV: the dominant fast-neutron
@@ -167,9 +166,9 @@ fn o16_macroscopic_kerma_is_negative_in_fast_window() {
 }
 
 /// 14.06 MeV O16 sphere: CPU neutron heating (MT 301) must fold the
-/// negative KERMA window. Dropping it (the bug) inflated the result;
-/// the corrected fold lands lower. MT 901 never goes negative, so
-/// heating-local is unchanged and serves as a control.
+/// negative KERMA window. Dropping it inflates the result; the correct fold
+/// lands lower. MT 901 never goes negative, so heating-local is unaffected and
+/// serves as a control.
 #[test]
 fn o16_cpu_heating_folds_negative_kerma() {
     if !Path::new(O16_PATH).exists() {

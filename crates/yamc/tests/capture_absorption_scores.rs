@@ -127,7 +127,8 @@ fn run(nuclide: &str, density: f64, energy_ev: f64, tallies: Vec<Arc<Tally>>) ->
 }
 
 /// Absorption must EXCEED fission on a fissile material, because it is
-/// `capture + fission`. Pre-fix the two were equal to seven digits.
+/// `capture + fission`. Clamping in-band capture to zero makes the two equal to
+/// seven digits.
 #[test]
 fn absorption_exceeds_fission_on_a_fissile_material() {
     // Scored INSIDE U235's URR band (2250 .. 24999 eV): that is where the

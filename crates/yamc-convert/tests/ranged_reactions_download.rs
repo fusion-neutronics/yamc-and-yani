@@ -41,10 +41,9 @@ fn fixture() -> Option<PathBuf> {
 /// BOTH cases are constructed rather than assumed. The fixture is not committed
 /// -- `crates/yamc/tests/*.arrow` is gitignored and fetched by
 /// `scripts/fetch_test_fixtures.py` -- so whether it carries an index depends on
-/// when the cache was last filled, and the published `Fe56.arrow` has carried
-/// one since the 2026-08-21 republish. Serving it unmodified therefore used to
-/// mean "no index" and now means "index", silently turning the no-index test
-/// into a second copy of the indexed one.
+/// when the cache was last filled, and the published `Fe56.arrow` carries one.
+/// Served unmodified it would silently turn the no-index test into a second
+/// copy of the indexed one.
 ///
 /// With the index, it is built by the converter's own `index_reactions` rather
 /// than by a copy of its footer walk, so what the origin serves is what a
@@ -294,12 +293,11 @@ impl Cache {
         ));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).expect("cache dir");
-        // The test hook names the cache root verbatim. This used to redirect
-        // by moving the home directory out from under the library, and that
-        // is a fight the test cannot win on every platform at once: setting
-        // only HOME left Windows resolving to the real profile, so the library
-        // cached there while the assertions looked in this temp directory and
-        // found nothing.
+        // The test hook names the cache root verbatim. Moving the home
+        // directory out from under the library instead does not work on every
+        // platform at once: with only HOME set, Windows resolves to the real
+        // profile, so the library caches there while the assertions look in
+        // this temp directory and find nothing.
         //
         // The tests in this binary each get their own root, so they must not
         // run in parallel against one process-global hook.

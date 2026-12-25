@@ -125,9 +125,9 @@ def test_keyword_form_loads_element_photon_data(keyword):
     model, flux, photoelectric, incoherent, run_kwargs = _build_model(mat)
     results = model.simulate_transport(**run_kwargs)
 
-    # If photon physics were not initialized, every interaction tally would
-    # be exactly zero (photons stream uncollided to vacuum). The fix
-    # ensures non-trivial reaction rates for an iron column at 1 MeV, where
+    # If photon physics were not initialized, every interaction tally would be
+    # exactly zero (photons stream uncollided to vacuum). Initialized, they
+    # give non-trivial reaction rates for an iron column at 1 MeV, where
     # incoherent scatter and photoelectric absorption are the dominant
     # interactions.
     assert results[flux].mean[0] > 0.0

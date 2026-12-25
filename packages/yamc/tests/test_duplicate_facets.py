@@ -1,4 +1,4 @@
-"""A mesh volume that lists the same facet twice is refused at load (issue #515).
+"""A mesh volume that lists the same facet twice is refused at load.
 
 A copy of a facet is counted twice in the volume's measure and when locating
 points, so particles born in the volume are lost. Two facets in the same place

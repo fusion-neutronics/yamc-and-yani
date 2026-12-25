@@ -178,9 +178,8 @@ fn reference(path: &str) -> f64 {
 }
 
 /// W186 left after `steps` steps that each hold the rates of one transport at
-/// the composition the step starts from, as the coupled loop used to: one
-/// single-step independent run per step, from the last one's W186, each on
-/// its own seed.
+/// the composition the step starts from: one single-step independent run per
+/// step, from the last one's W186, each on its own seed.
 fn held(path: &str, steps: usize, particles: usize) -> f64 {
     let mut density = initial_density();
     for k in 0..steps {

@@ -45,8 +45,8 @@ pub(super) fn scatter_elastic(
     constituent_reaction: &Reaction,
     free_gas_threshold: f64,
     particle_idx: usize,
-    // Angle seed drawn once at the reaction-type split, mirroring
-    // the kernel/twin `xi3`. Replaces the draw this function used to make.
+    // Angle seed drawn once at the reaction-type split, mirroring the
+    // kernel/twin `xi3`. This function draws none of its own.
     xi3: f64,
     pcg: &mut u64,
 ) -> Option<f64> {
@@ -302,8 +302,8 @@ fn bracket(e: f64, grid: &[f64]) -> (usize, f64) {
 /// 1. bound or free, with probability f (sigma_el,b + sigma_inel,b) over the
 ///    elastic cross section, only when the bound fraction f is below 1;
 /// 2. the upper of the two table temperatures with probability equal to its
-///    blend weight, only when the material sits between two (decision 2 of
-///    #263: the cross sections blend, the distribution is one table's);
+///    blend weight, only when the material sits between two (the
+///    cross sections blend, the distribution is one table's);
 /// 3. elastic or inelastic in proportion to that table's cross sections, only
 ///    when the table has an elastic part;
 /// 4. coherent or incoherent in proportion, only for mixed elastic.

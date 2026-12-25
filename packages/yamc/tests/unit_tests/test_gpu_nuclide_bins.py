@@ -117,7 +117,7 @@ def test_cpu_nuclide_bins_add_up_to_the_material(estimator):
 
 
 def test_cpu_estimators_agree_per_nuclide():
-    """The collision estimator used to put the whole material's rate into the
+    """The collision estimator must not put the whole material's rate into the
     first nuclide's bin and nothing into the others."""
     n_nuc = len(NUCLIDES) + 1
     out = {}

@@ -4,7 +4,7 @@ def test_read_li6_nuclide_new_format():
     nuc1 = Nuclide('Li6')
     nuc1.read_nuclear_data('tests/Li6.arrow')
     assert nuc1.atomic_symbol == "Li"
-    assert nuc1.atomic_number == 3  # Using the field from the new format
+    assert nuc1.atomic_number == 3
     assert nuc1.mass_number == 6
     
     # Check that the incident particle is correctly loaded

@@ -1,12 +1,12 @@
 """Transport parity for the ``box.arrow`` mesh fixture.
 
-Before this, ``box.arrow`` was never transported through. Its only references
-were the Arrow loader unit tests in ``crates/yamt/src/io/arrow.rs`` and the
-graveyard triangle-count and bounding-box checks in
+The other users of ``box.arrow`` are the Arrow loader unit tests in
+``crates/yamt/src/io/arrow.rs`` and the graveyard triangle-count and
+bounding-box checks in
 ``packages/yamc/tests/unit_tests/test_vacuum_boundary.py``: all of them
 assert that the file parses and that adding a vacuum boundary appends twelve
 triangles, none of them that a particle tracked through the mesh ends up in
-the right place.
+the right place. That is what this test checks.
 
 The fixture is an exact axis-aligned unit cube centred on the origin with a
 single ``mat:water`` volume, so a pure-CSG twin built from six planes is the

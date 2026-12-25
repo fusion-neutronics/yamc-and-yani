@@ -153,7 +153,7 @@ def test_tets_of_a_cone_are_conformal(shape, target_edge_length):
     """The side of a cone is made of planar quads, where the carve leaves tets
     of no volume between the surface's diagonal and the interior's. Dropped,
     they left holes, so faces inside the cone bounded its tets; they are
-    flipped out instead (issue #29)."""
+    flipped out instead."""
     assembly = cq.Assembly()
     assembly.add(cq.Workplane("XY").add(shape), name="cone")
     iron = yamc.Material(composition={"Fe56": 1.0}, density=7.8)

@@ -636,7 +636,7 @@ fn run(model: &mut Model, n: usize) {
         .expect("transport run");
 }
 
-/// The highest-value test from the issue: a hybrid model (mesh cube in a
+/// A hybrid model (mesh cube in a
 /// CSG sphere) against a pure-CSG twin of the identical configuration
 /// (the two-region fixture is an exact axis-aligned cube, so the twin is
 /// exact). Per-region and total flux must agree within statistics (a

@@ -1,16 +1,16 @@
 //! A collision-estimator photon heating score must apply an energy function
 //! as a WEIGHT, not merely as a gate.
 //!
-//! The analog photon-heat arm of `score_collision` used to return the deposited
-//! eV straight through, so an `EnergyFunctionFilter` on such a tally dropped
-//! out-of-range collisions (the gate) but never scaled the ones it kept (the
-//! weight). The track-length arm applied both, so the same tally answered
+//! If the analog photon-heat arm of `score_collision` returned the deposited eV
+//! straight through, an `EnergyFunctionFilter` on such a tally would drop
+//! out-of-range collisions (the gate) but never scale the ones it keeps (the
+//! weight). The track-length arm applies both, so the same tally would answer
 //! differently based only on the estimator.
 //!
-//! The fix separates the two factors that were previously fused into
-//! `base_weight`: `weight / Sigma_t`, which converts a collision into a
-//! track-length equivalent and must NOT touch an already-deposited eV value, and
-//! `f(E)`, the user's response function, which applies to every score.
+//! Two factors are kept apart: `weight / Sigma_t`, which converts a collision
+//! into a track-length equivalent and must NOT touch an already-deposited eV
+//! value, and `f(E)`, the user's response function, which applies to every
+//! score.
 //!
 //! These tests drive `score_collision` directly. `total_xs = 0` with a
 //! `photon_heat_score_ev` is exactly how `transport/mod.rs:720` dispatches the
@@ -81,7 +81,7 @@ fn score_analog_heat(tally: &Tally, energy: f64) -> f64 {
 }
 
 /// A flat response of `c` must scale the deposit by exactly `c`. This is the
-/// core of the fix and does not depend on the interpolation scheme at all.
+/// core of the rule and does not depend on the interpolation scheme at all.
 #[test]
 fn a_flat_energy_function_scales_the_deposit_exactly() {
     for c in [0.5_f64, 2.0, 137.0] {
@@ -143,8 +143,8 @@ fn the_deposit_does_not_take_the_flux_factor() {
     );
 }
 
-/// Out of the table's range the whole event is still dropped. The gate was the
-/// one half of this that already worked, and it must survive the fix.
+/// Out of the table's range the whole event is still dropped. The gate applies
+/// as well as the weight.
 #[test]
 fn out_of_range_still_drops_the_event() {
     let tally = heating_tally(vec![sloped_table()]);

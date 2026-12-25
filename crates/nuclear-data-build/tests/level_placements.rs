@@ -1,5 +1,5 @@
 //! Every excited product level a branching library gives, placed against
-//! every decay library a run can be given, and checked (yamc-and-yani #278).
+//! every decay library a run can be given, and checked.
 //!
 //! Seven libraries write isomeric branching (ENDF/B-VIII.1, JEFF-4.0,
 //! JENDL-5.0, FENDL-3.2d, IRDFF-II, TENDL-2025 and TENDL-2017) and five carry

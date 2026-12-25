@@ -4,10 +4,9 @@
 //! yamc's CPU transport stores per-nuclide cross-section tables as
 //! `(energy_grid, xs_values)` pairs. For a particle at energy `E`, the
 //! collision sampling step reads `Σ(E) = interp(energy_grid, xs_values,
-//! E)` and uses it as the sampling rate for the next free flight. Phase
-//! B of the GPU port is moving that lookup onto the device. This module
-//! is the kernel itself; wiring it into a Σ-driven distance-to-collision
-//! kernel is the next sub-branch.
+//! E)` and uses it as the sampling rate for the next free flight. This
+//! module is that lookup as a device kernel; `transport_step.rs` wires it
+//! into a Σ-driven distance-to-collision kernel.
 //!
 //! # Algorithm
 //!

@@ -403,7 +403,7 @@ impl PySurface {
 
     /// The below (negative-sense) half-space of this surface, as a `Region`:
     /// points where `surface.evaluate(p) < 0` (inside a sphere/cylinder, below a
-    /// plane). Combine with `&`/`|`/`~`. (Replaces the old unary `-surface`.)
+    /// plane). Combine with `&`/`|`/`~`.
     #[getter]
     fn below(slf: PyRef<'_, Self>) -> PyResult<crate::geometry::PyRegion> {
         use crate::geometry::{PyRegion, PyRegionExpr};
@@ -418,7 +418,7 @@ impl PySurface {
 
     /// The above (positive-sense) half-space of this surface, as a `Region`:
     /// points where `surface.evaluate(p) > 0` (outside a sphere/cylinder, above a
-    /// plane). Combine with `&`/`|`/`~`. (Replaces the old unary `+surface`.)
+    /// plane). Combine with `&`/`|`/`~`.
     #[getter]
     fn above(slf: PyRef<'_, Self>) -> PyResult<crate::geometry::PyRegion> {
         use crate::geometry::{PyRegion, PyRegionExpr};

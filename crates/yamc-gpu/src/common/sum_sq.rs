@@ -6,7 +6,7 @@
 //! quanta, then its fractions in units of `2^-64` quanta. Holding the
 //! fraction keeps a square that is a small part of one quantum (a flux score
 //! below about `7e-4` cm at the default scale) from rounding to zero, which
-//! understated the errors of bins scored by short tracks (#95).
+//! understated the errors of bins scored by short tracks.
 
 use cubecl::prelude::*;
 

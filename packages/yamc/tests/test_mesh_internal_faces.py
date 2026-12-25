@@ -1,12 +1,11 @@
-"""A mesh solid cut into parts by internal faces (issues #517 and #533).
+"""A mesh solid cut into parts by internal faces.
 
 An internal face is a surface with the same volume on both sides (``[v, v]``
 in ``surface_volumes``), as a mesh from another writer can have. The 30 cm
 cube here is one volume in 27 cells. From its centre cell every test ray of
-point location met an internal face first, so every particle born there was
-lost, and a CSG cell refused the cube as a fill, as not watertight. Now
-neither happens, and the flux is that of the same cube without the internal
-faces.
+point location meets an internal face first. Particles born there must not
+be lost, a CSG cell must not refuse the cube as a fill, as not watertight,
+and the flux must be that of the same cube without the internal faces.
 """
 import os
 import tempfile

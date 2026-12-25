@@ -586,7 +586,7 @@ fn unreached_suggestion(report: &crate::model::DeGVRReport) -> &'static str {
 /// `Model::generate_weight_windows_by_density_ramp`) stopped on its time or
 /// histories before every credited tally's bins reached
 /// [`crate::model::WINDOW_MESH_IMPORTANCE_TARGET`]. Every later step starts
-/// from its windows, carried up. On the full-density tokamak of #196, a
+/// from its windows, carried up. On the full-density tokamak benchmark, a
 /// 30-minute generation stopped there at 0.036 and its windows read the
 /// neutron dose 4x low (two seeds), while the runs' own statistics looked
 /// sound. 1- and 2-hour generations reached the target and agreed.
@@ -2685,7 +2685,7 @@ mod tests {
     #[test]
     fn density_ramp_cut_short_flags_a_first_generation_short_of_its_target() {
         use crate::model::StopReason::{ConvergenceTargets, MaxRuntime, TotalParticles};
-        // The tokamak's 30-minute generation of #196: the first step stopped
+        // The tokamak benchmark's 30-minute generation: the first step stopped
         // on time with its worst tally at 0.0356.
         let f = density_ramp_cut_short(
             &ramp_report(MaxRuntime, &[0.0356, 0.02]),

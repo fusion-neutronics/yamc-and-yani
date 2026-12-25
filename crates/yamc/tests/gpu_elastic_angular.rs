@@ -1,40 +1,24 @@
-//! GPU elastic angular distribution regression test.
+//! GPU elastic angular distribution test.
 //!
-//! Pre-fix: the GPU kernel hardcoded `mu_cm = 1.0 - 2.0 * xi3` for
-//! every elastic collision (isotropic in the centre-of-mass frame),
-//! ignoring the tabulated MT 2 angular distribution every nuclide
-//! library carries. ENDF elastic at MeV is heavily forward-peaked
-//! for heavy targets (Pb, Ac, U, …); replacing real anisotropy with
-//! isotropic gives too many particles a back-scatter, inflating
-//! their residence time in the cell and biasing flux / (n,γ)
-//! tallies. The bias is severe on large heavy-Z spheres because it
-//! compounds over many elastic collisions:
+//! The GPU kernel must sample the tabulated MT 2 angular distribution every
+//! nuclide library carries. ENDF elastic at MeV is heavily forward-peaked for
+//! heavy targets (Pb, Ac, U, …). Making it isotropic in the centre-of-mass
+//! frame (`mu_cm = 1.0 - 2.0 * xi3`) gives too many particles a back-scatter,
+//! inflating their residence time in the cell and biasing flux / (n,γ) tallies.
+//! The bias is severe on large heavy-Z spheres because it compounds over many
+//! elastic collisions: on an r=20 cm Pb208 sphere with a 14 MeV source,
+//! isotropic elastic gives GPU/CPU flux = 18.5×.
 //!
-//! ```text
-//!   r=20 cm Pb208 sphere, 14 MeV source: GPU/CPU flux = 18.5×  (pre-fix)
-//!                                              = ~1.0    (post-fix)
-//! ```
+//! This test runs the same model on CPU and GPU and asserts the GPU/CPU flux
+//! ratio is closer to 1 than isotropic elastic would allow, at two radii:
 //!
-//! This test runs the same model on CPU and GPU and asserts the
-//! GPU/CPU flux ratio is closer to 1 than the pre-fix isotropic-
-//! elastic mode would allow. We test two radii:
+//! - **r = 1 cm** -- near-streaming case (~1 collision per particle). Isotropic
+//!   vs forward-peaked mu barely differs here. Asserts ratio ∈ [0.7, 1.3]
+//!   (tight, mostly Monte-Carlo noise).
 //!
-//! - **r = 1 cm** -- near-streaming case (~1 collision per particle).
-//!   Even pre-fix, isotropic vs forward-peaked mu barely differs.
-//!   Asserts ratio ∈ [0.7, 1.3] (tight, mostly Monte-Carlo noise).
-//!
-//! - **r = 20 cm** -- pre-fix this hit GPU/CPU = 18.5× (catastrophic
-//!   compounding over ~9–10 elastic collisions per particle). Post-
-//!   fix the residual gap drops to ~10× because there are still
-//!   other physics gaps on the GPU side that compound at large
-//!   radii (free-gas thermal, MT 91 continuum E_out fallback,
-//!   …). Asserts ratio < 12 -- the elastic angular fix alone must
-//!   account for at least the catastrophic part of the pre-fix
-//!   error.
-//!
-//! The remaining gap at r = 20 cm is its own follow-up work; this
-//! test guards against the elastic angular sampler regressing back
-//! to isotropic.
+//! - **r = 20 cm** -- ~9–10 elastic collisions per particle, over which
+//!   isotropic elastic compounds to 18.5×. Asserts ratio < 12, which guards
+//!   against the elastic angular sampler falling back to isotropic.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
@@ -134,9 +118,8 @@ fn gpu_elastic_angular_pb208_sphere_matches_cpu() {
         return;
     }
 
-    // Small radius: tight bound -- pre-fix this was already close
-    // to 1.0, but a regression that broke elastic kinematics
-    // entirely would still show up here.
+    // Small radius: tight bound. Isotropic elastic is already close to 1.0
+    // here, but broken elastic kinematics would still show up.
     let (cpu_s, gpu_s) = run_pair(1.0);
     let r_small = gpu_s / cpu_s;
     eprintln!("Pb208 r= 1.0 (small): CPU = {cpu_s:.4e}  GPU = {gpu_s:.4e}  GPU/CPU = {r_small:.3}");
@@ -145,13 +128,9 @@ fn gpu_elastic_angular_pb208_sphere_matches_cpu() {
         "Pb208 r=1 GPU/CPU flux ratio {r_small:.3} out of [0.7, 1.3]"
     );
 
-    // Large radius: pre-fix isotropic-elastic gave 18.5× CPU. The
-    // tabulated CDF sample on its own brings that down to ~10× --
-    // the residual is other physics gaps (free-gas thermal,
-    // continuum E_out fallback) that compound at large radii.
-    // Bound at 12× lets the elastic angular fix's contribution be
-    // the catastrophic-part guard while leaving room for the
-    // residual physics to be its own follow-up.
+    // Large radius: isotropic elastic gives 18.5× CPU, which the 12× bound
+    // rules out while leaving room for other physics differences that compound
+    // at large radii.
     let (cpu_l, gpu_l) = run_pair(20.0);
     let r_large = gpu_l / cpu_l;
     eprintln!("Pb208 r=20.0 (large): CPU = {cpu_l:.4e}  GPU = {gpu_l:.4e}  GPU/CPU = {r_large:.3}");

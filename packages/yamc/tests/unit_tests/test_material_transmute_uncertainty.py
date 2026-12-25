@@ -13,10 +13,11 @@ contract a Python caller actually meets:
 
 The fixtures are fetched without ``covariance.arrow``, which is what makes them
 the right data for the second case. They are links into (on Windows, copies of)
-the download cache, though, which other tests fill with covariance now that the
+the download cache, though, which other tests fill with covariance, since the
 published data carries it, so this module reads a private mirror of them
 without any ``covariance.arrow``. The shared files are left alone: moving them
-aside raced other pytest-xdist workers running this module or reading them.
+aside would race other pytest-xdist workers running this module or reading
+them.
 """
 
 import os
@@ -129,7 +130,7 @@ def test_without_the_option_there_is_no_uncertainty_to_read():
 
 
 def test_the_default_signature_is_unchanged():
-    """A positional-schedule call still works, so nothing existing breaks."""
+    """A positional-schedule call works."""
     iron = _iron()
     results = iron.transmute(_schedule())
     assert results.num_steps == 2

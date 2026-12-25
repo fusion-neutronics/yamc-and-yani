@@ -2,13 +2,10 @@
 //! present.
 //!
 //! `nuclide` answers "can this machine run that case", and a directory the
-//! loader refuses cannot. The refusal is real: the 2026-09-18 republish moved
-//! the libraries to format 2, `read_nuclide_from_arrow` rejects a format-1
-//! directory outright ("Data published before the energy grids moved to
-//! energy.arrow"), and any entry the fetch script does not refresh stays at
-//! format 1. A test written to skip on an absent nuclide then panics instead.
-//! `gpu_mixed_fissile_yield` and `gpu_survival_fissile_scheme` both did on a
-//! developer box carrying a pre-republish U235.
+//! loader refuses cannot. The refusal is real: when the libraries move to
+//! a new format, `read_nuclide_from_arrow` rejects a directory in an unread one
+//! outright, and any entry the fetch script does not refresh stays as it was. A
+//! test written to skip on an absent nuclide then panics instead.
 //!
 //! Same shape as the activation-scope case in `transport_scope.rs`: the
 //! directory is there, so a bare `is_dir` says yes, and the loader is the one

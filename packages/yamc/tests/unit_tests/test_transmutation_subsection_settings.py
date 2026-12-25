@@ -3,12 +3,12 @@ three spellings.
 
 Both take a library keyword or a path, and both can be turned off for a
 calculation that genuinely has no reaction rates or no fissioning nuclide.
-That is one state more than ``Optional[str]`` can carry, and for a while
-``None`` was spelling "off" -- so clearing the setting, the obvious way to put
-it back, silently dropped the subsection and the solve returned no activation
-products at all. ``None`` unsets (there is no default library, so a
-calculation that reads an unset one is refused); ``False`` turns off. Each
-reads back as it was assigned.
+That is one state more than ``Optional[str]`` can carry. Were ``None`` to
+spell "off", clearing the setting, the obvious way to put it back, would
+silently drop the subsection and the solve return no activation products at
+all. So ``None`` unsets (there is no default library, so a calculation that
+reads an unset one is refused); ``False`` turns off. Each reads back as it was
+assigned.
 """
 
 import pytest

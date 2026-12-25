@@ -6,9 +6,10 @@
 //! `E_out = E_max * x / (x + y)`, where `x` is a Maxwell sample, `y` is a
 //! per-`n_bodies` analytic draw, and `E_max` is the kinematically-available
 //! band `(A_p - 1)/A_p * (m_t/(m_t+1) * E_in + Q)`. `mu` is isotropic in the CM
-//! frame (NBPS provides no angular table), so it overrides any slice-B angular
-//! sample. This is the kernel's `eout_kind == EOUT_KIND_NBODY_PHASE_SPACE (5)`
-//! branch, faithful to `yamc_physics::gpu::flat::nbody_phase_space`.
+//! frame (NBPS provides no angular table), so it overrides any per-MT
+//! angular-table sample. This is the kernel's `eout_kind ==
+//! EOUT_KIND_NBODY_PHASE_SPACE (5)` branch, faithful to
+//! `yamc_physics::gpu::flat::nbody_phase_space`.
 //!
 //! RNG draw order (preserved exactly from the inline kernel):
 //!   1. Maxwell `x` sample: 3 uniforms (the third feeds `cos(pi/2 * xr3)`),
@@ -153,14 +154,15 @@ pub fn sample_nbody_phase_space(
                     e_valid = 1u32;
                 }
 
-                // Mu is isotropic for NBPS: override slice-B sample. Drawn
-                // ONLY when the energy denominator `x + y > 0`, matching the
-                // flat twin `yamc_physics::gpu::flat::nbody_phase_space`,
-                // which returns `None` (no mu draw) for the degenerate
-                // `x + y <= 0` case. With the PCG's `(0, 1)`
-                // uniforms `x_m` is a strictly positive sum of `-ln(xi)`
-                // terms, so this branch is always taken in practice; the
-                // guard keeps the kernel and twin bit-identical regardless.
+                // Mu is isotropic for NBPS: override the per-MT
+                // angular-table sample. Drawn ONLY when the energy
+                // denominator `x + y > 0`, matching the flat twin
+                // `yamc_physics::gpu::flat::nbody_phase_space`, which
+                // returns `None` (no mu draw) for the degenerate `x + y <=
+                // 0` case. With the PCG's `(0, 1)` uniforms `x_m` is a
+                // strictly positive sum of `-ln(xi)` terms, so this branch
+                // is always taken in practice; the guard keeps the kernel
+                // and twin bit-identical regardless.
                 let d_mu = crate::common::pcg32::draw_uniform(state);
                 state = d_mu.state;
                 let xi_nb_mu = d_mu.xi;

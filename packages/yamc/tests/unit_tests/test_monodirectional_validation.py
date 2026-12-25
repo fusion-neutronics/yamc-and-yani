@@ -1,11 +1,11 @@
 """A monodirectional source direction that points nowhere is refused when it
 is made, with a ValueError that says why.
 
-The zero vector used to reach a Rust panic (``PanicException``, which is not
-an ``Exception``), and a NaN or infinite component was kept and surfaced
-mid-transport as "Maximum lost particles exceeded". A vector too large to
-square became the zero direction, and one too small to square was called the
-zero vector.
+The zero vector must not reach a Rust panic (``PanicException``, which is
+not an ``Exception``), and a NaN or infinite component must not be kept and
+surface mid-transport as "Maximum lost particles exceeded". A vector too
+large to square must not become the zero direction, nor one too small to
+square be called the zero vector.
 """
 
 import math

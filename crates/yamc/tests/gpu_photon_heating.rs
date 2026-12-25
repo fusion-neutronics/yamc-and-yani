@@ -157,8 +157,8 @@ fn gpu_photon_heating_fe_sphere_matches_cpu() {
     // Both sides score from the same heating / KERMA table, so the
     // ratio is bounded by MC noise plus the transport approximations
     // (Kahn vs incoherent-form-factor Compton, secondary cascade
-    // ordering). The heating tally must be clearly non-zero -- the
-    // pre-fix kernel returned a flat 0 for the HEATING MT.
+    // ordering). The heating tally must be clearly non-zero: a kernel that does
+    // not score the HEATING MT returns a flat 0.
     assert!(
         cpu_heat_v > 0.0 && gpu_heat_v > 0.0,
         "photon heating must be non-zero on both paths (CPU = {cpu_heat_v:.4e}, GPU = {gpu_heat_v:.4e})"

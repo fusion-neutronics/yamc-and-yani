@@ -653,7 +653,7 @@ def test_geometry_slice_data_edges():
 
 
 def test_geometry_slice_data_tuple_compat():
-    """Tuple unpacking still works for backward compatibility."""
+    """The slice unpacks as a (cell_ids, material_ids) tuple."""
     surf = yamc.Sphere(x0=0, y0=0, z0=0, radius=2, surface_id=1, boundary="vacuum")
     mat = yamc.Material(composition={"H": 1.0}, density=1.0, id=1)
     cell = yamc.Cell(id=1, region=surf.below, material=mat)

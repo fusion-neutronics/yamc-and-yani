@@ -4,7 +4,7 @@ The yamc and yani half of the V&V: the code that builds each benchmark model in
 yamc or yani and runs it. Everything else, the model specs, grading
 bands, OpenMC and FISPACT-II results, measurements and the `vv` package, lives
 in [yamc-and-yani-verification-and-validation](https://github.com/fusion-energy/yamc-and-yani-verification-and-validation),
-pinned here by `TAG` in `benchmarks.py`. The plan is #106.
+pinned here by `TAG` in `benchmarks.py`.
 
 This folder is in no wheel and no docs build.
 

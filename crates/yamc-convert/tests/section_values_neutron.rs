@@ -324,9 +324,7 @@ fn nuclide_columns_are_the_parsed_tables_own_numbers() {
 /// `atomic_weight_ratio` and leaves `data.energy` empty
 /// (crates/endf/src/incident_neutron.rs:41-43, :106-119).
 ///
-/// This doc comment used to claim the test was also "the only hermetic case
-/// that separates temperatures from energy_temperatures". It separates
-/// nothing: on this route BOTH lists are empty, so swapping the two
+/// It does not separate temperatures from energy_temperatures: on this route BOTH lists are empty, so swapping the two
 /// `string_list` arguments at nuclide.rs:65 and :67 leaves every assertion
 /// here true. That separation is done by
 /// `constructed_two_temperature_nuclide_separates_the_two_temperature_columns`.
@@ -445,9 +443,9 @@ fn urr_columns_are_the_parsed_probability_tables_in_c_order() {
 
     // The loader defaults n_params to 6 when this list is short
     // (nuclide_arrow.rs:1862-1866), so a dropped axis is absorbed silently.
-    // The three shape identities that used to follow (shape[1] == 6,
-    // shape[0] == energy.len(), and the flat length as the product) all follow
-    // from the two literals pinned here and above, so they are gone.
+    // The shape identities (shape[1] == 6, shape[0] == energy.len(), and the
+    // flat length as the product) all follow from the two literals pinned here
+    // and above, so they are not asserted.
     let shape = i32_list(&batch, "table_shape", 0);
     assert_i32_slice_eq("table_shape", &shape, &[4, 6, 3]);
     assert_eq!(
@@ -671,7 +669,7 @@ fn reaction_flags_are_the_parsed_reactions_own_flags() {
     // changing the literal changes
     // the arithmetic of every row above it.
     //
-    // One of the three is no longer only a pin:
+    // One of the three is more than a pin:
     // `constructed_synthesized_rows_are_redundant_so_the_rest_sum_to_the_total`
     // checks `redundant` against the rule a consumer applies to it rather than
     // against a copy of the literal. `Q_value` and `center_of_mass` are still
@@ -756,10 +754,9 @@ fn reaction_cross_sections_are_the_parsed_curves_unshifted() {
 /// Every number compared below comes out of the written file, so what this
 /// establishes is internal consistency: each synthesized row is the sum of the
 /// rows beside it in the summation order stated below, and each one starts
-/// where the fixture says it starts. A comparison of written MT 2 plus written
-/// MT 3 against written MT 1 at 1e-6 relative used to sit here and has been
-/// removed: MT 3 is pinned EXACTLY against those same partial rows a few lines
-/// above, so that assertion could only ever fail on a property of the
+/// where the fixture says it starts. Written MT 2 plus written MT 3 is not
+/// compared against written MT 1: MT 3 is pinned EXACTLY against those same
+/// partial rows, so that assertion could only ever fail on a property of the
 /// evaluation's own seven digit ACE columns, never on a converter defect.
 ///
 /// Two of the five synthesized MTs are not reached here at all. Li6 carries its

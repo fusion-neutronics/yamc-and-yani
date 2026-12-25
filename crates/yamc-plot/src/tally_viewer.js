@@ -464,11 +464,10 @@ function fitCanvas() {
   if (dispH < 10) dispH = 10;
   canvas.style.width = dispW + 'px';
   canvas.style.height = dispH + 'px';
-  // Left-align next to the controls sidebar. Used to push the canvas
-  // flush against the right-side colorbar -- looked tidy on narrow
-  // windows but on a wide screen left a big gray strip between
-  // controls and plot. Empty space now sits between canvas and
-  // colorbar instead.
+  // Left-align next to the controls sidebar. Pushing the canvas flush
+  // against the right-side colorbar looks tidy on narrow windows but on a
+  // wide screen leaves a big gray strip between controls and plot. Empty
+  // space sits between canvas and colorbar instead.
   const canvasLeft = padLeft + 'px';
   const canvasTop = ((ch - padBottom - dispH) / 2) + 'px';
   canvas.style.left = canvasLeft;

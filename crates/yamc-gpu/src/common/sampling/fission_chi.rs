@@ -17,17 +17,16 @@
 //!   - else / fall-through: Watt (Law 11) rejection (`watt_fission_draw`),
 //!     mirroring `sample_watt_spectrum_params`.
 //!
-//! This is the exact per-progeny chi-energy logic that previously lived inline
-//! in the neutron transport kernel's fission branch. Extracting it lets the
-//! fission-bank path call it once per fission progeny (the continuing walk plus
-//! the `N - 1` banked secondaries), each drawing an independent chi energy from
-//! the same incident energy -- the GPU twin of the CPU
-//! `sample_fission_neutrons` per-neutron product sampling.
+//! This is the per-progeny chi-energy logic of the neutron transport kernel's
+//! fission branch. As a helper, the fission-bank path can call it once per
+//! fission progeny (the continuing walk plus the `N - 1` banked secondaries),
+//! each drawing an independent chi energy from the same incident energy -- the
+//! GPU twin of the CPU `sample_fission_neutrons` per-neutron product sampling.
 //!
-//! The draw ORDER is preserved bit-for-bit from the original inline block, so
-//! the RNG `state` advances identically; the sampled energy flows through the
-//! `ln`/`exp`/`cos` polyfills (in the rejection branches) so it is parity-, not
-//! bit-, exact versus the CPU twin (same convention as `eout_rejection`).
+//! The draw ORDER is that of the CPU twin, so the RNG `state` advances
+//! identically; the sampled energy flows through the `ln`/`exp`/`cos` polyfills
+//! (in the rejection branches) so it is parity-, not bit-, exact versus the CPU
+//! twin (same convention as `eout_rejection`).
 
 use cubecl::prelude::*;
 

@@ -4,7 +4,7 @@
 JENDL-5 and JEFF-4.0 give H1's capture photon as MF=6 LAW=2, a two-body
 photon of energy AWP shifted by awr/(awr+1) of the incident energy, at incident
 energies up to 200 MeV. NJOY's ACER writes that with zero probability from
-0.0253 eV up (issue #101): above 100 MeV the 11-character fields of its
+0.0253 eV up: above 100 MeV the 11-character fields of its
 intermediate tape round the shifted energy to 100 eV, so its union of lines
 gains a second one 48 eV below, and no record's line matches the union after
 that. This reproduces it: the same 155 incident energies (ten below thermal,

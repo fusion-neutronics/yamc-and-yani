@@ -1,12 +1,12 @@
 //! A self-shielded rate follows the composition the irradiation leaves.
 //!
 //! The shielding mixture is the composition, so a shielded rate changes as
-//! the irradiation changes what the material is made of. A shielded case used
-//! to be collapsed once, at the starting composition, and every step reused
-//! that collapse: splitting the timeline then changed nothing, and the answer
-//! held to the starting composition's rates. Each step now collapses at the
-//! composition it starts from, and its uncertainty replicas and its energy
-//! breakdown read that collapse.
+//! the irradiation changes what the material is made of. Collapsing a
+//! shielded case once, at the starting composition, and reusing that collapse
+//! for every step would make splitting the timeline change nothing, and would
+//! hold the answer to the starting composition's rates. Each step collapses
+//! at the composition it starts from, and its uncertainty replicas and its
+//! energy breakdown read that collapse.
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 

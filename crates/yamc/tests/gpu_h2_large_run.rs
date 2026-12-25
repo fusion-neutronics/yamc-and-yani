@@ -1,23 +1,17 @@
-//! Regression test: large GPU runs on a heavy-scattering nuclide must
-//! not lose the device.
+//! Large GPU runs on a heavy-scattering nuclide must not lose the device.
 //!
-//! The GPU path splits `total_particles` into equal per-dispatch batches. The
-//! original schedule was always `total / 10`, so the particle count in a SINGLE
-//! kernel launch grew without bound as `total_particles` rose. On the lightest,
-//! least-absorbing scatterer (deuterium) a neutron undergoes very many
-//! collisions before it leaks, so each thread runs a long inner loop; once a
-//! launch reached ~200k particles (2M histories at total/10) the dispatch ran
-//! long enough to trip the GPU watchdog (TDR). The device was then lost,
-//! surfacing as an *uncatchable* `BufferAsyncError` panic on buffer readback
-//! (it unwinds through a background wgpu thread, so it cannot be caught at the
-//! `run_on_gpu` Result boundary -- it aborts the run).
+//! On the lightest, least-absorbing scatterer (deuterium) a neutron undergoes
+//! very many collisions before it leaks, so each thread runs a long inner loop.
+//! A launch of ~200k particles in a single dispatch runs long enough to trip
+//! the GPU watchdog (TDR). The device is then lost, surfacing as an
+//! *uncatchable* `BufferAsyncError` panic on buffer readback (it unwinds
+//! through a background wgpu thread, so it cannot be caught at the `run_on_gpu`
+//! Result boundary -- it aborts the run).
 //!
-//! The fix caps per-dispatch particles at a watchdog-safe size, so 2M histories
-//! now run as more launches of a proven-safe size. This test runs the
-//! previously-crashing scenario (a thick H2 sphere, 2M histories) and asserts
-//! the run completes with finite, positive flux. Pre-fix this aborted; the unit
-//! tests in `model.rs` (`particles_per_chunk_caps_gpu_dispatch_size`) guard the
-//! mechanism in CI where no GPU is present.
+//! The particle count of a launch is therefore capped instead of growing with
+//! `total_particles`, so 2M histories run as more launches of a safe size. This
+//! test runs a thick H2 sphere with 2M histories and asserts the run completes
+//! with finite, positive flux.
 //!
 //! Self-skips without an f64 GPU adapter or the cached H2 data.
 
@@ -55,8 +49,8 @@ fn gpu_h2_two_million_histories_does_not_lose_device() {
     }
 
     // A thick deuterium sphere: low absorption + large elastic xs => many
-    // collisions per history => the long-running kernel that lost the device
-    // pre-fix once a single launch held ~200k particles.
+    // collisions per history => the long-running kernel that loses the device
+    // once a single dispatch holds ~200k particles.
     let sphere = Surface {
         surface_id: Some(1),
         kind: SurfaceKind::Sphere {
@@ -96,8 +90,8 @@ fn gpu_h2_two_million_histories_does_not_lose_device() {
     tally.reset_accumulation();
     let tally = Arc::new(tally);
 
-    // 2M histories: pre-fix this dispatched 200k/launch (total/10) and lost the
-    // device; post-fix it caps at 100k/launch (20 launches).
+    // 2M histories: 20 launches at the 100k/launch cap. A tenth of the total
+    // per launch would be 200k, which loses the device.
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
     model.verbose = Verbose::silent();
     model.gpu_max_steps_per_particle = 20_000;

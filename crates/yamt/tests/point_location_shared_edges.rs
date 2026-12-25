@@ -1,5 +1,5 @@
 //! Point location when a parity ray runs through, or within round-off of, an
-//! edge or vertex that facets share (issue #502).
+//! edge or vertex that facets share.
 //!
 //! Parity counts the facets a ray from the point crosses. Facets that share
 //! an edge or vertex each decide alone whether a ray through it meets them,
@@ -70,7 +70,7 @@ fn push_torus(
 
 /// Two nested tori, minor radii 150 and 165 cm on a 24 x 120 grid, as an
 /// imprinted mesh: volume 0 is inside the inner torus, volume 1 between the
-/// two. As in the stellarator layers of #502, the zeta = 0 grid line of both
+/// two. The zeta = 0 grid line of both
 /// lies in the plane y = 0, and theta = pi / 2 is a grid angle, so the
 /// vertices (600, 0, 150) and (600, 0, 165) are straight above (600, 0, 0).
 fn nested_tori() -> MeshGeometry {
@@ -95,12 +95,12 @@ fn a_point_just_off_a_symmetry_plane_is_put_in_the_volume_it_is_in() {
     // Where yamc reads the cell of a particle born at (600, 0, 0): 1e-10 cm
     // along its flight. With a small y component of flight the point is
     // 1e-11 to 1e-16 cm off the plane y = 0, and a ray along +z from it runs
-    // that close to the edges along the zeta = 0 grid line, and within
-    // 1e-10 cm of the vertices on it. Parity first counted along +z, and that
-    // ray slipped between the facets of the inner torus at 64 of these
-    // points, which were then put between the tori. The rays now cast from
-    // them keep clear of those edges, and an edge a ray does run that close
-    // to is passed over (see the parity tests in point_in_volume.rs).
+    // that close to the edges along the zeta = 0 grid line, and within 1e-10
+    // cm of the vertices on it. Parity counted along +z would put 64 of these
+    // points between the tori, that ray slipping between the facets of the
+    // inner torus. The rays cast from them keep clear of those edges, and an
+    // edge a ray does run that close to is passed over (see the parity tests
+    // in point_in_volume.rs).
     let geom = nested_tori();
     let mut points = Vec::new();
     for k in 11..=16 {
@@ -298,10 +298,10 @@ fn two_boxes(axis: usize) -> MeshGeometry {
 #[test]
 fn a_point_a_hair_off_a_shared_face_is_put_on_its_side_of_it() {
     // Where a particle born on the face is read, 1e-10 cm along its flight:
-    // closer to the face than that when the flight is not square to it. A
-    // ray from A crossing the face that close used to be passed over, so A
-    // did not claim the point, and B, whose bounding box it is outside, was
-    // never asked: the point was put in the implicit complement.
+    // closer to the face than that when the flight is not square to it.
+    // Were a ray from A crossing the face that close passed over, A would
+    // not claim the point, and B, whose bounding box it is outside, would
+    // never be asked: the point would be put in the implicit complement.
     for axis in 0..3 {
         let geom = two_boxes(axis);
         for gap in [1e-13, 1e-12, 1e-11, 5e-11] {

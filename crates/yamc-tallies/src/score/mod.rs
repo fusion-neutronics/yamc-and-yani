@@ -120,10 +120,10 @@ impl Score {
     ///   (`(σ_component / Σ_t) · weight` per photon collision for each
     ///   of Coherent / Incoherent / Photoelectric / PairProduction).
     ///
-    /// Every score type now supports both estimators; this function
-    /// returns `None` for every variant. It is kept (rather than
-    /// deleted) so future score types start out as `Some(TrackLength)`
-    /// by default until collision support is wired.
+    /// Every score type supports both estimators; this function returns
+    /// `None` for every variant. It is kept (rather than deleted) so future
+    /// score types start out as `Some(TrackLength)` by default until
+    /// collision support is wired.
     pub fn required_estimator(&self) -> Option<Estimator> {
         match self {
             Self::Flux(_) => None,

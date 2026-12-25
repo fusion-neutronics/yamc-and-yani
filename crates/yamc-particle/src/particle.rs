@@ -36,7 +36,7 @@ pub fn surface_id_to_u32(value: Option<usize>) -> u32 {
     }
 }
 
-/// Convert back to `Option<usize>` for code that still uses the old API
+/// Convert back to `Option<usize>` for code that works with an `Option`
 /// (diagnostics, lost-particle records).
 #[inline]
 pub fn cell_index_to_option(value: u32) -> Option<usize> {

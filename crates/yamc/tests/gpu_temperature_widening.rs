@@ -1,12 +1,13 @@
-//! GPU side of the temperature widening: the GPU dispatch skips the CPU's material prep, so it
-//! never picked up the temperature widening that prep does as a side effect.
+//! GPU side of the temperature widening: the GPU dispatch skips the CPU's
+//! material prep, so it has to widen the loaded temperatures itself.
 //!
 //! `read_nuclear_data` narrows the load to the material's temperature at the
 //! time it runs. Relabelling afterwards (`material.temperature = 900`, which is
-//! a Python setter) leaves the label naming reactions that were never parsed in.
-//! `run_internal` recovers via `calculate_macroscopic_xs`; the GPU dispatch does
-//! not run that block, so it reached `extract_material_xs` with the narrow data
-//! and failed with `TemperatureNotLoaded`.
+//! a Python setter) leaves the label naming reactions that were never parsed
+//! in. `run_internal` recovers via `calculate_macroscopic_xs`; the GPU dispatch
+//! does not run that block, so without its own widening it would reach
+//! `extract_material_xs` with the narrow data and fail with
+//! `TemperatureNotLoaded`.
 //!
 //! Needs a multi-temperature nuclide, and no such fixture is committed, so this
 //! self-skips. It needs no GPU: the assertion is on the material state the GPU
@@ -23,13 +24,12 @@ use yamc_source::source::{ParticleSource, Source};
 use yamc_tallies::tally::Tally;
 
 fn h1_cache() -> Option<String> {
-    // Presence is an exists() check: a cache entry is a directory, so this
-    // covers everything the old is_dir() did plus the legacy single-file entry.
+    // A cache entry is a directory; this is `None` when it is absent.
     yamc_test_cache::nuclide("H1")
 }
 
 /// A material relabelled after its data was loaded, i.e. the state the GPU
-/// dispatch used to choke on.
+/// dispatch has to widen.
 fn relabelled(cache: &str) -> Material {
     let mut m = Material::new(
         HashMap::from([("H1".to_string(), 1.0)]),

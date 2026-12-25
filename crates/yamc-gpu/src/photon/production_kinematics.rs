@@ -1,12 +1,12 @@
-//! On-device coupled neutron->photon production kinematics sampling (slice S3).
+//! On-device coupled neutron->photon production kinematics sampling.
 //!
-//! After a neutron collision selects a secondary photon PRODUCT (slice S2,
-//! [`crate::photon::production_select`]), this slice samples that product's
+//! After a neutron collision selects a secondary photon PRODUCT
+//! ([`crate::photon::production_select`]), this module samples that product's
 //! emitted photon **outgoing energy `E_out`** and **scattering cosine `mu`** --
 //! the GPU analogue of the CPU `product.sample(energy_in, rng)` call inside
-//! `yamc_physics::photon::photon_production::sample_secondary_photons`
-//! (lines 60-132). S3 stops at `(E_out, mu)`: the uniform azimuth `phi` and the
-//! `rotate_direction_fast` rotation are kernel-emission work (S4), not here.
+//! `yamc_physics::photon::photon_production::sample_secondary_photons` (lines
+//! 60-132). It stops at `(E_out, mu)`: the uniform azimuth `phi` and the
+//! `rotate_direction_fast` rotation belong to the kernel's emission step.
 //!
 //! # Faithful to the CPU draw order
 //!
@@ -30,7 +30,8 @@
 //!    bracket pick selects `bin in {i, i+1}` ([`pick_energy_bracket`], one
 //!    draw), and the row's tabulated CDF is inverted ([`invert_angle_cdf`], one
 //!    draw when `n_mu >= 2`). `mu` is clamped to `[-1, 1]`.
-//! 2. **Energy.** Dispatched on the product's eout kind (packed by slice S1):
+//! 2. **Energy.** Dispatched on the product's eout kind (packed by
+//!    [`crate::neutron::xs::photon_production`]):
 //!    - `DISCRETE`: closed form, ZERO draws.
 //!      `E_out = primary_flag == 2 ? energy + awr/(awr+1) * E_in : energy`
 //!      (mirrors `EnergyDistribution::DiscretePhoton::sample`).
@@ -48,8 +49,8 @@
 //!
 //! The building blocks ([`pick_energy_bracket`], [`invert_angle_cdf`],
 //! [`sample_continuous_tabular_eout`], [`draw_uniform`]) are the existing,
-//! separately-tested shared helpers -- this slice only sequences them in the
-//! CPU's draw order; it does not reimplement any sampling math.
+//! separately-tested shared helpers -- this module only sequences them in
+//! the CPU's draw order; it does not reimplement any sampling math.
 //!
 //! [`sample_photon_kinematics`]: crate::photon::production_kinematics::sample_photon_kinematics()
 //! [`sample_photon_kinematics_cpu`]: crate::photon::production_kinematics::sample_photon_kinematics_cpu
@@ -79,11 +80,11 @@ pub struct PhotonKin {
 }
 
 /// `#[cube]` photon-kinematics sampler: given a SELECTED photon `product_idx`
-/// (slice S2) and the incident neutron energy `e_in`, sample `(E_out, mu)`.
-/// See the module docs for the exact draw order. `seed` is the incoming PCG-32
-/// state, threaded through every draw; the advanced state is returned so the
-/// caller can keep sampling. The photon-angle rows are read via tight CSR:
-/// a product's incident-energy rows start at the global ae-row
+/// and the incident neutron energy `e_in`, sample `(E_out, mu)`. See the
+/// module docs for the exact draw order. `seed` is the incoming PCG-32 state,
+/// threaded through every draw; the advanced state is returned so the caller
+/// can keep sampling. The photon-angle rows are read via tight CSR: a
+/// product's incident-energy rows start at the global ae-row
 /// `pa_ae_offset[product]`, and each row's mu points start at
 /// `pa_mu_offset[ae_row]` (no `MAX_PHOTON_ANGLE_*` stride). The continuous-
 /// tabular outgoing points are read via the tight CSR `ct_ae_offset` /
@@ -1094,14 +1095,14 @@ mod tests {
         )
     }
 
-    /// The packed S3 photon distribution buffers must reproduce the source
+    /// The packed photon distribution buffers must reproduce the source
     /// nuclide data slot-for-slot: every discrete product carries
     /// kind=DISCRETE with the right line params; every continuous-tabular
-    /// product's eout slot matches the source `ContinuousTabular`
-    /// (energies, per-bin n_x, x, cdf, interp); and every product's packed
-    /// angle row matches the source `AngleDistribution` (energies, n_mu, mu).
-    /// Built on the nuclide's own grid (identity interpolation) so the only
-    /// transform is the documented CDF renormalisation. Skips gracefully if
+    /// product's eout slot matches the source `ContinuousTabular` (energies,
+    /// per-bin n_x, x, cdf, interp); and every product's packed angle row
+    /// matches the source `AngleDistribution` (energies, n_mu, mu). Built on
+    /// the nuclide's own grid (identity interpolation) so the only transform
+    /// is the documented CDF renormalisation. Skips gracefully if
     /// `Fe56.arrow` is absent.
     #[test]
     fn fe56_photon_distribution_buffers_match_cpu() {

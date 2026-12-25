@@ -164,8 +164,8 @@ INJECTED_METHODS: dict[str, list[tuple[str, str]]] = {
         ("plot", _m(
             "plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot",
             "Render an interactive geometry slice plot. See the docs for keyword arguments.")),
-        # `radionuclides` is no longer injected: it is a real #[pymethod] on
-        # PyModel now, so pyo3-stub-gen emits it with its own docstring.
+        # `radionuclides` is not injected: it is a real #[pymethod] on
+        # PyModel, so pyo3-stub-gen emits it with its own docstring.
     ],
     "TallyResult": [
         ("to_xarray", _m(

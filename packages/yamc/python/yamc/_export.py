@@ -35,10 +35,9 @@ def _require_wasm() -> None:
     """Fail with something actionable when the wasm blobs are not there.
 
     They ship in the wheel, so an installed yamc always has them. They are NOT
-    committed to the repository: they used to be, and because
-    ``python-source = "python"`` copies that tree verbatim into the wheel, a
-    hand-built blob put its builder's home directory into every published
-    wheel. CI builds them now, which leaves one gap worth a real message rather
+    committed to the repository: ``python-source = "python"`` copies that tree
+    verbatim into the wheel, so a hand-built blob would put its builder's home
+    directory into every published wheel. CI builds them, which leaves one gap worth a real message rather
     than a bare ``FileNotFoundError`` from ``read_bytes``: a source checkout
     where nobody has built them yet.
     """

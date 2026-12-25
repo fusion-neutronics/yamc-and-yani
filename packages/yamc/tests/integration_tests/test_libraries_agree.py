@@ -4,7 +4,7 @@ Three kinds of check, each aimed at a fault that has happened:
 
 - A library's own sums. The stored MT 3 must be MT 1 less MT 2. A converter
   that summed Li7's breakup levels into MT 33 and then added MT 33 to MT 3
-  beside those levels put Li7's MT 3 22% above it (#301).
+  beside those levels put Li7's MT 3 22% above it.
 - The total transport samples. The uncollided part of a 14.06 MeV beam through
   a slab gives the total the flight distances were drawn with, which must be
   the library's own MT 1. The same double count put it 20% high.

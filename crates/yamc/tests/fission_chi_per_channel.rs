@@ -22,13 +22,13 @@
 //! | 21 | +9.958 MeV | 9.96 MeV | 4.10 MeV |
 //! | 38 | +14.34 MeV | 14.34 MeV | closed |
 //!
-//! The cache this replaced held ONE slot per nuclide, so the run's whole fission
-//! spectrum was whichever channel the first fission event happened to sample,
-//! frozen for every fission after it. When that winner was a high-threshold
-//! channel, every later fission at a lower energy drew from a chi that cannot
-//! produce anything there: `sample_fission_chi_flat` returned `None` 64 times
-//! and the caller fell back to emitting the neutron at its incident energy. The
-//! result depended on which thread reached the first fission.
+//! A cache with ONE slot per nuclide would make the run's whole fission
+//! spectrum whichever channel the first fission event happened to sample,
+//! frozen for every fission after it. If that winner were a high-threshold
+//! channel, every later fission at a lower energy would draw from a chi that
+//! cannot produce anything there: `sample_fission_chi_flat` returns `None` 64
+//! times and the caller falls back to emitting the neutron at its incident
+//! energy. The result would depend on which thread reached the first fission.
 
 use yamc_nuclide::arrow::nuclide_arrow::read_nuclide_from_arrow;
 use yamc_nuclide::nuclide::Nuclide;
@@ -165,10 +165,10 @@ fn open_channels_have_different_spectra() {
     );
 }
 
-/// The bug itself. Touch a high-threshold channel first, then ask for
-/// first-chance fission at an energy only it can serve. The single-slot cache
-/// handed back MT 21's chi, which produces nothing at 1 MeV, and the fission
-/// neutron came out at its incident energy instead.
+/// Touch a high-threshold channel first, then ask for first-chance fission at
+/// an energy only it can serve. A single-slot cache would hand back MT 21's
+/// chi, which produces nothing at 1 MeV, and the fission neutron would come out
+/// at its incident energy instead.
 #[test]
 fn a_high_threshold_channel_does_not_poison_a_low_energy_fission() {
     let Some(n) = load() else { return };

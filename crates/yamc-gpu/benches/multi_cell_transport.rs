@@ -7,8 +7,7 @@
 //!
 //! - `2cells`: two adjacent unit cubes along x with two distinct
 //!   materials. Particles start at (0.5, 0.5, 0.5) heading +x.
-//!   This is the workload the kernel was originally written
-//!   against; cell-finding is trivially fast (BVH or linear).
+//!   Cell-finding is trivially fast here (BVH or linear).
 //!
 //! - `64cells`: 8×8×1 grid of unit cubes spanning [0,8]×[0,8]×[0,1].
 //!   Particles seeded at random positions inside the grid. With

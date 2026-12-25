@@ -1,4 +1,4 @@
-//! Parity regression for the GPU multi-component evaporation sampler.
+//! Parity test for the GPU multi-component evaporation sampler.
 //!
 //! A neutron product may carry several Evaporation sub-distributions gated by
 //! equal `applicability(E_in)` (1/N each). The CPU
@@ -6,24 +6,24 @@
 //! collision; the GPU mirrors this with a per-collision uniform selector over
 //! the components stored in `EvapSlot` (see `EvapSlot::from_evaps` /
 //! `COL_EVAP_N_COMPONENTS`). This test confirms the GPU reproduces the CPU's
-//! outgoing (n,xn) spectrum. Before the multi-component sampler, the GPU
-//! collapsed the mixture to its applicability-dominant curve, biasing Ba140's
-//! (n,2n) continuum by up to 47% (hot/cold mis-shaping; total flux unaffected
-//! since (n,2n) conserves particle count).
+//! outgoing (n,xn) spectrum. Collapsing the mixture to its
+//! applicability-dominant curve instead biases Ba140's (n,2n) continuum by up
+//! to 47% (hot/cold mis-shaping; total flux unaffected since (n,2n) conserves
+//! particle count).
 //!
 //! O17 and Ba140 both carry (n,2n) (MT16) with FRACTIONAL applicability in
 //! endf-b8.1. Ba140's two components have well-separated theta (8.2e5 vs 5.5e5
 //! at 14 MeV) so the mixture is clearly distinct from either curve; O17's two
-//! components are nearly identical, so it was already in band (a useful
-//! null control).
+//! components are nearly identical, so it is in band either way (a useful null
+//! control).
 //!
 //! Ar38 covers the OTHER multi-Evaporation shape: MT91 carries two laws
 //! step-gated by 0/1 applicability WINDOWS (u = 5.9 MeV below 11 MeV
 //! incident, u = 2.2 MeV above). The collapse grid must include the 11 MeV
-//! window edge; before that fix the GPU kept u = 5.9 MeV at 14.06 MeV and
-//! hard-truncated the (n,n') continuum at E_in - 5.9 (V&V broomstick: zero
-//! flux across 8.2--11.9 MeV, reduced chi2 28). Same pattern: Ar36, Na22,
-//! Co58_m1 MT91.
+//! window edge; without it the GPU keeps u = 5.9 MeV at 14.06 MeV and
+//! hard-truncates the (n,n') continuum at E_in - 5.9 (V&V broomstick: zero flux
+//! across 8.2--11.9 MeV, reduced chi2 28). Same pattern: Ar36, Na22, Co58_m1
+//! MT91.
 //!
 //! The probe uses an OPTICALLY THICK sphere (high density) so a large fraction
 //! of source neutrons actually collide and feed the (n,2n) continuum: in a thin
@@ -422,9 +422,9 @@ fn gpu_cpu_evap_applicability() {
         );
     }
 
-    // Parity regression for the multi-component evaporation sampler: the GPU
-    // must reproduce the CPU's 1/N-applicability mixture spectrum. Bands match
-    // the task's decision rule (<=2% flux, <=4% spectral).
+    // Parity for the multi-component evaporation sampler: the GPU must
+    // reproduce the CPU's 1/N-applicability mixture spectrum, to <=2% in flux
+    // and <=4% spectrally.
     assert!(
         overall_flux <= FLUX_BAND,
         "GPU vs CPU total-flux deviation {:.2}% exceeds {:.0}% band",

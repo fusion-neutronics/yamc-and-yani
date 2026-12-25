@@ -340,12 +340,11 @@ impl Delaunay3D {
         // new tet [face, p] - EXCEPT when p lies exactly in a boundary face's
         // plane (orient_3d(face, p) == 0). That single face would spawn a
         // degenerate (zero-volume) tet. The CORRECT repair is NOT to remove the
-        // cavity tet (the old code's cut, which cascades to an empty cavity and
-        // silently drops p). Instead we ABSORB the neighbour tet across that
-        // coplanar face into the cavity, so p re-connects to the neighbour's
-        // (non-coplanar) faces and the on-face degeneracy is dissolved. This
-        // only ever GROWS the cavity, so it can never empty and never drops a
-        // distinct point.
+        // cavity tet (a cut cascades to an empty cavity and silently drops p).
+        // Instead we ABSORB the neighbour tet across that coplanar face into
+        // the cavity, so p re-connects to the neighbour's (non-coplanar) faces
+        // and the on-face degeneracy is dissolved. This only ever GROWS the
+        // cavity, so it can never empty and never drops a distinct point.
         //
         // When the coplanar boundary face's neighbour is the exterior (a hull
         // tet, i.e. p lies exactly on the convex-hull boundary plane), we absorb
@@ -2651,7 +2650,7 @@ mod tests {
     }
 
     /// 3x3x3 structured grid: maximally cospherical / coplanar - the exact
-    /// stress case that made the old cut-cascade empty cavities and drop points.
+    /// stress case where cutting the cavity cascades to empty and drops points.
     #[test]
     fn grid_3x3x3_preserves_all_vertices_and_fills() {
         let mut pts = Vec::new();
@@ -2693,8 +2692,8 @@ mod tests {
     }
 
     /// Hand-built THIN SLAB: a wide, near-degenerate (very thin in z) box of
-    /// grid points. Thin/flat sets are exactly where the old code cut the cavity
-    /// to empty. The convex hull is the slab box.
+    /// grid points. Thin/flat sets are exactly where cutting the cavity leaves
+    /// it empty. The convex hull is the slab box.
     #[test]
     fn thin_slab_preserves_all_vertices_and_fills() {
         let mut pts = Vec::new();

@@ -1,12 +1,12 @@
 """`compute='gpu'` under MPI must partition the run, not duplicate it.
 
 Skipped unless yamc has the `mpi` feature, `mpirun` exists and an f64 GPU is
-present. Before the fix the GPU dispatch had no MPI awareness: every rank
-transported the full `total_particles` and rank 0 reported its own result, so 2
-ranks did twice the work and took longer than serial (7.57 s vs 4.14 s for 2M
-histories) while returning a single-rank answer.
+present. Without partitioning every rank would transport the full
+`total_particles` and rank 0 report its own result, so 2 ranks would do twice
+the work and take longer than serial (7.57 s vs 4.14 s for 2M histories) while
+returning a single-rank answer.
 
-The launch chunks are now strided across ranks, which keeps the per-chunk RNG
+The launch chunks are strided across ranks, which keeps the per-chunk RNG
 streams identical to serial, and the accumulators are summed before the mean and
 m2 are derived. So the pooled result is not merely statistically equivalent, it
 is the same number.

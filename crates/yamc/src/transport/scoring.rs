@@ -189,9 +189,9 @@ pub(crate) fn score_collision_event(
     }
     // Per-particle-type Σ_t: neutrons use the (URR-modified) MT-1 total
     // from the neutron table; photons use the macroscopic photon total.
-    // Photons don't have neutron MT 1 in their XS table, so the old
-    // `lookup_xs_by_mt(1, ...)` returned 0 and photons silently dropped
-    // every collision-estimator contribution.
+    // Photons don't have neutron MT 1 in their XS table: `lookup_xs_by_mt(1,
+    // ...)` would return 0 and silently drop every collision-estimator
+    // contribution.
     let total_xs = density_factor
         * match particle.particle_type {
             yamc_particle::ParticleType::Photon => photon_macro_xs.map_or(0.0, |x| x.total),
@@ -276,7 +276,7 @@ pub(crate) fn score_collision_event(
 /// which deposits every electron's and positron's kinetic energy at the
 /// collision. Transport also banks their bremsstrahlung, which is tracked
 /// and scored again where it is absorbed: in tungsten at 6 MeV that counted
-/// 12% more energy than the source emitted (#600). Taking off what was
+/// 12% more energy than the source emitted. Taking off what was
 /// banked, at the collision that banked it, makes the expected deposit the
 /// coefficient less the bremsstrahlung, for every channel and lepton
 /// spectrum alike, and leaves nothing to take off when the electrons

@@ -109,9 +109,8 @@ fn make_track_length_rxrate_tally(cell_id: u32) -> Tally {
 
 #[test]
 fn default_tracking_mode_is_surface() {
-    // Belt-and-braces: the default Model has TrackingMode::Surface.
-    // Anyone migrating from main shouldn't notice a behaviour change
-    // unless they explicitly opt into Woodcock.
+    // Belt-and-braces: the default Model has TrackingMode::Surface. Woodcock is
+    // an explicit opt-in.
     let (geometry, _cell) = build_li6_geometry();
     let model = Model::new(geometry, vec![make_source()], vec![]);
     assert_eq!(model.tracking_mode, TrackingMode::Surface);
@@ -145,8 +144,8 @@ fn woodcock_collision_rxrate_runs_and_is_nonzero() {
 }
 
 /// Two-material geometry: inner Li6 sphere + outer Be9 annular shell.
-/// Used by the LocalMajorant structural test and the Phase 4
-/// multi-cell statistical-match tests.
+/// Used by the LocalMajorant structural test and the multi-cell
+/// statistical-match tests.
 fn build_li6_be9_two_material_geometry() -> (Geometry, Arc<Cell>) {
     // Inner Li6 sphere, r=5 -- larger than the 1.0/2.0 shell used by
     // the absorption_leakage_filters test, to give numerical lost-
@@ -241,7 +240,7 @@ fn build_li6_be9_two_material_geometry() -> (Geometry, Arc<Cell>) {
 
 #[test]
 fn local_majorant_built_from_two_materials_has_two_entries() {
-    // Phase 2 structural check: when the runtime sees a two-material
+    // Structural check: when the runtime sees a two-material
     // geometry, the LocalMajorant it would build via
     // `yamc_materials::LocalMajorant::new(material_refs)` must contain
     // one per-material entry per unique material_id. Just verifies
@@ -265,7 +264,7 @@ fn local_majorant_built_from_two_materials_has_two_entries() {
 
 #[test]
 fn woodcock_track_length_matches_surface_within_statistics() {
-    // Phase 3: track-length tallies work under Woodcock. Same
+    // Track-length tallies work under Woodcock. Same
     // seed for Surface vs Woodcock with a track-length tally:
     // results must agree on the MT 105 reaction rate within 3σ.
     // This is the strongest test that the per-segment track-
@@ -349,7 +348,7 @@ fn woodcock_matches_surface_within_statistics() {
 
 #[test]
 fn woodcock_collision_matches_surface_two_material() {
-    // Phase 4 multi-cell statistical-match (collision estimator).
+    // Multi-cell statistical-match (collision estimator).
     // Two-material Li6 + Be9 geometry: same seed, same tally, both
     // modes. The collision estimator scores at the collision site
     // (event position) so there's no segment-cell-attribution bias --
@@ -390,13 +389,12 @@ fn woodcock_collision_matches_surface_two_material() {
 
 /// Multi-cell statistical-match, **track-length** estimator (neutron).
 ///
-/// This is the regression test for the Phase 4.0 segment-attribution
-/// bias. Earlier, the loop scored the full flight to the pre-flight
-/// cell, so a flight crossing inner Li6 -> outer Be9 over-attributed
-/// the Be9 portion to inner Li6 (~9 % error, 3σ-failing). The
+/// Guards against segment-attribution bias. Scoring the full flight to the
+/// pre-flight cell would make a flight crossing inner Li6 -> outer Be9
+/// over-attribute the Be9 portion to inner Li6 (~9 % error, 3σ-failing). The
 /// delta-tracking flux estimator scores `weight / Σ_maj` at each
-/// delta-collision in the cell that actually contains it, removing the
-/// bias. Inner-cell MT 105 must now match surface tracking within 3σ.
+/// delta-collision in the cell that actually contains it, which has no such
+/// bias. Inner-cell MT 105 must match surface tracking within 3σ.
 #[test]
 fn woodcock_track_length_matches_surface_two_material() {
     let run = |mode: TrackingMode| -> (f64, f64) {
@@ -508,7 +506,7 @@ fn u235_material_has_urr_data() {
 
 #[test]
 fn woodcock_with_urr_material_runs() {
-    // Phase 2c: URR-bearing materials are now supported. The
+    // URR-bearing materials are supported. The
     // URR-aware majorant in `Material::total_xs_majorant` bounds
     // the worst-case URR-sampled Σ_t, so the rejection loop stays
     // in [0, 1] for any URR draw. Smoke test: run Woodcock on a
@@ -539,7 +537,7 @@ fn woodcock_with_urr_material_runs() {
 
 #[test]
 fn urr_aware_majorant_bounds_urr_samples() {
-    // The strongest correctness check for Phase 2c: for a URR
+    // The strongest correctness check for the URR-aware majorant: for a URR
     // material at energies inside the URR range, the URR-aware
     // Σ_maj must dominate every single Σ_t sample the existing
     // `total_xs_with_urr` would produce. Spot-check at energies
@@ -608,13 +606,13 @@ fn build_co58_geometry() -> (Geometry, Arc<Cell>) {
 
 #[test]
 fn woodcock_urr_matches_surface() {
-    // Regression test for the URR + Woodcock self-shielding bias. The
-    // URR probability-table band must be held across delta-collisions at
-    // a given energy so the free-flight distance tracks the *sampled*
-    // band (preserving resonance self-shielding), not the mean cross
-    // section. Re-sampling the band per delta-collision under-counted the
-    // flux badly (Co58 collision flux ~0.69x surface at 50 keV, ~0.25x at
-    // 5 keV). With the fix, Woodcock matches surface within 3σ.
+    // Guards against a URR + Woodcock self-shielding bias. The URR
+    // probability-table band must be held across delta-collisions at a given
+    // energy so the free-flight distance tracks the *sampled* band (preserving
+    // resonance self-shielding), not the mean cross section. Re-sampling the
+    // band per delta-collision under-counts the flux badly (Co58 collision flux
+    // ~0.69x surface at 50 keV, ~0.25x at 5 keV). With the band held, Woodcock
+    // matches surface within 3σ.
     let run = |mode: TrackingMode| -> (f64, f64) {
         let (geometry, cell) = build_co58_geometry();
         let mut tally = Tally::new();
@@ -664,15 +662,14 @@ fn woodcock_urr_matches_surface() {
     );
 }
 
-/// Regression test: Woodcock transport on concentric-
-/// sphere geometries used to lose ~0.1 % of particles because the
-/// boundary-crossing branch double-moved the particle (once explicitly,
-/// then again inside `handle_surface_crossing`). After one such crossing
-/// the particle landed past the outer vacuum surface but `current_cell`
-/// was reset to "find next", so it ended up in "no cell" territory and
-/// was flagged as lost. The fix removes the explicit move; this test
-/// asserts no particles are lost on a 3-shell Li6 geometry at 10k
-/// particles -- well above the rate that previously triggered the abort.
+/// Woodcock transport on concentric-sphere geometries must not lose particles.
+/// A boundary-crossing branch that double-moves the particle (once explicitly,
+/// then again inside `handle_surface_crossing`) loses ~0.1 % of them: after one
+/// such crossing the particle lands past the outer vacuum surface but
+/// `current_cell` is reset to "find next", so it ends up in "no cell" territory
+/// and is flagged as lost. This test asserts no particles are lost on a 3-shell
+/// Li6 geometry at 10k particles -- well above the count at which that rate
+/// triggers the abort.
 #[test]
 fn woodcock_concentric_shells_no_lost_particles() {
     let r_max = 50.0_f64;
@@ -769,12 +766,10 @@ fn woodcock_concentric_shells_no_lost_particles() {
 }
 
 /// Defensive twin of `woodcock_concentric_shells_no_lost_particles`.
-/// The double-move bug lived in `transport_particle_woodcock`,
-/// and Surface tracking was empirically clean on the same geometry both
-/// before and after the fix. This test pins that down: the same 3-shell
-/// Li6 geometry under Surface tracking must keep returning 0 lost
-/// particles, so a future symmetric regression in the Surface path
-/// can't ship silently.
+/// A double move in `transport_particle_woodcock` does not touch Surface
+/// tracking, so this test covers that path on its own: the same 3-shell Li6
+/// geometry under Surface tracking must return 0 lost particles, so a symmetric
+/// regression in the Surface path can't ship silently.
 #[test]
 fn surface_concentric_shells_no_lost_particles() {
     let r_max = 50.0_f64;
@@ -901,10 +896,10 @@ fn tracking_mode_round_trips_through_string() {
 // Photon transport under Woodcock tracking
 // ===========================================================================
 //
-// Phase 4 added photons to the pure-Woodcock loop: photon sources,
-// coupled neutron->photon production, and N1S decay photons (all three
-// share the banked-secondary transport path). These tests verify the
-// photon branch runs and is statistically equivalent to surface tracking.
+// The pure-Woodcock loop carries photons from photon sources, coupled
+// neutron->photon production, and N1S decay photons (all three share the
+// banked-secondary transport path). These tests verify the photon branch runs
+// and is statistically equivalent to surface tracking.
 
 /// Iron sphere with both neutron (Fe56) and photon (Fe) data loaded.
 /// Vacuum outer boundary. Single cell so track-length scoring is exact.
@@ -977,7 +972,7 @@ fn make_neutron_source_14mev() -> ParticleSource {
 /// coupled neutron->photon test). Statistical-match tests use the
 /// collision estimator: under Woodcock it scores weight/Σ_t at real
 /// collision sites in the post-flight cell, so it is free of the
-/// track-length flight-segment cell-attribution bias (Phase 4.0).
+/// track-length flight-segment cell-attribution bias.
 fn make_photon_flux_tally(
     cell_id: u32,
     photon_only: bool,
@@ -1135,13 +1130,11 @@ fn woodcock_coupled_neutron_photon_produces_photons() {
 
 #[test]
 fn woodcock_photon_track_length_matches_surface() {
-    // Photon **track-length** flux must match surface within 3σ. Before
-    // the delta-tracking estimator this failed: a photon flight that
-    // exited the sphere had its full sampled length attributed to the
-    // cell, over-counting flux (the Phase 4.0 leakage bias, severe for
-    // long-mean-free-path photons). The delta-tracking estimator scores
-    // weight/Σ_maj at each delta-collision in the containing cell, which
-    // removes the bias.
+    // Photon **track-length** flux must match surface within 3σ. Attributing
+    // the full sampled length of a photon flight that exits the sphere to the
+    // cell would over-count flux (severe for long-mean-free-path photons). The
+    // delta-tracking estimator scores weight/Σ_maj at each delta-collision in
+    // the containing cell, which has no such bias.
     let run = |mode: TrackingMode| -> (f64, f64) {
         let (geometry, cell) = build_fe_photon_geometry(10.0);
         let tally = make_photon_flux_tally(
@@ -1231,7 +1224,7 @@ fn photon_majorant_bounds_photon_xs() {
     }
 }
 
-/// Regression test for the Hybrid void handling. A neutron source sits
+/// Hybrid void handling. A neutron source sits
 /// in a large vacuum cavity wrapped in a Pb208 shell. Pure Woodcock takes
 /// ~Σ_maj·R fictitious delta-steps to cross the void (collapsing
 /// throughput as the cavity grows); `Hybrid` streams straight to the
@@ -1467,7 +1460,7 @@ fn woodcock_pure_void_flux_matches_surface() {
     );
 }
 
-/// Regression test for the low-density-material hybrid. A low-density
+/// Low-density-material hybrid. A low-density
 /// Li6 ball (majorant-inefficient: its Σ_t is a small fraction of the
 /// Pb208 shell that sets the global majorant) is surface-tracked rather
 /// than delta-tracked, which exercises the surface-step *collision*
@@ -1603,7 +1596,7 @@ fn hybrid_low_density_material_matches_surface() {
     );
 }
 
-/// Regression test for the **photon** low-density hybrid. A large
+/// **Photon** low-density hybrid. A large
 /// low-density Fe cavity (its photon Σ_t is a small fraction of the
 /// dense Fe shell that sets the photon majorant, and its chord is large)
 /// is surface-tracked, exercising the photon branch of the hybrid

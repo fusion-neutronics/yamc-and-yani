@@ -140,10 +140,10 @@ fn constant_xs_grid(sigma_e: f64, sigma_a: f64) -> (Vec<f64>, Vec<f64>, Vec<f64>
 
 /// All-zero per-MT angular distribution buffers padded to the
 /// kernel's flat shape `[n_materials × MT_INELASTIC_COUNT × ...]`.
-/// `angle_n_energies` stays zero, so the kernel's slice-B angular
+/// `angle_n_energies` stays zero, so the kernel's per-MT angular-table
 /// branch is skipped entirely and the inelastic mu falls back to
-/// isotropic-in-CM. Lets every test that doesn't care about
-/// angular kinematics keep its existing semantics.
+/// isotropic-in-CM. Lets every test that doesn't care about angular
+/// kinematics keep its existing semantics.
 pub(super) struct DefaultAngleBuffers {
     pub n_energies: Vec<u32>,
     pub energy_grid: Vec<f64>,
@@ -152,7 +152,7 @@ pub(super) struct DefaultAngleBuffers {
     pub cdf: Vec<f64>,
     pub pdf: Vec<f64>,
     pub interp: Vec<u32>,
-    // Slice C eout buffers, all zero-padded so every MT slot
+    // Outgoing-energy (eout) buffers, all zero-padded so every MT slot
     // defaults to LevelInelastic + closed-form energy.
     pub eout_kind: Vec<u32>,
     pub eout_n_energies: Vec<u32>,
@@ -166,7 +166,7 @@ pub(super) struct DefaultAngleBuffers {
     pub eout_cdf: Vec<f64>,
     pub eout_interp: Vec<u32>,
     pub eout_n_discrete: Vec<u32>,
-    // Slice D corr buffers, all zero-padded.
+    // Correlated angle-energy buffers, all zero-padded.
     pub corr_n_energies: Vec<u32>,
     pub corr_n_components: Vec<u32>,
     pub corr_ae_offset: Vec<u32>,
@@ -185,7 +185,7 @@ pub(super) struct DefaultAngleBuffers {
     pub corr_mu_pdf: Vec<f64>,
     pub corr_mu_interp: Vec<u32>,
     pub scatter_in_cm: Vec<u32>,
-    // Slice E km buffers, all zero-padded.
+    // Kalbach-Mann buffers, all zero-padded.
     pub km_n_energies: Vec<u32>,
     pub km_ae_offset: Vec<u32>,
     pub km_energy_grid: Vec<f64>,
@@ -300,9 +300,9 @@ pub(super) fn default_angle_buffers(n_materials: usize) -> DefaultAngleBuffers {
     }
 }
 
-/// Build a log-uniform `tally_log_edges` array equivalent to the
-/// pre-slice-F `(log_e_min, log_e_max, n_bins)` triple. Returns
-/// `n_bins + 1` strictly increasing log-energy values.
+/// Build a log-uniform `tally_log_edges` array from a `(log_e_min,
+/// log_e_max, n_bins)` triple. Returns `n_bins + 1` strictly increasing
+/// log-energy values.
 pub(super) fn log_uniform_edges(log_e_min: f64, log_e_max: f64, n_bins: usize) -> Vec<f64> {
     assert!(n_bins >= 1);
     let step = (log_e_max - log_e_min) / n_bins as f64;
@@ -313,9 +313,8 @@ pub(super) fn log_uniform_edges(log_e_min: f64, log_e_max: f64, n_bins: usize) -
 
 /// Test-fixture helper: build the standard 2-tally `Flux` +
 /// `Absorption` pack covering every cell in `cell_aabbs` (cells
-/// derived as `cell_aabbs.len() / 6`). Replaces the pre-multi-tally
-/// `&log_uniform_edges(...)` call sites -- same energy bins, same
-/// per-cell layout, but now expressed as a `TalliesPack`.
+/// derived as `cell_aabbs.len() / 6`). The energy bins are those of
+/// `log_edges`.
 pub(super) fn flux_abs_pack_for(cell_aabbs: &[f64], log_edges: &[f64]) -> TalliesPack {
     TalliesPack::flux_abs_pack((cell_aabbs.len() / 6) as u32, log_edges)
 }
@@ -1470,8 +1469,8 @@ fn cpu_gpu_equivalence_two_materials() {
 
     let max_steps: u32 = 200;
     // Use 4 energy bins so the test exercises the per-cell-per-bin
-    // indexing path (n_energy_bins=1 would collapse to the old
-    // single-bin behaviour and miss any bin-axis bugs).
+    // indexing path (n_energy_bins=1 would collapse the bin axis and miss
+    // any bugs on it).
     let n_energy_bins = 4;
     let n_surf = surface_types.len();
     let n_cell = cell_aabbs.len() / 6;
@@ -3672,11 +3671,9 @@ fn real_endf_two_material_geometry() {
 
 /// Sanity-check the angle helper's `n_energies == 0` fallback --
 /// when no tabulated data is loaded for an MT slot, the helper
-/// must fall back to isotropic-in-`xi3` (matches pre-slice-B
-/// behaviour bit for bit). The returned mu is `1 − 2·xi3` and
-/// the energy is the closed-form `e_cm` value (since
-/// `scatter_in_cm == 0` keeps the lab interpretation of the
-/// closed-form energy).
+/// must fall back to isotropic-in-`xi3`. The returned mu is `1 − 2·xi3` and
+/// the energy is the closed-form `e_cm` value (since `scatter_in_cm == 0`
+/// keeps the lab interpretation of the closed-form energy).
 #[test]
 fn angle_helper_falls_back_to_isotropic_when_no_data() {
     let bufs = default_angle_buffers(1);
@@ -4004,13 +4001,12 @@ fn angle_helper_cm_to_lab_forward_peak() {
     );
 }
 
-/// Slice C: when an MT slot has `eout_kind = ContinuousTabular`
-/// and a tabulated CDF, the kernel must override the closed-form
-/// `e_cm` with a sample drawn from the table. Build a slot whose
-/// CDF is concentrated near `E_out = 7 MeV` and check that the
-/// returned outgoing energy clusters around that value, well
-/// below what the closed-form `mass_ratio * (E_in - threshold)`
-/// would produce.
+/// When an MT slot has `eout_kind = ContinuousTabular` and a tabulated CDF,
+/// the kernel must override the closed-form `e_cm` with a sample drawn from
+/// the table. Build a slot whose CDF is concentrated near `E_out = 7 MeV`
+/// and check that the returned outgoing energy clusters around that value,
+/// well below what the closed-form `mass_ratio * (E_in - threshold)` would
+/// produce.
 #[test]
 fn eout_helper_recovers_tabulated_e_out() {
     let mut bufs = default_angle_buffers(1);
@@ -4133,9 +4129,8 @@ fn eout_helper_recovers_tabulated_e_out() {
 
 /// When `eout_kind = LevelInelastic` (the default), the helper
 /// must keep the closed-form `e_cm` unchanged regardless of how
-/// large the tabulated buffers are. Mirrors the pre-slice-C
-/// behaviour exactly so existing CPU/GPU bit-equivalence tests
-/// hold under empty-eout buffers.
+/// large the tabulated buffers are. The CPU/GPU bit-equivalence tests that
+/// run with empty eout buffers depend on it.
 #[test]
 fn eout_helper_falls_back_to_closed_form_for_level_inelastic() {
     let bufs = default_angle_buffers(1);
@@ -4232,9 +4227,9 @@ fn eout_helper_falls_back_to_closed_form_for_level_inelastic() {
     );
 }
 
-/// Slice D: a correlated slot with a narrow E_out CDF and a
-/// narrow per-(E_in, E_out) mu CDF should produce both
-/// `e_out` and `mu` in tight ranges around the encoded peaks.
+/// A correlated slot with a narrow E_out CDF and a narrow per-(E_in, E_out)
+/// mu CDF should produce both `e_out` and `mu` in tight ranges around the
+/// encoded peaks.
 #[test]
 fn corr_helper_recovers_tabulated_e_out_and_mu() {
     let mut bufs = default_angle_buffers(1);
@@ -4369,12 +4364,11 @@ fn corr_helper_recovers_tabulated_e_out_and_mu() {
     );
 }
 
-/// Slice E + F + coverage-closure: `MT_SLOTS` and `MT_YIELDS` must be
-/// parallel arrays with the right multi-neutron-out wiring. Slot 41 =
-/// MT 16 (yield 2), slot 42 = MT 17 (yield 3); slots 0..=40
-/// (MT 51..=91) and slots 43..=47 (slice-F MT 22/28/32/33/34)
-/// stay single-neutron-out (yield 1). Slots 48..=55 are the
-/// coverage-closure neutron-emitting MTs (5/23/24/25/37/41/44/45).
+/// `MT_SLOTS` and `MT_YIELDS` must be parallel arrays with the right
+/// multi-neutron-out wiring. Slot 41 = MT 16 (yield 2), slot 42 = MT 17
+/// (yield 3); slots 0..=40 (MT 51..=91) and slots 43..=47 (MT
+/// 22/28/32/33/34) stay single-neutron-out (yield 1). Slots 48..=55 are the
+/// other neutron-emitting MTs (5/23/24/25/37/41/44/45).
 #[test]
 fn mt_slots_and_yields_layout() {
     use crate::neutron::xs::{MT_SLOTS, MT_YIELDS};
@@ -4390,8 +4384,7 @@ fn mt_slots_and_yields_layout() {
     assert_eq!(MT_YIELDS[41], 2);
     assert_eq!(MT_SLOTS[42], 17);
     assert_eq!(MT_YIELDS[42], 3);
-    // Slice F: charged-particle-out + neutron MTs in slots
-    // 43..=47, all yield 1.
+    // Charged-particle-out + neutron MTs in slots 43..=47, all yield 1.
     let slice_f: [(usize, i32); 5] = [
         (43, 22), // (n,n'α)
         (44, 28), // (n,n'p)
@@ -4406,8 +4399,8 @@ fn mt_slots_and_yields_layout() {
             "slot {slot} (MT {mt}) should be single-neutron-out"
         );
     }
-    // Coverage-closure MTs in slots 48..=55, with nominal multiplicity
-    // (runtime yield comes from `yield_per_mt`).
+    // The other neutron-emitting MTs in slots 48..=55, with nominal
+    // multiplicity (runtime yield comes from `yield_per_mt`).
     let closure: [(usize, i32, u32); 8] = [
         (48, 5, 2),  // (n,misc)
         (49, 23, 1), // (n,n'3α)
@@ -4443,11 +4436,10 @@ fn mt_slots_and_yields_layout() {
 // -- the physics is owned there, and the slice-based API doesn't
 // need any of yamc-gpu's flat-buffer layout constants to exercise.
 
-/// Slice F: `log_edges_bin` must correctly route a log-energy
-/// into the bin defined by an arbitrary monotonic edge set
-/// (an irregular grid here, mimicking the kind VITAMIN-J-175
-/// produces). Verifies the CPU-mirror's bin lookup, which the
-/// GPU kernel mirrors via the same binary-search logic.
+/// `log_edges_bin` must correctly route a log-energy into the bin defined
+/// by an arbitrary monotonic edge set (an irregular grid here, mimicking
+/// the kind VITAMIN-J-175 produces). Verifies the CPU-mirror's bin lookup,
+/// which the GPU kernel mirrors via the same binary-search logic.
 #[test]
 fn log_edges_bin_handles_non_uniform_edges() {
     // Irregular edges in ln(E) -- values precomputed below to
@@ -4486,7 +4478,7 @@ fn log_edges_bin_handles_non_uniform_edges() {
     assert_eq!(super::log_edges_bin(&edges, 18.42068_f64), None);
 }
 
-/// Coupled neutron->photon production (S4b): run a collision-heavy
+/// Coupled neutron->photon production: run a collision-heavy
 /// single-Fe56-material sphere through the neutron kernel with coupled
 /// emission ON, read the device particle bank, and assert:
 ///   (a) `bank_overflow == 0` (no silent drops),
@@ -4859,7 +4851,7 @@ fn coupled_photon_emission_fe56() {
 }
 
 /// Hand-built per-(slab,MT) inelastic secondary-energy configuration for the
-/// synthetic Maxwell/Watt CSR regression below. Single material / single slab;
+/// synthetic Maxwell/Watt CSR test below. Single material / single slab;
 /// `MT_INELASTIC_COUNT` slots. The non-`maxwell_*` / `watt_*` distribution
 /// families stay empty (all-zero counts and offsets) so only the closed-form,
 /// Maxwell, and Watt branches are reachable.
@@ -4903,10 +4895,10 @@ fn csr_offsets_from_counts(n_energies: &[u32]) -> Vec<u32> {
 }
 
 /// Compress DENSE per-MT inelastic xs / yield `[n_slab × MT_INELASTIC_COUNT ×
-/// n_grid]` buffers into the SPARSE layout the kernel now consumes:
-/// `(xs_sparse, yield_sparse, permt_meta)`. Bit-for-bit mirror of the
-/// `extract.rs` compression + `translate.rs::push_permt_meta` assembly: each
-/// (slab, MT slot) stores only its nonzero-xs range `[i_start, i_end)`, and
+/// n_grid]` buffers into the SPARSE layout the kernel consumes: `(xs_sparse,
+/// yield_sparse, permt_meta)`. Bit-for-bit mirror of the `extract.rs`
+/// compression + `translate.rs::push_permt_meta` assembly: each (slab, MT
+/// slot) stores only its nonzero-xs range `[i_start, i_end)`, and
 /// `permt_meta` records `[value_offset, i_start, n_stored]` per row.
 fn dense_per_mt_to_sparse(
     xs_dense: &[f64],
@@ -5021,7 +5013,7 @@ fn run_inelastic_eout_equiv(
     let q_inelastic_per_mt = vec![0.0_f64; n_mat * mt];
     let yield_per_mt = vec![1.0_f64; n_mat * mt * n_grid];
     // Sparse per-MT storage: compress the dense xs / yield into the
-    // tight (value, i_start, n_stored) layout both backends now consume.
+    // tight (value, i_start, n_stored) layout both backends consume.
     let (xs_i_mt_sparse, yield_mt_sparse, permt_meta) =
         dense_per_mt_to_sparse(&cfg.xs_inelastic_per_mt, &yield_per_mt, n_mat, n_grid);
     let scatter_in_cm_per_mt = vec![0u32; n_mat * mt]; // E_out already lab-frame
@@ -5325,11 +5317,11 @@ fn run_inelastic_eout_equiv(
     (gpu, cpu)
 }
 
-/// Belt-and-braces regression for the inelastic Maxwell / Watt tight CSR
-/// layout. No ENDF/B-VIII.1 nuclide ships an inelastic Maxwell or Watt
-/// distribution (both are fission-spectrum laws), so the kernel's inelastic
-/// Maxwell/Watt branch is unexercised by any real-data fixture. This builds a
-/// synthetic single-material cube whose per-MT inelastic walk lands on a
+/// Belt-and-braces check of the inelastic Maxwell / Watt tight CSR layout. No
+/// ENDF/B-VIII.1 nuclide ships an inelastic Maxwell or Watt distribution (both
+/// are fission-spectrum laws), so the kernel's inelastic Maxwell/Watt branch is
+/// unexercised by any real-data fixture. This builds a synthetic
+/// single-material cube whose per-MT inelastic walk lands on a
 /// `EOUT_KIND_MAXWELL` slot (slot 1) and a `EOUT_KIND_WATT` slot (slot 3), with
 /// a multi-point θ(E_in) / a,b(E_in) tabulation (`n_energies = 4 >= 3`) and a
 /// DECOY row-set placed before each active slot so its CSR base offset is

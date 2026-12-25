@@ -605,7 +605,7 @@ def test_density_kg_m3():
 
 
 def test_density_string_rejected():
-    # The old density="sum" sentinel is gone; density must be numeric.
+    # density must be numeric: there is no "sum" sentinel.
     with pytest.raises(TypeError):
         Material(composition={"Fe": 1.0}, density="sum")
 
@@ -637,7 +637,7 @@ def test_percent_type_mass():
 
 
 def test_percent_type_weight_rejected():
-    # The old "weight" spelling is no longer accepted -- fail hard.
+    # "mass" is the spelling; "weight" is not accepted and fails hard.
     import pytest
 
     with pytest.raises((ValueError, Exception)):

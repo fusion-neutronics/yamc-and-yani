@@ -223,9 +223,8 @@ fn gpu_n1s_decay_photon_void_matches_cpu() {
 
     // N1S requires the transmutation chain via the global config.
     {
-        // Per-subsection transmutation config (the single-file setter was
-        // removed in the transmutation split); point all three parts at the
-        // v2 fixture directory, which resolve_subsection splits into
+        // Per-subsection transmutation config: point all three parts at the v2
+        // fixture directory, which resolve_subsection splits into
         // decay/reactions/fission_yields subdirs.
         let mut cfg = yamc_nuclide::config::Config::global();
         cfg.transmutation_decay_data = Some(chain_path());

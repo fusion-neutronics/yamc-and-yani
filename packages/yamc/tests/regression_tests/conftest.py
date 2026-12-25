@@ -150,8 +150,8 @@ def assert_scalar_agreement(ref_val, yamc_val, ref_std, yamc_std, name,
     # well-sampled nuclide is many sigma and is still caught.
     score_name = name.split("/")[-1] if "/" in name else name
     # Coupled tests label scores with a particle prefix (p_heating, n_flux);
-    # strip it so the score-class checks below match (previously "p_heating"
-    # silently missed WIDE_TOLERANCE_SCORES and was held to the tight neutron
+    # strip it so the score-class checks below match (unstripped, "p_heating"
+    # silently misses WIDE_TOLERANCE_SCORES and is held to the tight neutron
     # tolerance).
     if score_name.startswith(("p_", "n_")):
         score_name = score_name[2:]

@@ -1,7 +1,7 @@
 # Gates the wasm32-unknown-unknown build for the full `yamc` crate
-# (with `--features wasm`). The original blockers (getrandom feature
-# wiring, faer/rayon → atomic-wait, the silent bit-rot in the
-# wasm-bindgen modules) are resolved.
+# (with `--features wasm`). Things that can break it are getrandom's
+# feature wiring, faer/rayon pulling in atomic-wait, and bit-rot in the
+# wasm-bindgen modules, which no native build compiles.
 # A failure here means a wasm-side regression -- please don't merge it
 # without understanding why.
 name: WASM tests
@@ -35,8 +35,8 @@ env:
   # A staged nuclear-data release for scripts/fetch_test_fixtures.py to fetch
   # the test fixtures from instead of the one latest.json names: see the
   # script. 2026-12-24 is ENDF/B-VIII.1 and IRDFF-II at format 3, built with
-  # #301's MT 3 sums, which this build needs and latest.json does not name yet
-  # (#295). Pinned here rather than in the repository variable, which every
+  # the MT 3 sums this version writes, which this build needs and latest.json does not name yet.
+  # Pinned here rather than in the repository variable, which every
   # branch reads, as builds that read only format 2 refuse it. Drop the pin
   # once latest.json names a format-3 release; the repository variable still
   # wins when set.
@@ -85,8 +85,8 @@ jobs:
       # drives `WasmSimulation.fetchNuclearData` against the published data on
       # yamc-data.xsplot.com from inside headless Firefox and runs transport
       # on what arrived. That is the path an exported `Model.to_html()` page
-      # takes, and it once shipped broken (fetching bundles the CDN no longer
-      # served) with nothing here to notice. A failure in that test with an
+      # takes, and nothing else here would notice it fetching files the CDN
+      # does not serve. A failure in that test with an
       # unchanged tree means the published layout moved.
       - name: Test compile
         run: |

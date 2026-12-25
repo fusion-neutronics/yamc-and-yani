@@ -1,21 +1,21 @@
 //! A fissile nuclide's URR-adjusted CAPTURE must survive the band.
 //!
-//! `Nuclide::urr_adjusted_reaction_xs` derived capture as
-//! `(xs_absorption - xs_fission).max(0.0)`, but `FastXSGrid::lookup` already
-//! returns absorption as a PARTIAL that excludes fission (its four partials sum
-//! to the total, and the analog reaction split adds all four). The second
-//! subtraction therefore clamped capture to ZERO for every nuclide whose in-band
-//! fission exceeds its capture -- which is every fissile one. U235 at 10 keV has
-//! absorption 1.06 b against fission 2.91 b.
+//! `FastXSGrid::lookup` returns absorption as a PARTIAL that excludes fission
+//! (its four partials sum to the total, and the analog reaction split adds all
+//! four). `Nuclide::urr_adjusted_reaction_xs` must therefore not derive capture
+//! as `(xs_absorption - xs_fission).max(0.0)`: the second subtraction clamps
+//! capture to ZERO for every nuclide whose in-band fission exceeds its capture
+//! -- which is every fissile one. U235 at 10 keV has absorption 1.06 b against
+//! fission 2.91 b.
 //!
-//! Consequences, all measured: the CPU lost ALL in-band capture, its in-band flux
-//! read 17% high against the GPU, only 48.95% of in-band histories were
-//! bit-identical to the GPU twin, and the integral flux on a fissile sphere sat
-//! 0.2% apart end to end (6-7 sigma).
+//! Consequences of the clamp, all measured: the CPU loses ALL in-band capture,
+//! its in-band flux reads 17% high against the GPU, only 48.95% of in-band
+//! histories are bit-identical to the GPU twin, and the integral flux on a
+//! fissile sphere sits 0.2% apart end to end (6-7 sigma).
 //!
-//! W184 -- the only URR fixture in the matched-stream harnesses -- has no fission
-//! at all, so subtracting it was harmless and the bug was invisible there.
-//! `localize_u235_urr_band` in `matched_stream_localize` is the transport-level
+//! W184 has no fission at all, so subtracting it is harmless and the clamp is
+//! invisible there. `localize_u235_urr_band` in `matched_stream_localize` is
+//! the transport-level
 //! guard; this is the direct one.
 
 use std::collections::HashMap;
@@ -67,8 +67,8 @@ fn absorption_partial_excludes_fission() {
             "E={e:.3e}: partials {sum:.6e} do not sum to total {total:.6e} \
              (scatter {scattering:.6e}, absorption {absorption:.6e}, fission {fission:.6e})"
         );
-        // The precondition that made the old `(absorption - fission).max(0.0)`
-        // destroy capture rather than merely perturb it.
+        // The precondition that makes `(absorption - fission).max(0.0)` destroy
+        // capture rather than merely perturb it.
         assert!(
             fission > absorption,
             "E={e:.3e}: expected U235's in-band fission {fission:.6e} to exceed its \
@@ -77,8 +77,8 @@ fn absorption_partial_excludes_fission() {
     }
 }
 
-/// In-band, the URR-adjusted capture must be positive. This is the assertion that
-/// fails on the pre-fix code: it returned exactly 0.0 at every in-band energy.
+/// In-band, the URR-adjusted capture must be positive. Subtracting fission a
+/// second time returns exactly 0.0 at every in-band energy.
 #[test]
 fn u235_urr_adjusted_capture_is_positive_in_band() {
     let Some(m) = load("U235") else {
@@ -110,9 +110,9 @@ fn u235_urr_adjusted_capture_is_positive_in_band() {
     }
 }
 
-/// W184 has no fission, so its in-band capture was never at risk. Kept as the
-/// contrast that explains why the existing URR fixture reads 100% bit-identical
-/// against the twin and could not have caught this.
+/// W184 has no fission, so its in-band capture is never at risk. Kept as the
+/// contrast that explains why a W184 fixture reads 100% bit-identical against
+/// the twin and cannot catch this.
 #[test]
 fn w184_has_no_fission_to_subtract() {
     let Some(m) = load("W184") else {

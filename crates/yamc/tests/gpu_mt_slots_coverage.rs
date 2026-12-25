@@ -1,19 +1,17 @@
-//! GPU neutron-emitting-MT coverage regression test.
+//! GPU neutron-emitting-MT coverage test.
 //!
-//! Several neutron-producing reaction MTs (5 (n,misc), 23 (n,n'3α),
-//! 24 (n,2nα), 25 (n,3nα), 37 (n,4n), 41 (n,2np), 44 (n,n'2p),
-//! 45 (n,n'pα)) were missing from the GPU's per-MT `MT_SLOTS` table.
-//! Because absorption is derived as `σ_t − σ_e − σ_inelastic − σ_f`
-//! and these channels were not in the inelastic sum, their neutrons
-//! were silently counted as absorption -- the kernel never sampled
-//! them, so they were lost. That over-absorption depressed the GPU
-//! flux relative to the CPU (Li6 was ~0.86 of CPU).
+//! Every neutron-producing reaction MT needs a slot in the GPU's per-MT
+//! `MT_SLOTS` table, among them 5 (n,misc), 23 (n,n'3α), 24 (n,2nα), 25
+//! (n,3nα), 37 (n,4n), 41 (n,2np), 44 (n,n'2p) and 45 (n,n'pα). Absorption is
+//! derived as `σ_t − σ_e − σ_inelastic − σ_f`, so the neutrons of a channel
+//! missing from the inelastic sum would be silently counted as absorption and
+//! lost. That over-absorption depresses the GPU flux relative to the CPU (Li6
+//! reads ~0.86 of CPU without those slots).
 //!
-//! These fixtures exercise newly-added slots: the Li6 test data carries
-//! a neutron-emitting MT 24 channel (the (n,xnα) channel, ~0.078 b at
-//! 14 MeV), and Fe56 carries MT 5 (~0.076 b at 14 MeV) plus MT 16.
-//! With the slot-table fix the GPU samples those channels (and the
-//! kernel walks all `MT_INELASTIC_COUNT` slots, not a stale literal),
+//! The Li6 test data carries a neutron-emitting MT 24 channel (the (n,xnα)
+//! channel, ~0.078 b at 14 MeV), and Fe56 carries MT 5 (~0.076 b at 14 MeV)
+//! plus MT 16. The GPU samples those channels (and the kernel walks all
+//! `MT_INELASTIC_COUNT` slots, not a literal count),
 //! so the integrated GPU/CPU flux ratio is close to 1.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
@@ -110,10 +108,9 @@ fn cpu_gpu_flux_ratio(nuclide: &str, arrow_path: &str, density_g_cc: f64, radius
     gpu / cpu
 }
 
-/// Li6 sphere: the (n,xnα) neutron-emitting channel was missing from
-/// the slot table. With it added (and the kernel walking the full slot
-/// count) the GPU/CPU flux ratio is close to 1; without the fix the GPU
-/// over-absorbs and the ratio drops well below 1.
+/// Li6 sphere: the (n,xnα) neutron-emitting channel must be in the slot table,
+/// and the kernel must walk the full slot count. The GPU/CPU flux ratio is then
+/// close to 1; otherwise the GPU over-absorbs and the ratio drops well below 1.
 #[test]
 fn gpu_mt_coverage_li6_matches_cpu() {
     if yamc_gpu::GpuContext::new().is_err() {
@@ -131,9 +128,8 @@ fn gpu_mt_coverage_li6_matches_cpu() {
 }
 
 /// Fe56 sphere: carries MT 5 (n,misc, ~0.076 b at 14 MeV) plus MT 16.
-/// MT 5 was previously folded into derived absorption; adding it to the
-/// slot table samples its neutrons. The ratio must stay near 1 (and not
-/// regress the already-good Fe56 agreement).
+/// MT 5 has its own slot rather than being folded into derived absorption, so
+/// its neutrons are sampled. The ratio must stay near 1.
 #[test]
 fn gpu_mt_coverage_fe56_matches_cpu() {
     if yamc_gpu::GpuContext::new().is_err() {

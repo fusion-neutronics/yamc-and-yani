@@ -1112,11 +1112,11 @@ fn unmodelled_reason(
 /// evaluations, Fe58 and the Zr isotopes among them), whose MT=5 removes the
 /// parent and makes its gas but no residual nucleus.
 ///
-/// The key is kept rather than removed now that MT=5 is modelled, because
-/// both cases are real and a run on them should say so; on a reactions
-/// subsection that carries `(n,X)` it lists only those. Whether the run
-/// warns is [`unmodelled_mt5_warning`]'s decision, the same whichever the
-/// reason: the inventory is short by the same atoms (#126).
+/// The key is kept although MT=5 is modelled, because both cases are real
+/// and a run on them should say so; on a reactions subsection that carries
+/// `(n,X)` it lists only those. Whether the run warns is
+/// [`unmodelled_mt5_warning`]'s decision, the same whichever the reason: the
+/// inventory is short by the same atoms.
 ///
 /// `mt5` is each parent's MT=5 rate on the same footing as `rates`.
 pub(crate) fn measure_unmodelled_mt5(
@@ -1369,9 +1369,9 @@ impl crate::results::TransmutationResults {
 /// MT=5 carried, ENDF/B-VIII.1's Cr50 `(n,X)` (residual "multiplicities" in the
 /// hundreds) and Ir194_m1 `(n,n')` reach every one of the 132 FNS foils, at
 /// 0.2% to 1% of their own removal and nothing of the foils'. A material made
-/// of such a parent is refused as before, since there the two measures agree.
-/// With no densities (a statistical replica, re-drawn from a nominal already
-/// guarded, or a caller that gave none) it refuses nothing.
+/// of such a parent is refused all the same, since there the two measures
+/// agree. With no densities (a statistical replica, re-drawn from a nominal
+/// already guarded, or a caller that gave none) it refuses nothing.
 pub(crate) fn refuse_clipped_or_held(
     channels: &[BranchingChannel],
     rates: &yani::ReactionRates,

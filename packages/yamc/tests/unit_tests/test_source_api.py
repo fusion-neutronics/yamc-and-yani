@@ -262,7 +262,7 @@ class TestIntegration:
         assert mono_samples[0] == [1.0, 0.0, 0.0]
 
     def test_flexible_constructor(self):
-        """Test the new flexible constructor with keyword arguments."""
+        """Test the flexible constructor with keyword arguments."""
         # Test all combinations of keyword arguments
 
         # Only space

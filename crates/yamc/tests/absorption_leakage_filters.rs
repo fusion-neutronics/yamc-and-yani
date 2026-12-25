@@ -208,7 +208,7 @@ fn test_absorption_leakage_filters() {
         })
         .unwrap();
 
-    // Access tallies from model after run (no leakage tally anymore)
+    // Access tallies from model after run
     let tally3 = &model.tallies[0]; // total absorption
     let tally1 = &model.tallies[1];
     let tally2 = &model.tallies[2];
@@ -255,7 +255,7 @@ fn test_absorption_leakage_filters() {
         sum_diff
     );
 
-    // Test 3: Particle conservation (leakage tally removed - only check absorption <= 1.0)
+    // Test 3: Particle conservation (only check absorption <= 1.0)
     assert!(
         tally3.get_mean()[0] <= 1.0,
         "Total absorption should be <= 1.0 (some particles may leak), got {:?}",

@@ -4,7 +4,7 @@ None of this is ENDF. The photoatomic sublibrary carries no Compton profiles,
 no bremsstrahlung cross sections and no density effect correction, so a
 transport code that needs them takes them from separate tabulations. Each file
 here is one tabulation, named for what it holds and for the measurement it came
-from rather than for the container it used to arrive in.
+from.
 
 | file | contents | primary source |
 | --- | --- | --- |

@@ -68,7 +68,7 @@ cargo test --workspace
 
 Each crate's integration tests build as ONE binary, `tests/integration.rs`, which
 declares every file under `tests/` as a module (`autotests = false`): linking one
-binary per file used to take most of the test build. A new test file is a line
+binary per file would take most of the test build. A new test file is a line
 there, `#[path = "my_test.rs"] mod my_test;`, and runs as
 `cargo test -p <crate> --test integration my_test::`. A file that changes
 process-wide state (`Config::global()`, `set_storage` or a `WasmSimulation`,
@@ -207,7 +207,7 @@ different estimators retain statistical tolerances.
 Validation against an independent transport code lives in `vv/` in this
 repository, which builds each benchmark model in yamc from a spec in
 [yamc-and-yani-verification-and-validation](https://github.com/fusion-energy/yamc-and-yani-verification-and-validation)
-(#106) and grades it against the OpenMC records stored beside the spec. Every
+and grades it against the OpenMC records stored beside the spec. Every
 pull request builds and runs each of those models with a handful of particles
 (`pytest vv/tests`), so an API change that breaks one fails there; see
 `vv/README.md`. The full comparison runs locally rather than in CI, as the
@@ -533,9 +533,9 @@ they can be reused from the browser build, while `yamc-gpu` and `yamc-plot`
 are isolated so they don't pull heavy dependencies (cubecl, plot templating)
 into builds that don't need them.
 
-That isolation is now partly historical for `yamc-gpu`: `yamc-python`'s
+For `yamc-gpu` that isolation is partial: `yamc-python`'s
 `default` includes `gpu`, so a plain `cargo build --workspace` or
-`maturin develop` does build it. The isolation still does real work for the
+`maturin develop` does build it. It does real work for the
 targets that opt out, which reach `yamc` through
 `--no-default-features`: the wasm builds and the ppc64le/riscv64
 cross-checks never compile cubecl. And the crate boundary is what makes

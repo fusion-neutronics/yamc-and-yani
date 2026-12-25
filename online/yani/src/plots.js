@@ -392,13 +392,13 @@ function drawDecay(id, results, run, key, title, axisName, total) {
 ///
 /// Named by who *leads*: every nuclide that is the largest at some step is
 /// named, in the order they first lead, and if that leaves room the slots are
-/// filled by peak. Not the four largest peaks, which is what this did: a
-/// cooling curve is a succession, and the peaks all belong to its first hour.
-/// On aluminium the four largest peaks are Al28, Mg27, Na24 and its isomer,
-/// every one gone within a week, and from then on the whole inventory was the
-/// grey "Other" line: the plot exists to say which nuclide dominates at which
-/// decade, and it hid exactly that. Leading is the question the plot answers,
-/// so leading is what earns a name.
+/// filled by peak. Not the four largest peaks: a cooling curve is a
+/// succession, and the peaks all belong to its first hour. On aluminium the
+/// four largest peaks are Al28, Mg27, Na24 and its isomer, every one gone
+/// within a week, so from then on the whole inventory would be the grey
+/// "Other" line: the plot exists to say which nuclide dominates at which
+/// decade, and it would hide exactly that. Leading is the question the plot
+/// answers, so leading is what earns a name.
 ///
 /// When more nuclides lead than there are hues, the ones that lead for more
 /// of the run stay named, then the earlier ones. The steps are log-spaced, so

@@ -396,7 +396,7 @@ mod tests {
     /// sampled with `interp = 1` (lin-lin) must reproduce the triangular
     /// distribution's mean `2/3 · 1e6`; the SAME table with `interp = 0`
     /// must keep the legacy linear-in-c behaviour (uniform in x, mean
-    /// `1/2 · 1e6`). Guards the fix in both directions.
+    /// `1/2 · 1e6`). Guards both directions.
     #[test]
     fn fission_eout_linlin_row_uses_pdf_quadratic_inversion() {
         let energy_grid = [1.0e6];

@@ -2,15 +2,16 @@
 //!
 //! A neutron's URR band is drawn once per ENERGY, not once per transport step:
 //! the CPU does this via `Particle.urr_random` / `urr_energy` (redrawing at
-//! each step put a W shell 8% low). The kernel used to redraw the base uniform on every step,
-//! so an isotope spanning more than one material presented a fresh, independent
-//! resonance realisation at each boundary crossing.
+//! each step puts a W shell 8% low), and the kernel must too. Redrawing the
+//! base uniform on every step would present an isotope spanning more than one
+//! material with a fresh, independent resonance realisation at each boundary
+//! crossing.
 //!
 //! The invariant this test pins is a physical one, so it needs no reference
 //! data: subdividing one homogeneous sphere into more `Material` objects is the
 //! same physics problem, so the GPU/CPU flux ratio must not depend on how many
-//! subdivisions there are. Before the fix, W184 read 0.9994 at one material and
-//! 1.2927 at three; a no-URR isotope was flat across all three.
+//! subdivisions there are. With a redraw on every step, W184 reads 0.9994 at
+//! one material and 1.2927 at three; a no-URR isotope is flat across all three.
 //!
 //! Self-skips without an f64 GPU adapter or the cached ENDF/B-VIII.1 W184 data.
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]

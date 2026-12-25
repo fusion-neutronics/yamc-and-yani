@@ -1,10 +1,9 @@
 //! A ring/frame-shaped MATERIAL cell must run on the GPU.
 //!
-//! `Region::bounding_box()` used to return a non-finite box for a region built
+//! `Region::bounding_box()` must give a finite ENCLOSING box for a region built
 //! with a union of opposing half-spaces (a rectangular ring, e.g. the tokamak
-//! bioshield wall), so `translate_cells` rejected the material-filled cell with
-//! `CellRegionUnsupported`. The recursive bounding-box fix returns the finite
-//! ENCLOSING box, so the cell now translates and runs. This test builds exactly
+//! bioshield wall). With a non-finite box `translate_cells` rejects the
+//! material-filled cell with `CellRegionUnsupported`. This test builds exactly
 //! that shape -- an outer box with a central (x,y) void column, leaving a C12
 //! "wall" ring -- and checks the GPU (a) accepts it and (b) reproduces the CPU
 //! cell-flux within Monte-Carlo tolerance.
@@ -61,8 +60,8 @@ fn plane(a: f64, b: f64, c: f64, d: f64, id: u32, boundary: &BoundaryType) -> Ar
 
 /// Outer box [-H,H]^3 (vacuum faces) split into a C12 ring (everything outside
 /// the central [-HOLE,HOLE] x/y column) and a void hole (the column). The ring
-/// region uses a UNION of opposing half-spaces -- the shape the old bbox
-/// mishandled.
+/// region uses a UNION of opposing half-spaces, whose bounding box needs the
+/// recursive bounding-box walk to be finite.
 fn ring_geometry() -> Geometry {
     let v = BoundaryType::Vacuum;
     let t = BoundaryType::default();
@@ -180,7 +179,7 @@ fn gpu_accepts_ring_cell_and_matches_cpu() {
     let cpu_mean = cpu_tally.get_mean()[0];
     let cpu_sd = cpu_tally.get_standard_deviation()[0];
 
-    // GPU: previously errored with CellRegionUnsupported on the ring cell.
+    // GPU: must accept the ring cell.
     let (mut gpu_model, gs) = build(total);
     let gpu_tally = Arc::clone(&gpu_model.tallies[0]);
     let mut last = String::new();

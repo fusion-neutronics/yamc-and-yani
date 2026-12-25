@@ -141,16 +141,15 @@ impl LinearAttenuation {
 /// name order, because an element with several isotopes -- iron in anything
 /// activated -- sums them into one bucket, and `HashMap` iteration order is a
 /// property of the map INSTANCE rather than of its contents: two maps built from
-/// the same material walk differently, and so did two calls on the same one.
+/// the same material walk differently, and so do two calls on the same one.
 /// The buckets are then a `BTreeMap`, so `terms` comes out in atomic-number
 /// order for `LinearAttenuation::at` to sum.
 ///
-/// Sorting only the buckets is what this used to do, and it is not enough: it
-/// fixes the order the elements are added in and leaves the order the isotopes
-/// of one element were added in to the map's seed. `Material.contact_dose()`
-/// returned three different values across six runs, and three across eight
-/// calls in one process, because `mu` divides every photon-line term. It is
-/// map-order nondeterminism in the denominator of a dose.
+/// Sorting only the buckets is not enough: it fixes the order the elements are
+/// added in and leaves the order the isotopes of one element are added in to
+/// the map's seed. `Material.contact_dose()` would then differ between runs,
+/// and between calls in one process, because `mu` divides every photon-line
+/// term.
 fn linear_attenuation(atom_densities: &HashMap<String, f64>) -> Result<LinearAttenuation, String> {
     let mut names: Vec<&String> = atom_densities.keys().collect();
     names.sort();

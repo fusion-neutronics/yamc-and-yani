@@ -1,4 +1,4 @@
-//! Host-side packing for coupled neutron->photon production (slice S4b).
+//! Host-side packing for coupled neutron->photon production.
 //!
 //! [`CoupledPhotonInputs`] concatenates each material's per-material
 //! [`GpuPhotonProductionXs`] (built by
@@ -312,12 +312,13 @@ impl CoupledPhotonInputs {
     }
 }
 
-/// Post-launch contents of the device particle bank (S4b produces it; S5
-/// drains it). `count` is the total slot reservations (may exceed `capacity`);
-/// `overflow > 0` is a hard error per the bank contract. The f64 / u32 records
-/// are stride [`crate::common::particle_bank::BANK_F64_STRIDE`] /
-/// [`crate::common::particle_bank::BANK_U32_STRIDE`]; slots
-/// `0..min(count, capacity)` are written, the rest zero.
+/// Post-launch contents of the device particle bank (the neutron kernel's
+/// photon emission fills it; `photon::from_bank` drains it). `count` is the
+/// total slot reservations (may exceed `capacity`); `overflow > 0` is a hard
+/// error per the bank contract. The f64 / u32 records are stride
+/// [`crate::common::particle_bank::BANK_F64_STRIDE`] /
+/// [`crate::common::particle_bank::BANK_U32_STRIDE`]; slots `0..min(count,
+/// capacity)` are written, the rest zero.
 #[derive(Debug, Clone, Default)]
 pub struct PhotonBankResult {
     pub count: u64,

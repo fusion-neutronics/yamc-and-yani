@@ -1,9 +1,9 @@
 //! A reactions or fission-yields folder without its primary file is refused.
 //!
-//! The reader used to treat a missing `reactions.arrow` or
-//! `fission_yields.arrow` as an absent section, so a source pointing at the
-//! wrong folder loaded as a chain with no reactions (or no yields) that still
-//! counted the part as loaded, and every rate through it produced nothing.
+//! Treating a missing `reactions.arrow` or `fission_yields.arrow` as an absent
+//! section would load a source pointing at the wrong folder as a chain with no
+//! reactions (or no yields) that still counts the part as loaded, and every rate
+//! through it would produce nothing.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

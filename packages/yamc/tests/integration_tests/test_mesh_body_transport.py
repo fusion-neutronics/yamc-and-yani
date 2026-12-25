@@ -13,19 +13,17 @@ import yamc
 
 TWO_REGION_ARROW = "crates/yamt/tests/data/two_region.arrow"
 
-# Raised from 40 000 together with the change of criterion below. At 40 000
-# "fuel" and "moderator" are thin low-flux regions carrying about 3% relative
-# error each, so no honest criterion could have detected a 5% bias there. At
-# this count they are at 0.58% and 0.60%, so the 4 sigma bound below fires on
-# a bias of 3.3% or more (0.38% on "complement"). The pair of runs takes about
-# 0.18 s.
+# The count sets what the criterion below can detect. At 40 000 "fuel" and
+# "moderator" are thin low-flux regions carrying about 3% relative error each,
+# so no honest criterion could detect a 5% bias there. At this count they are
+# at 0.58% and 0.60%, so the 4 sigma bound below fires on a bias of 3.3% or
+# more (0.38% on "complement"). The pair of runs takes about 0.18 s.
 N_PARTICLES = 1_000_000
 
 # Agreement bound on the combined standard error, |a - b| / sqrt(sa^2 + sb^2).
-# This replaced a flat `rel < 0.05`, which could not fail for the right reason:
-# at the original 40 000 histories the fuel and moderator regions had a 3%
-# relative error apiece, so a 5% bound sat inside their own noise and would
-# fire or not depending on the RNG realisation. The Rust twin of this test
+# Not a flat `rel < 0.05`, which could not fail for the right reason: where a
+# region has a 3% relative error, a 5% bound sits inside its own noise and
+# fires or not depending on the RNG realisation. The Rust twin of this test
 # (`crates/yamc/tests/hybrid_mesh_fill.rs::hybrid_matches_pure_csg_twin`) uses
 # the z criterion for the same reason.
 #

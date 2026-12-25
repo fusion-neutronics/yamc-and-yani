@@ -1,4 +1,4 @@
-"""Input that used to be accepted and give a wrong or confusing answer."""
+"""Input that would give a wrong or confusing answer is refused."""
 
 import pytest
 import yamc

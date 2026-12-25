@@ -4,8 +4,7 @@
 //! deserializes back, and asserts the deserialized model produces
 //! identical tally results to the original (post-cache-rebuild).
 //!
-//! This is the regression test for the serde refactor -- any time a
-//! new field is added to a `*Serde` shape (or a runtime cache moves
+//! Any time a new field is added to a `*Serde` shape (or a runtime cache moves
 //! between "rebuilt" and "skip"), this test will catch it.
 
 use std::collections::HashMap;
@@ -90,7 +89,7 @@ fn model_round_trips_through_json() {
     assert!(!json.is_empty());
 
     // Sanity-check the JSON contains the expected model bits. total_particles
-    // and seed are no longer serialized -- they are per-run TransportSettings.
+    // and seed are not serialized -- they are per-run TransportSettings.
     assert!(json.contains("\"Li6\""));
     assert!(json.contains("\"tritium_production\""));
     assert!(json.contains("\"radius\":10.0"), "missing sphere radius");

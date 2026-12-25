@@ -23,10 +23,9 @@
 //! reference is the 32-bit twin, not the 64-bit `rand`-crate production
 //! sampler).
 //!
-//! Deferred to later slices: continuous photon energy laws (P3b), the
-//! reaction/product selection walk and direction sampling (P3c), and wiring
-//! into a production photon-production kernel that appends to the device
-//! particle bank (P4 / N1S P5).
+//! The reaction/product selection walk is in
+//! [`crate::photon::production_select`]; continuous photon energy laws and
+//! direction sampling are in [`crate::photon::production_kinematics`].
 //!
 //! [`sample_discrete_photon_energy_cpu`]: crate::photon::discrete_spectrum::sample_discrete_photon_energy_cpu
 

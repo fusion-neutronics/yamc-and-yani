@@ -711,10 +711,9 @@ pub fn assemble_face_meshes(
 }
 
 /// Two equal corners, or a squared cross product below `min_cross_sq`,
-/// evaluated in the same order as the scene mesher's Python filter (so it
-/// drops exactly the triangles that one did). The BRepMesh path used to
-/// square with `**2`, which can differ from `x * x` in the last bit, so a
-/// triangle within an ulp of the threshold may now go the other way.
+/// evaluated in a fixed order so the same triangles are always dropped. Squares
+/// are `x * x`, not a power, which can differ in the last bit and send a
+/// triangle within an ulp of the threshold the other way.
 fn degenerate_triangle(verts: &[[f64; 3]], t: &[u32; 3], min_cross_sq: f64) -> bool {
     if t[0] == t[1] || t[1] == t[2] || t[0] == t[2] {
         return true;

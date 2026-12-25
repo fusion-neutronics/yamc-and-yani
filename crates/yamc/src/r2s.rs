@@ -24,7 +24,7 @@
 //!    between the elements it crosses (`yani_transmute::RegionSplit`). So
 //!    there is no group structure in the rates: a group flux collapsed
 //!    afterwards has no flux dip across a resonance, and over-produced
-//!    capture products by up to 90% (#28). Each region is solved as
+//!    capture products by up to 90%. Each region is solved as
 //!    `Model::transmute`'s independent method solves a material.
 //! 2. **Decay photons.** At the end of every step, each region emits the decay
 //!    photons of its inventory then (lines and continua, photons/s), uniformly
@@ -834,7 +834,7 @@ fn activate(
     // Each region's rates, scored during a second transport as `sigma(E) *
     // TL` of the flights inside it, at the energies they flew at: no group
     // structure, and the flux dips at resonances and the thermal Maxwellian
-    // are the transport's own (#28).
+    // are the transport's own.
     let geometry = &model.geometry;
     let cell_id = |c: usize| geometry.cells()[c].cell_id.expect("parts were keyed by id");
     let region_cells: HashMap<u32, Vec<usize>> = regions
@@ -1920,7 +1920,7 @@ mod tests {
     /// exactly what the whole cell makes on the same histories: resonance
     /// capture (Fe58 to Fe59) and threshold reactions (Fe56 to Mn56) alike.
     /// A group flux collapsed afterwards has no flux dip across the
-    /// resonances and over-produced the capture (#28).
+    /// resonances and over-produced the capture.
     #[test]
     fn mesh_regions_activate_as_their_whole_cell_does() {
         let (Some(loaded), Some(model)) = (chain(), model()) else {

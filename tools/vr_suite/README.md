@@ -1,8 +1,8 @@
 # Weight-window benchmark suite
 
 Concrete shields between a point source and a detector cell, with and without
-ducts, for neutrons, photons and a coupled run: the cases issue #27 judges
-where weight windows are checked on. `cases.py` builds them, `run.py` runs
+ducts, for neutrons, photons and a coupled run: the cases
+weight windows are judged on. `cases.py` builds them, `run.py` runs
 them:
 
 ```bash
@@ -30,7 +30,7 @@ builds every arm once, cycles the seeds over the arms so changes in load fall
 on all of them alike, and scores each run per CPU second rather than per wall
 second.
 
-`t_tokamak` is model B of issue #26: a parametric tokamak plasma, a steel first
+`t_tokamak` is a parametric tokamak plasma, a steel first
 wall, 1 m of Li4SiO4 blanket and a 20 cm steel vessel following the plasma's
 shape, an air hall, and a 3 m concrete bioshield, with a detector cube outside
 the wall scoring neutron and photon dose (ICRP-116, AP) from a coupled run.
@@ -105,7 +105,7 @@ two years at 1e14 n/s and the case's cooling time; runs also record it after
 
 - `d_steel`: 40 cm of solid steel, judged at 10^6 s (11.6 days), the time
   ITER quotes shutdown dose rates at, when Co58, Co60 and Mn54 all count. The
-  automatic windows' decay-photon half is weakest here (#124).
+  automatic windows' decay-photon half is weakest here.
 - `d_steel_water`: 40 cm of alternating 10 cm layers of steel and water,
   judged at a year, when Co60 leads. The automatic windows aim at the decay
   photons of every emitter in proportion to its dose at the moment it is

@@ -44,13 +44,12 @@ use yamc_materials::material::Material;
 /// Compton / photoelectric / pair events. Populated only when
 /// `model.electron_treatment` is `Ttb` and `init_bremsstrahlung`
 /// has been run on every material; otherwise carries a degenerate
-/// `has_data = [0; n_materials]` pack that the kernel skips. Future
-/// kernel changes (slice 2) read this; current kernel ignores it.
+/// `has_data = [0; n_materials]` pack that the kernel skips.
 #[derive(Debug, Clone)]
 pub struct GpuPhotonTransportInputs {
-    /// `Model::photon_cutoff_energy` in eV. Carried here so every
-    /// photon launch (primary, coupled sub-pass, mixed, N1S) applies the model's
-    /// cutoff instead of the kernel's old hardcoded 1 keV default.
+    /// `Model::photon_cutoff_energy` in eV. Carried here so every photon launch
+    /// (primary, coupled sub-pass, mixed, N1S) applies the model's cutoff
+    /// rather than a fixed default.
     pub photon_cutoff_energy: f64,
     pub seeds: Vec<u32>,
     pub energies: Vec<f64>,
@@ -271,9 +270,9 @@ fn build_pair_production(materials: &[Arc<Material>], n_void: usize) -> GpuPairP
 /// governs only how the electron's energy is handled (local deposition vs
 /// bremsstrahlung), not whether characteristic X-rays are produced. So the pack
 /// is built for both, matching the CPU path, which always relaxes an ionized
-/// shell. (Previously this returned an empty pack under `Local`, which silently
-/// dropped all fluorescence on the GPU under LED -- most visibly the K/L lines
-/// of high-Z elements such as tungsten and lead.)
+/// shell. An empty pack under `Local` would silently drop all fluorescence on
+/// the GPU under LED, most visibly the K/L lines of high-Z elements such as
+/// tungsten and lead.
 fn build_atomic_relaxation(
     materials: &[Arc<Material>],
     log_energy_grid: &[f64],
@@ -296,9 +295,9 @@ fn build_iff(materials: &[Arc<Material>], n_void: usize) -> GpuIncoherentFormFac
 /// empty pack only when the global Compton-profile pz grid isn't set up (no
 /// element loaded photon data), where the kernel falls back to free-electron
 /// Klein-Nishina. Doppler broadening -- and the Compton-ionization fluorescence
-/// it drives via `dop_subshell_map` -- is independent of the electron treatment,
-/// so it is built under LED as well as TTB (previously it was gated on TTB,
-/// which dropped Compton fluorescence on the GPU under LED).
+/// it drives via `dop_subshell_map` -- is independent of the electron
+/// treatment, so it is built under LED as well as TTB. Gating it on TTB would
+/// drop Compton fluorescence on the GPU under LED.
 fn build_doppler(materials: &[Arc<Material>], n_void: usize, n_slab: usize) -> GpuComptonDoppler {
     let pz_grid = yamc_element::photon::compton_profile_pz();
     if pz_grid.is_empty() {

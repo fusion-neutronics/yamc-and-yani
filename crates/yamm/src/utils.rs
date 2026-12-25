@@ -553,12 +553,11 @@ mod tests {
 
     #[test]
     fn surface_enclosed_volume_mixed_winding() {
-        // The bug this function used to have. Per-face surface meshes are each
-        // oriented by their own surface normal, so a concatenated boundary is
-        // not consistently wound. Under the old naive `|sum a.(b x c)|` the
-        // contributions partially cancel: TruncatedCone read 145.4 against a
-        // true 406.17. Flip half the cube's triangles and the volume must not
-        // move.
+        // Per-face surface meshes are each oriented by their own surface
+        // normal, so a concatenated boundary is not consistently wound. Under
+        // a naive `|sum a.(b x c)|` the contributions partially cancel:
+        // TruncatedCone reads 145.4 against a true 406.17. Flip half the
+        // cube's triangles and the volume must not move.
         let (v, t) = unit_cube();
         let mixed: Vec<[usize; 3]> = t
             .iter()

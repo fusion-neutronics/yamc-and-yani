@@ -57,7 +57,7 @@ def test_axis_cones_construct():
     s = yamc.Cone(axis=(0.0, 1.0, 0.0), x0=1.0, y0=2.0, z0=3.0,
                   opening_angle=math.degrees(math.atan(0.5**0.5)))
     assert "Cone" in repr(s)
-    # A non-unit axis is normalized by the constructor (no longer an error).
+    # A non-unit axis is normalized by the constructor.
     s = yamc.Cone(axis=(0.0, 2.0, 0.0), x0=0.0, y0=0.0, z0=0.0,
                   opening_angle=math.degrees(math.atan(0.5**0.5)))
     assert "Cone" in repr(s)

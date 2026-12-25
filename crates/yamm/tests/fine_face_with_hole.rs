@@ -1,4 +1,4 @@
-//! A unit square with a square hole, meshed in fine mode (cad-to-dagmc-mesher#184).
+//! A unit square with a square hole, meshed in fine mode.
 //!
 //! Refinement ran on to its 50,000-iteration cap, each pass walking every
 //! triangle, so the eight-edge face took minutes. It must finish promptly,
@@ -11,8 +11,7 @@ use yamm::cdt::BoundarySplits;
 use yamm::mesher::{mesh_face, mesh_face_with, EdgeInput, FaceInput, MeshMode};
 
 /// A square wire of side `size` from `offset` along both axes, each edge
-/// given from its end to its start and flagged reversed, as the issue's
-/// reproduction gives it.
+/// given from its end to its start and flagged reversed.
 fn wire(size: f64, offset: f64, first_id: u64) -> Vec<EdgeInput> {
     let v = [
         [offset, offset],

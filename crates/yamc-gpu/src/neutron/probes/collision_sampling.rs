@@ -1,4 +1,4 @@
-//! Reaction sampling at a collision site (Phase E.1).
+//! Reaction sampling at a collision site.
 //!
 //! At a collision the particle picks one of several possible reactions
 //! (elastic scatter, absorption, fission, ...) weighted by the partial
@@ -17,8 +17,7 @@
 //! per-particle partial XS values *as inputs*, rather than looking
 //! them up. Lookup is already validated (`xs_lookup.rs`); decoupling
 //! the lookup from the sampling gives a cleaner test of the new
-//! mechanic. Wiring lookup + sampling into a single kernel is the
-//! next sub-branch.
+//! mechanic. `full_step.rs` wires lookup and sampling into a single kernel.
 //!
 //! # Outputs
 //!

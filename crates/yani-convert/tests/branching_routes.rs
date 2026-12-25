@@ -115,8 +115,8 @@ fn a_level_far_from_the_only_isomer_is_flagged() {
 /// FENDL-3.2d's Al27, the JEFF-3.1.1 file of a 1997 LANL evaluation, is
 /// written to the layout before IZAP joined MF=9, so its (n,2n) and (n,alpha)
 /// yields carry IZAP = 0 and only MF=8 names the products, Al26 and Na24.
-/// Reading the zero as a ZA used to send all four yields to a target called
-/// `n0`, where the two (n,2n) states then merged into one curve summing to
+/// Reading the zero as a ZA would send all four yields to a target called
+/// `n0`, where the two (n,2n) states would merge into one curve summing to
 /// one. The fixture is the tape's MF=1, the MF=3 sections the partial-sum
 /// check reads, and all of MF=8 and MF=9.
 #[test]

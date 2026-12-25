@@ -2,7 +2,7 @@
 //!
 //! The distribution kinds live in submodules (tabulated / prob_distribution /
 //! angle / energy / angle_energy / yield_mode); this module re-exports them all so
-//! the historic flat `crate::reaction_product::<Type>` paths stay stable, and owns
+//! the flat `crate::reaction_product::<Type>` paths resolve, and owns
 //! the top-level [`ReactionProduct`] container that ties a distribution to a yield.
 
 use rand::{Rng, RngExt};

@@ -1,24 +1,24 @@
 //! Fission yield of the struck nuclide in a mixed fissile material.
 //!
-//! In a multi-nuclide material the kernel selects the struck nuclide and
-//! splits the reaction on that nuclide's own partials, but the number of
-//! fission progeny (`nu_bar`) and their prompt / delayed split (`beta`) came
-//! from the material's fission-weighted averages, so a U238 fission at 14 MeV
-//! in a U235 / U238 mixture was given U235's yield whenever U235 dominated
-//! `sigma_f`. The expected production per collision was unchanged, so no flux
-//! ever showed it; per nuclide and per history it was wrong, and it broke the
-//! lockstep with the CPU (which takes both from the fissioning nuclide) at the
-//! first fission of every history.
+//! In a multi-nuclide material the kernel selects the struck nuclide and splits
+//! the reaction on that nuclide's own partials, so the number of fission
+//! progeny (`nu_bar`) and their prompt / delayed split (`beta`) must be that
+//! nuclide's too. Taking them from the material's fission-weighted averages
+//! would give a U238 fission at 14 MeV in a U235 / U238 mixture U235's yield
+//! whenever U235 dominates `sigma_f`. The expected production per collision is
+//! the same, so no flux shows it; per nuclide and per history it is wrong, and
+//! it breaks the lockstep with the CPU (which takes both from the fissioning
+//! nuclide) at the first fission of every history.
 //!
 //! Two checks. The extractor's per-nuclide yield equals each nuclide's own
 //! single-nuclide fold exactly, and the two nuclides differ where they should.
 //! And a GPU run against a CPU run on the same seed on the mixture: the
 //! histories are keyed on the same PCG streams on both backends, so the two
 //! runs largely walk the same histories and the per-bin z-scores sit near
-//! zero. Measured on this stack: U235 nu_bar 4.469 against U238 4.511 at
-//! 14.06 MeV (delayed fractions 0.0020 and 0.0058), so the material average
-//! was only 1% off for either nuclide and the lockstep barely notices the
-//! fix (reduced chi-square 0.12 before, 0.14 after); the guard is that the
+//! zero. U235 has nu_bar 4.469 against U238's 4.511 at 14.06 MeV (delayed
+//! fractions 0.0020 and 0.0058), so the material average is only 1% off for
+//! either nuclide and the lockstep barely notices it (reduced chi-square 0.12
+//! with the average, 0.14 with the nuclide's own); the guard is that the
 //! mixture path keeps agreeing.
 //!
 //! Run it (needs an f64 GPU and U235 / U238 in the cache):

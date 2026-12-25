@@ -60,7 +60,7 @@ def test_tally_materials_kwarg():
 
 def test_tally_materials_kwarg_without_an_explicit_id():
     """A material built without an id has one from construction, so a tally
-    can filter on it before any geometry exists (issue #422)."""
+    can filter on it before any geometry exists."""
     material = mmc.Material(
         composition={"Li6": 1.0},
         density=1.0, density_units="g/cc",

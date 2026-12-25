@@ -281,7 +281,7 @@ pub fn isomer_table_from_materials(materials: &[Material]) -> IsomerTable {
 /// so the states are walked from the lowest ordinal up and each one reads
 /// back what was resolved before it. A state whose transition lands on a state
 /// of unknown energy, or whose transition carries no Q at all, has an unknown
-/// energy too: `None`, not the bare Q. Booking the bare Q used to put In116's
+/// energy too: `None`, not the bare Q. Booking the bare Q would put In116's
 /// second isomer at 162 keV (its 290 keV transition lands on the pure-beta
 /// first isomer), and a wrong energy is worse than a missing one, because a
 /// production level that happens to sit near 162 keV then matches it.
@@ -1121,7 +1121,7 @@ mod tests {
     /// TENDL-2025 and JEFF-4.0 give Ir193 capture one excited level, 38, at
     /// 470 keV: the 171 d isomer, which TALYS lists and the 32 ms one it does
     /// not. ENDF/B-VIII.1 puts that isomer at 190 keV, too far for an energy
-    /// match, and the old rules left the level a product of unknown fate.
+    /// match, so the level is placed by isomer order.
     #[test]
     fn the_lone_level_of_ir193_capture_is_the_171_day_isomer() {
         assert_eq!(

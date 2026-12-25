@@ -84,13 +84,10 @@ pub const SCATTERING_MTS_NON_INELASTIC: &[i32] = &[
 /// neutron-emitting coverage (MT 5, 23, 24, 25, 37, 41, 44, 45); entries
 /// 56..=61 are the breakup channels MT 11 / 29 / 30 / 35 / 36 / 42.
 ///
-/// The order is historical (it grew by appending as GPU coverage was
-/// extended) rather than meaningful: any fixed permutation samples each
+/// The order carries no meaning: any fixed permutation samples each
 /// channel with exactly the same probability, so this is a stream/realization
 /// convention, not physics. It only has to be the SAME on both backends.
-/// Entries 56..=61 are deliberately appended in ascending MT order, which is
-/// the storage order the CPU used to visit them in when they were untabled, so
-/// adding them renumbers no existing stream.
+/// A new entry goes at the end, so that it renumbers no existing slot.
 ///
 /// A nuclide may still carry non-elastic scattering MTs that are absent from
 /// this table (MT 152..200 and 875..890, both in
@@ -311,11 +308,9 @@ impl FastXSGrid {
     /// to its partial) while leaving the walk's leading segment aligned with
     /// the GPU's.
     ///
-    /// MT 11 / 29 / 30 / 35 / 36 / 42 used to be in that trailing group and are
-    /// now slotted, which closed the gap for the TENDL libraries,
-    /// where MT 11 and 42 appear in the great majority of nuclides. Because
-    /// they were appended in ascending MT order before and sit in ascending MT
-    /// order at the end of the table now, the walk they produce is unchanged.
+    /// MT 11 / 29 / 30 / 35 / 36 / 42 are slotted, so the gap does not touch the
+    /// TENDL libraries, where MT 11 and 42 appear in the great majority of
+    /// nuclides.
     pub fn build_inelastic_walk_order(
         scatter_mt_numbers: &[i32],
         elastic_idx: Option<usize>,

@@ -1,8 +1,8 @@
 """A surface shared between cells keeps its explicit id through save and load.
 
-JSON writes a shared surface once per cell that uses it. Loading used to read
-the copies back as separate surfaces, so the one ``surface_id`` they carry
-was refused as a duplicate.
+JSON writes a shared surface once per cell that uses it. Loading must not
+read the copies back as separate surfaces, or the one ``surface_id`` they
+carry is refused as a duplicate.
 """
 
 import pytest

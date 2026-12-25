@@ -62,8 +62,8 @@ def test_cell_complement_region():
 
 
 def test_cell_contains_deeply_nested_region():
-    # Issue #510: `new & old` in a loop nests the region one level per step,
-    # which used to overflow the 64-slot evaluation stack and panic.
+    # `new & old` in a loop nests the region one level per step,
+    # which overflows a 64-slot evaluation stack unless the tree is flattened.
     spheres = [csg.Sphere(radius=float(i + 1)) for i in range(200)]
     region = spheres[0].below
     for s in spheres[1:]:

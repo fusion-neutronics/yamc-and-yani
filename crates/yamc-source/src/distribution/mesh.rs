@@ -546,8 +546,9 @@ mod tests {
 
     #[test]
     fn a_sliver_in_the_domain_passes_the_check_and_always_samples() {
-        // 5e-6 of the box is inside: the old 1e5-draw check refused it on
-        // most seeds, and a birth missed all its draws about once in 1.5.
+        // 5e-6 of the box is inside: a check of 1e5 draws would refuse it
+        // on most seeds, and a birth given as many would miss them all
+        // about once in 1.5.
         let d = MeshDistribution::new(
             MeshElements::Rectangular {
                 lower_left: [0.0; 3],

@@ -11,10 +11,10 @@
 //!
 //! # Scope of this first cut
 //!
-//! - **No geometry yet.** The medium is infinite and homogeneous.
-//!   Position isn't tracked; we'd need cell-finding for that, which
-//!   waits on Phase C. This is fine for benchmarking the inner
-//!   transport loop and for thermalisation-style sanity checks.
+//! - **No geometry.** The medium is infinite and homogeneous. Position
+//!   isn't tracked; that would need cell-finding. This is fine for
+//!   benchmarking the inner transport loop and for thermalisation-style
+//!   sanity checks.
 //! - **Single material.** One target mass `A`; same XS curves as the
 //!   `full_step_*` kernels.
 //! - **Termination = absorption or step cap.** No energy-cutoff

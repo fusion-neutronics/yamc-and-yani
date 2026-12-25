@@ -128,8 +128,8 @@ pub enum BranchQuantity {
 /// Two consequences follow, and neither is obvious from the setting names.
 ///
 /// * A run that names one library for `neutron_cross_section_data` and another for
-///   `transmutation_branch_ratios` is taking cross sections from both. On the
-///   published 2026-09-08 TENDL-2025 build, 39409 of the 40905 branching rows
+///   `transmutation_branch_ratios` is taking cross sections from both. In
+///   TENDL-2025, 39409 of the 40905 branching rows
 ///   are `CrossSection` rather than `Yield`, so this is the common case and
 ///   not a corner.
 /// * Changing only the branching source therefore changes rates, not just how

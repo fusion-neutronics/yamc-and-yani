@@ -46,8 +46,8 @@ fn fe56_cache() -> Option<String> {
     yamc_test_cache::nuclide("Fe56")
 }
 
-/// Fe56 loaded at 294 K, then relabelled, i.e. the state that used to activate
-/// nothing.
+/// Fe56 loaded at 294 K, then relabelled, i.e. the state that activates
+/// nothing unless the new temperature is loaded.
 fn fe56(cache: &str, relabel: Option<&str>) -> Material {
     let mut m = Material::new(
         HashMap::from([("Fe56".to_string(), 1.0)]),
@@ -115,9 +115,9 @@ fn a_relabelled_material_still_activates() {
     );
 
     let relabelled = fe56(&cache, Some("900"));
-    // Precondition: this really is the narrow state the bug needs. If loading
-    // stops narrowing, this test should be rewritten rather than left passing
-    // for the wrong reason.
+    // Precondition: this really is the narrow state the test needs. If
+    // loading stops narrowing, this test should be rewritten rather than left
+    // passing for the wrong reason.
     assert_eq!(
         relabelled.nuclide_data["Fe56"].loaded_temperatures,
         vec!["294".to_string()],

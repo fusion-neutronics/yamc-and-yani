@@ -1,22 +1,22 @@
-//! Regression: `TransportSettings::seed` must reseed the COLLISION
-//! physics, not just the source sampling.
+//! `TransportSettings::seed` must reseed the COLLISION physics, not just the
+//! source sampling.
 //!
-//! The per-history collision PCG used to be seeded from the history index
-//! alone (`expand_seed(global_index * golden)`), with no base-seed term. So
-//! re-running a model with a different `seed` left every history's collision
-//! stream untouched and only re-sampled the source birth. A multi-seed spread
-//! then measured a fraction of the true variance, which is not a valid error
-//! estimate. The seed is now `history_seed(base_seed, global_index)`, the one
-//! shared definition both the CPU transport loop and the GPU seed buffer call.
+//! The per-history collision PCG is seeded with `history_seed(base_seed,
+//! global_index)`, the one shared definition both the CPU transport loop and
+//! the GPU seed buffer call. Seeding it from the history index alone
+//! (`expand_seed(global_index * golden)`), with no base-seed term, would leave
+//! every history's collision stream untouched by a different `seed` and only
+//! re-sample the source birth. A multi-seed spread would then measure a
+//! fraction of the true variance, which is not a valid error estimate.
 //!
 //! The fixture is chosen so the SOURCE contributes nothing to a seed-to-seed
 //! difference: a point + monodirectional + single-energy neutron source samples
 //! deterministically (zero RNG draws at birth), so every history is born
 //! identical whatever the seed. Anything that differs between two seeds here
-//! therefore comes from the collision stream alone. Run against the pre-fix
-//! seeding, `different_seeds_change_the_collision_realisation` finds 1342 of
-//! 1342 colliding histories (100.000%) identical across the two seeds and
-//! fails; after the fix 1 of 1315 (0.08%) is, and that one is a coincidence
+//! therefore comes from the collision stream alone. With index-only seeding,
+//! `different_seeds_change_the_collision_realisation` finds 1342 of 1342
+//! colliding histories (100.000%) identical across the two seeds and fails;
+//! with the base seed 1 of 1315 (0.08%) is, and that one is a coincidence
 //! rather than a shared stream: a history whose single collision is a capture
 //! scores `energy_out == energy_in == source energy` whatever the stream, so
 //! two independent realisations can produce the same one-entry trace.
@@ -207,10 +207,9 @@ fn same_seed_reproduces_the_run_exactly() {
     );
 }
 
-/// THE REGRESSION: a different seed must give a different COLLISION
-/// realisation. The source is deterministic here, so against the pre-fix
-/// seeding the two traces were identical for 100.000% of the colliding
-/// histories and this failed.
+/// A different seed must give a different COLLISION realisation. The source is
+/// deterministic here, so with index-only seeding the two traces are identical
+/// for 100.000% of the colliding histories.
 #[test]
 fn different_seeds_change_the_collision_realisation() {
     if !data_present() {
@@ -272,7 +271,7 @@ fn different_seeds_agree_within_statistics() {
     }
     // Single-threaded, so that "the two means differ" means the physics moved
     // rather than the parallel Welford merge order: with a deterministic source
-    // and the pre-fix seeding these two runs produced a BIT-IDENTICAL mean.
+    // and index-only seeding these two runs produce a BIT-IDENTICAL mean.
     let n = 20_000;
     let (mean_a, std_a) = capture_rate(7, n, Some(1));
     let (mean_b, std_b) = capture_rate(8, n, Some(1));

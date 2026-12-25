@@ -218,7 +218,7 @@ function fitCanvas() {
   canvas.style.height = dispH + 'px';
   // Left-align next to the controls sidebar -- when the window is wide and
   // the canvas is aspect-fit (height-limited for square models), centring
-  // used to leave a big gray gap between the controls and the plot.
+  // would leave a big gray gap between the controls and the plot.
   canvas.style.left = padLeft + 'px';
   canvas.style.top = ((ch - padBottom - dispH) / 2) + 'px';
   canvas.style.border = '1px solid #999';

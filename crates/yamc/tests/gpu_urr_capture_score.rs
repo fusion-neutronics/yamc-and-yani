@@ -1,19 +1,19 @@
 //! Both backends must score `(n,gamma)` as MT 102 inside a probability-table
 //! band, not as disappearance.
 //!
-//! The kernel and the CPU both corrected a capture score inside the band by
-//! REPLACING the smooth value with the perturbed macroscopic disappearance, and
+//! Correcting a capture score inside the band by REPLACING the smooth value
+//! with the perturbed macroscopic disappearance would be wrong, because
 //! disappearance carries every nuclide's `(n,p)` and `(n,alpha)` as well. A
 //! material of Fe58 with Be9 makes that unmistakable: at 2 MeV the material's
 //! MT 101 is 22x its MT 102, all of the excess being Be9's `(n,alpha)`, while
 //! Fe58's own charged-particle channels are exactly zero across its band so its
 //! perturbed disappearance IS its perturbed capture.
 //!
-//! Both backends had the same defect, so a GPU against CPU comparison could not
-//! have caught it on its own. It is asserted here anyway, beside the absolute
-//! check, because the fix is two separate pieces of arithmetic (the kernel adds
-//! a delta to the smooth value; `Material::compute_urr_macro_xs` keeps two
-//! accumulators) and reverting either one alone would part them.
+//! A defect shared by both backends does not show in a GPU against CPU
+//! comparison, so an absolute check is made as well. The comparison is asserted
+//! beside it because the correction is two separate pieces of arithmetic (the
+//! kernel adds a delta to the smooth value; `Material::compute_urr_macro_xs`
+//! keeps two accumulators) and breaking either one alone would part them.
 //!
 //! The absolute reference is the capture the same model reports with the source
 //! placed OUTSIDE the band, where `compute_urr_macro_xs` returns `None` and both

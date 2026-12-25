@@ -1,33 +1,22 @@
 //! GPU against CPU total photon flux across Z ("photoelectric is Z-biased").
 //!
-//! An earlier measurement recorded, on 1 MeV photon spheres at 50M histories,
-//! the GPU flux 0.25% low on W and 0.22% low on Pb (15 sigma) and 0.17% / 0.15% high
-//! on C and O, crossing zero at mid Z, and asked for a re-measurement at HEAD
-//! before any new theory, since the leading explanation (a truncated GPU
-//! relaxation cascade) has been removed. This runs that sweep on the current
-//! stack: one single-nuclide sphere per element carrying the element's photon
-//! data, 1 MeV isotropic point source, default 1 keV cutoff, secondary
-//! photons on, total flux GPU against CPU.
+//! Runs one single-nuclide sphere per element carrying the element's photon
+//! data, 1 MeV isotropic point source, default 1 keV cutoff, secondary photons
+//! on, total flux GPU against CPU.
 //!
-//! Measured on the stack that carries the Compton Doppler rewrite, 10M
-//! histories at seed 20260913 then 50M at seed 7: W -0.018% / -0.042%,
-//! Pb -0.039% / -0.063%, C -0.009% / +0.011%, O +0.003% / +0.005%. The bias was
-//! four to five times smaller than filed but the same shape, and at 50M
-//! histories still real (Pb 6.6 sigma).
+//! The sweep is sensitive to the photoelectron's bremsstrahlung direction,
+//! which the GPU and the CPU both take from a Sauter-sampled electron
+//! direction. The photoelectron carries nearly the whole photon energy, so in a
+//! high-Z medium that brem is a large share of the secondary flux, and aiming
+//! it along the parent photon's flight out of a central point source shortens
+//! its tracks. Photoelectric is ~2.5% of 1 MeV collisions in Pb and ~2e-5 in C,
+//! so the error is Z-biased: with the parent's direction, 50M histories at seed
+//! 7 give W -0.042%, Pb -0.063% (6.6 sigma), C +0.011%, O +0.005%. With the
+//! Sauter direction they give W -0.015% (z -1.32), Pb -0.003% (z -0.36), C
+//! +0.011% (z +1.02), O +0.004% (z +0.52), so nothing is significant.
 //!
-//! The cause was the photoelectron's bremsstrahlung direction: the GPU gave the
-//! brem the parent photon's direction, where the CPU gives it a
-//! Sauter-sampled one. The photoelectron carries nearly the whole photon
-//! energy, so in a high-Z medium that brem is a large share of the secondary
-//! flux, and aiming it along the parent's flight out of a central point source
-//! shortened its tracks. Photoelectric is ~2.5% of 1 MeV collisions in Pb and
-//! ~2e-5 in C, which is the whole Z shape. With the GPU sampling the same
-//! Sauter direction, at 50M / seed 7: W -0.015% (z -1.32), Pb -0.003%
-//! (z -0.36), C +0.011% (z +1.02), O +0.004% (z +0.52). Pb's 6.6 sigma is
-//! 0.36 sigma and nothing here is significant.
-//!
-//! The bound below is a relative one, tightened to 0.1% now that the residual
-//! is consistent with zero. It stays well clear of the ~0.02% one-sigma noise
+//! The bound below is a relative one, 0.1%, as the residual is consistent with
+//! zero. It stays well clear of the ~0.02% one-sigma noise
 //! at the default 10M so the sweep cannot drift back unnoticed.
 //!
 //! `YAMC_Z_SWEEP_HISTORIES` and `YAMC_Z_SWEEP_SEED` override the history count
@@ -242,12 +231,10 @@ fn total_photon_flux_across_z_matches_the_cpu() {
         ran += 1;
     }
     assert!(ran > 0, "no element had its data present");
-    // The entry filed 0.25% on W and 0.22% on Pb. With the photoelectron brem
-    // direction fixed the residual is consistent with zero (see the module
-    // doc), so the bound is 0.1%: ~5 sigma of headroom on the noisiest element
-    // at the default 10M, and tight enough that the old 0.04% to 0.06% heavy-
-    // element bias would show up as a near-miss in the log line below.
-    // `worst_z` is reported for the log.
+    // The residual is consistent with zero (see the module doc), so the bound
+    // is 0.1%: ~5 sigma of headroom on the noisiest element at the default 10M,
+    // and tight enough that a 0.04% to 0.06% heavy-element bias shows up as a
+    // near-miss in the log line below. `worst_z` is reported for the log.
     eprintln!(
         "worst |z| {worst_z:.2}, worst |GPU/CPU - 1| {:.4}%",
         100.0 * worst_rel

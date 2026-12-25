@@ -1,4 +1,4 @@
-"""Every save and load follows one convention (issue #655).
+"""Every save and load follows one convention.
 
 ``obj.to_<format>(path=None)`` writes the file at ``path`` and returns None,
 or returns the file's bytes when there is no path, so a browser, wasm or

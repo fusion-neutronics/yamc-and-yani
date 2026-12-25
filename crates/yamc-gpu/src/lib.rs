@@ -452,19 +452,18 @@ pub fn list_vulkan_f64_adapters() -> Vec<AdapterInfo> {
 /// The one `wgpu::Instance` this crate enumerates adapters through, built on
 /// first use and never destroyed.
 ///
-/// It used to be created and dropped inside every `enumerate_vulkan_adapters`
-/// call, which every `GpuContext::new()` makes. That put a `vkDestroyInstance`
-/// on one thread against a live kernel compile on cubecl's device thread
-/// whenever GPU work ran concurrently, and the Vulkan loader does not survive
-/// it: with cubecl 0.11.0-pre.3 the yamc-gpu unit suite, whose tests each
-/// call `GpuContext::new()` and run in parallel, segfaulted intermittently
+/// Creating and dropping one inside every `enumerate_vulkan_adapters` call,
+/// which every `GpuContext::new()` makes, would put a `vkDestroyInstance` on
+/// one thread against a live kernel compile on cubecl's device thread whenever
+/// GPU work runs concurrently, and the Vulkan loader does not survive it: with
+/// cubecl 0.11.0-pre.3 the yamc-gpu unit suite, whose tests each call
+/// `GpuContext::new()` and run in parallel, then segfaults intermittently
 /// inside `libvulkan.so.1` under `vkSetDebugUtilsObjectNameEXT` (the object
 /// label wgpu attaches to every shader module in a debug build), reached from
-/// cubecl-wgpu's `create_module`. The teardown was the only instance churn in
-/// the process: cubecl's own instance and device are cached per device. One
-/// enumeration instance for the life of the process removes the churn, and
-/// creating a `VkInstance` is not cheap, so repeat callers get faster as
-/// well.
+/// cubecl-wgpu's `create_module`. That teardown would be the only instance
+/// churn in the process: cubecl's own instance and device are cached per
+/// device. One enumeration instance for the life of the process avoids it, and
+/// creating a `VkInstance` is not cheap, so repeat callers are faster as well.
 #[cfg(not(target_os = "macos"))]
 fn vulkan_instance() -> &'static wgpu::Instance {
     static INSTANCE: OnceLock<wgpu::Instance> = OnceLock::new();

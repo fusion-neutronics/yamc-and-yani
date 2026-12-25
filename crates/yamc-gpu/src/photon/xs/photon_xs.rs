@@ -193,8 +193,8 @@ pub fn extract_photon_material_xs(
     let mut xs_photoelectric = vec![0.0_f64; n_mat * n_grid];
     let mut xs_pair = vec![0.0_f64; n_mat * n_grid];
     let mut xs_heating = vec![0.0_f64; n_mat * n_grid];
-    // Rayleigh form factor and the selection-weight macro-total are now keyed
-    // by ELEMENT slab (one slab per element, concatenated material-major), so
+    // Rayleigh form factor and the selection-weight macro-total are keyed by
+    // ELEMENT slab (one slab per element, concatenated material-major), so
     // the kernel can read the per-collision-selected element.
     let mut rayleigh_x2 = vec![0.0_f64; n_slab * MAX_RAYLEIGH_FF];
     let mut rayleigh_cdf = vec![0.0_f64; n_slab * MAX_RAYLEIGH_FF];

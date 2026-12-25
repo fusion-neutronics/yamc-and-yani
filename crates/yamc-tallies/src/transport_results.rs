@@ -499,11 +499,11 @@ mod tests {
         assert_eq!(results.available_ids(), vec![1, 2, 3]);
     }
 
-    /// Regression guard: the public constructor must leave every result with
-    /// its figure-of-merit populated (sized to the bins) and the run's
-    /// elapsed time recorded -- i.e. `with_fom` is applied. A bare
-    /// `Tally::finalize` leaves `figure_of_merit` empty and `elapsed_secs`
-    /// at 0, so this pins the "forgot with_fom" regression.
+    /// The public constructor must leave every result with its
+    /// figure-of-merit populated (sized to the bins) and the run's elapsed
+    /// time recorded -- i.e. `with_fom` is applied. A bare `Tally::finalize`
+    /// leaves `figure_of_merit` empty and `elapsed_secs` at 0, so this
+    /// catches a constructor that skips `with_fom`.
     #[test]
     fn from_tallies_populates_fom() {
         let a = mk_tally(Some("flux"), Some(1));

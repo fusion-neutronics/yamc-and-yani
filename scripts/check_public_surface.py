@@ -215,11 +215,9 @@ def check(name: str, root: Path) -> list[str]:
     # The Python-side additions declared in __init__.pyi (the data-config
     # globals, __version__, the re-exported submodules) must exist on the module.
     #
-    # A missing stub is an error rather than a skip. It used to be `if
-    # INIT_PYI.exists()`, which meant the check quietly did nothing when the file
-    # was absent or the path was wrong, and reported success either way. yani had
-    # no __init__.pyi at all, so its top-level surface went unchecked from the day
-    # the wheel was split out. A guard that passes when its input is missing is
+    # A missing stub is an error rather than a skip. An `if INIT_PYI.exists()`
+    # would quietly do nothing when the file is absent or the path is wrong, and
+    # report success either way. A guard that passes when its input is missing is
     # not a guard.
     if not INIT_PYI.exists():
         errors.append(

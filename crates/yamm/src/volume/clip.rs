@@ -11,7 +11,7 @@
 //! tetrahedralises the convex hull of all points and the boundary lies inside
 //! that hull, so every interior point lies in exactly one tet and therefore
 //! `enclosed volume == Σ vol(tet ∩ interior)` identically - the fill becomes
-//! exact by construction rather than by the cancellation it currently relies on.
+//! exact by construction rather than by cancellation.
 //!
 //! WHY CUTTING BY PLANES IS ENOUGH. Within one tet, take the supporting planes of
 //! every boundary triangle overlapping it. The boundary inside the tet is a
@@ -24,10 +24,9 @@
 //! Unlike the conforming carve this needs no Delaunay property and no
 //! convergence, which is exactly why the carve cannot get here (it diverges).
 //!
-//! Plane counts per cut tet were measured before any of this was written:
-//! k <= 3 for BlanketModule, NestedCylinder and ToroidalSector, with
-//! AnnularSector the outlier at k <= 14 because its boundary carries sub-degree
-//! sliver triangles.
+//! Plane counts per cut tet, measured: k <= 3 for BlanketModule, NestedCylinder
+//! and ToroidalSector, with AnnularSector the outlier at k <= 14 because its
+//! boundary carries sub-degree sliver triangles.
 
 use super::predicates3d::{orient_3d, tet_volume};
 
@@ -210,12 +209,11 @@ impl ConvexCell {
     /// it emits.
     ///
     /// Scored on the dihedral angle directly rather than on a volume proxy. A
-    /// normalised-volume score was tried first and gave a mixed result - it
-    /// restored BlanketModule (0.0123 -> 0.0602 degrees, against 0.0626 unclipped)
-    /// but made AnnularSector worse (0.0049 -> 0.0001), because on the near-flat
-    /// cells its degenerate boundary produces, volume-over-edge-cubed stops
-    /// tracking angle. Optimising the measured quantity avoids that whole class of
-    /// proxy mismatch.
+    /// normalised-volume score gives a mixed result - it restores BlanketModule
+    /// (0.0123 -> 0.0602 degrees, against 0.0626 unclipped) but makes
+    /// AnnularSector worse (0.0049 -> 0.0001), because on the near-flat cells its
+    /// degenerate boundary produces, volume-over-edge-cubed stops tracking angle.
+    /// Optimising the measured quantity avoids that whole class of proxy mismatch.
     fn best_apex(&self) -> usize {
         let mut best = (f64::NEG_INFINITY, 0usize);
         for apex in 0..self.verts.len() {
@@ -507,10 +505,10 @@ fn order_planar_loop(verts: &[[f64; 3]], idx: &[usize]) -> Vec<usize> {
 /// centroid fan stop being reliable.
 ///
 /// Rather than let that leak into the mesh silently - which is the exact failure
-/// mode of the centroid filter this work replaces - a non-conserving split is
-/// REJECTED and the cell is kept whole. The caller then classifies it by centroid
-/// as today, so such a cell is no worse than the status quo, and the count of
-/// rejections is reported so the loss is visible instead of hidden.
+/// mode of a filter that keeps or drops whole tets - a non-conserving split is
+/// REJECTED and the cell is kept whole. The caller then classifies it by
+/// centroid, so such a cell is no worse than it would be under that filter, and
+/// the count of rejections is reported so the loss is visible instead of hidden.
 ///
 /// Returns `(cells, rejected)`.
 pub(super) fn split_conserving(

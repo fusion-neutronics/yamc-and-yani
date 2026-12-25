@@ -87,7 +87,7 @@ references.
 
 The default windows, `model.generate_weight_windows()` given only a seed and a
 15 minute `max_runtime`, against analog transport, on the transport and
-window code of commit `ca03228`:
+window code of 14 December 2026:
 figures of merit per CPU second from three runs of 60 s on 16 threads on
 each of two generations, pooled per generation. The ranges are over the
 generations, and generation is in CPU seconds.
@@ -123,12 +123,12 @@ at most 1.8 standard deviations, with or without the scatter aim, the
 direction lobes or windows blended between voxels. The tokamaks are not in
 this run.
 
-`n_iron` was rerun on commit `76a5790` with the default windows: two
+`n_iron` was rerun on the code of 20 December 2026 with the default windows: two
 generations, each of about 310 CPU s on 16 threads, then three runs of 120 s
 on 16 threads on each. The figures of merit per CPU second were 4.9 and 6.5
 at 54 cm (52x and 70x analog's 0.094) and 0.41 and 0.37 at 94 cm, where three
 analog runs of 1,900 CPU s each scored one history between them. A 1% result
-at 94 cm now takes about 26,000 CPU s, against 310,000 at `ca03228`. The
+at 94 cm takes about 26,000 CPU s, against 310,000 in the table's run. The
 generation stops after about 25 s whatever its `max_runtime`, and its
 importance pass never scores the detectors at 74 cm and deeper
 (`importance_unreached`). Generations that did score them gained little for

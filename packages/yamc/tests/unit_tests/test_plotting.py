@@ -39,8 +39,8 @@ def test_region_plot_returns_interactive():
 
 
 def test_region_plot_refuses_an_unknown_axis_unit():
-    """An unknown unit used to plot cm values labelled with it; now it is
-    refused, naming the units plots know."""
+    """An unknown unit is refused, naming the units plots know, rather than
+    plotting cm values labelled with it."""
     _, region, _ = _make_cell_and_geometry()
     with pytest.raises(ValueError, match="'mm', 'cm', 'm' or 'km'"):
         region.plot(axis_units="inch")

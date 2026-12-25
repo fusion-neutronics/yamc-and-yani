@@ -1,24 +1,24 @@
 //! Regression for `corr_mu_interp` indexed by code, not by point.
 //!
 //! `corr_mu_interp` holds one interpolation code per outgoing-energy point of a
-//! correlated distribution, values in `{0, 1, 2}`. `parse_correlated` used the
-//! code as the index:
+//! correlated distribution, values in `{0, 1, 2}`. Using the code as the index
+//! in `parse_correlated`:
 //!
 //! ```text
 //! match mu_interp[mu_interp_indices[j]]      // mu_interp_indices[j] IS a code
 //! ```
 //!
-//! so every mu table in a row took its interpolation from one of the row's
+//! makes every mu table in a row take its interpolation from one of the row's
 //! first three points instead of from its own. It coincides with the right
 //! answer whenever a row's codes are all equal, which is every correlated row
-//! in the shipped ENDF/B-VIII.1 data (2435 of them, all code 2), and that is
-//! why nothing caught it. It goes wrong for a row that mixes histogram and
+//! in the shipped ENDF/B-VIII.1 data (2435 of them, all code 2), so the
+//! shipped data cannot show it. It goes wrong for a row that mixes histogram and
 //! lin-lin mu tables.
 //!
 //! No shipped file mixes them, so the mix is injected here: a copy of the Fe56
 //! fixture with `corr_mu_interp` rewritten to lin-lin for a row's first three
-//! points and histogram for the rest. Under the old indexing every table read
-//! `mu_interp[2]`, lin-lin, and not one histogram table came out. That is the
+//! points and histogram for the rest. Indexed by code every table reads
+//! `mu_interp[2]`, lin-lin, and not one histogram table comes out. That is the
 //! difference this test measures.
 //!
 //! Note the rewrite deliberately leaves row 3 of `corr_eout_data` (the f64 copy
@@ -176,9 +176,8 @@ fn each_mu_table_takes_its_own_interpolation_code() {
     }
 
     assert!(rows > 0, "no correlated distribution was checked");
-    // The old indexing read `mu_interp[2]` for every table, so it produced
-    // exactly zero of these. The count is what separates the fix from a
-    // coincidence.
+    // Indexing by code reads `mu_interp[2]` for every table and produces
+    // exactly zero of these. The count is what rules out a coincidence.
     assert!(
         histogram > 0,
         "not one histogram mu table: the interpolation is still being looked up by code"

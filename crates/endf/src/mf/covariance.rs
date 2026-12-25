@@ -684,8 +684,8 @@ mod tests {
     /// when LT = NP / 2.
     #[test]
     fn mf33_lb1_keeps_its_one_table_whole() {
-        // LT=0, LB=1, NT=6, NP=3: one table. NP is odd, so the old split also
-        // started the second array on an F value.
+        // LT=0, LB=1, NT=6, NP=3: one table. NP is odd, so a split at NT - NP
+        // would also start the second array on an F value.
         let text = line([f(0.0), f(0.0), i(0), i(0), i(0), i(1)])
             + &line([f(0.0), f(0.0), i(0), i(1), i(6), i(3)])
             + &line([f(1.0e-5), f(0.0), f(8.0e5), f(0.01125), f(2.0e7), f(0.0)]);

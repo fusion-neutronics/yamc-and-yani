@@ -3,21 +3,21 @@
 //! U240 is the one ENDF/B-VIII.1 fissionable whose evaluation carries the
 //! partial fission channels MT 19 / 20 / 21 / 38, each with its own prompt
 //! spectrum (MT 21 is markedly softer: mean E_out 1.66 MeV against 2.22 MeV
-//! for MT 19 at 14.06 MeV incident). The CPU samples the channel that
-//! fissioned and takes that channel's chi; the GPU used to hold one prompt
-//! spectrum per material, filled from MT 19, so every U240 fission on the
-//! device was first-chance fission regardless of energy. The kernel now selects
-//! the channel from the struck nuclide's per-channel cross sections and samples
-//! that channel's row.
+//! for MT 19 at 14.06 MeV incident). The CPU samples the channel that fissioned
+//! and takes that channel's chi. The kernel does the same: it selects the
+//! channel from the struck nuclide's per-channel cross sections and samples
+//! that channel's row. One prompt spectrum per material, filled from MT 19,
+//! would make every U240 fission on the device first-chance fission regardless
+//! of energy.
 //!
 //! This holds the GPU neutron spectrum on a U240 sphere to the CPU's, bin by
 //! bin in the fission-neutron range, in units of the combined statistical
 //! error. The two runs share the seed and the history-keyed streams, so they
 //! are largely in lockstep and the comparison is far more sensitive than two
-//! independent estimates would be: before the per-channel chi the 4 to 6 MeV
-//! bin sat 10% (13.6 sigma) above the CPU's and the reduced chi-square was 22;
-//! after it every bin is within 0.15%. Run it (needs an f64 GPU and the U240
-//! fixture):
+//! independent estimates would be: with the MT 19 chi for every fission the 4
+//! to 6 MeV bin sits 10% (13.6 sigma) above the CPU's and the reduced
+//! chi-square is 22; with the chi per channel every bin is within 0.15%. Run it
+//! (needs an f64 GPU and the U240 fixture):
 //!   cargo test -p yamc --features gpu --release \
 //!       --test integration gpu_fission_chi_channels:: -- --nocapture
 
@@ -186,9 +186,8 @@ fn u240_spectrum_on_the_gpu_matches_the_cpu_bin_by_bin() {
     eprintln!("worst |z| {worst_z:.2}, chi2/dof {chi2_dof:.2} over {n_bins} bins");
     // Two estimates of the same spectrum (largely lockstep, see the module
     // doc): |z| stays below 4 in every bin and the reduced chi-square below 2.
-    // Before the per-channel chi, the GPU's unrestricted MT 19 spectrum for
-    // every fission put the 4 to 6 MeV bin 13.6 sigma high at this history
-    // count.
+    // Taking the unrestricted MT 19 spectrum for every fission puts the 4 to 6
+    // MeV bin 13.6 sigma high at this history count.
     assert!(
         worst_z < 4.0,
         "worst bin {worst_z:.2} sigma from the CPU (per-channel fission chi is off)"

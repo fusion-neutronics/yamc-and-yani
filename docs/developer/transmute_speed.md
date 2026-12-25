@@ -124,9 +124,7 @@ and that is only obvious once someone has measured it.
 | `RUSTFLAGS="-C target-cpu=native"` | **302.6 ms** | **~3.3%** |
 
 - **faer's `rayon` feature buys nothing here**, because `cram.rs` passes
-  `Par::Seq` explicitly and that is the only `Par` in the crate. The comment in
-  `crates/yani/Cargo.toml` used to credit it with 5-6%; it now records the
-  measurement instead. The feature stays only because the target gate around it
+  `Par::Seq` explicitly and that is the only `Par` in the crate. The feature stays only because the target gate around it
   keeps `spindle -> atomic-wait` off wasm32.
 - **`x86-64-v2` is not worth adding to the wheel jobs.** It was the obvious
   candidate for a published-wheel ISA baseline, and on this workload it does not

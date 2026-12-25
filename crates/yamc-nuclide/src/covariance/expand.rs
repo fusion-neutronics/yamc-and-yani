@@ -497,9 +497,9 @@ mod tests {
         assert_eq!(e.values, vec![2.0 * 0.5 * 0.5]);
     }
 
-    /// What the old parser split made of ENDF/B-VIII.1 Ni58 MT=107's LB=1
-    /// block with NP=3: half a table in each array. Folding `ek` alone would
-    /// have dropped the 10.6% component on [0.8, 20] MeV without a word.
+    /// What a parser splitting at NT - NP makes of ENDF/B-VIII.1 Ni58 MT=107's
+    /// LB=1 block with NP=3: half a table in each array. Folding `ek` alone
+    /// would drop the 10.6% component on [0.8, 20] MeV without a word.
     #[test]
     fn lb0_to_2_with_a_second_table_is_malformed_not_truncated() {
         for lb in 0..=2 {
@@ -529,8 +529,8 @@ mod tests {
     #[test]
     fn lb3_and_lb4_tables_that_disagree_with_the_header_are_malformed() {
         for lb in 3..=4 {
-            // np = 5, lt = 1 puts four pairs in the first table; the old
-            // NT - NP split put 2.5 pairs there.
+            // np = 5, lt = 1 puts four pairs in the first table; a split
+            // at NT - NP would put 2.5 pairs there.
             let mut s = ni(lb);
             s.np = 5;
             s.lt = 1;

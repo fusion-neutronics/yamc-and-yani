@@ -51,9 +51,9 @@ pub fn write_nuclide(data: &IncidentNeutron, dir: &Path) -> Result<(), Box<dyn E
 ///
 /// Ordered by the temperatures as processed, NOT as the energy map iterates
 /// them. That map is keyed by the temperature's NAME, so a BTreeMap walks it
-/// lexicographically and puts 1200K and 2500K before 250K. Every consumer now
+/// lexicographically and puts 1200K and 2500K before 250K. Every consumer
 /// looks a grid up by its own label rather than zipping two columns
-/// positionally, so the order is no longer load-bearing; it is kept because it
+/// positionally, so the order is not load-bearing; it is kept because it
 /// is the order the published files are in, and because it puts the processed
 /// temperatures in one run for the range index to merge.
 ///

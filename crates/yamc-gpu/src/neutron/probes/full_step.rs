@@ -1,17 +1,15 @@
-//! Full transport step composed from validated pieces -- Phase A
-//! (free-flight sampling), Phase B (XS lookup), Phase E.1 (reaction
-//! sampling), Phase E.2 (elastic-scatter kinematics) -- into a single
-//! kernel.
+//! Full transport step composed from validated pieces (free-flight
+//! sampling, XS lookup, reaction sampling and elastic-scatter kinematics)
+//! into a single kernel.
 //!
 //! Per particle:
 //! 1. **XS lookup**: log-energy binary search + linear interp on
 //!    `xs_elastic_grid` and `xs_absorption_grid`. `Σ_t = Σ_e + Σ_a`.
 //! 2. **Free flight**: `d = -ln(ξ₁) / Σ_t`.
 //! 3. **MT sample**: scatter if `ξ₂ < Σ_e / Σ_t`, else absorption.
-//! 4. **If scatter** (E.2): sample `µ_cm = 1 - 2 ξ₃`, compute new
-//!    energy `E'` and lab cosine `µ_lab` via standard elastic
-//!    formulas. **If absorbed**: leave energy unchanged, `µ_lab = 0`,
-//!    flag the particle dead.
+//! 4. **If scatter**: sample `µ_cm = 1 - 2 ξ₃`, compute new energy `E'` and
+//!    lab cosine `µ_lab` via standard elastic formulas. **If absorbed**:
+//!    leave energy unchanged, `µ_lab = 0`, flag the particle dead.
 //!
 //! Three RNG samples per particle are produced from one stored seed by
 //! advancing the PCG-32 state explicitly across each step. Cubecl
@@ -20,8 +18,8 @@
 //! rather than calling a helper. Verbose, but unambiguous.
 //!
 //! The 3D direction rotation (which uses the new `µ_lab` plus `sin`/
-//! `cos` of the azimuthal angle) is intentionally not part of this
-//! kernel -- Phase E.3 lands once the `sin`/`cos` story is settled.
+//! `cos` of the azimuthal angle) is intentionally not part of this kernel;
+//! see `direction_rotation.rs`.
 
 use crate::common::pcg32::{expand_seed, pcg_out};
 use crate::common::polyfills::ln_f64;

@@ -230,8 +230,8 @@ mod tests {
         walk_rpn(expr, &mut |_| {})
     }
 
-    /// Issue #510: `new & old` in a loop builds a right-deep tree, which
-    /// overflowed the 64-slot stack when emitted left to right.
+    /// `new & old` in a loop builds a right-deep tree, which
+    /// overflows the 64-slot stack when emitted left to right.
     #[test]
     fn deep_right_chain_needs_two_slots() {
         let mut expr = below(1.0);

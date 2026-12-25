@@ -1,6 +1,5 @@
 //! Per-history Welford with per-worker accumulator + lazy zero-fold
-//! at read time. Welford of the variance-algorithm migration; see
-//! auto-memory `project-variance-welford-decision`.
+//! at read time.
 //!
 //! # Data flow
 //!
@@ -841,7 +840,7 @@ pub struct ClassFold {
     sums: std::sync::Mutex<rustc_hash::FxHashMap<u32, Vec<f64>>>,
     /// The folded bins' Welford state (`rows x width`), shared by every
     /// worker in stripes of [`FOLD_STRIPE`] bins under a lock each, rather
-    /// than one dense copy per worker (#165): a history touches few bins, so
+    /// than one dense copy per worker: a history touches few bins, so
     /// the workers seldom wait on each other. Each bin takes the same
     /// sequence of updates a worker's own copy would, so a one-thread run
     /// is unchanged to the bit.
@@ -1850,7 +1849,7 @@ mod tests {
         }
     }
 
-    /// A fold's bins are shared rather than held per worker (#165), and on
+    /// A fold's bins are shared rather than held per worker, and on
     /// one worker they take the same updates the worker's own would: an
     /// identity fold reproduces the unfolded tally to the bit, over more
     /// bins than one stripe of the shared state.
@@ -2020,9 +2019,9 @@ mod tests {
 
     /// Mid-history contributions that cancel to zero (e.g. signed
     /// photon-heating scores) must not double-record the bin in
-    /// `touched_bins`. Regression test for the previous
-    /// `scratch[bin] == 0.0` first-touch sentinel which broke when an
-    /// accumulated value happened to be zero between contributions.
+    /// `touched_bins`. A `scratch[bin] == 0.0` first-touch sentinel would
+    /// break when an accumulated value happens to be zero between
+    /// contributions.
     #[test]
     fn cancelling_contributions_do_not_double_count() {
         let mut w = WelfordWorkerState::new(&[1]);

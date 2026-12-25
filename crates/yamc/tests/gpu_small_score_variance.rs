@@ -1,13 +1,12 @@
-//! GPU tally errors for bins whose per-history scores are tiny (#95).
+//! GPU tally errors for bins whose per-history scores are tiny.
 //!
 //! A 90 keV photon point source sits at the centre of a 2 cm tungsten sphere,
 //! with the photon flux in the sphere tallied in 1 keV bins. A photon of a few
 //! keV travels about a micron in tungsten, so every history's score in the
-//! lowest bins is of order `1e-6` cm. The GPU used to round each history's
-//! square to whole quanta of its sum-of-squares accumulator (about `1e-6`
-//! cm^2 for flux), so those squares vanished and the GPU reported errors of
-//! zero there. The relative error each backend reports must agree, bin for
-//! bin, on the bins the issue measured.
+//! lowest bins is of order `1e-6` cm. Rounding each history's square to whole
+//! quanta of a fixed-point sum-of-squares accumulator (about `1e-6` cm^2 for
+//! flux) would make those squares vanish and the GPU report errors of zero
+//! there. The relative error each backend reports must agree, bin for bin.
 //!
 //! Self-skips without an f64 GPU adapter or the endf-b8.1 tungsten fixtures
 //! (`scripts/fetch_test_fixtures.py`). Run it:
@@ -122,9 +121,10 @@ fn build() -> Option<(Model, Arc<Tally>, TransportSettings)> {
     Some((model, t, settings))
 }
 
-/// The issue's bins, by lower edge in keV: on the GPU the first four reported
-/// 0 to 0.35 of the CPU's relative error, the next two about 0.77, and the
-/// K-alpha bin (58 keV), scored by long tracks, already agreed.
+/// Bins by lower edge in keV: with the squares rounded to fixed-point quanta
+/// the GPU reports 0 to 0.35 of the CPU's relative error in the first four and
+/// about 0.77 in the next two, while the K-alpha bin (58 keV), scored by long
+/// tracks, agrees either way.
 const BINS_KEV: [usize; 7] = [1, 3, 4, 5, 7, 12, 58];
 
 #[test]

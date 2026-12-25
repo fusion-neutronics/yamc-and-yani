@@ -1,7 +1,7 @@
 # Builds on main what the Rust tests build, and tests nothing.
 #
 # A pull request's run restores caches saved on its base branch, never those
-# saved by another pull request. The Rust tests no longer run on a push to main
+# saved by another pull request. The Rust tests do not run on a push to main
 # (the pull request already ran them), so without this every new pull request
 # would build the whole workspace from nothing on each OS, and fetch the test
 # fixtures again. Same OS list, cache keys and build steps as the

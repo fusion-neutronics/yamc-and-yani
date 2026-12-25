@@ -115,10 +115,9 @@ pub struct EoutSlot {
 impl EoutSlot {
     /// Default slot: `LevelInelastic` kind, no continuum data. The
     /// kernel falls back to the closed-form Q-value energy formula
-    /// for these slots. Public so yamc-gpu's slice-S3 photon-production
-    /// extractor can append an empty continuous-tabular slot. Tight
-    /// layout: no rows, so every per-row / per-point `Vec`
-    /// is empty.
+    /// for these slots. Public so yamc-gpu's photon-production extractor
+    /// can append an empty continuous-tabular slot. Tight layout: no rows,
+    /// so every per-row / per-point `Vec` is empty.
     pub fn empty() -> Self {
         Self {
             kind: EOUT_KIND_LEVEL_INELASTIC,
@@ -275,14 +274,15 @@ impl EoutSlot {
     }
 
     /// Build an `EoutSlot` directly from a PHOTON product's
-    /// `ContinuousTabular` outgoing-energy distribution (slice S3).
-    /// `EoutSlot::from_reaction` only reads a reaction's *neutron*
-    /// product; photon products live in `reaction.products` filtered by
-    /// `ParticleType::Photon`, so S3 calls this with the photon product's
-    /// already-destructured `(energy, energy_out, histogram_interp)`.
-    /// Delegates to `Self::from_continuous_tabular` so the byte layout,
-    /// normalisation, subsampling, and `n_discrete` conversion are
-    /// identical to the neutron eout buffers -- the resulting buffers feed
+    /// `ContinuousTabular` outgoing-energy distribution.
+    /// `EoutSlot::from_reaction` only reads a reaction's *neutron* product;
+    /// photon products live in `reaction.products` filtered by
+    /// `ParticleType::Photon`, so the photon-production extractor calls
+    /// this with the photon product's already-destructured `(energy,
+    /// energy_out, histogram_interp)`. Delegates to
+    /// `Self::from_continuous_tabular` so the byte layout, normalisation,
+    /// subsampling, and `n_discrete` conversion are identical to the
+    /// neutron eout buffers -- the resulting buffers feed
     /// `sample_continuous_tabular_eout` byte-compatibly.
     pub fn from_photon_continuous_tabular(
         energy: &[f64],
@@ -292,10 +292,10 @@ impl EoutSlot {
         Self::from_continuous_tabular(energy, energy_out, histogram_interp)
     }
 
-    /// Slice S3 accessors. The flat photon CT buffers are assembled in
-    /// yamc-gpu's `neutron::xs::photon_production` by reading each slot's
-    /// arrays. They expose exactly the fields the `eout_*` flat buffers
-    /// carry; no copies, just borrows.
+    /// Accessors for the photon-production extractor. The flat photon CT
+    /// buffers are assembled in yamc-gpu's `neutron::xs::photon_production`
+    /// by reading each slot's arrays. They expose exactly the fields the
+    /// `eout_*` flat buffers carry; no copies, just borrows.
     pub fn n_energies(&self) -> u32 {
         self.n_energies
     }
@@ -572,8 +572,7 @@ impl CorrSlot {
         let m_out = table.e_out.len();
         // Empty distribution: still emit a zero-length per-E_in row so the
         // per-E_in arrays (energy_grid / n_x / interp / n_discrete) stay
-        // aligned (matches the old m_in == 0 early-return that left a
-        // zero-filled row).
+        // aligned.
         slot.n_x.push(m_out as u32);
         slot.interp.push(match table.interpolation {
             yamc_nuclide::secondary_correlated::Interpolation::Histogram => ANGLE_INTERP_HISTOGRAM,

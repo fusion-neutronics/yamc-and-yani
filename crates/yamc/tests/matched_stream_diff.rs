@@ -326,9 +326,9 @@ struct CaseReport {
     cpu_collisions_total: usize,
     twin_collisions_total: usize,
     /// Collision-0 mismatches where the two backends picked DIFFERENT MTs.
-    /// Before the walk-order unification this was the per-MT cumulative walk
-    /// visiting reactions in a different sequence on each side; it is now 0 on
-    /// a nuclide whose scatter MTs are all in the slot table.
+    /// With the same walk order on both sides this is 0 on a nuclide whose
+    /// scatter MTs are all in the slot table; a per-MT cumulative walk that
+    /// visits reactions in a different sequence on each side shows here.
     collision0_diff_mt: usize,
     /// Collision-0 mismatches on the SAME MT: the two backends chose one
     /// reaction and still produced different kinematics.

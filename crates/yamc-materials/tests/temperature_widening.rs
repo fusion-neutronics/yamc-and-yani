@@ -146,10 +146,10 @@ fn a_query_at_another_temperature_does_not_poison_the_material() {
     assert_eq!(m.temperature(), "294", "and its label must be unchanged");
 }
 
-/// The gap that let three defects through review: the data-free unit test for
-/// this invariant never runs the widening, because a material with no nuclides
-/// has nothing stale to widen. With real data loaded, the widening runs, and it
-/// used to invalidate every cache on the way past.
+/// The data-free unit test for this invariant never runs the widening, because
+/// a material with no nuclides has nothing stale to widen. With real data
+/// loaded the widening runs, and it must not invalidate every cache on the way
+/// past.
 #[test]
 fn a_foreign_temperature_query_leaves_a_loaded_material_alone() {
     let Some(cache) = h1_cache() else {

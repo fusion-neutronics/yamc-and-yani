@@ -114,12 +114,8 @@ def test_simulate_transport_gpu_with_flux_tally_populates_results():
 
 
 # Deliberately not asserting CPU/GPU equivalence on tally values.
-# The kernel implements only elastic-scatter + absorption today; yamc's
-# CPU transport runs full physics (inelastic, fission, URR, …). For any
-# real material at fast energies inelastic downscatter moves flux
-# between bins on CPU and not on GPU, so the two paths produce
-# physically different distributions on the same model. They are not
-# expected to agree until the kernel grows the missing physics.
+# These tests check the shape and sign of what comes back; the comparisons
+# against the CPU are in crates/yamc/tests.
 #
 # An honest equivalence test would need to compare against the kernel's
 # own CPU mirror (`run_multi_cell_transport_cpu` in yamc-gpu) which
@@ -194,7 +190,7 @@ def test_simulate_transport_gpu_coupled_photons_with_global_neutron_data():
 
 
 def test_simulate_transport_compute_default_is_cpu():
-    """Omitting `compute=` should still run on CPU as before."""
+    """Omitting `compute=` runs on the CPU."""
     _, model, run = _build_model_with_flux_tally(total_particles=50)
     results = model.simulate_transport(**run)
     assert results is not None
@@ -205,11 +201,11 @@ def test_simulate_transport_gpu_inelastic_downscatter_observed():
     flux to lower energies on GPU.
 
     Build a Fe56 sphere at 14 MeV (where Fe56 inelastic xs is large)
-    and check that flux appears in bins **below** the source energy.
-    Before inelastic landed in the kernel, particles only elastic-
-    scattered, so on heavy nuclides like Fe56 essentially all the
-    flux was stuck in the highest energy bin. This test would fail
-    flat if a regression dropped the kernel's inelastic branch.
+    and check that flux appears in bins **below** the source energy. Without
+    inelastic scattering in the kernel, particles only elastic-scatter, so
+    on heavy nuclides like Fe56 essentially all the flux is stuck in the
+    highest energy bin. This test fails flat if a regression drops the
+    kernel's inelastic branch.
     """
     sphere = yamc.Sphere(radius=10.0, boundary='vacuum')
     material = yamc.Material(
@@ -252,11 +248,11 @@ def test_simulate_transport_gpu_vacuum_kills_particles_at_surface():
 
     Ground truth is the CPU transport: if
     the GPU failed to terminate particles at the vacuum surface, the
-    escaping particles would keep accumulating in-cell track length
-    (the pre-implicit-complement AABB behaviour inflated the flux ~6x
-    here), so agreement with the CPU pins the kill. Sized for leakage
-    to dominate (small radius, 14 MeV neutrons in Fe56), which
-    maximises that inflation if the kill regresses.
+    escaping particles would keep accumulating in-cell track length (a
+    bounding box in place of the implicit complement inflates the flux ~6x
+    here), so agreement with the CPU pins the kill. Sized for leakage to
+    dominate (small radius, 14 MeV neutrons in Fe56), which maximises that
+    inflation if the kill regresses.
 
     A transmission outer boundary must give the SAME in-cell flux on
     the GPU: the cell is convex, so a particle that leaves it on a
@@ -727,16 +723,16 @@ def test_simulate_transport_gpu_rejects_photon_particle_filter():
 
 
 def test_simulate_transport_gpu_fission_no_longer_terminates_silently():
-    """Slice G: the kernel now samples fission as its own collision
-    branch (weight × ν̄, Watt χ-spectrum E_out, isotropic μ) instead
-    of folding σ_f into σ_a and terminating the particle. We don't
-    have an actinide test fixture loaded, so just validate that:
+    """The kernel samples fission as its own collision
+    branch (weight × ν̄, Watt χ-spectrum E_out, isotropic μ) instead of
+    folding σ_f into σ_a and terminating the particle. There is no actinide
+    test fixture loaded, so just validate that:
     (a) Fe56 (non-fissionable) still produces sensible flux, and
     (b) the dispatch happily plumbs `xs_fission` / `nu_bar` (zero
         everywhere for Fe56) through without panicking.
-    A nuclide-specific actinide test would require additional Arrow
-    data; the slice-G smoke is best done from the
-    verification sphere model on Ac225 (where we can compare GPU vs CPU)."""
+    A nuclide-specific actinide test would require additional Arrow data;
+    fission itself is best checked on the
+    verification sphere model on Ac225 (where GPU and CPU can be compared)."""
     sphere = yamc.Sphere(radius=10.0, boundary='vacuum')
     material = yamc.Material(
         composition={'Fe56': 1.0}, density=7.8, temperature=294,
@@ -784,10 +780,9 @@ def test_simulate_transport_gpu_rejects_unsupported_score():
 
 
 def test_simulate_transport_gpu_accepts_arbitrary_energy_bins():
-    """Slice F: linear-spaced (and any other monotonic) energy bins
+    """Linear-spaced (and any other monotonic) energy bins
     just work on GPU -- the kernel takes the actual edges and binary-
-    searches per tally accumulation. Pre-slice-F the dispatch
-    rejected anything non-log-uniform."""
+    searches per tally accumulation, so nothing has to be log-uniform."""
     sphere = yamc.Sphere(radius=10.0, boundary='vacuum')
     material = yamc.Material(
         composition={'Fe56': 1.0}, density=7.8, temperature=294,
@@ -799,7 +794,7 @@ def test_simulate_transport_gpu_accepts_arbitrary_energy_bins():
         energy=yamc.sources.Discrete([14e6], [1]),
         position=(0, 0, 0),
     )
-    # Linear spacing -- NOT log-uniform; pre-slice-F this raised.
+    # Linear spacing -- NOT log-uniform.
     linear_bins = [1e3, 5e6, 1e7, 1.5e7, 2e7]
     tally = yamc.Tally(scores=['flux'], cells=cell, energy_bins=linear_bins)
     model = yamc.Model(
@@ -816,9 +811,8 @@ def test_simulate_transport_gpu_accepts_arbitrary_energy_bins():
 
 
 def test_simulate_transport_gpu_vitamin_j_175_runs():
-    """Slice F: VITAMIN-J-175 is the standard energy structure for
-    verification. It's strongly non-uniform; pre-slice-F the
-    dispatch would reject it. After slice F it just works."""
+    """VITAMIN-J-175 is the standard energy structure for
+    verification. It's strongly non-uniform, and the dispatch must accept it."""
     sphere = yamc.Sphere(radius=10.0, boundary='vacuum')
     material = yamc.Material(
         composition={'Fe56': 1.0}, density=7.8, temperature=294,
@@ -948,10 +942,9 @@ def test_gpu_rejects_no_stop_condition():
 
 # ---- MaterialFilter on the GPU -----------------------------------------------
 #
-# `materials=` used to be rejected on the GPU ("filters must be a spatial
-# binner ..."). A cell's material is fixed for the run, so the dispatch now
-# folds the material bin into the kernel's spatial dimension alongside the
-# cell bin. These tests pin the resulting bin mapping from Python.
+# A cell's material is fixed for the run, so for `materials=` the dispatch
+# folds the material bin into the kernel's spatial dimension alongside the cell
+# bin. These tests pin the resulting bin mapping from Python.
 
 
 def _build_alternating_material_model(total_particles=20000, energy_bins=None):
@@ -1077,12 +1070,11 @@ def test_simulate_transport_gpu_material_filter_matches_cpu():
 
 # ---- EnergyFunctionFilter on the GPU -----------------------------------------
 #
-# `energy_function=` and its sugar `dose_coefficients=` used to be rejected on
-# the GPU. They are not a bin dimension: the score is multiplied by a tabulated
-# curve interpolated at the particle's energy, and the event is dropped
-# entirely when that energy falls off the table. The dispatch ships the cubic
-# spline coefficients the CPU already solved, so both backends interpolate
-# identically.
+# `energy_function=` and its sugar `dose_coefficients=` are not a bin
+# dimension: the score is multiplied by a tabulated curve interpolated at the
+# particle's energy, and the event is dropped entirely when that energy falls
+# off the table. The dispatch ships the cubic spline coefficients the CPU
+# already solved, so both backends interpolate identically.
 
 # Deliberately not a power of two, so a dropped multiply cannot hide behind a
 # coincidentally exact ratio.

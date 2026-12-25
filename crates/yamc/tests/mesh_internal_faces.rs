@@ -1,16 +1,16 @@
 //! Transport through a solid cut into parts by internal faces: surfaces with
 //! the solid on both sides (`[v, v]` in `surface_volumes`), as a file from
-//! another writer can have (issues #517 and #533).
+//! another writer can have.
 //!
-//! Point location could not place a point where its every test ray met an
-//! internal face first, so a particle born there, or landing there after a
-//! delta-tracking flight, was lost: every one born in a cell enclosed by
-//! internal faces, and up to nine in ten in a torus shell in four layers. Now
-//! no particle is lost, and the flux is that of the same solid without the
-//! internal faces, in surface, hybrid and Woodcock tracking and in a mesh
-//! filling a CSG cell, which used to refuse such a mesh as not watertight. A
-//! plot takes the solid as the same solid without them too. The transport
-//! tests self-skip if the endf-b8.1 Fe56 fixture is absent.
+//! A point location that takes the first face each test ray meets cannot place
+//! a point where every ray meets an internal face first, so a particle born
+//! there, or landing there after a delta-tracking flight, would be lost: every
+//! one born in a cell enclosed by internal faces, and up to nine in ten in a
+//! torus shell in four layers. No particle may be lost, and the flux must be
+//! that of the same solid without the internal faces, in surface, hybrid and
+//! Woodcock tracking and in a mesh filling a CSG cell, which must accept such a
+//! mesh as watertight. A plot takes the solid as the same solid without them
+//! too. The transport tests self-skip if the endf-b8.1 Fe56 fixture is absent.
 #![cfg(feature = "mesh")]
 
 use std::collections::HashMap;
@@ -386,8 +386,8 @@ fn a_mesh_with_internal_faces_fills_a_csg_cell_as_one_without_them() {
         return;
     }
     // The 27-cell cube in a void sphere with a vacuum boundary, the source in
-    // its centre cell. The fill used to be refused: each edge of an internal
-    // face is met four times, so the solid did not read as watertight.
+    // its centre cell. Each edge of an internal face is met four times, which
+    // must not make the solid read as not watertight.
     let fe = iron();
     let fluxes = [true, false].map(|cut| {
         let sphere = Arc::new(Surface {

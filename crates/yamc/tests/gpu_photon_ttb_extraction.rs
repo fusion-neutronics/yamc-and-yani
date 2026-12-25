@@ -1,10 +1,9 @@
 //! End-to-end test for the GPU bremsstrahlung (TTB) data path.
 //!
-//! Slice 1 of TTB-on-GPU is data plumbing only: when
-//! `Model::ensure_photon_data_for_gpu` runs on a model with
-//! `electron_treatment = Ttb` and `transport_secondary_photons = true`,
-//! every material should end up with a populated `material.ttb`
-//! whose tables match the CPU's `init_bremsstrahlung` output.
+//! When `Model::ensure_photon_data_for_gpu` runs on a model with
+//! `electron_treatment = Ttb` and `transport_secondary_photons = true`, every
+//! material should end up with a populated `material.ttb` whose tables match
+//! the CPU's `init_bremsstrahlung` output.
 //!
 //! This test stands up an Fe broomstick (same shape as the verification
 //! notebook), runs the GPU photon prep, asserts the extracted
@@ -13,8 +12,8 @@
 //! values stored on `material.ttb` element-wise. Validates the flat-
 //! buffer layout and the dispatch wiring.
 //!
-//! No GPU kernel involved at this slice; the test passes on hosts
-//! without a Vulkan adapter (we don't call `run_on_gpu`).
+//! No GPU kernel involved; the test passes on hosts without a Vulkan adapter
+//! (we don't call `run_on_gpu`).
 
 #![cfg(feature = "gpu")]
 

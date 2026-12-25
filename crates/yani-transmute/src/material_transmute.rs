@@ -56,7 +56,7 @@ pub struct MultigroupSpectrum {
     /// Relative rather than absolute, as a per-group standard deviation or a
     /// full covariance, because `masses` is a normalized shape and the pulse
     /// `rate` carries the magnitude, so an absolute error would be in units
-    /// this struct no longer has. A relative one is invariant under that split
+    /// this struct does not have. A relative one is invariant under that split
     /// and is what the perturbation multiplies by.
     ///
     /// `None` is the common case and is NOT zero. A spectrum taken from a
@@ -146,10 +146,9 @@ fn collapse_mts(activation: &HashSet<i32>, shielding: Option<&Shielding>) -> Has
 /// [`TransmutationResults`], the same type the coupled path returns, keyed by
 /// the material's own `material_id` (0 when it has none). Index 0 of its
 /// materials is the initial composition and index `i` is the state after step
-/// `i - 1`, so it carries one entry more than this used to return as a bare
-/// `Vec`. It also carries the per-edge reaction rates each step was solved
-/// with, which the solve computes to build the burnup matrix and used to throw
-/// away.
+/// `i - 1`, so it carries one entry more than there are steps. It also carries
+/// the per-edge reaction rates each step was solved with, which the solve
+/// computes to build the burnup matrix.
 ///
 /// `uncertainty` asks for nuclear-data uncertainty on the inventory, from the
 /// MF=33 activation cross-section covariance. `None` is the
@@ -923,7 +922,7 @@ fn validate_case(
         // Before the ascending check below, which a NaN passes: every
         // comparison against a NaN is false. A NaN boundary reaching the
         // collapse gives a NaN group average and an inventory of NaNs, with no
-        // error anywhere along the way. `Histogram::new` now refuses one at the
+        // error anywhere along the way. `Histogram::new` refuses one at the
         // Python boundary too; this is the guard for the Rust entry point, and
         // it is also what leaves the collapse's point set a function of an
         // ascending grid alone.
@@ -1079,7 +1078,7 @@ fn lithium_breeds_nothing(
 ///
 /// It happens whenever chains are scoped per material and two of them share a
 /// path, since the second conversion replaces the first and leaves a directory
-/// whose name still says otherwise. The manifest now records the parents each
+/// whose name still says otherwise. The manifest records the parents each
 /// subsection covers; this is the check that acts on them.
 ///
 /// Stronger than the membership check in `preload_activation_data`, which asks
@@ -1135,7 +1134,7 @@ fn check_chain_drives(
 /// The products are another matter: a library may legitimately not publish
 /// some of them, and a product with no data still decays. But the composition
 /// with no cross sections cannot activate at all, and with no library
-/// configured the solve used to return pure decay of an unirradiated material,
+/// configured the solve would return pure decay of an unirradiated material,
 /// zero activity, without a word. Only the chain's reactive nuclides count,
 /// since nothing reads the cross sections of the others, and only when a step
 /// irradiates.
@@ -1400,9 +1399,9 @@ fn solve_case(
             st.dt,
         )?;
         // The per-edge rates are the matrix's own products, which the solve
-        // computes to build the burnup matrix and used to throw away. Taken
-        // from the same chain and rates the step was solved with, isomeric
-        // overlay included, so a decay-only step records an empty map.
+        // computes to build the burnup matrix. Taken from the same chain
+        // and rates the step was solved with, isomeric overlay included, so
+        // a decay-only step records an empty map.
         if edges {
             edge_rates.push((
                 per_edge_rates(step_chain, &step_rates),
@@ -1644,14 +1643,14 @@ struct ReplicaOutcome {
 /// since nothing would read their cross sections.
 ///
 /// Into the caller's own `Material` rather than a local clone, which is the
-/// point. The loaded `Arc<Nuclide>`s used to survive a
-/// call only inside the returned `TransmutationResults`, because
-/// `GLOBAL_NUCLIDE_CACHE` holds `Weak` references and the stepper's per-step
-/// materials drop `nuclide_data`. A sweep that dropped the previous results
-/// therefore re-decoded every reachable nuclide's Arrow directory on every
-/// call: 1.8 s of a 2.3 s call on a steel against ENDF/B-8.1.
+/// point. `GLOBAL_NUCLIDE_CACHE` holds `Weak` references and the stepper's
+/// per-step materials drop `nuclide_data`, so `Arc<Nuclide>`s loaded into a
+/// clone would survive a call only inside the returned
+/// `TransmutationResults`. A sweep that drops the previous results would
+/// then re-decode every reachable nuclide's Arrow directory on every call:
+/// 1.8 s of a 2.3 s call on a steel against ENDF/B-8.1.
 ///
-/// The material now owns them, so this is a no-op on the second call and the
+/// The material owns them, so this is a no-op on the second call and the
 /// memory is the caller's to release with
 /// [`Material::release_nuclear_data`] -- which a sweep over thousands of
 /// DISTINCT compositions should do, and which is why the cache is not simply
@@ -1693,7 +1692,7 @@ pub fn preload_activation_data(
     // only when a chord was given and the correction is going to be applied.
     // MF=2 and MF=32 ride along with the covariance: a replica samples the
     // resonance parameters where a folder carries them (`resonance_rates`),
-    // and a folder without them reads as before.
+    // and a folder without them still loads.
     let scope = LoadScope::activation(collapse_mts(activation, shielding))
         .with_temperatures(temp_filter)
         .with_covariance(want_covariance)
@@ -1824,12 +1823,11 @@ pub fn preload_activation_data(
     // The temperature every rate is read at, resolved by the rule transport
     // setup applies (`Material::try_resolve_temperature`) and adopted, as
     // transport adopts it: the material's own, else the only one its data
-    // carries, else 294 K. It used to be each nuclide's lowest loaded
-    // temperature, 250 K for ENDF/B-VIII.1 Fe56 and TENDL-2017 U235, so an
-    // unlabelled material activated at a different temperature from the one
-    // it was documented at and transported at. Only when there is data to
-    // resolve it against: a decay-only schedule loads none and reads no cross
-    // section.
+    // carries, else 294 K. Not each nuclide's lowest loaded temperature: that
+    // is 250 K for ENDF/B-VIII.1 Fe56 and TENDL-2017 U235, so an unlabelled
+    // material would activate at a different temperature from the one it is
+    // documented at and transported at. Only when there is data to resolve it
+    // against: a decay-only schedule loads none and reads no cross section.
     //
     // Then loaded into every nuclide. `to_load` skips nuclides already in
     // `nuclide_data`, so `temp_filter` never reaches them: a material whose
@@ -2104,11 +2102,11 @@ fn replica_steps(
     stepper: &ForwardEulerStepper,
 ) -> Result<Vec<Material>, Box<dyn std::error::Error>> {
     let no_fission: FissionYieldWeights = HashMap::new();
-    // `None` until the first step has produced a state to carry. It used to
-    // start as `material.clone()`, which clones the initial composition
-    // INCLUDING its ~556 loaded `Arc<Nuclide>`, once per replica, only so that
-    // there is something owned to reassign on the first iteration. The stepper
-    // takes a reference, so borrowing the caller's material for step one costs
+    // `None` until the first step has produced a state to carry. Starting from
+    // `material.clone()` would clone the initial composition INCLUDING its
+    // ~556 loaded `Arc<Nuclide>`, once per replica, only so that there is
+    // something owned to reassign on the first iteration. The stepper takes a
+    // reference, so borrowing the caller's material for step one costs
     // nothing.
     let mut current: Option<Material> = None;
     let mut out = Vec::with_capacity(steps.len());
@@ -4885,9 +4883,8 @@ fn merge_coverage(
     from: crate::covariance_fold::Coverage,
 ) {
     // Every field merges the way `absorb` merges it, and delegating is what
-    // keeps that true: this function and `absorb` used to carry two copies of
-    // the same rules, and a field added to one of them was silently dropped by
-    // the other.
+    // keeps that true: with two copies of the same rules, a field added to one
+    // of them would be silently dropped by the other.
     into.absorb(from);
     // The one rule that is this function's own. `absorb` runs per nuclide
     // within one spectrum, where "no data" is final. Across spectra it is not:
@@ -6158,7 +6155,8 @@ mod tests {
                 .collect()
         };
 
-        // On the old product, Xe134, nothing the overlay lists holds any mass.
+        // On the wrong product, Xe134, nothing the overlay lists holds any
+        // mass.
         assert_eq!(
             split("Xe134"),
             [("Xe134".to_string(), 1.0), ("Xe135_m1".to_string(), 0.0)]
@@ -6942,11 +6940,11 @@ mod tests {
         assert_eq!(channel.representation, "share");
     }
 
-    /// The old fold and the rule agree on a complete MF=9 list whose yields
-    /// sum to one: each state's weight is `integral(y_s sigma_MT phi)` in both,
-    /// integrated on the same points in the same order, and normalized over
-    /// the listed states. So the split is the same to the bit, spelled out
-    /// here with the old arithmetic.
+    /// A plain product-of-pieces fold and the rule agree on a complete MF=9
+    /// list whose yields sum to one: each state's weight is `integral(y_s
+    /// sigma_MT phi)` in both, integrated on the same points in the same order,
+    /// and normalized over the listed states. So the split is the same to the
+    /// bit, with the plain arithmetic spelled out here.
     #[test]
     fn a_complete_yield_list_splits_exactly_as_before() {
         let capture = reaction(
@@ -6968,8 +6966,8 @@ mod tests {
         let branch = indium_branch("(n,gamma)", yields.to_vec());
         let (_, folded, _) = fold(&material, &indium_chain(), &branch, &spectrum).unwrap();
 
-        // The old integrator: the product of the two linear pieces over the
-        // union of the yield and cross-section grids, per group.
+        // The plain integrator: the product of the two linear pieces over
+        // the union of the yield and cross-section grids, per group.
         let old_weight = |c: &BranchCurve| {
             let mut num = 0.0;
             for g in 0..spectrum.masses.len() {
@@ -7400,9 +7398,9 @@ mod tests {
         }
     }
 
-    /// A half-life-only `ChainEdits` makes exactly the chain the pre-edit
-    /// replica path built with `with_half_lives` (still N1S's), so moving the
-    /// half-life draw onto the shared edit path changes no replica.
+    /// A half-life-only `ChainEdits` makes exactly the chain
+    /// `with_half_lives` (N1S's path) makes, so the two paths give a
+    /// half-life draw the same replicas.
     #[test]
     fn half_life_only_edits_match_with_half_lives() {
         let nuclide = |name: &str, half_life: f64| ChainNuclide {

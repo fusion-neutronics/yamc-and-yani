@@ -3,8 +3,7 @@
 //! The shape's five arguments (`major_radius`,
 //! `minor_radius`, `elongation`, `triangularity`, `shafranov_factor`) make up
 //! a `TokamakShape`, passed to `tokamak_source` as `shape`, as a
-//! `StellaratorShape` is to `stellarator_source`. The names and units are
-//! unchanged, but a call is no longer argument for argument the same.
+//! `StellaratorShape` is to `stellarator_source`.
 
 use std::collections::HashMap;
 

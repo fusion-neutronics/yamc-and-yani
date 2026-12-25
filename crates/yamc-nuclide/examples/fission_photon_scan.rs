@@ -1,5 +1,5 @@
 //! Set each nuclide's fission photon products against its own fission energy
-//! release (MF=1/MT=458), as the loader does before it warns (issue #45).
+//! release (MF=1/MT=458), as the loader does before it warns.
 //! Give a library keyword and the nuclides to scan:
 //!
 //!   cargo run -p yamc-nuclide --features download-tls --release \

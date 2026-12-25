@@ -2,10 +2,10 @@
 //! temperature the file carries.
 //!
 //! A material whose nuclides reach transport unloaded (the usual case from
-//! Python, where only the global cross-section setting is given) had them
-//! loaded with every temperature in the file: seven in the published
-//! libraries, each with its own transport lookup, when transport reads one.
-//! On a 22-nuclide PbLi blanket that was 3.3 GB of a 6.6 GB heap.
+//! Python, where only the global cross-section setting is given) must not have
+//! them loaded with every temperature in the file: seven in the published
+//! libraries, each with its own transport lookup, when transport reads one. On
+//! a 22-nuclide PbLi blanket the rest would be 3.3 GB of a 6.6 GB heap.
 //!
 //! A temperature between two of the file's is still served, by loading both
 //! neighbours and blending them, and must give exactly what the blend built
@@ -148,8 +148,8 @@ fn a_temperature_between_two_blends_exactly_as_a_full_load_does() {
          neighbours are read to build it and then dropped"
     );
 
-    // The reference: every temperature loaded first, as transport used to,
-    // and only then the material labelled 450 K.
+    // The reference: every temperature loaded first, and only then the material
+    // labelled 450 K.
     let mut full = material(nuclide, None);
     full.ensure_nuclides_loaded()
         .expect("load every temperature");

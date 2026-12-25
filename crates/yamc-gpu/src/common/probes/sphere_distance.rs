@@ -1,5 +1,4 @@
-//! Ray-sphere intersection on the GPU. First geometry kernel of the
-//! GPU port (Phase C).
+//! Ray-sphere intersection on the GPU.
 //!
 //! For a particle at position `P` moving in unit direction `D`, the
 //! distance to the first intersection with a sphere centred at `C`
@@ -27,7 +26,7 @@
 //! buffers with stride 3: `[x0,y0,z0, x1,y1,z1, ...]`. This is the
 //! simplest layout that maps cleanly to a Pod buffer; SoA per-component
 //! layouts (separate `Array<f64>` for x, y, z) would be friendlier for
-//! coalesced memory access on warps and is a follow-up.
+//! coalesced memory access on warps.
 //!
 //! # Why no `f64::INFINITY` sentinel
 //!

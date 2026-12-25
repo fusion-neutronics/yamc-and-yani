@@ -4,13 +4,12 @@
 //!
 //! Such data has all subshell binding energies = 0, so the
 //! CPU photoelectric path gives the photoelectron the FULL photon energy
-//! and TTB-radiates the whole bremsstrahlung continuum. The GPU kernel
-//! previously fell back to the Doppler K-shell binding energy (~88 keV
-//! for Pb) when relaxation data was absent, robbing the photoelectron of
-//! most of its kinetic energy and silencing the low-energy brem tail --
-//! a roughly uniform spectral deficit on complex decay spectra. This
-//! test pins the photoelectron-KE convention to the CPU's so the gap
-//! stays closed.
+//! and TTB-radiates the whole bremsstrahlung continuum. Falling back to the
+//! Doppler K-shell binding energy (~88 keV for Pb) when relaxation data is
+//! absent would rob the photoelectron of most of its kinetic energy and silence
+//! the low-energy brem tail -- a roughly uniform spectral deficit on complex
+//! decay spectra. This test pins the GPU's photoelectron-KE convention to the
+//! CPU's.
 //!
 //! Needs the fendl-3.2d Pb photon Arrow (auto-downloaded via the keyword,
 //! or a local cache); skips cleanly when unavailable (offline / no GPU).
@@ -216,10 +215,10 @@ fn gpu_photon_multiline_pb_spectrum_matches_cpu() {
     // 2. Pure bremsstrahlung / scatter continuum BELOW the lowest source
     //    line (30 keV). Bins 0..=12 span 1 keV..~27 keV, so they contain
     //    no source-line peak -- every count there is a secondary photon,
-    //    overwhelmingly photoelectron TTB. This is the band the
-    //    Doppler-binding fallback suppressed (pre-fix it ran ~0.6x, with
-    //    the deepest bins zeroed). Asserting on the continuum sum (which
-    //    no peak bin can mask) makes this a real regression catcher.
+    //    overwhelmingly photoelectron TTB. This is the band a
+    //    Doppler-binding fallback suppresses (to ~0.6x, with the deepest
+    //    bins zeroed). Asserting on the continuum sum (which no peak bin
+    //    can mask) makes this a real regression catcher.
     let cpu_cont: f64 = cpu[0..=12].iter().sum();
     let gpu_cont: f64 = gpu[0..=12].iter().sum();
     assert!(cpu_cont > 0.0, "CPU brem continuum empty -- bad test setup");

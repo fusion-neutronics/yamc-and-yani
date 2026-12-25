@@ -9,10 +9,9 @@ estimators.
 
 Catches the same classes of regression as the neutron parity test
 (missing-arm, cross-arm interaction) but for the photon dispatch -- in
-particular, this guards against the latent "photon flux under
-``Estimator::Collision`` silently returns 0" bug that existed before
-PhotonXS support landed (the pre-collision dispatch fell back on the
-neutron MT-1 lookup, which returns 0 for photons).
+particular, photon flux under ``Estimator::Collision`` silently returning 0,
+which is what a pre-collision dispatch that falls back on the neutron MT-1
+lookup gives (that lookup returns 0 for photons).
 
 Whenever a new photon-side score gains collision-estimator support,
 append it to ``ALL_PHOTON_SCORES`` here.

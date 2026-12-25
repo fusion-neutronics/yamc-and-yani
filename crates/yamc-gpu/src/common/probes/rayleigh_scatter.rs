@@ -61,7 +61,7 @@ pub fn rayleigh_propose(
     // (x²_max)`. Using the full-table integral `rayleigh_cdf[last]` instead
     // would sample x² beyond x²_max -> mu clamped to -1 -> excess
     // backscatter. Edge-clamp + binary-search lin-interp; when
-    // x²_max exceeds the table the clamp recovers the old full integral.
+    // x²_max exceeds the table the clamp recovers the full integral.
     let x2_first = rayleigh_x2[ff_off as usize];
     let x2_last = rayleigh_x2[(ff_off + n_ff - 1u32) as usize];
     let f_max = if x2_max <= x2_first {
@@ -120,8 +120,8 @@ pub fn rayleigh_propose(
     if x2_max > 0.0 {
         mu_try = 1.0 - 2.0 * x2 / x2_max;
     }
-    // clamp to [-1, 1] (byte-identical to the old if-pattern; .clamp is
-    // cube-compatible and avoids clippy::manual_clamp under -D warnings).
+    // clamp to [-1, 1] (.clamp is cube-compatible and avoids
+    // clippy::manual_clamp under -D warnings).
     mu_try = mu_try.clamp(-1.0, 1.0);
 
     let s_r2 = st;

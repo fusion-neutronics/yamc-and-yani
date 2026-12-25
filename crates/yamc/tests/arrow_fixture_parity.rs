@@ -304,12 +304,10 @@ fn cube_arrow_geometry_and_tet_tally_match_csg_with_structured_mesh() {
 
 /// `two_region_tets.arrow` end to end, per region.
 ///
-/// This fixture had NO transport coverage of any kind: every reference to it
-/// lived inside `crates/yamt` and tested the loader, the topology build or the
-/// element walk in isolation. It is the only fixture carrying two tetrahedral
-/// volumes that share a conformal interface, which is exactly the geometry
-/// where the element walk once broke (it leaked across the volume boundary
-/// and read 33% low), so a per-region comparison is the check it was missing.
+/// This is the only fixture carrying two tetrahedral volumes that share a
+/// conformal interface, which is exactly the geometry where an element walk can
+/// leak across the volume boundary and read low, so the comparison is made per
+/// region.
 ///
 /// Reference: the identical solid as two CSG half boxes, tallied on a
 /// structured 2x1x1 mesh over `[0, 1]^3` whose split plane coincides with the

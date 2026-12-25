@@ -660,7 +660,7 @@ mod tests {
     /// MF=3 doubles the point where it jumps, as at a resolved range's upper
     /// limit (ENDF/B-VIII.1 Pb208 elastic goes from 1.8e-8 b to 5.5 b at
     /// 1.5 MeV). Each group takes its own side of the jump: the group below
-    /// used to average in the value from above.
+    /// must not average in the value from above.
     #[test]
     fn a_group_average_takes_its_own_side_of_a_jump() {
         let sigma =

@@ -228,9 +228,9 @@ def test_embed_after_a_run_at_a_set_temperature_carries_its_ranged_sections(
 ) -> None:
     """A transport run at a material temperature caches `reactions.arrow` and
     `energy.arrow` only as copies ranged to that temperature, under
-    `temperatures/`. The export once read only the folder's own files, so it
-    embedded neither, and the page said it was offline-ready, greyed out its
-    fetch button and failed on Simulate with the energy grids missing."""
+    `temperatures/`. An export that read only the folder's own files would
+    embed neither, and the page would say it is offline-ready, grey out its
+    fetch button and fail on Simulate with the energy grids missing."""
     cache = tmp_path / "cache"
     _cache_nuclide_ranged(cache, "Li6", {"294K"})
     _li6_model().to_html(

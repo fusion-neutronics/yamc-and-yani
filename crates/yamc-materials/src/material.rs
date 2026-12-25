@@ -234,7 +234,7 @@ impl FractionType {
     /// Parse a user-supplied fraction-type string into a [`FractionType`].
     ///
     /// Exactly one accepted spelling per variant (`"atom"` / `"mass"`);
-    /// anything else (including the old `"weight"`) fails hard.
+    /// anything else (including `"weight"`) fails hard.
     pub fn parse(input: &str) -> Result<Self, String> {
         match input {
             "atom" => Ok(FractionType::Atom),
@@ -485,11 +485,10 @@ pub fn bind_thermal(
 /// What the per-step URR queries read, resolved once when the macroscopic
 /// cross sections are built rather than on every step.
 ///
-/// Each query used to walk `nuclide_data` (a `HashMap<String, _>`) and
-/// resolve every nuclide's temperature index by comparing labels, and
-/// [`Material::compute_urr_macro_xs`] also hashed every nuclide's name up to
-/// seven times to find its atom density and its cross sections. On a
-/// 24-nuclide steel that was most of the transport time. Built at the
+/// Walking `nuclide_data` (a `HashMap<String, _>`) in each query, comparing
+/// labels for every nuclide's temperature index and hashing names to find atom
+/// densities and cross sections, would be most of the transport time on a
+/// 24-nuclide steel. Built at the
 /// material's own temperature by `calculate_macroscopic_xs`, or on the fly by
 /// a query on a material without one, so the two read the same data.
 #[derive(Debug, Clone)]
@@ -2133,7 +2132,7 @@ impl Material {
             // between two of a nuclide's rungs is served by blending them.
             //
             // Per nuclide rather than against the common set, because the two
-            // are no longer the same question. Intersecting the ladders first
+            // are not the same question. Intersecting the ladders first
             // and then bracketing inside the intersection would refuse a
             // temperature every nuclide can serve whenever their ladders differ
             // in rungs that do not matter for this request.
@@ -2369,7 +2368,7 @@ mod tests {
         assert_eq!(FractionType::parse("atom").unwrap(), FractionType::Atom);
         assert_eq!(FractionType::parse("mass").unwrap(), FractionType::Mass);
         assert!(FractionType::parse("volume").is_err());
-        // The old "weight" spelling is no longer accepted.
+        // The "weight" spelling is not accepted.
         assert!(FractionType::parse("weight").is_err());
     }
 
@@ -2776,9 +2775,9 @@ mod tests {
     /// `set_temperature` must clear every temperature-dependent cache, not
     /// leave some holding the previous temperature's data.
     ///
-    /// `fast_xs` mattered most: it is the "already built, skip" guard at
-    /// `model.rs`, so a material whose temperature changed after a build was
-    /// skipped at setup and transported on the old tables. `fast_xs` surviving
+    /// `fast_xs` matters most: it is the "already built, skip" guard at
+    /// `model.rs`, so if it survived, a material whose temperature changed after
+    /// a build would be skipped at setup and transported on the stale tables. `fast_xs` surviving
     /// an emptied grid is also a panic in its own right, since
     /// `MaterialFastXS::lookup_total` indexes `energy_grid[0]` unguarded.
     #[test]
@@ -2889,8 +2888,8 @@ mod tests {
         }
     }
 
-    /// A serde round trip goes through `set_temperature`, which is exactly how
-    /// the stale 294.0 used to survive being written out and read back.
+    /// A serde round trip goes through `set_temperature`, which where a
+    /// stale 294.0 could survive being written out and read back.
     #[test]
     fn temperature_k_survives_a_serde_round_trip() {
         let mut m = Material::new(

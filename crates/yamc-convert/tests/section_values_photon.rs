@@ -1254,8 +1254,8 @@ fn constructed_anomalous_scattering_columns_keep_their_own_abscissae() {
 #[test]
 fn constructed_mt_525_writes_no_heating_column() {
     let data = constructed_element();
-    // The input really does carry a heating cross section, under the name the
-    // writer used to ask for.
+    // The input really does carry a heating cross section, under the name a
+    // writer of that column would ask for.
     let heating = data.get(525).expect("the constructed element has MT 525");
     assert_eq!(heating.name(), Some("heating"));
     assert_f64_slice_eq(
@@ -1271,8 +1271,9 @@ fn constructed_mt_525_writes_no_heating_column() {
     assert_eq!(list_len(&batch, "ln_energy", 0), CONSTRUCTED_GRID.len());
     assert_eq!(list_len(&batch, "coherent_xs", 0), CONSTRUCTED_GRID.len());
 
-    // The heating column is absent, not empty. An empty column is what the old
-    // defect looked like, so asserting absence is what tells the two apart.
+    // The heating column is absent, not empty. A writer that
+    // asked for it and found nothing would leave an empty column, so asserting
+    // absence is what tells the two apart.
     assert!(
         batch.column_by_name("heating_xs").is_none(),
         "MT 525 was supplied and must not produce a heating_xs column"
@@ -1769,7 +1770,7 @@ fn constructed_element_columns_are_pairwise_distinct_so_no_permutation_is_invisi
         assert_f64_slice_eq(col, &f64_list(&batch, col, 0), &expected);
     }
 
-    // All sixteen populated. There is no longer a column that cannot carry a
+    // All sixteen populated. There is no column that cannot carry a
     // value, so there is no slot a permutation can hide in.
     let written: Vec<Vec<f64>> = LIST_COLUMNS
         .iter()

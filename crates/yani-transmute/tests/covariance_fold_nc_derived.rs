@@ -3,11 +3,11 @@
 //! ENDF/B-VIII.1 O16 gives `(n,p)` no covariance of its own: its MT 103
 //! section is one NC block with LTY=0 saying `σ_103 = σ_600 + ... + σ_603`
 //! from 1e-5 eV to 150 MeV, and the partials carry the NI blocks. B10 `(n,a)`
-//! is `800 + 801` the same way, with a cross block between the two. The fold
-//! used to skip every NC block, so these channels folded to nothing. Folded on
-//! the cached evaluation over one narrow group, the nuclide must now be covered
-//! for them with no NC block left over, and the relative sigma must be the
-//! sandwich of the partials' own blocks written out by hand.
+//! is `800 + 801` the same way, with a cross block between the two. A fold that
+//! skipped every NC block would fold these channels to nothing. Folded on the
+//! cached evaluation over one narrow group, the nuclide must be covered for
+//! them with no NC block left over, and the relative sigma must be the sandwich
+//! of the partials' own blocks written out by hand.
 //!
 //! Self-skips when the nuclear-data fixtures or their covariance are missing.
 
@@ -60,9 +60,9 @@ fn material(name: &str, mat: i32) -> Option<(Material, Vec<CovarianceBlock>)> {
 /// The evaluation in `dir` with its own MF=33, or `None` when it has none.
 ///
 /// `mat` is the evaluation's MAT, given to every block that does not carry
-/// it, as a covariance.arrow written before the `mat` column does not. The
-/// converter now writes it, and without it a cross block naming the own MAT
-/// reads as another evaluation's.
+/// it, as a covariance.arrow written before the `mat` column does not.
+/// Without it a cross block naming the own MAT reads as another
+/// evaluation's.
 fn material_in(dir: String, name: &str, mat: i32) -> Option<(Material, Vec<CovarianceBlock>)> {
     let mut blocks = yamc_nuclide::arrow::covariance_arrow::read_covariance(Path::new(&dir), name)
         .expect("covariance reads")?;

@@ -77,8 +77,7 @@ pub struct Pcg32Draw {
 }
 
 /// PCG-XSH-RR 64->32 output permutation of a state word (no advance). `#[cube]`
-/// twin of `yamc_rng::pcg_xsh_rr`, for probe/sampling kernels
-/// that previously inlined the 32-bit output with `OUT_MULT`.
+/// twin of `yamc_rng::pcg_xsh_rr`, for the probe/sampling kernels.
 #[cube]
 pub fn pcg_out(state: u64) -> u32 {
     let xorshifted = (((state >> 18) ^ state) >> 27) as u32;

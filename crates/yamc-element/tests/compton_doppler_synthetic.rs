@@ -195,10 +195,10 @@ fn sampled_energy_respects_the_binding_limit_and_broadens_around_the_free_electr
             }
             sum += e_out;
         }
-        // Both branches are populated (the old sampler only ever produced
-        // one side of the free-electron line for pz_max < 0) and the
-        // broadened mean sits within a few percent of the free-electron
-        // energy.
+        // Both branches are populated (a sampler that takes only one sign
+        // of p_z would stay on one side of the free-electron line for
+        // pz_max < 0) and the broadened mean sits within a few percent of
+        // the free-electron energy.
         assert!(
             below > n / 20 && above > n / 20,
             "E {e_in} mu {mu}: {below} below, {above} above"

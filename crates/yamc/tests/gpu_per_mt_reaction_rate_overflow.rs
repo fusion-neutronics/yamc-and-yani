@@ -1,24 +1,24 @@
-//! GPU per-MT reaction-rate fixed-point overflow regression.
+//! GPU per-MT reaction-rate fixed-point overflow.
 //!
 //! The kernel accumulates tallies into a `u64` atomic reinterpreted as a
-//! two's-complement `i64`, with a per-MT fixed-point scale sized host-side.
-//! Pre-fix that scale was `2^30 · Σ_t_max / peak_Σ_MT`, comparing a channel's
+//! two's-complement `i64`, with a per-MT fixed-point scale sized host-side. The
+//! scale is anchored on each channel's largest share of the macroscopic total
+//! at the SAME energy (`2^30 / max_E(Σ_MT/Σ_t)`), which bounds every per-step
+//! contribution by a DEFAULT-scaled total tally's.
+//!
+//! A scale of `2^30 · Σ_t_max / peak_Σ_MT` would not: it compares a channel's
 //! peak against the maximum of `Σ_t` over the WHOLE energy grid. On a strong
 //! 1/v absorber those two live at opposite ends of the grid: a 1 g/cc B10
-//! sphere has `Σ_t_max ≈ 1.16e4 /cm` (the `(n,α)` tail at 1e-5 eV) but
-//! `peak Σ_MT51 ≈ 5.0e-3 /cm` around 1 MeV, so MT 51 got scale `2.5e15`.
-//! One 100k-history launch then accumulated `~1.05e19` quanta, past
-//! `2^63 = 9.22e18`, and wrapped `2^64` exactly once. The tally read back
-//! `-3.18e-2` against the CPU's `+4.18e-2`: a NEGATIVE production rate.
+//! sphere has `Σ_t_max ≈ 1.16e4 /cm` (the `(n,α)` tail at 1e-5 eV) but `peak
+//! Σ_MT51 ≈ 5.0e-3 /cm` around 1 MeV, so MT 51 gets scale `2.5e15`. One
+//! 100k-history launch then accumulates `~1.05e19` quanta, past `2^63 =
+//! 9.22e18`, and wraps `2^64` exactly once. The tally reads back `-3.18e-2`
+//! against the CPU's `+4.18e-2`: a NEGATIVE production rate.
 //!
-//! MT 51/52/56..61 on B10 all flipped sign, and the same wrap hit Gd157
-//! (MT 51/52/53/107 negative) and Xe135 -- where some channels wrapped to a
+//! With that scale MT 51/52/56..61 on B10 all flip sign, and the same wrap hits
+//! Gd157 (MT 51/52/53/107 negative) and Xe135 -- where some channels wrap to a
 //! plausible-looking POSITIVE value 40x too small, which no positivity check
-//! would have caught.
-//!
-//! Post-fix the scale is anchored on each channel's largest share of the
-//! macroscopic total at the SAME energy (`2^30 / max_E(Σ_MT/Σ_t)`), which
-//! bounds every per-step contribution by a DEFAULT-scaled total tally's.
+//! would catch.
 //!
 //! This test needs a real GPU. The always-run counterpart is
 //! `per_mt_scale_tests` in `yamc-gpu`'s `common::tallies`, which pins the
@@ -54,8 +54,8 @@ use yamc_tallies::Mt;
 const MTS: [u16; 8] = [51, 52, 56, 57, 58, 59, 60, 61];
 
 /// Must exceed the dispatch's fixed 100k-history launch chunk, since the
-/// accumulator is zeroed per launch: at 50k histories the pre-fix build
-/// still returned the right answer.
+/// accumulator is zeroed per launch: at 50k histories even an overflowing scale
+/// returns the right answer.
 const N_PARTICLES: usize = 200_000;
 
 const SEED: u64 = 7;

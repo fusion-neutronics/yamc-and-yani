@@ -12,8 +12,7 @@ Both models are built from the same two materials, the same point source, the
 same particle count and the same seed, and score flux in each region. Agreement
 cross-checks the whole mesh tracking path (BVH ray-fire, surface crossing,
 volume handoff, material lookup, tally addressing) against a completely
-independent representation of the same model. It is the same style of
-cross-check that exposed the tet-orientation bug in the element walk.
+independent representation of the same model.
 
 Faceting, and why the CSG radius is not 5
 -----------------------------------------

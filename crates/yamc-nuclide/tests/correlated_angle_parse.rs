@@ -1,9 +1,9 @@
 //! Regression for the correlated angle-energy mu-sub-table offset bug.
 //!
-//! `parse_correlated` used to set the LAST mu sub-table of each incident-energy
-//! corrtable to span to the end of the whole concatenated `corr_mu_data` array
-//! instead of stopping at the next corrtable's offset. That made one angular
-//! distribution per corrtable swallow tens of thousands of points (e.g. U238
+//! In `parse_correlated` the LAST mu sub-table of each incident-energy corrtable
+//! must stop at the next corrtable's offset, not span to the end of the whole
+//! concatenated `corr_mu_data` array. Otherwise one angular distribution per
+//! corrtable swallows tens of thousands of points (e.g. U238
 //! MT5: a 181,298-point, non-monotonic table), corrupting the sampled emission
 //! angle of correlated reactions on both the CPU and GPU paths.
 //!
@@ -40,8 +40,8 @@ fn correlated_mu_subtables_bounded_and_monotonic() {
                                 checked += 1;
                                 max_pts = max_pts.max(ang.x.len());
                                 // A real angular distribution has O(2..300) mu
-                                // points. Pre-fix the last-per-corrtable table
-                                // held ~181k concatenated points.
+                                // points. With a wrong end offset the last
+                                // table per corrtable holds ~181k.
                                 assert!(
                                     ang.x.len() < 10_000,
                                     "correlated mu sub-table has {} points -- the offset bug is back",

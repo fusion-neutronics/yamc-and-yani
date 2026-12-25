@@ -1,9 +1,8 @@
 //! A schedule with two spectra must report on both of them.
 //!
-//! The driver assigned each spectrum's [`ShieldingInfo`] over the last, so with
-//! two spectra only the second one's nuclides were ever named. The report says
-//! what a dilute run did not correct for, and it was silently halved by any
-//! schedule that switched spectrum.
+//! Assigning each spectrum's [`ShieldingInfo`] over the last would name only
+//! the second one's nuclides. The report says what a dilute run did not correct
+//! for, and it would be silently halved by any schedule that switches spectrum.
 //!
 //! Built so the two spectra genuinely disagree: one puts all its flux in the
 //! resonance region, where Fe56 has structure and the indicator fires, and the

@@ -4,23 +4,16 @@
 //! very last thing they do, so its presence means the conversion ran all the
 //! way through, and a resume reads it back to decide what to skip.
 //!
-//! The marker alone would be enough for anything written since it started
-//! being written last. The table check below is what catches the directories
-//! an older ordering already left on disk: the writers used to put
-//! `version.json` down FIRST, so every directory an interrupted run left
-//! behind looked finished to the skip check. A rebuild killed partway through
-//! U238 left two of its eight tables there, and a plain re-run skipped it and
-//! called the library complete.
+//! The table check below catches a directory whose marker went down before its
+//! tables did. An interrupted run would leave that looking finished to the skip
+//! check, and a plain re-run would skip it and call the library complete.
 //!
-//! The rule came from the retired Python converter's `completion.py`, which
-//! was where both halves lived so they could not disagree. It is a test rather
+//! The rule is a test rather
 //! than a function because the resume loop that consumes it lives in
 //! `nuclear_data_generation_scripts`, not here; what has to stay true on this
 //! side is that a conversion which finished satisfies the rule.
 //!
-//! One correction the port had to make: the Python rule had a single neutron
-//! set from the days when a neutron conversion meant one thing. The Rust
-//! converter has two neutron scopes and the products and distributions belong
+//! The converter has two neutron scopes and the products and distributions belong
 //! only to the wider one, so conflating them would call every
 //! cross-section-only directory incomplete.
 

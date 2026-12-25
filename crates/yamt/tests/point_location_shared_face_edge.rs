@@ -1,5 +1,4 @@
-//! Point location on, or a hair beside, the edge of a face two volumes share
-//! (issue #533, part 1).
+//! Point location on, or a hair beside, the edge of a face two volumes share.
 //!
 //! Each volume casts its own parity rays and passes over a ray that runs
 //! within round-off of one of its edges. At a point on the edge of a shared
@@ -60,7 +59,7 @@ impl Builder {
 }
 
 /// A floor slab and a wall standing on it along its +y edge, flush with it,
-/// at the coordinates of the bioshield model of #533, as an imprinted mesh:
+/// at the coordinates of a bioshield model, as an imprinted mesh:
 /// volume 0 the floor, volume 1 the wall, surface 2 the face they share.
 fn floor_and_wall() -> MeshGeometry {
     let mut b = Builder {

@@ -1,19 +1,16 @@
 //! Mesh tallies on a fissile model with the GPU fission bank on.
 //!
-//! The dispatch used to refuse this combination because the fissile loop
-//! accumulates per SOURCE neutron across fission generations while a mesh
-//! tally scores directly into the per-source accumulator, and nothing had
-//! shown the two together kept the variance right. Now the fissile loop runs
-//! every launch (source and generation) in the direct per-source mode when a
-//! mesh is present, so a descendant's voxel crossings fold into its source's
-//! sample before squaring, exactly as its cell-bin contributions do.
+//! The fissile loop accumulates per SOURCE neutron across fission generations
+//! while a mesh tally scores directly into the per-source accumulator. So with
+//! a mesh present the fissile loop runs every launch (source and generation) in
+//! the direct per-source mode, and a descendant's voxel crossings fold into its
+//! source's sample before squaring, exactly as its cell-bin contributions do.
 //!
-//! A mean-only check would pass even with the variance wrong, which is the
-//! failure the refusal protected against, so this holds the per-voxel
-//! standard deviation to the CPU as well as the mean, on the same fixtures
-//! and with the same bounds as the non-fissile `gpu_mesh_tally`. It also
-//! asserts the fission bank actually ran (progeny were re-launched), so the
-//! test cannot pass by quietly taking the non-fissile loop.
+//! A mean-only check would pass even with the variance wrong, so this holds the
+//! per-voxel standard deviation to the CPU as well as the mean, on the same
+//! fixtures and with the same bounds as the non-fissile `gpu_mesh_tally`. It
+//! also asserts the fission bank actually ran (progeny were re-launched), so
+//! the test cannot pass by quietly taking the non-fissile loop.
 //!
 //! Run it (needs an f64 GPU and the U240 fixture; U235 from the cache):
 //!   cargo test -p yamc --features gpu --release \

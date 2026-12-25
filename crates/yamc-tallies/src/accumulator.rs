@@ -1,8 +1,7 @@
 //! Internal scoring machinery for a `Tally`.
 //!
-//! `TallyAccumulator` owns the accumulation state that was previously
-//! interleaved with `Tally`'s config fields: atomic per-bin values, the
-//! finalized per-history Welford statistics, the per-tally score-index
+//! `TallyAccumulator` owns the accumulation state: atomic per-bin values,
+//! the finalized per-history Welford statistics, the per-tally score-index
 //! caches populated once on first use, and the pre-loaded overlay XS cache.
 //!
 //! Keeping this separate from `Tally` isolates the accumulation state from

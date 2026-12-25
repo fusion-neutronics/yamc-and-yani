@@ -20,7 +20,7 @@ pub mod transport;
 /// Host-side adapter: drain a populated device particle bank's photon
 /// records into the photon transport kernel's structure-of-arrays source,
 /// then transport them. The coupled neutron->photon pipeline's photon
-/// drain (S5).
+/// drain.
 #[cfg(not(target_os = "macos"))]
 pub mod from_bank;
 

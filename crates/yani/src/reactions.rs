@@ -43,14 +43,13 @@ pub use endf::chain::ANYTHING;
 
 /// The two lookups over [`reaction_mt_pairs`], indexed once per process.
 ///
-/// Both used to be a linear `find` over 86 string literals. That is nothing on
-/// its own, but `activation_mts` resolves every reaction kind of every one of a
-/// chain's ~3820 nuclides on every `Material::transmute` call, which came to
+/// A linear `find` over the 86 string literals would be nothing on its own, but `activation_mts` resolves every reaction kind of every one of a
+/// chain's ~3820 nuclides on every `Material::transmute` call, which comes to
 /// roughly 5e6 string comparisons -- 40-60 ms per call, before any nuclear data
-/// was read.
+/// is read.
 ///
 /// Built with `or_insert`, so the MT lookup keeps the FIRST name listed for an
-/// MT, which is what `find` returned and what the table's own doc comment
+/// MT, which is what the table's own doc comment
 /// promises: that name is used as a rate key and has to match the chain's
 /// spelling, so "fission" must win over the "(n,fission)" alias below it.
 struct Index {

@@ -1,10 +1,10 @@
 //! `set_cross_sections` validates paths through the active storage backend.
 //!
 //! A browser host populates `InMemoryStorage` with `/Li6.arrow/version.json`
-//! and friends and then names `/Li6.arrow` in the config. The check used to go
-//! through `std::path::Path::exists`, which knows nothing about that backend,
-//! so on wasm32 every non-keyword path panicked and the documented in-memory
-//! flow was closed. Swapping the process-global backend is why this lives in
+//! and friends and then names `/Li6.arrow` in the config. A check through
+//! `std::path::Path::exists` would know nothing about that backend, so on wasm32
+//! every non-keyword path would panic and the documented in-memory flow would be
+//! closed. Swapping the process-global backend is why this lives in
 //! its own test binary rather than beside the unit tests.
 
 use std::collections::HashMap;

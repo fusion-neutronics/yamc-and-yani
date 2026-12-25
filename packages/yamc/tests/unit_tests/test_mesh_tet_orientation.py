@@ -1,10 +1,10 @@
 """A negatively oriented tetrahedron is refused at load, not silently fixed.
 
 Transport reads outward tet face normals off a fixed vertex ordering, which
-only points outward for a positively oriented tet. An inverted tet made the
-element walk pick an entry face as its exit and unstructured track-length
-tallies read about 33 percent low. yamc used to re-wind such a
-tet on read, which hid the producing writer's bug; it now raises instead.
+only points outward for a positively oriented tet. An inverted tet would
+make the element walk pick an entry face as its exit and unstructured
+track-length tallies read about 33 percent low. Re-winding such a tet on
+read would hide the producing writer's bug, so yamc raises instead.
 """
 
 import os

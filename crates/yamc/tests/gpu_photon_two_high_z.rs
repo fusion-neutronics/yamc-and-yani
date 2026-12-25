@@ -276,7 +276,8 @@ fn pb_w_two_high_z_recovers() {
 
     // Component rates ride on the per-material density-summed macro XS, so they
     // are tight. The flux spectrum (esp. the low-E scatter/fluor tail) is the
-    // channel per-collision element selection fixes; allow looser MC tolerance.
+    // channel that depends on per-collision element selection; allow looser MC
+    // tolerance.
     let tol = |g: f64, c: f64| (g / c - 1.0).abs();
     assert!(
         tol(gpu_coh, cpu_coh) < 0.05,

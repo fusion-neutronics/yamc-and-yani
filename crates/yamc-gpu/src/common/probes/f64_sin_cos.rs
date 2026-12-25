@@ -14,14 +14,13 @@
 //! upstream cubecl-spirv gap that breaks f64 `ln`/`exp`: `sin`/`cos`/`pow`
 //! are also GLSL.std.450 ops that need 64-bit polyfilling.
 //!
-//! Re-tested on cubecl 0.11.0-pre.3 (Mesa 26.0.3, 2026-09-13): still
-//! broken, `sin(-pi/2)` and `cos(pi)` both read back as ~`2.8e-311`
-//! instead of `-1`. `SinOp`/`CosOp` are still lowered straight to the
-//! GLSL.std.450 ops in `cubecl-spirv/src/ops/math.rs`.
+//! On cubecl 0.11.0-pre.3 (Mesa 26.0.3) `sin(-pi/2)` and `cos(pi)` both
+//! read back as ~`2.8e-311` instead of `-1`. `SinOp`/`CosOp` are lowered
+//! straight to the GLSL.std.450 ops in `cubecl-spirv/src/ops/math.rs`.
 //!
-//! Re-tested on cubecl 0.11.4 (Mesa 26.0.8, 2026-11-17): still broken,
-//! `sin(pi/4)` reads back as garbage (`-5.8e30` on one run, `-1.5e-36`
-//! on the next). The lowering is unchanged in 0.12.0-pre.2.
+//! On cubecl 0.11.4 (Mesa 26.0.8) `sin(pi/4)` reads back as garbage
+//! (`-5.8e30` on one run, `-1.5e-36` on the next). The lowering is the same
+//! in 0.12.0-pre.2.
 //!
 //! # Why this kernel still exists
 //!

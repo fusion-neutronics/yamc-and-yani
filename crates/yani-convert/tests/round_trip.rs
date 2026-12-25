@@ -824,7 +824,7 @@ fn branching_is_written_and_joins_the_manifest() {
 /// `endf::chain::DEFAULT_REACTIONS` is six names. Defaulting to it drops 2554
 /// of the 5175 reaction rows ENDF/B-VIII.1 produces: every (n,na), (n,np),
 /// (n,2na) and the rest are simply absent from the network, and nothing says
-/// so. Measured against the published data before this was fixed.
+/// so.
 #[test]
 fn the_default_reaction_set_is_not_the_short_one() {
     let decay = materials(DECAY);
@@ -899,11 +899,11 @@ fn the_default_reaction_set_is_not_the_short_one() {
 
 /// Only the reactions subsection, with no fission yields to give.
 ///
-/// The case a real workflow needs and the API refused until now: a chain
+/// The case a real workflow needs: a chain
 /// assembled from more than one library takes its reaction topology from the
 /// neutron library and its decay data from elsewhere, so the caller has no
-/// fission yields at all. Requiring them turned "I want one subsection" into an
-/// error, and the FNS example works around it by passing an empty list.
+/// fission yields at all. Requiring them would turn "I want one subsection" into an
+/// error.
 #[test]
 fn a_single_subsection_can_be_written_without_the_other_inputs() {
     let dir = std::env::temp_dir().join(format!("yani-subsec-{}", std::process::id()));

@@ -146,10 +146,10 @@ def test_weight_windows_unbiased_and_reduce_deep_variance():
 
 @requires_data
 def test_weight_windows_unbiased_under_heavy_splitting():
-    """Regression: a hard per-history particle cap used to *discard* whatever
-    split particles were still queued, destroying their weight and biasing flux
-    low whenever windows split aggressively (the DeGVR deep-penetration bias:
-    integral flux fell to ~0.18x analog). An aggressive window that forces
+    """Split particles still queued must never be *discarded*, as a hard
+    per-history particle cap would do: that destroys their weight and biases
+    flux low whenever windows split aggressively (in DeGVR deep penetration the
+    integral flux falls to ~0.18x analog). An aggressive window that forces
     cascading splits far past the per-history budget must still conserve the
     integral flux versus analog.
     """
@@ -159,8 +159,8 @@ def test_weight_windows_unbiased_under_heavy_splitting():
         lower_left=[-20, -20, 0], upper_right=[20, 20, 40], shape=[1, 1, 8]
     )
     # Tiny upper => a unit-weight particle cascades through several split
-    # generations (1 -> 10 -> 100 -> ...), far exceeding the old 1000-particle
-    # cap; tiny lower => no roulette, isolating the splitting path.
+    # generations (1 -> 10 -> 100 -> ...), far exceeding 1000 particles; tiny
+    # lower => no roulette, isolating the splitting path.
     wwb = yamc.WeightWindowBounds(
         mesh=mesh, lower_bounds=[1e-30] * 8, upper_bounds=[1e-4] * 8,
         particle="neutron", max_split=10, weight_floor=1e-40,
@@ -182,8 +182,8 @@ def test_weight_windows_unbiased_under_heavy_splitting():
     ).simulate_transport(total_particles=n, seed=3)
 
     # Integral flux (sum over the mesh) is conserved by any unbiased weighting;
-    # the discard bug drove this ratio far below 1. Loose bound distinguishes
-    # the fix (~1.0) from the bug (~0.2) without being statistically flaky.
+    # discarding split particles drives this ratio far below 1. Loose bound
+    # distinguishes ~1.0 from ~0.2 without being statistically flaky.
     tot_a = sum(res_a["flux"].mean)
     tot_w = sum(res_w["flux"].mean)
     assert tot_a > 0 and tot_w > 0
@@ -1292,10 +1292,10 @@ def test_generation_time_budget_bounds_the_whole_generation():
 @requires_photon_data
 def test_photon_source_weight_window_reduces_deep_variance():
     """A photon-source weight window must apply on the photon transport path:
-    unbiased where the analog reference is reliable, and it must actually cut
-    the deep-region relative error. Before photon-WW application was wired in,
-    the photon window was a silent no-op (the WW run was bit-identical to analog,
-    so ew == ea); the strict ``ew < ea`` on the deepest slice fails in that case.
+    unbiased where the analog reference is reliable, and it must actually cut the
+    deep-region relative error. If the windows were not applied to photons, the
+    photon window would be a silent no-op (the WW run bit-identical to analog, so
+    ew == ea); the strict ``ew < ea`` on the deepest slice fails in that case.
     """
     n_slices = 8
     mesh = yamc.RegularRectangularMesh(
@@ -1664,11 +1664,11 @@ def test_decay_photon_weight_window_reduces_deep_variance():
         # seed x transport seed) improves the deep half in 5 of 6 cases, by
         # 1 to 6 percent, with the one regression at -7 percent: a strict
         # inequality on one hardcoded seed pair is a coin flip, and any RNG
-        # stream change reshuffles which side it lands on. The
-        # same race was retired for the coupled neutron+photon one-call test
-        # above, in the same way: assert non-inertness deterministically. An
-        # inert window would leave the deep field bit-identical to analog.
-        # Unbiasedness stays guarded by _unbiased_where_reliable above.
+        # stream change reshuffles which side it lands on. So, as in the
+        # coupled neutron+photon one-call test above: assert non-inertness
+        # deterministically. An inert window would leave the deep field
+        # bit-identical to analog. Unbiasedness stays guarded by
+        # _unbiased_where_reliable above.
         half = n_slices // 2
         deep_lower = list(wwb.lower_bounds)[half:]
         assert any(b > 0.0 for b in deep_lower) and all(
@@ -2060,9 +2060,9 @@ def test_importance_windows_are_global():
 def test_a_particle_rouletted_as_it_enters_material_ends_its_step():
     """Photons from a source in a void enter an iron slab whose windows sit
     thirty times above their weight, so most are rouletted as they enter it.
-    One killed there used to go on to collide, banking fluorescence and
-    bremsstrahlung photons of weight zero, which the weight floor then killed
-    at their first check. A killed particle now ends its step, so nothing
+    One killed there must not go on to collide, banking fluorescence and
+    bremsstrahlung photons of weight zero, which the weight floor would then
+    kill at their first check. A killed particle ends its step, so nothing
     reaches the floor."""
     mesh = yamc.RegularRectangularMesh(
         lower_left=[-10, -10, 0], upper_right=[10, 10, 24], shape=[1, 1, 12]

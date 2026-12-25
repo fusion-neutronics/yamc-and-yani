@@ -1,4 +1,4 @@
-//! GPU photon transport regression test.
+//! GPU photon transport test.
 //!
 //! Co60 emits two prompt gammas at 1.173 MeV and 1.332 MeV from
 //! every β decay; a 1 MeV-equivalent point source is the textbook
@@ -8,9 +8,8 @@
 //! source biased into the centre and asserts the integrated flux
 //! is within statistical noise.
 //!
-//! Pre-fix: `run_on_gpu` rejected any model with a photon source.
-//! Post-fix: photon sources route to the dedicated GPU photon
-//! kernel (`multi_cell_photon_transport`).
+//! Photon sources route to the dedicated GPU photon kernel
+//! (`multi_cell_photon_transport`).
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
@@ -116,13 +115,8 @@ fn gpu_photon_co60_fe_sphere_matches_cpu() {
     let gpu = gpu_t.get_mean().iter().sum::<f64>();
     let ratio = gpu / cpu;
     eprintln!("Fe r=1 ({source_e:.2e} eV): CPU = {cpu:.4e}  GPU = {gpu:.4e}  ratio = {ratio:.3}");
-    // Tolerance is wider than the neutron tests because:
-    // - Compton uses Kahn's free-electron sampler on GPU vs the
-    //   CPU's incoherent-form-factor-rejected variant
-    // - No atomic relaxation cascade on GPU (photoelectric absorbs)
-    // - No Compton-electron secondaries on GPU
-    // Each of these is a small effect but they accumulate. ±25% is
-    // a regression catcher, not a physics-fidelity claim.
+    // ±25%, wider than the neutron tests, is a regression catcher, not a
+    // physics-fidelity claim.
     assert!(
         (0.75..1.25).contains(&ratio),
         "Fe r=1 GPU/CPU photon flux ratio {ratio:.3} outside [0.75, 1.25] -- \
@@ -134,11 +128,9 @@ fn gpu_photon_co60_fe_sphere_matches_cpu() {
 /// threshold so the kernel's pair branch fires. Sigma_pair at 5 MeV
 /// in Fe is ~few % of total, enough to produce a tally-relevant
 /// number of annihilation photons over a 4-batch × 5k-particle run.
-/// This is the regression catcher for slice 4 (pair-production
-/// sampler + 2 × 511 keV annihilation photon emission). e+/e- TTB
-/// is deferred to slice 4b -- without it we expect some flux
-/// under-shoot relative to CPU, but the pair branch firing at all
-/// (instead of silently absorbing) closes most of the gap.
+/// This guards the pair-production sampler + 2 × 511 keV annihilation photon
+/// emission: silently absorbing on the pair branch would leave the flux low
+/// relative to CPU.
 #[test]
 fn gpu_photon_pair_production_fe_sphere_matches_cpu() {
     if yamc_gpu::GpuContext::new().is_err() {
@@ -159,12 +151,9 @@ fn gpu_photon_pair_production_fe_sphere_matches_cpu() {
     let gpu = gpu_t.get_mean().iter().sum::<f64>();
     let ratio = gpu / cpu;
     eprintln!("Fe r=1 ({source_e:.2e} eV): CPU = {cpu:.4e}  GPU = {gpu:.4e}  ratio = {ratio:.3}");
-    // Wider tolerance than the 1.25 MeV test: pair production
-    // sampler accuracy depends on a 12-term Taylor atan polyfill,
-    // and e+/e- TTB is deferred to slice 4b so brem photons from
-    // the e+/e- kinetic energy don't yet contribute to GPU flux.
-    // ±35 % is a regression catcher; the slice 4b PR should tighten
-    // this once the TTB blocks are wired in.
+    // Wider tolerance than the 1.25 MeV test: pair production sampler accuracy
+    // depends on a 12-term Taylor atan polyfill. ±35 % is a regression catcher,
+    // not a physics-fidelity claim.
     assert!(
         (0.65..1.35).contains(&ratio),
         "Fe r=1 @ 5 MeV GPU/CPU photon flux ratio {ratio:.3} outside [0.65, 1.35] -- \

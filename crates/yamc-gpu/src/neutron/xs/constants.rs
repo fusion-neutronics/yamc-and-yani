@@ -23,38 +23,35 @@ pub const MT_CAPTURE: i32 = 102;
 /// primary particle `yield` times; the weight multiplier is the
 /// statistically-equivalent variance-reduction form).
 ///
-/// Slots 43..=47 are the slice-F charged-particle-out + neutron MTs:
-/// MT 22 (n,n'α), 28 (n,n'p), 32 (n,n'd), 33 (n,n't), 34 (n,n'³He).
-/// Each emits a single neutron (`MT_YIELDS[k] == 1`); the charged
-/// particle is dropped on the floor (yamc's CPU side does the same --
-/// only the first neutron product is sampled in `scatter_with_awr`).
-/// CPU classifies these as scattering MTs in
-/// `SCATTERING_MTS_NON_INELASTIC`; pulling them into the slot table
+/// Slots 43..=47 are the charged-particle-out + neutron MTs: MT 22 (n,n'α),
+/// 28 (n,n'p), 32 (n,n'd), 33 (n,n't), 34 (n,n'³He). Each emits a single
+/// neutron (`MT_YIELDS[k] == 1`); the charged particle is dropped on the
+/// floor (yamc's CPU side does the same -- only the first neutron product
+/// is sampled in `scatter_with_awr`). CPU classifies these as scattering
+/// MTs in `SCATTERING_MTS_NON_INELASTIC`; pulling them into the slot table
 /// removes them from the absorption derivation so they're sampled as
 /// inelastic-branch channels rather than silently dropped.
 ///
-/// Slots 48..=55 close the remaining neutron-emitting-MT coverage gap.
-/// These channels emit one or more neutrons but were missing from the
-/// slot table, so the kernel never sampled them and their neutrons were
-/// silently counted as absorption (over-absorption -> wrong flux). All
-/// are in the CPU's `SCATTERING_MTS_NON_INELASTIC`, so the CPU emits
-/// their neutrons; this brings the GPU into line. They reuse the same
-/// File-5/6 distribution laws already supported (Kalbach-Mann, n-body
-/// phase space, continuous-tabular, level-inelastic), so adding them is
-/// pure slot-table wiring -- the extraction loop populates each new
-/// slot's xs / Q / yield / distribution automatically.
+/// Slots 48..=55 are other channels that emit one or more neutrons. Without
+/// a slot the kernel would never sample them and their neutrons would be
+/// silently counted as absorption (over-absorption -> wrong flux). All are
+/// in the CPU's `SCATTERING_MTS_NON_INELASTIC`, so the CPU emits their
+/// neutrons too. They use the same File-5/6 distribution laws as the slots
+/// above (Kalbach-Mann, n-body phase space, continuous-tabular,
+/// level-inelastic), so a slot-table entry is all they need: the extraction
+/// loop populates each slot's xs / Q / yield / distribution.
 ///   MT 5  (n,misc / catch-all neutron-emitting; multiplicity from the
 ///         yield curve, often 2 on light/heavy structurals)
 ///   MT 23 (n,n'3α)        MT 24 (n,2nα)   MT 25 (n,3nα)
 ///   MT 37 (n,4n)          MT 41 (n,2np)   MT 44 (n,n'2p)   MT 45 (n,n'pα)
 ///
-/// Slots 56..=61 close the same gap for the breakup channels:
+/// Slots 56..=61 are the breakup channels, needed for the same reason:
 ///   MT 11 (n,2nd)   MT 29 (n,n'3α)   MT 30 (n,2n2α)
 ///   MT 35 (n,n'd2α) MT 36 (n,n't2α)  MT 42 (n,3np)
 /// Nearly absent from ENDF/B-VIII.1 but near-universal in TENDL (MT 11 in
 /// 541 of 558 TENDL-2017 nuclides and 1521 of 1649 in TENDL-2025; MT 42 in
-/// 525 and 1465), so before this the GPU over-absorbed on almost every
-/// TENDL nuclide while ENDF/B-VIII.1 models looked fine.
+/// 525 and 1465), so without these slots the GPU would over-absorb on almost
+/// every TENDL nuclide while ENDF/B-VIII.1 models looked fine.
 /// The neutron multiplicity for every slot comes from the first neutron
 /// product's yield curve (`yield_per_mt`, evaluated per energy on the
 /// GPU); `MT_YIELDS` below is the constant-yield reference (its
@@ -71,14 +68,13 @@ pub const MT_CAPTURE: i32 = 102;
 pub use yamc_nuclide::nuclide::INELASTIC_MT_SLOTS as MT_SLOTS;
 /// Per-slot neutron multiplicity, indexed parallel to `MT_SLOTS`.
 /// 1 for MT 51..=91 (single-neutron-out inelastic); 2 for MT 16
-/// ((n,2n)); 3 for MT 17 ((n,3n)); 1 for the slice-F charged-particle-
-/// out + neutron MTs (slots 43..=47). Slots 48..=55 carry the
-/// closed-coverage MTs' nominal multiplicity, and slots 56..=61 the
-/// breakup channels'. The kernel does NOT read
-/// this table at runtime -- it multiplies the surviving neutron's
-/// weight by the energy-dependent `yield_per_mt` value (the actual
-/// product yield curve). `MT_YIELDS` is kept as the constant-yield
-/// reference for documentation and the slot-table sanity tests.
+/// ((n,2n)); 3 for MT 17 ((n,3n)); 1 for the charged-particle-out + neutron
+/// MTs (slots 43..=47). Slots 48..=55 carry those MTs' nominal
+/// multiplicity, and slots 56..=61 the breakup channels'. The kernel does
+/// NOT read this table at runtime -- it multiplies the surviving neutron's
+/// weight by the energy-dependent `yield_per_mt` value (the actual product
+/// yield curve). `MT_YIELDS` is kept as the constant-yield reference for
+/// documentation and the slot-table sanity tests.
 pub const MT_YIELDS: [u32; 62] = [
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
     1, 1, 1, 1, 1, 1, 1, 1, 1, // MT 51..=91

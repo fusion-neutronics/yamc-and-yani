@@ -1,8 +1,8 @@
 //! True edge→face DAG scheduler over an OCC-free scene description.
 //!
-//! Fulfils the long-standing `dag.rs` TODO ("move edge discretization to
-//! Rust and track true edge→face dependencies with atomic counters").
-//! The scene carries curve DEFINITIONS, not evaluated points:
+//! Edges are discretized in Rust, and true edge→face dependencies are
+//! tracked with atomic counters. The scene carries curve DEFINITIONS, not
+//! evaluated points:
 //!
 //! - **Edge tasks** (DAG roots): each unique edge either discretizes its
 //!   [`Curve3`] (chordal + angular bounds) or accepts precomputed
@@ -15,8 +15,8 @@
 //!
 //! Because every face referencing an edge evaluates the SAME parameter
 //! list through its own pcurve, shared-edge discretizations agree by
-//! construction (the conformality invariant the Python
-//! `edge_params_cache` provides today).
+//! construction (the conformality invariant the Python `edge_params_cache`
+//! also provides).
 //!
 //! This is also a complete CAD-kernel-free meshing API: a consumer with
 //! its own geometry source (no OCC) can drive the mesher entirely
@@ -371,9 +371,9 @@ mod tests {
 
     #[test]
     fn scene_dag_params_only_edges_spawn_faces() {
-        // Regression: a face whose edges are ALL Params-source (already
-        // discretized) has no edge task to decrement its counter - it
-        // must start as ready, not hang as "not processed".
+        // A face whose edges are ALL Params-source (already discretized)
+        // has no edge task to decrement its counter - it must start as
+        // ready, not hang as "not processed".
         let edges: Vec<SceneEdge> = (0..4)
             .map(|_| SceneEdge {
                 source: SceneEdgeSource::Params(vec![0.0, 1.0]),

@@ -91,7 +91,7 @@ assert_type(ww_mesh, yamc.RegularRectangularMesh)
 bounds = yamc.WeightWindowBounds(mesh=ww_mesh, lower_bounds=[0.5] * 8)
 assert_type(bounds, yamc.WeightWindowBounds)
 
-# `particle` takes a single name or a list of them, which the stub now says.
+# `particle` takes a single name or a list of them.
 gen_one = yamc.WeightWindowGeneratorDeGVR(mesh=ww_mesh, particle="photon")
 assert_type(gen_one, yamc.WeightWindowGeneratorDeGVR)
 gen_both = yamc.WeightWindowGeneratorDeGVR(

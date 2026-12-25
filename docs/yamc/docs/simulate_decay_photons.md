@@ -584,10 +584,10 @@ histories or better windows. The extra solves cost about ten times the regions' 
 on a 40 cm steel slab activated on 720 regions, a run 15% longer. That noise
 can dominate. On that slab, with the photon flux over the whole slab, the
 dose's spread over eight seeds was 1.7% at shutdown and 4.2% ten years on,
-where the photon error alone read 0.8% and 1.4%, and the error now reads
+where the photon error alone read 0.8% and 1.4%, and the whole error reads
 1.9% and 3.3%. For an iron ball 20 cm from the source, where few neutrons
 reach it, the spread over twelve seeds was 15%, the photon error 0.2%, and
-the error now reads 11%.
+the whole error reads 11%.
 
 With ``data_uncertainty`` (whose replicas the decay photons carry in place of
 the groups), or when the groups' sums over the photon tallies' bins and

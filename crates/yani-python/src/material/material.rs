@@ -393,9 +393,9 @@ impl PyMaterial {
                 ));
             };
 
-            // A plain fraction, or an Enriched. The latter used to be read by
-            // `getattr`, which accepted any object carrying those four
-            // attributes and reported a missing one as an AttributeError from
+            // A plain fraction, or an Enriched. The latter is not read by
+            // `getattr`, which would accept any object carrying those four
+            // attributes and report a missing one as an AttributeError from
             // inside the constructor.
             let entry_nuclides = if let Ok(frac_val) = value_obj.extract::<f64>() {
                 expand_composition_entry(&key, frac_val, &fraction_type, None)?
@@ -431,8 +431,8 @@ impl PyMaterial {
         }
 
         // `density` is always a numeric value; its meaning is set by `density_units`.
-        // (The old `density="sum"` sentinel is gone -- pass absolute per-nuclide
-        // atom densities via Material.from_atom_densities instead.)
+        // (Absolute per-nuclide atom densities go through
+        // Material.from_atom_densities instead.)
         let mut internal = Material::new(nuclides, &fraction_type, &density_units, Some(density))
             .map_err(PyValueError::new_err)?;
         internal.nuclide_input_order = Some(input_order);
@@ -468,7 +468,7 @@ impl PyMaterial {
     /// Stores the given atoms/barn-cm values verbatim (no normalize-then-recombine
     /// round-trip), so callers that already hold raw number densities -- e.g. the
     /// transmutation stepper -- keep full precision. ``density`` then reports the
-    /// sum of the values. This replaces the old ``Material(comp, density="sum")``.
+    /// sum of the values.
     ///
     /// An empty dict is a material holding nothing yet: a ``Processing``
     /// destination such as a tank that only receives what is extracted, with

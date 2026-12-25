@@ -68,16 +68,16 @@ def test_source_with_uniform_energy():
         energy=energy_dist
     )
 
-    # sample_n is the compiled batch form, so this draws 200x the old count in
-    # less wall time than the 1000-iteration Python loop it replaces.
+    # sample_n is the compiled batch form, so this many draws cost less wall
+    # time than a 1000-iteration Python loop.
     #
     # The count is load bearing, not arbitrary. sample() takes no seed, so the
     # mean below is a random variable and the tolerance has to be read in sigma.
     # For Uniform(a, b) the standard error of the mean is (b - a) / sqrt(12 n),
-    # which at the old n = 1000 is 173 keV against a 525 keV tolerance: 3.03
-    # sigma, so it failed about one run in 370. It duly did, on windows-latest.
-    # At n = 200000 the standard error is 12.3 keV and the same tolerance is 43
-    # sigma. Do not reduce n without widening the tolerance to match.
+    # which at n = 1000 is 173 keV against a 525 keV tolerance: 3.03 sigma, so
+    # it would fail about one run in 370. At n = 200000 the standard error is
+    # 12.3 keV and the same tolerance is 43 sigma. Do not reduce n without
+    # widening the tolerance to match.
     _positions, energies = source.sample_n(200_000)
 
     # All energies should be within bounds

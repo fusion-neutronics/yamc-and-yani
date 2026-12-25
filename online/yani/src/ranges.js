@@ -51,7 +51,7 @@ export const COALESCE_GAP = 16 * 1024;
 /// The third element is the hex sha256 of exactly those bytes, which the
 /// converter writes per batch so that a reader
 /// fetching a batch by range can check it, since the release manifest's hash
-/// covers only the whole object. An index without it is read as before and its
+/// covers only the whole object. An index without it is still read and its
 /// ranges go unchecked; one with a third element that is not a sha256 is
 /// malformed, and is refused like any other malformed entry.
 function range(value) {
@@ -278,7 +278,7 @@ export function planEnergyFetch(ranges, wantedTemperatures, gap = COALESCE_GAP) 
 ///     reactions and settles on the lowest of them, and a grid fetched for a
 ///     different label would leave that temperature interpolating against
 ///     nothing. Whole files carry every grid and every temperature, and the
-///     solver's own default applies, as it did before the index existed.
+///     solver's own default applies.
 ///   - A reaction index: the wanted MTs at the one published temperature
 ///     nearest `wantedKelvin`, chosen among the labels that carry a wanted MT
 ///     and, when there is an energy index, a grid. The grid at that label is
@@ -513,17 +513,17 @@ export const POINTER_WINDOW_SECONDS = 3600;
 ///
 /// The pointer is the one object on the origin that changes, and the CDN edge
 /// can go on serving an old copy of it for days, whatever the pointer's own
-/// Cache-Control says: on 2026-10-17 it named a release that had been deleted,
-/// so every file under it was a 404. The edge keys its cache on the query
+/// Cache-Control says. Such a copy can name a release that has been deleted,
+/// and then every file under it is a 404. The edge keys its cache on the query
 /// string, so a value it has not seen is answered by the origin. Every request
 /// of one window carries the same value, so the edge (and the browser's own
 /// cache) answers all but the first, and none of them with a copy older than
 /// the window: the origin is read once per window however many pages load,
 /// where a value of its own per request sent every page load to it. A pointer
 /// that moves is seen from the next window on. Core's clients ask the same way
-/// (`yamc_nuclide::storage::release::pointer_url`).
-/// The manifest and the release's files are immutable, and are asked for
-/// plainly so the edge goes on caching them.
+/// (`yamc_nuclide::storage::release::pointer_url`). The manifest and the
+/// release's files are immutable, and are asked for plainly so the edge goes
+/// on caching them.
 export function latestUrl(origin, keyword, now = Date.now()) {
   const window = Math.floor(now / 1000 / POINTER_WINDOW_SECONDS);
   return `${origin}/${keyword}/latest.json?release-check=${window}`;

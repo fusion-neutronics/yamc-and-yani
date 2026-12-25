@@ -1,4 +1,4 @@
-//! 3D direction rotation for elastic scatter (Phase E.3).
+//! 3D direction rotation for elastic scatter.
 //!
 //! Given an old unit-vector direction `(u, v, w)` and the lab-frame
 //! cosine `µ_lab` from elastic scatter, sample the azimuthal angle

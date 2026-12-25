@@ -89,9 +89,8 @@ pub fn sample_fission_chi_flat(chi: &FissionChiFlat, e_in: f64, state: &mut u64)
             max_x,
             histogram_outer,
         } => {
-            // Bridge: the fission-chi flat tables are still fixed-stride
-            // `max_x` (the fission_eout family is migrated separately), so
-            // row `i` starts at `i * max_x`. The sampler now takes a tight
+            // Bridge: the fission-chi flat tables are fixed-stride `max_x`,
+            // so row `i` starts at `i * max_x`. The sampler takes a tight
             // CSR `x_offset`; synthesise the strided offsets.
             let x_offset: Vec<u32> = (0..n_x.len()).map(|i| (i * *max_x) as u32).collect();
             tabulated_continuous_eout::sample_tabulated_continuous_eout(

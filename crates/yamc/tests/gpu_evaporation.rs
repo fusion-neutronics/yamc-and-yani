@@ -1,26 +1,20 @@
-//! GPU Evaporation E_out distribution regression test.
+//! GPU Evaporation E_out distribution test.
 //!
-//! Pre-fix: C12's continuum (MT 91) and (n,n'p) (MT 28) channels
-//! use the Evaporation energy distribution
-//! (`p(E_out) ~ E_out · exp(-E_out/θ(E_in))`, `0 < E_out < E_in - u`).
-//! The GPU kernel had no Evaporation sampler so those slots fell
-//! through to closed-form Q-value energy -- a single fixed E_out
-//! per E_in instead of the actual continuum spectrum. C12 is a
-//! common moderator (graphite-moderated reactor problems), so the
-//! gap matters in real workloads.
+//! C12's continuum (MT 91) and (n,n'p) (MT 28) channels use the Evaporation
+//! energy distribution (`p(E_out) ~ E_out · exp(-E_out/θ(E_in))`, `0 < E_out <
+//! E_in - u`). Falling through to closed-form Q-value energy for those slots
+//! would give a single fixed E_out per E_in instead of the actual continuum
+//! spectrum. C12 is a common moderator, so the gap matters in real workloads.
 //!
-//! Post-fix: the kernel samples E_out via the standard rejection
-//! algorithm (`E = -ln((1 - v·xi1)·(1 - v·xi2))`, accept when
-//! `E ≤ y = (E_in - u) / θ`, `E_out = E · θ`) using the slot's
-//! tabulated `θ(E_in)` and restriction energy `u`. mu_sampled
-//! continues to come from the slice-B angular table (UAE) or the
-//! isotropic fallback (top-level Evaporation).
+//! The kernel samples E_out via the standard rejection algorithm (`E = -ln((1 -
+//! v·xi1)·(1 - v·xi2))`, accept when `E ≤ y = (E_in - u) / θ`, `E_out = E · θ`)
+//! using the slot's tabulated `θ(E_in)` and restriction energy `u`. mu_sampled
+//! comes from the angular table (UAE) or the isotropic fallback (top-level
+//! Evaporation).
 //!
-//! This test runs CPU and GPU on a 14 MeV C12 sphere and asserts
-//! the integrated flux ratio is close to 1. Pre-fix it would be
-//! biased by the closed-form fallback at every MT 28 / MT 91
-//! collision; post-fix the rejection sampler should bring it
-//! within ~10% of CPU.
+//! This test runs CPU and GPU on a 14 MeV C12 sphere and asserts the integrated
+//! flux ratio is close to 1. The closed-form fallback would bias it at every MT
+//! 28 / MT 91 collision.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
@@ -109,10 +103,9 @@ fn gpu_evaporation_c12_matches_cpu() {
         return;
     }
     // C12 sphere, 14 MeV source. MT 91 (continuum) and MT 28
-    // ((n,n'p)) both use Evaporation. Pre-fix the GPU used closed-
-    // form Q-value energy for these and biased the spectrum;
-    // post-fix the rejection sampler matches CPU within statistical
-    // noise.
+    // ((n,n'p)) both use Evaporation. Closed-form Q-value energy for these
+    // would bias the spectrum; the rejection sampler matches CPU within
+    // statistical noise.
     let (mut cpu_m, cpu_t, settings) = c12_sphere(42, 10.0, 14.06e6);
     cpu_m.simulate_transport(&settings).unwrap();
     let cpu = cpu_t.get_mean().iter().sum::<f64>();

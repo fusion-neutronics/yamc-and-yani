@@ -1,13 +1,11 @@
 //! Fixed-point f64 tally accumulation, validated end-to-end.
 //!
-//! Phase D needs many GPU threads atomically summing f64 contributions
-//! into per-cell tally accumulators. Direct `Atomic<f64>::fetch_add`
-//! isn't available on AMD/RADV (`atomic_f64.rs`), and when this was
-//! designed the obvious fallback `Atomic<u64>::compare_exchange_weak`
-//! panicked in cubecl-spirv (`atomic_u64_cas.rs`, an upstream bug, working
-//! again since cubecl 0.11.0-pre.3). Plain `Atomic<u64>::fetch_add`
-//! does work (`atomic_u64_add.rs`), needs no retry loop, and so stays
-//! the accumulator. The shape is:
+//! Tally accumulation needs many GPU threads atomically summing f64
+//! contributions into per-cell tally accumulators. Direct
+//! `Atomic<f64>::fetch_add` isn't available on AMD/RADV (`atomic_f64.rs`),
+//! and a CAS loop on `Atomic<u64>` (`atomic_u64_cas.rs`) has to retry under
+//! contention. Plain `Atomic<u64>::fetch_add` works (`atomic_u64_add.rs`)
+//! and needs no retry loop, so it is the accumulator. The shape is:
 //!
 //! 1. Pick a fixed scale factor `S` (here `2^30` ≈ 1.07e9). Each f64
 //!    contribution `x` is converted to `(x * S).round() as u64` and
@@ -57,10 +55,9 @@ fn fixed_point_tally_kernel(contributions: &[f64], accumulator: &mut [Atomic<u64
     let x = contributions[ABSOLUTE_POS];
     // Round-to-nearest via floor(x*S + 0.5). i64 cast (not i32) because
     // contributions can scale up: x ~ 100 with S = 2^30 gives ~1e11,
-    // beyond i32. cubecl-spirv's f64 -> i64 cast was buggy elsewhere
-    // (garbage values on AMD RADV) but was specifically wrong on a value-not-pattern
-    // path; here we emit the cast directly with no further math, which
-    // is the common compiler-supported case.
+    // beyond i32. cubecl-spirv's f64 -> i64 cast has given garbage values on AMD
+    // RADV on a value-not-pattern path; here we emit the cast directly with no
+    // further math, which is the common compiler-supported case.
     let scaled = x * TALLY_SCALE;
     let rounded = if scaled >= 0.0 {
         (scaled + 0.5) as i64

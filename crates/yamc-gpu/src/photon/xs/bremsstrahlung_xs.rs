@@ -12,9 +12,9 @@
 //! yamc translates from the CPU representation into the flat-buffer
 //! form on every launch.
 //!
-//! Scope of this module: data plumbing only. No sampling logic yet --
-//! the kernel-side TTB sampler lands in a follow-up that adds the
-//! actual secondary-photon production + per-thread queue.
+//! Scope of this module: data plumbing only. The sampling logic, with the
+//! secondary-photon production and per-thread queue, is in the photon
+//! transport kernel.
 
 /// Flat-buffer per-material bremsstrahlung tables ready for upload to
 /// the GPU photon kernel.

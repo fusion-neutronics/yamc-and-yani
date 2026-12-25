@@ -1,22 +1,22 @@
 //! Locks the tet fill against the boundary it is meant to fill.
 //!
 //! `mesh_volume` fills a closed surface with tets; the sum of their volumes
-//! must equal the volume that surface encloses. Until the cut-cell clip landed
-//! it did not: the inside/outside filter kept or dropped each tet WHOLESALE, so
-//! a tet the boundary passes through had its volume counted entirely or not at
-//! all. Upstream measured a zoo solid missing 5.4% of itself that way, with
-//! nothing raised -- and for transport that is not a meshing detail, it is a
-//! flux normalised over the wrong volume.
+//! must equal the volume that surface encloses. An inside/outside filter that
+//! keeps or drops each tet WHOLESALE does not manage it: a tet the boundary
+//! passes through has its volume counted entirely or not at all. That leaves
+//! one zoo solid missing 5.4% of itself, with nothing raised -- and for
+//! transport that is not a meshing detail, it is a flux normalised over the
+//! wrong volume.
 //!
-//! Nothing in the suite covered this. The orientation tests
-//! (`tet_orientation.rs`) check that each tet is wound correctly, which a mesh
-//! that fills 94.6% of its solid passes cleanly.
+//! The orientation tests (`tet_orientation.rs`) cannot catch this: they check
+//! that each tet is wound correctly, which a mesh that fills 94.6% of its solid
+//! passes cleanly.
 //!
 //! Two independent checks, because they fail differently:
 //!
 //! * the fill ratio itself, `tet_mesh_volume / surface_enclosed_volume`, which
 //!   is the quantity a tally is normalised by;
-//! * `tets_cut_by_boundary`, which upstream measured to be zero exactly when
+//! * `tets_cut_by_boundary`, which is measured to be zero exactly when
 //!   the fill error is at machine precision. It is the structural reason for
 //!   the ratio, so a regression that reintroduces cut tets fails here even on
 //!   a solid whose over- and under-counting happen to cancel.
@@ -73,18 +73,19 @@ fn assert_fills_its_boundary(case: &str, verts: Vec<[f64; 3]>, tris: Vec<[usize;
 
 /// Flat-faced, spherical, cylindrical and bored solids at several scales.
 ///
-/// The tubes are the cases that earn this test. Measured on the mesher as it
-/// stood before the cut-cell clip, with everything else identical:
+/// The tubes are the cases that earn this test. With whole tets kept or
+/// dropped instead of clipped, and everything else identical, they measure:
 ///
 ///   ri=1   ro=2 h=4 n=24 tel=0.8   fill error   -1.5e-3
 ///   ri=2   ro=3 h=6 n=32 tel=1.0   fill error   -1.07e-1   (-10.7%)
 ///   ri=0.5 ro=2 h=3 n=20 tel=0.7   fill error   -2.75e-2   (-2.75%)
 ///
-/// all three now at 1e-14 or better. A bore gives the boundary a second sheet
-/// running through the interior, so tets straddle it -- which is exactly the
-/// case the old wholesale keep/drop filter could not represent. The cube,
-/// icosphere and cylinder were already exact and stay here as the control:
-/// they are what makes a regression legible as "the bored solids only".
+/// and with the cut-cell clip all three are at 1e-14 or better. A bore gives
+/// the boundary a second sheet running through the interior, so tets straddle
+/// it -- which is exactly the case a wholesale keep/drop filter cannot
+/// represent. The cube, icosphere and cylinder are exact either way and stay
+/// here as the control: they are what makes a regression legible as "the
+/// bored solids only".
 #[test]
 fn tets_fill_the_volume_their_boundary_encloses() {
     let (v, t) = cube(1.0);
@@ -157,11 +158,10 @@ fn the_tet_mesh_is_reproducible() {
 ///
 /// Two cubes overlapping by half are a boundary no tet mesh can fill: the
 /// surfaces cross, so the enclosed volume counts the overlap twice while any
-/// tets fill it once. Before the refusals this came back as a mesh short by a
-/// quarter of its boundary's volume, the shape of what a legacy-clip fallback
-/// gave W7-X and FWTBM1 solids. The crossing edges are segments recovery
-/// cannot make, so the carve fails and the fallback's tets have faces off the
-/// surface: the refusal names how many, and why.
+/// tets fill it once. Returned rather than refused, this would be a mesh
+/// short by a quarter of its boundary's volume. The crossing edges are
+/// segments recovery cannot make, so the carve fails and the fallback's tets
+/// have faces off the surface: the refusal names how many, and why.
 #[test]
 fn a_mesh_that_does_not_fill_its_boundary_is_refused() {
     let (mut verts, mut tris) = cube(1.0);
