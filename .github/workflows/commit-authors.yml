@@ -1,7 +1,7 @@
 name: Commit authors
 
 # Merge gate: every commit in a pull request must be authored by the GitHub
-# account `pugwash78`, and must claim nobody else. Two questions, answered from
+# account `pugwash78` or `shimwell`, and must claim nobody else. Two questions, answered from
 # two different places in the same API response:
 #
 #   * Who made it. The GitHub *account* linked to each commit (the
@@ -18,7 +18,7 @@ name: Commit authors
 # check cannot see a trailer, because a trailer reaches none of the fields it
 # reads. The trailer check cannot establish identity, because a message body is
 # unverified text that anyone can write anything into. They are complements: one
-# says the commit is pugwash78's, the other says it claims nobody else.
+# says whose the commit is, the other says it claims nobody else.
 #
 # This file is kept byte-identical across the fusion-neutronics repositories
 # that use it, so it is written to name no repository but the one the miss
@@ -27,7 +27,7 @@ name: Commit authors
 # Deliberately not path-filtered: a required check that gets skipped never
 # reports a conclusion and would leave every pull request unmergeable. The job
 # name below is what branch protection matches, so it stays as it is even
-# though the job now asks more than it used to.
+# though the job now asks more than it used to and accepts shimwell too.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -49,7 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      ALLOWED_LOGIN: pugwash78
+      ALLOWED_LOGINS: pugwash78 shimwell
       PR_NUMBER: ${{ github.event.pull_request.number }}
       REPO: ${{ github.repository }}
     steps:
@@ -88,14 +88,15 @@ jobs:
           failed=0
           while IFS=$'\t' read -r sha author committer subject; do
             bad=""
-            if [ "${author}" != "${ALLOWED_LOGIN}" ]; then
-              bad="author=${author}"
-            fi
+            case " ${ALLOWED_LOGINS} " in
+              *" ${author} "*) ;;
+              *) bad="author=${author}" ;;
+            esac
             # `web-flow` is GitHub's own committer for anything created through
             # the web UI (merge commits, suggestion commits, in-browser edits),
-            # so it is allowed as committer as long as the author is pugwash78.
-            case "${committer}" in
-              "${ALLOWED_LOGIN}"|web-flow) ;;
+            # so it is allowed as committer as long as the author is allowed.
+            case " ${ALLOWED_LOGINS} web-flow " in
+              *" ${committer} "*) ;;
               *) bad="${bad:+${bad} }committer=${committer}" ;;
             esac
 
@@ -104,7 +105,7 @@ jobs:
             else
               echo "FAIL  ${sha:0:8}  ${subject}"
               echo "      ${bad}"
-              echo "::error::Commit ${sha} is not authored by ${ALLOWED_LOGIN} (${bad})"
+              echo "::error::Commit ${sha} is not authored by one of: ${ALLOWED_LOGINS} (${bad})"
               failed=1
             fi
           done < commits.tsv
@@ -113,7 +114,7 @@ jobs:
             cat >&2 <<'MSG'
 
           Every commit in this pull request must belong to the GitHub account
-          `pugwash78`. A commit shows "<no linked account>" when its email address
+          `pugwash78` or `shimwell`. A commit shows "<no linked account>" when its email address
           is not registered to any GitHub user, so add that address at
           https://github.com/settings/emails and re-push, or rewrite the offending
           commits:
@@ -125,7 +126,7 @@ jobs:
             exit 1
           fi
 
-          echo "All $(wc -l < commits.tsv) commit(s) are authored by ${ALLOWED_LOGIN}."
+          echo "All $(wc -l < commits.tsv) commit(s) are authored by one of: ${ALLOWED_LOGINS}."
 
       - name: Check no commit credits a co-author or a tool
         run: |
@@ -135,7 +136,7 @@ jobs:
           # of tool names would be one release behind whatever the next tool
           # calls itself, and the rule here is not "no Claude" but the one in
           # CLAUDE.md: commits are authored solely by the user. A commit whose
-          # author already has to be pugwash78 has nobody left to credit, so
+          # author is already one of theirs has nobody left to credit, so
           # there is no legitimate trailer for this to refuse.
           jq -r '
             .[]
@@ -176,7 +177,7 @@ jobs:
 
           cat >&2 <<'MSG'
 
-          Commits in this repository are authored solely by pugwash78: no
+          Commits in this repository are authored solely by the user: no
           `Co-Authored-By:` trailer, and no "Generated with ..." attribution
           footer, whoever or whatever it names. Strip the offending lines and
           re-push:
