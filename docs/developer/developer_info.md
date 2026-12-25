@@ -16,7 +16,7 @@ Install Rust by following the [official Rust installation guide](https://rust-la
 
 ## 3. Build Rust Package:
 
-The project is a Cargo workspace of 24 crates. See [Workspace Layout](#workspace-layout) below for what lives where. Build everything with:
+The project is a Cargo workspace of 27 crates. See [Workspace Layout](#workspace-layout) below for what lives where. Build everything with:
 
 ```bash
 cargo build
