@@ -2431,6 +2431,9 @@ impl PyModel {
             Err(GpuDispatchError::GpuUnavailable(e)) => Err(
                 pyo3::exceptions::PyRuntimeError::new_err(format!("GPU unavailable: {e}")),
             ),
+            Err(GpuDispatchError::Driver(e)) => {
+                Err(pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
+            }
             Err(other) => Err(pyo3::exceptions::PyValueError::new_err(other.to_string())),
         }
     }

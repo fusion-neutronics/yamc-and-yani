@@ -63,7 +63,7 @@ use yamc_gpu::common::tallies::{
     KERMA_FIXED_POINT_SCALE, MESH_CYLINDRICAL, MESH_NONE, MESH_RECT_ROWMAJOR, NOT_IN_TALLY,
     SCORE_CURRENT, SCORE_FLUX, SCORE_PER_MT, SCORE_TOTAL,
 };
-use yamc_gpu::{GpuContext, GpuInitError, GpuSelectError};
+use yamc_gpu::{GpuContext, GpuDriverError, GpuInitError, GpuSelectError};
 
 use super::error::GpuTranslateError;
 use super::translate::translate_for_gpu;
@@ -89,6 +89,9 @@ pub enum GpuDispatchError {
     /// `GpuUnavailable` so the Python layer can surface it as a `ValueError`
     /// (a user-input error) rather than a `RuntimeError`.
     AdapterNotFound(String),
+    /// The GPU's driver would compile the neutron kernels wrongly as it is
+    /// set up; the message names the environment variable to set.
+    Driver(GpuDriverError),
     Translate(GpuTranslateError),
     /// Tally filters outside the supported set. Each tally must carry a
     /// spatial binner -- a `CellFilter`, a `MaterialFilter` and/or a
@@ -243,6 +246,7 @@ impl std::fmt::Display for GpuDispatchError {
         match self {
             Self::GpuUnavailable(e) => write!(f, "GPU unavailable: {e}"),
             Self::AdapterNotFound(msg) => write!(f, "{msg}"),
+            Self::Driver(e) => write!(f, "{e}"),
             Self::Translate(e) => write!(f, "{e}"),
             Self::UnsupportedTallyFilters {
                 tally_index,
@@ -385,6 +389,12 @@ impl std::error::Error for GpuDispatchError {}
 impl From<GpuInitError> for GpuDispatchError {
     fn from(e: GpuInitError) -> Self {
         Self::GpuUnavailable(e)
+    }
+}
+
+impl From<GpuDriverError> for GpuDispatchError {
+    fn from(e: GpuDriverError) -> Self {
+        Self::Driver(e)
     }
 }
 
@@ -977,6 +987,7 @@ fn run_on_gpu_dispatch(
     let max_steps = model.gpu_max_steps_per_particle;
     let vr = vr_inputs(model);
     let ctx = GpuContext::with_device(device)?;
+    ctx.check_neutron_driver()?;
     if model.verbose.summary {
         println!("GPU: {}", ctx.adapter_info());
     }
@@ -4304,6 +4315,7 @@ fn run_on_gpu_coupled(
     let vr = vr_inputs(model);
     let photon_vr = photon_vr_inputs(model);
     let ctx = GpuContext::with_device(device)?;
+    ctx.check_neutron_driver()?;
     if model.verbose.summary {
         println!("GPU (coupled n->photon): {}", ctx.adapter_info());
     }
@@ -4837,6 +4849,7 @@ fn run_on_gpu_mixed(
 
     let max_steps = model.gpu_max_steps_per_particle;
     let ctx = GpuContext::with_device(device)?;
+    ctx.check_neutron_driver()?;
     if model.verbose.summary {
         println!("GPU (mixed neutron+photon source): {}", ctx.adapter_info());
     }

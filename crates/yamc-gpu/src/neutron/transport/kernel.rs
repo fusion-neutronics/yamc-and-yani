@@ -2405,8 +2405,8 @@ pub(crate) fn multi_cell_transport_kernel(
     // how many are left, and the stack need only be as deep as splits nest. A
     // split with no entry free is not made: the neutron goes on whole, which
     // loses no weight. The entries live in this thread's slot of the pause
-    // buffers, at `ww_f` and `ww_u`, not in private arrays: on RADV the kernel
-    // hangs with that much more private memory. So a pause need not copy them.
+    // buffers, at `ww_f` and `ww_u`, not in private arrays, so a pause need
+    // not copy them and the thread's private memory stays small.
     let mut ww_n = 0u32;
     let ww_f = ABSOLUTE_POS * PAUSE_F64S + 42;
     let ww_u = ABSOLUTE_POS * PAUSE_U32S + 27;
