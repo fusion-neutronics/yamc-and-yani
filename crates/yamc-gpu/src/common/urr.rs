@@ -12,6 +12,7 @@
 //! lowering against the CPU twin on real hardware.
 
 use crate::common::polyfills::{exp_f64, ln_f64};
+#[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
 use yamc_physics::photon::photon_production::{
@@ -65,6 +66,7 @@ pub fn urr_nuclide_random_cpu(base_seed: f64, za: u32) -> f64 {
 /// Validation kernel: one `(base_seed, za)` pair per thread through
 /// `urr_nuclide_random`, writing the result back for a bit-for-bit host
 /// comparison against the CPU twin.
+#[cfg(test)]
 #[cube(launch)]
 fn urr_nuclide_random_kernel(base_seeds: &[f64], zas: &[u32], out: &mut [f64]) {
     if ABSOLUTE_POS >= base_seeds.len() {
@@ -77,6 +79,7 @@ fn urr_nuclide_random_kernel(base_seeds: &[f64], zas: &[u32], out: &mut [f64]) {
 /// For test/validation use.
 // The output buffer is sized by element count (one f64 per pair), not by the
 // `base_seeds` slice's byte size; they coincide here but the intent is a count.
+#[cfg(test)]
 #[allow(clippy::manual_slice_size_calculation)]
 pub fn run_urr_nuclide_random(ctx: &GpuContext, base_seeds: &[f64], zas: &[u32]) -> Vec<f64> {
     assert_eq!(base_seeds.len(), zas.len());

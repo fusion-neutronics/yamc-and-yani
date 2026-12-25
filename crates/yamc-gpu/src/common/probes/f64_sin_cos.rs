@@ -24,7 +24,7 @@
 //!
 //! # Why this kernel still exists
 //!
-//! `direction_rotation.rs` uses **rejection sampling on the unit
+//! The kernels use **rejection sampling on the unit
 //! disk** to get `(cos φ, sin φ)` for the azimuthal angle without
 //! ever calling `sin`/`cos`. This probe stays in tree as the
 //! regression check that gets re-enabled (`cargo test --

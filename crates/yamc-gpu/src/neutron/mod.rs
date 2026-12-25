@@ -3,8 +3,6 @@
 //! - `xs` -- cross-section preparation (pure CPU data prep, always built).
 //! - `transport` -- the production multi-cell multi-step transport kernel
 //!   plus its bit-for-bit CPU mirrors (cubecl, macOS-gated).
-//! - `probes` -- the incremental build-up kernels (one transport phase
-//!   each) retained as a per-phase validation/benchmark harness.
 
 pub mod xs;
 
@@ -16,12 +14,6 @@ pub mod nuclide_select_inputs;
 pub mod thermal_inputs;
 pub mod variance_reduction;
 
-/// On-device collision-nuclide selection (the per-nuclide sampling walk;
-/// prerequisite for per-nuclide secondary-photon production and N1S).
-#[cfg(not(target_os = "macos"))]
-pub mod nuclide_select;
-#[cfg(not(target_os = "macos"))]
-pub mod probes;
 /// The kernel's bound thermal scattering sampler.
 #[cfg(not(target_os = "macos"))]
 pub mod thermal_sab;

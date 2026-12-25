@@ -183,6 +183,7 @@ pub fn sample_nbody_phase_space(
 
 // ----------------------------- Test kernel -----------------------------
 
+#[cfg(test)]
 #[cube(launch)]
 #[allow(clippy::too_many_arguments)]
 fn nbody_test_kernel(

@@ -432,12 +432,15 @@ pub fn sample_watt_law(
 
 // ----------------------------- CPU twins -----------------------------
 
+#[cfg(test)]
 use crate::common::pcg32::{expand_seed, pcg_out};
+#[cfg(test)]
 use crate::common::rng::{PCG_INCR, PCG_MULT};
 
 /// CPU `draw_uniform` twin (wrapping 64-bit PCG, `(r + 1)/(2^32 + 1)` mapping).
 /// Returns `(xi, state)`. Bit-for-bit identical to the `#[cube]` draw.
 #[inline]
+#[cfg(test)]
 fn cpu_draw_uniform(state_in: u64) -> (f64, u64) {
     let s = state_in;
     let rand = pcg_out(s);
@@ -446,6 +449,7 @@ fn cpu_draw_uniform(state_in: u64) -> (f64, u64) {
 }
 
 /// CPU twin of [`watt_fission_draw()`]. Returns `(e_out, state)`.
+#[cfg(test)]
 pub fn watt_fission_draw_cpu(watt_a: f64, watt_b: f64, state_in: u64) -> (f64, u64) {
     let (xw1, state) = cpu_draw_uniform(state_in);
     let (xw2, state) = cpu_draw_uniform(state);
@@ -461,6 +465,7 @@ pub fn watt_fission_draw_cpu(watt_a: f64, watt_b: f64, state_in: u64) -> (f64, u
 
 // ----------------------------- Test kernels -----------------------------
 
+#[cfg(test)]
 #[cube(launch)]
 fn watt_fission_test_kernel(
     watt_a: &[f64],

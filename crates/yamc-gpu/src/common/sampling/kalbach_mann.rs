@@ -34,6 +34,7 @@
 //! `state` and the `e_valid` / `mu_valid` flags stay bit-for-bit
 //! (`gpu_kalbach_mann_matches_flat`).
 
+#[cfg(test)]
 use crate::common::pcg32::expand_seed;
 use crate::common::polyfills::{exp_f64, ln_f64};
 use cubecl::prelude::*;
@@ -297,6 +298,7 @@ pub fn sample_kalbach_mann(
 
 /// Test/validation kernel: one sample per thread, using a fixed small layout
 /// (`max_km_ae = 4`, `max_km_x = 8`) so the buffers stay tiny.
+#[cfg(test)]
 #[cube(launch)]
 #[allow(clippy::too_many_arguments)]
 fn km_test_kernel(

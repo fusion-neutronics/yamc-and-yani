@@ -45,7 +45,9 @@
 //! and treat `bank_overflow > 0` as a hard error -- never a silent drop
 //! (this is strictly safer than the CPU bank's silent cap).
 
+#[cfg(test)]
 use crate::GpuContext;
+#[cfg(test)]
 use cubecl::prelude::*;
 
 /// f64 fields per banked particle: `[energy, px, py, pz, dx, dy, dz, weight]`.
@@ -102,6 +104,7 @@ pub fn count_nxn_spills(bank_u32: &[u32], count: u64) -> u64 {
 /// inlined here (the same block production code will inline at the
 /// neutron-kernel spawn sites); it is the load-bearing primitive under
 /// test.
+#[cfg(test)]
 #[cube(launch)]
 fn bank_append_kernel(
     in_f64: &[f64],
@@ -159,6 +162,7 @@ pub struct BankAppendResult {
 /// Append every input record (stride-packed: `in_f64` stride
 /// [`BANK_F64_STRIDE`], `in_u32` stride [`BANK_U32_STRIDE`]) into a fresh
 /// bank of `capacity` slots, concurrently on the GPU. For test/validation.
+#[cfg(test)]
 pub fn run_bank_append(
     ctx: &GpuContext,
     in_f64: &[f64],

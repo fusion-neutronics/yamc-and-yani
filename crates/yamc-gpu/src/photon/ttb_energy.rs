@@ -16,6 +16,7 @@
 //! [`ttb_photon_energy`]: crate::photon::ttb_energy::ttb_photon_energy()
 
 use crate::common::polyfills::{exp_f64, ln_f64};
+#[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
 
@@ -40,6 +41,7 @@ pub fn ttb_photon_energy(c: f64, w_l_log: f64, w_r_log: f64, p_l: f64, p_r: f64,
 
 /// Test kernel: one TTB-energy sample per thread from a stride-6 input
 /// buffer laid out as `[c, w_l_log, w_r_log, p_l, p_r, c_l]`.
+#[cfg(test)]
 #[cube(launch)]
 fn ttb_energy_kernel(inputs: &[f64], out: &mut [f64]) {
     if ABSOLUTE_POS >= out.len() {
@@ -58,6 +60,7 @@ fn ttb_energy_kernel(inputs: &[f64], out: &mut [f64]) {
 
 /// Run [`ttb_photon_energy()`] on the GPU for each stride-6 input tuple
 /// (`[c, w_l_log, w_r_log, p_l, p_r, c_l]`). For test/validation use.
+#[cfg(test)]
 pub fn run_ttb_photon_energy(ctx: &GpuContext, inputs: &[f64]) -> Vec<f64> {
     assert!(inputs.len().is_multiple_of(6));
     let n = inputs.len() / 6;

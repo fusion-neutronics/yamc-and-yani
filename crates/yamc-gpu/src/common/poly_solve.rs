@@ -1010,6 +1010,7 @@ pub fn quadratic_root_min_cpu(beta: f64, x_max: f64) -> f64 {
 /// The four real roots of `x^4 + a x^3 + b x^2 + c x + d` from the
 /// CPU twins, `NO_ROOT` in the slots of complex roots: the layout the
 /// test kernel writes.
+#[cfg(test)]
 pub fn quartic_roots_cpu(a: f64, b: f64, c: f64, d: f64) -> [f64; 4] {
     let f = quartic_factors_cpu(a, b, c, d);
     let mut out = [NO_ROOT; 4];
@@ -1030,6 +1031,7 @@ pub fn quartic_roots_cpu(a: f64, b: f64, c: f64, d: f64) -> [f64; 4] {
 
 /// Test kernel: the four root slots of a quartic per thread, as
 /// [`quartic_roots_cpu`] lays them out.
+#[cfg(test)]
 #[cube(launch)]
 fn quartic_roots_kernel(coeffs: &[f64], roots: &mut [f64]) {
     if ABSOLUTE_POS * 4 >= roots.len() {
@@ -1055,11 +1057,13 @@ fn quartic_roots_kernel(coeffs: &[f64], roots: &mut [f64]) {
     }
 }
 
+#[cfg(test)]
 use crate::GpuContext;
 
 /// Run the quartic solver on the GPU for test/validation purposes.
 /// `coeffs` is stride-4 `[a0, b0, c0, d0, a1, ...]` (monic quartics);
 /// returns four root slots per quartic, `NO_ROOT` for complex roots.
+#[cfg(test)]
 pub fn run_quartic_roots(ctx: &GpuContext, coeffs: &[f64]) -> Vec<[f64; 4]> {
     assert!(coeffs.len().is_multiple_of(4));
     let n = coeffs.len() / 4;

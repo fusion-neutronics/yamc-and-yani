@@ -65,10 +65,9 @@ pub const CURRENT_BELOW: u32 = 1;
 /// above, as the CPU's `CurrentScore::contribution` has it).
 pub const CURRENT_NET: u32 = 2;
 
-/// `is_collision[t]` of a track-length entry, scored per step.
+/// `is_collision[t]` of a track-length entry, scored per step. A
+/// collision-estimator entry, scored per collision, has 1.
 pub const ESTIMATOR_TRACK_LENGTH: u32 = 0;
-/// `is_collision[t]` of a collision-estimator entry, scored per collision.
-pub const ESTIMATOR_COLLISION: u32 = 1;
 /// `is_collision[t]` of a surface-current entry, scored per surface crossing.
 /// Neither the per-step block (`== 0`) nor the collision loop (`== 1`) runs
 /// for it, and every cell maps to `NOT_IN_TALLY` besides.
@@ -87,13 +86,6 @@ pub const MESH_RECT_ROWMAJOR: u32 = 1;
 /// Cylindrical `(r, φ, z)` mesh, voxel index `(iz*nphi+iphi)*nr+ir`.
 pub const MESH_CYLINDRICAL: u32 = 3;
 
-/// Number of `f64` words in the rectangular-mesh descriptor packed into
-/// [`TalliesPack::mesh_params`]: `lower_left[3]`, `upper_right[3]`,
-/// `inv_width[3]`, `width[3]`, `shape[3]` (shape stored as `f64`, cast back to
-/// `u32` in the kernel). `upper_right` is packed explicitly (rather than
-/// recomputed as `ll + w*n`) so the in/out-of-mesh bounds test is bit-exact
-/// against the CPU `RegularRectangularMesh`.
-pub const MESH_RECT_PARAMS: usize = 15;
 /// Number of leading `f64` header words in the cylindrical-mesh descriptor:
 /// `origin[3]`, `nr`, `nphi`, `nz`, `full_phi` (0/1). The three grids
 /// (`r_grid` of `nr+1`, `r_grid_sq` of `nr+1`, `phi_grid` of `nphi+1`,
@@ -623,7 +615,7 @@ pub struct TalliesPack {
     /// `f64` so a single buffer carries both rectangular and cylindrical meshes.
     /// Tally `t` occupies `mesh_params[mesh_params_offsets[t]..mesh_params_offsets[t+1]]`.
     /// Rectangular: `[lower_left[3], upper_right[3], inv_width[3], width[3],
-    /// shape[3]]` (`MESH_RECT_PARAMS` words, shape cast to `u32` in the kernel).
+    /// shape[3]]` (15 words, shape cast to `u32` in the kernel).
     /// Cylindrical: `[origin[3], nr, nphi, nz, full_phi]` (`MESH_CYL_HEADER`)
     /// then `r_grid[nr+1]`, `r_grid_sq[nr+1]`, `phi_grid[nphi+1]`, `z_grid[nz+1]`.
     pub mesh_params: Vec<f64>,
@@ -800,7 +792,7 @@ pub fn rect_mesh_bin_at(params: &[f64], pos: [f64; 3]) -> Option<u32> {
 /// Amanatides-Woo voxel walk of the segment `r0 -> r1` over a rectangular
 /// row-major mesh, operating on the packed descriptor
 /// `[lower_left[3], upper_right[3], inv_width[3], width[3], shape[3]]`
-/// ([`MESH_RECT_PARAMS`] words). Invokes `emit(voxel_bin, length_fraction)`
+/// (15 words). Invokes `emit(voxel_bin, length_fraction)`
 /// once per voxel crossed, where `length_fraction` is the fraction of the
 /// segment's total length spent in that voxel.
 ///

@@ -60,26 +60,6 @@ criterion = { version = "0.5", default-features = false, features = ["cargo_benc
 rand = "0.10"
 
 [[bench]]
-name = "distance_to_collision"
-harness = false
-
-[[bench]]
-name = "transport_step"
-harness = false
-
-[[bench]]
-name = "sphere_distance"
-harness = false
-
-[[bench]]
-name = "full_step"
-harness = false
-
-[[bench]]
-name = "multi_step"
-harness = false
-
-[[bench]]
 name = "multi_cell_transport"
 harness = false
 

@@ -20,6 +20,7 @@
 //! transport uses, to within a few ULPs
 //! (`gpu_eout_continuous_tabular_matches_flat`).
 
+#[cfg(test)]
 use crate::common::pcg32::expand_seed;
 use crate::neutron::xs::constants::ANGLE_INTERP_LINLIN;
 use cubecl::prelude::*;
@@ -224,6 +225,7 @@ pub fn sample_continuous_tabular_eout(
 /// (`max_eout_ae = 4`, `max_eout_x = 8`) so the buffers stay tiny. Each
 /// sample carries its own incident energy, slot offset, `n_eout`,
 /// histogram flag, default energy, and PCG seed.
+#[cfg(test)]
 #[cube(launch)]
 #[allow(clippy::too_many_arguments)]
 fn eout_ct_test_kernel(

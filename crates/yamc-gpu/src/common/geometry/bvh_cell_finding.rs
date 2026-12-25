@@ -1,6 +1,6 @@
 //! BVH-based cell-finding kernel.
 //!
-//! Replaces the linear AABB scan from `cell_finding.rs` with a
+//! Replaces a linear AABB scan with a
 //! stackless BVH traversal. For geometries with thousands of cells
 //! the BVH is asymptotically `O(log N)` per particle instead of
 //! `O(N)`, while remaining a single launchable kernel with no
@@ -50,7 +50,7 @@
 //! # Containment
 //!
 //! - The standalone `bvh_cell_finding_kernel` / `run_bvh_cell_finding*`
-//!   helpers below do **AABB-only** containment (same as `cell_finding.rs`):
+//!   helpers below do **AABB-only** containment :
 //!   they expect non-overlapping cell AABBs and exist for the standalone
 //!   cell-finding diagnostics / benches.
 //! - The transport path uses [`bvh_find_cell_at_point`], which confirms
@@ -64,12 +64,17 @@
 //!   order. With the region test this is the unique containing cell; for
 //!   the AABB-only helpers it's the first AABB hit.
 
-use crate::common::geometry::cell_finding::CELL_NOT_FOUND;
 use crate::common::geometry::region_eval::region_contains_cpu;
+#[cfg(test)]
 use crate::GpuContext;
+#[cfg(test)]
 use cubecl::prelude::*;
 use yamc_geo::Bvh;
 
+/// What the search returns for a point in no cell.
+pub const CELL_NOT_FOUND: u32 = u32::MAX;
+
+#[cfg(test)]
 #[cube(launch)]
 fn bvh_cell_finding_kernel(
     positions: &[f64],
@@ -233,6 +238,7 @@ pub fn flatten_bvh(bvh: &Bvh) -> (Vec<f64>, Vec<u32>, Vec<u32>, Vec<u32>) {
 /// in the BVH's `prim_indices` and `unbounded`. Returns one cell
 /// index per particle, or `CELL_NOT_FOUND` if the point is outside
 /// every cell's AABB.
+#[cfg(test)]
 pub fn run_bvh_cell_finding(
     ctx: &GpuContext,
     positions: &[f64],
@@ -398,6 +404,7 @@ pub fn bvh_find_cell_at_point(
 }
 
 /// CPU mirror. Same flattened layout, same rope-traversal order.
+#[cfg(test)]
 pub fn run_bvh_cell_finding_cpu(
     positions: &[f64],
     bvh_aabbs: &[f64],
@@ -538,8 +545,16 @@ mod tests {
         assert_eq!(bvh_gpu, bvh_cpu, "GPU and CPU BVH paths must agree");
 
         // Compare to the ground-truth linear scan.
-        let linear =
-            crate::common::geometry::cell_finding::run_cell_finding_cpu(&positions, &cell_aabbs);
+        let linear: Vec<u32> = positions
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| {
+                let inside = |b: &[f64; 6]| (0..3).all(|k| (b[k]..=b[k + 3]).contains(&p[k]));
+                let found = cell_aabbs.as_chunks::<6>().0.iter().position(inside);
+                found.map_or(CELL_NOT_FOUND, |c| c as u32)
+            })
+            .collect();
         assert_eq!(
             bvh_cpu, linear,
             "BVH must give the same cell assignments as linear scan"

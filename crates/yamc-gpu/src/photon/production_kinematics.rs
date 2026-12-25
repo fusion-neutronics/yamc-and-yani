@@ -59,13 +59,20 @@
 //! [`sample_continuous_tabular_eout`]: crate::common::sampling::eout_continuous_tabular::sample_continuous_tabular_eout()
 //! [`draw_uniform`]: crate::common::pcg32::draw_uniform()
 
-use crate::common::pcg32::{draw_uniform, draw_uniform_cpu, expand_seed};
-use crate::common::sampling::angle_cdf_invert::{invert_angle_cdf, invert_angle_cdf_cpu};
-use crate::common::sampling::energy_bracket::{pick_energy_bracket, pick_energy_bracket_cpu};
+use crate::common::pcg32::draw_uniform;
+#[cfg(test)]
+use crate::common::pcg32::{draw_uniform_cpu, expand_seed};
+use crate::common::sampling::angle_cdf_invert::invert_angle_cdf;
+#[cfg(test)]
+use crate::common::sampling::angle_cdf_invert::invert_angle_cdf_cpu;
+use crate::common::sampling::energy_bracket::pick_energy_bracket;
+#[cfg(test)]
+use crate::common::sampling::energy_bracket::pick_energy_bracket_cpu;
 use crate::common::sampling::eout_continuous_tabular::sample_continuous_tabular_eout;
 use crate::neutron::xs::photon_production::{
     PHOTON_EOUT_KIND_CONTINUOUS_TABULAR, PHOTON_EOUT_KIND_DISCRETE,
 };
+#[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
 
@@ -265,6 +272,7 @@ pub fn sample_photon_kinematics(
 /// 32-bit-PCG draws (via the `_cpu` helper twins), so it matches the `#[cube]`
 /// kernel bit-for-bit on the integer / discrete paths and to within a few ULPs
 /// where a `sqrt` is involved. Returns `(e_out, mu, state)`.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments, clippy::manual_clamp)]
 pub fn sample_photon_kinematics_cpu(
     product_idx: u32,
@@ -403,6 +411,7 @@ pub fn sample_photon_kinematics_cpu(
 /// its own `(product_idx, e_in, seed)`; each per-history u32 seed is expanded
 /// to the 64-bit PCG state in-kernel via `expand_seed`. The packed table
 /// buffers are shared.
+#[cfg(test)]
 #[cube(launch)]
 #[allow(clippy::too_many_arguments)]
 fn photon_kinematics_kernel(
@@ -482,6 +491,7 @@ fn photon_kinematics_kernel(
 /// use; the photon-angle rows are read via the tight CSR `pa_ae_offset` /
 /// `pa_mu_offset` and the eout continuous-tabular points via the tight CSR
 /// `ct_ae_offset` / `ct_x_offset`.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn run_photon_kinematics(
     ctx: &GpuContext,

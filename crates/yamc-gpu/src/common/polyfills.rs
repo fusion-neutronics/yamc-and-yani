@@ -479,6 +479,7 @@ pub mod cpu {
 }
 
 /// Test kernel: `ln_polyfill_kernel(x) = ln_f64(x)` per element.
+#[cfg(test)]
 #[cube(launch)]
 fn ln_polyfill_kernel(input: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= input.len() {
@@ -488,6 +489,7 @@ fn ln_polyfill_kernel(input: &[f64], output: &mut [f64]) {
 }
 
 /// Test kernel: `exp_polyfill_kernel(x) = exp_f64(x)` per element.
+#[cfg(test)]
 #[cube(launch)]
 fn exp_polyfill_kernel(input: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= input.len() {
@@ -497,6 +499,7 @@ fn exp_polyfill_kernel(input: &[f64], output: &mut [f64]) {
 }
 
 /// Test kernel: `expm1_polyfill_kernel(x) = expm1_f64(x)` per element.
+#[cfg(test)]
 #[cube(launch)]
 fn expm1_polyfill_kernel(input: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= input.len() {
@@ -506,6 +509,7 @@ fn expm1_polyfill_kernel(input: &[f64], output: &mut [f64]) {
 }
 
 /// Test kernel: `cos_polyfill_kernel(x) = cos_f64(x)` per element.
+#[cfg(test)]
 #[cube(launch)]
 fn cos_polyfill_kernel(input: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= input.len() {
@@ -515,6 +519,7 @@ fn cos_polyfill_kernel(input: &[f64], output: &mut [f64]) {
 }
 
 /// Test kernel: `sin_polyfill_kernel(x) = sin_f64(x)` per element.
+#[cfg(test)]
 #[cube(launch)]
 fn sin_polyfill_kernel(input: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= input.len() {
@@ -524,6 +529,7 @@ fn sin_polyfill_kernel(input: &[f64], output: &mut [f64]) {
 }
 
 /// Test kernel: `atan2_polyfill_kernel(y, x) = atan2_f64(y, x)` per element.
+#[cfg(test)]
 #[cube(launch)]
 fn atan2_polyfill_kernel(y_in: &[f64], x_in: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= y_in.len() {
@@ -534,6 +540,7 @@ fn atan2_polyfill_kernel(y_in: &[f64], x_in: &[f64], output: &mut [f64]) {
 
 /// Probe: f64 → i64 → f64 round-trip. Checks that cubecl-spirv's `as i64`
 /// does not produce garbage on AMD RADV.
+#[cfg(test)]
 #[cube(launch)]
 fn i64_cast_probe(input: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= input.len() {
@@ -544,10 +551,12 @@ fn i64_cast_probe(input: &[f64], output: &mut [f64]) {
     output[ABSOLUTE_POS] = k as f64;
 }
 
+#[cfg(test)]
 use crate::GpuContext;
 
 /// Run the i64-cast probe on the GPU. Returns rounded values
 /// `(input[i] + 0.5f64) as i64 as f64`.
+#[cfg(test)]
 pub fn run_i64_cast_probe(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
     let client = ctx.client();
     let n = input.len();
@@ -567,6 +576,7 @@ pub fn run_i64_cast_probe(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
 }
 
 /// Run the polyfill `ln` over the input array on the GPU.
+#[cfg(test)]
 pub fn run_ln_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
     let client = ctx.client();
     let n = input.len();
@@ -588,6 +598,7 @@ pub fn run_ln_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
 }
 
 /// Run the polyfill `exp` over the input array on the GPU.
+#[cfg(test)]
 pub fn run_exp_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
     let client = ctx.client();
     let n = input.len();
@@ -609,6 +620,7 @@ pub fn run_exp_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
 }
 
 /// Run the polyfill `expm1` over the input array on the GPU.
+#[cfg(test)]
 pub fn run_expm1_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
     let client = ctx.client();
     let n = input.len();
@@ -630,6 +642,7 @@ pub fn run_expm1_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
 }
 
 /// Run the polyfill `cos` over the input array on the GPU.
+#[cfg(test)]
 pub fn run_cos_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
     let client = ctx.client();
     let n = input.len();
@@ -649,6 +662,7 @@ pub fn run_cos_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
 }
 
 /// Run the polyfill `sin` over the input array on the GPU.
+#[cfg(test)]
 pub fn run_sin_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
     let client = ctx.client();
     let n = input.len();
@@ -668,6 +682,7 @@ pub fn run_sin_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
 }
 
 /// Run the polyfill `atan2` over the paired input arrays on the GPU.
+#[cfg(test)]
 pub fn run_atan2_polyfill(ctx: &GpuContext, y_in: &[f64], x_in: &[f64]) -> Vec<f64> {
     assert_eq!(y_in.len(), x_in.len(), "atan2 inputs must be equal length");
     let client = ctx.client();

@@ -52,15 +52,6 @@ use crate::common::geometry::surface_distance::{
     cone_smallest_positive, quadric_smallest_positive, torus_smallest_positive,
 };
 use crate::common::polyfills::{cos_f64, exp_f64, ln_f64, sin_f64};
-use crate::common::probes::atomic_relaxation::sample_relax_transition;
-use crate::common::probes::compton_doppler::compton_doppler_sample;
-use crate::common::probes::compton_scatter::compton_kahn_propose;
-use crate::common::probes::incoherent_sf::incoherent_s_at;
-use crate::common::probes::pe_subshell::sample_pe_subshell;
-use crate::common::probes::photon_element_select::select_photon_element;
-use crate::common::probes::photon_select::select_photon_reaction;
-use crate::common::probes::rayleigh_scatter::rayleigh_propose;
-use crate::common::probes::sauter_direction::sample_sauter_direction;
 use crate::common::tallies::{TalliesPack, TallyVarianceMode};
 use crate::neutron::transport::roulette::weight_cutoff_roulette;
 use crate::neutron::transport::windows::{
@@ -69,12 +60,21 @@ use crate::neutron::transport::windows::{
 };
 use crate::neutron::transport::{
     cyl_mesh_bin_at_kernel, cyl_mesh_score_src_acc, energy_function_weight_kernel,
-    mesh_rect_score_src_acc, per_history_spill_cap, rect_mesh_bin_at_kernel, PERHIST_K,
-    REGION_CROSS_EPS,
+    mesh_rect_score_src_acc, per_history_spill_cap, rect_mesh_bin_at_kernel, BOUNDARY_VACUUM,
+    PERHIST_K, REGION_CROSS_EPS,
 };
 use crate::neutron::variance_reduction::{
     VarianceReductionInputs, HISTORY_PAUSED, WW_SPLIT_COPIES_PER_HISTORY, WW_STACK, WW_STACK_U32,
 };
+use crate::photon::sampling::atomic_relaxation::sample_relax_transition;
+use crate::photon::sampling::compton_doppler::compton_doppler_sample;
+use crate::photon::sampling::compton_scatter::compton_kahn_propose;
+use crate::photon::sampling::incoherent_sf::incoherent_s_at;
+use crate::photon::sampling::pe_subshell::sample_pe_subshell;
+use crate::photon::sampling::photon_element_select::select_photon_element;
+use crate::photon::sampling::photon_select::select_photon_reaction;
+use crate::photon::sampling::rayleigh_scatter::rayleigh_propose;
+use crate::photon::sampling::sauter_direction::sample_sauter_direction;
 use crate::photon::ttb_energy::ttb_photon_energy;
 use crate::photon::xs::photon_xs::MAX_RAYLEIGH_FF;
 use crate::GpuContext;
@@ -90,11 +90,6 @@ pub const MASS_ELECTRON_EV: f64 = 0.510_998_950_00e6;
 /// `h · c` in eV·angstrom -- used in the Rayleigh momentum-transfer
 /// parameter `x = (m_e/hc) · α · sin(θ/2)`.
 pub const PLANCK_C_EVA: f64 = 12_398.419_843_320_026;
-
-/// Surface boundary discriminants (match the neutron kernel +
-/// `yamc-geo`'s `BoundaryType` enum).
-pub const PHOTON_BOUNDARY_TRANSMISSION: u32 = 0;
-pub const PHOTON_BOUNDARY_VACUUM: u32 = 1;
 
 /// Sanity-test target: number of read-only `&[...]` slice parameters in the
 /// `multi_cell_photon_transport_kernel` signature (excludes the `&mut [...]`
@@ -3958,8 +3953,7 @@ fn multi_cell_photon_transport_kernel(
                     }
                     // Surface crossing. Apply boundary semantics.
                     let boundary = surface_boundaries[winner_surface as usize];
-                    if boundary == 1u32 {
-                        // PHOTON_BOUNDARY_VACUUM
+                    if boundary == BOUNDARY_VACUUM {
                         alive = 0u32;
                     }
                     // Nudge across so we don't re-find the same surface.

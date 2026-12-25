@@ -3,10 +3,10 @@
 //! The composition of every previous kernel into one launch. Per
 //! particle, per step:
 //!
-//! 1. **Find the current cell** via linear AABB scan (`cell_finding`).
+//! 1. **Find the current cell** via linear AABB scan.
 //!    If outside all cells, mark the particle escaped and break.
 //! 2. **XS lookup at the particle's energy** via log-energy binary
-//!    search + linear interpolation (`xs_lookup`). All cells share
+//!    search + linear interpolation. All cells share
 //!    the same single-material XS arrays in this first cut.
 //! 3. **Sample free flight** `d_xs = -ln(ξ₁) / Σ_t`.
 //! 4. **Distance to nearest surface** `d_boundary` via the same
@@ -126,12 +126,11 @@ pub use host::run_multi_cell_transport;
 pub use photon_emission::{CoupledPhotonInputs, PhotonBankResult};
 pub use shared::{CollisionRecord, PendDrain, PEND_SLOTS, PEND_SLOTS_U32};
 
-/// Surface boundary discriminants. Match the yamc-geo
+/// A vacuum surface's boundary discriminant, transmission being 0. Matches the yamc-geo
 /// `BoundaryType` enum order so callers can `as u32` straight from
 /// the public type. Transmission lets the particle continue (the
 /// existing kernel behaviour); vacuum kills the particle on the
 /// step where the surface is crossed.
-pub const BOUNDARY_TRANSMISSION: u32 = 0;
 pub const BOUNDARY_VACUUM: u32 = 1;
 
 /// Maximum allowed particle weight before the kernel terminates the
@@ -254,7 +253,6 @@ pub const COL_CORR_N_COMPONENTS: u32 = 10;
 /// aliasing past the limit, ratio 0.37 in the free-gas regression
 /// test).
 pub const MT_SLOT_F64_COLS: u32 = 4;
-pub const COL_EVAP_U: u32 = 0;
 pub const COL_MAXWELL_U: u32 = 1;
 pub const COL_WATT_U: u32 = 2;
 pub const COL_NBPS_TOTAL_MASS: u32 = 3;

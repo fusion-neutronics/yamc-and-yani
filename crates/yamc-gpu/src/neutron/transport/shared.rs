@@ -25,7 +25,7 @@ use super::{
     NUC_YIELD_COLS, NUC_YIELD_NU_BAR, PERMT_META_COLS, REGION_CROSS_EPS,
 };
 use crate::common::geometry::bvh_cell_finding::bvh_find_cell_at_point;
-use crate::common::geometry::cell_finding::CELL_NOT_FOUND;
+use crate::common::geometry::bvh_cell_finding::CELL_NOT_FOUND;
 use crate::common::geometry::surface_distance::{
     cone_smallest_positive_cpu, quadric_smallest_positive_cpu, torus_smallest_positive_cpu,
 };

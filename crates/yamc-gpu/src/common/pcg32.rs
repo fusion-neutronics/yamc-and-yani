@@ -12,6 +12,7 @@
 use crate::common::rng::{
     PCG_INCR, PCG_MULT, SECONDARY_SEED_GOLDEN, SECONDARY_SEED_MIX_A, SECONDARY_SEED_MIX_B,
 };
+#[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
 
@@ -133,6 +134,7 @@ pub fn draw_uniform_cpu(state: u64) -> (f64, u64) {
 }
 
 /// Validation kernel for `draw_uniform`: one draw per thread from its seed.
+#[cfg(test)]
 #[cube(launch)]
 fn draw_uniform_kernel(seeds: &[u32], out_xi: &mut [f64], out_state: &mut [u64]) {
     if ABSOLUTE_POS >= seeds.len() {
@@ -147,6 +149,7 @@ fn draw_uniform_kernel(seeds: &[u32], out_xi: &mut [f64], out_state: &mut [u64])
 /// per seed. For test/validation use.
 // The output buffers are sized by element count (one entry per seed), not by
 // the `seeds` slice's byte size, so `size_of_val(seeds)` would be wrong here.
+#[cfg(test)]
 #[allow(clippy::manual_slice_size_calculation)]
 pub fn run_draw_uniform(ctx: &GpuContext, seeds: &[u32]) -> (Vec<f64>, Vec<u64>) {
     let client = ctx.client();
@@ -172,6 +175,7 @@ pub fn run_draw_uniform(ctx: &GpuContext, seeds: &[u32]) -> (Vec<f64>, Vec<u64>)
 
 /// Validation kernel for `secondary_seed`: one derived seed per thread, from
 /// the thread's `(parent_seed, ordinal)` pair.
+#[cfg(test)]
 #[cube(launch)]
 fn secondary_seed_kernel(parents: &[u32], ordinals: &[u32], out: &mut [u32]) {
     if ABSOLUTE_POS >= parents.len() {
@@ -184,6 +188,7 @@ fn secondary_seed_kernel(parents: &[u32], ordinals: &[u32], out: &mut [u32]) {
 /// test/validation use.
 // The output buffer is sized by element count (one entry per pair), not by the
 // `parents` slice's byte size, so `size_of_val` would be wrong here.
+#[cfg(test)]
 #[allow(clippy::manual_slice_size_calculation)]
 pub fn run_secondary_seed(ctx: &GpuContext, parents: &[u32], ordinals: &[u32]) -> Vec<u32> {
     assert_eq!(parents.len(), ordinals.len());
@@ -217,6 +222,7 @@ pub fn run_secondary_seed(ctx: &GpuContext, parents: &[u32], ordinals: &[u32]) -
 /// the way Rust does -- empirically the reference aliases live state, so
 /// the output permutation reads the *advanced* state and every sample is
 /// shifted by one step. Inlining sidesteps the issue entirely.
+#[cfg(test)]
 #[cube(launch)]
 fn pcg32_kernel(seeds: &[u32], outputs: &mut [u32], #[comptime] samples_per_thread: u32) {
     if ABSOLUTE_POS >= seeds.len() {
@@ -239,6 +245,7 @@ fn pcg32_kernel(seeds: &[u32], outputs: &mut [u32], #[comptime] samples_per_thre
 /// consumes its seed and emits `samples_per_thread` u32 outputs. The
 /// returned `Vec<u32>` is laid out thread-major:
 /// `[t0_s0, t0_s1, …, t0_s(M-1), t1_s0, …]`.
+#[cfg(test)]
 pub fn run_pcg32_validation(ctx: &GpuContext, seeds: &[u32], samples_per_thread: u32) -> Vec<u32> {
     let client = ctx.client();
     let n_threads = seeds.len();

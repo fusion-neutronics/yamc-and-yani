@@ -157,14 +157,10 @@ pub use yamc_physics::gpu::flat::inelastic_dispatch::{
 pub use yamc_physics::gpu::flat::eout_extract::{MAX_CORR_COMPONENTS, MAX_EVAP_COMPONENTS};
 /// Column count for `urr_xs` -- packed `[total URR cells × URR_XS_COLS]`
 /// buffer holding the four URR cross-section values at each (energy,
-/// cdf-band) cell: total, elastic, fission, n_gamma. Heating is dropped
+/// cdf-band) cell, in the order total, elastic, fission, n_gamma. Heating is dropped
 /// (the GPU kernel has no heating-from-URR path yet; the smooth value
 /// carries on).
 pub const URR_XS_COLS: usize = 4;
-pub const URR_XS_TOTAL: usize = 0;
-pub const URR_XS_ELASTIC: usize = 1;
-pub const URR_XS_FISSION: usize = 2;
-pub const URR_XS_NGAMMA: usize = 3;
 /// Column count for `urr_meta` -- packed `[n_slab × URR_META_COLS]` u32 buffer
 /// of per-(material, nuclide) URR flags (URR is applied to EVERY in-range URR
 /// nuclide, so the buffer is keyed on the global slab index, one row per

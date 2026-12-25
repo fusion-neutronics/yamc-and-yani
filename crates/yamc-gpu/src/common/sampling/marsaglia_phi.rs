@@ -15,8 +15,11 @@
 //! `sqrt` per accepted attempt, so the `#[cube]` kernel matches the
 //! [`marsaglia_cos_sin_phi_cpu`] twin to a few ULPs (`gpu_marsaglia_phi_matches_cpu`).
 
-use crate::common::pcg32::{expand_seed, pcg_next};
+#[cfg(test)]
+use crate::common::pcg32::expand_seed;
+use crate::common::pcg32::pcg_next;
 use crate::common::polyfills::{cos_f64, sin_f64};
+#[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
 
@@ -88,6 +91,7 @@ pub fn azimuth_cos_sin_phi(state_in: u64) -> MarsagliaPhi {
 
 /// CPU twin of [`marsaglia_cos_sin_phi()`] (same draws, same rejection, same
 /// 8-attempt cap and `(1, 0)` fallback). Returns `(cos_phi, sin_phi, state)`.
+#[cfg(test)]
 pub fn marsaglia_cos_sin_phi_cpu(state_in: u64) -> (f64, f64, u64) {
     let mut state = state_in;
     let mut accepted = false;
@@ -114,6 +118,7 @@ pub fn marsaglia_cos_sin_phi_cpu(state_in: u64) -> (f64, f64, u64) {
 }
 
 /// Validation kernel: one Marsaglia draw per thread from its expanded seed.
+#[cfg(test)]
 #[cube(launch)]
 fn marsaglia_phi_kernel(
     seeds: &[u32],
@@ -134,6 +139,7 @@ fn marsaglia_phi_kernel(
 /// `(cos_phi, sin_phi, advanced_state)` per seed. For test/validation use.
 // Output buffers are sized by element count (one per seed), not by the seeds
 // slice's byte size, so `size_of_val(seeds)` would be wrong here.
+#[cfg(test)]
 #[allow(clippy::manual_slice_size_calculation)]
 pub fn run_marsaglia_phi(ctx: &GpuContext, seeds: &[u32]) -> (Vec<f64>, Vec<f64>, Vec<u64>) {
     let client = ctx.client();
