@@ -23,8 +23,8 @@ pip install yani matplotlib
 The first-wall spectrum is the one assumed in
 [the contact dose example](first_wall_contact_dose.md). For a real machine it
 comes from a transport calculation, which
-[yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) does with its
-[flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
+[yamc](https://fusion-energy.github.io/yamc-and-yani/yamc/) does with its
+[flux spectrum tally](https://fusion-energy.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
 The steels come from [`yani.materials.fusion`](../usage.md#materials), by
 mass with their impurities at their specified maxima, since they decide the
 long-lived activity. The vanadium alloy is typed out with assumed round-number

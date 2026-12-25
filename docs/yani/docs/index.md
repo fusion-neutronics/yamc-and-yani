@@ -8,7 +8,7 @@ inventories, activity, decay heat, contact dose, ingestion and inhalation
 dose, decay photon spectra, clearance indices and displacement damage (dpa) come
 out at every step, all through a Python API.
 
-Its sister code [YAMC](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) (Yet Another
+Its sister code [YAMC](https://fusion-energy.github.io/yamc-and-yani/yamc/) (Yet Another
 Monte Carlo) is a neutron and photon transport code for fusion that uses the same nuclear data and
 runs YANI coupled to transport, for when the spectrum has to come from a geometry.
 
@@ -18,7 +18,7 @@ pip install yani
 
 !!! tip "Try it without installing anything"
 
-    [**yani-online**](https://fusion-neutronics.github.io/yamc-and-yani/yani-online/) runs
+    [**yani-online**](https://fusion-energy.github.io/yamc-and-yani/yani-online/) runs
     YANI in the browser: build a material, build an irradiation and cooling
     schedule, run a real transmutation, and read back inventory, activity,
     decay heat, contact dose rate and decay photon lines.
@@ -46,7 +46,7 @@ The sections below are in the same order as the menu.
 
 - [Why YANI](why_yani.md): what it does well, and where to read more about each
 - [Getting started](getting_started.md): install, and a first activation calculation end to end
-- [Try it online](https://fusion-neutronics.github.io/yamc-and-yani/yani-online/): run YANI in your
+- [Try it online](https://fusion-energy.github.io/yamc-and-yani/yani-online/): run YANI in your
   browser, nothing to install
 - [Nuclear data libraries](libraries.md): the libraries to choose between and what each contains
 - [Usage](usage.md): materials, spectra, schedules, nuclear data settings, self-shielding,
@@ -59,12 +59,12 @@ The sections below are in the same order as the menu.
 - [Examples](examples/endf_to_transmutation.md): does my own ENDF evaluation activate iron like the
   library?
 - [API reference](api.md): the type-annotated reference, generated from the package's stubs
-- [Download as PDF](https://fusion-neutronics.github.io/yamc-and-yani/yani/yani-documentation.pdf):
+- [Download as PDF](https://fusion-energy.github.io/yamc-and-yani/yani/yani-documentation.pdf):
   all of the above as one document
 
 ## Getting help
 
 - **Questions** about installing or using yani, or about a result: ask on
-  [GitHub Discussions](https://github.com/fusion-neutronics/yamc-and-yani/discussions).
-- **Bugs and feature requests**: [raise an issue](https://github.com/fusion-neutronics/yamc-and-yani/issues).
+  [GitHub Discussions](https://github.com/fusion-energy/yamc-and-yani/discussions).
+- **Bugs and feature requests**: [raise an issue](https://github.com/fusion-energy/yamc-and-yani/issues).
   For a bug, include a short script that reproduces it and the version you ran.

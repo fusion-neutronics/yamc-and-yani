@@ -24,8 +24,8 @@ The vessel steel and spectrum are the ones in the
 impurities at their specified maxima, including 0.05% cobalt, behind a
 breeding blanket. For a real machine the spectrum comes from a transport
 calculation, which
-[yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) does with its
-[flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
+[yamc](https://fusion-energy.github.io/yamc-and-yani/yamc/) does with its
+[flux spectrum tally](https://fusion-energy.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
 Six full-power years at 1e11 n/cm²/s, then ten years of cooling:
 
 ```python

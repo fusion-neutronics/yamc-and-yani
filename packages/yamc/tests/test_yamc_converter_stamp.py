@@ -2,7 +2,7 @@
 
 The converters are shared with the yani wheel, but the ``converter`` stamp is
 the wheel doing the writing: ``yamc-python`` and the installed yamc
-version, then the core commit the extension was compiled from.
+version, then the commit the extension was compiled from.
 """
 
 import json

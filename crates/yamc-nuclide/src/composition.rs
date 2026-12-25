@@ -466,7 +466,7 @@ mod tests {
     /// the ground-state mass. AME2020 indexes ground states only; without
     /// this fallback yamc panics when natural-abundance expansion produces
     /// `Ta180_m1` (Ta has ~0.012 % natural Ta180_m1) -- see the broomstick
-    /// photon-transport sweep in yamc-verification. The reference convention is the same
+    /// photon-transport sweep in the verification suite. The reference convention is the same
     /// convention (the metastable state takes the ground-state atomic mass).
     #[test]
     fn atomic_mass_falls_back_for_metastables() {

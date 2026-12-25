@@ -21,8 +21,8 @@ pip install yani matplotlib
 The first-wall spectrum and the Eurofer97 are those of the
 [gas production example](first_wall_gas_production.md). For a real machine
 the spectrum comes from a transport calculation, which
-[yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) does with its
-[flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
+[yamc](https://fusion-energy.github.io/yamc-and-yani/yamc/) does with its
+[flux spectrum tally](https://fusion-energy.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
 
 The pulsed [schedule](../usage.md#schedules) is 2 hour burns at 5e14 n/cm²/s
 separated by 10 minute dwells, for 30 days. The continuous one runs over the

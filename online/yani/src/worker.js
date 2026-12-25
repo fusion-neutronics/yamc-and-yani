@@ -57,7 +57,7 @@ const api = {
   ///
   /// `requiredMts` is the probe the byte-range fetch needs. A solver that
   /// answers it also reads a spliced Arrow stream, because neither of those is
-  /// any use without the other and they land together (core#527).
+  /// any use without the other and they land together.
   capabilities: () => ({
     requiredMts: typeof session.requiredMts === "function",
     // The last run's product screening, which lets the page fetch the

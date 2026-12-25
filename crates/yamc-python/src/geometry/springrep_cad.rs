@@ -1453,8 +1453,11 @@ fn outward(curve: &Curve, t: f64) -> Option<[f64; 3]> {
     let normal = d2 - d1 * (d2.dot(d1) / speed_sq);
     let length = normal.norm();
     // A NaN (a point where the curve stops) is no curvature either.
-    (length / speed_sq > 1e-12)
-        .then(|| [-normal.x / length, -normal.y / length, -normal.z / length])
+    (length / speed_sq > 1e-12).then_some([
+        -normal.x / length,
+        -normal.y / length,
+        -normal.z / length,
+    ])
 }
 
 fn positive(value: f64, name: &str) -> PyResult<()> {

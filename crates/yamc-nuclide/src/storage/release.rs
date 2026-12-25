@@ -253,7 +253,7 @@ pub struct Manifest {
     /// Every build that wrote the release's files: each distinct `converter`
     /// stamp of its `version.json` and `provenance.json` files, such as
     /// `"yani-python 0.22.1 (core <commit>)"` (the package, its version and
-    /// the core commit it was compiled from). One entry for a release built
+    /// the commit it was compiled from). One entry for a release built
     /// by one build. Empty when the manifest lists none.
     #[serde(default)]
     pub converters: Vec<String>,
@@ -262,7 +262,7 @@ pub struct Manifest {
     pub created: Option<String>,
     /// What built the release, free-form. The library builder records
     /// `builder` (`"yani-python 0.22.1"`), `builder_commit` and
-    /// `builder_dirty` (the core commit it was compiled from and whether the
+    /// `builder_dirty` (the commit it was compiled from and whether the
     /// tree had uncommitted changes, both null when unknown), `njoy` and the
     /// `sources` with their sha256s.
     #[serde(default)]

@@ -3,10 +3,10 @@ message: If you use yamc or yani in your work, please cite it as below.
 title: "yamc and yani: Monte Carlo neutron and photon transport and nuclide inventory"
 type: software
 authors:
-  - name: fusion-neutronics
-    website: https://github.com/fusion-neutronics
-repository-code: https://github.com/fusion-neutronics/yamc-and-yani
-url: https://fusion-neutronics.github.io/yamc-and-yani/
+  - name: fusion-energy
+    website: https://github.com/fusion-energy
+repository-code: https://github.com/fusion-energy/yamc-and-yani
+url: https://fusion-energy.github.io/yamc-and-yani/
 license:
   - MIT
   - Apache-2.0

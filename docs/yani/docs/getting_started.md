@@ -15,7 +15,7 @@ recorded). `yani.__commit_dirty__` is `True` when the build had uncommitted
 changes to tracked files. Quote all three when reporting a problem.
 
 If you would rather not install yet,
-[yani-online](https://fusion-neutronics.github.io/yamc-and-yani/yani-online/) runs the same
+[yani-online](https://fusion-energy.github.io/yamc-and-yani/yani-online/) runs the same
 solver in your browser and will write the setup you build there back out as a
 Python script.
 
@@ -26,7 +26,7 @@ branch build from source, which needs a [Rust toolchain](https://rustup.rs/),
 version 1.99 or newer (`rustup update` brings an existing one up to date):
 
 ```bash
-pip install "yani @ git+https://github.com/fusion-neutronics/yamc-and-yani.git#subdirectory=packages/yani"
+pip install "yani @ git+https://github.com/fusion-energy/yamc-and-yani.git#subdirectory=packages/yani"
 ```
 
 To work on the code, clone the repository and install it in editable mode.
@@ -34,7 +34,7 @@ Changes to the Python files take effect straight away; after changing Rust
 code, run the install again to rebuild:
 
 ```bash
-git clone https://github.com/fusion-neutronics/yamc-and-yani.git
+git clone https://github.com/fusion-energy/yamc-and-yani.git
 cd yamc-and-yani
 pip install -e packages/yani
 ```

@@ -38,7 +38,7 @@ const check = (cond, msg, detail = "") => (cond ? ok(msg) : fail(`${msg}${detail
 const args = process.argv.slice(2);
 
 // -- What to cite, without a browser ------------------------------------------
-// The references are core's (credits.rs), so this checks their shape and the
+// The references are the library's (credits.rs), so this checks their shape and the
 // page's use of them, not their text.
 check(Object.keys(CREDITS).join(",") === "endf-b8.1,jeff-4.0,jendl-5.0,tendl-2025,tendl-2017,fendl-3.2d,irdff-ii,ukdd-2012,ukdd-2020,ukfy-4.2",
   "a credit for every hosted library keyword", Object.keys(CREDITS).join(","));

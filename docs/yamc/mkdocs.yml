@@ -18,8 +18,8 @@
 #   playwright install chromium; mkdocs build
 site_name: yamc
 site_description: Yet Another Monte Carlo -- neutron and photon transport
-site_url: https://fusion-neutronics.github.io/yamc-and-yani/yamc/
-repo_url: https://github.com/fusion-neutronics/yamc-and-yani
+site_url: https://fusion-energy.github.io/yamc-and-yani/yamc/
+repo_url: https://github.com/fusion-energy/yamc-and-yani
 docs_dir: docs
 
 theme:
@@ -157,7 +157,7 @@ nav:
   - Why YAMC: why_yamc.md
   - Installation: installation.md
   - Quick start: quick_start.md
-  - Try it online: https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/
+  - Try it online: https://fusion-energy.github.io/yamc-and-yani/yamc-online/
   # Usage: one feature per page, what it does and every option it takes, with
   # short snippets. The galleries show each feature's variety in pictures.
   - Usage guide:
@@ -210,8 +210,6 @@ nav:
   - Method: method.md
   - Validation: validation.md
   - Python API: api.md
-  # The WebAssembly API page was here; it moves to core's docs, which are not
-  # public yet.
   # Absolute, because the PDF is written by the exporter after the build and
   # is not a file in docs/ for MkDocs to resolve a relative link against.
-  - Download as PDF: https://fusion-neutronics.github.io/yamc-and-yani/yamc/yamc-documentation.pdf
+  - Download as PDF: https://fusion-energy.github.io/yamc-and-yani/yamc/yamc-documentation.pdf

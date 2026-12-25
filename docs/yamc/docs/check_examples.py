@@ -6,8 +6,7 @@ other pages do not: they are prose, and prose keeps compiling. yamc 0.8.0
 changed ``Material.transmute()`` from returning ``list[Material]`` to returning
 ``TransmutationResults``, which is not iterable, and the example in
 ``materials.md`` went on rendering perfectly while raising TypeError for anyone
-who typed it in. Ported from fusion-neutronics/yani, where the same gap cost a
-release; yamc's pages are the larger set and had no equivalent check at all.
+who typed it in. The same gap once cost yani a release.
 
 So the examples are extracted and run past mypy against the ``.pyi`` stubs the
 wheel ships. This is a type check, not an execution: it needs no nuclear data

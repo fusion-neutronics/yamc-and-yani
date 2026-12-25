@@ -28,7 +28,7 @@ the wheel built from it (see below).
 
 The published page is built by the release run in `ci-python.yml`, after the
 wheels are on PyPI, and deployed with the docs to
-`https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/`.
+`https://fusion-energy.github.io/yamc-and-yani/yamc-online/`.
 
 `http://localhost:8000/?data=/fixtures/` reads nuclear data from the
 repository's test fixtures (`crates/yamc/tests`, filled by
