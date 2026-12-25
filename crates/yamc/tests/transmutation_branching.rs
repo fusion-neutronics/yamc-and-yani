@@ -439,9 +439,9 @@ fn only_the_isomer(curve: BranchCurve) -> Arc<BranchTable> {
 
 /// An overlay listing only the isomer, the ground state being the remainder.
 /// A flat MF=9 yield of 0.2 is the isomer's share exactly, the yield channel
-/// and the total being scored against the same `sigma * TL`. Normalized over
-/// the one listed state, and then confined to the zero mass its grafted edge
-/// carried, it used to make no Li7_m1 at all.
+/// and the total being scored against the same `sigma * TL`. Normalizing over
+/// the one listed state, and then confining it to the zero mass its grafted
+/// edge carries, would make no Li7_m1 at all.
 #[test]
 fn coupled_isomer_only_yield_is_a_share_of_the_tallied_total() {
     let branch = only_the_isomer(BranchCurve {
@@ -512,7 +512,7 @@ fn coupled_isomer_only_partial_is_a_share_of_the_tallied_total() {
 /// on above it. Past its last point an isomer-only partial follows the tallied
 /// total at the share it ends on, and that is the evaluation's fraction held,
 /// not its data. Here most of the capture lies above 10 keV, so the run is
-/// refused and says why, where it used to answer 0.2 on the held share alone.
+/// refused and says why, rather than answering 0.2 on the held share alone.
 #[test]
 fn coupled_isomer_only_partial_past_its_last_point_is_refused() {
     let branch = only_the_isomer(fifth_of_the_capture(1.0e4));

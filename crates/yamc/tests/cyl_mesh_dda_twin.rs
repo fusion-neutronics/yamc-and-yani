@@ -12,8 +12,8 @@
 //! is gated behind `feature = "gpu"` because the twins live in the optional
 //! `yamc-gpu` crate.
 //!
-//! This is the gate the plan requires to pass before the GPU kernel (which
-//! mirrors these twins under the cubecl constraints) is trusted.
+//! The GPU kernel mirrors these twins under the cubecl constraints, so its walk
+//! can only be trusted if this passes.
 #![cfg(feature = "gpu")]
 
 use yamc_gpu::common::tallies::{cyl_mesh_bin_at, cyl_mesh_crossings};

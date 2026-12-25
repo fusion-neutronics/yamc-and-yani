@@ -1,13 +1,12 @@
-//! Regression for the unified fission sub-step (CPU fission chi routed through the
-//! shared `yamc_physics::gpu::flat` fission-spectrum samplers + the per-particle
-//! PCG stream).
+//! Baseline guard for the fission sub-step. The CPU fission chi is routed
+//! through the shared `yamc_physics::gpu::flat` fission-spectrum samplers + the
+//! per-particle PCG stream.
 //!
 //! A subcritical U235 sphere (1 MeV point source, 5 cm) so fission fires
-//! heavily. Prints the per-bin flux spectrum + integrated flux. yamc-CPU is the
-//! reference; this captures its spectrum so a pre-vs-post-Stage-B
-//! run confirms the fission-chi migration preserves the spectrum (statistical),
-//! and (with a GPU) checks GPU-vs-CPU agreement now that both sample the fission
-//! chi through the flat path. Run:
+//! heavily. Prints the per-bin flux spectrum + integrated flux. Holds the
+//! yamc-CPU integrated flux to a recorded baseline and (with a GPU) checks
+//! GPU-vs-CPU agreement, as both sample the fission chi through the flat path.
+//! Run:
 //!   cargo test --release -p yamc --test integration fission_chi_unification:: -- --ignored --nocapture
 
 // Per-bin spectrum loop indexes `flux` and `edges` in lockstep; a range loop
@@ -94,9 +93,8 @@ fn build(nuclide: &str, density: f64) -> Option<(Model, Arc<Tally>, TransportSet
     Some((model, tally, settings))
 }
 
-/// Captures the CPU fission spectrum (run pre- and post-Stage-B to confirm the
-/// fission-chi migration preserves it). Asserts the integrated flux stays within
-/// 5% of the recorded pre-migration baseline.
+/// Prints the CPU fission spectrum and asserts the integrated flux stays within
+/// 5% of the recorded baseline.
 #[test]
 #[ignore = "heavy CPU fission transport; run with --release --ignored"]
 fn cpu_u235_fission_spectrum_matches_baseline() {
@@ -129,9 +127,8 @@ fn cpu_u235_fission_spectrum_matches_baseline() {
             c[i] / total * 100.0
         );
     }
-    // Pre-Stage-B CPU integrated flux baseline, captured by
-    // stashing the fission-chi migration and re-running (15.524; post-migration
-    // 15.463, a 0.4% MC-noise shift). 5% band: well above MC noise at 200k
+    // Recorded CPU integrated flux baseline. The shared samplers give 15.463, a
+    // 0.4% MC-noise shift from it. 5% band: well above MC noise at 200k
     // histories, below a real spectrum shift.
     let baseline = 1.5524e1;
     let ratio = total / baseline;
@@ -141,7 +138,7 @@ fn cpu_u235_fission_spectrum_matches_baseline() {
     );
 }
 
-/// GPU-vs-CPU on the U235 fission sphere: both now sample the fission chi
+/// GPU-vs-CPU on the U235 fission sphere: both sample the fission chi
 /// through the flat path, so the integrated flux must agree. Self-skips without
 /// an f64 GPU.
 #[test]

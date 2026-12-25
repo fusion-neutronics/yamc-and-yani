@@ -1,10 +1,10 @@
 //! Each coupled step transports on its own seed.
 //!
-//! One seed reused for every step makes every step's Monte Carlo noise the
-//! same draw, so it accumulates through the run instead of averaging out. At
-//! a rate too low to change the composition, the old behaviour gave
-//! bit-identical tallies on every step; now the first step keeps the user's
-//! seed, later steps get their own, and a rerun repeats them.
+//! One seed reused for every step makes every step's Monte Carlo noise the same
+//! draw, so it accumulates through the run instead of averaging out. At a rate
+//! too low to change the composition it gives bit-identical tallies on every
+//! step. So the first step keeps the user's seed, later steps get their own,
+//! and a rerun repeats them.
 
 use std::collections::HashMap;
 use std::sync::Arc;

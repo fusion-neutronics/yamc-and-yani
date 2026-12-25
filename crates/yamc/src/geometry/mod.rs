@@ -12,5 +12,5 @@ pub mod mesh;
 pub mod neighbor_lists;
 pub mod periodic;
 
-// Preserve the historical `crate::geometry::Geometry` path.
+// Makes `crate::geometry::Geometry` a valid path.
 pub use csg::*;

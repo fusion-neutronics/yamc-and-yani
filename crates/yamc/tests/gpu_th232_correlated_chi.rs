@@ -2,24 +2,27 @@
 //!
 //! Th232, Pa231 and Pa233 are the only fissionable nuclides in ENDF/B-VIII.1
 //! whose prompt fission spectrum is a `CorrelatedAngleEnergy` (ENDF File 6
-//! LAW 1). The GPU extractor always packed that table's outgoing-energy
-//! marginal and emitted isotropically in the lab; the CPU's `prompt_chi_dist`
-//! only recognised the uncorrelated encoding, so for these three the CPU fell
-//! back to the legacy per-product sampler, off the shared PCG stream and
-//! without the delayed-neutron split. Every history with a fission left the
-//! GPU's stream at that fission: the twin localizer (`matched_stream_localize`)
-//! measured 95.2% of Th232 histories identical within rounding, 4838 of 100k
-//! first diverging at MT18, and a -1.28% collision-0 gap on the MT18 mean.
+//! whose prompt fission spectrum is a `CorrelatedAngleEnergy` (ENDF File 6 LAW
+//! 1). The GPU extractor packs that table's outgoing-energy marginal and emits
+//! isotropically in the lab; the CPU's `prompt_chi_dist` flattens the same
+//! marginal, so both backends draw the prompt chi at the same stream position
+//! from the same table (the twin localizer `matched_stream_localize` reads 100%
+//! within rounding, MT18 bit-equal).
 //!
-//! The CPU now flattens the marginal too, so both backends draw the prompt chi
-//! at the same stream position from the same table (the localizer reads 100%
-//! within rounding, MT18 bit-equal). Two checks here: the cache entry Th232's
-//! MT18 builds is a `Continuous` marginal rather than `None`, and a real GPU
-//! run against a CPU run on the same seed keeps the lockstep signature.
-//! Fission is 6% of a 14 MeV Th232 collision and most histories leave after
-//! two, so the tally-level signature is diluted: the 7-bin reduced chi-square
-//! read 0.23 before and 0.006 after on this box. The threshold sits between
-//! them; the per-history claim is the localizer's.
+//! A CPU that recognised only the uncorrelated encoding would fall back to the
+//! legacy per-product sampler for these three, off the shared PCG stream and
+//! without the delayed-neutron split, and every history with a fission would
+//! leave the GPU's stream at that fission: 95.2% of Th232 histories identical
+//! within rounding, 4838 of 100k first diverging at MT18, and a -1.28%
+//! collision-0 gap on the MT18 mean.
+//!
+//! Two checks here: the cache entry Th232's MT18 builds is a `Continuous`
+//! marginal rather than `None`, and a real GPU run against a CPU run on the
+//! same seed keeps the lockstep signature. Fission is 6% of a 14 MeV Th232
+//! collision and most histories leave after two, so the tally-level signature
+//! is diluted: the 7-bin reduced chi-square is 0.006 in lockstep and 0.23 with
+//! the fallback. The threshold sits between them; the per-history claim is the
+//! localizer's.
 //!
 //! Run it (Th232 is a CI fixture, so the marginal check runs there; the GPU
 //! run below self-skips without an f64 adapter):
@@ -193,8 +196,8 @@ fn th232_prompt_chi_flattens_to_a_continuous_marginal() {
 
 /// GPU against CPU on a Th232 sphere, same seed: means agree and the spectrum
 /// comparison keeps the lockstep signature (reduced chi-square 0.006 measured;
-/// 0.23 before the CPU flattened the correlated marginal, when every
-/// fissioning history, about 5% of them, left the GPU's stream at its first
+/// 0.23 when the CPU does not flatten the correlated marginal and every
+/// fissioning history, about 5% of them, leaves the GPU's stream at its first
 /// fission).
 #[test]
 fn th232_gpu_run_walks_the_cpu_histories() {

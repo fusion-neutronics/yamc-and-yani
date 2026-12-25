@@ -207,25 +207,23 @@ fn unstructured_collision_agrees_across_tracking_modes() {
 /// estimator's per-tet attribution has to agree with the segment walk
 /// in every tracking mode.
 ///
-/// This once read +44% (about 30 sigma at 1M histories) because the WALK was
-/// broken, not the collision estimator: it mis-stepped through negatively
-/// oriented tets, dropped every track that started outside the mesh, and
-/// leaked across volume boundaries. It passed anyway at the
-/// original 20 000 histories on the pinned seed 42, which sat at 3.4 of the
-/// 4 sigma bound while 17 of 36 (seed, mode) combinations were already over
-/// it. Hence 200 000 histories and three seeds here: at that count the old
-/// bias would show at over 20 sigma.
+/// A WALK that mis-steps through negatively oriented tets, drops every track
+/// that starts outside the mesh, and leaks across volume boundaries makes the
+/// collision estimator read +44% (about 30 sigma at 1M histories). At 20 000
+/// histories on the pinned seed 42 that sits at 3.4 of the 4 sigma bound and
+/// passes, while 17 of 36 (seed, mode) combinations are over it. Hence 200 000
+/// histories and three seeds here: at that count such a bias shows at over 20
+/// sigma.
 #[test]
 fn unstructured_collision_matches_track_length() {
-    // The two estimators converge to the same flux; the collision
-    // estimator's per-tet attribution must agree with the
-    // segment walk in every tracking mode. The segment walk was once
-    // the broken side (it dropped every track that started outside
-    // the mesh, and mis-walked negatively oriented tets), which read 33%
-    // low and made the collision estimator look 44% high.
+    // The two estimators converge to the same flux; the collision estimator's
+    // per-tet attribution must agree with the segment walk in every tracking
+    // mode. A walk that drops every track starting outside the mesh and
+    // mis-walks negatively oriented tets reads 33% low and makes the collision
+    // estimator look 44% high.
     //
-    // Run over several seeds: one pinned seed only samples one
-    // realisation, and that is how the 44% bias survived here.
+    // Run over several seeds: one pinned seed only samples one realisation,
+    // which can hide a bias that large.
     for seed in [42_u64, 7, 12345] {
         let (tl_mean, tl_std) = run_estimator_total(
             yamc_tallies::Estimator::TrackLength,
@@ -349,11 +347,11 @@ fn unstructured_track_length_woodcock_matches_surface() {
     }
 }
 
-/// Regression: a model carrying a tet-mesh tally must be able to
-/// fingerprint. Every Python `simulate_transport` fingerprints the model for
-/// `combine_results` run provenance, and `UnstructuredMeshFilter::serialize`
-/// used to error, so the transport completed and then the results call threw,
-/// making per-tet tallies unusable from Python.
+/// A model carrying a tet-mesh tally must be able to fingerprint. Every Python
+/// `simulate_transport` fingerprints the model for `combine_results` run
+/// provenance, so if `UnstructuredMeshFilter::serialize` errored the transport
+/// would complete and then the results call would throw, making per-tet tallies
+/// unusable from Python.
 #[test]
 fn unstructured_tally_model_fingerprints() {
     let model = Model::new(

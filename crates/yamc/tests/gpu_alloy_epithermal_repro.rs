@@ -3,13 +3,12 @@
 //! Prints per-bin GPU/CPU flux ratios across the spectrum for natFe and SS316,
 //! and asserts the INTEGRATED flux matches. The dual-grid build (union grid for
 //! the collision / nuclide-selection cross sections, coarse grid for the per-MT
-//! inelastic buffers) is now applied, so the GPU cross sections are bit-exact to
-//! the CPU's union-grid lookups. A SEPARATE, pre-existing GPU
-//! transport bug still leaves the deep-epithermal per-bin ratios high (SS316
-//! 1-300 eV ~1.45x, reproduces single-isotope), so this test asserts only the
-//! integrated flux for now; that per-bin residual is a CPU/GPU transport-parity
-//! gap still open. Self-skips without an f64 GPU adapter or
-//! the cached isotope data.
+//! inelastic buffers) keeps the GPU cross sections bit-exact to the CPU's
+//! union-grid lookups. A SEPARATE GPU transport bug leaves the deep-epithermal
+//! per-bin ratios high (SS316 1-300 eV ~1.45x, reproduces single-isotope), so
+//! this test asserts only the integrated flux; that per-bin residual is a
+//! CPU/GPU transport-parity gap still open. Self-skips without an f64 GPU
+//! adapter or the cached isotope data.
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use std::collections::HashMap;

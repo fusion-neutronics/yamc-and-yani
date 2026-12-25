@@ -4,10 +4,7 @@
 //! site. Summed over all collisions of all histories and divided by
 //! the number of histories, it converges to the same physical quantity
 //! the track-length estimator estimates (volume-averaged flux). So
-//! independent runs at the same seed must agree to within statistical
-//! noise -- and the validator must reject `Estimator::Collision` for
-//! scores that haven't been ported yet (reaction-rate / production /
-//! damage-energy / photon-XS).
+//! independent runs at the same seed must agree to within statistical noise.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -207,10 +204,9 @@ fn collision_mesh_flux_produces_nonzero_bins() {
     );
 }
 
-// (The validator-rejects-collision test was removed once every score
-// type gained collision support -- `Score::required_estimator` now
-// returns `None` for every variant, so there is no live mismatch to
-// exercise. If a future score type is added that's TL-only, restore a
+// (There is no validator-rejects-collision test: `Score::required_estimator`
+// returns `None` for every variant, so there is no mismatch to exercise. If a
+// score type is added that's TL-only, add a
 // `validator_rejects_collision_with_<that_score>` test here.)
 
 #[test]
@@ -584,10 +580,8 @@ fn collision_photon_xs_pair_production_matches_track_length() {
 
 #[test]
 fn collision_photon_flux_matches_track_length() {
-    // Photon flux under Collision estimator was silently zero before
-    // PhotonXS support landed (the pre-collision dispatch fell back on
-    // the neutron MT-1 lookup, which returns 0 for photons). With the
-    // photon-aware Σ_t in score_collision_event, photon flux now scores
-    // under both estimators and must agree.
+    // score_collision_event uses the photon-aware Σ_t: falling back on the
+    // neutron MT-1 lookup, which returns 0 for photons, would score a silent
+    // zero. Photon flux must score under both estimators and agree.
     check_photon_score_parity(Score::Flux(FluxScore), 1.0e6, "Flux (photon source)");
 }

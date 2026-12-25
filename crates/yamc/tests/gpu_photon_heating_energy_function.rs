@@ -2,10 +2,9 @@
 //! energy function, exactly as the CPU does.
 //!
 //! The analog photon-heat block in `crates/yamc-gpu/src/photon/transport.rs`
-//! (search `ef_in_range_h`) used to apply an energy function as a GATE only,
-//! deliberately mirroring the CPU asymmetry so the two backends agreed on the
-//! wrong answer. Both now apply it as a weight, and this pins that they still
-//! agree -- on the right answer.
+//! (search `ef_in_range_h`) must apply an energy function as a weight, not as a
+//! GATE only. A gate on both backends would make them agree on the wrong
+//! answer; this pins that they agree on the right one.
 //!
 //! The check is a scaling identity rather than a cross-backend value comparison:
 //! a flat response of `c` must multiply the tally by `c`. Applying the weight

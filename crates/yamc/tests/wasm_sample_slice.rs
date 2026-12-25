@@ -326,10 +326,10 @@ fn regex_checked(html: &str, name: &str, value: &str) -> bool {
 
 #[test]
 fn plot_html_embeds_source_distribution_so_viewer_draws_points() {
-    // Regression: previously plotHtml serialised `model.sources` directly
-    // (an array tagged with Neutron/Photon variants), which the viewer's
-    // inline sampler couldn't read -- the source dot never appeared. The
-    // wire format must be {"sources": [{"strength","spatial","energy"}, ...]}.
+    // The wire format must be {"sources": [{"strength","spatial","energy"},
+    // ...]}. `model.sources` serialised directly is an array tagged with
+    // Neutron/Photon variants, which the viewer's inline sampler can't read, so
+    // the source dot never appears.
     let model_json = serde_json::to_string(&two_sphere_model()).unwrap();
     let sim = WasmSimulation::new();
     sim.load_model_json(model_json).unwrap();

@@ -1,18 +1,19 @@
-//! Regression: GPU photon transport must resolve nested / overlapping cell
-//! AABBs with the exact CSG region test, not the bounding box alone.
+//! GPU photon transport must resolve nested / overlapping cell AABBs with the
+//! exact CSG region test, not the bounding box alone.
 //!
 //! In a geometry of concentric shells, every shell's cell AABB is the cube of
 //! its OUTER sphere, so the boxes are deeply nested and many contain the same
-//! point. The photon cell-find previously used an AABB-only membership test
-//! (the `region_contains` conjunct the neutron kernel applies had been dropped),
-//! so a photon far from the source was mis-assigned to an inner cell whose
-//! bounding cube still contained the point. That inner cell's nonzero sigma_t
-//! triggered fake collisions in what should be void, and the photon flux in
-//! distant cells collapsed with radius (~0.4x at 25 cm down to ~0.02x at 100 cm).
+//! point. An AABB-only photon cell-find (without the `region_contains` conjunct
+//! the neutron kernel applies) would mis-assign a photon far from the source to
+//! an inner cell whose bounding cube still contains the point. That inner
+//! cell's nonzero sigma_t triggers fake collisions in what should be void, and
+//! the photon flux in distant cells collapses with radius (~0.4x at 25 cm down
+//! to ~0.02x at 100 cm).
 //!
 //! This runs a direct 2 MeV photon point source through a steel core, void
 //! gaps, and a distant Be detector shell, and asserts the GPU photon flux there
-//! matches the CPU. Without the fix the ratio is ~0.06; with it, ~1.0.
+//! matches the CPU. With an AABB-only cell-find the ratio is ~0.06; with the
+//! region test, ~1.0.
 //!
 //! Self-skips without the bundled Fe/Be data or an f64 GPU. Run it:
 //!   cargo test -p yamc --features gpu --release \
@@ -82,7 +83,7 @@ fn sphere(id: usize, r: f64, boundary: BoundaryType) -> Arc<Surface> {
 
 /// Concentric geometry: steel core (r<15), void gap, Be detector shell
 /// (r=95..98) far from the source, vacuum boundary at r=105. The nested cell
-/// AABBs are what previously broke the AABB-only photon cell-find.
+/// AABBs are what an AABB-only photon cell-find gets wrong.
 fn nested_geometry() -> (Geometry, u32) {
     let steel = material("Fe56", "Fe", 7.874, 1);
     let be = material("Be9", "Be", 1.85, 2);

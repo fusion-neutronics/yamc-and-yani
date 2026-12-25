@@ -24,12 +24,10 @@
 //! (n,2n) opens at 1.85 MeV and the extra ~6 MeV buys one more level of
 //! multiplication than a 14 MeV source can.
 //!
-//! The coupled (neutron -> photon) and mixed-source passes used to refuse a
-//! launch that spilled at all, because their bank drain was photon-only and a
-//! banked neutron would have been filtered out and lost. They drain banked
-//! neutrons now too; the last test here runs the
-//! same spilling fixture with secondary photons on and holds both backends to
-//! the same agreement.
+//! The coupled (neutron -> photon) and mixed-source passes must drain banked
+//! neutrons too: a photon-only bank drain would filter a banked neutron out and
+//! lose it. The last test here runs the same spilling fixture with secondary
+//! photons on and holds both backends to the same agreement.
 //!
 //! Run it:
 //!   cargo test -p yamc --features gpu --release \
@@ -364,13 +362,12 @@ fn non_spilling_model_is_unaffected() {
 ///
 /// Same spilling fixture as `spilled_secondaries_keep_mean_and_standard_deviation`, with
 /// secondary-photon transport on so the dispatch takes the coupled path. That
-/// path used to refuse the moment a launch spilled, because its bank drain was
-/// photon-only. It now relaunches the banked neutrons under their originating
-/// source indices before the photon sub-pass, so the neutron flux has to agree
-/// with the CPU exactly as on the neutron-only path, and the photons those
-/// relaunched neutrons emit have to reach the photon tally: a drain that
-/// transported the neutron but dropped its photons would pass the neutron
-/// check and fail the photon one.
+/// path relaunches the banked neutrons under their originating source indices
+/// before the photon sub-pass, so the neutron flux has to agree with the CPU
+/// exactly as on the neutron-only path, and the photons those relaunched
+/// neutrons emit have to reach the photon tally: a drain that transported the
+/// neutron but dropped its photons would pass the neutron check and fail the
+/// photon one.
 ///
 /// Two things make this discriminating despite the spill being ~1 in 4000
 /// histories. First, the dispatch reports how many neutrons the drain actually

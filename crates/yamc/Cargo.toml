@@ -160,9 +160,8 @@ cad = ["mesh"]
 # `NoF64Adapter`, so enabling `gpu` on macOS is a clean build but a
 # runtime no-op (caller falls back to CPU).
 gpu = ["dep:yamc-gpu", "dep:rand_chacha"]
-# The previous `welford` and `welford_stage3` cargo features have been
-# removed; all three variance-accumulation methods are compiled in and
-# selected at runtime via `Tally::variance_method`.
+# All three variance-accumulation methods are compiled in, not behind a
+# feature, and selected at runtime via `Tally::variance_method`.
 
 [package.metadata.cargo-machete]
 # Declared only to turn on the `wasm_js` backend for the transitive

@@ -86,10 +86,9 @@ use yamc_tallies::RegularRectangularMesh;
 /// a coherent scatter, a neutron's elastic scatter off a nuclide at rest,
 /// beside its [`TOWARD`] the targets. Sixteen and thirty-two did worse than eight on the photon benchmark
 /// cases: more draws find a rare streaming direction more often, but cost
-/// more everywhere. With two, too few coherent scatters down a duct were
-/// found before the draw toward the targets was added, and runs behind the
-/// coupled offset duct went heavy; with it, two did no better than eight
-/// overall.
+/// more everywhere. With two, too few coherent scatters down a duct are found
+/// without the draw toward the targets, and runs behind the coupled offset duct
+/// go heavy; with it, two do no better than eight overall.
 pub(crate) const CANDIDATES: usize = 8;
 /// Outcomes drawn from the physical sampler per aimed scatter that also
 /// draws [`TOWARD`] the targets (an incoherent scatter, a photon emitted
@@ -2885,7 +2884,7 @@ mod tests {
     /// solid angle the box fills over 4 pi, over [`EVEN_OVER_BOX`], so with
     /// every importance equal the factor is at most two. With even points
     /// of the box alone, a ray grazing an edge crosses almost none of it
-    /// and the factor had no bound.
+    /// and the factor has no bound.
     #[test]
     fn a_draw_toward_a_box_edge_has_a_bounded_factor() {
         use rand::SeedableRng;

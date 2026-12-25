@@ -10,10 +10,10 @@
 //! physical heating, so overlay-per-atom x atom density must match the
 //! analog volumetric result within a few percent.
 //!
-//! Guards two bugs: the Compton energy-transfer closed form went
-//! NEGATIVE below ~400 keV (overlay heating ~10x low across
-//! 100-600 keV), and the analog eV deposit was also added into overlay
-//! tallies (unit mixing with the eV*barn KERMA contributions).
+//! Guards two errors: a Compton energy-transfer closed form that goes NEGATIVE
+//! below ~400 keV (overlay heating ~10x low across 100-600 keV), and adding the
+//! analog eV deposit into overlay tallies too (unit mixing with the eV*barn
+//! KERMA contributions).
 
 use std::collections::HashMap;
 use std::sync::Arc;

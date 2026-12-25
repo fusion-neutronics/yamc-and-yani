@@ -306,7 +306,7 @@ fn fissile_total_particles_invariance() {
     );
 }
 
-/// Regression guard: fission progeny of an (n,2n)/(n,3n) neutron
+/// Fission progeny of an (n,2n)/(n,3n) neutron
 /// (weight-multiplied to ~2 by the GPU's `weight *= yield`) must be re-launched
 /// carrying that weight. Dropping it (relaunching every banked record at
 /// weight 1.0 in `fission_source_inputs`) biases the fixed-source fissile flux

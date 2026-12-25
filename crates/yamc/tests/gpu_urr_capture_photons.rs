@@ -1,12 +1,11 @@
 //! GPU coupled photons inside a probability-table band carry each reaction's
 //! own channel factor, as the CPU does.
 //!
-//! The GPU coupled block used to count photons at the material's smooth photon
-//! production over the band-sampled total, which with a shielded flux makes
-//! photons per unit flux at the smooth, unshielded rate: about 20% too many
-//! capture photons for 50 keV neutrons in W186. Now each product takes its
-//! nuclide's band factor for its channel, in both the count and the product
-//! draw.
+//! In the GPU coupled block each product takes its nuclide's band factor for
+//! its channel, in both the count and the product draw. Counting photons at the
+//! material's smooth photon production over the band-sampled total, which with
+//! a shielded flux makes photons per unit flux at the smooth, unshielded rate,
+//! would give about 20% too many capture photons for 50 keV neutrons in W186.
 //!
 //! Photon heating in a large sphere with local electrons is all the photon
 //! energy born less a small leakage, so photon heating over the track-length

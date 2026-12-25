@@ -11,10 +11,10 @@
 //!   pass 1: mean = Σx / N
 //!   pass 2: M2   = Σ(x − mean)²       → var_of_mean = M2 / ((N−1)·N)
 //!
-//! This is independent of Welford's online `m2`, unlike the old
-//! sum/sum_sq cross-check (which derived its "reference" from the same
-//! `m2` it was meant to validate, and so could only ever confirm
-//! floating-point associativity). The samples deliberately include a
+//! This is independent of Welford's online `m2`. A sum/sum_sq cross-check that
+//! derived its "reference" from the same `m2` it was meant to validate could
+//! only ever confirm floating-point associativity. The samples deliberately
+//! include a
 //! sparse bin (untouched in some histories) so the lazy zero-fold in
 //! `finalize` is exercised, and the histories are split across two
 //! workers so the Chen pairwise `combine` is exercised too.

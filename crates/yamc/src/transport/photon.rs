@@ -108,9 +108,9 @@ fn collide_with_element<R: rand::Rng + ?Sized>(
 
     // Sample the reaction channel via cumulative comparison against the
     // total micro XS, then dispatch to the per-channel handler. Each
-    // handler returns its `PhotonCollision`. The RNG draw order
-    // here AND inside the handlers is load-bearing for reproducibility,
-    // so the handlers are invoked exactly where their branch used to run.
+    // handler returns its `PhotonCollision`. The RNG draw order here AND inside
+    // the handlers is load-bearing for reproducibility, so each handler must
+    // stay exactly where it is invoked.
     let cutoff = rng.random::<f64>() * micro_xs.total;
     let mut prob = 0.0;
 

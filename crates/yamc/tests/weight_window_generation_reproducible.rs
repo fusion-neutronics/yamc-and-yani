@@ -122,17 +122,16 @@ fn assert_same(run: usize, again: &[f64], first: &[f64]) {
 #[test]
 fn generation_gives_the_same_windows_every_run() {
     let first = lower_bounds();
-    // Before the passes' windows were snapped to a grid, about one run in
-    // six came out different here.
+    // Without the passes' windows snapped to a grid, about one run in six comes
+    // out different here.
     for run in 1..12 {
         assert_same(run, &lower_bounds(), &first);
     }
 }
 
 /// The importance passes run each stage to its share of `total_particles`.
-/// They used to stop each stage on a time limit of a fraction of a second,
-/// so how many histories a stage ran, and the windows, depended on the
-/// machine's load.
+/// Stopping each stage on a time limit would make how many histories a stage
+/// runs, and the windows, depend on the machine's load.
 #[test]
 fn generation_with_importance_gives_the_same_windows_every_run() {
     let generator = generator_with(true);

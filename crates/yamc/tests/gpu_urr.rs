@@ -1,18 +1,13 @@
-//! GPU URR (unresolved resonance region) probability-table
-//! regression test.
+//! GPU URR (unresolved resonance region) probability-table test.
 //!
-//! Pre-fix: GPU transport had no URR sampling -- actinides and heavy
-//! structurals at keV–MeV used the smooth resolved-resonance XS
-//! everywhere, missing the self-shielding effect that URR probability
-//! tables represent.
-//!
-//! Post-fix: when the dominant URR-bearing nuclide's data is loaded
-//! and the particle's energy falls inside the URR range, the kernel
-//! draws one random number, samples the URR probability table for
-//! (elastic, capture, fission) micro XS, and perturbs the material
-//! macroscopic Σ_e / Σ_a / Σ_f used for distance sampling AND
-//! reaction-type sampling. Bit-equivalence with the CPU is not
-//! attempted (RNG draw orders differ); the assertion is that the
+//! When the dominant URR-bearing nuclide's data is loaded and the particle's
+//! energy falls inside the URR range, the kernel draws one random number,
+//! samples the URR probability table for (elastic, capture, fission) micro XS,
+//! and perturbs the material macroscopic Σ_e / Σ_a / Σ_f used for distance
+//! sampling AND reaction-type sampling. The smooth resolved-resonance XS alone
+//! would miss the self-shielding effect that URR probability tables represent,
+//! for actinides and heavy structurals at keV–MeV. Bit-equivalence with the CPU
+//! is not attempted (RNG draw orders differ); the assertion is that the
 //! GPU-averaged flux lands close to the CPU result.
 //!
 //! Co58 (cobalt-58) is the URR-bearing nuclide in our test set. The
@@ -105,10 +100,9 @@ fn gpu_urr_co58_matches_cpu_in_resonance_region() {
         eprintln!("skipping -- no GPU with f64 compute available");
         return;
     }
-    // Source at 10 keV -- inside Co58's URR window. Pre-fix the GPU
-    // used the smooth XS for every history; post-fix it samples the
-    // URR probability tables. We expect CPU/GPU agreement within
-    // statistical noise on a 4×5k batched run.
+    // Source at 10 keV -- inside Co58's URR window, so the GPU samples the URR
+    // probability tables. We expect CPU/GPU agreement within statistical noise
+    // on a 4×5k batched run.
     let source_e = 1.0e4_f64;
     let (mut cpu_m, cpu_t, settings) = co58_sphere(42, 5.0, source_e);
     cpu_m.simulate_transport(&settings).unwrap();
@@ -229,12 +223,10 @@ fn gpu_urr_co58_above_range_unchanged() {
         eprintln!("skipping -- no GPU with f64 compute available");
         return;
     }
-    // Source at 14 MeV -- well above Co58's URR range. The URR
-    // branch should never fire, so the result is unchanged from
-    // pre-URR-PR behaviour. Same shape as the
-    // `gpu_high_energy_unchanged_by_free_gas` regression: a
-    // sanity check that adding URR didn't perturb the fast-energy
-    // path.
+    // Source at 14 MeV -- well above Co58's URR range. The URR branch should
+    // never fire, so the smooth XS alone decides the result: a sanity check
+    // that the URR sampling doesn't perturb the fast-energy path, as
+    // `gpu_high_energy_unchanged_by_free_gas` is for the free-gas branch.
     let source_e = 1.4e7_f64;
     let (mut cpu_m, cpu_t, settings) = co58_sphere(99, 5.0, source_e);
     cpu_m.simulate_transport(&settings).unwrap();

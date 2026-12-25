@@ -7,10 +7,10 @@
 //! collision-estimator photon-heating tally. CPU (`Model::simulate_transport`)
 //! vs GPU (`yamc::gpu::run_on_gpu`), at high statistics over several seeds.
 //!
-//! Decision rule (the task's): if GPU/CPU collision-estimator photon heating
-//! averages ~1.0 across seeds / converges to ~1.0 with statistics, the ~1.008
-//! was variance -> close, no fix. If it stays systematically ~1.008 high across
-//! seeds AND high statistics, it is a real bias.
+//! Decision rule: if GPU/CPU collision-estimator photon heating averages ~1.0
+//! across seeds / converges to ~1.0 with statistics, the ~1.008 is variance. If
+//! it stays systematically ~1.008 high across seeds AND high statistics, it is
+//! a real bias.
 //!
 //! Run it (single-threaded -- the shared cubecl client serialises launches):
 //!   cargo test -p yamc --features gpu --release \

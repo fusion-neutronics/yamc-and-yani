@@ -1,12 +1,11 @@
-//! GPU photon component-score regression test.
+//! GPU photon component-score test.
 //!
-//! Companion to `gpu_photon_co60.rs`: that test only exercised flux
-//! scoring. The four per-component photon XS scores
-//! (`coherent-scatter`, `incoherent-scatter`, `photoelectric`,
-//! `pair-production`) route through `SCORE_PER_MT` on the photon
-//! kernel -- see the data-piggybacking refinement of option A wired
-//! up in `crates/yamc-gpu/src/kernels/multi_cell_photon_transport.rs`
-//! and the photon-side dispatch hook in `crates/yamc/src/gpu/dispatch.rs`.
+//! Companion to `gpu_photon_co60.rs`, which only exercises flux scoring. The
+//! four per-component photon XS scores (`coherent-scatter`,
+//! `incoherent-scatter`, `photoelectric`, `pair-production`) route through
+//! `SCORE_PER_MT` on the photon kernel -- see
+//! `crates/yamc-gpu/src/photon/transport.rs` and the photon-side dispatch hook
+//! in `crates/yamc/src/gpu/dispatch.rs`.
 //!
 //! Setup mirrors `gpu_photon_co60_fe_sphere_matches_cpu`: 1 cm Fe
 //! sphere, point Co60-mean source at the centre. Tally Pack carries

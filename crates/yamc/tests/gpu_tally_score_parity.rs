@@ -11,8 +11,8 @@
 //! It covers aggregates (total, elastic, absorption, capture, (n,2n), H1/He4
 //! production, heating, damage) and the discrete charged-particle and inelastic
 //! levels (MT 600-602/649, 800-801, 51-53, 91), on a single-nuclide material, a
-//! multi-nuclide one, and a URR one -- the three axes where GPU scoring has
-//! historically drifted (per-material grids, per-MT scaling, multi-nuclide URR).
+//! multi-nuclide one, and a URR one -- the three axes where GPU scoring can
+//! drift (per-material grids, per-MT scaling, multi-nuclide URR).
 //!
 //! Self-skips without an f64 GPU adapter or the cached data.
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]

@@ -45,8 +45,8 @@ pub(super) fn scatter_elastic(
     constituent_reaction: &Reaction,
     free_gas_threshold: f64,
     particle_idx: usize,
-    // Angle seed drawn once at the reaction-type split, mirroring
-    // the kernel/twin `xi3`. Replaces the draw this function used to make.
+    // Angle seed drawn once at the reaction-type split, mirroring the
+    // kernel/twin `xi3`. This function draws none of its own.
     xi3: f64,
     pcg: &mut u64,
 ) -> Option<f64> {

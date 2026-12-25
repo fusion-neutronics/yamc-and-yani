@@ -1,4 +1,4 @@
-//! GPU photon kernel reproducibility regression test.
+//! GPU photon kernel reproducibility test.
 //!
 //! Same model + same seed must produce bit-identical tally output on
 //! GPU. Asserts:
@@ -7,25 +7,15 @@
 //!   - Two identical-input kernel launches produce bit-identical
 //!     per-particle outputs and tally outputs.
 //!
-//! Status: all three run unconditionally since cubecl 0.11.0-pre.3.
-//!
-//! On cubecl-spirv 0.10 + Vulkan/RADV the two larger tests failed and
-//! were `#[ignore]`d, against an upstream cubecl-spirv bug rather than a
-//! yamc one: above ~544
-//! bytes of total thread-private state, cubecl-spirv silently demoted
-//! some `Function`-storage variables to a location that raced across
-//! threads, regardless of whether the cascade stack was held as
-//! `Array::new(16usize)`, two `Array::new(8usize)` halves, sixteen
-//! `CascadeSlot` struct locals, or 128 individual scalars. Only
-//! dropping below the threshold (`PHOTON_CASCADE_STACK_CAP = 8`)
-//! restored determinism, and CAP=8 is unacceptable for high-Z + high-E
-//! pair cascades, so the kernel kept CAP=16 and lived with the race.
-//!
-//! The pliron rewrite of the SPIR-V backend in cubecl 0.11.0-pre.3
-//! (zero-initialised arrays, SROA pass) removed it: re-tested
-//! 2026-09-13 on RADV STRIX_HALO / Mesa 26.0.3, the 50k-history run
-//! and the repeated identical-input launch are bit-identical across
-//! repeated runs. These tests are the regression guard for it.
+//! The two larger tests guard against thread-private state racing across
+//! threads. cubecl-spirv 0.10 on Vulkan/RADV does that: above ~544 bytes of
+//! total thread-private state it silently demotes some `Function`-storage
+//! variables to a location that races, however the cascade stack is held (one
+//! array, two halves, separate structs or individual scalars). Only
+//! `PHOTON_CASCADE_STACK_CAP = 8` stays below the threshold, and that is too
+//! small for high-Z + high-E pair cascades, so the kernel uses CAP=16 and
+//! relies on the SPIR-V backend of cubecl 0.11.0-pre.3 and later
+//! (zero-initialised arrays, SROA pass), which does not have the race.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

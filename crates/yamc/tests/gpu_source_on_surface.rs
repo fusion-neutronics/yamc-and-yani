@@ -4,7 +4,7 @@
 //! source particle at its birth point alone loses every one of them. The CPU
 //! locates a particle with no cell yet a birth step along its flight
 //! (`GeometryKind::find_cell_index_along`), so it starts in the cell it is
-//! heading into; the neutron and photon kernels now do the same.
+//! heading into; the neutron and photon kernels do the same.
 //!
 //! The model is a near-void slab split by the plane z = `zf` into two cells,
 //! with an isotropic point source on that plane. Half the particles head into

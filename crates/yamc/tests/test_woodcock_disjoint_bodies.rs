@@ -1,19 +1,19 @@
 //! Woodcock flights terminate at true vacuum exits.
 //!
-//! Delta tracking samples flights with no boundary checks, so before
-//! the fix a flight could tunnel through a vacuum boundary, cross
-//! out-of-geometry space, and land in a disjoint body that surface
-//! tracking could never reach: the modes disagreed on MEANS, the gap
-//! attenuated as exp(-sigma_maj*d), and the mesh scorer deposited
-//! into gap voxels. `woodcock_flight_exit` now checks each flight
-//! against the geometry's precomputed vacuum surfaces and kills at the
-//! first crossing whose far side is outside the defined geometry.
+//! Delta tracking samples flights with no boundary checks, so an unchecked
+//! flight could tunnel through a vacuum boundary, cross out-of-geometry space,
+//! and land in a disjoint body that surface tracking could never reach: the
+//! modes would disagree on MEANS, with a gap that attenuates as
+//! exp(-sigma_maj*d), and the mesh scorer would deposit into gap voxels.
+//! `woodcock_flight_exit` checks each flight against the geometry's precomputed
+//! vacuum surfaces and kills at the first crossing whose far side is outside
+//! the defined geometry.
 //!
 //! Coverage:
 //! - Repro matrix {woodcock, hybrid} x {track-length, collision}: gap
 //!   and body-B mesh bins exactly zero, in-body bins and totals match
 //!   surface tracking, the partial boundary bin is clipped correctly.
-//! - False-kill regression: a crossing of another body's infinite
+//! - No false kill: a crossing of another body's infinite
 //!   vacuum-plane EXTENSION (still inside the current body) must not
 //!   kill the flight.
 //! - Leak events: leaking woodcock flights die AT body A's boundary

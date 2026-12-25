@@ -1,8 +1,8 @@
 //! GPU device-fission-bank verification.
 //!
-//! The legacy GPU fission branch approximated the fission chain as
+//! The legacy GPU fission branch (bank OFF) approximates the fission chain as
 //! `weight *= nu_bar` followed by a hard `FISSION_WEIGHT_CAP = 1000` kill that
-//! truncated the chain, biasing the fission score LOW in multiplying materials
+//! truncates the chain, biasing the fission score LOW in multiplying materials
 //! (U235 fission-score GPU/CPU = 0.127 @ 35 cm, Pu239 0.124 @ 5 cm). The device
 //! fission bank follows the true chain: stochastically round nu_bar to N,
 //! continue one progeny, bank the other N-1, and transport them in subsequent
@@ -14,14 +14,13 @@
 //! tight), U235 r=5 cm (mildly reactive, bank stays ~1.0), Th232 r=5 cm (barely
 //! multiplies, ~1.0 both ways) -- scoring the fission rate, total flux, and a
 //! slowed-down (sub-MeV) group on both the CPU and the GPU, asserting:
-//!   - GPU(bank ON) fission-score / CPU recovers to ~1.0 (the bug fix),
+//!   - GPU(bank ON) fission-score / CPU is ~1.0,
 //!   - the legacy GPU(bank OFF) path is biased low where the chain multiplies,
-//!   - Th232 stays ~1.0 both ways (no regression).
+//!   - Th232 stays ~1.0 both ways.
 //!
-//! [`gpu_fission_bank_dramatic_pu239`] (`--ignored`) adds the issue's headline
-//! Pu239 r=5 cm case (legacy ~0.13, ~8x biased low); it is kept opt-in because
-//! the strongly-multiplying chain is expensive and its estimator converges
-//! slowly.
+//! [`gpu_fission_bank_dramatic_pu239`] (`--ignored`) adds the Pu239 r=5 cm
+//! case (legacy ~0.13, ~8x biased low); it is kept opt-in because the
+//! strongly-multiplying chain is expensive and its estimator converges slowly.
 //!
 //! Data: endf-b8.1 Arrow tables in the local yamc cache. Self-skips when
 //! the data or a Vulkan f64 GPU adapter is absent.
@@ -61,8 +60,7 @@ const MAX_STEPS: u32 = 20_000;
 /// scores the down-scattered / fission-progeny + moderated group in bin 0. A
 /// bare actinide metal sphere has no thermal flux (no moderator), so the
 /// fission-chain bias shows up in the slowed-down (sub-MeV) group rather than
-/// the thermal group -- this is the "every slowed-down group is low" channel
-/// the issue reports.
+/// the thermal group.
 const SLOWED_EV: f64 = 1.0e6;
 
 fn nuclide_path(nuclide: &str) -> String {
@@ -255,7 +253,7 @@ enum Mode {
     /// estimator converges tightly, so the bank-ON ratio must land within 5%
     /// of the CPU reference. The clean correctness proof.
     Tight,
-    /// Strongly multiplying (the issue's headline regime): the legacy path is
+    /// Strongly multiplying: the legacy path is
     /// dramatically biased low, and the bank recovers most of the gap. The
     /// heavy-tailed fission-chain estimator converges slowly, so the ON ratio
     /// is asserted with a variance-aware band (and must be >> the biased OFF
@@ -329,7 +327,7 @@ fn check_nuclide(nuclide: &str, r: f64, mode: Mode) {
             );
         }
         Mode::Dramatic => {
-            // The legacy path is severely biased low (the issue's ~0.13). The
+            // The legacy path is severely biased low (~0.13). The
             // bank must recover most of the ~8x deficit; the strongly-
             // multiplying chain's heavy tail makes the converged value noisy,
             // so assert a variance-aware band rather than a tight ~1.0.
@@ -397,18 +395,18 @@ fn require_data() -> bool {
     true
 }
 
-/// Core verification (fast, reliable): the fission bank fixes the biased-low
-/// chain on convergent sub-critical configurations.
+/// Core verification (fast, reliable): the fission bank follows the chain the
+/// legacy path biases low, on convergent sub-critical configurations.
 ///
 /// Bare actinide metal spheres go supercritical well below 35 cm (U235 critical
 /// radius ~8.5 cm), so a literal 35 cm fixed-source sphere has a divergent
 /// (non-converging) chain on BOTH backends and is not a valid sub-critical
-/// geometry. The bias scales with multiplication, so the SAME bug + recovery is
-/// exercised on convergent radii:
+/// geometry. The bias scales with multiplication, so the SAME bias + recovery
+/// is exercised on convergent radii:
 ///   - r=3 cm Pu239: the legacy cap already bites (OFF ~0.91); the bank recovers
 ///     to ~1.0 tightly -- the clean correctness proof.
 ///   - r=5 cm U235: mildly reactive (cap barely bites); the bank stays accurate.
-///   - r=5 cm Th232: barely multiplies; ~1.0 both ways (no regression).
+///   - r=5 cm Th232: barely multiplies; ~1.0 both ways.
 #[test]
 fn gpu_fission_bank_recovers_chain() {
     if !require_data() {
@@ -419,8 +417,8 @@ fn gpu_fission_bank_recovers_chain() {
     check_nuclide("Th232", 5.0, Mode::NoRegression);
 }
 
-/// The issue's headline regime (Pu239 r=5 cm: legacy ~0.13, ~8x biased low).
-/// Strongly multiplying, so the heavy-tailed fission-chain estimator converges
+/// The strongly multiplying regime (Pu239 r=5 cm: legacy ~0.13, ~8x biased
+/// low). The heavy-tailed fission-chain estimator converges
 /// slowly and the run is expensive (deep chains x many generations) -- kept as
 /// an opt-in `--ignored` test. The bank recovers from ~0.13 toward 1.0 (a
 /// several-fold improvement; exact landing is variance-limited at modest

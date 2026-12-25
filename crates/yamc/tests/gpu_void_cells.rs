@@ -1,10 +1,9 @@
 //! GPU void-cell (material-less region) parity with the CPU.
 //!
-//! The GPU used to reject any material-less cell (`VoidCellsUnsupported`).
 //! Void regions (gaps, vacuum vessel, plasma chamber) are common in fusion
-//! geometry, so this closes a real CPU-vs-GPU parity gap. A void cell maps to
-//! a synthetic all-zero "void material" slot: `sigma_t = 0` makes the
-//! distance-to-collision infinite, so the particle streams to the next
+//! geometry, so the GPU has to run material-less cells as the CPU does. A void
+//! cell maps to a synthetic all-zero "void material" slot: `sigma_t = 0` makes
+//! the distance-to-collision infinite, so the particle streams to the next
 //! surface with no interaction. Track-length flux still accrues over the
 //! traversed void segment; reaction-rate / total / heating tallies score 0
 //! (no material to react with).

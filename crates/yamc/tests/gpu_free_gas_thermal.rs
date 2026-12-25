@@ -1,33 +1,26 @@
-//! GPU free-gas thermal scattering regression test.
+//! GPU free-gas thermal scattering test.
 //!
-//! Pre-fix: the GPU kernel always treated the target nucleus as
-//! stationary in elastic scattering, regardless of how low the
-//! neutron's energy went. Below the free-gas threshold
-//! (`E < 400 · K_B · T`, ≈ 10 eV at 294 K), this is wrong: the
-//! target's thermal motion gives the neutron a chance to gain
-//! energy back, which prevents particles from piling up in the
-//! sub-thermal tail. Without it, GPU spectra below ~10 eV are
-//! systematically over-populated relative to CPU.
+//! Treating the target nucleus as stationary in elastic scattering is wrong
+//! below the free-gas threshold (`E < 400 · K_B · T`, ≈ 10 eV at 294 K): the
+//! target's thermal motion gives the neutron a chance to gain energy back,
+//! which prevents particles from piling up in the sub-thermal tail. Without it,
+//! GPU spectra below ~10 eV are systematically over-populated relative to CPU.
 //!
-//! Post-fix: the kernel samples a target velocity from the CXS
-//! Maxwell-Boltzmann distribution and runs full vector-based CM
-//! kinematics whenever a particle's energy drops below the
-//! threshold (and the target is heavier than the neutron). Above
-//! the threshold the closed-form A-mass kinematics is used,
-//! identical to the pre-fix behaviour, so high-energy GPU/CPU
-//! bit-equivalence is preserved.
+//! The kernel samples a target velocity from the CXS Maxwell-Boltzmann
+//! distribution and runs full vector-based CM kinematics whenever a particle's
+//! energy drops below the threshold (and the target is heavier than the
+//! neutron). Above the threshold the closed-form A-mass kinematics is used,
+//! which preserves high-energy GPU/CPU bit-equivalence.
 //!
 //! This test runs CPU and GPU on a Pb208 sphere and:
-//! 1. Asserts that running with a low-energy source (~1 eV, well
-//!    below the threshold) yields a non-degenerate energy
-//!    distribution -- pre-fix particles below threshold could only
-//!    lose energy elastically, so they accumulated at thermal
-//!    indefinitely. Post-fix the upscatter from thermal motion
-//!    keeps the spectrum near the source energy.
-//! 2. Confirms that running with a high-energy source (14 MeV)
-//!    above-threshold path still agrees with CPU -- free-gas
-//!    branch isn't taken at fast energies, so behaviour matches
-//!    the earlier elastic-angular regression test.
+//! 1. Asserts that running with a low-energy source (~1 eV, well below the
+//!    threshold) yields a non-degenerate energy distribution. With a stationary
+//!    target, particles below threshold can only lose energy elastically, so
+//!    they accumulate at thermal indefinitely; the upscatter from thermal
+//!    motion keeps the spectrum near the source energy.
+//! 2. Confirms that running with a high-energy source (14 MeV) agrees with CPU:
+//!    the free-gas branch isn't taken at fast energies, so the behaviour
+//!    matches the elastic-angular test.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

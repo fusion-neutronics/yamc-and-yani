@@ -112,8 +112,8 @@ pub struct GpuTransportInputs {
     /// per-(material, nuclide) `nuc_macro_total` / `nuc_partial_xs`. Linear
     /// interpolation along a material's own grid is invariant to the other
     /// materials' points, so this holds accuracy while bounding those buffers to
-    /// one material's grid (RAM). A single-material problem has one grid at base
-    /// 0 (its union == the global union), byte-identical to the old shared grid.
+    /// one material's grid (RAM). A single-material problem has one grid at
+    /// base 0 (its union == the global union).
     pub fine_log_energy_grid: Vec<f64>,
     /// Packed `[n_materials × FINE_META_COLS]` per-material fine-grid descriptor. Columns (see
     /// `COL_FINE_*`): base into `fine_log_energy_grid` (== per-material aggregate-XS row base),
@@ -226,16 +226,16 @@ pub struct GpuTransportInputs {
     /// `xs_inelastic_per_mt_sparse` and located by the SAME `permt_meta`
     /// row (identical `value_offset` / `i_start` / `n_stored`). Stored over each
     /// slot's nonzero-XS range; outside that range the kernel uses the dense
-    /// default `1.0` (matching the old dense `yield_per_mt`, which was `1.0`
-    /// wherever XS was zero), so the yield interpolation stays bit-identical even
-    /// at a threshold bracket where one endpoint is below threshold.
+    /// default `1.0`, so the yield interpolation is bit-identical to a dense
+    /// table's even at a threshold bracket where one endpoint is below
+    /// threshold.
     pub yield_per_mt_sparse: Vec<f64>,
     /// Per-MT tabulated angular distribution buffers, all flat
     /// across `[n_materials × MT_INELASTIC_COUNT × ...]`. See
     /// `yamc_gpu::neutron::xs::GpuNuclideXs` for the per-material
     /// shapes; this struct concatenates them across materials in
-    /// `cell_to_material` order. Used by the kernel's slice-B
-    /// inelastic angular sampling.
+    /// `cell_to_material` order. Used by the kernel's inelastic angular
+    /// sampling.
     pub angle_n_energies: Vec<u32>,
     /// CSR base: global ae-row where (slab, MT) slot's incident-energy rows
     /// start in the tight `angle_energy_grid` / `n_mu` / `interp` arrays. Length `n_slabs *
@@ -250,13 +250,12 @@ pub struct GpuTransportInputs {
     pub angle_mu: Vec<f64>,
     pub angle_cdf: Vec<f64>,
     /// Per-point PDF values matching `angle_mu` / `angle_cdf`,
-    /// concatenated tight across all mu-points (no fixed per-axis stride).
-    /// Phase-1a plumbing -- kernel doesn't consume yet; Phase-1b
-    /// wires up the quadratic LinLin CDF inversion that mirrors
+    /// concatenated tight across all mu-points (no fixed per-axis stride). Read
+    /// by the quadratic LinLin CDF inversion that mirrors
     /// `reaction_product::TabulatedAngleDistribution::sample`.
     pub angle_pdf: Vec<f64>,
     pub angle_interp: Vec<u32>,
-    /// Per-MT outgoing-energy distribution buffers (slice C). See
+    /// Per-MT outgoing-energy distribution buffers. See
     /// `yamc_gpu::neutron::xs::GpuNuclideXs` for the per-material
     /// shapes; this struct concatenates them across materials.
     /// `eout_kind` selects between the closed-form Q-value formula
@@ -280,7 +279,7 @@ pub struct GpuTransportInputs {
     pub eout_cdf: Vec<f64>,
     pub eout_interp: Vec<u32>,
     pub eout_n_discrete: Vec<u32>,
-    /// Per-MT correlated angle-energy buffers (slice D). Used when
+    /// Per-MT correlated angle-energy buffers. Used when
     /// `eout_kind == EOUT_KIND_CORRELATED` for that slot. See
     /// `yamc_gpu::neutron::xs::GpuNuclideXs` for the per-material
     /// shapes; this struct concatenates them across materials.
@@ -1656,9 +1655,8 @@ fn translate_materials(
         // _NUC_BASE) BEFORE appending: the grid base (== this material's
         // aggregate-XS row base) is the current concatenated fine length, and the
         // nuc base is the running per-slab element base into `nuc_macro_total`.
-        // A single-material problem's union == the global union, so its lone fine
-        // grid sits at base 0 and every index reduces to the old shared grid
-        // (bit-identical).
+        // A single-material problem's union == the global union, so its lone
+        // fine grid sits at base 0.
         // A material's thermal tables are read for its temperature; ones read
         // for another (the temperature changed after `read_nuclear_data`)
         // would scatter by the wrong table, so they are refused here, as the
@@ -2485,8 +2483,8 @@ pub fn sample_initial_particles_for_chunk(
 mod tests {
     //! Validation-only tests. Exercising the full `translate_for_gpu`
     //! end-to-end requires real ENDF arrow data (loaded via
-    //! `crate::Config::set_cross_section`) and is left to the dispatch
-    //! PR (step 5), where it's natural to assert against the CPU path.
+    //! `crate::Config::set_cross_section`) and is left to the GPU integration
+    //! tests, which assert against the CPU path.
     //! The tests below build deliberately invalid `Model`s and check
     //! that the right rejection variant fires.
 
@@ -2508,10 +2506,10 @@ mod tests {
         // macro), a renamed vector (`xs_elastic` -> `xs_elastic_per_material`),
         // and two per-material scalars (`target_mass`, `fission_watt_a` ->
         // `fission_a_per_material`). (The per-MT inelastic distributions like
-        // `angle_mu` are no longer appended here -- they moved to per-(material,
-        // nuclide) slabs, appended by `append_per_nuclide_inelastic`.)
+        // `angle_mu` live in per-(material, nuclide) slabs, appended by
+        // `append_per_nuclide_inelastic`, not here.)
         //
-        // URR is keyed per SLAB now: each material carries one
+        // URR is keyed per SLAB: each material carries one
         // `urr_meta` row per nuclide, and the per-slab CSR bases come from those
         // rows' `N_ENERGIES` / `N_CDF`. `a` has one URR slab (2 energy points, 2
         // cdf bands => 4 cdf cells), `b` one URR slab (1 energy point, 2 bands).
@@ -2690,7 +2688,7 @@ mod tests {
     fn accepts_use_decay_photons() {
         // N1S is supported on GPU via the coupled dispatch (decay-photon
         // emission + parent-nuclide tally binning). The neutron-translate path
-        // no longer rejects it; the full decay tables are built later in
+        // accepts it; the full decay tables are built later in
         // `run_on_gpu_coupled`.
         let mut model = empty_model(vec![point_neutron_source()]);
         model.transport_secondary_photons = true;

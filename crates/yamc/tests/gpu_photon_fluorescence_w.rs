@@ -265,14 +265,13 @@ fn gpu_photon_fluorescence_w_matches_cpu() {
     );
 }
 
-/// Regression for the GPU+LED fluorescence gate.
-/// Atomic relaxation is independent of the electron treatment, but the GPU
-/// translate step used to skip the atomic-relaxation / Doppler packs unless TTB
-/// was selected, so under LED (`ElectronTreatment::Local`) the GPU emitted no
-/// fluorescence at all -- the W K-alpha peak vanished on the GPU while the CPU
-/// kept it. This runs the same tungsten check under LED and requires the GPU
-/// K-alpha peak to be present and to match the CPU. Before the fix the GPU
-/// K-alpha band is ~0 (assertion fails); after, it matches the CPU.
+/// Atomic relaxation is independent of the electron treatment, so the GPU must
+/// emit fluorescence under LED (`ElectronTreatment::Local`) too. A translate
+/// step that builds the atomic-relaxation / Doppler packs only for TTB would
+/// lose the W K-alpha peak on the GPU under LED while the CPU keeps it. This
+/// runs the same tungsten check under LED and requires the GPU K-alpha peak to
+/// be present and to match the CPU. Without the packs the GPU K-alpha band is
+/// ~0.
 #[test]
 fn gpu_photon_fluorescence_w_led_matches_cpu() {
     use yamc::model::ElectronTreatment;
@@ -309,8 +308,8 @@ fn gpu_photon_fluorescence_w_led_matches_cpu() {
          (GPU continuum 20-45 keV = {continuum:.4e})"
     );
 
-    // Core regression: under LED the GPU must still emit the K-alpha line (it
-    // was zero before the atomic-relaxation pack gate was removed).
+    // Under LED the GPU must still emit the K-alpha line (it is zero when the
+    // atomic-relaxation pack is built for TTB only).
     assert!(
         gpu_kalpha > 0.0,
         "GPU+LED: no flux in the W K-alpha band (55-62 keV) -- atomic-relaxation \

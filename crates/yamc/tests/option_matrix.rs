@@ -355,8 +355,8 @@ mod gpu_guards {
     }
 
     fn err_string(m: &mut Model) -> String {
-        // Rejection guards short-circuit before dispatch; the count/seed here
-        // match what the guard models previously carried (N_PER_BATCH, 42).
+        // Rejection guards short-circuit before dispatch, so the count/seed
+        // here only have to be valid.
         let settings = TransportSettings {
             total_particles: Some(N_PER_BATCH),
             seed: 42,
@@ -370,13 +370,11 @@ mod gpu_guards {
 
     // NOTE: there is intentionally no `gpu_rejects_survival_biasing` guard.
     // Survival biasing (implicit capture + weight-cutoff Russian roulette) is
-    // now SUPPORTED on the GPU neutron kernel; the dispatch
-    // accepts a `VarianceReduction::SurvivalBiasing` entry rather than
-    // rejecting it (see `run_on_gpu_with_device`). The GPU-vs-CPU agreement of
-    // the survival-biasing path is covered positively by
-    // `gpu_cpu_comparison_matrix` (its `survival: bool` sweep), so the old
-    // rejection guard was removed as obsolete rather than left asserting a
-    // behaviour the kernel no longer has.
+    // SUPPORTED on the GPU neutron kernel; the dispatch accepts a
+    // `VarianceReduction::SurvivalBiasing` entry (see
+    // `run_on_gpu_with_device`). The GPU-vs-CPU agreement of the
+    // survival-biasing path is covered positively by
+    // `gpu_cpu_comparison_matrix` (its `survival: bool` sweep).
 
     /// Coupled neutron->photon transport IS supported on GPU now (the two-pass
     /// kernel + device bank; end-to-end GPU-vs-CPU coverage lives in
@@ -656,9 +654,9 @@ mod gpu_guards {
             .map(|t| t.get_mean().iter().sum())
             .collect();
 
-        // Verify the match. Every neutron channel now matches within the
-        // band (absorption is routed through the tabulated MT-27 score path
-        // instead of the derived σ_a).
+        // Verify the match. Every neutron channel matches within the band
+        // (absorption is routed through the tabulated MT-27 score path instead
+        // of the derived σ_a).
         compare_gpu_cpu(
             "CSG / neutron / track-length / analog",
             NEUTRON_SCORES,
@@ -915,7 +913,7 @@ mod gpu_guards {
     /// GPU collision-estimator cell (neutron). Companion to
     /// `gpu_neutron_full_score_cross`: same CSG / neutron / analog
     /// slice, but every tally uses `Estimator::Collision`. The GPU
-    /// kernel now scores `weight × score_xs / Σ_t` once per real
+    /// kernel scores `weight × score_xs / Σ_t` once per real
     /// collision (the per-tally `is_collision` flag in the tally pack
     /// gates the per-step track-length block off). This compares the
     /// GPU collision tallies against the CPU collision estimator (NOT

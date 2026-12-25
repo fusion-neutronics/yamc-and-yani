@@ -165,8 +165,7 @@ fn same_label(wanted: &BTreeSet<String>, label: &str) -> bool {
 /// `energy.arrow` come as the spans of those labels' batches; every other
 /// section is fetched whole, since none of them has a temperature axis. Without
 /// an index, or with no `wanted` (every temperature), both are fetched whole,
-/// which is what data published before the index existed looks like and is not
-/// an error.
+/// which is not an error: published data may carry no index.
 ///
 /// An error is a request the index cannot serve: labels the nuclide's
 /// temperature list carries but no batch is published at, which is a broken

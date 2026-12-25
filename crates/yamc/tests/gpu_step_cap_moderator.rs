@@ -1,22 +1,20 @@
-//! GPU vs CPU integral-flux regression for a strong, near-pure scatterer.
+//! GPU vs CPU integral flux for a strong, near-pure scatterer.
 //!
 //! The CPU transport loop runs every history to completion (it ignores
 //! `gpu_max_steps_per_particle` entirely). The GPU kernel cannot loop
 //! unbounded, so it caps each history at `gpu_max_steps_per_particle` steps.
-//! When that cap was 1000, a 14.06 MeV neutron in a 35 cm pure-H2 sphere
-//! -- which undergoes many hundreds of elastic collisions before leaking
-//! (H2 barely absorbs) -- got truncated mid-history on the GPU. Its
-//! remaining track length was never scored, so the GPU integral flux came
-//! out ~10% LOW (ratio ~0.90) while the CPU was unaffected.
+//! A cap of 1000 is too low: a 14.06 MeV neutron in a 35 cm pure-H2 sphere --
+//! which undergoes many hundreds of elastic collisions before leaking (H2
+//! barely absorbs) -- is truncated mid-history on the GPU. Its remaining track
+//! length is never scored, so the GPU integral flux comes out ~10% LOW (ratio
+//! ~0.90) while the CPU is unaffected.
 //!
-//! The fix raises the default cap to 100000 (the loop still exits the
-//! instant a particle leaks or is absorbed, so it is free for fast cases).
-//! This test pins the behaviour: with the default cap the GPU/CPU flux
-//! ratio must be within statistical noise. The historical 1000-step cap is
-//! also exercised: a binding cap is now an error rather than a warning,
-//! because the under-counted flux it produces
-//! is not a valid answer, so that case asserts the refusal instead of the
-//! ~10% deficit it used to document.
+//! The default cap is therefore 100000 (the loop still exits the instant a
+//! particle leaks or is absorbed, so it is free for fast cases). This test pins
+//! the behaviour: with the default cap the GPU/CPU flux ratio must be within
+//! statistical noise. A 1000-step cap is also exercised: a binding cap is an
+//! error rather than a warning, because the under-counted flux it produces is
+//! not a valid answer, so that case asserts the refusal.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
@@ -142,12 +140,12 @@ fn gpu_h2_low_step_cap_is_refused() {
     }
     // The CPU ignores the cap (runs to completion). The GPU honours it, and
     // at 1000 steps a 14 MeV neutron in 35 cm of H2 is still scattering, so
-    // histories truncate and the flux would come out ~10% LOW. That used to
-    // be a stderr warning gated on `verbose.summary`; a `verbose=[]` run
-    // returned the deficit in silence. It is an error now, raised at the
-    // first launch that truncates, so the under-counted flux is never
-    // returned at all. If the GPU ever stops truncating H2 at 1000 (e.g. the
-    // cap semantics change) this test should be revisited.
+    // histories truncate and the flux would come out ~10% LOW. That is an
+    // error, raised at the first launch that truncates, so the under-counted
+    // flux is never returned at all: a warning gated on `verbose.summary` would
+    // let a `verbose=[]` run return the deficit in silence. If the GPU ever
+    // stops truncating H2 at 1000 (e.g. the cap semantics change) this test
+    // should be revisited.
     match gpu_run(1_000) {
         Err(yamc::gpu::GpuDispatchError::HistoriesTruncated {
             truncated,

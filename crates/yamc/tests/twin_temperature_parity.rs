@@ -1,13 +1,13 @@
 //! The production CPU and the GPU kernel's CPU twin must transport a material at
 //! the temperature its label says.
 //!
-//! `Material::temperature_k` was set once in `Material::new` and never updated by
-//! `set_temperature`, so the production CPU handed 294 K to
-//! `sample_free_gas_elastic` for every material. The GPU side parsed the label
-//! itself (`yamc_gpu::neutron::xs::extract::parse_temperature_k`) and got it
-//! right, so the two backends ran different physics on any material away from
-//! 294 K. Nothing caught it because every parity test in the tree runs at 294 K,
-//! where the stale value happens to be correct.
+//! `Material::temperature_k` must follow `set_temperature`: a value set once in
+//! `Material::new` would hand 294 K to `sample_free_gas_elastic` for every
+//! material on the production CPU. The GPU side parses the label itself
+//! (`yamc_gpu::neutron::xs::extract::parse_temperature_k`), so the two backends
+//! would run different physics on any material away from 294 K. A parity test
+//! at 294 K cannot catch that, because the stale value happens to be correct
+//! there.
 //!
 //! The twin needs no GPU, so this runs in CI.
 //!
@@ -154,9 +154,9 @@ fn twin_and_cpu_agree_on_a_hot_material() {
          {COLD}K {r_cold:.4} (cpu {cpu_cold:.5e}); hot/cold on the CPU {hot_vs_cold:.4}"
     );
 
-    // The bound only has to exclude a backend running the wrong temperature. With
-    // the bug present the CPU sampled targets at 294 K while the twin sampled at
-    // 900 K, which is a 3.1x error in kT, far outside this.
+    // The bound only has to exclude a backend running the wrong temperature. A
+    // CPU sampling targets at 294 K while the twin samples at 900 K is a 3.1x
+    // error in kT, far outside this.
     assert!(
         (0.96..=1.04).contains(&r_cold),
         "at {COLD} K twin/CPU flux is {r_cold:.4}, outside [0.96, 1.04]"

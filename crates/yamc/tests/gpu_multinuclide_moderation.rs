@@ -1,4 +1,4 @@
-//! GPU multi-nuclide moderation regression test.
+//! GPU multi-nuclide moderation test.
 //!
 //! A kernel that used a single density-weighted *average* target mass per
 //! material for elastic scattering would average the light nucleus (large

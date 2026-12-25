@@ -1,26 +1,24 @@
-//! GPU discrete-level inelastic Q-value regression test.
+//! GPU discrete-level inelastic Q-value test.
 //!
 //! Light nuclides with strong discrete two-body inelastic scattering
 //! (C12, Al27, ...) carry their outgoing energy as a closed-form
 //! `LevelInelastic` distribution: the kernel computes
 //! `E_cm = (A/(A+1))^2 * (E - (A+1)/A*|Q|)` from the per-MT Q-value.
 //!
-//! Pre-fix bug: `extract_material_xs` density-weighted each MT slot's
-//! Q-value by the cross section at the TOP of the energy grid. Discrete-
-//! level inelastic cross sections (MT 51..=90) peak near threshold and
-//! fall to zero well below the grid maximum, so that weight was zero and
-//! the slot's Q collapsed to 0. With Q = 0 the closed form loses its
-//! threshold term, `E_cm = (A/(A+1))^2 * E`, and the neutron keeps almost
-//! all its energy on every discrete-level inelastic collision. The flux
-//! spectrum hardened and leaked out of the sphere -> integral flux ~13%
-//! low on C12 (and similar on N14 / O16 / Al27 / Si28).
-//!
-//! Post-fix: the Q weight is the PEAK cross section over the grid, which
-//! is nonzero for every channel, so each slot keeps its correct Q.
+//! `extract_material_xs` density-weights each MT slot's Q-value by the PEAK
+//! cross section over the grid, which is nonzero for every channel, so each
+//! slot keeps its correct Q. Weighting by the cross section at the TOP of the
+//! energy grid would not: discrete-level inelastic cross sections (MT 51..=90)
+//! peak near threshold and fall to zero well below the grid maximum, so that
+//! weight is zero and the slot's Q collapses to 0. With Q = 0 the closed form
+//! loses its threshold term, `E_cm = (A/(A+1))^2 * E`, and the neutron keeps
+//! almost all its energy on every discrete-level inelastic collision. The flux
+//! spectrum hardens and leaks out of the sphere -> integral flux ~13% low on
+//! C12 (and similar on N14 / O16 / Al27 / Si28).
 //!
 //! This test runs CPU and GPU on a 35 cm C12 and Al27 sphere with a
 //! 14.06 MeV source and asserts the integrated flux ratio is within 3%.
-//! Pre-fix C12 was ~0.87; post-fix it is ~1.00.
+//! C12 is ~1.00 with the peak weight and ~0.87 with the top-of-grid one.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

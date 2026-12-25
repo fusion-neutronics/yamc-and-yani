@@ -1,4 +1,4 @@
-//! GPU-vs-CPU regression test for Compton-ionization fluorescence.
+//! GPU-vs-CPU test for Compton-ionization fluorescence.
 //!
 //! An iron sphere is irradiated by a 1.25 MeV photon point source. At that
 //! energy incoherent (Compton) scattering dominates and photoelectric
@@ -9,9 +9,9 @@
 //! tally, well above the smooth Compton down-scatter continuum around it.
 //!
 //! The CPU photon transport banks this Compton-ionization fluorescence
-//! (crates/yamc/src/transport/photon.rs). Before the matching GPU change the
-//! GPU Compton branch sampled the recoil but never relaxed the ionized shell,
-//! so the GPU K-line was ~30% low versus the CPU. This test pins the fix:
+//! (crates/yamc/src/transport/photon.rs). A GPU Compton branch that samples the
+//! recoil but never relaxes the ionized shell reads ~30% low on the K-line
+//! versus the CPU. This test pins that:
 //! - the K-line is a clear peak above the local continuum on BOTH backends;
 //! - the GPU and CPU K-line-band flux agree within a tight band. Without the
 //!   GPU relaxation cascade the K-line-band ratio drops to ~0.70 (measured),

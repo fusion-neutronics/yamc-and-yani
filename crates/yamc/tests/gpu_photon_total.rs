@@ -2,17 +2,16 @@
 //!
 //! `ReactionRate(MT=TOTAL)` is a particle-agnostic total interaction
 //! rate. On the photon path it must mean the photon total macroscopic XS
-//! (Σ_total,photon · flux). The GPU
-//! routes it through the photon kernel's `SCORE_TOTAL` fast path (which
-//! already uses the photon total XS). The CPU previously routed *all*
-//! `ReactionRate(mt)` through the NEUTRON `macro_xs_by_mt` table -- a
-//! category error for a photon, scoring ~0 on the track-length estimator.
-//! The fix makes the CPU score the photon total XS for `MT=TOTAL` on the
-//! photon path, in both the track-length and collision estimators.
+//! (Σ_total,photon · flux). The GPU routes it through the photon kernel's
+//! `SCORE_TOTAL` fast path (which uses the photon total XS). The CPU scores the
+//! photon total XS for `MT=TOTAL` on the photon path too, in both the
+//! track-length and collision estimators. Routing it through the NEUTRON
+//! `macro_xs_by_mt` table would be a category error for a photon, scoring ~0 on
+//! the track-length estimator.
 //!
 //! This test asserts:
-//!   1. Photon `total` (track-length AND collision) now MATCHES the GPU
-//!      within the usual photon agreement band (was 0 vs ~4.3).
+//!   1. Photon `total` (track-length AND collision) MATCHES the GPU
+//!      within the usual photon agreement band.
 //!   2. A specific neutron MT (102 = (n,gamma)) on a photon tally is
 //!      REJECTED on the GPU (clear error) and scores 0 on the CPU.
 //!
@@ -120,9 +119,9 @@ fn build_photon_total_model(estimator: Estimator) -> (Model, Arc<Tally>, Transpo
     (model, tally, settings)
 }
 
-/// Photon `total` (MT=1) must now match the GPU on BOTH estimators. Before
-/// the fix the CPU track-length value was ~0 (neutron MT-1 table at a photon
-/// energy) while the GPU was ~4.3.
+/// Photon `total` (MT=1) must match the GPU on BOTH estimators. Reading the
+/// neutron MT-1 table at a photon energy would give a CPU track-length value of
+/// ~0 while the GPU is ~4.3.
 #[test]
 fn gpu_photon_total_matches_cpu() {
     if yamc_gpu::GpuContext::new().is_err() {
@@ -223,12 +222,11 @@ fn specific_neutron_mt_on_photon_rejected_gpu_zero_cpu() {
     }
 }
 
-/// CPU-only guard: a NEUTRON `ReactionRate(MT=TOTAL)` is unchanged by the
-/// fix (still the neutron total macroscopic XS, MT 1). The fix only
-/// special-cases the photon path; the neutron path is untouched. We assert
-/// the neutron total equals the neutron total cross section integral (it is
+/// CPU-only guard: a NEUTRON `ReactionRate(MT=TOTAL)` is the neutron total
+/// macroscopic XS (MT 1); only the photon path is special-cased. We assert the
+/// neutron total equals the neutron total cross section integral (it is
 /// strictly positive and well above the elastic-only floor), which would be
-/// zero if the photon special-case had leaked into the neutron path.
+/// zero if the photon special-case leaked into the neutron path.
 #[test]
 fn neutron_total_reaction_rate_unchanged() {
     let sphere = Surface {

@@ -206,9 +206,9 @@ pub(crate) const DEGVR_TAU_TARGET: f64 = 7.0;
 /// did not grow with depth as `tau / 7` does. `max(5, tau / 7)` cost 1.18 times
 /// the best `N` of each model on average (1.7 at worst) and `max(2, tau / 7)`
 /// 1.39 (3.0). The gain came from the 3D models and the slabs at optical depths
-/// of 10.5 and 21.5, where the earlier rule gave `N` of 2 to 3.2; at 32.5 the
-/// new rule cost 8% more. A floor of 4 did as well in the slabs but worse in
-/// 3D (1.41 against 1.19).
+/// of 10.5 and 21.5, where `max(2, tau / 7)` gave `N` of 2 to 3.2; at 32.5
+/// `max(5, tau / 7)` cost 8% more. A floor of 4 did as well in the slabs but
+/// worse in 3D (1.41 against 1.19).
 ///
 /// The floor assumes the default per-pass relative error of 10%, which the
 /// extrapolation multiplies by up to `N - 1`. Part of the small-`N` production
@@ -1682,7 +1682,7 @@ impl WeightWindowBounds {
             ));
         }
         for (i, (&lo, &hi)) in self.lower_bounds.iter().zip(&self.upper_bounds).enumerate() {
-            // A NaN window used to pass and act as no window at all.
+            // A NaN window would otherwise pass and act as no window at all.
             if !lo.is_finite() || !hi.is_finite() {
                 return Err(format!(
                     "WeightWindowBounds bounds must be finite: lower {lo}, upper {hi} at index {i}"
@@ -2375,7 +2375,7 @@ impl WeightWindowGeneratorDeGVR {
     /// passes' noise by about `N`; the window of a voxel the passes resolved
     /// stays almost as it was. The error is
     /// `sqrt(r_F^2 + (N - 1)^2 / sum of the weights)`. A voxel without both
-    /// fluxes gets 0 (no window) and a NaN error, as before.
+    /// fluxes gets 0 (no window) and a NaN error.
     pub fn extrapolate_smoothed(
         &self,
         fiducial: &[f64],
@@ -3903,9 +3903,8 @@ mod tests {
         assert_eq!(lobe.share, LOBE_MAX_SHARE);
     }
 
-    /// Windows saved with lobes before they carried a share are refused,
-    /// naming the missing column, not read with lobes it would have to make
-    /// up.
+    /// Windows saved with lobes but no share are refused, naming the missing
+    /// column, not read with lobes it would have to make up.
     #[cfg(feature = "arrow")]
     #[test]
     fn lobes_saved_without_a_share_are_refused() {

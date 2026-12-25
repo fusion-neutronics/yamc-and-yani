@@ -1,14 +1,12 @@
 //! The per-nuclide fission-yield rows of the GPU kernel, on a fissile pair that is
 //! in the CI fixture set.
 //!
-//! `gpu_mixed_fissile_yield.rs` is the original guard for that fix: in a
-//! multi-nuclide material the kernel selected the struck nuclide but took
-//! `nu_bar` and the delayed fraction `beta` from the material's
-//! fission-weighted averages, so a U238 fission was given U235's yield
-//! whenever U235 dominated `sigma_f`. It reaches U235 and U238 through
-//! `yamc_test_cache::nuclide`, and U238 is not a fixture (179 MB), so it
-//! has self-skipped on every CI run since it was written and the fix has been
-//! unguarded there.
+//! `gpu_mixed_fissile_yield.rs` guards the same rule: in a multi-nuclide
+//! material the kernel must take `nu_bar` and the delayed fraction `beta` from
+//! the struck nuclide, not from the material's fission-weighted averages, which
+//! would give a U238 fission U235's yield whenever U235 dominates `sigma_f`. It
+//! reaches U235 and U238 through `yamc_test_cache::nuclide`, and U238 is not a
+//! fixture (179 MB), so it self-skips on CI.
 //!
 //! What the extractor half of that test actually asserts is nuclide-agnostic:
 //! `extract_per_nuclide_inelastic` must give each row of the pool exactly the
@@ -16,13 +14,12 @@
 //! row can be carrying a material average. This runs that assertion on
 //! Th232 + U240, the two fissionables in the fixture set, so it runs in CI.
 //!
-//! The pair discriminates better than the original, as it happens: at
-//! 14.06 MeV Th232 reads nu_bar 3.9251 / beta 0.00764 against U240's 4.4705 /
-//! 0.00582, a 14% spread in the yield where U235 against U238 is 1%.
+//! The pair discriminates better than U235 / U238: at 14.06 MeV Th232 reads
+//! nu_bar 3.9251 / beta 0.00764 against U240's 4.4705 / 0.00582, a 14% spread
+//! in the yield where U235 against U238 is 1%.
 //!
-//! The U235 / U238 file stays as it is: it is the case the issue was filed on,
-//! it carries the GPU-against-CPU lockstep run this one does not, and on a box
-//! that has those two in the cache it still runs.
+//! The U235 / U238 file carries the GPU-against-CPU lockstep run this one does
+//! not, and runs on a machine that has those two in the cache.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
@@ -100,9 +97,8 @@ fn fixture_pair_per_nuclide_yield_matches_each_nuclides_own_fold() {
     }
 
     // Exact equality above cannot tell a correct pool from one where both rows
-    // happen to hold the same thing, which is precisely the bug: a shared
-    // material average would still equal each nuclide's own fold if the two
-    // nuclides agreed. They must not.
+    // happen to hold the same thing: a shared material average would still
+    // equal each nuclide's own fold if the two nuclides agreed. They must not.
     let at = |row: usize, e: f64| {
         let i = grid.iter().position(|&g| g >= e).unwrap();
         (pool.nu_bar[row * n + i], pool.beta_delayed[row * n + i])

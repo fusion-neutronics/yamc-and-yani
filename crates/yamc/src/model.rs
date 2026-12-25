@@ -369,7 +369,7 @@ pub struct TransportSettings {
     /// Default: None.
     pub max_runtime: Option<f64>,
     /// Nuclear-data uncertainty on every tally, by correlated replica weights
-    /// (see [`TransportDataUncertainty`]). `None` runs exactly as before.
+    /// (see [`TransportDataUncertainty`]). `None` adds no replica weights.
     /// Default: None.
     pub data_uncertainty: Option<TransportDataUncertainty>,
     /// The statistical checks every scored tally bin must pass before a run
@@ -1262,15 +1262,15 @@ impl Model {
     /// Refuse a model whose source puts particles outside every cell, before
     /// any transport.
     ///
-    /// A particle born outside the geometry is lost, so a source that misses
-    /// the geometry used to run until `max_lost_particles` was exceeded and
-    /// then stop with a message about vacuum boundaries. This samples
-    /// [`SOURCE_SITE_CHECKS`] source particles by strength, as transport
-    /// does, on a stream of their own (the transport's streams are
-    /// untouched), and refuses the model when more of them land in no cell
-    /// than `max_lost_particles` allows, naming the source, a site and the
-    /// geometry's extent. A run of that many particles would have stopped
-    /// on the same particles.
+    /// A particle born outside the geometry is lost, so a run whose source
+    /// misses the geometry would only stop once `max_lost_particles` was
+    /// exceeded, with a message about vacuum boundaries. This samples
+    /// [`SOURCE_SITE_CHECKS`] source particles by strength, as transport does,
+    /// on a stream of their own (the transport's streams are untouched), and
+    /// refuses the model when more of them land in no cell than
+    /// `max_lost_particles` allows, naming the source, a site and the
+    /// geometry's extent. A run of that many particles would have stopped on
+    /// the same particles.
     pub(crate) fn check_source_in_geometry(&self) -> Result<(), String> {
         if self.sources.is_empty() {
             return Ok(());
@@ -6185,9 +6185,8 @@ impl Model {
 
                 // Parallel execution per batch using fold to collect tracker state.
                 // Welford worker state is looked up per-thread from the outer-scoped
-                // `welford_workers` pool so it persists across batches (avoids the
-                // ~28 MB/worker per-batch reallocation cost that originally forced
-                // the separate single-fold path).
+                // `welford_workers` pool so it persists across batches, which
+                // avoids reallocating ~28 MB/worker per batch.
                 let welford_workers_ref = &welford_workers;
                 let majorant_ref = majorant.as_deref();
                 let photon_majorant_ref = photon_majorant.as_deref();
@@ -8368,7 +8367,7 @@ pub struct DeGVRReport {
     /// With an automatic grouping, the fine group edges each particle's flux
     /// was scored in by both passes, in `particles` order; the windows carry
     /// the merged groups as their `energy_bins`. Empty when the groups were
-    /// given (and when reading a report written before this was recorded).
+    /// given (and when reading a report that does not record them).
     #[serde(default)]
     pub fine_energy_bins: Vec<Option<Vec<f64>>>,
     /// Per particle, in `particles` order, the relative error of each window
@@ -8376,7 +8375,7 @@ pub struct DeGVRReport {
     /// `WeightWindowGeneratorDeGVR::extrapolation_relative_error`); NaN for a
     /// bin without a window. Saved windows keep their own particle's as a
     /// column of the Arrow file rather than in the JSON, so it is skipped
-    /// here; empty for windows saved before it was recorded.
+    /// here; empty for windows saved without it.
     #[serde(skip)]
     pub window_relative_error: Vec<Vec<f64>>,
     /// Per particle, in `particles` order, the factor the windows were scaled
@@ -9230,7 +9229,7 @@ const IMPORTANCE_CREDIT_MAX_RELATIVE_ERROR: f64 = 0.5;
 /// adapted mesh's probe's measuring from 9.7 s to 2.7 s and the generation's
 /// CPU time by a quarter, for the same figure of merit; a tally whose bins
 /// never get there (a 3,204-bin flux map of a labyrinth) is measured for the
-/// whole share as before.
+/// whole share.
 const IMPORTANCE_TALLY_MEAN_RELATIVE_ERROR: f64 = 0.2;
 
 /// The furthest an importance window may move from its reference window,
@@ -10128,8 +10127,8 @@ mod tests {
         assert!(!model.has_photons());
         assert!(model.required_elements().is_empty());
 
-        // Decay photons alone. This is the state Python forbids and Rust
-        // allows, and the one the predicate used to miss.
+        // Decay photons alone: the state Python forbids and Rust allows, which
+        // the predicate must not miss.
         model.use_decay_photons = true;
         assert!(model.has_photons());
         assert_eq!(model.required_elements(), vec!["Fe".to_string()]);

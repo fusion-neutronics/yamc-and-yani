@@ -1,20 +1,18 @@
-//! GPU-vs-CPU photon broomstick regression test -- the anisotropic-geometry,
-//! energy-binned guard that the sphere-based GPU tests structurally cannot
-//! provide.
+//! GPU-vs-CPU photon broomstick test -- the anisotropic-geometry, energy-binned
+//! guard that the sphere-based GPU tests structurally cannot provide.
 //!
-//! Three GPU photoelectric-deficit bugs passed every sphere-based test and were only
-//! visible in this configuration:
+//! Three GPU photoelectric-deficit errors pass every sphere-based test and are
+//! only visible in this configuration:
 //! - empty TTB tables (no bremsstrahlung source -> deep-tail bins zero),
 //! - energy-bin edge convention (discrete 1 MeV line on a group boundary
-//!   landed one bin high: top-bin ratio 0.011),
-//! - azimuth collapse from broken driver f64 sin/cos (every scattered photon
-//!   in the x-z plane: invisible under azimuthal symmetry, but scattered
-//!   flux in a thin cylinder fell to 0.66-0.90 of CPU).
+//!   landing one bin high: top-bin ratio 0.011),
+//! - azimuth collapse from broken driver f64 sin/cos (every scattered photon in
+//!   the x-z plane: invisible under azimuthal symmetry, but scattered flux in a
+//!   thin cylinder falls to 0.66-0.90 of CPU).
 //!
 //! A long thin cylinder breaks the azimuthal/spherical symmetry, and the
 //! log-spaced spectrum with the source line exactly on a bin edge pins the
-//! binning convention. Per-bin GPU/CPU bands here would have failed on all
-//! three bugs.
+//! binning convention. Per-bin GPU/CPU bands here fail on all three errors.
 //!
 //! Self-skips without an f64 adapter (CI stays green); run on a GPU box
 //! single-threaded via `cargo test-gpu`.

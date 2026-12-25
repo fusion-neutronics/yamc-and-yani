@@ -1,15 +1,12 @@
-//! Scale-up regression for the concentric-shell lost-particle bug.
+//! Concentric shells lose no particles, at scale.
 //!
-//! With the source inside a scattering MATERIAL cell bounded by
-//! transmission surfaces to further material shells, near-tangent
-//! boundary crossings used to mishandle the cell handoff and lose
-//! ~0.1% of particles -- enough to abort at the default
-//! max_lost_particles once particle counts exceeded ~1000. The
-//! existing 2-shell tests ran only 100 particles and never tripped it.
-//! This runs the original reproducer topology at 100k particles in all
-//! three tracking modes; completion (no lost-particle abort) is the
-//! assertion. Weight-window isosurfaces depend on this
-//! staying fixed.
+//! With the source inside a scattering MATERIAL cell bounded by transmission
+//! surfaces to further material shells, a near-tangent boundary crossing that
+//! mishandles the cell handoff loses ~0.1% of particles -- enough to abort at
+//! the default max_lost_particles once particle counts exceed ~1000, and too
+//! few to show at 100 particles. This runs such a topology at 100k particles in
+//! all three tracking modes; completion (no lost-particle abort) is the
+//! assertion. Weight-window isosurfaces depend on it.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -112,9 +109,8 @@ fn make_source() -> ParticleSource {
 
 #[test]
 fn nested_material_shells_lose_no_particles_at_scale() {
-    // 100k particles trips the historical ~0.1% loss rate hundreds of
-    // times over the default max_lost_particles=10; simulate_transport
-    // returning Ok IS the assertion.
+    // 100k particles trips a ~0.1% loss rate several times over the default
+    // max_lost_particles=10; simulate_transport returning Ok IS the assertion.
     let settings = TransportSettings {
         total_particles: Some(100_000),
         seed: 42,

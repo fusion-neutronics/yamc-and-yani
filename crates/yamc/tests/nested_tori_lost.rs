@@ -2,17 +2,16 @@
 //!
 //! Four nested z-tori of major radius 907.2 cm and minor radii 317.7 to
 //! 467.7 cm, iron between them and a vacuum boundary on the outermost,
-//! with 14.1 MeV neutrons born on the ring of the major radius. The ray-
-//! torus distance used to lose about 2% of these histories ("Surface
-//! crossed: unknown"), in every tracking mode: its quartic was solved
-//! in absolute units, where the coefficients span twelve decades, by a
-//! closed-form solver with absolute thresholds, and a particle that had
-//! just crossed a torus could read that crossing as a tiny positive
-//! root. 4000 histories expect about 80 losses at that rate, so a
-//! single loss now fails the test.
+//! with 14.1 MeV neutrons born on the ring of the major radius. A ray-torus
+//! distance that solves its quartic in absolute units, where the coefficients
+//! span twelve decades, by a closed-form solver with absolute thresholds, loses
+//! about 2% of these histories ("Surface crossed: unknown") in every tracking
+//! mode: a particle that has just crossed a torus can read that crossing as a
+//! tiny positive root. 4000 histories expect about 80 losses at that rate, so a
+//! single loss fails the test.
 //!
-//! The elliptical variant (axial minor radii 600 to 750 cm) lost a
-//! little more. The GPU kernel carries its own port of the torus
+//! The elliptical variant (axial minor radii 600 to 750 cm) loses a little more
+//! that way. The GPU kernel carries its own port of the torus
 //! distance, checked here too when built with `--features gpu` and an
 //! f64 GPU is present. Self-skips if the endf-b8.1 Fe56 fixture is
 //! absent.

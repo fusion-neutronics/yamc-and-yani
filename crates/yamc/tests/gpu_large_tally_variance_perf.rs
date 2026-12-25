@@ -164,9 +164,9 @@ fn energy_bins(n: usize) -> Vec<f64> {
 }
 
 /// ONE flux tally binned by cell and by energy: `n_cells * n_energy` flat bins
-/// in a single tally, which is how a per-cell spectrum is actually written (and
-/// what the issue measured). One tally keeps the per-history spill bound at
-/// `max_steps * n_tallies`, so the shape under test is the BIN count.
+/// in a single tally, which is how a per-cell spectrum is actually written. One
+/// tally keeps the per-history spill bound at `max_steps * n_tallies`, so the
+/// shape under test is the BIN count.
 fn tallies(cell_ids: &[u32], n_energy: usize) -> Vec<Arc<Tally>> {
     let mut t = Tally::new();
     t.filters

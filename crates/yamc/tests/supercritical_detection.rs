@@ -1,19 +1,19 @@
 //! A supercritical geometry handed to a fixed-source solver.
 //!
-//! yamc is fixed-source only. Before this guard, a supercritical model was
-//! never noticed: the fission chain multiplied per history, the per-history
-//! bank (an unbounded `Vec`) grew with it, and the run simply never finished --
-//! no error, no warning, no diagnostic. A bare 30 cm U235 sphere burned 5.5
-//! CPU-hours over 42 minutes on what should have been seconds of work.
+//! yamc is fixed-source only. In a supercritical model the fission chain
+//! multiplies per history and the per-history bank (an unbounded `Vec`) grows
+//! with it, so without a guard the run simply never finishes -- no error, no
+//! warning, no diagnostic. A bare 30 cm U235 sphere burns 5.5 CPU-hours over 42
+//! minutes on what should be seconds of work.
 //!
 //! Two ceilings turn that into a fast, named error: a live-bank ceiling checked
 //! at fission events (`FISSION_BANK_LIMIT_PER_HISTORY`) for a chain that
-//! explodes, and the per-history drain ceiling in `model.rs` -- which used to
-//! truncate silently -- for one that merely fails to die out. Both have to fire
-//! WITHOUT firing on a legitimately subcritical model, so both directions are
-//! asserted here. Bare U235 spheres at 19.1 g/cm3 (critical radius ~8.4 cm)
-//! split exactly where they should: 5, 7 and 8 cm run to completion, 8.5 cm and
-//! up are refused within a second or two.
+//! explodes, and the per-history drain ceiling in `model.rs` for one that
+//! merely fails to die out. Both have to fire WITHOUT firing on a legitimately
+//! subcritical model, so both directions are asserted here. Bare U235 spheres
+//! at 19.1 g/cm3 (critical radius ~8.4 cm) split exactly where they should: 5,
+//! 7 and 8 cm run to completion, 8.5 cm and up are refused within a second or
+//! two.
 //!
 //! Data: endf-b8.1 Arrow tables in the fixture cache. Self-skips when absent.
 //!
@@ -38,9 +38,8 @@ use yamc_source::source::{
 };
 use yamc_tallies::mesh::RegularRectangularMesh;
 
-/// The issue's reproducer: bare U235 metal at 19.1 g/cm3, 14.06 MeV point
-/// source at the centre, vacuum boundary. The bare-sphere critical radius at
-/// this density is about 8.4 cm.
+/// Bare U235 metal at 19.1 g/cm3, 14.06 MeV point source at the centre, vacuum
+/// boundary. The bare-sphere critical radius at this density is about 8.4 cm.
 const DENSITY: f64 = 19.1;
 const E_SOURCE: f64 = 14.06e6;
 
@@ -174,8 +173,8 @@ fn a_supercritical_sphere_is_reported_not_transported_forever() {
         return;
     }
     let start = std::time::Instant::now();
-    // 30 cm: the radius from the issue, ~3.5x the bare critical radius. 100
-    // histories there did not complete at all before the guard.
+    // 30 cm: ~3.5x the bare critical radius. Without the guard 100 histories
+    // there do not complete at all.
     let err = run(30.0, 100).expect_err("a 30 cm bare U235 sphere must be refused");
     let elapsed = start.elapsed();
 
@@ -192,7 +191,7 @@ fn a_supercritical_sphere_is_reported_not_transported_forever() {
         "the message must name the material, got: {err}"
     );
     // The point of the budget is that it fires within one history rather than
-    // after minutes; the pre-fix run of this model never terminated.
+    // after minutes; without it this model never terminates.
     assert!(
         elapsed.as_secs() < 60,
         "the runaway must be caught promptly, took {elapsed:?}"
@@ -200,9 +199,9 @@ fn a_supercritical_sphere_is_reported_not_transported_forever() {
 }
 
 /// A barely-supercritical sphere grows its chain too slowly to reach the live-bank
-/// ceiling, so it lands on the drain ceiling in `model.rs` instead. That used to
-/// be a silent `break` that discarded every still-queued particle: at 10 cm it
-/// truncated 42% of histories and biased the tallies low with no diagnostic at
+/// ceiling, so it lands on the drain ceiling in `model.rs` instead. A silent
+/// `break` there would discard every still-queued particle: at 10 cm that
+/// truncates 42% of histories and biases the tallies low with no diagnostic at
 /// all. It must abort, and say why.
 #[test]
 fn a_barely_supercritical_sphere_is_not_silently_truncated() {
@@ -247,15 +246,15 @@ fn a_just_subcritical_sphere_runs_untouched() {
 /// Splitting windows must not make a subcritical sphere look critical.
 /// Each split copy starts a fission chain of its own, so a history of the 8 cm
 /// sphere under windows far below the source weight leads tens of thousands of
-/// particles. A fixed ceiling of 50,000 per history refused it as "at or above
-/// critical"; the ceiling is per lineage now.
+/// particles. A fixed ceiling of 50,000 per history would refuse it as "at or
+/// above critical", so the ceiling is per lineage.
 #[test]
 fn a_just_subcritical_sphere_under_splitting_windows_runs() {
     if !data_present() {
         return;
     }
     // About 7,000 split copies a history. One history is enough, as long as it
-    // leads more particles than the fixed ceiling allowed.
+    // leads more particles than a fixed 50,000 ceiling would allow.
     let c = run_windowed(8.0, 1, Some(6.7e-5))
         .expect("splitting windows must not refuse a subcritical sphere")
         .expect("a windowed run reports its counts");

@@ -235,7 +235,6 @@ mod tests {
             "MT=3 cross section should have nonzero values"
         );
     }
-    // Removed unused `use yamc::*;` (all required items referenced explicitly)
 
     #[test]
     fn test_new_material() {
@@ -799,12 +798,9 @@ mod tests {
 
     /// A temperature the file brackets is built from its two neighbours.
     ///
-    /// This used to assert the opposite, that a 300 K load fails. Its comment
-    /// said "only 294 is available", which was never true of this fixture:
-    /// Be9 carries 250, 294, 600, 900, 1200 and 2500, so 300 has always been
-    /// bracketed and the failure was the exact-match rule rather than missing
-    /// data. A failure here now means either that the bracket was not loaded
-    /// or that the blend was not built from it.
+    /// Be9 carries 250, 294, 600, 900, 1200 and 2500, so 300 is bracketed
+    /// though not published. A failure here means either that the bracket was
+    /// not loaded or that the blend was not built from it.
     #[test]
     fn test_intermediate_temperature_load_be9_300_blends_the_bracket() {
         yamc_nuclide::nuclide::clear_nuclide_cache();
@@ -836,9 +832,8 @@ mod tests {
 
     /// A temperature the file cannot bracket is still refused, with the list.
     ///
-    /// The half of the old test worth keeping. A failure means the out-of-range
-    /// rule became a silent clamp onto the nearest rung, which this
-    /// design deliberately does not do.
+    /// A failure means the out-of-range rule became a silent clamp onto the
+    /// nearest rung, which this design deliberately does not do.
     #[test]
     fn test_out_of_range_temperature_load_be9_3000() {
         yamc_nuclide::nuclide::clear_nuclide_cache();

@@ -1,14 +1,12 @@
-//! Regression guard for the elastic unification (CPU elastic routed
-//! through the shared `yamc_physics::gpu::flat::{elastic_mu_cm,
-//! free_gas_elastic}` samplers + a 32-bit PCG stream).
+//! Baseline guard for the CPU elastic path, which is routed through the shared
+//! `yamc_physics::gpu::flat::{elastic_mu_cm, free_gas_elastic}` samplers + a
+//! 32-bit PCG stream.
 //!
 //! Runs the production CPU neutron transport on single-isotope Cr52/Mn55/Mo98
 //! spheres + an SS316 sphere (14 MeV point source, 20 cm sphere) and asserts
-//! the integrated flux stays within 5% of the pre-refactor
-//! CPU baseline. This confirms routing
-//! elastic through the shared samplers preserves that result (the
-//! localizer for the GPU multi-isotope epithermal residual on
-//! alloys: a break here would mean the elastic orchestration is its cause). Prints the full spectrum with `--nocapture`.
+//! the integrated flux stays within 5% of a recorded CPU baseline. A break here
+//! would mean the elastic orchestration is the cause of the GPU multi-isotope
+//! epithermal residual on alloys. Prints the full spectrum with `--nocapture`.
 //! Self-skips when the cached isotope data is absent (e.g. CI).
 
 // Per-bin spectrum loops index `flux` and `edges` in lockstep; a range loop
@@ -144,9 +142,9 @@ fn report(name: &str, comp: &[(&str, f64)], density: f64, baseline_sum: f64) {
             frac * 100.0
         );
     }
-    // Pre-refactor CPU integrated flux. A 5% band is far
-    // above the ~0.15% Monte-Carlo noise at 400k histories but well below a
-    // real spectrum shift, so it catches a broken elastic orchestration.
+    // `baseline_sum` is a recorded CPU integrated flux. A 5% band is far above
+    // the ~0.15% Monte-Carlo noise at 400k histories but well below a real
+    // spectrum shift, so it catches a broken elastic orchestration.
     let ratio = total_c / baseline_sum;
     assert!(
         (0.95..=1.05).contains(&ratio),

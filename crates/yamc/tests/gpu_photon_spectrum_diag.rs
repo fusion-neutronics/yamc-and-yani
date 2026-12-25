@@ -6,17 +6,15 @@
 //!   cargo test --release --test integration gpu_photon_spectrum_diag:: -- --nocapture --test-threads=1
 //!
 //! Both tests here assert nothing: they print tables for a person to read.
-//! They no longer carry `#[ignore]`, because the adapter guard each one opens
-//! with is already the right gate: they compare CPU against GPU, so without a
-//! GPU there is nothing to print, and with one there is a person looking. On a
-//! CI runner the guard skips them for free. `#[ignore]` on top of that only
-//! meant a developer on a GPU box had to know to pass `-- --ignored` to run
-//! the one thing these exist for.
+//! They carry no `#[ignore]`, because the adapter guard each one opens with is
+//! already the right gate: they compare CPU against GPU, so without a GPU there
+//! is nothing to print, and with one there is a person looking. On a CI runner
+//! the guard skips them for free.
 //!
-//! The command above lost `--features gpu` too, since that feature is in the
-//! default set now. It keeps `--test-threads=1`, which is not optional: the
-//! GPU tests share a process-global cubecl client and parallel launches
-//! corrupt results (see the `test-gpu` alias in `.cargo/config.toml`).
+//! The command above needs no `--features gpu`, since that feature is in the
+//! default set. It keeps `--test-threads=1`, which is not optional: the GPU
+//! tests share a process-global cubecl client and parallel launches corrupt
+//! results (see the `test-gpu` alias in `.cargo/config.toml`).
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

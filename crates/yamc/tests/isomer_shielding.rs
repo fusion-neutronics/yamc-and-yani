@@ -5,11 +5,10 @@
 //! energies, so it sees the flux the foil really has. The multigroup path
 //! folds the same list in the walk its capture total is collapsed with, so
 //! under the tallied flux itself on a fine grid it must give the transport
-//! path's answer. On a coarse
-//! group across the resonance it takes the list under whatever within-group
-//! weight the capture gets: the slowing-down shielding moves the split towards
-//! the foil's, where the old fold took every share flat and unshielded, and so
-//! gave the dilute split either way.
+//! path's answer. On a coarse group across the resonance it takes the list
+//! under whatever within-group weight the capture gets: the slowing-down
+//! shielding moves the split towards the foil's, where a fold that took every
+//! share flat and unshielded would give the dilute split either way.
 //!
 //! The capture list is synthetic and complete, In116 and In116_m1 both listed,
 //! with an isomer yield of 0.9 everywhere except across the resonance, where
