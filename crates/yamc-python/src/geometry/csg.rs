@@ -985,7 +985,7 @@ impl PyGeometry {
         let html = build_interactive_html(
             &geometry_json,
             "csg",
-            "",
+            None,
             &view_params,
             &cell_names,
             &material_names,

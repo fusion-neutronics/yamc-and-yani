@@ -1931,10 +1931,15 @@ impl PyModel {
             #[cfg(feature = "mesh")]
             yamc::geometry::backend::GeometryKind::Mesh(_) => None,
         };
+        let mesh_engine = if geometry_kind == "mesh" {
+            crate::ui::mesh_engine(py)?
+        } else {
+            None
+        };
         let html = build_interactive_html(
             &geometry_json,
             geometry_kind,
-            "",
+            mesh_engine.as_ref(),
             &view_params,
             &cell_names,
             &material_names,

@@ -11,13 +11,8 @@
 
 use std::collections::HashMap;
 
+use crate::mesh_engine::MeshEngine;
 use crate::viewer_html::{escape_js, parse_hex_color, PresampledGrid};
-
-#[cfg(feature = "mesh")]
-static YAMT_WASM_BYTES: &[u8] =
-    include_bytes!("../../../packages/yamc/python/yamc/_wasm/yamt_bg.wasm");
-#[cfg(feature = "mesh")]
-static YAMT_WASM_JS: &str = include_str!("../../../packages/yamc/python/yamc/_wasm/yamt.js");
 
 /// Mesh-tally viewer JS body -- helpers + DOM bindings + init logic.
 /// Lives in `tally_viewer.js` so it can be edited as real JavaScript;
@@ -81,6 +76,8 @@ pub struct ExtraValueSlices {
 pub fn build_interactive_tally_html(
     geometry_json: Option<&str>,
     geometry_kind: Option<&str>,
+    // Re-slices the outline of a mesh geometry.
+    mesh_engine: Option<&MeshEngine>,
     mesh: &MeshMeta,
     slices: &[EmbeddedSlice],
     extra_values: &[ExtraValueSlices],
@@ -190,44 +187,10 @@ pub fn build_interactive_tally_html(
         let kind = geometry_kind.unwrap_or("csg");
         let geo_literal = geo_json.to_string();
 
-        #[cfg(feature = "mesh")]
-        let wasm_part = if kind == "mesh" {
-            let wasm_b64 = base64::engine::general_purpose::STANDARD.encode(YAMT_WASM_BYTES);
-            let js_glue = YAMT_WASM_JS
-                .replace("export { initSync, __wbg_init as default };", "")
-                .replace("WasmMeshPlotter", "YamtWasmMeshPlotter")
-                .replace("export class", "class");
-            let js_glue = if let Some(start) = js_glue.find("async function __wbg_init(") {
-                let before = &js_glue[..start];
-                let rest = &js_glue[start..];
-                let mut depth = 0;
-                let mut end = rest.len();
-                for (i, ch) in rest.char_indices() {
-                    match ch {
-                        '{' => depth += 1,
-                        '}' => {
-                            depth -= 1;
-                            if depth == 0 {
-                                end = i + 1;
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                format!("{}{}", before, &rest[end..])
-            } else {
-                js_glue
-            };
-            format!(
-                "const YAMT_WASM_BASE64 = \"{}\";\n{}\nfunction yamtWasmInitSync(bytes) {{ initSync(bytes); }}\n",
-                wasm_b64, js_glue
-            )
-        } else {
-            String::new()
+        let wasm_part = match mesh_engine {
+            Some(engine) if kind == "mesh" => engine.script(),
+            _ => String::new(),
         };
-        #[cfg(not(feature = "mesh"))]
-        let wasm_part = String::new();
 
         (
             format!(
@@ -510,7 +473,7 @@ let state = {{
 
 // Helpers + DOM + init logic live in tally_viewer.js (an editable
 // JS file) and are inlined here. They depend on the consts above
-// and on {wasm_section}'s YAMT_WASM_BASE64 (mesh path).
+// and, for a mesh geometry, on the engine that follows.
 {wasm_section}
 {tally_viewer_js_body}
 init();

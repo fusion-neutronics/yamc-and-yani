@@ -455,7 +455,7 @@ impl WasmSimulation {
         Ok(yamc_plot::build_interactive_html(
             &geometry_json,
             "csg",
-            "",
+            None,
             &params,
             &cell_names,
             &material_names,
@@ -660,6 +660,7 @@ impl WasmSimulation {
         Ok(yamc_plot::build_interactive_tally_html(
             geometry_json.as_deref(),
             Some("csg"),
+            None,
             &mesh_meta,
             &embedded_slices,
             &extra_values,

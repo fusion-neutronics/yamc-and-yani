@@ -108,6 +108,7 @@ fn surface_table_arg_emits_the_js_constant() {
     let html = build_interactive_tally_html(
         Some("{\"cells\":[]}"),
         Some("csg"),
+        None,
         &mesh,
         &slices,
         &[],
@@ -145,6 +146,7 @@ fn surface_table_none_emits_empty_array() {
     let html = build_interactive_tally_html(
         None,
         None,
+        None,
         &mesh,
         &slices,
         &[],
@@ -175,6 +177,7 @@ fn an_auto_colorbar_label_follows_the_scaling_factor() {
     let mut params = make_params();
     params.colorbar_auto = true;
     let html = build_interactive_tally_html(
+        None,
         None,
         None,
         &mesh,

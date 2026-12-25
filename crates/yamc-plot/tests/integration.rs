@@ -13,6 +13,8 @@
 
 #[path = "browser_surface_eval.rs"]
 mod browser_surface_eval;
+#[path = "mesh_engine.rs"]
+mod mesh_engine;
 #[path = "surface_table.rs"]
 mod surface_table;
 #[path = "tally_html.rs"]

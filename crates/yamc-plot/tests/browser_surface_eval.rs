@@ -349,7 +349,7 @@ fn js_copies() -> Vec<(&'static str, String, bool)> {
     let html = build_interactive_html(
         "{\"cells\":[]}",
         "csg",
-        "",
+        None,
         &view_params(),
         &HashMap::new(),
         &HashMap::new(),
@@ -378,6 +378,7 @@ fn js_copies() -> Vec<(&'static str, String, bool)> {
     let tally = build_interactive_tally_html(
         Some("{\"cells\":[]}"),
         Some("csg"),
+        None,
         &mesh,
         &slices,
         &[],

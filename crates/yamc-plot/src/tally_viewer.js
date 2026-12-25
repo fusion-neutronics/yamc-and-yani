@@ -1308,6 +1308,9 @@ const RESAMPLE_NOTICE = UNSAMPLED_KINDS.length > 0
   ? 'This geometry has surface kinds the browser view cannot re-sample (' +
     UNSAMPLED_KINDS.join(', ') + '); ' +
     (PRESAMPLED_OUTLINE_B64 ? 'showing the pre-rendered outline only.' : 'geometry outlines are not drawn.')
+  : GEOMETRY_KIND === 'mesh' && typeof YAMT_WASM_BASE64 === 'undefined'
+  ? 'This page was made without the engine that re-slices a mesh; ' +
+    (PRESAMPLED_OUTLINE_B64 ? 'showing the pre-rendered outline only.' : 'geometry outlines are not drawn.')
   : '';
 
 

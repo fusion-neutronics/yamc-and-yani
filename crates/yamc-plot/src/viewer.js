@@ -1297,8 +1297,11 @@ function unsampledSurfaceKinds(cells) {
 // why ('' otherwise). Without an image the cells those surfaces bound are left
 // blank rather than drawn wrongly.
 const UNSAMPLED_KINDS = GEOMETRY_KIND === 'csg' ? unsampledSurfaceKinds(GEOMETRY_JSON.cells) : [];
+// The same holds for a mesh in a page made without the engine that slices it.
 const RESAMPLE_NOTICE = UNSAMPLED_KINDS.length > 0 && PRESAMPLED_B64
   ? 'This geometry has surface kinds the browser view cannot re-sample (' +
     UNSAMPLED_KINDS.join(', ') + '); showing the pre-rendered image.'
+  : GEOMETRY_KIND === 'mesh' && typeof YAMT_WASM_BASE64 === 'undefined'
+  ? 'This page was made without the engine that re-slices a mesh; showing the pre-rendered image.'
   : '';
 

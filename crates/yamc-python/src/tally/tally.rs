@@ -1389,6 +1389,7 @@ impl PyTally {
     #[pyo3(signature = (geometry=None, basis="xy", slice_coord=None, slices=None, score_index=0, energy_index=None, value=None, colorscale="Viridis", log_scale=true, outline="material", resolution=400000, axis_units="cm", contour_kwargs=None, title=None, colorbar_title=None, scaling_factor=1.0, font_size=18, show_colorbar=true))]
     pub fn plot(
         &self,
+        py: Python<'_>,
         geometry: Option<&Bound<'_, PyAny>>,
         basis: &str,
         slice_coord: Option<f64>,
@@ -1760,9 +1761,15 @@ impl PyTally {
             display_value: display_value.clone(),
         };
 
+        let mesh_engine = if geometry_kind == Some("mesh") {
+            crate::ui::mesh_engine(py)?
+        } else {
+            None
+        };
         let html = build_interactive_tally_html(
             geometry_json.as_deref(),
             geometry_kind,
+            mesh_engine.as_ref(),
             &mesh_meta,
             &embedded_slices,
             &extra_values,
