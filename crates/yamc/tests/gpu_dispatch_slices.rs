@@ -1,7 +1,7 @@
 //! A launch dispatched to the GPU in slices gives exactly the result of one
 //! dispatch.
 //!
-//! The launch chunk is no longer bounded by run time; instead each launch goes
+//! The launch chunk is not bounded by run time; each launch goes
 //! to the GPU in slices short enough for the driver's watchdog, sized from
 //! measured wall time. That is only sound if the slicing cannot change the
 //! answer, so this runs the same neutron and photon models in one dispatch per

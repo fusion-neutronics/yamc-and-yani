@@ -199,8 +199,8 @@ pub fn run_multi_cell_transport(
     // multi-nuclide materials.
     nuclide_select: &NuclideSelectInputs,
     // Device fission bank. Pass `FissionBankInputs::off()` (gate 0)
-    // to keep the fission branch on the legacy `weight *= nu_bar` + cap
-    // terminator (byte-identical to the pre-bank kernel); pass
+    // to keep the fission branch on the `weight *= nu_bar` + cap
+    // terminator; pass
     // `FissionBankInputs::on()` (gate 1) to branch the fission chain into the
     // device bank. When on, `photon_bank_capacity` slots back the SHARED bank
     // that also serves coupled photons.
@@ -278,7 +278,7 @@ pub fn run_multi_cell_transport(
     // material's own coarse grid, so their total length is the sum over slabs of
     // `MT_INELASTIC_COUNT × coarse_n[material]`. Single-material problems have
     // `coarse_meta == [0, coarse_len, 0]` and one coarse grid, so this reduces to
-    // the old `n_slab × MT_INELASTIC_COUNT × coarse_len` and stays bit-identical.
+    // `n_slab × MT_INELASTIC_COUNT × coarse_len`.
     assert_eq!(
         coarse_meta.len(),
         n_materials * COARSE_META_COLS as usize,
@@ -1196,7 +1196,7 @@ pub fn run_multi_cell_transport(
     // element f64 buffer mirroring `vr_h`. The kernel reads
     // `free_gas_threshold[0]` for its free-gas regime boundary. A buffer (not a
     // comptime arg) because cubecl comptime values must be `Hash` and `f64` is
-    // not. At the default 400.0 this is byte-identical to the old hardcode.
+    // not. The default is 400.0.
     let free_gas_threshold_slice = [free_gas_threshold];
     let free_gas_threshold_h =
         client.create_from_slice(bytemuck::cast_slice(&free_gas_threshold_slice));
@@ -2047,7 +2047,7 @@ mod tests {
         assert_eq!(meta[COL_TEMPERATURE_K as usize], 300.0);
         assert_eq!(meta[COL_FISSION_A as usize], 0.1);
         assert_eq!(meta[COL_FISSION_B as usize], 0.3);
-        // The URR-atom-density column is a dead slot now: it must
+        // The URR-atom-density column is a dead slot: it must
         // stay zero so the kernel never reads a stale per-material value.
         assert_eq!(meta[COL_URR_ATOM_DENSITY as usize], 0.0);
         assert_eq!(meta[cols + COL_TARGET_MASS as usize], 2.0);

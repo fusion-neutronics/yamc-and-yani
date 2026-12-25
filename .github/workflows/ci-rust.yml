@@ -234,17 +234,10 @@ jobs:
             cargo check -p yamc --no-default-features --features arrow,download --target "$t"
           done
 
-  # There is no `gpu_tests_compile` job any more. It existed because "the `gpu`
-  # feature's integration tests are compiled by no other job", which stopped
-  # being true when `gpu` joined yamc-python's default features: the workspace
-  # build, clippy and test steps above now compile them, on four runners rather
-  # than the one this job used. It type-checked only, because running them needs
-  # a Vulkan adapter; the ones that need an adapter still self-skip, and the ~9
-  # CPU twins that never needed one now actually run, which is what
-  # `twin_temperature_parity.rs` always claimed happened.
-  #
-  # The `rustup update stable` it did for cubecl's higher rust-version is
-  # already done by `build_and_test` above.
+  # The `gpu` feature's integration tests need no job of their own: `gpu` is in
+  # yamc-python's default features, so the workspace build, clippy and test steps
+  # above compile them. The ones that need a Vulkan adapter self-skip, and the ~9
+  # CPU twins that need none run.
 
   # The live origin must serve, for every library keyword, a latest.json whose
   # format_version this build reads, naming a manifest whose size and sha256
