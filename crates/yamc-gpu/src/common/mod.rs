@@ -11,6 +11,7 @@ pub mod particle;
 pub mod rng;
 pub mod tallies;
 
+#[cfg(not(target_os = "macos"))]
 pub mod lost_particles;
 #[cfg(not(target_os = "macos"))]
 pub mod particle_bank;
