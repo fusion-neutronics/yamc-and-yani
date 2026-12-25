@@ -144,7 +144,7 @@ fn bank_append_kernel(
     }
 }
 
-/// Result of [`run_bank_append`]: the post-launch counters and the bank
+/// Result of `run_bank_append`: the post-launch counters and the bank
 /// contents (slots `0..min(count, capacity)` are written; the rest are
 /// zero).
 #[derive(Debug, Clone)]

@@ -42,7 +42,7 @@
 //!      product `NONE`).
 //!
 //! Every draw threads the PCG-32 `state`, so the kernel and its
-//! [`sample_photon_kinematics_cpu`] twin agree bit-for-bit on the integer /
+//! `sample_photon_kinematics_cpu` twin agree bit-for-bit on the integer /
 //! discrete paths and to within a few ULPs where a `sqrt` is involved (the
 //! LinLin angle inversion and the continuous-tabular quadratic inversion).
 //! `gpu_photon_kinematics_matches_cpu` pins that on real hardware.
@@ -53,7 +53,6 @@
 //! the CPU's draw order; it does not reimplement any sampling math.
 //!
 //! [`sample_photon_kinematics`]: crate::photon::production_kinematics::sample_photon_kinematics()
-//! [`sample_photon_kinematics_cpu`]: crate::photon::production_kinematics::sample_photon_kinematics_cpu
 //! [`pick_energy_bracket`]: crate::common::sampling::energy_bracket::pick_energy_bracket()
 //! [`invert_angle_cdf`]: crate::common::sampling::angle_cdf_invert::invert_angle_cdf()
 //! [`sample_continuous_tabular_eout`]: crate::common::sampling::eout_continuous_tabular::sample_continuous_tabular_eout()

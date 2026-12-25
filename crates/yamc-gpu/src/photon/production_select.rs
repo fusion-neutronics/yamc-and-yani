@@ -151,7 +151,7 @@ pub fn sample_photon_product_cpu(
 
 /// The total weight of a material's photon products at the collision, and
 /// the last product carrying positive weight (the selection's fall-back): the
-/// first pass of [`sample_photon_product_cpu`].
+/// first pass of `sample_photon_product_cpu`.
 #[derive(CubeType)]
 pub struct ProductTotal {
     pub total: f64,
@@ -215,7 +215,7 @@ pub fn band_channel_factor(
 }
 
 /// `#[cube]` first pass of the photon-product selection (see
-/// [`sample_photon_product_cpu`]): the total of the material's product
+/// `sample_photon_product_cpu`): the total of the material's product
 /// weights at the collision and the last positive-weight product. Each
 /// weight is the rxn-xs * yield product linearly interpolated in the
 /// collision bracket `[idx_lo, idx_hi]` (factor `frac`), times, when a band
@@ -321,7 +321,7 @@ pub fn photon_product_total(
     ProductTotal { total, last_pos }
 }
 
-/// `#[cube]` photon-product selection walk: see [`sample_photon_product_cpu`]
+/// `#[cube]` photon-product selection walk: see `sample_photon_product_cpu`
 /// for the contract. `total` and `last_pos` are [`photon_product_total()`] of
 /// the same collision, computed once per collision rather than per photon.
 /// Takes `seed` by value and makes ONE [`draw_uniform()`] draw; returns the
@@ -598,7 +598,7 @@ pub fn sample_photon_count_cpu(photon_prod_g: f64, total_g: f64, seed: u64) -> u
     }
 }
 
-/// `#[cube]` photon-count sampler: see [`sample_photon_count_cpu`]. Takes
+/// `#[cube]` photon-count sampler: see `sample_photon_count_cpu`. Takes
 /// `seed` by value and makes ONE [`draw_uniform()`] draw; returns the photon
 /// count.
 #[cube]

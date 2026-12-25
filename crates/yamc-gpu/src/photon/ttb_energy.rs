@@ -83,7 +83,7 @@ pub fn run_ttb_photon_energy(ctx: &GpuContext, inputs: &[f64]) -> Vec<f64> {
 
 // ----------------------------- Tests -----------------------------
 
-/// The random state and photon stack after [`bank_ttb_photons`].
+/// The random state and photon stack after [`bank_ttb_photons()`].
 #[derive(CubeType)]
 pub struct TtbBanked {
     pub state: u64,

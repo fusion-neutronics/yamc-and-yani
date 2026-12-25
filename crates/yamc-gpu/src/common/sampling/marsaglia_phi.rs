@@ -13,7 +13,7 @@
 //! threads the PCG state through the variable number of draws, preserving the
 //! RNG stream exactly. Pure integer-PCG + f64 arithmetic apart from one
 //! `sqrt` per accepted attempt, so the `#[cube]` kernel matches the
-//! [`marsaglia_cos_sin_phi_cpu`] twin to a few ULPs (`gpu_marsaglia_phi_matches_cpu`).
+//! `marsaglia_cos_sin_phi_cpu` twin to a few ULPs (`gpu_marsaglia_phi_matches_cpu`).
 
 #[cfg(test)]
 use crate::common::pcg32::expand_seed;

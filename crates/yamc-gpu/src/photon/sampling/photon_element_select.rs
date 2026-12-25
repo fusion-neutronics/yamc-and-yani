@@ -12,7 +12,7 @@
 //! grid; the kernel interpolates it at the collision `(idx_lo, idx_hi, frac)`
 //! it already computed for the macroscopic XS slate, then runs the
 //! cumulative-sum walk. The walk is pure integer-PCG + f64 add/mul (no FMA, no
-//! transcendentals), so the kernel and the [`select_photon_element_cpu`] twin
+//! transcendentals), so the kernel and the `select_photon_element_cpu` twin
 //! agree bit-for-bit -- `gpu_photon_element_select_matches_cpu` pins that on
 //! real hardware.
 //!
