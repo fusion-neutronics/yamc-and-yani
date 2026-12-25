@@ -123,7 +123,11 @@ name = "mesh_shared_material_memory"
 required-features = ["mesh"]
 
 [features]
-default = ["arrow"]
+default = ["arrow", "activation"]
+# Runs that carry a shutdown dose, a transmutation tally or nuclear-data replicas.
+# The engine `Model.to_html()` embeds never asks for one and is built without
+# it, which leaves their solvers and covariance code out of every exported page.
+activation = []
 debug_xs = []
 debug_sampling = ["yamc-nuclide/debug_sampling"]
 debug_runtime = []

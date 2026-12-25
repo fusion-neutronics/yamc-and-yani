@@ -4,6 +4,10 @@
 
 use super::*;
 
+/// What a build without the `activation` feature answers to a run that needs it.
+const NO_ACTIVATION: &str = "this build has no shutdown dose, transmutation or nuclear-data \
+                             uncertainty: they need yamc's `activation` feature";
+
 impl Model {
     /// Internal generic transport loop - monomorphized for each tracker type.
     /// When T=NoOpTracker, all tracking calls optimize to nothing.
@@ -51,6 +55,16 @@ impl Model {
         self.last_weight_window_findings.clear();
         self.last_stop_reason = None;
         self.last_particles_run = 0;
+        // A constant `None` where the build leaves these out, so that nothing
+        // they reach is linked (see the `activation` feature).
+        let (staged, transmutation_tallies) = if cfg!(feature = "activation") {
+            (staged, transmutation_tallies)
+        } else {
+            if staged.is_some() || transmutation_tallies.is_some() {
+                return Err(NO_ACTIVATION.to_string());
+            }
+            (None, None)
+        };
         let (dose_plan, dose_options, mut dose_out, cell_source) = match staged {
             None => (None, None, None, None),
             Some(StagedRun::ShutdownDose { plan, options, out }) => {
@@ -115,7 +129,12 @@ impl Model {
 
         // Nuclear-data replica weights: refuse what they do not carry yet, and
         // load covariance before the tables are prepared from the same data.
-        if let Some(data) = &settings.data_uncertainty {
+        if settings.data_uncertainty.is_some() && !cfg!(feature = "activation") {
+            return Err(NO_ACTIVATION.to_string());
+        }
+        if cfg!(feature = "activation")
+            && let Some(data) = &settings.data_uncertainty
+        {
             self.validate_data_uncertainty(
                 data,
                 transmutation_tallies.is_some(),
@@ -218,22 +237,26 @@ impl Model {
         // photon data moves nothing, so its run needs no draws.
         let cell_replicas = cell_source.and_then(|c| c.replicas());
         let replica_ctx = match (&settings.data_uncertainty, cell_replicas) {
-            (Some(data), _) => Some(crate::transport::replica::ReplicaContext::new(
-                self.geometry.materials(),
-                // A transmutation's replicas are its own tally's; the model's
-                // tallies are scored at nominal alongside (see
-                // `validate_data_uncertainty`).
-                if transmutation_tallies.is_some() {
-                    &[]
-                } else {
-                    &self.tallies
-                },
-                transmutation_tallies.as_deref(),
-                data.replicas,
-                data.seed,
-            )?),
-            (None, Some(r)) => Some(crate::transport::replica::ReplicaContext::photons(r)),
-            (None, None) => None,
+            (Some(data), _) if cfg!(feature = "activation") => {
+                Some(crate::transport::replica::ReplicaContext::new(
+                    self.geometry.materials(),
+                    // A transmutation's replicas are its own tally's; the model's
+                    // tallies are scored at nominal alongside (see
+                    // `validate_data_uncertainty`).
+                    if transmutation_tallies.is_some() {
+                        &[]
+                    } else {
+                        &self.tallies
+                    },
+                    transmutation_tallies.as_deref(),
+                    data.replicas,
+                    data.seed,
+                )?)
+            }
+            (None, Some(r)) if cfg!(feature = "activation") => {
+                Some(crate::transport::replica::ReplicaContext::photons(r))
+            }
+            _ => None,
         };
 
         // Clear any accumulation left over from a previous run.
@@ -304,7 +327,7 @@ impl Model {
         // A shutdown dose run's classes, over every radionuclide the N1S
         // data can stamp on a decay photon.
         let dose = match (dose_plan, &dose_options) {
-            (Some(plan), Some(options)) => Some(plan.setup(
+            (Some(plan), Some(options)) if cfg!(feature = "activation") => Some(plan.setup(
                 &nuclide_registry,
                 &decay_photon_nuclide_data,
                 &tallies,
