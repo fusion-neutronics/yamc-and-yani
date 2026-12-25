@@ -4,7 +4,7 @@
 //
 // Open http://localhost:8000/ to use the published data, or
 // http://localhost:8000/?data=/fixtures/ to read the repository's test fixtures instead
-// (offline, and what verify.mjs does). The fixtures are core's
+// (offline, and what verify.mjs does). The fixtures are in
 // crates/yamc/tests, filled by `python3 scripts/fetch_test_fixtures.py` at the repository root;
 // set YAMC_FIXTURES to point elsewhere. Anything not there is looked for in
 // .fixtures/, which `node scripts/fetch-fixtures.mjs` fills (with the
@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 
 const DIST = fileURLToPath(new URL("./dist/", import.meta.url));
 export const FIXTURES = resolve(process.env.YAMC_FIXTURES || fileURLToPath(new URL("../../crates/yamc/tests/", import.meta.url)));
-// What scripts/fetch-fixtures.mjs downloads, read after FIXTURES: core's
+// What scripts/fetch-fixtures.mjs downloads, read after FIXTURES: the repository's
 // fixtures carry no photon data for H or O.
 export const FETCHED_FIXTURES = fileURLToPath(new URL("./.fixtures/", import.meta.url));
 

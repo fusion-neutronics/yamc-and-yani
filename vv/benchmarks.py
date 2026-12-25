@@ -1,5 +1,5 @@
 """The benchmarks this V&V runs against, pinned to one tag of
-fusion-neutronics/yamc-and-yani-verification-and-validation.
+fusion-energy/yamc-and-yani-verification-and-validation.
 
 That repository holds the specs, the reference records, the measurements and
 the ``vv`` package. All of them come from the same checkout at :data:`TAG`, so
@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 TAG = "0.6.0"
-URL = "https://github.com/fusion-neutronics/yamc-and-yani-verification-and-validation"
+URL = "https://github.com/fusion-energy/yamc-and-yani-verification-and-validation"
 HERE = Path(__file__).resolve().parent
 
 

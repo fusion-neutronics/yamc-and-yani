@@ -7,13 +7,13 @@ It supports constructive solid and mesh-based geometries, coupled neutron-photon
 transmutation, shutdown dose rate analysis, CAD geometry import, flexible tallies, and
 convenient post-processing, all accessible through a Python API.
 
-Its sister code [YANI](https://fusion-neutronics.github.io/yamc-and-yani/yani/) (Yet Another
+Its sister code [YANI](https://fusion-energy.github.io/yamc-and-yani/yani/) (Yet Another
 Nuclide Inventory) is the inventory solver behind YAMC's transmutation, also available on its own
 (`pip install yani`) for activation and depletion from a spectrum you already have.
 
 !!! tip "Try it without installing anything"
 
-    [**yamc online**](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/)
+    [**yamc online**](https://fusion-energy.github.io/yamc-and-yani/yamc-online/)
     runs yamc in your browser: pick an example, edit it and run it. It is the
     same API as `pip install yamc` and the same Rust transport engine compiled
     to WebAssembly, and nothing is uploaded. [Run in your browser](gallery/online.md)
@@ -37,7 +37,7 @@ The sections below are in the same order as the menu.
 - [Why YAMC](why_yamc.md): what it does well, and where to read more about each
 - [Installation](installation.md): install with `pip`, no compilation step
 - [Quick start](quick_start.md): a minimal simulation end to end
-- [Try it online](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/): run yamc in your
+- [Try it online](https://fusion-energy.github.io/yamc-and-yani/yamc-online/): run yamc in your
   browser, nothing to install. [Run in your browser](gallery/online.md) lists the examples it opens.
 - [Usage guide](usage_guide.md): how each part of the code works, one feature per page. Each page
   covers every option the feature takes (defaults, units, when to change it, the errors to expect)
@@ -64,12 +64,12 @@ The sections below are in the same order as the menu.
   collisions through coupled neutron-photon transport, variance reduction, tallies and statistics
   to transmutation coupling, shutdown dose and nuclear-data uncertainty, with references
 - [Python API](api.md): the type-annotated reference, generated from the package's stubs
-- [Download as PDF](https://fusion-neutronics.github.io/yamc-and-yani/yamc/yamc-documentation.pdf):
+- [Download as PDF](https://fusion-energy.github.io/yamc-and-yani/yamc/yamc-documentation.pdf):
   all of the above as one document
 
 ## Getting help
 
 - **Questions** about installing or using yamc, or about a result: ask on
-  [GitHub Discussions](https://github.com/fusion-neutronics/yamc-and-yani/discussions).
-- **Bugs and feature requests**: [raise an issue](https://github.com/fusion-neutronics/yamc-and-yani/issues).
+  [GitHub Discussions](https://github.com/fusion-energy/yamc-and-yani/discussions).
+- **Bugs and feature requests**: [raise an issue](https://github.com/fusion-energy/yamc-and-yani/issues).
   For a bug, include a short script that reproduces it and the version you ran.

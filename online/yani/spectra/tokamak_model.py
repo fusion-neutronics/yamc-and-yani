@@ -59,7 +59,7 @@ at the torus surfaces ("Surface crossed: unknown" with the particle on the
 surface), and the rectangular section loses none and runs faster.
 
 Source. ``yamc.sources.tokamak_source`` with that shape, in H mode, with the
-profile parameters of core's examples/python/tokamak_plasma_source.py (after
+profile parameters of examples/python/tokamak_plasma_source.py (after
 Fausser et al. 2012), a Shafranov shift of 44.789 cm and 50:50 D-T fuel. Each
 history is one neutron; ``source_rate`` turns that into neutrons per second.
 """
@@ -119,7 +119,7 @@ ROOM_K = 294.0
 MAGNET_K = 250.0
 
 # The plasma, as ``yamc.sources.tokamak_source`` takes it: lengths in cm,
-# densities in m^-3, temperatures in eV. The profiles are those of core's
+# densities in m^-3, temperatures in eV. The profiles are those of
 # examples/python/tokamak_plasma_source.py, an EU DEMO H-mode plasma after
 # C. Fausser et al., Fusion Eng. Des. 87 (2012) 787; the shape is BL2015's.
 # The Shafranov shift is 44.789 cm: the example's 0.44789 is the same shift in

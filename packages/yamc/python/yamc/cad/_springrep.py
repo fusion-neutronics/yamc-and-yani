@@ -27,9 +27,6 @@ _DEFAULT_ANGULAR_TOLERANCE = 0.2
 # SpringrepModel.mesh). Off only to compare against.
 _PRESERVE_FACE_VOLUMES = True
 
-# Where the CAD options yamc cannot honour yet are tracked.
-_TRACKING = "https://github.com/fusion-neutronics/yamc-and-yani/issues/205"
-
 
 class MeshFidelityError(ValueError):
     """The surface mesh deviates grossly from the CAD it was meshed from."""

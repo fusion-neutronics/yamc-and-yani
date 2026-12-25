@@ -677,7 +677,7 @@ def test_simulate_transport_gpu_production_scores():
 def test_simulate_transport_gpu_accepts_neutron_particle_filter():
     """`particle="neutron"` on a Tally adds a `ParticleType(Neutron)`
     filter. The kernel is neutron-only so it should validate clean.
-    The yamc-verification sphere notebook adds this filter to every
+    The verification sphere model adds this filter to every
     tally -- this test guards against the dispatch regressing into
     rejecting it."""
     sphere = yamc.Sphere(radius=10.0, boundary='vacuum')
@@ -735,8 +735,8 @@ def test_simulate_transport_gpu_fission_no_longer_terminates_silently():
     (b) the dispatch happily plumbs `xs_fission` / `nu_bar` (zero
         everywhere for Fe56) through without panicking.
     A nuclide-specific actinide test would require additional Arrow
-    data; the slice-G smoke is best done from yamc-verification's
-    sphere notebook on Ac225 (where we can compare GPU vs CPU)."""
+    data; the slice-G smoke is best done from the
+    verification sphere model on Ac225 (where we can compare GPU vs CPU)."""
     sphere = yamc.Sphere(radius=10.0, boundary='vacuum')
     material = yamc.Material(
         composition={'Fe56': 1.0}, density=7.8, temperature=294,
@@ -817,7 +817,7 @@ def test_simulate_transport_gpu_accepts_arbitrary_energy_bins():
 
 def test_simulate_transport_gpu_vitamin_j_175_runs():
     """Slice F: VITAMIN-J-175 is the standard energy structure for
-    yamc-verification. It's strongly non-uniform; pre-slice-F the
+    verification. It's strongly non-uniform; pre-slice-F the
     dispatch would reject it. After slice F it just works."""
     sphere = yamc.Sphere(radius=10.0, boundary='vacuum')
     material = yamc.Material(

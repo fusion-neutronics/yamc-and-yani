@@ -5,7 +5,7 @@ x86_64 and ARM (aarch64), Windows on x64 and macOS on Apple silicon. Anywhere el
 from source (see [Install the development version](#install-the-development-version)).
 
 To try it first with nothing installed,
-[yamc online](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/)
+[yamc online](https://fusion-energy.github.io/yamc-and-yani/yamc-online/)
 runs it in your browser.
 
 ## Standard Installation (Recommended)
@@ -50,20 +50,20 @@ pip install yamc
 `pip install yamc` gives the latest release. The unreleased changes on the main branch build from source, which needs a [Rust toolchain](https://rustup.rs/), version 1.99 or newer (`rustup update` brings an existing one up to date):
 
 ```bash
-pip install "yamc @ git+https://github.com/fusion-neutronics/yamc-and-yani.git#subdirectory=packages/yamc"
+pip install "yamc @ git+https://github.com/fusion-energy/yamc-and-yani.git#subdirectory=packages/yamc"
 ```
 
 To work on the code, clone the repository and install it in editable mode instead. Changes to the Python files take effect straight away; after changing Rust code, run the install again to rebuild:
 
 ```bash
-git clone https://github.com/fusion-neutronics/yamc-and-yani.git
+git clone https://github.com/fusion-energy/yamc-and-yani.git
 cd yamc-and-yani
 pip install -e packages/yamc
 ```
 
 ### Check which build is installed
 
-`yamc.__version__` is the installed `yamc` version. `yamc.__commit__` is the full git hash of the core commit the extension was built from, and `yamc.__commit_dirty__` is `True` if tracked files differed from that commit when it was built. Both are `None` for a build made outside a git checkout.
+`yamc.__version__` is the installed `yamc` version. `yamc.__commit__` is the full git hash of the commit the extension was built from, and `yamc.__commit_dirty__` is `True` if tracked files differed from that commit when it was built. Both are `None` for a build made outside a git checkout.
 
 ```bash
 python -c "import yamc; print(yamc.__version__, yamc.__commit__, yamc.__commit_dirty__)"
@@ -137,10 +137,10 @@ source $HOME/.cargo/env
 Then build `yamc` from source, with the `mpi` feature switched on. `MATURIN_PEP517_ARGS` passes the flag to maturin, which builds the wheel for pip:
 
 ```bash
-MATURIN_PEP517_ARGS="--features mpi" pip install "yamc @ git+https://github.com/fusion-neutronics/yamc-and-yani.git#subdirectory=packages/yamc"
+MATURIN_PEP517_ARGS="--features mpi" pip install "yamc @ git+https://github.com/fusion-energy/yamc-and-yani.git#subdirectory=packages/yamc"
 ```
 
-This builds the main branch. To build a release instead, put its tag after `yamc-and-yani.git@`, as in `git+https://github.com/fusion-neutronics/yamc-and-yani.git@<tag>#subdirectory=packages/yamc`. The repository's [tags](https://github.com/fusion-neutronics/yamc-and-yani/tags) are named after the versions they release. A build from source reports version `0.0.0.dev0`; `yamc.__commit__` gives the commit it was built from (see [Check which build is installed](#check-which-build-is-installed)).
+This builds the main branch. To build a release instead, put its tag after `yamc-and-yani.git@`, as in `git+https://github.com/fusion-energy/yamc-and-yani.git@<tag>#subdirectory=packages/yamc`. The repository's [tags](https://github.com/fusion-energy/yamc-and-yani/tags) are named after the versions they release. A build from source reports version `0.0.0.dev0`; `yamc.__commit__` gives the commit it was built from (see [Check which build is installed](#check-which-build-is-installed)).
 
 ### Verify MPI Installation
 
@@ -191,7 +191,7 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 
 # Build yamc from source with MPI
 RUN MATURIN_PEP517_ARGS="--features mpi" pip3 install \
-    "yamc @ git+https://github.com/fusion-neutronics/yamc-and-yani.git#subdirectory=packages/yamc"
+    "yamc @ git+https://github.com/fusion-energy/yamc-and-yani.git#subdirectory=packages/yamc"
 
 # The container runs as root, and OpenMPI refuses to start as root without these
 ENV OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1
@@ -226,7 +226,7 @@ python3 -m venv ~/.venvs/yamc-mpi
 source ~/.venvs/yamc-mpi/bin/activate
 
 # Build yamc with MPI
-MATURIN_PEP517_ARGS="--features mpi" pip install "yamc @ git+https://github.com/fusion-neutronics/yamc-and-yani.git#subdirectory=packages/yamc"
+MATURIN_PEP517_ARGS="--features mpi" pip install "yamc @ git+https://github.com/fusion-energy/yamc-and-yani.git#subdirectory=packages/yamc"
 
 # Test installation
 mpirun -np 4 python -c "import yamc; print(f'Rank {yamc.parallel.mpi_rank()}')"

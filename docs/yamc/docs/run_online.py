@@ -19,7 +19,7 @@ import json
 import re
 from pathlib import Path
 
-URL = "https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/"
+URL = "https://fusion-energy.github.io/yamc-and-yani/yamc-online/"
 EXAMPLES = Path(__file__).resolve().parents[3] / "online" / "yamc" / "examples"
 MARKER = re.compile(r"^<!-- run-online: (\w+) -->$", re.MULTILINE)
 
