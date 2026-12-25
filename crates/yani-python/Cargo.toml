@@ -51,13 +51,8 @@ yamc-materials = { path = "../yamc-materials", features = ["download", "arrow"] 
 yamc-source = { path = "../yamc-source" }
 yamc-particle = { path = "../yamc-particle" }
 yani = { path = "../yani" }
-# Data generation: the whole reason a yani user never types `import endf`.
-yani-convert = { path = "../yani-convert" }
 # The `converter` stamp every converted folder records (`BuildIdentity`).
 nuclear-data-schema = { path = "../nuclear-data-schema" }
-# Cross sections for the reaction-rate collapse. The transport sections are
-# deliberately not built here: an activation run never reads them.
-yamc-convert = { path = "../yamc-convert" }
 yani-transmute = { path = "../yani-transmute", features = ["arrow", "download"] }
 yani-decay = { path = "../yani-decay" }
 yamc-units = { path = "../yamc-units" }
@@ -69,6 +64,11 @@ radiological-material-clearance-finder = "0.2.2"
 # through the TLS client and runs NJOY, neither of which a Pyodide build has.
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
 nuclear-data-build = { path = "../nuclear-data-build" }
+# Data generation: the whole reason a yani user never types `import endf`. Also
+# native only: a page has no evaluated files to convert, and the tables the
+# photon converter carries are 2.5 MB of every visitor's download.
+yani-convert = { path = "../yani-convert" }
+yamc-convert = { path = "../yamc-convert" }
 
 [features]
 default = ["download-tls"]

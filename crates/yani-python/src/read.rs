@@ -25,6 +25,7 @@ use yamc_nuclide::load_scope::{LoadScope, SectionScope};
 /// Validate evaluated photonuclear Arrow tables against their preserved ENDF.
 /// Returns the nuclide identity, MTs, per-MT energy-point counts and preserved
 /// (MF, MT) section keys. Does not invoke neutron or photoatomic transport.
+#[cfg(not(target_os = "emscripten"))]
 #[gen_stub_pyfunction]
 #[pyfunction]
 pub fn read_photonuclear_from_arrow(py: Python, path: &str) -> PyResult<Py<PyAny>> {

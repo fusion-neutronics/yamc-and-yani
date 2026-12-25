@@ -51,6 +51,9 @@ opens that example; the yamc docs' "Run it online" buttons are such links.
   materials fit.
 - **`Model.to_html()` needs an installed yamc.** The page it writes carries the
   simulation engine, which is left out of the browser's download.
+- **No data conversion.** The `convert_*` functions, `radionuclide_production` and
+  `read_photonuclear_from_arrow` are left out of the browser's download, like
+  `generate_library` and `download_library`.
 - **Nuclear data is downloaded per nuclide.** Light nuclides are mostly well
   under a megabyte, though oxygen-16 is 3.5 MB; heavy ones such as lead,
   tungsten or iron are 4 to 21 MB each. The first run also fetches the
