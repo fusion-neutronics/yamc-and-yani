@@ -24,7 +24,7 @@ use yamm::volume::{mesh_volume, VolumeInput};
 /// indices `>= num_boundary_vertices` reference `interior_uv_vertices`. The
 /// caller evaluates UV -> 3D on the OCC surface itself.
 #[gen_stub_pyclass]
-#[pyclass(module = "yamc._core")]
+#[pyclass(name = "_SceneFaceOutput", module = "yamc._core")]
 pub struct SceneFaceOutput {
     #[pyo3(get)]
     pub face_id: u64,
@@ -92,7 +92,7 @@ fn parse_mode(mode: &str) -> PyResult<MeshMode> {
 /// global pool when ``threads`` is ``None`` (the default).
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (faces, tolerance=0.01, angular_tolerance=0.3, threads=None))]
+#[pyo3(name = "_mesh_faces_scene_resolved", signature = (faces, tolerance=0.01, angular_tolerance=0.3, threads=None))]
 pub fn mesh_faces_scene_resolved(
     py: Python<'_>,
     faces: Vec<PreFace>,
@@ -158,7 +158,7 @@ pub fn mesh_faces_scene_resolved(
 /// ``threads`` is ``None`` (the default).
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (boundary_vertices, boundary_triangles, target_edge_length, threads=None))]
+#[pyo3(name = "_mesh_volume_rs", signature = (boundary_vertices, boundary_triangles, target_edge_length, threads=None))]
 pub fn mesh_volume_rs(
     py: Python<'_>,
     boundary_vertices: Vec<[f64; 3]>,
@@ -185,6 +185,7 @@ pub fn mesh_volume_rs(
 /// input triangle each output triangle takes its surface from.
 #[gen_stub_pyfunction]
 #[pyfunction]
+#[pyo3(name = "_refine_tet_boundary")]
 pub fn refine_tet_boundary(
     py: Python<'_>,
     vertices: Vec<[f64; 3]>,
@@ -248,7 +249,7 @@ type ConformSolid = (Vec<usize>, Vec<[usize; 4]>);
 /// missing from the returned origins, its triangle gone into the patch.
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (vertices, surface, solids, labels=None))]
+#[pyo3(name = "_conform_tet_meshes", signature = (vertices, surface, solids, labels=None))]
 pub fn conform_tet_meshes(
     py: Python<'_>,
     vertices: Vec<[f64; 3]>,

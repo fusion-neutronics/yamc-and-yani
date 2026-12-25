@@ -395,11 +395,11 @@ The macroscopic cross section for a reaction can be retrieved by name or MT numb
 <!-- doctest: skip -->
 ```python
 # By reaction name
-xs, energy = mat.macroscopic_cross_section(reaction="(n,total)")
+energy, xs = mat.macroscopic_cross_section(reaction="(n,total)")
 
 # By MT number
-xs, energy = mat.macroscopic_cross_section(reaction=1)   # total
-xs, energy = mat.macroscopic_cross_section(reaction=102) # (n,gamma)
+energy, xs = mat.macroscopic_cross_section(reaction=1)   # total
+energy, xs = mat.macroscopic_cross_section(reaction=102) # (n,gamma)
 ```
 
 Plotting macroscopic cross sections (rendered live when the docs are built):
@@ -415,7 +415,7 @@ mat = yamc.Material(composition={"Fe": 1.0}, density=7.874, temperature=294, nam
 reactions = [(1, "Total"), (2, "Elastic"), ("(n,gamma)", "(n,gamma)")]
 fig, ax = plt.subplots(figsize=(8, 5))
 for reaction, label in reactions:
-    xs, energy = mat.macroscopic_cross_section(reaction=reaction)
+    energy, xs = mat.macroscopic_cross_section(reaction=reaction)
     ax.loglog(energy, xs, label=label)
 
 ax.set_xlabel("Energy [eV]")

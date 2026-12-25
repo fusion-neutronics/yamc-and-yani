@@ -17,7 +17,7 @@ the mesh is scaled to cm on the way in. Everything read back (vertices,
 volumes, bounding boxes, ``to_arrow`` files) is in cm. A mesh smaller than
 1 mm or larger than 50 m across is warned about, since that is what a model
 read in the wrong unit looks like. Exports convert back:
-``to_vtkhdf(length_units="m")``, and tally results through ``TallyResult.to``.
+``to_vtkhdf(length_unit="m")``, and tally results through ``TallyResult.to``.
 
 <!-- doctest: skip -->
 ```python
@@ -861,7 +861,7 @@ Before the checks run, every facet is compared with the CAD surface it approxima
 
 Two solids whose meshes overlap deeper than twice the larger ``tolerance`` of the two, more than their facetings explain, raise ``OverlappingSolidsError``. The imprint shares the surfaces where solids coincide, but does not split solids whose surfaces cross, so such an overlap is in the CAD: transport would give it to whichever solid a particle was already in, and lose no particles to show it. ``overlaps="ignore"`` skips the check.
 
-``mesh_threads`` (``"all"`` by default, or a positive integer) sets how many threads meshing uses, from the face meshing to the overlap checks and tet meshing. The mesh is the same on any number of threads.
+``threads`` (all of them by default) sets how many threads meshing uses, from the face meshing to the overlap checks and tet meshing. The mesh is the same on any number of threads.
 
 ### Meshing without imprinting
 
@@ -969,7 +969,7 @@ ValueError: 'geometry.arrow': materials keys match no volume: 'fual'. Volume nam
 Volumes with no key are void, and are listed in one warning when the mesh is loaded:
 
 ```text
-Warning: 1 named volume(s) have no entry in materials and are void: 'moderator'
+UserWarning: 1 named volume(s) have no entry in materials and are void: 'moderator'
 ```
 
 Optional parameters control the vacuum boundary:

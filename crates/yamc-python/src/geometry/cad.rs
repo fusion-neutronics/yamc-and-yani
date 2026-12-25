@@ -40,7 +40,7 @@ pub(crate) fn on_threads<T: Send>(
 /// Mesh a single face in UV space.
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (face_id, boundary_edges, holes=None, is_planar=true, mesh_mode="coarse".to_string()))]
+#[pyo3(name = "_mesh_face", signature = (face_id, boundary_edges, holes=None, is_planar=true, mesh_mode="coarse".to_string()))]
 pub fn mesh_face(
     face_id: u64,
     boundary_edges: Vec<Bound<'_, PyAny>>,
@@ -116,7 +116,7 @@ fn parse_mode(mode: &str) -> PyResult<MeshMode> {
 /// Mesh multiple faces in batch.
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (faces, scheduler="dag".to_string()))]
+#[pyo3(name = "_mesh_faces", signature = (faces, scheduler="dag".to_string()))]
 pub fn mesh_faces(faces: Vec<Bound<'_, PyAny>>, scheduler: String) -> PyResult<Vec<PyFaceOutput>> {
     let inputs = parse_face_inputs(&faces)?;
 
@@ -187,7 +187,7 @@ fn parse_face_inputs(faces: &[Bound<'_, PyAny>]) -> PyResult<Vec<FaceInput>> {
 
 /// Python-visible face output.
 #[gen_stub_pyclass]
-#[pyclass(module = "yamc._core", name = "FaceOutput")]
+#[pyclass(module = "yamc._core", name = "_FaceOutput")]
 pub struct PyFaceOutput {
     #[pyo3(get)]
     pub face_id: u64,
@@ -319,7 +319,7 @@ fn write_mesh_file(
 /// gap between them is kept rather than filled.
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (
+#[pyo3(name = "_mesh_to_arrow", signature = (
     path,
     vertices,
     triangles,
@@ -421,7 +421,7 @@ fn pg_of(solid_id: u32, n_tags: usize) -> i32 {
 ///         do not touch in the CAD, so the gap between them is kept.
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (
+#[pyo3(name = "_cad_mesh_to_arrow", signature = (
     path,
     vertices,
     triangles,
@@ -531,7 +531,7 @@ pub fn cad_mesh_to_arrow(
 ///     tet_blocks: ``(solid_id, vertex_offset, tets)`` per tetrahedralized solid.
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (triangle_face_ids, solid_faces, tet_blocks=vec![]))]
+#[pyo3(name = "_cad_mesh_labels", signature = (triangle_face_ids, solid_faces, tet_blocks=vec![]))]
 #[allow(clippy::type_complexity)]
 pub fn cad_mesh_labels(
     triangle_face_ids: Vec<i64>,
@@ -573,7 +573,7 @@ pub fn cad_mesh_labels(
 ///     isotropic tracks through the model that cross the overlap.
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (vertices, solids, depth_tolerance, threads=None))]
+#[pyo3(name = "_solid_overlaps", signature = (vertices, solids, depth_tolerance, threads=None))]
 pub fn solid_overlaps(
     vertices: Vec<[f64; 3]>,
     solids: Vec<(usize, Vec<[usize; 3]>)>,
@@ -587,245 +587,6 @@ pub fn solid_overlaps(
         .into_iter()
         .map(|o| (o.solid_a, o.solid_b, o.max_depth, o.exposure))
         .collect())
-}
-
-/// Volume shared by two solids' closed surface meshes.
-///
-/// Args:
-///     vertices: Global ``[x, y, z]`` vertex array.
-///     triangles_a: Closed boundary of the first solid, as indices into
-///         ``vertices``.
-///     triangles_b: Closed boundary of the second solid.
-///     tolerance: Distance below which the two surfaces count as touching.
-///     samples: Points sampled when the volume has to be estimated.
-///     seed: Seed of the deterministic sampler.
-///     threads: Threads to run the sampling on, or ``None`` (the default) for
-///         rayon's global pool.
-///
-/// Returns:
-///     ``(volume, std_err, embedded)``. When the surfaces never come within
-///     ``tolerance`` of each other and one solid lies inside the other,
-///     ``embedded`` is ``0`` or ``1`` (that solid is wholly shared; ``volume``
-///     is then 0 and the caller supplies the solid's own volume). Otherwise
-///     ``embedded`` is ``None`` and ``volume`` is a Monte Carlo estimate with
-///     standard error ``std_err``.
-#[gen_stub_pyfunction]
-#[pyfunction]
-#[pyo3(signature = (vertices, triangles_a, triangles_b, tolerance, samples=200_000, seed=1, threads=None))]
-#[allow(clippy::too_many_arguments)]
-pub fn solid_shared_volume(
-    vertices: Vec<[f64; 3]>,
-    triangles_a: Vec<[usize; 3]>,
-    triangles_b: Vec<[usize; 3]>,
-    tolerance: f64,
-    samples: usize,
-    seed: u64,
-    threads: Option<usize>,
-) -> PyResult<(f64, f64, Option<usize>)> {
-    let shared = on_threads(threads, || {
-        yamm::overlap::shared_volume(
-            &vertices,
-            &triangles_a,
-            &triangles_b,
-            tolerance,
-            samples,
-            seed,
-        )
-    })?;
-    Ok(match shared {
-        yamm::overlap::SharedVolume::Embedded(i) => (0.0, 0.0, Some(i)),
-        yamm::overlap::SharedVolume::Estimate { volume, std_err } => (volume, std_err, None),
-    })
-}
-
-/// Points where two solids' surface meshes come within ``tolerance``.
-///
-/// For every pair of solids whose meshes come that close, up to ``samples``
-/// mesh vertices of one of them lying within ``tolerance`` of the other's
-/// surface. A mesh vertex lies on its solid's CAD surface, so its exact
-/// distance to the other CAD solid says whether the two touch there or are
-/// separated by a real gap that faceting has narrowed.
-///
-/// Args:
-///     vertices: Global ``[x, y, z]`` vertex array.
-///     solids: ``(solid_id, triangles)`` per solid.
-///     tolerance: The contact tolerance (3D units).
-///     samples: Points to return per pair at most.
-///     threads: Threads to run the search on, or ``None`` (the default) for
-///         rayon's global pool.
-///
-/// Returns:
-///     ``[(solid_a, solid_b, [[x, y, z], ...]), ...]``, the points on
-///     ``solid_a``'s surface. A pair whose meshes come close only between
-///     vertices returns no points, and so does a pair whose meshes share a
-///     vertex (which lies on both CAD surfaces, so the two touch).
-#[gen_stub_pyfunction]
-#[pyfunction]
-#[pyo3(signature = (vertices, solids, tolerance, samples=8, threads=None))]
-#[allow(clippy::type_complexity)]
-pub fn solid_contact_samples(
-    vertices: Vec<[f64; 3]>,
-    solids: Vec<(usize, Vec<[usize; 3]>)>,
-    tolerance: f64,
-    samples: usize,
-    threads: Option<usize>,
-) -> PyResult<Vec<(usize, usize, Vec<[f64; 3]>)>> {
-    on_threads(threads, || {
-        yamm::overlap::contact_samples(&vertices, &solids, tolerance, samples)
-    })
-}
-
-/// Solids whose surface mesh crosses itself.
-///
-/// Every pair of a solid's triangles that share no vertex (by index, or by
-/// position within the tolerance) is tested exactly for a crossing: a wall
-/// thinner than the faceting whose two faces have been meshed through each
-/// other. Triangles that touch, along an edge, at a point or within the
-/// tolerance, do not count, and degenerate ones are skipped.
-///
-/// Args:
-///     vertices: Global ``[x, y, z]`` vertex array.
-///     solids: ``(solid_id, triangles)`` per solid, each its full closed
-///         boundary as ``[i, j, k]`` indices into ``vertices``.
-///     rel_tol: The contact tolerance as a fraction of the diagonal of the
-///         box around the solids' vertices; the default is the tolerance
-///         the surface assembler welds vertices at.
-///     samples: Crossing points to return per solid at most, deepest first.
-///     threads: Threads to run the check on, or ``None`` (the default) for
-///         rayon's global pool.
-///
-/// Returns:
-///     ``[(solid_id, pairs, max_depth, [[x, y, z], ...]), ...]`` for every
-///     solid that crosses itself: the number of crossing triangle pairs, how
-///     far the deepest pair passes through each other, and the deepest
-///     crossing points.
-///
-/// Raises:
-///     ValueError: If a triangle indexes past ``vertices``, a vertex is not
-///         finite, or ``rel_tol`` is negative.
-#[gen_stub_pyfunction]
-#[pyfunction]
-#[pyo3(signature = (vertices, solids, rel_tol=1e-6, samples=4, threads=None))]
-#[allow(clippy::type_complexity)]
-pub fn solid_self_intersections(
-    vertices: Vec<[f64; 3]>,
-    solids: Vec<(usize, Vec<[usize; 3]>)>,
-    rel_tol: f64,
-    samples: usize,
-    threads: Option<usize>,
-) -> PyResult<Vec<(usize, usize, f64, Vec<[f64; 3]>)>> {
-    let found = on_threads(threads, || {
-        yamm::self_intersection::find_self_intersections(&vertices, &solids, rel_tol, samples)
-    })?
-    .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-    Ok(found
-        .into_iter()
-        .map(|s| {
-            let points = s.samples.iter().map(|c| c.point).collect();
-            (s.solid, s.pairs, s.max_depth, points)
-        })
-        .collect())
-}
-
-/// Solids whose surface mesh is open.
-///
-/// Each solid is bounded by the surfaces :func:`cad_mesh_to_arrow` writes it
-/// with, their triangles wound outward from it. A closed surface runs along
-/// each edge of its triangles as often one way as the other; an edge a
-/// solid's triangles run along more often one way is open: the rim of a hole
-/// or of a face left one-sided, a face wound the wrong way round, or one side
-/// of a crack between two facetings of a CAD edge. A surface with the solid
-/// on both sides closes on itself. Cracks are not counted: an open edge with
-/// an open edge running back alongside it, within the solid's ``reach``.
-///
-/// Args:
-///     vertices: Global ``[x, y, z]`` vertex array.
-///     triangles: Per-triangle global vertex indices.
-///     triangle_surface_ids: 1-based surface id per triangle.
-///     solid_faces: ``(solid_id, face_ids)`` pairs in ascending solid order.
-///     face_to_surface_id: ``(face_id, surface_id)`` pairs (surface ids 1-based).
-///     face_solid_reversed: ``(solid_id, face_id) -> reversed`` orientation map.
-///     reach: ``{solid_id: distance}`` within which an open edge running back
-///         closes a crack; a solid it does not name has none.
-///     samples: Open edges to give the midpoint of per solid at most.
-///
-/// Returns:
-///     ``[(solid_id, edges, [[x, y, z], ...]), ...]`` for every solid with an
-///     open edge outside a crack: how many it has, and the midpoints of the
-///     first.
-///
-/// Raises:
-///     ValueError: If ``triangles`` and ``triangle_surface_ids`` differ in
-///         length, or a triangle indexes past ``vertices``.
-#[gen_stub_pyfunction]
-#[pyfunction]
-#[pyo3(signature = (
-    vertices,
-    triangles,
-    triangle_surface_ids,
-    solid_faces,
-    face_to_surface_id,
-    face_solid_reversed,
-    reach,
-    samples=4,
-))]
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub fn solid_open_edges(
-    vertices: Vec<[f64; 3]>,
-    triangles: Vec<[u32; 3]>,
-    triangle_surface_ids: Vec<u32>,
-    solid_faces: Vec<(u32, Vec<i64>)>,
-    face_to_surface_id: Vec<(i64, u32)>,
-    face_solid_reversed: HashMap<(u32, i64), bool>,
-    reach: HashMap<u32, f64>,
-    samples: usize,
-) -> PyResult<Vec<(u32, usize, Vec<[f64; 3]>)>> {
-    use yamt::mesh::cad_build::{
-        face_owners, open_volume_edges, surface_volume_pairs, unmatched_edges,
-    };
-
-    if triangles.len() != triangle_surface_ids.len() {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "{} triangles but {} triangle surface ids",
-            triangles.len(),
-            triangle_surface_ids.len()
-        )));
-    }
-    if let Some(&v) = triangles
-        .iter()
-        .flatten()
-        .find(|&&v| v as usize >= vertices.len())
-    {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "a triangle indexes vertex {v} of {}",
-            vertices.len()
-        )));
-    }
-    let owners = face_owners(&solid_faces);
-    let surface_volumes = surface_volume_pairs(&face_to_surface_id, &owners, &face_solid_reversed);
-    Ok(
-        open_volume_edges(&triangles, &triangle_surface_ids, &surface_volumes)
-            .into_iter()
-            .filter_map(|(volume, edges)| {
-                let solid_id = volume + 1;
-                let reach = reach.get(&solid_id).copied().unwrap_or(0.0);
-                let edges = unmatched_edges(&vertices, &edges, reach);
-                let points: Vec<[f64; 3]> = edges
-                    .iter()
-                    .take(samples)
-                    .map(|&[a, b]| {
-                        let (p, q) = (vertices[a as usize], vertices[b as usize]);
-                        [
-                            0.5 * (p[0] + q[0]),
-                            0.5 * (p[1] + q[1]),
-                            0.5 * (p[2] + q[2]),
-                        ]
-                    })
-                    .collect();
-                (!edges.is_empty()).then_some((solid_id, edges.len(), points))
-            })
-            .collect(),
-    )
 }
 
 /// Combine per-face triangulations into one welded surface mesh (the compiled
@@ -863,7 +624,7 @@ pub fn solid_open_edges(
 ///         ``seam_rel_tol`` is negative.
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (faces, rel_tol=1e-6, min_cross_sq=1e-24, seam_rel_tol=1e-9))]
+#[pyo3(name = "_assemble_face_meshes", signature = (faces, rel_tol=1e-6, min_cross_sq=1e-24, seam_rel_tol=1e-9))]
 #[allow(clippy::type_complexity)]
 pub fn assemble_face_meshes(
     faces: Vec<(u32, Vec<[f64; 3]>, Vec<[u32; 3]>)>,

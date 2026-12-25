@@ -1,6 +1,6 @@
 use pyo3::prelude::*;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
-use rand::{rng, RngExt};
+use rand::rng;
 use yamc_nuclide::reaction_product::{
     AngleDistribution, AngleEnergyDistribution, ParticleType, ReactionProduct, Tabulated,
 };
@@ -261,17 +261,10 @@ impl PyTabulated {
     }
 }
 
-/// Sample a scattering cosine (mu in [-1, 1]) for isotropic scattering.
-#[gen_stub_pyfunction]
-#[pyfunction]
-pub fn sample_scatter_cosine() -> f64 {
-    let mut rng = rng();
-    2.0 * rng.random::<f64>() - 1.0
-}
-
 /// Test function to create a simple reaction product for testing
 #[gen_stub_pyfunction]
 #[pyfunction]
+#[pyo3(name = "_create_test_reaction_product")]
 pub fn create_test_reaction_product() -> PyReactionProduct {
     // Create a test product with inelastic-like scattering (has energy distribution)
     // sample() requires an energy distribution

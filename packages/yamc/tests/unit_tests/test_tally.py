@@ -23,15 +23,11 @@ class TestTally:
         assert yamc.Tally(scores=[18]).scores == [18]
 
     def test_tally_score_type_validation(self):
-        """Test that tally score only accepts integers or string scores."""
+        """One score needs no list, and a score is an integer or a string."""
+        assert yamc.Tally(scores='101').scores == [101]
+        assert yamc.Tally(scores=101).scores == [101]
         with pytest.raises(TypeError):
-            yamc.Tally(scores='101')  # Should be list, not string
-
-        with pytest.raises(TypeError):
-            yamc.Tally(scores=101)  # Should be list, not int
-
-        with pytest.raises(TypeError):
-            yamc.Tally(scores=101.0)  # Should be list, not float
+            yamc.Tally(scores=101.5)
 
     def test_tally_flux_score_string(self):
         """Test setting flux score using string."""

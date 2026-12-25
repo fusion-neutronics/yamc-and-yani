@@ -381,8 +381,8 @@ impl Config {
         if self.default_neutron_cross_section.is_none() && self.cross_sections.is_empty() {
             format!(
                 "no neutron cross-section library is configured, so there is no data for \
-                 {named}. Set one with `neutron_cross_section_data`, e.g. \
-                 `yamc.neutron_cross_section_data = \"endf-b8.1\"` (or `yani.`): a library keyword \
+                 {named}. Set the package's `neutron_cross_section_data`, e.g. to \"endf-b8.1\": \
+                 a library keyword \
                  ({}), a local release directory, or a {{nuclide: path}} dict. Or load \
                  the material's data yourself with `Material.read_nuclear_data`.",
                 crate::url_cache::cross_section_keywords().join(", "),

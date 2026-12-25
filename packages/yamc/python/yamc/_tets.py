@@ -7,7 +7,7 @@ surface mesh made by ``MeshGeometry.from_cadquery`` (which calls it for
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
 
 def _solid_boundary(vertices, triangles):
@@ -35,19 +35,17 @@ def _refine_for_tets(vertices, triangles, surface_ids, solids):
     Returns ``(vertices, triangles, parent)``, ``parent`` giving the input
     triangle each output triangle takes its surface from.
     """
-    from yamc._core import refine_tet_boundary
+    from yamc._core import _refine_tet_boundary
 
-    vertices, refined, parent = refine_tet_boundary(vertices, triangles, surface_ids, solids)
+    vertices, refined, parent = _refine_tet_boundary(vertices, triangles, surface_ids, solids)
     return [list(v) for v in vertices], [list(t) for t in refined], list(parent)
 
 
-def _threads(mesh_threads):
-    """``None`` (rayon's global pool) for ``"all"``, else the positive count."""
-    if isinstance(mesh_threads, str) and mesh_threads == "all":
-        return None
-    if type(mesh_threads) is int and mesh_threads > 0:
-        return mesh_threads
-    raise ValueError(f"mesh_threads must be 'all' or a positive integer, got {mesh_threads!r}")
+def _threads(threads):
+    """*threads*, checked: ``None`` leaves the work on rayon's global pool."""
+    if threads is None or (type(threads) is int and threads > 0):
+        return threads
+    raise ValueError(f"threads must be None (all) or a positive integer, got {threads!r}")
 
 
 def add_tets(
@@ -55,7 +53,7 @@ def add_tets(
     volumes: list[str] | None = None,
     target_edge_length: float | dict[str, float] | None = None,
     *,
-    mesh_threads: int | Literal["all"] = "all",
+    threads: int | None = None,
 ) -> Any:
     """A copy of this geometry with *volumes* filled with tetrahedra.
 
@@ -70,7 +68,7 @@ def add_tets(
         target_edge_length: Target tet edge length (cm), one for every
             volume or a dict by volume name. ``None``, or a volume the dict
             leaves out, takes a tenth of the volume's bounding-box diagonal.
-        mesh_threads: ``"all"`` (default) or a positive number of threads.
+        threads: A number of threads; all of them by default.
 
     Returns:
         MeshGeometry: The new geometry, with the same materials, implicit
@@ -83,9 +81,9 @@ def add_tets(
             surface, naming it and what the mesher could not recover; leave
             it out of *volumes* to keep it surface-only.
     """
-    from yamc._core import conform_tet_meshes, mesh_volume_rs
+    from yamc._core import _conform_tet_meshes, _mesh_volume_rs
 
-    threads = _threads(mesh_threads)
+    threads = _threads(threads)
     names = self.volume_names
     vertices, triangles, tets, tet_ids, surface_ids = self._file_mesh()
     vertices = [list(v) for v in vertices]
@@ -146,7 +144,7 @@ def add_tets(
             vertices, [triangles[t] for t in tris_of[v]]
         )
         try:
-            interior, new = mesh_volume_rs(boundary_verts, boundary_tris, targets[v], threads)
+            interior, new = _mesh_volume_rs(boundary_verts, boundary_tris, targets[v], threads)
         except RuntimeError as e:
             raise RuntimeError(
                 f"volume {names[v]!r} could not be tet-meshed: {e}. To keep the rest, "
@@ -170,7 +168,7 @@ def add_tets(
     # (a surface vertex no tet uses keeps its own index)
     surface = [[tet_vertex.get(tuple(vertices[i]), i) for i in triangles[t]] for t in order]
     solids = sorted(solid_tets)
-    refined, parent, repaired, stats = conform_tet_meshes(
+    refined, parent, repaired, stats = _conform_tet_meshes(
         vertices,
         surface,
         [([position[t] for t in tris_of[v]], solid_tets[v]) for v in solids],
@@ -228,10 +226,10 @@ def add_tets(
     return geometry._with_report(report)
 
 
-def unstructured_mesh_to_vtkhdf(self, path, *, length_units="cm") -> None:
+def unstructured_mesh_to_vtkhdf(self, path, *, length_unit="cm") -> None:
     """Write the cells, with each one's ``region_id`` (0-based index into
     ``regions``), to a VTKHDF UnstructuredGrid file for ParaView.
-    ``length_units`` is the unit of the written coordinates, ``"cm"``
+    ``length_unit`` is the unit of the written coordinates, ``"cm"``
     (default), ``"m"``, ``"mm"`` or ``"km"``."""
     import os
 
@@ -245,8 +243,8 @@ def unstructured_mesh_to_vtkhdf(self, path, *, length_units="cm") -> None:
     index = {r: i for i, r in enumerate(self.regions)}
     tet_to_vtkhdf(
         path,
-        np.asarray(self.vertices, dtype="float64") * _length_scale(length_units),
+        np.asarray(self.vertices, dtype="float64") * _length_scale(length_unit),
         self.cells,
         cell_data={"region_id": [index[r] for r in self.cell_regions]},
-        length_units=length_units,
+        length_unit=length_unit,
     )

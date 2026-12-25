@@ -86,6 +86,8 @@ fn expand_composition_entry(
     } else if endf::zam(key.strip_suffix('m').unwrap_or(key)).is_ok() {
         // Diagnose a trailing 'm' as a malformed isomer, not a chemical formula.
         composition::validate_nuclide_name(key).map_err(PyValueError::new_err)?;
+        // No measured or extrapolated mass: no such nuclide (Fe999).
+        composition::atomic_mass(key).map_err(PyValueError::new_err)?;
         if enrichment.is_some() {
             return Err(PyValueError::new_err(format!(
                 "enrichment is not supported for nuclide '{key}' -- enrich the parent element instead"
@@ -149,9 +151,13 @@ impl PyMaterial {
     /// Exception`` does not catch. Loading here first turns a missing
     /// library into a ``ValueError`` naming how to configure one.
     fn load_neutron_data(&mut self) -> PyResult<()> {
-        self.internal
-            .ensure_nuclides_loaded()
-            .map_err(|e| PyValueError::new_err(e.to_string()))
+        Python::attach(|py| {
+            crate::warnings::warned(py, || {
+                self.internal
+                    .ensure_nuclides_loaded()
+                    .map_err(|e| PyValueError::new_err(e.to_string()))
+            })
+        })
     }
 
     /// The body of ``ingestion_dose`` and ``inhalation_dose``.
@@ -298,6 +304,7 @@ impl PyMaterial {
             Some(s) => StdRng::seed_from_u64(s),
             None => StdRng::seed_from_u64(12345),
         };
+        self.internal.calculate_macroscopic_xs(&vec![1], false);
         Ok(self.internal.sample_distance_to_collision(energy, &mut rng))
     }
 
@@ -636,6 +643,31 @@ impl PyMaterial {
         out
     }
 
+    #[gen_stub(skip)]
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<crate::pickle::Reduced<'py>> {
+        let state = crate::pickle::to_state(&slf.borrow().internal)?;
+        crate::pickle::reduce(slf.as_any(), "_from_state", &state)
+    }
+
+    #[gen_stub(skip)]
+    #[staticmethod]
+    fn _from_state(state: &[u8]) -> PyResult<Self> {
+        Ok(PyMaterial {
+            internal: crate::pickle::from_state(state)?,
+        })
+    }
+
+    #[gen_stub(skip)]
+    fn __copy__(&self) -> Self {
+        self.clone()
+    }
+
+    /// Unlike a pickle, keeps the nuclear data already read.
+    #[gen_stub(skip)]
+    fn __deepcopy__(&self, _memo: &Bound<'_, PyAny>) -> Self {
+        self.clone()
+    }
+
     /// Return the same string as __str__
     fn __repr__(&self) -> String {
         self.__str__()
@@ -734,35 +766,37 @@ impl PyMaterial {
     #[pyo3(signature = (nuclide_path_map=None, photon_data=None))]
     fn read_nuclear_data(
         &mut self,
-        _py: Python,
+        py: Python,
         nuclide_path_map: Option<&Bound<'_, pyo3::types::PyAny>>,
         photon_data: Option<HashMap<String, String>>,
     ) -> PyResult<()> {
-        // Extract Python data to Rust types
-        let (dict_data, keyword_data) = if let Some(obj) = nuclide_path_map {
-            if obj.is_instance_of::<pyo3::types::PyDict>() {
-                let d = obj.cast::<pyo3::types::PyDict>()?;
-                let mut rust_map = HashMap::new();
-                for (k, v) in d.iter() {
-                    rust_map.insert(k.extract::<String>()?, v.extract::<String>()?);
+        crate::warnings::warned(py, || {
+            // Extract Python data to Rust types
+            let (dict_data, keyword_data) = if let Some(obj) = nuclide_path_map {
+                if obj.is_instance_of::<pyo3::types::PyDict>() {
+                    let d = obj.cast::<pyo3::types::PyDict>()?;
+                    let mut rust_map = HashMap::new();
+                    for (k, v) in d.iter() {
+                        rust_map.insert(k.extract::<String>()?, v.extract::<String>()?);
+                    }
+                    (Some(rust_map), None)
+                } else if obj.is_instance_of::<pyo3::types::PyString>() {
+                    let keyword: String = obj.extract()?;
+                    (None, Some(keyword))
+                } else {
+                    return Err(pyo3::exceptions::PyTypeError::new_err(
+                        "nuclide_path_map must be a dict or a str keyword",
+                    ));
                 }
-                (Some(rust_map), None)
-            } else if obj.is_instance_of::<pyo3::types::PyString>() {
-                let keyword: String = obj.extract()?;
-                (None, Some(keyword))
             } else {
-                return Err(pyo3::exceptions::PyTypeError::new_err(
-                    "nuclide_path_map must be a dict or a str keyword",
-                ));
-            }
-        } else {
-            (None, None)
-        };
+                (None, None)
+            };
 
-        // Call pure Rust function
-        self.internal
-            .load_nuclear_data_from_input(dict_data, keyword_data, photon_data)
-            .map_err(|e| PyValueError::new_err(e.to_string()))
+            // Call pure Rust function
+            self.internal
+                .load_nuclear_data_from_input(dict_data, keyword_data, photon_data)
+                .map_err(|e| PyValueError::new_err(e.to_string()))
+        })
     }
 
     #[cfg(feature = "transport")]
@@ -773,7 +807,7 @@ impl PyMaterial {
     ///
     /// Returns:
     ///     Optional[int]: Address value (process-local) or None if not present.
-    fn nuclide_ptr_addr(&self, nuclide: &str) -> Option<usize> {
+    fn _nuclide_ptr_addr(&self, nuclide: &str) -> Option<usize> {
         self.internal.nuclide_data.get(nuclide).map(|arc| {
             let ptr: *const yamc_nuclide::nuclide::Nuclide = std::sync::Arc::as_ptr(arc);
             ptr as usize
@@ -1543,6 +1577,7 @@ impl PyMaterial {
             Some(s) => StdRng::seed_from_u64(s),
             None => StdRng::seed_from_u64(12345),
         };
+        self.internal.calculate_macroscopic_xs(&vec![1], true);
         Ok(self.internal.sample_interacting_nuclide(energy, &mut rng))
     }
 
@@ -1561,8 +1596,8 @@ impl PyMaterial {
     ///         there is just one, else 294 K.
     ///
     /// Returns:
-    ///     Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
-    ///     the macroscopic cross section in 1/cm, on the energy grid in eV.
+    ///     Tuple[List[float], List[float]]: (energy, cross_section):
+    ///     the energy grid in eV, and the macroscopic cross section on it in 1/cm.
     ///
     /// Raises:
     ///     ValueError: If the reaction name is unknown, or no nuclide of the
@@ -1583,10 +1618,12 @@ impl PyMaterial {
         if let Ok(mt_number) = reaction.extract::<i32>() {
             self.internal
                 .macroscopic_cross_section(mt_number, temp_ref)
+                .map(|(xs, energy)| (energy, xs))
                 .map_err(PyValueError::new_err)
         } else if let Ok(reaction_name) = reaction.extract::<String>() {
             self.internal
                 .macroscopic_cross_section(reaction_name, temp_ref)
+                .map(|(xs, energy)| (energy, xs))
                 .map_err(PyValueError::new_err)
         } else {
             Err(pyo3::exceptions::PyTypeError::new_err(
@@ -1752,63 +1789,65 @@ impl PyMaterial {
         displacement_energies: Option<HashMap<String, f64>>,
         product_threshold: f64,
     ) -> PyResult<crate::transmutation_results::PyTransmutationResults> {
-        yani_transmute::screening::check_threshold(product_threshold)
-            .map_err(PyValueError::new_err)?;
-        let damage = damage_request(displacement_damage, displacement_energies)?;
-        let sched = schedule
-            .cast::<crate::distribution::PyPulseSchedule>()
-            .map_err(|_| {
-                pyo3::exceptions::PyTypeError::new_err("schedule must be a PulseSchedule")
-            })?;
-        let sched = sched.borrow();
-        // Each irradiation pulse carries its spectrum (a Histogram-energy
-        // NeutronSource) and a magnitude (rate); cooldowns are decay-only.
-        let (spectra, steps) = sched.transmute_plan(py)?;
+        crate::warnings::warned(py, || {
+            yani_transmute::screening::check_threshold(product_threshold)
+                .map_err(PyValueError::new_err)?;
+            let damage = damage_request(displacement_damage, displacement_energies)?;
+            let sched = schedule
+                .cast::<crate::distribution::PyPulseSchedule>()
+                .map_err(|_| {
+                    pyo3::exceptions::PyTypeError::new_err("schedule must be a PulseSchedule")
+                })?;
+            let sched = sched.borrow();
+            // Each irradiation pulse carries its spectrum (a Histogram-energy
+            // NeutronSource) and a magnitude (rate); cooldowns are decay-only.
+            let (spectra, steps) = sched.transmute_plan(py)?;
 
-        let loaded = crate::distribution::resolve_chain(ChainUse::transmutation(
-            steps.iter().any(|step| step.irradiation.is_some()),
-            self.internal.nuclides.keys().map(String::as_str),
-        ))?;
-        let shielding = shielding_request(
-            &self.internal,
-            self_shielding_chord,
-            self_shielding_shape.as_ref(),
-        )?;
+            let loaded = crate::distribution::resolve_chain(ChainUse::transmutation(
+                steps.iter().any(|step| step.irradiation.is_some()),
+                self.internal.nuclides.keys().map(String::as_str),
+            ))?;
+            let shielding = shielding_request(
+                &self.internal,
+                self_shielding_chord,
+                self_shielding_shape.as_ref(),
+            )?;
 
-        // Everything the solve needs, owned and free of the GIL, before it is
-        // released. `sched` is a `PyRef` and must go first; the chain is three
-        // `Arc`s, and the uncertainty request is a plain struct.
-        //
-        // `Model.transmute` has released the GIL for as long as it has existed
-        // and this was the outlier: one `Material.transmute` froze the whole
-        // interpreter for the length of the solve, so a Python-level
-        // `ThreadPoolExecutor` over cases could not overlap them at all.
-        drop(sched);
-        let uncertainty = data_uncertainty.map(|u| u.inner);
-        let material = &mut self.internal;
-        let results = py.detach(move || {
-            yani_transmute::transmute_materials(
-                vec![yani_transmute::TransmuteCase {
-                    material,
-                    spectra,
-                    steps,
-                    shielding,
-                    product_threshold,
-                }],
-                loaded.chain,
-                &loaded.branch,
-                loaded.parts,
-                uncertainty.as_ref(),
-                damage.as_ref(),
-                None,
-            )
-            // `Box<dyn Error>` is not `Send`, so it cannot come back out
-            // through `detach`; the message is what the caller sees anyway.
-            .map_err(|e| e.to_string())
-        });
-        let results = results.map_err(PyValueError::new_err)?;
+            // Everything the solve needs, owned and free of the GIL, before it is
+            // released. `sched` is a `PyRef` and must go first; the chain is three
+            // `Arc`s, and the uncertainty request is a plain struct.
+            //
+            // `Model.transmute` has released the GIL for as long as it has existed
+            // and this was the outlier: one `Material.transmute` froze the whole
+            // interpreter for the length of the solve, so a Python-level
+            // `ThreadPoolExecutor` over cases could not overlap them at all.
+            drop(sched);
+            let uncertainty = data_uncertainty.map(|u| u.inner);
+            let material = &mut self.internal;
+            let results = py.detach(move || {
+                yani_transmute::transmute_materials(
+                    vec![yani_transmute::TransmuteCase {
+                        material,
+                        spectra,
+                        steps,
+                        shielding,
+                        product_threshold,
+                    }],
+                    loaded.chain,
+                    &loaded.branch,
+                    loaded.parts,
+                    uncertainty.as_ref(),
+                    damage.as_ref(),
+                    None,
+                )
+                // `Box<dyn Error>` is not `Send`, so it cannot come back out
+                // through `detach`; the message is what the caller sees anyway.
+                .map_err(|e| e.to_string())
+            });
+            let results = results.map_err(PyValueError::new_err)?;
 
-        crate::transmutation_results::PyTransmutationResults::from_run(py, results)
+            crate::transmutation_results::PyTransmutationResults::from_run(py, results)
+        })
     }
 
     /// Drop the nuclear data this material has loaded.
@@ -1870,42 +1909,44 @@ impl PyMaterial {
         text_signature = "(materials, fractions, fraction_type='atom', *, name=None, id=None)"
     )]
     fn mix_materials(
-        _cls: &Bound<'_, PyType>,
+        cls: &Bound<'_, PyType>,
         materials: Vec<PyRef<'_, PyMaterial>>,
         fractions: Vec<f64>,
         fraction_type: String,
         name: Option<String>,
         id: Option<u32>,
     ) -> PyResult<Self> {
-        let mat_refs: Vec<&Material> = materials.iter().map(|m| &m.internal).collect();
-        let mut internal = Material::mix_materials(&mat_refs, &fractions, &fraction_type, name)
-            .map_err(PyValueError::new_err)?;
-        internal
-            .assign_material_id(id)
-            .map_err(PyValueError::new_err)?;
-        Ok(PyMaterial { internal })
+        crate::warnings::warned(cls.py(), || {
+            let mat_refs: Vec<&Material> = materials.iter().map(|m| &m.internal).collect();
+            let mut internal = Material::mix_materials(&mat_refs, &fractions, &fraction_type, name)
+                .map_err(PyValueError::new_err)?;
+            let filled: f64 = fractions.iter().sum();
+            if fraction_type == "volume" && filled < 1.0 - 1e-8 {
+                yamc_nuclide::output::warn(format!(
+                    "the volume fractions sum to {filled:.6}, so the rest of the mixture is void"
+                ));
+            }
+            internal
+                .assign_material_id(id)
+                .map_err(PyValueError::new_err)?;
+            Ok(PyMaterial { internal })
+        })
     }
 }
 
 /// The displacement damage request, validated at the boundary.
 ///
-/// Threshold energies without the switch are refused rather than taken to turn
-/// it on: a run that silently computed nothing with them would read as one
-/// that had used them.
+/// Threshold energies alone turn it on.
 pub fn damage_request(
     displacement_damage: bool,
     displacement_energies: Option<HashMap<String, f64>>,
 ) -> PyResult<Option<yani_transmute::DamageRequest>> {
-    match (displacement_damage, displacement_energies) {
-        (false, None) => Ok(None),
-        (false, Some(_)) => Err(PyValueError::new_err(
-            "displacement_energies was given without displacement_damage=True; set it to \
-             compute displacement damage with them",
-        )),
-        (true, energies) => yani_transmute::DamageRequest::new(energies.unwrap_or_default())
-            .map(Some)
-            .map_err(PyValueError::new_err),
+    if !displacement_damage && displacement_energies.is_none() {
+        return Ok(None);
     }
+    yani_transmute::DamageRequest::new(displacement_energies.unwrap_or_default())
+        .map(Some)
+        .map_err(PyValueError::new_err)
 }
 
 /// The self-shielding request for `material`, from a chord or a shape.

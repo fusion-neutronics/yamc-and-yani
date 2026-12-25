@@ -811,7 +811,9 @@ impl Material {
 
         // Make sure the energy grid and cross section have the same length
         if total_xs.len() != self.unified_energy_grid_neutron.len() {
-            eprintln!("Error: Energy grid and cross section lengths don't match");
+            yamc_nuclide::output::warn(
+                "the total cross section is not on the material's energy grid, so there is no mean free path",
+            );
             return None;
         }
 

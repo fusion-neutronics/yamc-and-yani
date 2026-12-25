@@ -67,9 +67,9 @@ yamt = { path = "../yamt", features = ["arrow"] }
 yamm = { path = "../yamm", optional = true }
 # CAD (STEP reading and imprinting; yamm meshes). 2.6 is the first release with STEP
 # material reading, imprinting on more than one thread and a face's share of a solid's volume.
-# The branch adds an imprint within a contact tolerance (springcraft-ai/springrep#1037): back to
+# This commit adds an imprint within a contact tolerance (springcraft-ai/springrep#1037): back to
 # crates.io once a release has it.
-springrep = { git = "https://github.com/shimwell/springrep", branch = "contact-tolerance", optional = true }
+springrep = { git = "https://github.com/shimwell/springrep", rev = "c5abeae129dead8252932ce4215086a4534d74b1", optional = true }
 yani = { path = "../yani" }
 yani-transmute = { path = "../yani-transmute", features = ["arrow", "download"] }
 # Shared transmutation bindings. Its `entry-point` feature is left off, so only

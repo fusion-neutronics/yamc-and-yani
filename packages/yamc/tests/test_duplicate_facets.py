@@ -21,7 +21,7 @@ CUBE = [t for a, b, c, d in QUADS for t in ([a, b, c], [a, c, d])]  # wound outw
 
 def _load(tmp_path, triangles):
     path = os.path.join(tmp_path, "cube.arrow")
-    yamc.mesh_to_arrow(
+    yamc._core._mesh_to_arrow(
         path,
         [float(x) for p in VERTICES for x in p],
         [i for t in triangles for i in t],

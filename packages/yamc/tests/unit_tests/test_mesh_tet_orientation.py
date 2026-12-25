@@ -12,7 +12,7 @@ import tempfile
 
 import pytest
 import yamc
-from yamc._core import mesh_to_arrow
+from yamc._core import _mesh_to_arrow as mesh_to_arrow
 
 # Unit-cube corners in (i + 2j + 4k) order, scaled to 10 cm.
 SCALE = 10.0

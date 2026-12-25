@@ -61,15 +61,15 @@ fn has_mpi() -> bool {
 /// Return this process's MPI rank (``0`` when not running under MPI).
 #[gen_stub_pyfunction]
 #[pyfunction]
-fn mpi_rank() -> i32 {
-    yamc::mpi_context::mpi_rank()
+fn mpi_rank(py: Python<'_>) -> PyResult<i32> {
+    yani_python::warnings::warned(py, || Ok(yamc::mpi_context::mpi_rank()))
 }
 
 /// Return the number of MPI ranks (``1`` when not running under MPI).
 #[gen_stub_pyfunction]
 #[pyfunction]
-fn mpi_size() -> i32 {
-    yamc::mpi_context::mpi_size()
+fn mpi_size(py: Python<'_>) -> PyResult<i32> {
+    yani_python::warnings::warned(py, || Ok(yamc::mpi_context::mpi_size()))
 }
 
 /// Finalize MPI if yamc initialised it. MPI started by the host (e.g. mpi4py) is
@@ -205,10 +205,6 @@ fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(geometry::cad_mesh_to_arrow, m)?)?;
         m.add_function(wrap_pyfunction!(geometry::cad_mesh_labels, m)?)?;
         m.add_function(wrap_pyfunction!(geometry::solid_overlaps, m)?)?;
-        m.add_function(wrap_pyfunction!(geometry::solid_shared_volume, m)?)?;
-        m.add_function(wrap_pyfunction!(geometry::solid_contact_samples, m)?)?;
-        m.add_function(wrap_pyfunction!(geometry::solid_self_intersections, m)?)?;
-        m.add_function(wrap_pyfunction!(geometry::solid_open_edges, m)?)?;
         m.add_function(wrap_pyfunction!(geometry::assemble_face_meshes, m)?)?;
         m.add_class::<geometry::PyFaceOutput>()?;
         m.add_function(wrap_pyfunction!(geometry::mesh_faces_scene_resolved, m)?)?;

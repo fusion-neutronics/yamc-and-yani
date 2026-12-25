@@ -426,7 +426,7 @@ pub fn fission_photon_warning(
         String::new()
     };
     Some(format!(
-        "Warning: {nuclide}{} fission photon data carries {:.2} MeV of prompt photons per \
+        "{nuclide}{} fission photon data carries {:.2} MeV of prompt photons per \
          fission at {}, where the evaluation's own fission energy release \
          (MF=1/MT=458) states {:.2} MeV ({:+.0}%){lumped}. Coupled runs and heating-local \
          tallies therefore carry {:+.1} MeV per fission there against the {:.1} MeV of \
@@ -698,7 +698,7 @@ pub fn capture_photon_warning(
         String::new()
     };
     Some(format!(
-        "Warning: {nuclide}{} radiative capture (MT 102) {what} at {}, where a capture \
+        "{nuclide}{} radiative capture (MT 102) {what} at {}, where a capture \
          releases {:.2} MeV, its Q value plus the neutron's centre-of-mass energy \
          ({:+.0}%){lumped}. Coupled runs and heating-local tallies therefore deposit \
          {:.2} MeV less per capture there. The data is used as published; another library \

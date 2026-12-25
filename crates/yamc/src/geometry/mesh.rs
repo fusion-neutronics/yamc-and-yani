@@ -479,11 +479,11 @@ impl MeshGeometry {
         if !void_names.is_empty() {
             void_names.sort_unstable();
             void_names.dedup();
-            eprintln!(
-                "Warning: {} named volume(s) have no entry in materials and are void: {}",
+            yamc_nuclide::output::warn(format!(
+                "{} named volume(s) have no entry in materials and are void: {}",
                 void_names.len(),
                 name_list(&void_names)
-            );
+            ));
         }
 
         // Give each material the volume it fills, which transmutation

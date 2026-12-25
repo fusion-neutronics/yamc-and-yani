@@ -21,7 +21,7 @@ import os
 import tempfile
 
 import yamc
-from yamc._core import mesh_to_arrow
+from yamc._core import _mesh_to_arrow as mesh_to_arrow
 
 LI6 = "tests/Li6.arrow"
 PARTICLES = 200

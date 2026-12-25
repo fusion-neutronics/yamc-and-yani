@@ -89,7 +89,7 @@ def test_mpi_warning_without_support():
     )
 
     # Check that warning message appears in stderr
-    assert "WARNING" in result.stderr, "Expected warning message in stderr"
+    assert "UserWarning" in result.stderr, "Expected a Python warning"
     assert "not built with MPI support" in result.stderr, "Expected specific warning about MPI not built"
     assert "maturin develop" in result.stderr, "Expected build instructions in warning"
 

@@ -35,12 +35,12 @@ def _write_vtkhdf_header(root, n_points, n_cells, n_connectivity_ids):
 
 
 def _write_unstructured_grid(
-    filename, vertices, connectivity, offsets, types, cell_data, length_units
+    path, vertices, connectivity, offsets, types, cell_data, length_unit
 ):
     """Write one UnstructuredGrid file from its points and cell arrays."""
-    with _Hdf5File(filename) as f:
+    with _Hdf5File(path) as f:
         root = f.create_group("VTKHDF")
-        root.set_fixed_ascii_attr("length_units", length_units)
+        root.set_fixed_ascii_attr("length_units", length_unit)
         _write_vtkhdf_header(root, len(vertices), len(types), len(connectivity))
         root.create_dataset("Points", vertices, dtype="float64")
         root.create_dataset("Connectivity", connectivity, dtype="int64")
@@ -53,15 +53,15 @@ def _write_unstructured_grid(
                 cd.create_dataset(name, data)
 
 
-def surface_to_vtkhdf(filename, vertices, triangles, cell_data=None, length_units="cm"):
+def surface_to_vtkhdf(path, vertices, triangles, cell_data=None, length_unit="cm"):
     """Write surface triangle mesh to VTKHDF UnstructuredGrid.
 
     Args:
-        filename: Output file path.
+        path: Output file path.
         vertices: Sequence of [x, y, z] triples, shape (N, 3).
         triangles: Sequence of [i, j, k] triples, shape (M, 3).
         cell_data: Optional dict of name -> sequence (one value per triangle).
-        length_units: The unit ``vertices`` are in, recorded on the file.
+        length_unit: The unit ``vertices`` are in, recorded on the file.
     """
     n_tris = len(triangles)
 
@@ -70,19 +70,19 @@ def surface_to_vtkhdf(filename, vertices, triangles, cell_data=None, length_unit
     types = [VTK_TRIANGLE] * n_tris
 
     _write_unstructured_grid(
-        filename, vertices, connectivity, offsets, types, cell_data, length_units
+        path, vertices, connectivity, offsets, types, cell_data, length_unit
     )
 
 
-def tet_to_vtkhdf(filename, vertices, tets, cell_data=None, length_units="cm"):
+def tet_to_vtkhdf(path, vertices, tets, cell_data=None, length_unit="cm"):
     """Write tetrahedral mesh to VTKHDF UnstructuredGrid.
 
     Args:
-        filename: Output file path.
+        path: Output file path.
         vertices: Sequence of [x, y, z] triples, shape (N, 3).
         tets: Sequence of [i, j, k, l] quadruples, shape (M, 4).
         cell_data: Optional dict of name -> sequence (one value per tet).
-        length_units: The unit ``vertices`` are in, recorded on the file.
+        length_unit: The unit ``vertices`` are in, recorded on the file.
     """
     n_tets = len(tets)
 
@@ -91,21 +91,21 @@ def tet_to_vtkhdf(filename, vertices, tets, cell_data=None, length_units="cm"):
     types = [VTK_TETRA] * n_tets
 
     _write_unstructured_grid(
-        filename, vertices, connectivity, offsets, types, cell_data, length_units
+        path, vertices, connectivity, offsets, types, cell_data, length_unit
     )
 
 
-def mixed_to_vtkhdf(filename, vertices, triangles, tets, cell_data=None, length_units="cm"):
+def mixed_to_vtkhdf(path, vertices, triangles, tets, cell_data=None, length_unit="cm"):
     """Write mixed triangle + tetrahedron mesh to VTKHDF UnstructuredGrid.
 
     Args:
-        filename: Output file path.
+        path: Output file path.
         vertices: Sequence of [x, y, z] triples, shape (N, 3).
         triangles: Sequence of [i, j, k] triples, shape (M_tri, 3).
         tets: Sequence of [i, j, k, l] quadruples, shape (M_tet, 4).
         cell_data: Optional dict of name -> sequence (one value per cell,
             triangles first then tets).
-        length_units: The unit ``vertices`` are in, recorded on the file.
+        length_unit: The unit ``vertices`` are in, recorded on the file.
     """
     n_tris = len(triangles)
     n_tets = len(tets)
@@ -123,5 +123,5 @@ def mixed_to_vtkhdf(filename, vertices, triangles, tets, cell_data=None, length_
     types = [VTK_TRIANGLE] * n_tris + [VTK_TETRA] * n_tets
 
     _write_unstructured_grid(
-        filename, vertices, connectivity, offsets, types, cell_data, length_units
+        path, vertices, connectivity, offsets, types, cell_data, length_unit
     )

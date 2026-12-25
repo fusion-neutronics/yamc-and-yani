@@ -365,7 +365,7 @@ pub(crate) fn handle_lost_particle(
     // the one that stops the run.
     let count = lost_particle_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     if count == 1 {
-        eprintln!("WARNING: {}", lost.diagnostic());
+        yamc_nuclide::output::warn(lost.diagnostic());
     }
     if count <= max_lost.saturating_add(1) {
         lost_particles_collected

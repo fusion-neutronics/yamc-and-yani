@@ -98,10 +98,10 @@ impl Material {
         let ttb_k_grid = yamc_element::photon::ttb_k_grid();
 
         if ttb_e_grid.is_empty() || ttb_k_grid.is_empty() {
-            eprintln!(
-                "Warning: TTB energy grids not loaded -- skipping bremsstrahlung init for material {:?}",
+            yamc_nuclide::output::warn(format!(
+                "TTB energy grids not loaded -- skipping bremsstrahlung init for material {:?}",
                 self.name
-            );
+            ));
             return;
         }
 

@@ -69,7 +69,7 @@ def test_a_temperature_between_two_rungs_is_served_by_blending_them():
         material = yamc.Material(
             composition={"Li6": 0.5}, density=1.0, temperature=temperature
         )
-        xs, energy = material.macroscopic_cross_section(reaction="(n,total)")
+        energy, xs = material.macroscopic_cross_section(reaction="(n,total)")
         return xs, energy
 
     xs_300, energy_300 = total_at(300)
@@ -118,7 +118,7 @@ def test_an_intermediate_temperature_loads_from_an_explicit_file():
     )
     material.read_nuclear_data({"Li6": "tests/Li6.arrow"})
 
-    xs, energy = material.macroscopic_cross_section(reaction="(n,total)")
+    energy, xs = material.macroscopic_cross_section(reaction="(n,total)")
     assert len(xs) > 0
     assert len(energy) == len(xs)
 
@@ -136,7 +136,7 @@ def test_correct_temperature_works_with_config():
     )
 
     # Should work without error
-    xs, energy = material.macroscopic_cross_section(reaction="(n,total)")
+    energy, xs = material.macroscopic_cross_section(reaction="(n,total)")
     assert len(xs) > 0
     assert len(energy) > 0
 
@@ -153,7 +153,7 @@ def test_correct_temperature_works_with_explicit_file():
     material.read_nuclear_data({"Li6": "tests/Li6.arrow"})
 
     # Should work without error
-    xs, energy = material.macroscopic_cross_section(reaction="(n,total)")
+    energy, xs = material.macroscopic_cross_section(reaction="(n,total)")
     assert len(xs) > 0
     assert len(energy) > 0
 

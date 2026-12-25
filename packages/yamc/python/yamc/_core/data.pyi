@@ -14,7 +14,7 @@ from yamc._core import (
 __all__ = [
     "dose_coefficients",
     "mass_attenuation_coefficient",
-    "mass_energy_absorption_coefficient",
+    "mass_energy_absorption_coefficient_air",
     "natural_abundance",
     "natural_abundance_records",
     "element_nuclides",
@@ -109,7 +109,7 @@ def mass_attenuation_coefficient(element: typing.Any) -> PhotonCoefficients:
         - NIST Standard Reference Database 8 (XCOM): <https://doi.org/10.18434/T48G6X>
     """
 
-def mass_energy_absorption_coefficient(material: builtins.str = 'air') -> PhotonCoefficients:
+def mass_energy_absorption_coefficient_air() -> PhotonCoefficients:
     r"""
     Return the mass energy-absorption coefficient mu_en/rho of a material.
     
@@ -119,9 +119,7 @@ def mass_energy_absorption_coefficient(material: builtins.str = 'air') -> Photon
     attenuation coefficient: attenuation counts photons removed from the beam,
     this counts energy deposited.
     
-    Args:
-        material (str): Currently only ``'air'`` (dry, near sea level), tabulated
-            from 1 keV to 20 MeV.
+    For dry air near sea level, tabulated from 1 keV to 20 MeV.
     
     Returns:
         PhotonCoefficients: mu_en/rho in cm²/g against energy in eV.
@@ -129,7 +127,7 @@ def mass_energy_absorption_coefficient(material: builtins.str = 'air') -> Photon
     Examples:
         import yamc
     
-        air = yamc.data.mass_energy_absorption_coefficient('air')
+        air = yamc.data.mass_energy_absorption_coefficient_air()
         air.interpolate(1.0e6)      # 0.02789 cm2/g at 1 MeV
     
     References:

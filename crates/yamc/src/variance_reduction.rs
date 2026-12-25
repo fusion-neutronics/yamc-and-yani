@@ -2514,11 +2514,21 @@ pub(crate) mod infinite_as_null {
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<f64>, D::Error> {
+        read(d, f64::INFINITY)
+    }
+
+    pub(super) fn read<'de, D: Deserializer<'de>>(d: D, null: f64) -> Result<Vec<f64>, D::Error> {
         let held = Vec::<Option<f64>>::deserialize(d)?;
-        Ok(held
-            .into_iter()
-            .map(|v| v.unwrap_or(f64::INFINITY))
-            .collect())
+        Ok(held.into_iter().map(|v| v.unwrap_or(null)).collect())
+    }
+}
+
+/// As [`infinite_as_null`], for the NaN standard deviations of one history.
+pub(crate) mod nan_as_null {
+    pub use super::infinite_as_null::serialize;
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<f64>, D::Error> {
+        super::infinite_as_null::read(d, f64::NAN)
     }
 }
 

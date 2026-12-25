@@ -274,7 +274,8 @@ impl PyModel {
             '_,
             pyo3::PyAny,
         >,
-        tallies: Option<Vec<PyTally>>,
+        #[gen_stub(override_type(type_repr = "Tally | typing.Sequence[Tally] | None"))]
+        tallies: Option<&Bound<'_, pyo3::PyAny>>,
         #[gen_stub(override_type(
             type_repr = "NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource] | None"
         ))]
@@ -332,10 +333,19 @@ impl PyModel {
         };
 
         let tallies: Vec<_> = if let Some(py_tallies) = tallies {
-            py_tallies
-                .into_iter()
-                .map(|py_tally| py_tally.inner.clone())
-                .collect()
+            yani_python::args::one_or_many(py_tallies)?
+                .iter()
+                .map(|t| {
+                    t.extract::<PyRef<'_, PyTally>>()
+                        .map(|t| t.inner.clone())
+                        .map_err(|_| {
+                            pyo3::exceptions::PyTypeError::new_err(format!(
+                                "tallies takes Tally objects, not {}",
+                                t.get_type()
+                            ))
+                        })
+                })
+                .collect::<PyResult<_>>()?
         } else {
             Vec::new()
         };
@@ -396,6 +406,7 @@ impl PyModel {
             last_data_load_secs: None,
             last_transport_secs: None,
             last_stop_reason: None,
+            last_particles_run: 0,
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
             scatter_aim_cache: Default::default(),
@@ -1037,158 +1048,160 @@ impl PyModel {
         generator: Option<crate::variance_reduction::PyWeightWindowGeneratorDeGVR>,
         #[pyo3(from_py_with = super::particle_count)] total_particles: Option<usize>,
         seed: u64,
-        threads: Option<usize>,
+        #[pyo3(from_py_with = yani_python::args::thread_count)] threads: Option<usize>,
         max_runtime: Option<pyo3::Py<pyo3::types::PyAny>>,
         compute: &str,
         relative_error: Option<f64>,
         schedule: Option<PyRef<'py, yani_python::distribution::PyPulseSchedule>>,
         tallies: Option<Vec<PyRef<'py, crate::tally::PyTally>>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        // Accepted so the request can be REFUSED in words rather than being
-        // unreachable: without the argument there was no way to ask for the GPU
-        // here at all, which reads as "not thought about" rather than "not
-        // supported".
-        if compute.trim() != "cpu" {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "generate_weight_windows only supports compute='cpu'. The windows it makes \
+        yani_python::warnings::warned(py, || {
+            // Accepted so the request can be REFUSED in words rather than being
+            // unreachable: without the argument there was no way to ask for the GPU
+            // here at all, which reads as "not thought about" rather than "not
+            // supported".
+            if compute.trim() != "cpu" {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "generate_weight_windows only supports compute='cpu'. The windows it makes \
                  can then run on the GPU for a neutron-only run; see 'On the GPU' in the \
                  weight windows docs.",
-            ));
-        }
-        self.check_mesh_boundary(py)?;
-        match (schedule, tallies) {
-            (Some(schedule), Some(tallies)) => {
-                if generator.is_some() {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "with a schedule, the windows' mesh and energy groups are chosen from \
-                         the model: leave generator unset",
-                    ));
-                }
-                let windows = crate::simulation::generate_schedule_windows(
-                    py,
-                    &self.inner,
-                    &schedule,
-                    &tallies,
-                    total_particles,
-                    seed,
-                    threads,
-                    max_runtime.as_ref().map(|m| m.bind(py)),
-                )?;
-                return Ok(windows.into_pyobject(py)?.into_any());
+                ));
             }
-            (Some(_), None) => {
-                return Err(pyo3::exceptions::PyValueError::new_err(
+            self.check_mesh_boundary(py)?;
+            match (schedule, tallies) {
+                (Some(schedule), Some(tallies)) => {
+                    if generator.is_some() {
+                        return Err(pyo3::exceptions::PyValueError::new_err(
+                            "with a schedule, the windows' mesh and energy groups are chosen from \
+                         the model: leave generator unset",
+                        ));
+                    }
+                    let windows = crate::simulation::generate_schedule_windows(
+                        py,
+                        &self.inner,
+                        &schedule,
+                        &tallies,
+                        total_particles,
+                        seed,
+                        threads,
+                        max_runtime.as_ref().map(|m| m.bind(py)),
+                    )?;
+                    return Ok(windows.into_pyobject(py)?.into_any());
+                }
+                (Some(_), None) => {
+                    return Err(pyo3::exceptions::PyValueError::new_err(
                     "with a schedule, give tallies: the tallies simulate_decay_photons will be \
                      given, whose dose the windows are aimed at",
                 ));
-            }
-            (None, Some(_)) => {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "tallies are for windows made for a schedule (schedule=...); without one, \
+                }
+                (None, Some(_)) => {
+                    return Err(pyo3::exceptions::PyValueError::new_err(
+                        "tallies are for windows made for a schedule (schedule=...); without one, \
                      the windows are aimed at the model's own tallies",
+                    ));
+                }
+                (None, None) => {}
+            }
+            // Parse the optional wall-time budget (float seconds or a
+            // (value, unit) tuple), while the GIL is held, before py.detach.
+            let max_runtime_secs = match max_runtime {
+                Some(obj) => Some(crate::distribution::parse_duration(obj.bind(py))?),
+                None => None,
+            };
+            // Each pass needs at least one stop condition, else it never ends.
+            if total_particles.is_none() && max_runtime_secs.is_none() && relative_error.is_none() {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "generate_weight_windows needs a stop condition: set relative_error, \
+                 total_particles and/or max_runtime.",
                 ));
             }
-            (None, None) => {}
-        }
-        // Parse the optional wall-time budget (float seconds or a
-        // (value, unit) tuple), while the GIL is held, before py.detach.
-        let max_runtime_secs = match max_runtime {
-            Some(obj) => Some(crate::distribution::parse_duration(obj.bind(py))?),
-            None => None,
-        };
-        // Each pass needs at least one stop condition, else it never ends.
-        if total_particles.is_none() && max_runtime_secs.is_none() && relative_error.is_none() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "generate_weight_windows needs a stop condition: set relative_error, \
-                 total_particles and/or max_runtime.",
-            ));
-        }
-        if relative_error.is_some_and(|r| !(r > 0.0 && r.is_finite())) {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "relative_error must be positive and finite (use None to turn it off)",
-            ));
-        }
-        let settings = yamc::model::TransportSettings {
-            total_particles,
-            seed,
-            threads,
-            max_runtime: max_runtime_secs,
-            data_uncertainty: None,
-            convergence: Default::default(),
-            weight_window_maps: false,
-        };
-        // No generator: ``WeightWindowGeneratorDeGVR()``, which chooses
-        // everything from the model (built through Python, so its defaults
-        // are the constructor's own).
-        let generator = match generator {
-            Some(g) => g,
-            None => py
-                .get_type::<crate::variance_reduction::PyWeightWindowGeneratorDeGVR>()
-                .call0()?
-                .extract()?,
-        };
-        let result = py.detach(|| {
-            let started = std::time::Instant::now();
-            let mut chosen = generator.inner.clone();
-            if generator.particle_auto {
-                chosen.particles = self.inner.default_window_particles();
-                chosen.validate()?;
+            if relative_error.is_some_and(|r| !(r > 0.0 && r.is_finite())) {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "relative_error must be positive and finite (use None to turn it off)",
+                ));
             }
-            // The generation leaves room in max_runtime for the pilots.
-            let generation = yamc::model::TransportSettings {
-                max_runtime: self.inner.generation_runtime(settings.max_runtime),
-                ..settings.clone()
+            let settings = yamc::model::TransportSettings {
+                total_particles,
+                seed,
+                threads,
+                max_runtime: max_runtime_secs,
+                data_uncertainty: None,
+                convergence: Default::default(),
+                weight_window_maps: false,
             };
-            let (windows, mut report) = if generator.mesh_auto {
-                self.inner.generate_weight_windows_on_adapted_mesh(
-                    &chosen,
-                    &generation,
-                    relative_error,
-                )
+            // No generator: ``WeightWindowGeneratorDeGVR()``, which chooses
+            // everything from the model (built through Python, so its defaults
+            // are the constructor's own).
+            let generator = match generator {
+                Some(g) => g,
+                None => py
+                    .get_type::<crate::variance_reduction::PyWeightWindowGeneratorDeGVR>()
+                    .call0()?
+                    .extract()?,
+            };
+            let result = py.detach(|| {
+                let started = std::time::Instant::now();
+                let mut chosen = generator.inner.clone();
+                if generator.particle_auto {
+                    chosen.particles = self.inner.default_window_particles();
+                    chosen.validate()?;
+                }
+                // The generation leaves room in max_runtime for the pilots.
+                let generation = yamc::model::TransportSettings {
+                    max_runtime: self.inner.generation_runtime(settings.max_runtime),
+                    ..settings.clone()
+                };
+                let (windows, mut report) = if generator.mesh_auto {
+                    self.inner.generate_weight_windows_on_adapted_mesh(
+                        &chosen,
+                        &generation,
+                        relative_error,
+                    )
+                } else {
+                    self.inner
+                        .generate_weight_windows(&chosen, &generation, relative_error)
+                }?;
+                self.inner.compare_generation_with_analog(
+                    &windows,
+                    &mut report,
+                    &settings,
+                    started.elapsed().as_secs_f64(),
+                )?;
+                Ok::<_, String>((windows, report))
+            });
+            let (windows, report) = result.map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
+            let n_windows = windows.len();
+            // Each window carries the report, and which particle field it is.
+            let mut windows = windows.into_iter().enumerate().map(|(field, inner)| {
+                crate::variance_reduction::PyWeightWindowBounds {
+                    inner,
+                    generation: Some(crate::variance_reduction::WindowGeneration {
+                        report: report.clone(),
+                        field,
+                    }),
+                }
+            });
+            // Return shape mirrors the `particle` argument form: a single-string
+            // request yields one WeightWindowBounds; a list request yields a list in
+            // request order (even of one). `particle_is_list` records that intent so
+            // `["photon"]` round-trips as a one-element list, not a bare bounds.
+            // A request for one particle returns one window; with the particles
+            // left to the model, so does a model that needs only one.
+            let one = if generator.particle_auto {
+                n_windows == 1
             } else {
-                self.inner
-                    .generate_weight_windows(&chosen, &generation, relative_error)
-            }?;
-            self.inner.compare_generation_with_analog(
-                &windows,
-                &mut report,
-                &settings,
-                started.elapsed().as_secs_f64(),
-            )?;
-            Ok::<_, String>((windows, report))
-        });
-        let (windows, report) = result.map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
-        let n_windows = windows.len();
-        // Each window carries the report, and which particle field it is.
-        let mut windows = windows.into_iter().enumerate().map(|(field, inner)| {
-            crate::variance_reduction::PyWeightWindowBounds {
-                inner,
-                generation: Some(crate::variance_reduction::WindowGeneration {
-                    report: report.clone(),
-                    field,
-                }),
+                !generator.particle_is_list
+            };
+            if one {
+                let single = windows.next().unwrap();
+                Ok(single.into_pyobject(py)?.into_any())
+            } else {
+                let objs: Vec<Bound<'py, PyAny>> = windows
+                    .map(|w| w.into_pyobject(py).map(|b| b.into_any()))
+                    .collect::<PyResult<_>>()?;
+                Ok(objs.into_pyobject(py)?.into_any())
             }
-        });
-        // Return shape mirrors the `particle` argument form: a single-string
-        // request yields one WeightWindowBounds; a list request yields a list in
-        // request order (even of one). `particle_is_list` records that intent so
-        // `["photon"]` round-trips as a one-element list, not a bare bounds.
-        // A request for one particle returns one window; with the particles
-        // left to the model, so does a model that needs only one.
-        let one = if generator.particle_auto {
-            n_windows == 1
-        } else {
-            !generator.particle_is_list
-        };
-        if one {
-            let single = windows.next().unwrap();
-            Ok(single.into_pyobject(py)?.into_any())
-        } else {
-            let objs: Vec<Bound<'py, PyAny>> = windows
-                .map(|w| w.into_pyobject(py).map(|b| b.into_any()))
-                .collect::<PyResult<_>>()?;
-            Ok(objs.into_pyobject(py)?.into_any())
-        }
+        })
     }
 
     /// Check the model's weight windows without transporting anything.
@@ -1214,10 +1227,11 @@ impl PyModel {
         &self,
         py: Python<'py>,
     ) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
-        let findings = self
-            .inner
-            .check_weight_windows()
-            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        let findings = yani_python::warnings::warned(py, || {
+            self.inner
+                .check_weight_windows()
+                .map_err(pyo3::exceptions::PyValueError::new_err)
+        })?;
         findings
             .iter()
             .map(|f| crate::simulation::finding_dict(py, f))
@@ -1235,6 +1249,12 @@ impl PyModel {
         self.inner
             .estimate_density_reduction(&generator.inner)
             .map_err(pyo3::exceptions::PyRuntimeError::new_err)
+    }
+
+    #[gen_stub(skip)]
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<yani_python::pickle::Reduced<'py>> {
+        let state = yani_python::pickle::to_state(&slf.borrow().inner)?;
+        yani_python::pickle::reduce(slf.as_any(), "from_json", &state)
     }
 
     pub fn __repr__(&self) -> String {
@@ -1470,7 +1490,7 @@ impl PyModel {
         &mut self,
         #[pyo3(from_py_with = super::particle_count)] total_particles: Option<usize>,
         seed: u64,
-        threads: Option<usize>,
+        #[pyo3(from_py_with = yani_python::args::thread_count)] threads: Option<usize>,
         capture_tracks: Option<pyo3::Py<pyo3::types::PyAny>>,
         compute: &str,
         max_runtime: Option<pyo3::Py<pyo3::types::PyAny>>,
@@ -1479,94 +1499,114 @@ impl PyModel {
         weight_window_maps: bool,
         py: Python,
     ) -> PyResult<crate::simulation::PyTransportResults> {
-        // `compute` is "cpu", "gpu" (auto-select adapter), or an adapter name
-        // from `yamc.parallel.list_gpu_adapters()` to pin a specific GPU. Anything
-        // other than "cpu"/"gpu" is treated as an adapter name (an unknown one fails
-        // at GPU dispatch). Surrounding whitespace is ignored.
-        let compute = compute.trim();
-        // Parse the optional wall-time budget (float seconds or (value, unit)
-        // tuple); like every other run parameter it lives in the per-call
-        // settings, never on the model.
-        let max_runtime_secs = match max_runtime {
-            Some(obj) => Some(crate::distribution::parse_duration(obj.bind(py))?),
-            None => None,
-        };
-        // With no stop condition (`total_particles`, `max_runtime`, convergence
-        // targets) the CPU run goes on until every tally passes its statistical
-        // checks. The GPU keeps no per-history score PDF, so it cannot judge the
-        // tail-slope check and needs an explicit stop condition.
-        let has_stop = total_particles.is_some()
-            || max_runtime_secs.is_some()
-            || !self.inner.convergence_targets.is_empty();
-        if compute != "cpu" && !has_stop {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "Running until the statistical checks pass is CPU only (the GPU keeps no \
+        yani_python::warnings::warned(py, || {
+            // `compute` is "cpu", "gpu" (auto-select adapter), or an adapter name
+            // from `yamc.parallel.list_gpu_adapters()` to pin a specific GPU. Anything
+            // other than "cpu"/"gpu" is treated as an adapter name (an unknown one fails
+            // at GPU dispatch). Surrounding whitespace is ignored.
+            let compute = compute.trim();
+            if !matches!(compute, "cpu" | "gpu") {
+                let adapters = crate::list_gpu_adapters();
+                if !adapters
+                    .iter()
+                    .any(|a| a.trim().eq_ignore_ascii_case(compute))
+                {
+                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                        "compute must be 'cpu', 'gpu' or the name of a GPU here ({}), not {compute:?}",
+                        if adapters.is_empty() {
+                            "none found".into()
+                        } else {
+                            adapters.join(", ")
+                        }
+                    )));
+                }
+            }
+            // Parse the optional wall-time budget (float seconds or (value, unit)
+            // tuple); like every other run parameter it lives in the per-call
+            // settings, never on the model.
+            let max_runtime_secs = match max_runtime {
+                Some(obj) => Some(crate::distribution::parse_duration(obj.bind(py))?),
+                None => None,
+            };
+            // With no stop condition (`total_particles`, `max_runtime`, convergence
+            // targets) the CPU run goes on until every tally passes its statistical
+            // checks. The GPU keeps no per-history score PDF, so it cannot judge the
+            // tail-slope check and needs an explicit stop condition.
+            let has_stop = total_particles.is_some()
+                || max_runtime_secs.is_some()
+                || !self.inner.convergence_targets.is_empty();
+            if compute != "cpu" && !has_stop {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "Running until the statistical checks pass is CPU only (the GPU keeps no \
                  per-history score distribution to check). Set total_particles, max_runtime \
                  and/or convergence targets for a GPU run.",
-            ));
-        }
-        // `convergence` picks the checks a run with no stop condition waits
-        // for; with a stop condition it would do nothing, so refuse it.
-        if convergence.is_some() && has_stop {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "convergence= sets which statistical checks a run with no stop condition \
+                ));
+            }
+            // `convergence` picks the checks a run with no stop condition waits
+            // for; with a stop condition it would do nothing, so refuse it.
+            if convergence.is_some() && has_stop {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "convergence= sets which statistical checks a run with no stop condition \
                  waits for, so it cannot be combined with total_particles, max_runtime or \
                  convergence targets.",
-            ));
-        }
-        let convergence = match convergence {
-            Some(name) => yamc_tallies::ConvergenceLevel::from_name(name)
-                .map_err(pyo3::exceptions::PyValueError::new_err)?,
-            None => Default::default(),
-        };
-        let settings = yamc::model::TransportSettings {
-            total_particles,
-            seed,
-            threads,
-            max_runtime: max_runtime_secs,
-            data_uncertainty: data_uncertainty
-                .map(|d| transport_data_uncertainty(&d.inner, d.sources_given, d.convergence_given))
-                .transpose()?,
-            convergence,
-            weight_window_maps,
-        };
-        if weight_window_maps && compute != "cpu" {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "weight_window_maps is CPU only: the GPU keeps no per-voxel counts of what \
+                ));
+            }
+            let convergence = match convergence {
+                Some(name) => yamc_tallies::ConvergenceLevel::from_name(name)
+                    .map_err(pyo3::exceptions::PyValueError::new_err)?,
+                None => Default::default(),
+            };
+            let settings = yamc::model::TransportSettings {
+                total_particles,
+                seed,
+                threads,
+                max_runtime: max_runtime_secs,
+                data_uncertainty: data_uncertainty
+                    .map(|d| {
+                        transport_data_uncertainty(&d.inner, d.sources_given, d.convergence_given)
+                    })
+                    .transpose()?,
+                convergence,
+                weight_window_maps,
+            };
+            if weight_window_maps && compute != "cpu" {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "weight_window_maps is CPU only: the GPU keeps no per-voxel counts of what \
                  the windows did.",
-            ));
-        }
-        self.check_mesh_boundary(py)?;
-        if compute == "cpu" {
-            self.warn_if_max_steps_ignored(py, "simulate_transport(compute='cpu')")?;
-            return self.simulate_transport_cpu(&settings, capture_tracks, py);
-        }
-        // Convergence targets stop the GPU launch loops between launches, so
-        // they need no refusal here.
-        let device: Option<String> = if compute == "gpu" {
-            None
-        } else {
-            Some(compute.to_string())
-        };
-        if parse_capture_tracks(py, capture_tracks)?.is_some() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "capture_tracks is not supported with compute='gpu'",
-            ));
-        }
-        if settings.data_uncertainty.is_some() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "data_uncertainty is not yet supported with compute='gpu'; use \
+                ));
+            }
+            self.check_mesh_boundary(py)?;
+            if compute == "cpu" {
+                self.warn_if_max_steps_ignored(py, "simulate_transport(compute='cpu')")?;
+                return self.simulate_transport_cpu(&settings, capture_tracks, py);
+            }
+            // Convergence targets stop the GPU launch loops between launches, so
+            // they need no refusal here.
+            let device: Option<String> = if compute == "gpu" {
+                None
+            } else {
+                Some(compute.to_string())
+            };
+            if parse_capture_tracks(py, capture_tracks)?.is_some() {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "capture_tracks is not supported with compute='gpu'",
+                ));
+            }
+            if settings.data_uncertainty.is_some() {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "data_uncertainty is not yet supported with compute='gpu'; use \
                  compute='cpu'",
-            ));
-        }
-        if threads.is_some() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "threads is not used by compute='gpu' (the kernel \
+                ));
+            }
+            if threads.is_some() {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "threads is not used by compute='gpu' (the kernel \
                  parallelises across all particles in one launch); \
                  remove the argument",
-            ));
-        }
-        self.simulate_transport_gpu(py, device, &settings)
+                ));
+            }
+            self.simulate_transport_gpu(py, device, &settings)
+        })
     }
 
     /// Lost particles from the last run.
@@ -1945,7 +1985,7 @@ impl PyModel {
     /// this raises ``ValueError`` before any transport, naming each unset one.
     ///
     /// Args:
-    ///     method: Transmutation method -- ``"coupled"`` or ``"independent"``.
+    ///     method: ``"coupled"`` (the default) or ``"independent"``.
     ///
     ///         * ``"coupled"`` -- transport runs every irradiation step with
     ///           updated material compositions, twice: once at the
@@ -2168,15 +2208,15 @@ impl PyModel {
     ///     >>> results.get_nuclide_uncertainty(steel.id, "Co60", 1)
     ///     >>> results.get_data_uncertainty_info(steel.id)["flux_response"]
     ///     'replica_weights'
-    #[pyo3(signature = (method, schedule, total_particles=None, seed=1, threads=None, max_runtime=None, compute="cpu", data_uncertainty=None, product_threshold=1e-12, processing=None, displacement_damage=false, displacement_energies=None))]
+    #[pyo3(signature = (schedule, method="coupled", total_particles=None, seed=1, threads=None, max_runtime=None, compute="cpu", data_uncertainty=None, product_threshold=1e-12, processing=None, displacement_damage=false, displacement_energies=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn simulate_transmutation(
         &mut self,
-        method: String,
         schedule: &Bound<'_, PyAny>,
+        method: &str,
         #[pyo3(from_py_with = super::particle_count)] total_particles: Option<usize>,
         seed: u64,
-        threads: Option<usize>,
+        #[pyo3(from_py_with = yani_python::args::thread_count)] threads: Option<usize>,
         max_runtime: Option<pyo3::Py<pyo3::types::PyAny>>,
         compute: &str,
         data_uncertainty: Option<yani_python::data_uncertainty::PyDataUncertainty>,
@@ -2186,114 +2226,118 @@ impl PyModel {
         displacement_energies: Option<HashMap<String, f64>>,
         py: Python<'_>,
     ) -> PyResult<Py<crate::simulation::PyModelTransmutationResults>> {
-        let damage =
-            yani_python::material::damage_request(displacement_damage, displacement_energies)?;
-        // Every material it names, copied out while the GIL is held; the
-        // driver takes those the geometry does not hold.
-        let processing = processing.as_ref().map(|p| p.run(py, &[])).transpose()?;
-        yani_transmute::screening::check_threshold(product_threshold)
-            .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        // As on `generate_weight_windows`: present so the answer is a sentence
-        // rather than a missing argument.
-        if compute.trim() != "cpu" {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "simulate_transmutation only supports compute='cpu': the depletion solve has \
+        yani_python::warnings::warned(py, || {
+            let damage =
+                yani_python::material::damage_request(displacement_damage, displacement_energies)?;
+            // Every material it names, copied out while the GIL is held; the
+            // driver takes those the geometry does not hold.
+            let processing = processing.as_ref().map(|p| p.run(py, &[])).transpose()?;
+            yani_transmute::screening::check_threshold(product_threshold)
+                .map_err(pyo3::exceptions::PyValueError::new_err)?;
+            // As on `generate_weight_windows`: present so the answer is a sentence
+            // rather than a missing argument.
+            if compute.trim() != "cpu" {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "simulate_transmutation only supports compute='cpu': the depletion solve has \
                  no GPU backend, and the per-step transport would have to hand its rates back \
                  to a CPU solve every step even if it ran on the device.",
-            ));
-        }
-        // `simulate_transmutation` has no `compute=` argument, so its transport
-        // solves always run on the CPU, which ignores the step cap.
-        self.warn_if_max_steps_ignored(py, "simulate_transmutation")?;
-        self.check_mesh_boundary(py)?;
-        // Parse the optional per-step wall-time budget (float seconds or a
-        // (value, unit) tuple), while the GIL is held, before py.detach.
-        let max_runtime_secs = match max_runtime {
-            Some(obj) => Some(crate::distribution::parse_duration(obj.bind(py))?),
-            None => None,
-        };
-        // Each transport solve needs at least one stop condition. Both budgets
-        // are per transport step (per timestep in "coupled" mode): a step ends
-        // at the first of {total_particles exhausted, max_runtime elapsed}.
-        if total_particles.is_none() && max_runtime_secs.is_none() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "simulate_transmutation needs a per-step stop condition: set total_particles \
+                ));
+            }
+            // `simulate_transmutation` has no `compute=` argument, so its transport
+            // solves always run on the CPU, which ignores the step cap.
+            self.warn_if_max_steps_ignored(py, "simulate_transmutation")?;
+            self.check_mesh_boundary(py)?;
+            // Parse the optional per-step wall-time budget (float seconds or a
+            // (value, unit) tuple), while the GIL is held, before py.detach.
+            let max_runtime_secs = match max_runtime {
+                Some(obj) => Some(crate::distribution::parse_duration(obj.bind(py))?),
+                None => None,
+            };
+            // Each transport solve needs at least one stop condition. Both budgets
+            // are per transport step (per timestep in "coupled" mode): a step ends
+            // at the first of {total_particles exhausted, max_runtime elapsed}.
+            if total_particles.is_none() && max_runtime_secs.is_none() {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "simulate_transmutation needs a per-step stop condition: set total_particles \
                  and/or max_runtime.",
-            ));
-        }
-        let settings = yamc::model::TransportSettings {
-            total_particles,
-            seed,
-            threads,
-            max_runtime: max_runtime_secs,
-            data_uncertainty: None,
-            convergence: Default::default(),
-            weight_window_maps: false,
-        };
-        // Unpack the PulseSchedule into the (timesteps, source_rates) the core
-        // transmutation driver expects. Done while the GIL is held, before
-        // py.detach, since it touches Python objects.
-        let sched = schedule
-            .cast::<crate::distribution::PyPulseSchedule>()
-            .map_err(|_| {
-                pyo3::exceptions::PyTypeError::new_err("schedule must be a PulseSchedule")
-            })?;
-        let sched = sched.borrow();
-        if sched.distinct_source_count(py) > 1 {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "simulate_transmutation uses the model's configured source for all pulses; a \
+                ));
+            }
+            let settings = yamc::model::TransportSettings {
+                total_particles,
+                seed,
+                threads,
+                max_runtime: max_runtime_secs,
+                data_uncertainty: None,
+                convergence: Default::default(),
+                weight_window_maps: false,
+            };
+            // Unpack the PulseSchedule into the (timesteps, source_rates) the core
+            // transmutation driver expects. Done while the GIL is held, before
+            // py.detach, since it touches Python objects.
+            let sched = schedule
+                .cast::<crate::distribution::PyPulseSchedule>()
+                .map_err(|_| {
+                    pyo3::exceptions::PyTypeError::new_err("schedule must be a PulseSchedule")
+                })?;
+            let sched = sched.borrow();
+            if sched.distinct_source_count(py) > 1 {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "simulate_transmutation uses the model's configured source for all pulses; a \
                  schedule with multiple distinct Pulse sources is not yet supported (per-pulse \
                  source override is not implemented). Use one source, or run separate transport \
                  per source and combine with PulseSchedule.time_correct_tally.",
-            ));
-        }
-        // Clone the core numeric timeline so it is owned (Send) and can cross
-        // the py.detach boundary; the Python source objects stay behind.
-        let core_schedule = sched.core_schedule().clone();
-        drop(sched);
+                ));
+            }
+            // Clone the core numeric timeline so it is owned (Send) and can cross
+            // the py.detach boundary; the Python source objects stay behind.
+            let core_schedule = sched.core_schedule().clone();
+            drop(sched);
 
-        // With verbose "nuclear_data", log the chain file and each nuclide file
-        // as they load (resolve_chain loads the chain; transmute loads the
-        // per-nuclide cross sections), then put the module setting back.
-        let log_loads = self.inner.verbose.nuclear_data;
-        yamc_nuclide::output::with_nuclear_data(log_loads, || {
-            // A step with a source rate runs transport and irradiates, so it reads
-            // every subsection; a schedule that only cools reads the decay data.
-            let materials = self.inner.geometry.materials();
-            let chain_use = yamc_nuclide::config::ChainUse::transmutation(
-                core_schedule.steps().iter().any(|step| step.rate > 0.0),
-                materials
-                    .iter()
-                    .flat_map(|m| m.nuclides.keys().map(String::as_str)),
-            );
-            crate::distribution::resolve_chain(chain_use).and_then(|loaded| {
-                let chain = loaded.chain;
-                let branch = loaded.branch;
-                let parts = loaded.parts;
-                // Release GIL during long-running transport computation
-                let uncertainty = data_uncertainty.map(|u| u.inner);
-                let result = py.detach(|| {
-                    self.inner
-                        .transmute_with_tallies(
-                            &method,
-                            &core_schedule,
-                            chain,
-                            branch,
-                            parts,
-                            &settings,
-                            uncertainty.as_ref(),
-                            product_threshold,
-                            processing,
-                            damage.as_ref(),
-                        )
-                        .map_err(|e| e.to_string())
-                });
-                match result {
-                    Ok((results, tallies)) => {
-                        crate::simulation::PyModelTransmutationResults::new(py, results, tallies)
+            // With verbose "nuclear_data", log the chain file and each nuclide file
+            // as they load (resolve_chain loads the chain; transmute loads the
+            // per-nuclide cross sections), then put the module setting back.
+            let log_loads = self.inner.verbose.nuclear_data;
+            yamc_nuclide::output::with_nuclear_data(log_loads, || {
+                // A step with a source rate runs transport and irradiates, so it reads
+                // every subsection; a schedule that only cools reads the decay data.
+                let materials = self.inner.geometry.materials();
+                let chain_use = yamc_nuclide::config::ChainUse::transmutation(
+                    core_schedule.steps().iter().any(|step| step.rate > 0.0),
+                    materials
+                        .iter()
+                        .flat_map(|m| m.nuclides.keys().map(String::as_str)),
+                );
+                crate::distribution::resolve_chain(chain_use).and_then(|loaded| {
+                    let chain = loaded.chain;
+                    let branch = loaded.branch;
+                    let parts = loaded.parts;
+                    // Release GIL during long-running transport computation
+                    let uncertainty = data_uncertainty.map(|u| u.inner);
+                    let result = py.detach(|| {
+                        self.inner
+                            .transmute_with_tallies(
+                                method,
+                                &core_schedule,
+                                chain,
+                                branch,
+                                parts,
+                                &settings,
+                                uncertainty.as_ref(),
+                                product_threshold,
+                                processing,
+                                damage.as_ref(),
+                            )
+                            .map_err(|e| e.to_string())
+                    });
+                    match result {
+                        Ok((results, tallies)) => {
+                            crate::simulation::PyModelTransmutationResults::new(
+                                py, results, tallies,
+                            )
+                        }
+                        Err(e) => Err(pyo3::exceptions::PyRuntimeError::new_err(e)),
                     }
-                    Err(e) => Err(pyo3::exceptions::PyRuntimeError::new_err(e)),
-                }
+                })
             })
         })
     }

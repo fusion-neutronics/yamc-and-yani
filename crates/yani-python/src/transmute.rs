@@ -99,7 +99,8 @@ use yamc_nuclide::config::ChainUse;
 #[allow(clippy::too_many_arguments)]
 pub fn transmute(
     py: Python<'_>,
-    materials: Vec<Bound<'_, PyMaterial>>,
+    #[gen_stub(override_type(type_repr = "Material | typing.Sequence[Material]"))]
+    materials: &Bound<'_, PyAny>,
     #[gen_stub(override_type(type_repr = "PulseSchedule | typing.Sequence[PulseSchedule]"))]
     schedules: &Bound<'_, PyAny>,
     data_uncertainty: Option<crate::data_uncertainty::PyDataUncertainty>,
@@ -115,109 +116,123 @@ pub fn transmute(
     product_threshold: f64,
     processing: Option<PyRef<'_, crate::processing::PyProcessing>>,
 ) -> PyResult<PyTransmutationResults> {
-    yani_transmute::screening::check_threshold(product_threshold).map_err(PyValueError::new_err)?;
-    let damage = crate::material::damage_request(displacement_damage, displacement_energies)?;
-    if materials.is_empty() {
-        return Err(PyValueError::new_err(
-            "materials is empty: nothing to transmute",
-        ));
-    }
-
-    // One schedule shared, or one per material.
-    let schedules: Vec<Bound<'_, PyPulseSchedule>> = match schedules.cast::<PyPulseSchedule>() {
-        Ok(one) => vec![one.clone(); materials.len()],
-        Err(_) => {
-            let list: Vec<Bound<'_, PyAny>> = schedules.extract().map_err(|_| {
-                PyTypeError::new_err("schedules must be a PulseSchedule or a list of them")
-            })?;
-            if list.len() != materials.len() {
-                return Err(PyValueError::new_err(format!(
-                    "{} schedules for {} materials: give one schedule for all of them, or \
-                     one per material",
-                    list.len(),
-                    materials.len()
-                )));
-            }
-            list.into_iter()
-                .enumerate()
-                .map(|(i, s)| {
-                    s.cast_into::<PyPulseSchedule>().map_err(|_| {
-                        PyTypeError::new_err(format!("schedules[{i}] is not a PulseSchedule"))
-                    })
+    crate::warnings::warned(py, || {
+        yani_transmute::screening::check_threshold(product_threshold)
+            .map_err(PyValueError::new_err)?;
+        let damage = crate::material::damage_request(displacement_damage, displacement_energies)?;
+        let materials: Vec<Bound<'_, PyMaterial>> = crate::args::one_or_many(materials)?
+            .into_iter()
+            .map(|m| {
+                m.cast_into::<PyMaterial>().map_err(|e| {
+                    PyTypeError::new_err(format!(
+                        "transmute takes Material objects, not {}",
+                        e.into_inner().get_type()
+                    ))
                 })
-                .collect::<PyResult<_>>()?
+            })
+            .collect::<PyResult<_>>()?;
+        if materials.is_empty() {
+            return Err(PyValueError::new_err(
+                "materials is empty: nothing to transmute",
+            ));
         }
-    };
 
-    // Before the materials are borrowed for the solve: the ones processing
-    // names that are not among them are copied out now.
-    let processing = processing
-        .as_ref()
-        .map(|p| p.run(py, &materials))
-        .transpose()?;
-    let mut plans = Vec::with_capacity(materials.len());
-    let mut guards = Vec::with_capacity(materials.len());
-    for (i, (material, schedule)) in materials.iter().zip(&schedules).enumerate() {
-        // Each irradiation pulse carries its spectrum (a Histogram-energy
-        // NeutronSource) and a magnitude (rate); cooldowns are decay-only.
-        let (spectra, steps) = schedule.borrow().transmute_plan(py)?;
-        let guard = material.try_borrow_mut().map_err(|_| {
-            PyTypeError::new_err(format!(
-                "materials[{i}] appears more than once; give each material once"
-            ))
-        })?;
-        let shielding = crate::material::shielding_request(
-            &guard.internal,
-            self_shielding_chord,
-            self_shielding_shape.as_ref(),
-        )?;
-        plans.push((spectra, steps, shielding));
-        guards.push(guard);
-    }
-    // After the plans, which say whether anything irradiates, and before any
-    // data is read: an unset source the schedules read is refused here.
-    let loaded = crate::distribution::resolve_chain(ChainUse::transmutation(
-        plans
-            .iter()
-            .any(|(_, steps, _)| steps.iter().any(|step| step.irradiation.is_some())),
-        guards
-            .iter()
-            .flat_map(|g| g.internal.nuclides.keys().map(String::as_str)),
-    ))?;
+        // One schedule shared, or one per material.
+        let schedules: Vec<Bound<'_, PyPulseSchedule>> = match schedules.cast::<PyPulseSchedule>() {
+            Ok(one) => vec![one.clone(); materials.len()],
+            Err(_) => {
+                let list: Vec<Bound<'_, PyAny>> = schedules.extract().map_err(|_| {
+                    PyTypeError::new_err("schedules must be a PulseSchedule or a list of them")
+                })?;
+                if list.len() != materials.len() {
+                    return Err(PyValueError::new_err(format!(
+                        "{} schedules for {} materials: give one schedule for all of them, or \
+                     one per material",
+                        list.len(),
+                        materials.len()
+                    )));
+                }
+                list.into_iter()
+                    .enumerate()
+                    .map(|(i, s)| {
+                        s.cast_into::<PyPulseSchedule>().map_err(|_| {
+                            PyTypeError::new_err(format!("schedules[{i}] is not a PulseSchedule"))
+                        })
+                    })
+                    .collect::<PyResult<_>>()?
+            }
+        };
 
-    // Everything the solve needs is owned or borrowed from the guards, which
-    // outlive it, so the GIL can be released for the length of the solve as
-    // `Material.transmute` does.
-    let uncertainty = data_uncertainty.map(|u| u.inner);
-    let mut refs: Vec<&mut yamc_materials::material::Material> =
-        guards.iter_mut().map(|g| &mut g.internal).collect();
-    let results = py.detach(move || {
-        let cases = refs
-            .iter_mut()
-            .zip(plans)
-            .map(
-                |(material, (spectra, steps, shielding))| yani_transmute::TransmuteCase {
-                    material,
-                    spectra,
-                    steps,
-                    shielding,
-                    product_threshold,
-                },
+        // Before the materials are borrowed for the solve: the ones processing
+        // names that are not among them are copied out now.
+        let processing = processing
+            .as_ref()
+            .map(|p| p.run(py, &materials))
+            .transpose()?;
+        let mut plans = Vec::with_capacity(materials.len());
+        let mut guards = Vec::with_capacity(materials.len());
+        for (i, (material, schedule)) in materials.iter().zip(&schedules).enumerate() {
+            // Each irradiation pulse carries its spectrum (a Histogram-energy
+            // NeutronSource) and a magnitude (rate); cooldowns are decay-only.
+            let (spectra, steps) = schedule.borrow().transmute_plan(py)?;
+            let guard = material.try_borrow_mut().map_err(|_| {
+                PyTypeError::new_err(format!(
+                    "materials[{i}] appears more than once; give each material once"
+                ))
+            })?;
+            let shielding = crate::material::shielding_request(
+                &guard.internal,
+                self_shielding_chord,
+                self_shielding_shape.as_ref(),
+            )?;
+            plans.push((spectra, steps, shielding));
+            guards.push(guard);
+        }
+        // After the plans, which say whether anything irradiates, and before any
+        // data is read: an unset source the schedules read is refused here.
+        let loaded = crate::distribution::resolve_chain(ChainUse::transmutation(
+            plans
+                .iter()
+                .any(|(_, steps, _)| steps.iter().any(|step| step.irradiation.is_some())),
+            guards
+                .iter()
+                .flat_map(|g| g.internal.nuclides.keys().map(String::as_str)),
+        ))?;
+
+        // Everything the solve needs is owned or borrowed from the guards, which
+        // outlive it, so the GIL can be released for the length of the solve as
+        // `Material.transmute` does.
+        let uncertainty = data_uncertainty.map(|u| u.inner);
+        let mut refs: Vec<&mut yamc_materials::material::Material> =
+            guards.iter_mut().map(|g| &mut g.internal).collect();
+        let results = py.detach(move || {
+            let cases = refs
+                .iter_mut()
+                .zip(plans)
+                .map(
+                    |(material, (spectra, steps, shielding))| yani_transmute::TransmuteCase {
+                        material,
+                        spectra,
+                        steps,
+                        shielding,
+                        product_threshold,
+                    },
+                )
+                .collect();
+            yani_transmute::transmute_materials(
+                cases,
+                loaded.chain,
+                &loaded.branch,
+                loaded.parts,
+                uncertainty.as_ref(),
+                damage.as_ref(),
+                processing,
             )
-            .collect();
-        yani_transmute::transmute_materials(
-            cases,
-            loaded.chain,
-            &loaded.branch,
-            loaded.parts,
-            uncertainty.as_ref(),
-            damage.as_ref(),
-            processing,
-        )
-        // `Box<dyn Error>` is not `Send`, so it cannot come back out through
-        // `detach`; the message is what the caller sees anyway.
-        .map_err(|e| e.to_string())
-    });
-    let results = results.map_err(PyValueError::new_err)?;
-    PyTransmutationResults::from_run(py, results)
+            // `Box<dyn Error>` is not `Send`, so it cannot come back out through
+            // `detach`; the message is what the caller sees anyway.
+            .map_err(|e| e.to_string())
+        });
+        let results = results.map_err(PyValueError::new_err)?;
+        PyTransmutationResults::from_run(py, results)
+    })
 }

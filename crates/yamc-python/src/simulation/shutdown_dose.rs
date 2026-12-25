@@ -172,7 +172,7 @@ pub fn simulate_decay_photons(
     tallies: Vec<PyRef<'_, PyTally>>,
     #[pyo3(from_py_with = super::particle_count)] total_particles: Option<usize>,
     seed: u64,
-    threads: Option<usize>,
+    #[pyo3(from_py_with = yani_python::args::thread_count)] threads: Option<usize>,
     method: &str,
     #[gen_stub(override_type(
         type_repr = "RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | None"
@@ -183,130 +183,132 @@ pub fn simulate_decay_photons(
     >,
     data_uncertainty: Option<yani_python::data_uncertainty::PyDataUncertainty>,
 ) -> PyResult<BTreeMap<String, PyDoseResult>> {
-    if data_uncertainty
-        .as_ref()
-        .is_some_and(|d| d.convergence_given)
-    {
-        return Err(PyValueError::new_err(
-            "data_uncertainty: simulate_decay_photons draws a fixed number of replicas \
-             (samples, 32 when not set) and does not stop on convergence; remove convergence",
-        ));
-    }
-    let data = data_uncertainty.as_ref().map(|d| &d.inner);
-    let mesh = mesh.map(r2s_mesh).transpose()?;
-    match (method, &mesh) {
-        ("r2s", _) | ("n1s", None) => {}
-        ("n1s", Some(_)) => {
+    yani_python::warnings::warned(py, || {
+        if data_uncertainty
+            .as_ref()
+            .is_some_and(|d| d.convergence_given)
+        {
             return Err(PyValueError::new_err(
-                "mesh is for method=\"r2s\" (cell-under-mesh); N1S photons are born where \
-                 their reactions happen and need no mesh",
+                "data_uncertainty: simulate_decay_photons draws a fixed number of replicas \
+             (samples, 32 when not set) and does not stop on convergence; remove convergence",
             ));
         }
-        _ => {
-            return Err(PyValueError::new_err(format!(
-                "method must be \"n1s\" or \"r2s\", got \"{method}\""
-            )));
+        let data = data_uncertainty.as_ref().map(|d| &d.inner);
+        let mesh = mesh.map(r2s_mesh).transpose()?;
+        match (method, &mesh) {
+            ("r2s", _) | ("n1s", None) => {}
+            ("n1s", Some(_)) => {
+                return Err(PyValueError::new_err(
+                    "mesh is for method=\"r2s\" (cell-under-mesh); N1S photons are born where \
+                 their reactions happen and need no mesh",
+                ));
+            }
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "method must be \"n1s\" or \"r2s\", got \"{method}\""
+                )));
+            }
         }
-    }
-    let (total_particles, max_runtime) =
-        run_limits(total_particles, max_runtime, "simulate_decay_photons")?;
-    let py_tallies = tallies;
-    let (names, tallies) = named_tallies(&py_tallies)?;
-    let (configurations, sources, steps) = schedule_parts(py, schedule)?;
+        let (total_particles, max_runtime) =
+            run_limits(total_particles, max_runtime, "simulate_decay_photons")?;
+        let py_tallies = tallies;
+        let (names, tallies) = named_tallies(&py_tallies)?;
+        let (configurations, sources, steps) = schedule_parts(py, schedule)?;
 
-    let settings = yamc::model::TransportSettings {
-        total_particles,
-        seed,
-        threads,
-        max_runtime,
-        data_uncertainty: None,
-        convergence: Default::default(),
-        weight_window_maps: false,
-    };
-    let model = &model.inner;
-    let dose = py
-        .detach(|| match method {
-            "n1s" => yamc::shutdown_dose::simulate_decay_photons(
-                model,
-                &configurations,
-                &sources,
-                &steps,
-                &tallies,
-                &settings,
-                data,
-            ),
-            _ => yamc::r2s::simulate_r2s(
-                model,
-                &configurations,
-                &sources,
-                &steps,
-                &tallies,
-                &settings,
-                mesh.as_ref(),
-                data,
-            ),
-        })
-        .map_err(PyValueError::new_err)?;
-    // The pulses' rates are particles per second, so the dose is each tally's
-    // unit at a strength of one particle per second.
-    let per_second = yamc_tallies::SourceStrength::new(1.0, yamc_tallies::StrengthPer::Second)
-        .map_err(PyValueError::new_err)?;
-    // Each tally's result carries what the run found about the windows and
-    // about that tally's steps.
-    let findings_for = |name: &str| -> PyResult<Py<PyAny>> {
-        let dicts = dose
-            .findings
-            .iter()
-            .filter(|f| f.tally.as_deref().is_none_or(|t| t == name))
-            .map(|f| crate::simulation::finding_dict(py, f))
-            .collect::<PyResult<Vec<_>>>()?;
-        Ok(PyList::new(py, dicts)?.into_any().unbind())
-    };
-    names
-        .into_iter()
-        .zip(&py_tallies)
-        .zip(dose.tallies)
-        .map(|((name, tally), d)| {
-            let data = d
-                .data_standard_deviation
-                .map(|rows| (rows, d.standard_deviation.clone()));
-            let activation = d.activation_standard_deviation;
-            PyDoseResult::from_rows(
-                py,
-                d.mean,
-                d.standard_deviation,
-                d.by_nuclide,
-                dose.times.clone(),
-                yamc_tallies::units::result_units(&tally.inner, Some(per_second)),
-                tally
-                    .mesh_element_volumes()
-                    .or_else(|| cell_bin_volumes(model, &tally.inner)),
-            )?
-            .with_run(
-                py,
-                d.variance_of_variance,
-                findings_for(&name)?,
-                dose.weight_window_counts
-                    .as_ref()
-                    .map(|c| {
-                        crate::simulation::results::weight_window_counts_dict(py, c)
-                            .map(|d| d.into_any().unbind())
-                    })
-                    .transpose()?,
-            )
-            .and_then(|r| match (data, &dose.data_uncertainty) {
-                (Some((rows, standard_deviation)), Some(info)) => {
-                    r.with_data_uncertainty(py, rows, &standard_deviation, data_info(py, info)?)
-                }
-                _ => Ok(r),
+        let settings = yamc::model::TransportSettings {
+            total_particles,
+            seed,
+            threads,
+            max_runtime,
+            data_uncertainty: None,
+            convergence: Default::default(),
+            weight_window_maps: false,
+        };
+        let model = &model.inner;
+        let dose = py
+            .detach(|| match method {
+                "n1s" => yamc::shutdown_dose::simulate_decay_photons(
+                    model,
+                    &configurations,
+                    &sources,
+                    &steps,
+                    &tallies,
+                    &settings,
+                    data,
+                ),
+                _ => yamc::r2s::simulate_r2s(
+                    model,
+                    &configurations,
+                    &sources,
+                    &steps,
+                    &tallies,
+                    &settings,
+                    mesh.as_ref(),
+                    data,
+                ),
             })
-            .and_then(|r| match activation {
-                Some(rows) => r.with_activation(py, rows),
-                None => Ok(r),
+            .map_err(PyValueError::new_err)?;
+        // The pulses' rates are particles per second, so the dose is each tally's
+        // unit at a strength of one particle per second.
+        let per_second = yamc_tallies::SourceStrength::new(1.0, yamc_tallies::StrengthPer::Second)
+            .map_err(PyValueError::new_err)?;
+        // Each tally's result carries what the run found about the windows and
+        // about that tally's steps.
+        let findings_for = |name: &str| -> PyResult<Py<PyAny>> {
+            let dicts = dose
+                .findings
+                .iter()
+                .filter(|f| f.tally.as_deref().is_none_or(|t| t == name))
+                .map(|f| crate::simulation::finding_dict(py, f))
+                .collect::<PyResult<Vec<_>>>()?;
+            Ok(PyList::new(py, dicts)?.into_any().unbind())
+        };
+        names
+            .into_iter()
+            .zip(&py_tallies)
+            .zip(dose.tallies)
+            .map(|((name, tally), d)| {
+                let data = d
+                    .data_standard_deviation
+                    .map(|rows| (rows, d.standard_deviation.clone()));
+                let activation = d.activation_standard_deviation;
+                PyDoseResult::from_rows(
+                    py,
+                    d.mean,
+                    d.standard_deviation,
+                    d.by_nuclide,
+                    dose.times.clone(),
+                    yamc_tallies::units::result_units(&tally.inner, Some(per_second)),
+                    tally
+                        .mesh_element_volumes()
+                        .or_else(|| cell_bin_volumes(model, &tally.inner)),
+                )?
+                .with_run(
+                    py,
+                    d.variance_of_variance,
+                    findings_for(&name)?,
+                    dose.weight_window_counts
+                        .as_ref()
+                        .map(|c| {
+                            crate::simulation::results::weight_window_counts_dict(py, c)
+                                .map(|d| d.into_any().unbind())
+                        })
+                        .transpose()?,
+                )
+                .and_then(|r| match (data, &dose.data_uncertainty) {
+                    (Some((rows, standard_deviation)), Some(info)) => {
+                        r.with_data_uncertainty(py, rows, &standard_deviation, data_info(py, info)?)
+                    }
+                    _ => Ok(r),
+                })
+                .and_then(|r| match activation {
+                    Some(rows) => r.with_activation(py, rows),
+                    None => Ok(r),
+                })
+                .map(|r| (name, r))
             })
-            .map(|r| (name, r))
-        })
-        .collect()
+            .collect()
+    })
 }
 
 /// What a shutdown dose's nuclear-data draws covered, as a dict.
@@ -611,6 +613,16 @@ impl PyDecayPhotonWeightWindows {
         let inner = yamc::shutdown_dose_windows::DoseWindows::from_arrow_bytes(&bytes)
             .map_err(PyValueError::new_err)?;
         Ok(Self { inner })
+    }
+
+    #[gen_stub(skip)]
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<yani_python::pickle::Reduced<'py>> {
+        let state = slf
+            .borrow()
+            .inner
+            .to_arrow_bytes()
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        yani_python::pickle::reduce(slf.as_any(), "from_arrow", &state)
     }
 
     pub fn __repr__(&self) -> String {

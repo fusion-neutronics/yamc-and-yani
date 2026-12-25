@@ -8,6 +8,7 @@
 //! was set before ([`with_nuclear_data`]).
 
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 const PROGRESS: u8 = 1;
 const ETA: u8 = 2;
@@ -152,6 +153,54 @@ impl Progress {
     }
 }
 
+/// How many [`collect_warnings`] calls are running, and what they hold.
+static WARNINGS: Mutex<(usize, Vec<String>)> = Mutex::new((0, Vec::new()));
+
+fn warnings() -> MutexGuard<'static, (usize, Vec<String>)> {
+    WARNINGS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Tell the user something that could change how they read a result, at every
+/// verbosity. Held for the enclosing [`collect_warnings`], whose caller says
+/// it (a Python `UserWarning` in the bindings), and printed to stderr when
+/// there is none. Callable from any thread.
+pub fn warn(message: impl Into<String>) {
+    let message = message.into();
+    let mut held = warnings();
+    if held.0 > 0 {
+        held.1.push(message);
+    } else {
+        drop(held);
+        eprintln!("WARNING: {message}");
+    }
+}
+
+/// Run `f` and return what was warned about while it ran. Two overlapping
+/// calls share what is held, and the first to finish returns it.
+pub fn collect_warnings<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    struct Scope;
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            let mut held = warnings();
+            held.0 -= 1;
+            // Only a panic in `f` leaves any here.
+            if held.0 == 0 {
+                for message in held.1.drain(..) {
+                    eprintln!("WARNING: {message}");
+                }
+            }
+        }
+    }
+    warnings().0 += 1;
+    let scope = Scope;
+    let out = f();
+    let messages = std::mem::take(&mut warnings().1);
+    drop(scope);
+    (out, messages)
+}
+
 /// Seconds as `12.3s` or `4m 5s`, as yamc's transport progress reads.
 #[cfg(not(target_arch = "wasm32"))]
 fn clock(secs: f64) -> String {
@@ -206,6 +255,20 @@ mod tests {
             .unwrap()
             .flags()
             .is_empty());
+    }
+
+    /// Checked by content: tests in other threads may warn at the same time.
+    #[test]
+    fn a_warning_from_a_worker_thread_reaches_the_caller() {
+        let (out, messages) = collect_warnings(|| {
+            std::thread::spawn(|| warn("from a worker")).join().unwrap();
+            7
+        });
+        assert_eq!(out, 7);
+        assert!(
+            messages.iter().any(|m| m == "from a worker"),
+            "{messages:?}"
+        );
     }
 
     #[test]

@@ -104,23 +104,21 @@ def test_convergence_targets_still_run_on_cpu():
 
 @needs_gpu
 @pytest.mark.parametrize("mode", ["hybrid", "woodcock"])
-def test_tracking_mode_notice_survives_verbose_off(mode, capfd):
+def test_tracking_mode_notice_survives_verbose_off(mode):
     # verbose=[] used to silence the notice, so a Woodcock or Hybrid request
     # was dropped without a word. The flux is still unbiased, so the run
     # proceeds; the point is that the user is told at every verbosity.
     model = _sphere("Fe56", 10.0, tracking_mode=mode)
-    model.simulate_transport(total_particles=200, seed=1, compute="gpu")
-    err = capfd.readouterr().err
-    assert "ignores tracking_mode" in err, err
-    assert "surface-track" in err, err
+    with pytest.warns(UserWarning, match="(?s)ignores tracking_mode.*surface-track"):
+        model.simulate_transport(total_particles=200, seed=1, compute="gpu")
 
 
 @needs_gpu
-def test_surface_tracking_on_gpu_prints_no_notice(capfd):
+def test_surface_tracking_on_gpu_gives_no_notice(recwarn):
     # The default asks for exactly what the kernel does, so nothing to say.
     model = _sphere("Fe56", 10.0)
     model.simulate_transport(total_particles=200, seed=1, compute="gpu")
-    assert "ignores tracking_mode" not in capfd.readouterr().err
+    assert not [w for w in recwarn if "ignores tracking_mode" in str(w.message)]
 
 
 @needs_gpu

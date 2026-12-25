@@ -44,6 +44,15 @@ impl PyModelTransmutationResults {
 #[gen_stub_pymethods]
 #[pymethods]
 impl PyModelTransmutationResults {
+    /// The Arrow file the base class pickles as has no transport tallies.
+    #[gen_stub(skip)]
+    fn __reduce__(&self) -> PyResult<()> {
+        Err(pyo3::exceptions::PyTypeError::new_err(
+            "cannot pickle ModelTransmutationResults: keep the inventories with to_arrow and each \
+             step's tallies with their own to_arrow",
+        ))
+    }
+
     /// The model's tallies from step ``step``'s transport, or ``None`` for a
     /// decay-only step (a ``Cooldown``, or a ``Pulse`` with rate 0), where no
     /// transport runs, and for a model with no tallies.

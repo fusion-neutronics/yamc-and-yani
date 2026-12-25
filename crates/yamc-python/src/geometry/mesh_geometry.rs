@@ -538,7 +538,7 @@ impl PyMeshGeometry {
     ///         ``OverlappingSolidsError``, ``"smaller_wins"`` (with
     ///         ``imprint=False``) gives each overlap to the smaller solid,
     ///         ``"ignore"`` skips the check.
-    ///     mesh_threads (int | "all"): Threads for meshing surfaces and tets.
+    ///     threads (int | None): Threads for meshing surfaces and tets.
     ///         Default all; the mesh is the same on any number.
     ///
     /// Examples:
@@ -569,6 +569,12 @@ impl PyMeshGeometry {
         mesh_options: Option<&Bound<'py, PyDict>>,
     ) -> PyResult<Py<Self>> {
         let py = cls.py();
+        if !assembly.hasattr("children")? {
+            return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+                "from_cadquery takes a cadquery Assembly, not {}; read a STEP file with from_step",
+                assembly.get_type()
+            )));
+        }
         let scale = yamt::cm_per_length_unit(length_unit)
             .map_err(pyo3::exceptions::PyValueError::new_err)?;
         let options = PyDict::new(py);
@@ -628,7 +634,7 @@ impl PyMeshGeometry {
     ///     imprint (bool): As for :meth:`from_cadquery`.
     ///     contact_tolerance (float | None): As for :meth:`from_cadquery`.
     ///     overlaps (str): As for :meth:`from_cadquery`.
-    ///     mesh_threads (int | "all"): As for :meth:`from_cadquery`.
+    ///     threads (int | None): As for :meth:`from_cadquery`.
     ///
     /// Raises:
     ///     ValueError: For a file springrep cannot read or a solid it refuses.
@@ -732,14 +738,16 @@ impl PyMeshGeometry {
     ) -> PyResult<Self> {
         let py = cls.py();
         let bytes = tet_mesh_bytes(py, vertices, tets, &tet_materials)?;
-        Self::load(
-            pyo3::types::PyBytes::new(py, &bytes).as_any(),
-            materials,
-            implicit_complement_material,
-            graveyard_offset,
-            None,
-            length_unit,
-        )
+        yani_python::warnings::warned(py, || {
+            Self::load(
+                pyo3::types::PyBytes::new(py, &bytes).as_any(),
+                materials,
+                implicit_complement_material,
+                graveyard_offset,
+                None,
+                length_unit,
+            )
+        })
     }
 
     /// Load a mesh that ``to_arrow`` saved.
@@ -759,7 +767,7 @@ impl PyMeshGeometry {
     #[classmethod]
     #[pyo3(signature = (source, materials, implicit_complement_material=None, graveyard_offset=None, contact_tolerance=None, length_unit="cm"))]
     pub fn from_arrow<'py>(
-        _cls: &Bound<'py, pyo3::types::PyType>,
+        cls: &Bound<'py, pyo3::types::PyType>,
         #[gen_stub(override_type(type_repr = "str | os.PathLike[str] | bytes", imports = ("os")))]
         source: &Bound<'py, PyAny>,
         materials: &Bound<'py, PyDict>,
@@ -768,14 +776,16 @@ impl PyMeshGeometry {
         contact_tolerance: Option<f64>,
         length_unit: &str,
     ) -> PyResult<Self> {
-        Self::load(
-            source,
-            materials,
-            implicit_complement_material,
-            graveyard_offset,
-            contact_tolerance,
-            length_unit,
-        )
+        yani_python::warnings::warned(cls.py(), || {
+            Self::load(
+                source,
+                materials,
+                implicit_complement_material,
+                graveyard_offset,
+                contact_tolerance,
+                length_unit,
+            )
+        })
     }
 
     /// Save the mesh to an Arrow IPC file at ``path``, or return the file's

@@ -2952,6 +2952,16 @@ impl PyTransmutationResults {
         self.inner.materials.keys().copied().collect()
     }
 
+    #[gen_stub(skip)]
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<crate::pickle::Reduced<'py>> {
+        let state = slf
+            .borrow()
+            .inner
+            .to_arrow_bytes()
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        crate::pickle::reduce(slf.as_any(), "from_arrow", &state)
+    }
+
     fn __repr__(&self) -> String {
         let steps = if self.inner.own_timelines.is_empty() {
             self.inner.num_steps().to_string()

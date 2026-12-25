@@ -158,7 +158,7 @@ def test_a_geometry_tallies_its_own_tets():
 
 
 def test_a_surface_only_geometry_has_no_unstructured_mesh(tmp_path):
-    from yamc._core import mesh_to_arrow
+    from yamc._core import _mesh_to_arrow as mesh_to_arrow
 
     # one closed box, surfaces only
     v = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]

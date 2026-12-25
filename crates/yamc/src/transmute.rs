@@ -525,7 +525,7 @@ impl Model {
             if crate::mpi_context::MpiContext::init().is_root() {
                 for f in self.check_weight_windows()? {
                     if f.severity == crate::ww_diagnose::Severity::Warning {
-                        eprintln!("WARNING: {}", f.printed());
+                        yamc_nuclide::output::warn(f.printed());
                     }
                 }
             }
@@ -675,9 +675,9 @@ impl Model {
                 if material.nuclide_data.len() != before {
                     // Validate temperature consistency after loading new nuclides
                     if let Err(e) = material.validate_temperature_consistency() {
-                        eprintln!(
-                            "\x1b[33mWarning: Temperature inconsistency after loading transmutation products: {e}\x1b[0m"
-                        );
+                        yamc_nuclide::output::warn(format!(
+                            "Temperature inconsistency after loading transmutation products: {e}"
+                        ));
                     }
                     // Products are deliberately NOT seeded into `nuclides` at
                     // zero density: that would put their energy grids into

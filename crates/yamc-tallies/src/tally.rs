@@ -2380,7 +2380,7 @@ impl Tally {
         {
             let n = stats.n_histories as f64;
             if n <= 1.0 {
-                return 0.0;
+                return if n == 1.0 { f64::NAN } else { 0.0 };
             }
             let mut var_total = 0.0;
             for &m in stats.m2.iter() {
@@ -2910,7 +2910,7 @@ impl Tally {
                     fatal = Some(message);
                 } else {
                     // No neutron will score this tally in this run.
-                    eprintln!("[WARNING] {message}");
+                    yamc_nuclide::output::warn(message);
                 }
             }
 
@@ -2965,7 +2965,7 @@ impl Tally {
                             if needs_photon {
                                 fatal = Some(message);
                             } else {
-                                eprintln!("[WARNING] {message}");
+                                yamc_nuclide::output::warn(message);
                             }
                         }
                     }

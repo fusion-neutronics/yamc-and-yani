@@ -123,11 +123,11 @@ is configured for it.
 Microscopic cross sections are retrieved by reaction name or MT number. Each call returns ``(xs_values, energy_grid)``. Different reactions may have different energy grids.
 
 ```python
-xs_total, energy = nuclide.microscopic_cross_section(reaction=1, temperature="294")           # total
-xs_elastic, energy = nuclide.microscopic_cross_section(reaction=2, temperature="294")         # elastic
-xs_ngamma, energy = nuclide.microscopic_cross_section(reaction="(n,gamma)", temperature="294")
-xs_nt, energy = nuclide.microscopic_cross_section(reaction="(n,t)", temperature="294")
-xs_h3, energy = nuclide.microscopic_cross_section(reaction="H3-production", temperature="294")  # MT 205
+energy, xs_total = nuclide.microscopic_cross_section(reaction=1, temperature="294")           # total
+energy, xs_elastic = nuclide.microscopic_cross_section(reaction=2, temperature="294")         # elastic
+energy, xs_ngamma = nuclide.microscopic_cross_section(reaction="(n,gamma)", temperature="294")
+energy, xs_nt = nuclide.microscopic_cross_section(reaction="(n,t)", temperature="294")
+energy, xs_h3 = nuclide.microscopic_cross_section(reaction="H3-production", temperature="294")  # MT 205
 ```
 
 A reaction name is an ENDF name such as ``"(n,gamma)"`` or ``"(n,Xt)"``, or one
@@ -166,7 +166,7 @@ reactions = [
 
 fig, ax = plt.subplots(figsize=(8, 5))
 for reaction, label in reactions:
-    xs, energy = nuclide.microscopic_cross_section(reaction=reaction, temperature="294")
+    energy, xs = nuclide.microscopic_cross_section(reaction=reaction, temperature="294")
     ax.loglog(energy, xs, label=label)
 
 ax.set_xlabel("Energy [eV]")
@@ -186,7 +186,7 @@ sections by their natural abundances. It takes the same reaction names as a
 nuclide:
 
 ```python
-xs, energy = yamc.Element("Li").microscopic_cross_section(reaction="H3-production", temperature="294")
+energy, xs = yamc.Element("Li").microscopic_cross_section(reaction="H3-production", temperature="294")
 ```
 
 Element data is available via the ``yamc.data`` module.
@@ -265,7 +265,7 @@ library:
 
 ```python
 iron_attenuation = yamc.data.mass_attenuation_coefficient(element="Fe")
-air_absorption = yamc.data.mass_energy_absorption_coefficient(material="air")
+air_absorption = yamc.data.mass_energy_absorption_coefficient_air()
 print(iron_attenuation.interpolate(energy=1e6))  # cm2/g
 print(air_absorption.interpolate(energy=1e6))   # cm2/g
 ```

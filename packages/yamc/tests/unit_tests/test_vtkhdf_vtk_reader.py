@@ -141,7 +141,7 @@ def test_mesh_tally_per_energy_bin_and_length_units(tmp_path):
     path = tmp_path / "tally.vtkhdf"
     mesh_tally_to_vtkhdf(
         path, tally, sum_energy=False, datasets=["mean"], volume_normalization=False,
-        length_units="m",
+        length_unit="m",
     )
 
     image = read(path)
@@ -212,7 +212,7 @@ TRIANGLES = [[0, 1, 2], [0, 1, 3], [0, 2, 3]]
 def test_unstructured_mesh_tally(tmp_path):
     tally = _Tally([3.0, 4.0], [0.3, 0.4], vertices=POINTS, tets=TETS)
     path = tmp_path / "tally.vtkhdf"
-    mesh_tally_to_vtkhdf(path, tally, length_units="mm")
+    mesh_tally_to_vtkhdf(path, tally, length_unit="mm")
 
     grid = read(path)
     assert grid.GetClassName() == "vtkUnstructuredGrid"
@@ -277,7 +277,7 @@ def test_model_collection(tmp_path, sphere, include):
         geometry=geometry, source=yamc.NeutronSource(position=(1, 2, 3), energy=14.06e6)
     )
     path = tmp_path / "model.vtkhdf"
-    model.to_vtkhdf(path, include=include, resolution=125, samples=25, length_units="m")
+    model.to_vtkhdf(path, include=include, resolution=125, samples=25, length_unit="m")
 
     collection = read(path)
     assert collection.GetClassName() == "vtkPartitionedDataSetCollection"

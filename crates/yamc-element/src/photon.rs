@@ -1719,7 +1719,7 @@ fn relaxation_warning(
         return None;
     }
     Some(format!(
-        "Warning: photon data for {name} (Z={z}) carries no atomic-relaxation tables, so \
+        "photon data for {name} (Z={z}) carries no atomic-relaxation tables, so \
          photoelectric absorption will deposit locally and emit no fluorescence or Auger \
          electrons. Loaded from {resolved_path}. Another library may carry them; endf-b8.1 does."
     ))
@@ -1787,7 +1787,7 @@ pub fn get_or_load_element(
         interaction.atomic_number,
         interaction.has_atomic_relaxation,
     ) {
-        eprintln!("{message}");
+        yamc_nuclide::output::warn(message);
     }
 
     // Assign index and register in the global store. Lock ORDER matters:

@@ -925,8 +925,8 @@ class Element:
                 else 294 K.
         
         Returns:
-            Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
-            the cross section in barns, on the energy grid in eV.
+            Tuple[List[float], List[float]]: (energy, cross_section):
+            the energy grid in eV, and the cross section on it in barns.
         
         Raises:
             ValueError: If the element has no natural isotopes, the reaction name
@@ -934,7 +934,7 @@ class Element:
         
         Examples:
             >>> li = yani.Element("Li")
-            >>> xs, energy = li.microscopic_cross_section("H3-production")
+            >>> energy, xs = li.microscopic_cross_section("H3-production")
         """
 
 @typing.final
@@ -1982,8 +1982,8 @@ class Material:
                 there is just one, else 294 K.
         
         Returns:
-            Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
-            the macroscopic cross section in 1/cm, on the energy grid in eV.
+            Tuple[List[float], List[float]]: (energy, cross_section):
+            the energy grid in eV, and the macroscopic cross section on it in 1/cm.
         
         Raises:
             ValueError: If the reaction name is unknown, or no nuclide of the
@@ -2588,13 +2588,12 @@ class Nuclide:
             or None if no energy data loaded.
         """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, name: typing.Optional[builtins.str] = None) -> Nuclide:
+    def __new__(cls, name: builtins.str) -> Nuclide:
         r"""
-        Create a new (optionally named) nuclide.
+        Create a new nuclide.
         
         Args:
-            name (Optional[str]): Optional nuclide identifier (e.g. "Li6", "Fe56"). If not
-                supplied you must pass `path` to `load` later.
+            name (str): Nuclide identifier (e.g. "Li6", "Fe56").
         
         Returns:
             Nuclide: A nuclide object with no data loaded yet.
@@ -2687,7 +2686,8 @@ class Nuclide:
                 loaded temperature if only one is available.
         
         Returns:
-            Tuple[List[float], List[float]]: A tuple of (cross_section_values, energy_grid).
+            Tuple[List[float], List[float]]: (energy, cross_section): the
+            energy grid in eV, and the cross section on it in barns.
         
         Raises:
             Exception: If temperature not found, reaction not found, multiple temperatures loaded
@@ -2755,7 +2755,7 @@ class PhotonCoefficients:
     r"""
     A photon coefficient tabulated against energy, returned by
     :func:`yani.data.mass_attenuation_coefficient` and
-    :func:`yani.data.mass_energy_absorption_coefficient`.
+    :func:`yani.data.mass_energy_absorption_coefficient_air`.
     
     Carries the energy grid and the coefficients, and evaluates itself between
     the tabulated points with the log-log interpolation NIST publishes these for.
@@ -2990,7 +2990,7 @@ class Processing:
         The ids of every material a term names.
         """
     def __new__(cls) -> Processing: ...
-    def add_transfer(self, material: Material, component: typing.Optional[builtins.str] = None, *, rate: typing.Any, rate_units: builtins.str = '1/s', destination: typing.Optional[Material] = None, steps: typing.Optional[typing.Sequence[builtins.int]] = None) -> None:
+    def add_transfer(self, material: Material, component: builtins.str | None = None, *, rate: typing.Any, rate_units: builtins.str = '1/s', destination: typing.Optional[Material] = None, steps: typing.Optional[typing.Sequence[builtins.int]] = None) -> None:
         r"""
         Remove ``component`` from ``material`` continuously, at a first-order
         rate, into ``destination`` when given and out of the system otherwise.
@@ -5527,6 +5527,11 @@ class Uniform:
         """
     def __repr__(self) -> builtins.str: ...
 
+def _create_test_reaction_product() -> ReactionProduct:
+    r"""
+    Test function to create a simple reaction product for testing
+    """
+
 def available_nuclear_data_libraries() -> dict:
     r"""
     What each hosted nuclear data library provides, keyed by library keyword.
@@ -5919,11 +5924,6 @@ def cooldown_to(times: typing.Sequence[typing.Any]) -> builtins.list[Cooldown]:
         list[Cooldown]: One step per time.
     """
 
-def create_test_reaction_product() -> ReactionProduct:
-    r"""
-    Test function to create a simple reaction product for testing
-    """
-
 def download_library(keyword: builtins.str, *, parts: typing.Optional[typing.Sequence[builtins.str]] = None, path: typing.Optional[builtins.str] = None) -> dict:
     r"""
     Download a whole published nuclear-data library, or some parts of it, for
@@ -6048,9 +6048,9 @@ def fusion_neutron_spectrum(ion_temp: builtins.float, reactants: builtins.str = 
     Examples:
         >>> import yani
         >>> # D-T fusion neutron spectrum at 20 keV ion temperature
-        >>> energy_dist = yamc.fusion_neutron_spectrum(20000.0)
+        >>> energy_dist = yani.sources.fusion_neutron_spectrum(20000.0)
         >>> # D-D fusion neutron spectrum
-        >>> energy_dist = yamc.fusion_neutron_spectrum(20000.0, reactants='DD')
+        >>> energy_dist = yani.sources.fusion_neutron_spectrum(20000.0, reactants='DD')
     """
 
 def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing.Optional[typing.Sequence[builtins.str]] = None, nuclides: typing.Optional[typing.Sequence[builtins.str]] = None, temperatures: typing.Optional[typing.Sequence[builtins.float]] = None, downloads: typing.Optional[builtins.str] = None, carry: typing.Optional[builtins.str] = None) -> dict:
@@ -6505,11 +6505,6 @@ def read_photonuclear_from_arrow(path: builtins.str) -> typing.Any:
     (MF, MT) section keys. Does not invoke neutron or photoatomic transport.
     """
 
-def sample_scatter_cosine() -> builtins.float:
-    r"""
-    Sample a scattering cosine (mu in [-1, 1]) for isotropic scattering.
-    """
-
 def set_neutron_cross_section_data(value: builtins.str | dict[builtins.str, builtins.str] | None) -> None:
     r"""
     Set the cross-section data mapping.
@@ -6860,7 +6855,7 @@ def tokamak_source(*, shape: TokamakShape, mode: builtins.str, ion_density_centr
         >>> model = yamc.Model(geometry, sources, tallies)  # doctest: +SKIP
     """
 
-def transmute(materials: typing.Sequence[Material], schedules: PulseSchedule | typing.Sequence[PulseSchedule], data_uncertainty: typing.Optional[DataUncertainty] = None, self_shielding_chord: typing.Optional[builtins.float] = None, self_shielding_shape: shapes.SphereLump | shapes.CubeLump | shapes.FoilLump | shapes.CylinderLump | shapes.WireLump | None = None, displacement_damage: builtins.bool = False, displacement_energies: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, product_threshold: builtins.float = 1e-12, processing: typing.Optional[Processing] = None) -> TransmutationResults:
+def transmute(materials: Material | typing.Sequence[Material], schedules: PulseSchedule | typing.Sequence[PulseSchedule], data_uncertainty: typing.Optional[DataUncertainty] = None, self_shielding_chord: typing.Optional[builtins.float] = None, self_shielding_shape: shapes.SphereLump | shapes.CubeLump | shapes.FoilLump | shapes.CylinderLump | shapes.WireLump | None = None, displacement_damage: builtins.bool = False, displacement_energies: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, product_threshold: builtins.float = 1e-12, processing: typing.Optional[Processing] = None) -> TransmutationResults:
     r"""
     Transmute several materials over one timeline in one call.
     

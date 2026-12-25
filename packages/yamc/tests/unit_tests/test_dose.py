@@ -458,25 +458,21 @@ class TestPhotonCoefficients:
 
     def test_air_energy_absorption_matches_the_published_table(self):
         """NIST SRD 126 Table 4: air is 0.02789 cm2/g at 1 MeV."""
-        air = yamc.data.mass_energy_absorption_coefficient("air")
+        air = yamc.data.mass_energy_absorption_coefficient_air()
 
         assert air.interpolate(1.0e6) == pytest.approx(0.02789)
         assert air.units == "cm2/g"
 
-    def test_air_is_the_only_tabulated_material(self):
-        with pytest.raises(ValueError, match="Only 'air' is tabulated"):
-            yamc.data.mass_energy_absorption_coefficient("water")
-
     def test_energy_absorption_is_below_attenuation(self):
         """Absorption counts deposited energy, attenuation counts photons
         removed, so the absorption coefficient is the smaller of the two."""
-        air = yamc.data.mass_energy_absorption_coefficient("air")
+        air = yamc.data.mass_energy_absorption_coefficient_air()
         oxygen = yamc.data.mass_attenuation_coefficient("O")
 
         assert air.interpolate(1.0e6) < oxygen.interpolate(1.0e6)
 
     def test_as_energy_function_round_trips_into_a_tally(self):
-        air = yamc.data.mass_energy_absorption_coefficient("air")
+        air = yamc.data.mass_energy_absorption_coefficient_air()
         energy, coefficients, units, interpolation = air.as_energy_function()
 
         assert len(energy) == len(coefficients)
@@ -550,7 +546,7 @@ class TestEnergyFunctionInterpolation:
         assert tally.energy_function[3] == "log-log"
 
     def test_interpolating_outside_the_grid_is_refused(self):
-        air = yamc.data.mass_energy_absorption_coefficient("air")
+        air = yamc.data.mass_energy_absorption_coefficient_air()
 
         for energy in (1.0, 1.0e12):
             with pytest.raises(ValueError, match="outside the tabulated range"):

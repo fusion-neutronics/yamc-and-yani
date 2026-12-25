@@ -68,7 +68,7 @@ def _nuclide(library, name):
 
 
 def _on_grid(nuclide, mt, grid):
-    xs, energy = nuclide.microscopic_cross_section(mt, temperature="294")
+    energy, xs = nuclide.microscopic_cross_section(mt, temperature="294")
     return np.interp(grid, np.asarray(energy), np.asarray(xs), left=0.0, right=0.0)
 
 
@@ -83,7 +83,7 @@ def _at(nuclide, mt, energy):
 @pytest.mark.parametrize("library", LIBRARIES)
 def test_the_stored_non_elastic_is_the_total_less_elastic(library, name):
     nuclide = _nuclide(library, name)
-    _, grid = nuclide.microscopic_cross_section(1, temperature="294")
+    grid, _ = nuclide.microscopic_cross_section(1, temperature="294")
     grid = np.asarray(grid)
     total = _on_grid(nuclide, 1, grid)
     elastic = _on_grid(nuclide, 2, grid)

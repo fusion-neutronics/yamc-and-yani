@@ -287,7 +287,7 @@ def test_tally_and_source_arguments_are_checked():
             with pytest.raises(ValueError, match="photons only"):
                 yamc.simulate_decay_photons(model, sched, tallies=[not_photons],
                                             total_particles=10, method=method)
-    with pytest.raises(ValueError, match="positive"):
+    with pytest.raises(ValueError, match="at least 1"):
         yamc.simulate_decay_photons(model, sched, tallies=[_tally()], total_particles=0)
     photons = yamc.PhotonSource(position=(0, 0, 0), energy=yamc.sources.Discrete([1e6], [1.0]))
     with pytest.raises(ValueError, match="neutron sources"):

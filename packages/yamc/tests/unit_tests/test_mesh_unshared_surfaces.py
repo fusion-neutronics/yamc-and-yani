@@ -15,7 +15,7 @@ import warnings
 
 import pytest
 import yamc
-from yamc._core import mesh_to_arrow, solid_overlaps
+from yamc._core import _mesh_to_arrow as mesh_to_arrow, _solid_overlaps as solid_overlaps
 
 
 def _box(x0, x1, y0, y1, z0, z1):
@@ -164,6 +164,7 @@ def test_solids_apart_or_sharing_their_interface_do_not_warn(tmp_path, writer):
         _write_shared_interface(path)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", message=".*have no entry in materials")
         geometry = yamc.MeshGeometry.from_arrow(path, {}, graveyard_offset=1.0)
     assert geometry.num_volumes == 2
 

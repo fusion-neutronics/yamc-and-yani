@@ -43,10 +43,10 @@ def test_no_boundary_ahead_trips_the_default_cap():
     assert len(model.lost_particles) == 11
 
 
-def test_the_first_lost_particle_is_printed_once_and_its_source_replays_it(capfd):
+def test_the_first_lost_particle_is_warned_of_once_and_its_source_replays_it(recwarn):
     model = _model("transmission", outer_cell=True, max_lost_particles=1000)
     model.simulate_transport(total_particles=20, seed=1, threads=1)
-    printed = capfd.readouterr().err
+    printed = "\n".join(str(w.message) for w in recwarn)
     assert printed.count("To replay this particle:") == 1
     snippet = printed[printed.index("source = ") : printed.index("\n    )") + 6]
     scope = {"yamc": yamc}

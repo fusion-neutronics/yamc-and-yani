@@ -3,7 +3,7 @@
 import pytest
 
 pytest.importorskip("cadquery")
-from yamc._core import assemble_face_meshes  # noqa: E402
+from yamc._core import _assemble_face_meshes as assemble_face_meshes  # noqa: E402
 
 SQUARE = ([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [(0, 1, 2), (0, 2, 3)])
 

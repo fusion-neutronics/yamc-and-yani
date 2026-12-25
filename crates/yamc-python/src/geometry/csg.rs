@@ -5,7 +5,7 @@ use yamc::geometry;
 
 use crate::geometry::PyBoundingBox;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PySequence};
+use pyo3::types::PyDict;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
 /// Result of a volume calculation.
@@ -235,26 +235,28 @@ impl PyGeometry {
     #[new]
     pub fn new(
         py: Python<'_>,
-        #[gen_stub(override_type(type_repr = "typing.Sequence[Cell]"))] cells: &Bound<
+        #[gen_stub(override_type(type_repr = "Cell | typing.Sequence[Cell]"))] cells: &Bound<
             '_,
             pyo3::types::PyAny,
         >,
     ) -> pyo3::PyResult<Self> {
-        let seq = cells.cast::<PySequence>()?;
-        let len = seq.len()?;
-        if len == 0 {
+        let items = yani_python::args::one_or_many(cells)?;
+        if items.is_empty() {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "a Geometry needs at least one cell",
             ));
         }
 
         // Collect references to original PyCell objects
-        let mut py_cell_refs: Vec<Bound<'_, PyCell>> = Vec::with_capacity(len);
+        let mut py_cell_refs: Vec<Bound<'_, PyCell>> = Vec::with_capacity(items.len());
 
-        for i in 0..len {
-            let item = seq.get_item(i)?;
-            let pycell_ref: Bound<'_, PyCell> = item.cast_into()?;
-            py_cell_refs.push(pycell_ref);
+        for item in items {
+            py_cell_refs.push(item.cast_into().map_err(|e| {
+                pyo3::exceptions::PyTypeError::new_err(format!(
+                    "a Geometry takes cells, not {}",
+                    e.into_inner().get_type()
+                ))
+            })?);
         }
 
         // The cells of every body, after the top-level cells: each cell is
@@ -386,7 +388,7 @@ impl PyGeometry {
             Ok(rust_cell)
         };
 
-        let mut rust_cells = Vec::with_capacity(len);
+        let mut rust_cells = Vec::with_capacity(py_cell_refs.len());
         let mut body_specs: Vec<yamc::geometry::body::BodySpec> = Vec::new();
         for (host_cell_index, py_cell_ref) in py_cell_refs.iter().enumerate() {
             let cell = py_cell_ref.try_borrow()?;
@@ -447,6 +449,20 @@ impl PyGeometry {
         .map_err(pyo3::exceptions::PyValueError::new_err)?;
 
         Ok(PyGeometry { inner: geometry })
+    }
+
+    #[gen_stub(skip)]
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<yani_python::pickle::Reduced<'py>> {
+        let state = yani_python::pickle::to_state(&slf.borrow().inner)?;
+        yani_python::pickle::reduce(slf.as_any(), "_from_state", &state)
+    }
+
+    #[gen_stub(skip)]
+    #[staticmethod]
+    fn _from_state(state: &[u8]) -> PyResult<Self> {
+        Ok(PyGeometry {
+            inner: yani_python::pickle::from_state(state)?,
+        })
     }
 
     pub fn __repr__(&self) -> String {

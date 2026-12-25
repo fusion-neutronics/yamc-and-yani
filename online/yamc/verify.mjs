@@ -432,14 +432,13 @@ try {
     "too many lost particles is an ordinary error", out);
 
   // -- A Rust panic is a Python exception ----------------------------------
-  // Sampling a material whose macroscopic cross sections were never built
+  // An internal mesher function given a triangle past the end of its vertices
   // panics. pyo3 turns the panic into PanicException, and the interpreter
   // carries on. If this comes to raise an ordinary exception too, the check
   // needs another input that panics.
   out = await runCode(
-    "import yamc\nyamc.neutron_cross_section_data = 'endf-b8.1'\n" +
-    "m = yamc.Material(composition={'Li6': 1.0}, density=0.46)\n" +
-    "m.sample_distance_to_collision(1e6, seed=1)\n",
+    "from yamc._core import _conform_tet_meshes\n" +
+    "_conform_tet_meshes([[0.0, 0.0, 0.0]], [[0, 1, 2]], [([0], [[0, 1, 2, 3]])])\n",
   );
   check(out.includes("PanicException") && !out.includes("Restarting Python"), "a Rust panic is a Python exception, not a crash", out);
   out = await runCode(examples["Lithium sphere"]);

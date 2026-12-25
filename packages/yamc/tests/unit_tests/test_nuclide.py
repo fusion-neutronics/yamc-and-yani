@@ -137,18 +137,18 @@ def test_microscopic_cross_section_with_temperature():
     nuc.read_nuclear_data('tests/Be9.arrow')
     
     # Test with specific temperature
-    xs, energy = nuc.microscopic_cross_section(reaction=2, temperature='294')
+    energy, xs = nuc.microscopic_cross_section(reaction=2, temperature='294')
     assert len(xs) > 0, "Cross section data should not be empty"
     assert len(energy) > 0, "Energy data should not be empty"
     assert len(xs) == len(energy), "Cross section and energy arrays should have same length"
     
     # Test with same temperature again to verify consistency
-    xs_294_again, energy_294_again = nuc.microscopic_cross_section(reaction=2, temperature='294')
+    energy_294_again, xs_294_again = nuc.microscopic_cross_section(reaction=2, temperature='294')
     assert xs == xs_294_again, "Same temperature should give identical results"
     assert energy == energy_294_again, "Same temperature should give identical energy"
     
     # Test different MT numbers
-    xs_mt3, energy_mt3 = nuc.microscopic_cross_section(reaction=3, temperature='294')
+    energy_mt3, xs_mt3 = nuc.microscopic_cross_section(reaction=3, temperature='294')
     assert len(xs_mt3) > 0, "MT=3 cross section data should not be empty"
     assert len(energy_mt3) > 0, "MT=3 energy data should not be empty"
 
@@ -161,7 +161,7 @@ def test_microscopic_cross_section_without_temperature():
     nuc.read_nuclear_data('tests/Be9.arrow', temperatures=['294'])
     
     # Should work without specifying temperature since only one is loaded
-    xs, energy = nuc.microscopic_cross_section(2)
+    energy, xs = nuc.microscopic_cross_section(2)
     assert len(xs) > 0, "Cross section data should not be empty"
     assert len(energy) > 0, "Energy data should not be empty"
     assert len(xs) == len(energy), "Cross section and energy arrays should have same length"
@@ -178,7 +178,7 @@ def test_microscopic_cross_section_multiple_temperatures_error():
         nuc.microscopic_cross_section(2)
 
     # But should work when temperature is specified
-    xs, energy = nuc.microscopic_cross_section(2, temperature='294')
+    energy, xs = nuc.microscopic_cross_section(2, temperature='294')
     assert len(xs) > 0, "Cross section data should not be empty"
     assert len(energy) > 0, "Energy data should not be empty"
 
@@ -212,7 +212,7 @@ def test_microscopic_cross_section_at_an_intermediate_temperature():
     nuc = Nuclide('Be9')
     nuc.read_nuclear_data('tests/Be9.arrow')
 
-    xs, energy = nuc.microscopic_cross_section(reaction=2, temperature='500')
+    energy, xs = nuc.microscopic_cross_section(reaction=2, temperature='500')
     assert len(xs) > 0
     assert len(energy) == len(xs)
 
@@ -242,7 +242,7 @@ def test_microscopic_cross_section_multiple_mt_numbers():
     
     for mt in test_mts:
         try:
-            xs, energy = nuc.microscopic_cross_section(reaction=mt, temperature='294')
+            energy, xs = nuc.microscopic_cross_section(reaction=mt, temperature='294')
             assert len(xs) > 0, f"MT={mt} should have cross section data"
             assert len(energy) > 0, f"MT={mt} should have energy data"
             assert len(xs) == len(energy), f"MT={mt} data length mismatch"
@@ -260,12 +260,12 @@ def test_microscopic_cross_section_lithium():
     nuc.read_nuclear_data('tests/Li6.arrow')
 
     # Li6 now has multiple temperatures, so explicit temperature is required
-    xs, energy = nuc.microscopic_cross_section(reaction=2, temperature='294')  # Elastic scattering
+    energy, xs = nuc.microscopic_cross_section(reaction=2, temperature='294')  # Elastic scattering
     assert len(xs) > 0, "Li6 elastic scattering data should not be empty"
     assert len(energy) > 0, "Li6 energy data should not be empty"
 
     # Test with explicit temperature again for consistency
-    xs_explicit, energy_explicit = nuc.microscopic_cross_section(reaction=2, temperature='294')
+    energy_explicit, xs_explicit = nuc.microscopic_cross_section(reaction=2, temperature='294')
     assert xs == xs_explicit, "Results should be identical for same temperature"
     assert energy == energy_explicit, "Energy should be identical for same temperature"
 
@@ -280,7 +280,7 @@ def test_auto_loading_from_config():
     assert nuc.loaded_temperatures == [], "Should start with no loaded temperatures"
     
     # Call microscopic_cross_section - should auto-load data
-    xs, energy = nuc.microscopic_cross_section(reaction=2, temperature='294')
+    energy, xs = nuc.microscopic_cross_section(reaction=2, temperature='294')
     assert len(xs) > 0, "Auto-loaded cross section data should not be empty"
     assert len(energy) > 0, "Auto-loaded energy data should not be empty"
     assert len(xs) == len(energy), "Cross section and energy arrays should have same length"
@@ -302,7 +302,7 @@ def test_auto_loading_additional_temperature():
     assert '294' in nuc.available_temperatures, "Should know 294K is available"
     
     # Request 294K data - should work with loaded temperature
-    xs, energy = nuc.microscopic_cross_section(reaction=2, temperature='294')
+    energy, xs = nuc.microscopic_cross_section(reaction=2, temperature='294')
     assert len(xs) > 0, "294K cross section data should not be empty"
     assert len(energy) > 0, "294K energy data should not be empty"
     
@@ -369,9 +369,9 @@ def test_auto_loading_multiple_calls_consistent():
     nuc = Nuclide('Be9')
     
     # Call microscopic_cross_section multiple times
-    xs1, energy1 = nuc.microscopic_cross_section(reaction=2, temperature='294')
-    xs2, energy2 = nuc.microscopic_cross_section(reaction=2, temperature='294')
-    xs3, energy3 = nuc.microscopic_cross_section(reaction=102, temperature='294')
+    energy1, xs1 = nuc.microscopic_cross_section(reaction=2, temperature='294')
+    energy2, xs2 = nuc.microscopic_cross_section(reaction=2, temperature='294')
+    energy3, xs3 = nuc.microscopic_cross_section(reaction=102, temperature='294')
     
     # First two calls should give identical results
     assert xs1 == xs2, "Multiple calls with same parameters should give identical results"
@@ -396,15 +396,15 @@ def test_auto_loading_with_manual_loading_combined():
     assert '294' in nuc.available_temperatures, "Should know available temperatures"
     
     # Now use auto-loading for data that was manually loaded
-    xs_manual, energy_manual = nuc.microscopic_cross_section(reaction=2, temperature='294')
+    energy_manual, xs_manual = nuc.microscopic_cross_section(reaction=2, temperature='294')
     assert len(xs_manual) > 0, "Should get data for manually loaded temperature"
     
     # Test different MT with same temperature
-    xs_auto, energy_auto = nuc.microscopic_cross_section(reaction=3, temperature='294')
+    energy_auto, xs_auto = nuc.microscopic_cross_section(reaction=3, temperature='294')
     assert len(xs_auto) > 0, "Should work with different MT"
     
     # Test with a temperature-specific MT - try MT=444 which is available at 294K
-    xs_specific, energy_specific = nuc.microscopic_cross_section(reaction=444, temperature='294')
+    energy_specific, xs_specific = nuc.microscopic_cross_section(reaction=444, temperature='294')
     assert len(xs_specific) > 0, "Should get temperature-specific MT data"
     
     # Test error handling for a temperature outside the ladder. 500 used to be
@@ -456,7 +456,7 @@ def test_auto_loading_with_global_keyword():
 
     # Call microscopic_cross_section - should auto-load data from global config
     # Note: fendl-3.2d uses temperature '294'
-    xs, energy = nuc.microscopic_cross_section(reaction=1, temperature='294')
+    energy, xs = nuc.microscopic_cross_section(reaction=1, temperature='294')
     assert len(xs) > 0, "Auto-loaded cross section data should not be empty"
     assert len(energy) > 0, "Auto-loaded energy data should not be empty"
     assert len(xs) == len(energy), "Cross section and energy arrays should have same length"
@@ -469,12 +469,12 @@ def test_microscopic_cross_section_by_name():
     nuc.read_nuclear_data('tests/Be9.arrow')
     
     # Test elastic scattering using reaction name
-    xs_name, energy_name = nuc.microscopic_cross_section("(n,elastic)", temperature='294')
+    energy_name, xs_name = nuc.microscopic_cross_section("(n,elastic)", temperature='294')
     assert len(xs_name) > 0, "Elastic scattering cross section should not be empty"
     assert len(energy_name) > 0, "Energy data should not be empty"
     
     # Compare with MT number approach (MT=2 is elastic scattering)
-    xs_mt, energy_mt = nuc.microscopic_cross_section(reaction=2, temperature='294')
+    energy_mt, xs_mt = nuc.microscopic_cross_section(reaction=2, temperature='294')
     
     # Should get identical results
     assert xs_name == xs_mt, "Reaction name and MT number should give identical cross sections"
@@ -489,8 +489,8 @@ def test_microscopic_cross_section_by_name():
     
     for reaction_name, mt_num in test_reactions:
         try:
-            xs_name, energy_name = nuc.microscopic_cross_section(reaction_name, temperature='294')
-            xs_mt, energy_mt = nuc.microscopic_cross_section(reaction=mt_num, temperature='294')
+            energy_name, xs_name = nuc.microscopic_cross_section(reaction_name, temperature='294')
+            energy_mt, xs_mt = nuc.microscopic_cross_section(reaction=mt_num, temperature='294')
             
             assert len(xs_name) > 0, f"{reaction_name} should have cross section data"
             assert len(energy_name) > 0, f"{reaction_name} should have energy data"
@@ -525,8 +525,8 @@ def test_microscopic_cross_section_by_name_fission():
     nuc.read_nuclear_data('tests/Li6.arrow')
     
     try:
-        xs_fission, energy_fission = nuc.microscopic_cross_section("fission", temperature='294')
-        xs_mt18, energy_mt18 = nuc.microscopic_cross_section(18, temperature='294')
+        energy_fission, xs_fission = nuc.microscopic_cross_section("fission", temperature='294')
+        energy_mt18, xs_mt18 = nuc.microscopic_cross_section(18, temperature='294')
         
         # Should get identical results since fission maps to MT=18
         assert xs_fission == xs_mt18, "fission and MT=18 should give identical results"
@@ -887,8 +887,8 @@ def test_nuclide_path_normalization():
     li6_abs.read_nuclear_data(abs_path)
     
     # Should give identical results (same file)
-    xs_rel, _ = li6_rel.microscopic_cross_section("(n,gamma)", temperature='294')
-    xs_abs, _ = li6_abs.microscopic_cross_section("(n,gamma)", temperature='294')
+    _, xs_rel = li6_rel.microscopic_cross_section("(n,gamma)", temperature='294')
+    _, xs_abs = li6_abs.microscopic_cross_section("(n,gamma)", temperature='294')
 
     assert xs_rel == xs_abs, "Relative and absolute paths to same file should give identical results"
 

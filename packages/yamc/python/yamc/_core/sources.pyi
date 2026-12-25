@@ -499,9 +499,9 @@ def fusion_neutron_spectrum(ion_temp: builtins.float, reactants: builtins.str = 
     Examples:
         >>> import yamc
         >>> # D-T fusion neutron spectrum at 20 keV ion temperature
-        >>> energy_dist = yamc.fusion_neutron_spectrum(20000.0)
+        >>> energy_dist = yamc.sources.fusion_neutron_spectrum(20000.0)
         >>> # D-D fusion neutron spectrum
-        >>> energy_dist = yamc.fusion_neutron_spectrum(20000.0, reactants='DD')
+        >>> energy_dist = yamc.sources.fusion_neutron_spectrum(20000.0, reactants='DD')
     """
 
 def sample_n(sources: NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource], n: builtins.int, seed: typing.Optional[builtins.int] = None) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.float]]:

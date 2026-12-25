@@ -1,8 +1,6 @@
 //! Simulation runtime: the model, data config, results, and tracking.
 
-use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyBool;
 
 mod model;
 mod results;
@@ -16,18 +14,7 @@ fn particle_count(value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
     if value.is_none() {
         return Ok(None);
     }
-    let count = value
-        .extract::<f64>()
-        .ok()
-        .filter(|_| !value.is_instance_of::<PyBool>())
-        .ok_or_else(|| PyTypeError::new_err("total_particles must be a number of particles"))?;
-    if count >= 1.0 && count.fract() == 0.0 && count < 9e15 {
-        Ok(Some(count as usize))
-    } else {
-        Err(PyValueError::new_err(format!(
-            "total_particles must be positive and whole, not {value}"
-        )))
-    }
+    yani_python::args::whole_number(value, "total_particles", 1).map(Some)
 }
 
 pub use model::*;

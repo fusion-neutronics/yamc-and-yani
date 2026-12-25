@@ -1407,6 +1407,11 @@ jobs:
           YAMC_PARITY_REQUIRE_WHEELS: "1"
         run: pytest pytests/parity -v
 
+      # The wheels are built with different features, so yamc's own tests of
+      # the inventory code say nothing about yani's build of it.
+      - name: Run yamc's transmutation tests on the yani wheel
+        run: python packages/yani/tests/run_yamc_tests.py -q
+
   # Type-stub integrity + type-checking gate. Keeps the shipped .pyi stubs in
   # sync with the Rust bindings (regenerate + diff), verifies the advertised
   # public surface is actually importable, and runs pyright + mypy over sample

@@ -178,19 +178,17 @@ impl PyNuclide {
     pub fn data_path(&self) -> Option<String> {
         self.data_path.clone()
     }
-    /// Create a new (optionally named) nuclide.
+    /// Create a new nuclide.
     ///
     /// Args:
-    ///     name (Optional[str]): Optional nuclide identifier (e.g. "Li6", "Fe56"). If not
-    ///         supplied you must pass `path` to `load` later.
+    ///     name (str): Nuclide identifier (e.g. "Li6", "Fe56").
     ///
     /// Returns:
     ///     Nuclide: A nuclide object with no data loaded yet.
     #[new]
-    #[pyo3(signature = (name=None))]
-    pub fn new(name: Option<String>) -> Self {
+    pub fn new(name: String) -> Self {
         PyNuclide {
-            name,
+            name: Some(name),
             element: None,
             atomic_symbol: None,
             atomic_number: None,
@@ -266,21 +264,26 @@ impl PyNuclide {
         path: Option<String>,
         temperatures: Option<Vec<String>>,
     ) -> PyResult<()> {
-        use std::collections::HashSet;
+        Python::attach(|py| {
+            crate::warnings::warned(py, || {
+                use std::collections::HashSet;
 
-        let temps_set: Option<HashSet<String>> = temperatures.map(|v| v.into_iter().collect());
+                let temps_set: Option<HashSet<String>> =
+                    temperatures.map(|v| v.into_iter().collect());
 
-        // Use the new Rust backend method that handles all the complex logic
-        let nuclide = yamc_nuclide::nuclide::load_nuclide_for_python(
-            path.as_deref(),
-            self.name.as_deref(),
-            temps_set.as_ref(),
-        )
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+                // Use the new Rust backend method that handles all the complex logic
+                let nuclide = yamc_nuclide::nuclide::load_nuclide_for_python(
+                    path.as_deref(),
+                    self.name.as_deref(),
+                    temps_set.as_ref(),
+                )
+                .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
 
-        // Simple field assignment from the loaded nuclide
-        *self = PyNuclide::from(nuclide);
-        Ok(())
+                // Simple field assignment from the loaded nuclide
+                *self = PyNuclide::from(nuclide);
+                Ok(())
+            })
+        })
     }
 
     /// Mapping of temperature -> MT number -> reaction data.
@@ -405,7 +408,8 @@ impl PyNuclide {
     ///         loaded temperature if only one is available.
     ///
     /// Returns:
-    ///     Tuple[List[float], List[float]]: A tuple of (cross_section_values, energy_grid).
+    ///     Tuple[List[float], List[float]]: (energy, cross_section): the
+    ///     energy grid in eV, and the cross section on it in barns.
     ///
     /// Raises:
     ///     Exception: If temperature not found, reaction not found, multiple temperatures loaded
@@ -433,7 +437,7 @@ impl PyNuclide {
         };
 
         match result {
-            Ok((cross_section, energy)) => Ok((cross_section, energy)),
+            Ok((cross_section, energy)) => Ok((energy, cross_section)),
             Err(e) => Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
                 e.to_string(),
             )),

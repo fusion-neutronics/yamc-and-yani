@@ -152,7 +152,7 @@ struct CadEdge<'a> {
 ///     ValueError: For a file springrep cannot read, a solid it refuses, tags that do not match
 ///         the solids, or an imprint that fails.
 #[gen_stub_pyclass]
-#[pyclass(module = "yamc._core")]
+#[pyclass(name = "_SpringrepModel", module = "yamc._core")]
 pub struct SpringrepModel {
     parts: Vec<Brep>,
     contacts: Vec<boolean::Contact>,
