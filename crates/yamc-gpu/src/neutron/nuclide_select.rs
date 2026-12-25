@@ -4,12 +4,10 @@
 //! nuclide the neutron interacts with, sampling nuclide `i` with
 //! probability `Sigma_i(E) / Sum_j Sigma_j(E)` where `Sigma_i` is that
 //! nuclide's macroscopic total cross section (atom-density times the
-//! micro XS). The GPU kernel cannot do this today because it only carries
-//! the per-material density-summed macro XS; this module is the first
-//! slice of restoring it (the prerequisite for sampling secondary photons
-//! per-nuclide, and for N1S's `parent_nuclide`).
+//! micro XS). Sampling secondary photons per nuclide, and N1S's
+//! `parent_nuclide`, depend on it.
 //!
-//! This slice proves the **selection walk itself** in isolation: given a
+//! This module proves the **selection walk itself** in isolation: given a
 //! material's per-nuclide macroscopic totals at the collision energy
 //! (pre-interpolated) and a PCG seed, pick the nuclide. The walk is pure
 //! integer-PCG + f64 add/mul (no FMA, no transcendentals), so the GPU
@@ -17,14 +15,12 @@
 //! **bit-for-bit** -- `gpu_nuclide_select_matches_cpu` pins that on real
 //! hardware. Faithful to `Material::sample_interacting_nuclide`'s
 //! cumulative-sum-with-strict-`<` walk, but driven by the kernel's 32-bit
-//! PCG (the parity reference is the 32-bit twin, not the 64-bit
-//! production sampler).
+//! PCG (the parity reference is the 32-bit twin, not the 64-bit production
+//! sampler).
 //!
-//! Deferred to later slices: extracting/interpolating the per-nuclide
-//! macro XS into device buffers (P2b), and wiring selection into the
-//! production neutron kernel + the descriptor-budget probe (P4). The
-//! single-nuclide RNG-draw fast path (production skips the draw) is also a
-//! P4 RNG-stream-alignment concern; here both backends always draw.
+//! The per-nuclide macro XS buffers of the production neutron kernel are
+//! described in [`crate::neutron::nuclide_select_inputs`]. Production skips
+//! the draw for a single-nuclide material; here both backends always draw.
 //!
 //! [`select_nuclide_cpu`]: crate::neutron::nuclide_select::select_nuclide_cpu
 

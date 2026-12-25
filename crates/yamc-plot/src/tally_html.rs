@@ -74,10 +74,9 @@ pub struct ExtraValueSlices {
 }
 
 /// Build a fully self-contained HTML string for the interactive tally viewer.
-// Arg count + `format!(..)` inside another `format!(..)` are pre-existing
-// patterns from when this lived in yamc-python; clippy didn't run with
-// -D warnings against that file. Both are intentional and changing them
-// would mean splitting the giant HTML template needlessly.
+// Arg count + `format!(..)` inside another `format!(..)` are both
+// intentional: changing them would mean splitting the giant HTML template
+// needlessly.
 #[allow(clippy::too_many_arguments, clippy::format_in_format_args)]
 pub fn build_interactive_tally_html(
     geometry_json: Option<&str>,

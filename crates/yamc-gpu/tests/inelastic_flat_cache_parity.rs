@@ -1,5 +1,5 @@
 //! Bit-identity of the CPU transport's per-collision inelastic flat cache
-//! against the GPU host extraction (stream unification).
+//! against the GPU host extraction.
 //!
 //! `yamc_physics::gpu::flat::inelastic_flat::InelasticFlatCache` gives the CPU
 //! transport ONE reaction's flat kinematics arrays (single slot, zero-based
@@ -160,8 +160,8 @@ fn assert_arrays_match(flat: &InelasticFlat, p: &PerNuclideInelastic, c: &SlabCs
     let mt = MT_SLOTS[s];
     let tag = |name: &str| format!("MT {mt} {name}");
 
-    // Slice B: angular table. Rows `[ae, ae + n_ae)`, mu points reached
-    // through the per-row offsets.
+    // Angular table. Rows `[ae, ae + n_ae)`, mu points reached through the
+    // per-row offsets.
     let ae = c.angle_ae[s] as usize;
     let n_ae = p.angle_n_energies[s] as usize;
     let mu_base = base_at(&c.angle_mu, ae);
@@ -210,7 +210,7 @@ fn assert_arrays_match(flat: &InelasticFlat, p: &PerNuclideInelastic, c: &SlabCs
         &tag("scatter_in_cm"),
     );
 
-    // Slice C: outgoing-energy table.
+    // Outgoing-energy table.
     let e_ae = c.eout_ae[s] as usize;
     let e_n = p.eout_n_energies[s] as usize;
     let e_x_base = base_at(&c.eout_x, e_ae);
@@ -261,7 +261,7 @@ fn assert_arrays_match(flat: &InelasticFlat, p: &PerNuclideInelastic, c: &SlabCs
         &tag("eout_n_discrete"),
     );
 
-    // Slice D: correlated angle-energy (three CSR levels).
+    // Correlated angle-energy (three CSR levels).
     let c_ae = c.corr_ae[s] as usize;
     let c_n = p.corr_n_energies[s] as usize;
     let c_x_base = base_at(&c.corr_x, c_ae);
@@ -344,7 +344,7 @@ fn assert_arrays_match(flat: &InelasticFlat, p: &PerNuclideInelastic, c: &SlabCs
         &tag("corr_mu_interp"),
     );
 
-    // Slice E: Kalbach-Mann.
+    // Kalbach-Mann.
     let k_ae = c.km_ae[s] as usize;
     let k_n = p.km_n_energies[s] as usize;
     let k_x_base = base_at(&c.km_x, k_ae);
@@ -383,7 +383,7 @@ fn assert_arrays_match(flat: &InelasticFlat, p: &PerNuclideInelastic, c: &SlabCs
     assert_bits_f64(&flat.km_r, &p.km_r[k_x..k_x + k_nx], &tag("km_r"));
     assert_bits_f64(&flat.km_a, &p.km_a[k_x..k_x + k_nx], &tag("km_a"));
 
-    // Slice F: Evaporation (component-major theta) / n-body / Maxwell / Watt.
+    // Evaporation (component-major theta) / n-body / Maxwell / Watt.
     let v_ae = c.evap_ae[s] as usize;
     let v_n = p.evap_n_energies[s] as usize;
     let v_theta = c.evap_theta[s] as usize;

@@ -95,7 +95,7 @@ fn csr_offsets(counts: &[u32]) -> Vec<u32> {
 /// through (or just call [`Self::sample_kinematics`]).
 #[derive(Debug, Clone)]
 pub struct InelasticFlat {
-    // Slice B: tabulated CM angular table.
+    // Tabulated CM angular table.
     pub angle_n_energies: Vec<u32>,
     pub angle_ae_offset: Vec<u32>,
     pub angle_energy_grid: Vec<f64>,
@@ -105,8 +105,8 @@ pub struct InelasticFlat {
     pub angle_cdf: Vec<f64>,
     pub angle_pdf: Vec<f64>,
     pub angle_interp: Vec<u32>,
-    // Slice C / tabulated-equiprobable: outgoing-energy table + the
-    // `EOUT_KIND_*` discriminant the dispatcher branches on.
+    // Continuous-tabular / tabulated-equiprobable outgoing-energy table +
+    // the `EOUT_KIND_*` discriminant the dispatcher branches on.
     pub eout_kind: Vec<u32>,
     pub eout_n_energies: Vec<u32>,
     pub eout_ae_offset: Vec<u32>,
@@ -119,7 +119,7 @@ pub struct InelasticFlat {
     pub eout_p: Vec<f64>,
     pub eout_interp: Vec<u32>,
     pub eout_n_discrete: Vec<u32>,
-    // Slice D: correlated angle-energy.
+    // Correlated angle-energy.
     pub corr_n_energies: Vec<u32>,
     pub corr_n_components: Vec<u32>,
     pub corr_ae_offset: Vec<u32>,
@@ -140,7 +140,7 @@ pub struct InelasticFlat {
     /// `1` when the reaction's secondary kinematics are CM-frame (the
     /// dispatcher then applies the CM-to-lab boost), `0` for lab-frame.
     pub scatter_in_cm_per_mt: Vec<u32>,
-    // Slice E: Kalbach-Mann.
+    // Kalbach-Mann.
     pub km_n_energies: Vec<u32>,
     pub km_ae_offset: Vec<u32>,
     pub km_energy_grid: Vec<f64>,
@@ -153,7 +153,7 @@ pub struct InelasticFlat {
     pub km_c: Vec<f64>,
     pub km_r: Vec<f64>,
     pub km_a: Vec<f64>,
-    // Slice F: Evaporation / n-body phase space / Maxwell / Watt.
+    // Evaporation / n-body phase space / Maxwell / Watt.
     pub evap_n_energies: Vec<u32>,
     pub evap_n_components: Vec<u32>,
     pub evap_ae_offset: Vec<u32>,

@@ -377,7 +377,7 @@ pub struct ElectronSubshell {
 /// event ionizes the (n, l) shell, the vacancy lands in one of the constituent
 /// subshells with probability `weight` (its occupancy fraction). The mapping is
 /// computed at data-generation time by occupancy grouping and shipped in
-/// compton.arrow, so the load path no longer guesses it from binding energies.
+/// compton.arrow, so the load path does not guess it from binding energies.
 #[derive(Debug, Clone)]
 pub struct ComptonRelaxTarget {
     /// Index of the relaxation subshell in [`PhotonInteraction::shells`].
@@ -1099,21 +1099,20 @@ impl PhotonInteraction {
     /// 1. Shell selection is weighted by occupancy AND by the fraction of the
     ///    shell's profile that is kinematically accessible, not by occupancy
     ///    alone. A shell whose `p_z,max` is deep in the negative tail is
-    ///    rarely the one that scatters, and now rarely gets picked.
+    ///    rarely the one that scatters, and is rarely picked.
     /// 2. `p_z` is sampled over the whole allowed interval
     ///    `-1/alpha_fs <= p_z <= p_z,max` (`alpha_fs` the fine-structure
     ///    constant, so the lower bound is `-FINE_STRUCTURE`, about -137,
     ///    in atomic momentum units), signed, with the profile extrapolated
-    ///    log-linearly past the tabulated grid. The old code integrated
-    ///    `[0, p_z,max]` only, and gave up (returned the free-electron energy)
-    ///    whenever `p_z,max` was negative, which is exactly the forward-
-    ///    scattering and near-threshold regime where Doppler broadening
-    ///    matters most.
+    ///    log-linearly past the tabulated grid. Integrating `[0, p_z,max]`
+    ///    only would leave nothing to sample whenever `p_z,max` is negative,
+    ///    which is exactly the forward-scattering and near-threshold regime
+    ///    where Doppler broadening matters most.
     /// 3. The sign of `p_z` picks the branch of the kinematics quadratic
     ///    (`p_z < 0` gives `E' < E_C`, the free-electron Compton energy;
     ///    `p_z > 0` gives `E' > E_C`) instead of a coin flip, and the
     ///    `E'/E` factor of the approximate RIA double-differential cross
-    ///    section is applied as a rejection, which the old code omitted.
+    ///    section is applied as a rejection.
     ///
     /// The shell is first proposed by occupancy and accepted with its
     /// accessible profile mass, twice; if neither attempt lands, the
@@ -1676,10 +1675,10 @@ static TTB_E_GRID: Lazy<RwLock<Option<Vec<f64>>>> = Lazy::new(|| RwLock::new(Non
 /// Log-space (ln(E)) copy of [`TTB_E_GRID`], built once by
 /// [`ensure_ttb_e_grid_log`] and read at transport time by the
 /// bremsstrahlung sampling. Kept separate from the linear grid (rather
-/// than converting in place) so neither is ever mutated after first
-/// build: concurrent photon simulations in one process previously raced
-/// because one sim's transport read the grid while another sim's prep
-/// re-cleared / re-converted it in place.
+/// than converting in place) so neither is ever mutated after first build:
+/// converting in place would let concurrent photon simulations in one
+/// process race, one sim's transport reading the grid while another sim's
+/// prep re-clears / re-converts it.
 static TTB_E_GRID_LOG: Lazy<RwLock<Option<Vec<f64>>>> = Lazy::new(|| RwLock::new(None));
 
 /// Global TTB reduced photon energy grid (k = E_photon / E_electron).
@@ -1793,11 +1792,11 @@ pub fn get_or_load_element(
     // Assign index and register in the global store. Lock ORDER matters:
     // every reader takes ELEMENT_MAP before ELEMENTS (the fast path above,
     // `get_element_by_name`), so the writer must acquire them in the same
-    // order. Taking ELEMENTS first and then ELEMENT_MAP (the previous code)
-    // is an ABBA inversion that deadlocks whenever a registering thread
-    // races a fast-path reader: the writer holds ELEMENTS and waits on
-    // ELEMENT_MAP while the reader holds ELEMENT_MAP and waits on ELEMENTS.
-    // This hung multi-threaded test runs about half the time.
+    // order. Taking ELEMENTS first and then ELEMENT_MAP is an ABBA
+    // inversion that deadlocks whenever a registering thread races a
+    // fast-path reader: the writer holds ELEMENTS and waits on ELEMENT_MAP
+    // while the reader holds ELEMENT_MAP and waits on ELEMENTS. It hangs
+    // multi-threaded test runs about half the time.
     let mut map = ELEMENT_MAP
         .write()
         .map_err(|e| format!("ELEMENT_MAP write lock poisoned: {e}"))?;
@@ -3022,12 +3021,12 @@ mod tests {
 
     #[test]
     fn ensure_ttb_e_grid_log_is_idempotent_and_nondestructive() {
-        // Regression test: a photon simulation builds the log TTB grid at
-        // prep time; a second (or concurrent) simulation must not corrupt
-        // it. The old in-place convert applied ln() on every call, so
-        // repeated prep double-logged the grid. ensure_ttb_e_grid_log must
-        // leave the linear grid untouched and produce the log grid exactly
-        // once, no matter how many times it runs.
+        // A photon simulation builds the log TTB grid at prep time; a
+        // second (or concurrent) simulation must not corrupt it. Converting
+        // in place would apply ln() on every call, so repeated prep would
+        // double-log the grid. ensure_ttb_e_grid_log must leave the linear
+        // grid untouched and produce the log grid exactly once, no matter
+        // how many times it runs.
         clear_ttb_grids();
         let linear = vec![1.0_f64, 10.0, 100.0, 1000.0];
         set_ttb_e_grid(linear.clone());
@@ -3375,7 +3374,7 @@ mod tests {
     fn photoelectric_heating_subtracts_transported_fluorescence() {
         // End-to-end on Fe: the photoelectric photon-KERMA coefficient must
         // subtract the fluorescence energy that atomic_relaxation banks and
-        // transports, leaving it strictly below the old "full incident energy"
+        // transports, leaving it strictly below the "full incident energy"
         // value wherever photoelectric contributes.
         let fe = get_or_load_element("Fe", yamc_test_path("Fe.arrow").as_str()).unwrap();
         assert!(fe.has_atomic_relaxation);

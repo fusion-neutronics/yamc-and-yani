@@ -1,11 +1,10 @@
-//! Phase D wiring: full transport step with a track-length tally
-//! accumulator.
+//! Full transport step with a track-length tally accumulator.
 //!
 //! Same physics as [`crate::neutron::probes::full_step`] (XS lookup → free
 //! flight → MT sample → scatter-or-absorb), with one new step at the
 //! end of each thread: contribute `distance × Σ_a(E)` to a shared
 //! tally accumulator using fixed-point u64 atomic add (the validated
-//! Phase D pattern from `fixed_point_tally.rs`).
+//! pattern from `fixed_point_tally.rs`).
 //!
 //! # What's tallied
 //!

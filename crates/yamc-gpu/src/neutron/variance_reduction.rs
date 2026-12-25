@@ -4,19 +4,18 @@
 //! kernel's storage-descriptor budget carries both in one binding.
 //!
 //! Each technique has a gate flag, so with both off the kernel takes the
-//! analog branches with the same random-number schedule as before either
-//! existed. With survival biasing on, the kernel never terminates on
-//! capture: at every collision the scatter/fission selection is
-//! renormalised over the scatter+fission mass and the weight is multiplied by
-//! `(sigma_e + sigma_i + sigma_f) / sigma_t`, the GPU twin of the CPU's
-//! `weight *= xs.scatter / xs.total`, and a particle below `weight_cutoff`
-//! after a collision plays roulette to `weight_survive`. With weight windows
-//! on, a particle still alive after a collision is checked against the
-//! window of its voxel and energy group, as the CPU's `apply_window_at` does:
-//! below `weight_floor` it plays roulette to the floor, above `upper` it
-//! splits into `min(ceil(w / upper), max_split)` copies within the history's
-//! split budget, at or below `lower` it plays roulette to
-//! `min(w * max_split, survival_factor * lower)`.
+//! analog branches with the analog random-number schedule. With survival
+//! biasing on, the kernel never terminates on capture: at every collision the
+//! scatter/fission selection is renormalised over the scatter+fission mass
+//! and the weight is multiplied by `(sigma_e + sigma_i + sigma_f) / sigma_t`,
+//! the GPU twin of the CPU's `weight *= xs.scatter / xs.total`, and a
+//! particle below `weight_cutoff` after a collision plays roulette to
+//! `weight_survive`. With weight windows on, a particle still alive after a
+//! collision is checked against the window of its voxel and energy group, as
+//! the CPU's `apply_window_at` does: below `weight_floor` it plays roulette
+//! to the floor, above `upper` it splits into `min(ceil(w / upper),
+//! max_split)` copies within the history's split budget, at or below `lower`
+//! it plays roulette to `min(w * max_split, survival_factor * lower)`.
 //!
 //! Layout of [`VarianceReductionInputs::params`]:
 //!   - `[0]` survival biasing on (`1.0`) or off (`0.0`), read as `!= 0.0`;

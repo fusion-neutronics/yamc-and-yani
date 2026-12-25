@@ -7,7 +7,7 @@
 //!
 //! Just the single-transition sampler (one PCG draw + CDF binary search); the
 //! multi-hop cascade state machine (hole stack, depth cap, secondary banking)
-//! stays inline. Byte-identical to the old inline code.
+//! stays inline.
 //!
 //! The CPU `PhotonInteraction::atomic_relaxation` only exposes the full
 //! cascade, so the unit test compares this sampler's transition-index

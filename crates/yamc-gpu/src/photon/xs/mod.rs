@@ -81,19 +81,18 @@ const DOMINANCE_ENERGY_FLOOR_EV: f64 = 1.0e3;
 /// channels scale steeply with Z, the peak reliably selects a trace high-Z
 /// element over a bulk low-Z one (W beats C+H at every energy above 1 keV
 /// in poly+W). For a single-element material the only element trivially
-/// wins, so packing is unchanged from the previous "most atoms" pick.
+/// wins.
 ///
 /// Tie-break: when two elements have an (essentially) equal contribution,
-/// the higher atomic number wins. This fixes the WC (50/50 C/W) case,
-/// where the previous strict-`>` over an alphabetically ordered element
-/// list let Carbon shadow Tungsten. Returns `None` when no element has a
-/// positive contribution (e.g. a void material, or a channel with no
-/// cross section over the grid).
+/// the higher atomic number wins. This matters for WC (50/50 C/W), where a
+/// strict `>` over an alphabetically ordered element list would let Carbon
+/// shadow Tungsten. Returns `None` when no element has a positive
+/// contribution (e.g. a void material, or a channel with no cross section
+/// over the grid).
 ///
 /// Residual approximation: a material with two comparable high-Z elements
-/// is still modelled with only one of them. Full per-collision element
-/// selection (mirroring `Material::sample_element` on the GPU) is the
-/// follow-up.
+/// is modelled with only one of them. Full per-collision element selection
+/// (mirroring `Material::sample_element` on the GPU) avoids it.
 pub fn dominant_element_for_reaction(
     mat_elements: &[(String, Arc<PhotonInteraction>, f64)],
     reaction: ReactionChannel,
@@ -147,7 +146,7 @@ pub fn dominant_element_for_reaction(
         let z = el.atomic_number;
         // Strictly larger contribution wins; on a (near-)tie the higher Z
         // wins so alphabetical element ordering can never pick the lower-Z
-        // element on an even split (WC fix).
+        // element on an even split (WC).
         let is_better = match best_idx {
             None => score > 0.0,
             Some(_) => {

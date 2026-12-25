@@ -316,10 +316,9 @@ fn make_synthetic_nuclide_with_continuum_eout() -> Nuclide {
     nuclide
 }
 
-/// Slice C: extracted GpuNuclideXs must carry the per-MT eout
-/// buffers with the right shape and an
-/// `EOUT_KIND_CONTINUOUS_TABULAR` discriminant on the slot whose
-/// reaction had `ContinuousTabular` data.
+/// Extracted GpuNuclideXs must carry the per-MT eout buffers with the right
+/// shape and an `EOUT_KIND_CONTINUOUS_TABULAR` discriminant on the slot
+/// whose reaction had `ContinuousTabular` data.
 #[test]
 fn extracts_per_mt_eout_buffers() {
     let nuclide = make_synthetic_nuclide_with_continuum_eout();
@@ -698,9 +697,8 @@ fn make_synthetic_nuclide_with_correlated() -> Nuclide {
     nuclide
 }
 
-/// Slice D: extracted GpuNuclideXs flags MT 91 with
-/// `EOUT_KIND_CORRELATED` and populates the corr_* buffers
-/// with the right shape and CDF endpoints.
+/// Extracted GpuNuclideXs flags MT 91 with `EOUT_KIND_CORRELATED` and
+/// populates the corr_* buffers with the right shape and CDF endpoints.
 #[test]
 fn extracts_per_mt_corr_buffers() {
     let nuclide = make_synthetic_nuclide_with_correlated();
@@ -755,16 +753,15 @@ fn extracts_per_mt_corr_buffers() {
     }
 }
 
-/// Regression: the CM/lab `scatter_in_cm` flag is a property of the
-/// reaction, not of which angle-distribution variant its neutron
-/// product carries. A reaction whose product is `CorrelatedAngleEnergy`
-/// (or KalbachMann / NBodyPhaseSpace) has no `UncorrelatedAngleEnergy`
-/// angle, so the per-MT angular flatten takes an early-out path -- which
-/// previously returned `scatter_in_cm = 0` (lab) even for a CM-framed
-/// reaction. The kernel then skipped the CM->lab boost and biased the
-/// outgoing-energy spectrum (observed end-to-end as Li6 MT 32 (n,n'd)
-/// piling flux ~0.5 MeV too low). The flag must propagate regardless of
-/// variant.
+/// The CM/lab `scatter_in_cm` flag is a property of the reaction, not of
+/// which angle-distribution variant its neutron product carries. A reaction
+/// whose product is `CorrelatedAngleEnergy` (or KalbachMann /
+/// NBodyPhaseSpace) has no `UncorrelatedAngleEnergy` angle, so the per-MT
+/// angular flatten takes an early-out path. Returning `scatter_in_cm = 0`
+/// (lab) there for a CM-framed reaction would make the kernel skip the
+/// CM->lab boost and bias the outgoing-energy spectrum (seen end-to-end as
+/// Li6 MT 32 (n,n'd) piling flux ~0.5 MeV too low). The flag must propagate
+/// regardless of variant.
 #[test]
 fn correlated_reaction_propagates_cm_frame_flag() {
     let mut nuclide = make_synthetic_nuclide_with_correlated();
@@ -789,10 +786,9 @@ fn correlated_reaction_propagates_cm_frame_flag() {
     );
 }
 
-/// Slice E: a nuclide with MT 16 (n,2n) data must populate slot
-/// 41 of the per-MT XS buffer (and leave slots 0..=40 / 42 zero
-/// for that MT). Verifies the `MT_SLOTS` re-indexing wires
-/// correctly.
+/// A nuclide with MT 16 (n,2n) data must populate slot 41 of the per-MT XS
+/// buffer (and leave slots 0..=40 / 42 zero for that MT). Verifies the
+/// `MT_SLOTS` re-indexing wires correctly.
 #[test]
 fn extracts_mt_16_into_slot_41() {
     let mut nuclide = make_synthetic_nuclide();
@@ -839,13 +835,12 @@ fn extracts_mt_16_into_slot_41() {
     assert!((xs.q_inelastic_per_mt[slot_41] - -11_197_000.0).abs() < 1.0);
 }
 
-/// Slice F: charged-particle-out + neutron MTs (MT 22 / 28 / 32 /
-/// 33 / 34) must occupy their fixed slots (43..=47) in the per-MT
-/// XS buffer with `MT_YIELDS == 1` (single-neutron-out). Verifies
-/// the slice-F additions to `MT_SLOTS` and `MT_YIELDS` wire
-/// through `extract_xs_from_nuclide` correctly so that channels
-/// previously folded into `xs_absorption` are now sampled as
-/// inelastic-branch slots with weight 1.0.
+/// Charged-particle-out + neutron MTs (MT 22 / 28 / 32 / 33 / 34) must
+/// occupy their fixed slots (43..=47) in the per-MT XS buffer with
+/// `MT_YIELDS == 1` (single-neutron-out). Verifies that their `MT_SLOTS`
+/// and `MT_YIELDS` entries wire through `extract_xs_from_nuclide`
+/// correctly, so that these channels are sampled as inelastic-branch slots
+/// with weight 1.0 rather than folded into `xs_absorption`.
 #[test]
 fn extracts_slice_f_charged_particle_mts_into_slots_43_to_47() {
     // Each entry: (MT, expected slot, distinct flat xs in barns,
@@ -910,11 +905,10 @@ fn extracts_slice_f_charged_particle_mts_into_slots_43_to_47() {
     }
 }
 
-/// Slice F: pulling MT 22 / 28 / 32 / 33 / 34 into the inelastic
-/// branch must remove their xs from the derived `xs_absorption`
-/// slot. Plug a flat 0.5 b xs into one slice-F MT; verify that
-/// `xs_absorption` is exactly the synthetic nuclide's
-/// pre-existing absorption value (i.e. `σ_t − σ_e − σ_inelastic`
+/// Pulling MT 22 / 28 / 32 / 33 / 34 into the inelastic branch must remove
+/// their xs from the derived `xs_absorption` slot. Plug a flat 0.5 b xs
+/// into one of these MTs; verify that `xs_absorption` is exactly the
+/// synthetic nuclide's own absorption value (i.e. `σ_t − σ_e − σ_inelastic`
 /// drops the new MT cleanly) rather than absorbing the 0.5 b.
 #[test]
 fn slice_f_mt_xs_subtracted_from_absorption_derivation() {
@@ -922,8 +916,8 @@ fn slice_f_mt_xs_subtracted_from_absorption_derivation() {
     let temp = "294".to_string();
     let energy_grid = nuclide.energy.as_ref().unwrap().get(&temp).unwrap().clone();
 
-    // Baseline: extract before adding any slice-F MT to capture
-    // the synthetic nuclide's pre-existing absorption.
+    // Baseline: extract before adding any of these MTs to capture the
+    // synthetic nuclide's own absorption.
     let xs_before = extract_xs_from_nuclide(&nuclide, "294").unwrap();
 
     // Add MT 22 with flat 0.5 b xs.
@@ -1337,8 +1331,8 @@ fn make_synthetic_urr_nuclide(z: u32, a: u32, n_e: usize, n_cdf: usize) -> Nucli
 /// `build_urr_buffers` must emit ONE slab row per nuclide of the material, in
 /// input order, with URR nuclides marked `PRESENT` (carrying their ZA / table
 /// dimensions and a tight concatenated table) and non-URR nuclides marked
-/// absent with a zero-length table. This is the per-nuclide
-/// keying the GPU URR fix depends on.
+/// absent with a zero-length table. The GPU URR treatment depends on this
+/// per-nuclide keying.
 #[test]
 fn build_urr_buffers_is_per_slab_over_all_nuclides() {
     let n0 = make_synthetic_urr_nuclide(74, 182, 3, 2); // URR: 3 energies, 2 bands

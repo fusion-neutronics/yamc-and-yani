@@ -377,10 +377,10 @@ fn multi_cell_photon_transport_kernel(
     ttb_positron_yield: &[f64],
     // Pair-production element constants (dominant-element only).
     // `pair_has_data[m] == 0` flags materials whose dominant Z is
-    // out of the screening-radius table -- the kernel falls back to
-    // killing the photon (slice-3a behavior). `r_z` is the
-    // PENELOPE-2011 reduced screening radius; `a = Z / alpha`; `c`
-    // is the precomputed Coulomb correction (Z-only, host-side).
+    // out of the screening-radius table -- the kernel falls back to killing
+    // the photon. `r_z` is the PENELOPE-2011 reduced screening radius; `a =
+    // Z / alpha`; `c` is the precomputed Coulomb correction (Z-only,
+    // host-side).
     pair_has_data: &[u32],
     pair_r_z: &[f64],
     pair_a: &[f64],
@@ -550,14 +550,11 @@ fn multi_cell_photon_transport_kernel(
     // recoil electron's kinetic energy and push them here. After the
     // primary leaves the geometry (alive=0), the stack is drained:
     // pop the top, set it as the new primary, and continue the
-    // transport loop. Capacity is fixed (slice-2 simplification);
-    // overflow on push silently drops extras -- for the broomstick
-    // verification setup, TTB yield per electron event is typically
-    // < 1 so capacity 4 catches >99 % of events. Slice 5 will lift
-    // this with recursive TTB + larger queues.
+    // transport loop. Capacity is fixed at `PHOTON_CASCADE_STACK_CAP`;
+    // overflow on push silently drops extras.
     //
     // `current_depth` and the parallel `stack_depth` array cap
-    // cascade depth at `MAX_TTB_DEPTH` -- only photons whose depth is
+    // cascade depth at 3 -- only photons whose depth is
     // strictly less than the cap get TTB-sampled on their next
     // Compton scatter. Without this, the cascade is unbounded and
     // GPU over-counts low-E flux dramatically (broomstick coherent
@@ -610,10 +607,10 @@ fn multi_cell_photon_transport_kernel(
 
     // Atomic-relaxation vacancy stack, shared by the photoelectric and Compton
     // cascades below. Declared unconditionally (never inside an `if`) alongside
-    // the emission stacks: a *conditional* `Array::new` is what the earlier
-    // register-only cascade blamed for a cubecl-SPIRV/RADV codegen quirk. Size 8
-    // >= the CPU `MAX_STACK_SIZE` (7), so the GPU follows the full primary +
-    // secondary vacancy tree exactly like CPU `atomic_relaxation`.
+    // the emission stacks: a *conditional* `Array::new` is suspected of
+    // triggering a cubecl-SPIRV/RADV codegen quirk. Size 8 >= the CPU
+    // `MAX_STACK_SIZE` (7), so the GPU follows the full primary + secondary
+    // vacancy tree exactly like CPU `atomic_relaxation`.
     let mut ar_holes = Array::<u32>::new(8usize);
 
     // Model photon cutoff. Read once: it is a per-run scalar, and
@@ -1138,9 +1135,8 @@ fn multi_cell_photon_transport_kernel(
                         }
                     } else if stype == 3u32 {
                         // ZTorus: axial coord is z; transverse pair is
-                        // (x, y). Routing through the shared helper also
-                        // picks up the c/b elliptical scaling the old
-                        // inline form omitted.
+                        // (x, y). The shared helper applies the c/b
+                        // elliptical scaling.
                         hit = torus_smallest_positive(
                             px - p0,
                             py - p1,
@@ -1364,7 +1360,7 @@ fn multi_cell_photon_transport_kernel(
                         let out_off = tally_out_offsets[t as usize];
                         // Stride order cell -> parent -> energy -> mesh (mesh
                         // innermost, matches the CPU 7D layout). n_parent == 1 and
-                        // n_mesh == 1 collapse to the old index.
+                        // n_mesh == 1 collapse to `cell_bin * n_bins + bin`.
                         let cpe = (cell_bin * n_parent + parent_bin) * n_bins + bin;
                         let tally_idx = out_off + cpe;
                         let _ = n_t_cells;
@@ -1789,11 +1785,11 @@ fn multi_cell_photon_transport_kernel(
                         // shells carry binding = 0, so the photoelectron
                         // keeps the full photon energy and TTB-radiates
                         // the whole brem tail. Falling back to Doppler's
-                        // K-shell binding here (the old slice-3a guess)
-                        // robbed the GPU photoelectron of most of its KE
-                        // for AR-less downloaded data (e.g. fendl-3.2d
-                        // Pb, K-binding ~88 keV), under-producing the
-                        // low-energy bremsstrahlung continuum vs the CPU.
+                        // K-shell binding here would rob the GPU
+                        // photoelectron of most of its KE for AR-less
+                        // downloaded data (e.g. fendl-3.2d Pb, K-binding ~88
+                        // keV), under-producing the low-energy
+                        // bremsstrahlung continuum vs the CPU.
                         let e_b_k = if ar_has == 1u32 && ar_ns > 0u32 {
                             ar_binding_energy
                                 [(elem_slab * ar_shell_stride + sampled_shell) as usize]
@@ -2280,27 +2276,23 @@ fn multi_cell_photon_transport_kernel(
 
                         alive = 0u32;
                     } else if rxn_kind == 3u32 {
-                        // Pair production (slice 4a). Sample the
-                        // electron + positron energies / angles using
-                        // PENELOPE-2011's compose-rejection
-                        // formulation (mirrors CPU
-                        // `PhotonInteraction::pair_production`). Push
-                        // two 511 keV annihilation photons onto the
-                        // cascade stack with isotropic + reverse
-                        // directions. e+/e- TTB on the kinetic
-                        // energies is a follow-up (slice 4b) -- it
-                        // needs two more inline TTB blocks.
-                        // Pair-production constants are keyed by the
-                        // per-collision-selected element slab.
+                        // Pair production. Sample the electron + positron
+                        // energies / angles using PENELOPE-2011's
+                        // compose-rejection formulation (mirrors CPU
+                        // `PhotonInteraction::pair_production`). Push two
+                        // 511 keV annihilation photons onto the cascade
+                        // stack with isotropic + reverse directions. The
+                        // e+/e- kinetic energies go to the two inline TTB
+                        // blocks below. Pair-production constants are keyed
+                        // by the per-collision-selected element slab.
                         let pair_has = pair_has_data[elem_slab as usize];
                         let alpha_pp = energy / MASS_ELECTRON_EV;
                         // Pair-production threshold check: the
                         // reaction sampler can choose this branch
                         // only because `sigma_pair > 0` at the
                         // current energy, but if the dominant
-                        // element's pair data is unusable we just
-                        // absorb the photon -- same fallback as
-                        // before this slice.
+                        // element's pair data is unusable we just absorb the
+                        // photon.
                         if pair_has == 1u32 && alpha_pp > 2.0_f64 {
                             let r_z = pair_r_z[elem_slab as usize];
                             let c_coul = pair_c[elem_slab as usize];
@@ -2991,11 +2983,9 @@ fn multi_cell_photon_transport_kernel(
                             // One free-electron Klein-Nishina proposal via the
                             // shared `compton_kahn_propose` helper -- the
                             // single source of truth, unit-tested against the
-                            // CPU `klein_nishina` in `compton_scatter.rs`. This
-                            // is exactly one iteration of the old inlined loop
-                            // (3 draws, one branch, one accept test), so the
-                            // PCG stream and the shared Kahn+form-factor
-                            // iteration cap are byte-identical to before.
+                            // CPU `klein_nishina` in `compton_scatter.rs`. One
+                            // call is one rejection iteration: 3 draws, one
+                            // branch, one accept test.
                             let p = compton_kahn_propose(state, alpha);
                             state = p.state;
                             if p.accepted == 1u32 {
@@ -3364,11 +3354,10 @@ fn multi_cell_photon_transport_kernel(
                             // -------- TTB sampling (Compton recoil) --------
                             // Convert the recoil electron's kinetic energy
                             // to bremsstrahlung photons, queued onto the
-                            // per-thread stack. Inherits the scattered
-                            // photon's direction + collision position
-                            // (slice-2 simplification -- proper electron
-                            // direction is a follow-up). Mirrors the
-                            // logic in `yamc/src/bremsstrahlung.rs::thick_target_bremsstrahlung`.
+                            // per-thread stack. They take the recoil
+                            // electron's direction and the collision
+                            // position. Mirrors the logic in
+                            // `yamc/src/bremsstrahlung.rs::thick_target_bremsstrahlung`.
                             let electron_ke = e_in_compton - energy;
                             // Cap cascade at depth 3 -- primary + two
                             // generations of cascade photons trigger
@@ -3548,8 +3537,8 @@ fn multi_cell_photon_transport_kernel(
                             // One Rayleigh angle proposal via the shared
                             // `rayleigh_propose` helper -- single source of
                             // truth, unit-tested against the CPU
-                            // `rayleigh_scatter`. Exactly one iteration of the
-                            // old inlined loop (2 draws), so byte-identical.
+                            // `rayleigh_scatter`. One call is one
+                            // rejection iteration (2 draws).
                             let p = rayleigh_propose(
                                 state,
                                 energy,
@@ -4280,8 +4269,7 @@ pub fn run_multi_cell_photon_transport(
     max_steps: u32,
     // `Model::photon_cutoff_energy` in eV. Photons at or below it
     // are killed at the top of the step and never emitted as secondaries, the
-    // same threshold the CPU applies. The GPU used to hardcode the 1 keV
-    // default, so a non-default cutoff silently did nothing here.
+    // same threshold the CPU applies.
     photon_cutoff_energy: f64,
     // Photon weight windows, or `off()`.
     vr: &VarianceReductionInputs,
@@ -4357,9 +4345,9 @@ pub fn run_multi_cell_photon_transport(
         n_materials * n_grid,
         "heating_xs_per_material must be [n_materials × n_grid]"
     );
-    // Rayleigh / form-factor / relaxation / pair packs are now keyed by the
-    // per-collision-selected element slab, so their leading
-    // dimension is the total element count `n_slab`, not `n_materials`.
+    // Rayleigh / form-factor / relaxation / pair packs are keyed by the
+    // per-collision-selected element slab, so their leading dimension is
+    // the total element count `n_slab`, not `n_materials`.
     let n_slab = rayleigh_n_points.len();
     assert_eq!(rayleigh_x2.len(), n_slab * MAX_RAYLEIGH_FF);
     assert_eq!(rayleigh_cdf.len(), n_slab * MAX_RAYLEIGH_FF);
@@ -4654,8 +4642,7 @@ pub fn run_multi_cell_photon_transport(
     // WORKGROUP_SIZE = 128 keeps `groups = n/128` under the Vulkan
     // per-dimension limit (65535) up to ~8.4M particles per launch --
     // headroom for verification-suite batch sizes (5M is typical).
-    // Bumping to 128 from 64 was a one-line fix; if we need more
-    // headroom later, split into chunks via repeated launches.
+    // For more headroom, split into chunks via repeated launches.
     const WORKGROUP_SIZE: u32 = 128;
 
     // The launch goes to the GPU in slices of its histories, each sized to

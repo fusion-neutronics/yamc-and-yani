@@ -23,8 +23,8 @@
 //!   non-mesh tally. Mesh is the innermost flat dimension.
 //! - `tally_out[out_offsets[t] + (bin_cell * n_bins_per_tally[t] + bin_e) *
 //!   n_mesh_per_tally[t] + voxel_bin]` -- fixed-point accumulator (1 / 2^30
-//!   scale, same as slice A). For a non-mesh tally `n_mesh == 1` and
-//!   `voxel_bin == 0`, collapsing to `out_offsets[t] + bin_cell * n_bins + bin_e`.
+//!   scale). For a non-mesh tally `n_mesh == 1` and `voxel_bin == 0`, collapsing
+//!   to `out_offsets[t] + bin_cell * n_bins + bin_e`.
 //!
 //! Per kernel step the inner loop walks `0..n_tallies`, computes
 //! `track_length × score_xs × weight` per tally, and atomic-adds
@@ -257,17 +257,17 @@ pub fn sum_sq_fixed_point_scale(sum_scale: f64) -> f64 {
 /// sum of bounded per-step terms) inherit the same bound.
 ///
 /// Anchoring on `Σ_t(E)` at the SAME energy is what makes the argument
-/// hold; the earlier form `DEFAULT · (Σ_t_max / peak_MT)` did not.
-/// It compared a channel's peak against the maximum of `Σ_t`
-/// over the whole grid, and on a strong 1/v absorber those two live at
-/// opposite ends of the energy range: a B10 sphere at 1 g/cc has
-/// `Σ_t_max ≈ 1.16e4 /cm` (the `(n,α)` 1/v tail at the bottom of the grid)
-/// but `peak Σ_MT51 ≈ 5.0e-3 /cm` around 1 MeV, giving `scale ≈ 2.5e15`.
-/// The transport never sees anything close to `Σ_t_max` -- fast neutrons in
-/// B10 see `Σ_t ~ 0.1 /cm` -- so the "envelope matches a DEFAULT-scaled
-/// total tally" claim was false by five orders of magnitude and the
-/// accumulator wrapped `2^64` exactly once per 100k-history launch, flipping
-/// B10 MT 51/52/56..61 (and Gd157 MT 51/52/53/107, and Xe135) negative.
+/// hold; the form `DEFAULT · (Σ_t_max / peak_MT)` would not. It compares a
+/// channel's peak against the maximum of `Σ_t` over the whole grid, and on a
+/// strong 1/v absorber those two live at opposite ends of the energy range:
+/// a B10 sphere at 1 g/cc has `Σ_t_max ≈ 1.16e4 /cm` (the `(n,α)` 1/v tail
+/// at the bottom of the grid) but `peak Σ_MT51 ≈ 5.0e-3 /cm` around 1 MeV,
+/// giving `scale ≈ 2.5e15`. The transport never sees anything close to
+/// `Σ_t_max` -- fast neutrons in B10 see `Σ_t ~ 0.1 /cm` -- so with that
+/// form the envelope would miss a DEFAULT-scaled total tally's by five
+/// orders of magnitude and the accumulator would wrap `2^64` exactly once
+/// per 100k-history launch, flipping B10 MT 51/52/56..61 (and Gd157 MT
+/// 51/52/53/107, and Xe135) negative.
 ///
 /// Clamps:
 /// - never below [`DEFAULT_FIXED_POINT_SCALE`]: a channel that is at some
@@ -1416,7 +1416,7 @@ pub fn cyl_mesh_crossings(
 
 #[cfg(test)]
 mod per_mt_scale_tests {
-    //! Regression tests for the `SCORE_PER_MT` fixed-point scale policy.
+    //! Tests for the `SCORE_PER_MT` fixed-point scale policy.
     //!
     //! These are pure host-side arithmetic on the scale sizing, so they run
     //! under a plain `cargo test --workspace` on every platform -- no GPU
@@ -1585,15 +1585,15 @@ mod per_mt_scale_tests {
         assert!((sum_sq_from_words(first.0, first.1, 1.0) / exact - 1.0).abs() < 1e-13);
     }
 
-    /// A B10 launch that overflowed under the old scale, reproduced as arithmetic.
+    /// A B10 launch must not overflow the accumulator, checked as arithmetic.
     ///
     /// The GPU accumulates one launch (`FIXED_LAUNCH_CHUNK` = 100k source
     /// histories) into a `u64` atomic reinterpreted as two's-complement
     /// `i64`. The measured CPU answer for the B10 sphere is `4.176e-2` MT 51
     /// reactions per source history, so the launch accumulates
-    /// `rate · 1e5 · scale` integer quanta. With the old scale of
-    /// `2.5085e15` that is `1.048e19`, past `2^63 = 9.223e18`: it wrapped
-    /// `2^64` exactly once and the tally read back `-3.176e-2`.
+    /// `rate · 1e5 · scale` integer quanta. With a scale of `2.5085e15`
+    /// that is `1.048e19`, past `2^63 = 9.223e18`: it wraps `2^64` exactly
+    /// once and the tally reads back `-3.176e-2`.
     #[test]
     fn per_mt_scale_keeps_a_b10_launch_inside_the_i64_accumulator() {
         const LAUNCH_HISTORIES: f64 = 100_000.0;

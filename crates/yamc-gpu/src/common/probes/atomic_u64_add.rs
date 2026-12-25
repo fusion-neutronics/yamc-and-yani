@@ -1,15 +1,10 @@
-//! Phase D fallback probe: `Atomic<u64>::fetch_add` for fixed-point
-//! tally accumulation.
+//! Probe: `Atomic<u64>::fetch_add` for fixed-point tally accumulation.
 //!
-//! Two earlier probes ruled out the obvious paths on AMD/RADV +
-//! cubecl-spirv at the time: native `Atomic<f64>::fetch_add` isn't
-//! exposed by the driver (`atomic_f64.rs`), and on cubecl 0.10
-//! `Atomic<u64>::compare_exchange_weak` panicked inside cubecl-spirv
-//! during shader compile (`atomic_u64_cas.rs`, an upstream cubecl-spirv bug,
-//! working again since cubecl 0.11.0-pre.3). The next viable shape is
-//! plain u64 atomic add: scale every f64 contribution by a fixed factor (e.g. 2^30),
-//! drop the fractional bits, and accumulate as u64. Convert back to
-//! f64 on the host side after the kernel.
+//! On AMD/RADV + cubecl-spirv the native `Atomic<f64>::fetch_add` isn't exposed by
+//! the driver (`atomic_f64.rs`), and a CAS loop (`atomic_u64_cas.rs`) costs retries
+//! under contention. The viable shape is plain u64 atomic add: scale every f64
+//! contribution by a fixed factor (e.g. 2^30), drop the fractional bits, and
+//! accumulate as u64. Convert back to f64 on the host side after the kernel.
 //!
 //! That trades dynamic range for a working atomic. For yamc tally
 //! values (track-length-weighted XS contributions, typical magnitudes
@@ -20,8 +15,8 @@
 //!
 //! What this kernel checks: does cubecl-spirv emit working
 //! `Atomic<u64>::fetch_add` on RADV, in the simple non-CAS form?
-//! If yes, fixed-point tally accumulation is viable. If no, Phase D
-//! falls back to per-thread tally buffers + a reduction kernel.
+//! If yes, fixed-point tally accumulation is viable. If no, the tallies
+//! need per-thread tally buffers + a reduction kernel.
 
 use crate::GpuContext;
 use cubecl::ir::features::AtomicUsage;
@@ -83,7 +78,7 @@ mod tests {
 
     /// If u64 atomic add is supported, run 1024 threads each adding 1
     /// to a single u64 accumulator; expect 1024 exactly. If unsupported,
-    /// print and return -- that signals Phase D needs per-thread buffers
+    /// print and return -- that signals the tallies need per-thread buffers
     /// instead of fixed-point u64 accumulation.
     #[test]
     fn gpu_u64_atomic_add_is_correct_or_unsupported() {

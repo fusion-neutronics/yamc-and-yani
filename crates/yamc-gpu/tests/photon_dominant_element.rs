@@ -2,13 +2,12 @@
 //! selection used by the single-element-per-material form-factor /
 //! relaxation packs.
 //!
-//! Regression for the multi-element correctness gap: a trace
-//! high-Z element in a low-Z bulk (W in polyethylene, or 50/50 WC) must
-//! drive the coherent / incoherent / photoelectric / pair tables, because
-//! those reactions scale steeply with Z and so the high-Z element
+//! A trace high-Z element in a low-Z bulk (W in polyethylene, or 50/50 WC)
+//! must drive the coherent / incoherent / photoelectric / pair tables,
+//! because those reactions scale steeply with Z and so the high-Z element
 //! dominates the *macroscopic* cross section of that channel even when it
-//! is a minority by atom count. The previous "most atoms" pick used H/C
-//! and silently dropped the W K-fluorescence source.
+//! is a minority by atom count. Picking the element with the most atoms
+//! would use H/C and silently drop the W K-fluorescence source.
 //!
 //! These tests load real W / C / H photon element data and assert the
 //! selection directly -- no GPU adapter required, so they run everywhere.

@@ -24,8 +24,7 @@ impl Tally {
     /// (`block *= scalar`).
     ///
     /// When a filter is absent or single-bin, its `*_bin` argument must be 0 and
-    /// the corresponding dimension collapses to 1, preserving the pre-existing
-    /// layout for the common case.
+    /// the corresponding dimension collapses to 1.
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub fn get_bin_index_7d(

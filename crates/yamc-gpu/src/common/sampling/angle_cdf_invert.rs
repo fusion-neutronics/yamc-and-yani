@@ -8,11 +8,9 @@
 //! `m = (p_{j+1} - p_j)/(x_{j+1} - x_j)`. Faithful to `yamc_nuclide`'s
 //! `TabulatedAngleDistribution::sample` (reaction_product.rs:128-139).
 //!
-//! Extracted verbatim from the neutron transport kernel's three inline
-//! occurrences -- elastic angular table, inelastic (slice-B) per-MT angular
-//! table, and the correlated angle-energy sub-table -- which were
-//! bit-identical apart from a parameterizable default mu and an unused
-//! `cdf[j+1]` dead load. One `#[cube]` helper now serves all three.
+//! One `#[cube]` helper serves the neutron transport kernel's three uses:
+//! the elastic angular table, the inelastic per-MT angular table, and the
+//! correlated angle-energy sub-table. They differ only in the default mu.
 //!
 //! The draw of the angular uniform happens INSIDE this helper, matching every
 //! call site's RNG draw order (the uniform is drawn right after the

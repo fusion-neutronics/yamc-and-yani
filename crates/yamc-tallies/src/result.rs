@@ -1214,7 +1214,7 @@ fn variance_of_variance_decreasing(half: &[ConvergencePoint]) -> bool {
 /// So each of those checks also passes when the movement is within `z` of its
 /// standard deviation, `z` the normal quantile at this rate over `family`
 /// times the number of points or steps judged. Where the noise is small the
-/// fixed tolerance is the wider one, and the checks judge as before.
+/// fixed tolerance is the wider one, and it alone decides.
 const NOISE_ALPHA: f64 = 0.05;
 
 /// The standard normal quantile `z` with `P(Z > z) = alpha`. A per-bin run

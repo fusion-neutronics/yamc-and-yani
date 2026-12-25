@@ -145,7 +145,7 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
     // subshell map. The association is computed at data-generation time by
     // occupancy grouping (a Compton (n, l) shell maps to its constituent (n, l, j)
     // subshells, weighted by occupancy) and shipped in compton.arrow, so the load
-    // path no longer re-derives it from binding energies. Compton shells with no
+    // path does not re-derive it from binding energies. Compton shells with no
     // clean counterpart (outer/valence) carry an empty target list and bank no
     // fluorescence.
     let (

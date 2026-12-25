@@ -76,7 +76,7 @@ fn uniform_and_normal_refuse_parameters_that_are_not_finite() {
         Normal::new(1.0, INF).unwrap_err(),
         "Normal standard_deviation must be a finite number (got inf)"
     );
-    // A NaN standard deviation used to pass the `standard_deviation <= 0.0` check.
+    // A NaN standard deviation passes a plain `standard_deviation <= 0.0` check.
     assert_eq!(
         Normal::new(1.0, NAN).unwrap_err(),
         "Normal standard_deviation must be a finite number (got NaN)"

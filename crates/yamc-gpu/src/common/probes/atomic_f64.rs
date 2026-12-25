@@ -1,8 +1,7 @@
-//! f64 atomic-add probe. Phase D of the GPU port (track-length tally
-//! accumulation) needs many threads atomically adding f64 contributions
-//! to per-cell tally accumulators. This kernel checks whether
-//! `Atomic<f64>::fetch_add` actually works on the host's Vulkan path
-//! before any tally code depends on it.
+//! f64 atomic-add probe. Track-length tally accumulation needs many threads
+//! atomically adding f64 contributions to per-cell tally accumulators. This
+//! kernel checks whether `Atomic<f64>::fetch_add` actually works on the
+//! host's Vulkan path before any tally code depends on it.
 //!
 //! In SPIR-V terms, f64 atomic add lives behind the
 //! `VK_EXT_shader_atomic_float2` extension and the
@@ -14,10 +13,10 @@
 //!
 //! On a host where f64 atomic add is unavailable, the test prints a
 //! "skipped -- not supported" message and returns rather than failing.
-//! That's the answer Phase D needs: it tells us up front whether tally
+//! That's the answer the tally code needs: it tells up front whether tally
 //! accumulation can use native f64 atomics or has to fall back to a
-//! u64-bit-reinterpret-CAS-loop, atomic u32 with split high/low halves,
-//! or per-thread tally buffers reduced after the kernel.
+//! u64-bit-reinterpret-CAS-loop, atomic u32 with split high/low halves, or
+//! per-thread tally buffers reduced after the kernel.
 
 use crate::GpuContext;
 use cubecl::ir::features::AtomicUsage;
@@ -83,7 +82,8 @@ mod tests {
     /// If supported on this host, run the kernel with 1024 threads each
     /// adding 1.0 to an accumulator starting at 0.0; expect 1024.0
     /// exactly (integers are exact in f64 well beyond 2^53). If
-    /// unsupported, print and skip -- that's the answer Phase D needs.
+    /// unsupported, print and skip -- that's the answer the tally code
+    /// needs.
     #[test]
     fn gpu_f64_atomic_add_is_correct_or_unsupported() {
         let ctx = match GpuContext::new() {

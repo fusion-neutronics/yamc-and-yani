@@ -222,9 +222,8 @@ const UNSLOTTED_SCATTER_TOLERANCE: f64 = 1e-3;
 /// The comparison is against the NUCLIDE's own total, not the material's
 /// macroscopic total, which is the conservative direction: a trace nuclide with
 /// a large unslotted fraction is refused even though its contribution to the
-/// material is small. That is deliberate. The alternative, silently
-/// over-absorbing, is the bug this guards against, and a wrong answer is worse
-/// than a fallback to the CPU.
+/// material is small. That is deliberate. The alternative is silently
+/// over-absorbing, and a wrong answer is worse than a fallback to the CPU.
 fn check_unslotted_scatter_mts(
     nuclide: &Nuclide,
     reactions: &HashMap<i32, Arc<Reaction>>,
@@ -345,12 +344,12 @@ pub fn extract_xs_from_nuclide(
             mt: MT_ELASTIC,
             temperature: temperature.to_string(),
         })?;
-    // MT 102 (radiative capture) is no longer required. The absorption
-    // xs is computed below as `σ_t − σ_e − σ_inelastic_modeled`,
-    // mirroring the CPU's `FastXSGrid` accounting where σ_a is total
-    // minus the channels handled by neutron-emitting branches. A
-    // nuclide with no radiative-capture channel (e.g. He4) just
-    // contributes zero there, so its presence is not needed.
+    // MT 102 (radiative capture) is not required. The absorption xs is
+    // computed below as `σ_t − σ_e − σ_inelastic_modeled`, mirroring the
+    // CPU's `FastXSGrid` accounting where σ_a is total minus the channels
+    // handled by neutron-emitting branches. A nuclide with no
+    // radiative-capture channel (e.g. He4) just contributes zero there, so
+    // its presence is not needed.
 
     // Resample onto the parent grid via the existing linear
     // interpolator. yamc populates `Reaction::energy` at load time,
@@ -703,8 +702,8 @@ pub fn union_energy_grid(
 /// material that union is ~10x larger (natFe ~108k points, SS316 ~363k) and the
 /// GPU's slab-major per-MT buffers (`[n_slab x MT_INELASTIC_COUNT x n_grid]`)
 /// scale with it -- multi-GB, beyond a single device. The finest single grid
-/// keeps memory bounded to one nuclide's grid while removing the
-/// order-dependence and the dominant-isotope smearing that caused the bug.
+/// keeps memory bounded to one nuclide's grid while avoiding
+/// order-dependence and dominant-isotope smearing.
 pub fn finest_energy_grid<'a>(
     nuclides: &[(&'a Nuclide, f64)],
     temperature: &str,
@@ -826,10 +825,10 @@ pub fn extract_material_xs(
                     mt: MT_ELASTIC,
                     temperature: temperature.to_string(),
                 })?;
-        // MT 102 is no longer required; absorption is derived as
-        // `σ_t − σ_e − σ_inelastic` after the inelastic aggregation,
-        // matching the CPU's accounting. A nuclide with no
-        // radiative-capture channel just contributes zero there.
+        // MT 102 is not required; absorption is derived as `σ_t − σ_e −
+        // σ_inelastic` after the inelastic aggregation, matching the CPU's
+        // accounting. A nuclide with no radiative-capture channel just
+        // contributes zero there.
         let mass = nuclide
             .atomic_weight_ratio
             .ok_or(NuclideXsError::MissingAtomicWeightRatio)?;
@@ -1008,10 +1007,9 @@ pub fn extract_material_xs(
     // energy point. Pulling fission out of the absorption derivation
     // means the kernel can sample it as its own collision branch
     // (with ν̄ as the surviving-neutron weight multiplier and a Watt
-    // χ-spectrum E_out resample), which is the slice-G upgrade. The
-    // remaining `xs_absorption_total` still auto-includes (n,γ),
-    // (n,p), (n,d), (n,α), (n,2p), (n,n'p) -- every non-modeled
-    // capture-like channel.
+    // χ-spectrum E_out resample). The remaining `xs_absorption_total` still
+    // auto-includes (n,γ), (n,p), (n,d), (n,α), (n,2p), (n,n'p) -- every
+    // non-modeled capture-like channel.
     let xs_absorption_total = derive_absorption(
         &xs_total_aggregate,
         &xs_elastic_total,
@@ -1314,8 +1312,8 @@ pub struct PerNuclideElasticAngle {
 /// to the tight variable-length [`ElasticAngleFlat`] layout via the same
 /// `to_elastic_flat` the CPU transport uses (no stride-subsampling); a nuclide
 /// without MT 2 angular data contributes an empty slot (kernel falls back to
-/// isotropic). A single-nuclide material yields one row, byte-identical to the
-/// prior single material-blended slot.
+/// isotropic). A single-nuclide material yields one row, the material's whole
+/// elastic-angle table.
 pub fn extract_per_nuclide_elastic_angle(
     nuclides: &[(&Nuclide, f64)],
     temperature: &str,
@@ -1688,9 +1686,9 @@ pub fn extract_per_nuclide_inelastic(
         // contributing nuclide -- including the peak-xs-weighted Q average
         // (`(w·q)/w`) and the reaction-rate-weighted yield (`(d·xs·y)/(d·xs)`,
         // default 1.0 where xs == 0). Matching this exactly is what keeps a
-        // single-nuclide material's slab byte-identical to the prior material-
-        // blended `q_inelastic_per_mt` / `yield_per_mt` (the kernel now reads
-        // the per-slab pool for single-nuclide materials too).
+        // single-nuclide material's slab byte-identical to the
+        // material-blended `q_inelastic_per_mt` / `yield_per_mt` (the kernel
+        // reads the per-slab pool for single-nuclide materials too).
         let mut nuc_xs_per_mt = vec![0.0_f64; MT_INELASTIC_COUNT * n_coarse];
         let mut nuc_q_per_mt = vec![0.0_f64; MT_INELASTIC_COUNT];
         let mut q_weight_per_mt = vec![0.0_f64; MT_INELASTIC_COUNT];
@@ -1744,8 +1742,8 @@ pub fn extract_per_nuclide_inelastic(
         // (XS `0.0`, yield `1.0`), so the sparse lookup reproduces the dense
         // buffer bit-for-bit; slots with no nonzero point store nothing
         // (`n_stored == 0`). Note `!= 0.0` (not a tolerance): below-threshold
-        // `cross_section_at` returns exactly `0.0`, matching the dense zeros the
-        // kernel used to read.
+        // `cross_section_at` returns exactly `0.0`, matching the zeros of a
+        // dense buffer.
         for slot in 0..MT_INELASTIC_COUNT {
             let off = slot * n_coarse;
             let mut i_start = 0usize;
@@ -2176,8 +2174,7 @@ impl FissionEoutSlot {
     /// kernel reuses the existing linear-in-c inelastic eout sampler for
     /// the fission branch so the buffer encoding matches. Tight CSR:
     /// keeps the full incident-energy and E_out resolution
-    /// (U235 MT18 has max_n_x = 643, Pu239 = 642, both above the old 512
-    /// cap, so the full spectrum is now retained); rows are concatenated
+    /// (U235 MT18 has max_n_x = 643, Pu239 = 642); rows are concatenated
     /// back-to-back with `n_x[i]` recording each row's length.
     fn from_continuous_tabular(energy: &[f64], energy_out: &[TabulatedProbability]) -> Self {
         if energy.is_empty() || energy_out.is_empty() {
@@ -2534,10 +2531,9 @@ mod tests {
     /// A `CorrelatedAngleEnergy` prompt-fission spectrum (Th232's MT 18
     /// `products[0]` encoding) must extract into a populated
     /// ContinuousTabular fission slot carrying the full outgoing-energy
-    /// range -- NOT fall through to the Watt-empty default. Regression
-    /// guard for the bug where the GPU fission extraction only matched
-    /// `UncorrelatedAngleEnergy/ContinuousTabular` and so emitted no
-    /// prompt fission neutrons above the incident energy for Th232.
+    /// range -- NOT fall through to the Watt-empty default. An extraction
+    /// that only matched `UncorrelatedAngleEnergy/ContinuousTabular` would
+    /// emit no prompt fission neutrons above the incident energy for Th232.
     #[test]
     fn fission_eout_from_correlated_keeps_full_spectrum() {
         use yamc_nuclide::secondary_correlated::{CorrTable, CorrelatedAngleEnergy, Interpolation};
@@ -2563,7 +2559,7 @@ mod tests {
         // First incident slice keeps all 4 outgoing points.
         assert_eq!(slot.n_x[0], 4);
         // Highest outgoing energy survives (8 MeV) -- the prompt spectrum
-        // extends above the incident energy, which the pre-fix path lost.
+        // extends above the incident energy.
         assert_eq!(slot.x[3], 8.0e6);
         // CDF is normalised to end at 1.0.
         assert!((slot.cdf[3] - 1.0).abs() < 1e-12);
@@ -2574,8 +2570,7 @@ mod tests {
     /// `kind = EOUT_KIND_MAXWELL`, the tabulated θ(E_in) into
     /// `fission_eout_x` column 0, and the scalar restriction energy `u`
     /// into `fission_eout_cdf[0]` -- NOT fall through to the Watt-empty
-    /// default. Regression guard for the pre-fix path that coerced every
-    /// Maxwell χ to the Watt fallback. Evaporation packs identically.
+    /// default. Evaporation packs identically.
     #[test]
     fn fission_eout_from_maxwell_packs_theta_and_u() {
         // Pu241-like θ(E_in): 4 points, slightly rising; u negative

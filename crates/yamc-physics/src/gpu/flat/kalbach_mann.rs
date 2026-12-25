@@ -7,9 +7,8 @@
 //! either the compound-nucleus (arcsinh) or precompound
 //! (`a·exp(a·μ)`) branch, weighted by `r(E_out)`.
 //!
-//! Bit-identical to the cubecl kernel's KM branch. Touches four
-//! delicate code paths that historically caused CPU/GPU drift
-//! (see the `cubecl_loop_doubling` memory note):
+//! Bit-identical to the cubecl kernel's KM branch. Four delicate code paths
+//! can make the CPU and GPU drift apart:
 //!
 //! 1. **Stochastic incident-energy bracket pick** -- `bin_k = i_kb` or
 //!    `i_kb + 1` with probability `r_kb`.
@@ -109,8 +108,8 @@ pub fn sample_kalbach_mann(
     // `n_disc` points) is searched with `xi < c[k]` and selects the exact
     // discrete line; the continuous tail is searched from `n_disc` with
     // `xi <= c[k+1]` ("first match wins, else last"), carrying `c_kj` as the
-    // CPU does. The previous single unified scan collapsed every discrete line
-    // onto index 0. For `n_disc == 0` this is identical to the old scan.
+    // CPU does. A single unified scan would collapse every discrete line onto
+    // index 0. For `n_disc == 0` this is a continuous-only scan.
     let mut kj = 0usize;
     let mut c_kj = c_table[x_off_k];
     let mut is_discrete = false;

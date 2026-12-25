@@ -532,8 +532,8 @@ fn atan2_polyfill_kernel(y_in: &[f64], x_in: &[f64], output: &mut [f64]) {
     output[ABSOLUTE_POS] = atan2_f64(y_in[ABSOLUTE_POS], x_in[ABSOLUTE_POS]);
 }
 
-/// Probe: f64 → i64 → f64 round-trip -- verifies the cubecl-spirv bug where
-/// `as i64` produced garbage on AMD RADV is fixed on 0.10f64.0.
+/// Probe: f64 → i64 → f64 round-trip. Checks that cubecl-spirv's `as i64`
+/// does not produce garbage on AMD RADV.
 #[cube(launch)]
 fn i64_cast_probe(input: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= input.len() {

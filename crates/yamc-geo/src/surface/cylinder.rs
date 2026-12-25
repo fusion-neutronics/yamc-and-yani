@@ -268,8 +268,8 @@ mod tests {
     #[test]
     fn cylinder_non_unit_axis_radius_correct() {
         // On-surface point: perpendicular distance to the axis equals the radius.
-        // With a non-unit axis the old math scaled the projection by |a|², giving
-        // a wrong surface value here.
+        // The axis must be normalised: with a non-unit axis the projection would
+        // be scaled by |a|², giving a wrong surface value here.
         let cyl = Surface::new_cylinder([0.0, 0.0, 7.0], [0.0, 0.0, 0.0], 2.0, None, None);
         assert!(cyl.evaluate((2.0, 0.0, 3.0)).abs() < 1e-12);
         let d = cyl.distance_to_surface([5.0, 0.0, 0.0], [-1.0, 0.0, 0.0]);

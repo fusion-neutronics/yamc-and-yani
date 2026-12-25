@@ -2,7 +2,7 @@
 //!
 //! Mirrors the gate-flag idiom of [`VarianceReductionInputs`] and
 //! `CoupledPhotonInputs`: a single one-element buffer carries an enable flag so
-//! the kernel stays byte-identical to today's analog run when the flag is `0`.
+//! the kernel stays byte-identical to the analog run when the flag is `0`.
 //!
 //! # Why this struct lives in an always-built module
 //!
@@ -11,15 +11,15 @@
 //! cubecl kernel module `transport` is
 //! `#[cfg(not(target_os = "macos"))]`-gated). Placing the struct here -- next
 //! to [`variance_reduction`] / [`nuclide_select_inputs`] -- keeps it
-//! reachable on every target. Several past PRs regressed the macOS wheel build
-//! by putting such a struct inside the gated kernel module.
+//! reachable on every target. Inside the gated kernel module it would break
+//! the macOS wheel build.
 //!
 //! # The two transport modes the flag selects
 //!
 //! - flag `0` (OFF): the kernel's fission branch keeps the legacy
 //!   `weight *= nu_bar` + `FISSION_WEIGHT_CAP` weight-cap terminator. A run
-//!   with no fissile material never enters the fission branch at all, so it is
-//!   byte-identical to a pre-bank run regardless of this flag.
+//!   with no fissile material never enters the fission branch at all, so its
+//!   results are byte-identical whatever this flag says.
 //! - flag `1` (ON): the fission branch instead stochastically rounds `nu_bar`
 //!   to an integer `N`, continues ONE chi-sampled progeny in the current walk
 //!   (weight unchanged), and appends the other `N - 1` chi-sampled progeny to

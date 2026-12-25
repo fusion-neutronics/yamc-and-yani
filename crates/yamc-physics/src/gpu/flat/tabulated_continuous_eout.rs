@@ -1,5 +1,5 @@
-//! Tabulated continuous E_out sampler (slice C in the GPU kernel
-//! taxonomy: `EOUT_KIND_CONTINUOUS_TABULAR` on the inelastic branch).
+//! Tabulated continuous E_out sampler (the GPU kernel's
+//! `EOUT_KIND_CONTINUOUS_TABULAR` on the inelastic branch).
 //!
 //! Generalises the simpler `fission_eout_continuous` sampler:
 //!
@@ -105,12 +105,11 @@ pub fn sample_tabulated_continuous_eout(
     // `sample_with_discrete_info`. The discrete head (the first
     // `n_disc` points) is searched with `xi < c[k]` and selects the exact
     // discrete line; the continuous tail is searched from `n_disc` with
-    // `xi <= c[k+1]`, carrying `c_j` across iterations as the CPU does. The
-    // previous single unified scan collapsed every discrete line onto index 0
-    // and misattributed the first continuous bin's mass to the delta at x[0].
-    // For `n_disc == 0` (no discrete head -- the common case) this is
-    // identical to the old continuous-only scan (`c_j == c[j]`), so
-    // non-discrete distributions are unchanged.
+    // `xi <= c[k+1]`, carrying `c_j` across iterations as the CPU does. A
+    // single unified scan would collapse every discrete line onto index 0 and
+    // misattribute the first continuous bin's mass to the delta at x[0]. For
+    // `n_disc == 0` (no discrete head, the common case) this is a
+    // continuous-only scan (`c_j == c[j]`).
     let mut j = 0usize;
     let mut c_j = c_table[x_off];
     let mut is_discrete = false;
@@ -356,11 +355,11 @@ mod tests {
     }
 
     /// Parity vs the CPU reference `TabulatedProbability::sample_with_discrete_info`
-    /// over a MULTI-line discrete head. The pre-fix unified scan
-    /// collapsed every discrete line onto index 0, so line 1+ were never
-    /// selected and the first continuous bin's mass was misattributed to the
-    /// delta at x[0]. With `histogram_outer = true` the flat sampler reduces to
-    /// the within-bracket CDF inversion, so it must reproduce the CPU's
+    /// over a MULTI-line discrete head. A single unified scan would collapse
+    /// every discrete line onto index 0, so line 1+ would never be selected and
+    /// the first continuous bin's mass would be misattributed to the delta at
+    /// x[0]. With `histogram_outer = true` the flat sampler reduces to the
+    /// within-bracket CDF inversion, so it must reproduce the CPU's
     /// per-discrete-line probabilities and continuous spectrum (statistically;
     /// the two use different RNGs).
     #[test]
@@ -437,8 +436,8 @@ mod tests {
         let (c0, f0) = (frac(&cpu, 1.0e6), frac(&flat, 1.0e6));
         let (c1, f1) = (frac(&cpu, 2.0e6), frac(&flat, 2.0e6));
         eprintln!("discrete line0: cpu {c0:.4} flat {f0:.4} | line1: cpu {c1:.4} flat {f1:.4}");
-        // Both lines must be selected near their true weights (0.2, 0.3). The
-        // pre-fix flat gave line0 ~= 0.5 and line1 ~= 0.0 -- this is the bug.
+        // Both lines must be selected near their true weights (0.2, 0.3). A
+        // single unified scan gives line0 ~= 0.5 and line1 ~= 0.0.
         assert!(
             (c0 - 0.2).abs() < 0.01 && (f0 - 0.2).abs() < 0.01,
             "line0 prob off"

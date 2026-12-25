@@ -1,4 +1,4 @@
-//! Elastic scatter kinematics on the GPU (Phase E.2).
+//! Elastic scatter kinematics on the GPU.
 //!
 //! For an elastic collision of a neutron at energy `E` with a target
 //! nucleus of mass `A` (units of neutron masses), the standard MC
@@ -12,19 +12,16 @@
 //! ```
 //!
 //! Two outputs per particle: the new energy `E'` and the lab cosine
-//! `µ_lab`. The full 3D direction update (rotate the old direction by
-//! polar angle `arccos(µ_lab)` and azimuthal angle `2π * ξ₂`) needs
-//! `sin`/`cos`, which we haven't yet validated on cubecl-spirv (the
-//! same Mesa NIR gap that broke `exp`/`ln` likely affects `fsin`/
-//! `fcos` too). That step will land in E.3 once the polyfill is in.
+//! `µ_lab`. The full 3D direction update (rotate the old direction by polar
+//! angle `arccos(µ_lab)` and azimuthal angle `2π * ξ₂`) is a separate step,
+//! in `direction_rotation.rs`.
 //!
 //! # Why this is a useful step on its own
 //!
 //! - The energy update is what *thermalises* a neutron in a moderator.
 //!   It's the dominant physics in shielding/dose calculations.
 //! - The lab cosine is what feeds the next-step direction rotation, so
-//!   computing it now leaves only the `sin`/`cos`-dependent
-//!   3D-rotation step for E.3.
+//!   computing it here leaves only the 3D-rotation step.
 //! - The math chain (square, divide, sqrt, multiply-add) exercises a
 //!   different mix of GPU-friendly ops than any of the previous
 //!   kernels, sharpening our picture of consumer-iGPU f64 cost.

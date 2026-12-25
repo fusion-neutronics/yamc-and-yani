@@ -1,29 +1,26 @@
-//! Phase D fallback probe: f64 accumulation via u64 atomic
-//! compare-exchange. The natural f64 atomic add is unavailable on
-//! AMD/RADV (see `atomic_f64.rs`), so the next viable path for tally
-//! accumulation is a CAS loop: load the f64 bit pattern as u64, compute
-//! the new value, atomically swap if the slot still holds the old bits.
+//! Probe: f64 accumulation via u64 atomic compare-exchange. The natural f64
+//! atomic add is unavailable on AMD/RADV (see `atomic_f64.rs`), so the next
+//! viable path for tally accumulation is a CAS loop: load the f64 bit
+//! pattern as u64, compute the new value, atomically swap if the slot still
+//! holds the old bits.
 //!
 //! # Empirical finding (AMD Strix Halo + RADV/ACO)
 //!
 //! **Works on cubecl 0.11.0-pre.3** (Mesa 26.0.3): 1024 threads each
 //! CAS-adding 1.0 into one f64 slot read back exactly 1024.0, so the
-//! test below runs unconditionally as the regression check.
+//! test below runs unconditionally.
 //!
-//! On cubecl 0.10.0-pre.4 through 0.10.0 the same kernel never ran:
-//! `Atomic<u64>::compare_exchange_weak` panicked inside cubecl-spirv
-//! during shader compilation ("Atomic should have a scope registered",
+//! It needs cubecl 0.11.0-pre.3 or later. On cubecl 0.10.0-pre.4 through 0.10.0
+//! an upstream cubecl-spirv bug makes `Atomic<u64>::compare_exchange_weak`
+//! panic during shader compilation ("Atomic should have a scope registered",
 //! `cubecl-spirv/src/atomic.rs:354`), even though feature detection
-//! (`atomic_type_usage` for `Atomic<u64>` with `LoadStore`) reported the
-//! type as supported. An upstream cubecl-spirv bug, fixed by the pliron rewrite
-//! of the SPIR-V backend that shipped in 0.11.0-pre.3.
+//! (`atomic_type_usage` for `Atomic<u64>` with `LoadStore`) reports the type as
+//! supported.
 //!
-//! The production tally path does not use this: it was designed while
-//! CAS was broken and settled on fixed-point u64 `fetch_add`
-//! (`fixed_point_tally.rs`), which is also cheaper than a CAS retry loop
-//! under contention. This probe stays as the record that the CAS
-//! fallback is available again if a future accumulator needs true f64
-//! atomics.
+//! The production tally path does not use this: it uses fixed-point u64
+//! `fetch_add` (`fixed_point_tally.rs`), which is cheaper than a CAS retry
+//! loop under contention. This probe shows that the CAS fallback is
+//! available if an accumulator needs true f64 atomics.
 
 use crate::GpuContext;
 use cubecl::ir::features::AtomicUsage;

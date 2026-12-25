@@ -110,10 +110,9 @@ pub fn sample_continuous_tabular_eout(
         // `sample_with_discrete_info`: the discrete head (first
         // `n_disc` points) is searched with `xi < c[k]` (selects the exact
         // line); the continuous tail from `n_disc` with `xi <= c[k+1]`,
-        // carrying `c_j` as the CPU does. The previous single scan collapsed
-        // every discrete line onto index 0. For `n_disc == 0` this is identical
-        // to the old scan (`c_j == c[j]`), so non-discrete distributions are
-        // unchanged.
+        // carrying `c_j` as the CPU does. A single scan over both would
+        // collapse every discrete line onto index 0. For `n_disc == 0` the two
+        // agree (`c_j == c[j]`).
         let mut j = 0u32;
         let mut c_j = eout_cdf[x_off as usize];
         let mut is_discrete = 0u32;
@@ -207,9 +206,9 @@ pub fn sample_continuous_tabular_eout(
     } else if n_x == 1u32 {
         // Single tabulated outgoing energy (e.g. a fixed level-inelastic gamma
         // line stored as a one-point ContinuousTabular row): emit that energy.
-        // Returning `e_default` here was wrong -- on the coupled-photon path
-        // `e_default` was the incident NEUTRON energy, so these one-point rows
-        // emitted spurious ~14 MeV photons. Matches the CPU
+        // Returning `e_default` here would be wrong: with the incident NEUTRON
+        // energy as `e_default` on the coupled-photon path, these one-point
+        // rows would emit spurious ~14 MeV photons. Matches the CPU
         // single-point `TabulatedProbability` sample and the `flat` sampler.
         // No RNG draw.
         let x_off = eout_x_offset[(eg_off_e + bin_e) as usize];

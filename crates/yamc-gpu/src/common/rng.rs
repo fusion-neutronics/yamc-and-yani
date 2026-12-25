@@ -6,10 +6,9 @@
 //! both backends. Per-history seeds stay 32-bit (built by the shared
 //! `history_seed(base_seed, global_index)`) and are expanded to the 64-bit
 //! state via splitmix64 (`expand_seed`) at history start, identically on
-//! CPU and GPU, so the two backends consume the same stream. The original
-//! GPU port used a 32-bit-state PCG; its marginal rare-tail
-//! equidistribution inflated standard_deviation on rare tallies, which is why the
-//! state is 64-bit now.
+//! CPU and GPU, so the two backends consume the same stream. The state is 64-bit
+//! because a 32-bit-state PCG has marginal rare-tail equidistribution, which
+//! inflates standard_deviation on rare tallies.
 //!
 //! `GpuRng::next_u32` here is the byte-for-byte reference for the
 //! `pcg32_kernel` in [`crate::common::pcg32`]. A divergence between them

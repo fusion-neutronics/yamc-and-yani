@@ -6,22 +6,19 @@
 //!
 //! The single-reaction layer those loops call (`EoutSlot` / `CorrSlot` /
 //! `KalbachSlot` / `EvapSlot` / `NbpsSlot` / `MaxwellSlot` / `WattSlot` and
-//! their numeric helpers) now lives in
-//! [`yamc_physics::gpu::flat::eout_extract`] and is re-exported below, so the
-//! CPU production transport and this GPU-side packing flatten each ENDF law
-//! through ONE implementation. What stays here is genuinely
-//! GPU-buffer-layout work: slot ordering, concatenation, and the counts the
-//! CSR base offsets are built from.
+//! their numeric helpers) lives in [`yamc_physics::gpu::flat::eout_extract`]
+//! and is re-exported below, so the CPU production transport and this
+//! GPU-side packing flatten each ENDF law through ONE implementation. What
+//! stays here is genuinely GPU-buffer-layout work: slot ordering,
+//! concatenation, and the counts the CSR base offsets are built from.
 
 use super::*;
 use yamc_nuclide::nuclide::Nuclide;
 use yamc_nuclide::reaction::Reaction;
 use yamc_nuclide::reaction_product::{AngleDistribution, ElasticAngleFlat, TabulatedInterp};
 
-/// Single-source-of-truth per-law flattening. Re-exported at the
-/// old paths so `super::extract`, `super::photon_production`, and the tests
-/// below are unchanged; the buffers they build are byte-for-byte what the
-/// in-crate copies produced.
+/// Single-source-of-truth per-law flattening. Re-exported here for
+/// `super::extract`, `super::photon_production`, and the tests below.
 pub use yamc_physics::gpu::flat::eout_extract::{
     first_neutron_product, interp_lin, trapezoidal_cdf, CorrSlot, EoutSlot, EvapSlot, KalbachSlot,
     MaxwellSlot, NbpsSlot, WattSlot,
@@ -29,14 +26,13 @@ pub use yamc_physics::gpu::flat::eout_extract::{
 /// The per-reaction elastic/inelastic angular flatten, likewise owned by
 /// yamc-physics: the CPU transport's per-collision
 /// `InelasticFlat` bundle and the `build_per_mt_angle_buffers` loop below
-/// must produce the same table. Re-exported at its old path.
+/// must produce the same table.
 pub use yamc_physics::gpu::flat::inelastic_flat::elastic_flat_from_reaction;
 
-/// Per-PHOTON-product angular distribution slice (slice S3). Tight,
-/// variable-length layout: the per-(E_in row) arrays carry
-/// exactly `n_energies` incident-energy rows and the `(mu, cdf, pdf)` arrays
-/// carry exactly `sum(n_mu)` mu points, back to back with no per-axis
-/// padding or stride
+/// Per-PHOTON-product angular distribution slice. Tight, variable-length
+/// layout: the per-(E_in row) arrays carry exactly `n_energies`
+/// incident-energy rows and the `(mu, cdf, pdf)` arrays carry exactly
+/// `sum(n_mu)` mu points, back to back with no per-axis padding or stride
 /// subsampling, so the GPU samples the same data the CPU does. The per-product
 /// (`pa_ae_offset`) / per-row (`pa_mu_offset`) CSR base offsets are built at
 /// concatenation time from the `n_energies` / `n_mu` counts (mirrors the
@@ -932,8 +928,8 @@ mod evap_parity {
 
     /// The real Ar38 data: `from_reaction(MT91)` must produce u = 2.2 MeV
     /// for every grid point at/above the 11 MeV window edge (the V&V run
-    /// samples E_in = 14.06 MeV, which previously read u = 5.9 MeV and
-    /// truncated the outgoing spectrum at 8.16 MeV). Skips without the
+    /// samples E_in = 14.06 MeV, where reading u = 5.9 MeV instead would
+    /// truncate the outgoing spectrum at 8.16 MeV). Skips without the
     /// endf-b8.1 Ar38 cache.
     ///
     /// Ar38 is not in `scripts/fetch_test_fixtures.py`, so this runs only on a

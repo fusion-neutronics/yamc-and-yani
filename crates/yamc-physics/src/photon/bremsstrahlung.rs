@@ -214,7 +214,7 @@ mod tests {
     fn lower_bound_index_degenerate_lengths_do_not_underflow() {
         // Length-1 slice (the TTB lowest-bracket case, j == 0). A value at or
         // above the single point must clamp to index 0, never underflow to
-        // usize::MAX (which previously panicked indexing the energy grid).
+        // usize::MAX (which would panic indexing the energy grid).
         assert_eq!(lower_bound_index(&[1.0], 0.5), 0);
         assert_eq!(lower_bound_index(&[1.0], 1.0), 0);
         assert_eq!(lower_bound_index(&[1.0], 2.0), 0);

@@ -327,8 +327,8 @@ mod spill_count_tests {
 
     /// A banked N1S decay photon stores its PARENT-NUCLIDE ID in the `gen`
     /// slot, so parent id 2 collides with `BANK_GEN_NXN_SPILL`. Counting on
-    /// `gen` alone reported one phantom spill per such photon, which made the
-    /// coupled dispatch refuse every N1S run outright.
+    /// `gen` alone would report one phantom spill per such photon, and the
+    /// coupled dispatch would refuse every N1S run outright.
     #[test]
     fn decay_photon_with_parent_id_two_is_not_a_spill() {
         let b = bank(&[
@@ -338,8 +338,8 @@ mod spill_count_tests {
         assert_eq!(count_nxn_spills(&b, 2), 0);
     }
 
-    /// A genuine spill must still be counted: the fix must not mask the case
-    /// the counter exists for.
+    /// A genuine spill must be counted: leaving out the decay photons must
+    /// not mask the case the counter exists for.
     #[test]
     fn spilled_neutron_is_counted() {
         let b = bank(&[row(PTYPE_NEUTRON, BANK_GEN_NXN_SPILL)]);

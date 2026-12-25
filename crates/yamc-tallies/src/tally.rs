@@ -59,7 +59,7 @@ pub struct OverlayXsData {
     densities: HashMap<String, f64>,
     /// When true, the overlay scores a single combined macroscopic bin
     /// `Σ_i N_i·σ_i` (material response). When false, one bin per nuclide at
-    /// unit density (the historical microscopic overlay).
+    /// unit density (the microscopic overlay).
     combine: bool,
 }
 
@@ -155,11 +155,10 @@ pub struct Tally {
     pub filters: Vec<Filter>,
     pub units: String,
 
-    /// How particle histories turn into score contributions. Default
-    /// `Estimator::TrackLength` matches the historical behavior. Set
-    /// to `Estimator::Collision` to score at collision sites instead
-    /// (lower variance in optically-thick regions, fewer bins touched
-    /// per history). See [`crate::estimator`].
+    /// How particle histories turn into score contributions. The default is
+    /// `Estimator::TrackLength`. Set to `Estimator::Collision` to score at
+    /// collision sites instead (lower variance in optically-thick regions,
+    /// fewer bins touched per history). See [`crate::estimator`].
     pub estimator: crate::Estimator,
 
     // --- Overlay (multiply_density=false) ---
@@ -1014,9 +1013,8 @@ impl Tally {
     ///   not `self.nuclides`: for a material response `self.nuclides` is just
     ///   `[Total]` and carries no `Specific` entries, so `overlay_xs_for_bin`
     ///   would sum to zero.)
-    /// - **Nuclide overlay**: per-bin as before, but each microscopic XS is
-    ///   scaled by `ovl.density(name)`, which is `1.0` for the historical
-    ///   unit-density overlay - so that path is unchanged.
+    /// - **Nuclide overlay**: one value per bin, each microscopic XS scaled
+    ///   by `ovl.density(name)`, which is `1.0` for a unit-density overlay.
     #[inline]
     fn overlay_xs_weighted(
         &self,
@@ -1067,13 +1065,12 @@ impl Tally {
         };
 
         // Mesh-crossings handling: see the streaming dispatch at the end of
-        // this function. Previously we collected the crossings into a
-        // `SmallVec<[MeshCrossing; 8]>` and iterated it inside the
-        // per-(score, nuc) loop -- on the 200³ flux mesh that allocation
-        // alone showed ~27% of transport time in samply (tracks routinely
-        // exceed 8 inline slots and spill to heap). The current version
-        // hoists the (score, nuc) loop above the crossings and streams the
-        // iterator once.
+        // this function. It hoists the (score, nuc) loop above the
+        // crossings and streams the iterator once. Collecting the crossings
+        // into a `SmallVec<[MeshCrossing; 8]>` and iterating it inside the
+        // per-(score, nuc) loop is slow: on a 200³ flux mesh that
+        // allocation alone takes ~27% of transport time (tracks routinely
+        // exceed 8 inline slots and spill to heap).
 
         // Check particle type filter early
         for filter in &self.filters {
@@ -2841,10 +2838,10 @@ impl Tally {
             // - Material response: the nuclide list and the real
             //   atom densities (atoms/barn-cm) come from `overlay_material`,
             //   and `combine = true` → one combined bin `Σ_i N_i·σ_i`.
-            // - Nuclide overlay (historical): the nuclides come from the
-            //   `Specific` bins, scored at unit density (no `densities`
-            //   entries → `density()` returns 1.0), `combine = false` → one
-            //   bin per nuclide.
+            // - Nuclide overlay: the nuclides come from the `Specific`
+            //   bins, scored at unit density (no `densities` entries →
+            //   `density()` returns 1.0), `combine = false` → one bin per
+            //   nuclide.
             let (overlay_nuclides, densities, combine): (Vec<String>, HashMap<String, f64>, bool) =
                 if let Some(mat) = &self.overlay_material {
                     let names: Vec<String> = mat.keys().cloned().collect();
@@ -3545,7 +3542,8 @@ mod tests {
     #[test]
     fn test_5d_backward_compat() {
         // When nuclides is empty, 5D indexing with nuclide_bin=0 should
-        // produce the same index as the old 4D scheme.
+        // produce the same index as a 4D scheme without the nuclide
+        // dimension.
         let mut tally = Tally::new();
         tally.scores = vec![Score::Flux(FluxScore), Score::Flux(FluxScore)];
         // No nuclides → num_nuclide_bins = 1
@@ -3709,8 +3707,8 @@ mod tests {
             "a mixed-score overlay tally must be refused, not partly applied"
         );
 
-        // 3. nuclides= (the real in-material breakdown) on flux: this used to
-        // duplicate the same flux into every nuclide bin.
+        // 3. nuclides= (the real in-material breakdown) on flux: scoring it
+        // would duplicate the same flux into every nuclide bin.
         let mut per_nuclide = Tally::new();
         per_nuclide.scores = vec![Score::Flux(FluxScore)];
         per_nuclide.nuclides = vec![NuclideBin::Specific("Fe56".to_string()), NuclideBin::Total];

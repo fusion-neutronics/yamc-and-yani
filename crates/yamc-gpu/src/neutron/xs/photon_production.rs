@@ -1,11 +1,10 @@
 //! Host-only extractor for the per-material secondary photon-production
-//! product-selection table (GPU coupled neutron->photon, slice S1).
+//! product-selection table (GPU coupled neutron->photon).
 //!
 //! Mirrors the per-material, density-weighted, interpolate-onto-the-shared
-//! grid pattern of [`super::extract`]. The job of this slice is to lay out the
-//! data the GPU walk needs to reproduce the CPU's per-(reaction, product)
-//! photon selection in
-//! `yamc_physics::photon::photon_production::sample_photon_product`.
+//! grid pattern of [`super::extract`]. Its job is to lay out the data the GPU
+//! walk needs to reproduce the CPU's per-(reaction, product) photon selection
+//! in `yamc_physics::photon::photon_production::sample_photon_product`.
 //!
 //! # Why per-PRODUCT, not per-reaction
 //!
@@ -19,16 +18,17 @@
 //!
 //! and each selected product carries its OWN outgoing-energy distribution
 //! (a discrete gamma line, a continuous tabular spectrum, ...). Folding the
-//! products of a reaction into a single weight (the original S1 cut) would make
-//! it impossible for the GPU to know which product's distribution to sample in
-//! S3. A single Fe56 reaction can carry many photon products (e.g. MT 102 has a
-//! whole cascade of discrete lines), so this is the common case, not an edge.
+//! products of a reaction into a single weight would make it impossible for the
+//! GPU to know which product's distribution to sample. A single Fe56 reaction
+//! can carry many photon products (e.g. MT 102 has a whole cascade of discrete
+//! lines), so this is the common case, not an edge.
 //!
-//! S1 therefore packs PER-PRODUCT metadata: which reaction-xs row each product
-//! reads, its scaling constant, its yield curve on the grid, and a tag for its
-//! outgoing-energy law (with the discrete-line params inline; S3 fills the
-//! continuous-distribution buffers). A later slice walks these per-product
-//! weights cumulatively to reproduce the CPU selection exactly.
+//! The extractor therefore packs PER-PRODUCT metadata: which reaction-xs row
+//! each product reads, its scaling constant, its yield curve on the grid, and
+//! a tag for its outgoing-energy law (with the discrete-line params inline and
+//! the continuous distributions in their own buffers).
+//! `crate::photon::production_select` walks these per-product weights
+//! cumulatively to reproduce the CPU selection exactly.
 //!
 //! No GPU / kernel code lives here; this is pure CPU data prep, always built.
 
@@ -39,32 +39,32 @@ use yamc_nuclide::particle_type::ParticleType;
 use yamc_nuclide::reaction_product::{AngleEnergyDistribution, EnergyDistribution};
 use yamc_physics::photon::photon_production::{channel_class, CHANNEL_NONE};
 
-/// Outgoing-energy-distribution tag for a packed photon product, recorded by S1
-/// so S3 knows which sampler to wire up. Discrete lines (`DiscretePhoton`) carry
-/// their parameters inline in the per-product arrays; the continuous variants
-/// only get a slot-index placeholder here (S3 fills the real distribution
-/// buffers). Anything S1 can't classify (empty / `energy: None` distribution) is
-/// tagged [`PHOTON_EOUT_KIND_NONE`]; such a product can never be sampled, but it
-/// still occupies a slot so the per-product weight walk and the aggregate stay
-/// in lock-step with the CPU's two passes.
+/// Outgoing-energy-distribution tag for a packed photon product, recorded so the
+/// kinematics sampler knows which law to sample. Discrete lines
+/// (`DiscretePhoton`) carry their parameters inline in the per-product arrays;
+/// the continuous variants get a slot index into the distribution buffers.
+/// Anything the extractor can't classify (empty / `energy: None` distribution)
+/// is tagged [`PHOTON_EOUT_KIND_NONE`]; such a product can never be sampled, but
+/// it still occupies a slot so the per-product weight walk and the aggregate
+/// stay in lock-step with the CPU's two passes.
 pub const PHOTON_EOUT_KIND_NONE: u32 = 0;
 /// Discrete photon line: `prod_line_energy`, `prod_primary_flag`, `prod_awr`
 /// hold the parameters; `E_out = energy` (flag != 2) or
 /// `energy + awr/(awr+1) * E_in` (flag == 2), matching
 /// `EnergyDistribution::DiscretePhoton::sample`.
 pub const PHOTON_EOUT_KIND_DISCRETE: u32 = 1;
-/// Continuous tabular photon spectrum (ENDF File 5/6 Law 1). S1 records only
-/// `prod_dist_slot` (a placeholder index); S3 extracts the tabular CDF buffers.
+/// Continuous tabular photon spectrum (ENDF File 5/6 Law 1). `prod_dist_slot`
+/// is the product's index into the tabular CDF buffers.
 pub const PHOTON_EOUT_KIND_CONTINUOUS_TABULAR: u32 = 2;
 
 /// `prod_dist_slot` value for a product whose outgoing-energy distribution does
 /// not need a continuous-distribution buffer (discrete or none). Real
-/// continuous-tabular products get a dense `0..n_continuous` index assigned by
-/// S1 so S3 can size its buffers; this sentinel marks "no continuous slot".
+/// continuous-tabular products get a dense `0..n_continuous` index that sizes
+/// and addresses those buffers; this sentinel marks "no continuous slot".
 pub const PHOTON_DIST_SLOT_NONE: u32 = u32::MAX;
 
 /// Per-material secondary photon-production product-selection table, laid out
-/// for a future GPU walk.
+/// for the GPU walk.
 ///
 /// All energy-indexed buffers are sampled on the caller-supplied shared
 /// `log_energy_grid` (length `n_grid`). The GPU computes product `i`'s selection
@@ -167,12 +167,12 @@ pub struct GpuPhotonProductionXs {
     pub prod_awr: Vec<f64>,
     /// Continuous-distribution slot index per product: a dense
     /// `0..n_continuous` index for products tagged
-    /// [`PHOTON_EOUT_KIND_CONTINUOUS_TABULAR`] (so S3 can size and address its
+    /// [`PHOTON_EOUT_KIND_CONTINUOUS_TABULAR`] (which sizes and addresses the
     /// distribution buffers), else [`PHOTON_DIST_SLOT_NONE`]. Length
     /// `n_product`.
     pub prod_dist_slot: Vec<u32>,
 
-    // --------------------------- slice S3 ---------------------------
+    // -------------------- kinematics buffers --------------------
     // The kinematics (`E_out`, `mu`) sampler reads the buffers below. The
     // angle buffers are per-PRODUCT (every product carries a tabulated
     // angle); the continuous-tabular eout buffers are per-CONTINUOUS-SLOT
@@ -274,12 +274,12 @@ impl GpuPhotonProductionXs {
     ///
     /// Identical in shape to the no-photon-production fallback an empty
     /// real material would yield (a single zero row + zero product /
-    /// continuous / angle slot, so the S3 buffers are never empty). A
-    /// void cell maps to this slot via `cell_to_material`; because the
+    /// continuous / angle slot, so the kinematics buffers are never empty).
+    /// A void cell maps to this slot via `cell_to_material`; because the
     /// neutron kernel's photon-emission block is gated behind
-    /// `collide_first` (never true in a `sigma_t = 0` void cell), the
-    /// slot is never sampled -- it exists only to keep the per-material
-    /// offset tables (`*_per_material`) in-bounds for the void index.
+    /// `collide_first` (never true in a `sigma_t = 0` void cell), the slot
+    /// is never sampled -- it exists only to keep the per-material offset
+    /// tables (`*_per_material`) in-bounds for the void index.
     pub fn void(n_grid: usize) -> Self {
         let empty_angle = PhotonAngleSlot::empty();
         let empty_ct = EoutSlot::empty();
@@ -350,9 +350,9 @@ fn delayed_scaling_at(delayed_photon_scaling: &[f64], mt: i32, i_grid: usize) ->
 /// `has_valid_distribution` check in `sample_secondary_photons`: a product whose
 /// (only) distribution is empty or an `UncorrelatedAngleEnergy { energy: None }`
 /// is unsamplable and tagged [`PHOTON_EOUT_KIND_NONE`]. Photon products in our
-/// data carry exactly one distribution (verified by audit), so S1 reads the
-/// first; if a future product carried several, S1 still classifies the first and
-/// S3 would refine -- but the selection weight (this slice's job) is unaffected.
+/// data carry exactly one distribution (verified by audit), so this reads the
+/// first; a product that carried several would be classified by its first, with
+/// its selection weight unaffected.
 fn classify_photon_eout(distributions: &[AngleEnergyDistribution]) -> (u32, f64, i32, f64) {
     let Some(dist) = distributions.first() else {
         return (PHOTON_EOUT_KIND_NONE, 0.0, 0, 0.0);
@@ -373,7 +373,7 @@ fn classify_photon_eout(distributions: &[AngleEnergyDistribution]) -> (u32, f64,
                 (PHOTON_EOUT_KIND_CONTINUOUS_TABULAR, 0.0, 0, 0.0)
             }
             // Other energy laws on a photon product are not expected in our
-            // data; tag NONE so the slot is inert until S3 (if ever) handles it.
+            // data; tag NONE so the slot is inert.
             _ => (PHOTON_EOUT_KIND_NONE, 0.0, 0, 0.0),
         },
         // Correlated / Kalbach-Mann / NBody / Evaporation angle-energy laws are
@@ -475,9 +475,9 @@ pub fn extract_photon_production_xs(
     let mut prod_dist_slot: Vec<u32> = Vec::new();
     let mut n_continuous: u32 = 0;
 
-    // Slice S3 per-product angle buffers (product-major) and per-continuous-
-    // slot eout buffers (slot-major), appended in lock-step with the product
-    // walk so addressing matches `prod_dist_slot` / product index.
+    // Per-product angle buffers (product-major) and per-continuous-slot
+    // eout buffers (slot-major), appended in lock-step with the product walk
+    // so addressing matches `prod_dist_slot` / product index.
     let mut pa_n_energies: Vec<u32> = Vec::new();
     // Tight CSR bases: `pa_ae_offset` (one per product) is the
     // global ae-row where that product's incident-energy rows begin in the
@@ -647,7 +647,8 @@ pub fn extract_photon_production_xs(
 
     // No photon production anywhere: pad to a single zero row + product slot,
     // a single isotropic-empty angle slot, and a single zero CT slot so the
-    // S3 buffers are never empty. Identical to the void-material slot.
+    // kinematics buffers are never empty. Identical to the void-material
+    // slot.
     if prod_eout_kind.is_empty() {
         return Ok(GpuPhotonProductionXs::void(n_grid));
     }
@@ -806,8 +807,8 @@ mod tests {
     /// relative, AND that the packed product count matches the CPU walk's, at
     /// several energies spanning thermal/resonance/fast. This pins that a
     /// cumulative walk over the packed weights reproduces the CPU selection
-    /// (S2) and that each slot's distribution metadata (S3) lines up with the
-    /// right product.
+    /// and that each slot's distribution metadata lines up with the right
+    /// product.
     #[test]
     fn fe56_per_product_weights_match_cpu() {
         let Some(nuclide) = load("Fe56.arrow") else {

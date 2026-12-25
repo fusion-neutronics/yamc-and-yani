@@ -21,9 +21,9 @@
 //! - At the f64 representable boundary (`x = 1e308`) overflow handling
 //!   diverged: GPU returned `NaN` where CPU returned `+inf`. Excluded
 //!   from this test's input set.
-//! - Division (`c / (x + 2.0)` in an earlier draft) showed ~1 ulp drift
-//!   on most non-trivial inputs -- NVIDIA's f64 divide is reciprocal +
-//!   refinement, round-correct to ~1 ulp not exact-IEEE.
+//! - Division (for example `c / (x + 2.0)`) shows ~1 ulp drift on most
+//!   non-trivial inputs -- NVIDIA's f64 divide is reciprocal + refinement,
+//!   round-correct to ~1 ulp not exact-IEEE.
 //!
 //! All three are tolerable for MC transport: 1 ulp is **vastly** below
 //! MC statistical noise, and FMA contraction strictly improves accuracy.

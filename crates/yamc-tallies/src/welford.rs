@@ -1,6 +1,5 @@
 //! Per-history Welford with per-worker accumulator + lazy zero-fold
-//! at read time. Welford of the variance-algorithm migration; see
-//! auto-memory `project-variance-welford-decision`.
+//! at read time.
 //!
 //! # Data flow
 //!
@@ -2020,9 +2019,9 @@ mod tests {
 
     /// Mid-history contributions that cancel to zero (e.g. signed
     /// photon-heating scores) must not double-record the bin in
-    /// `touched_bins`. Regression test for the previous
-    /// `scratch[bin] == 0.0` first-touch sentinel which broke when an
-    /// accumulated value happened to be zero between contributions.
+    /// `touched_bins`. A `scratch[bin] == 0.0` first-touch sentinel would
+    /// break when an accumulated value happens to be zero between
+    /// contributions.
     #[test]
     fn cancelling_contributions_do_not_double_count() {
         let mut w = WelfordWorkerState::new(&[1]);

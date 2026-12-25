@@ -8,13 +8,12 @@
 //! 2. **XS lookup at the particle's energy** via log-energy binary
 //!    search + linear interpolation (`xs_lookup`). All cells share
 //!    the same single-material XS arrays in this first cut.
-//! 3. **Sample free flight** `d_xs = -ln(ξ₁) / Σ_t` (Phase A).
+//! 3. **Sample free flight** `d_xs = -ln(ξ₁) / Σ_t`.
 //! 4. **Distance to nearest surface** `d_boundary` via the same
 //!    sphere/plane scan as `boundary_distance`.
 //! 5. **`d = min(d_xs, d_boundary)`** -- the actual transport step.
 //! 6. **Score per-cell tally**: `track_length × Σ_a` into the
-//!    accumulator slot for the current cell, fixed-point u64 atomic
-//!    add (Phase D pattern).
+//!    accumulator slot for the current cell, fixed-point u64 atomic add.
 //! 7. **Move the particle** by `d` along its direction.
 //! 8. **If `d_xs` won**: collision. Sample MT (`collision_sampling`).
 //!    Absorb (alive = 0) or elastic-scatter (energy + lab cosine +
@@ -110,7 +109,7 @@ pub use crate::neutron::nuclide_select_inputs::{
     NUC_YIELD_COLS, NUC_YIELD_NU_BAR,
 };
 pub use crate::neutron::variance_reduction::VarianceReductionInputs;
-// The `permt_meta` layout constants moved to the always-built
+// The `permt_meta` layout constants live in the always-built
 // `neutron::xs::constants` so the yamc translate layer can use them on the
 // macOS stub build; re-exported here for the kernel-side users.
 pub use crate::neutron::xs::{
@@ -191,7 +190,7 @@ pub const REGION_CROSS_EPS: f64 = 1e-8;
 pub const KERNEL_STORAGE_BUFFER_COUNT: u32 = 194;
 
 /// Compile-time cap on the number of secondary photons banked per neutron
-/// collision (coupled neutron->photon production, S4b). cubecl needs a bounded
+/// collision (coupled neutron->photon production). cubecl needs a bounded
 /// loop, so the per-collision emission loop runs at most this many iterations.
 ///
 /// The physical yield `y_t = photon_prod / sigma_t` is typically well below 1
@@ -285,15 +284,14 @@ pub const COL_URR_ATOM_DENSITY: u32 = 4;
 /// concatenated tight into `coarse_log_energy_grid`; the per-MT inelastic
 /// buffers (`xs_inelastic_per_mt` / `yield_per_mt`) are tight-CSR keyed per
 /// slab off that same per-material grid. Sharing one coarse grid across
-/// materials smeared non-first materials' inelastic thresholds (a ~2% flux
-/// deficit below 1 MeV on multi-material problems); a full union grid closes it
-/// but costs multi-GB. The per-material coarse grid closes it while keeping the
-/// buffers bounded to one material's grid. Layout is row-major
-/// `[n_mat × COARSE_META_COLS]`, indexed as
-/// `coarse_meta[mat * COARSE_META_COLS + COL_*]`. For a single-material problem
-/// the one row is `[0, coarse_len, 0]`, so the kernel indexes the coarse grid at
-/// base 0 with the full length and the per-MT stride is the material's coarse
-/// length, byte-identical to the old single shared coarse grid.
+/// materials would smear non-first materials' inelastic thresholds (a ~2% flux
+/// deficit below 1 MeV on multi-material problems); a full union grid avoids
+/// that but costs multi-GB. The per-material coarse grid avoids it while keeping
+/// the buffers bounded to one material's grid. Layout is row-major `[n_mat ×
+/// COARSE_META_COLS]`, indexed as `coarse_meta[mat * COARSE_META_COLS + COL_*]`.
+/// For a single-material problem the one row is `[0, coarse_len, 0]`, so the
+/// kernel indexes the coarse grid at base 0 with the full length and the per-MT
+/// stride is the material's coarse length.
 pub const COARSE_META_COLS: u32 = 3;
 /// Base of this material's coarse grid inside the concatenated
 /// `coarse_log_energy_grid` (the coarse bracket binary-search offset).
@@ -306,10 +304,9 @@ pub const COL_COARSE_N: u32 = 1;
 /// first slab's global (slab, slot) row base). The kernel derives (slab `s`,
 /// slot) 's permt row as `COL_COARSE_MT_BASE + (s - nuc_off) * MT_INELASTIC_COUNT
 /// + slot`, which reduces to the global `s * MT_INELASTIC_COUNT + slot` (the same
-/// ordering as `q_inelastic_per_mt`). The old dense per-MT XS / yield element
-/// base this column used to hold is gone: the per-MT XS / yield are now sparse
-/// (see `PERMT_META_COLS`), keyed off `permt_meta`, not off a per-material
-///   element base.
+/// ordering as `q_inelastic_per_mt`). The per-MT XS / yield are sparse (see
+/// `PERMT_META_COLS`), keyed off `permt_meta`, not off a per-material element
+/// base.
 pub const COL_COARSE_MT_BASE: u32 = 2;
 
 /// Column count for `fine_meta` -- the packed per-material buffer that
@@ -318,19 +315,18 @@ pub const COL_COARSE_MT_BASE: u32 = 2;
 /// is resonance-critical: it backs the per-material aggregate macro XS
 /// (`xs_elastic_per_material` etc.) and the per-(material, nuclide)
 /// `nuc_macro_total` / `nuc_partial_xs` that drive Sigma_t, the per-collision
-/// nuclide selection, and the URR smooth baseline. Each material now
-/// carries its OWN fine grid (its union grid), concatenated tight into
-/// `fine_log_energy_grid`; the aggregate XS are tight-CSR keyed per material and
-/// the nuc buffers per slab off that same per-material grid. Linear
-/// interpolation along a material's own grid is invariant to which other
-/// materials' points are present, so this reduces RAM (per-material-bounded fine
-/// buffers, vs the global-union `n_slab × n_grid_global × 4` nuc_partial_xs)
-/// while holding accuracy. The GLOBAL `log_energy_grid` is retained for the
-/// grid-shared score / photon / decay lookups. Layout is row-major
-/// `[n_mat × FINE_META_COLS]`, indexed as `fine_meta[mat * FINE_META_COLS +
-/// COL_*]`. For a single-material problem the one row is `[0, fine_len, 0]`
-/// (its union == the global union), so all indexing reduces to the old
-/// `mat_idx × n_grid` / `slab × n_grid` and stays byte-identical.
+/// nuclide selection, and the URR smooth baseline. Each material carries its OWN
+/// fine grid (its union grid), concatenated tight into `fine_log_energy_grid`;
+/// the aggregate XS are tight-CSR keyed per material and the nuc buffers per
+/// slab off that same per-material grid. Linear interpolation along a material's
+/// own grid is invariant to which other materials' points are present, so this
+/// reduces RAM (per-material-bounded fine buffers, vs the global-union `n_slab ×
+/// n_grid_global × 4` nuc_partial_xs) while holding accuracy. The GLOBAL
+/// `log_energy_grid` is retained for the grid-shared score / photon / decay
+/// lookups. Layout is row-major `[n_mat × FINE_META_COLS]`, indexed as
+/// `fine_meta[mat * FINE_META_COLS + COL_*]`. For a single-material problem the
+/// one row is `[0, fine_len, 0]` (its union == the global union), so all
+/// indexing reduces to `mat_idx × n_grid` / `slab × n_grid`.
 pub const FINE_META_COLS: u32 = 3;
 /// Base of this material's fine grid inside the concatenated
 /// `fine_log_energy_grid`; ALSO the base into the per-material aggregate macro
@@ -390,9 +386,9 @@ pub struct MultiCellResult {
     /// the pack.
     pub n_bins_per_tally: Vec<u32>,
     pub n_cells: usize,
-    /// Coupled neutron->photon production bank (slice S4b). Empty / zero
-    /// counters when the run was coupled-OFF; otherwise the secondary photons
-    /// emitted at collisions, ready for S5 to drain and transport.
+    /// Coupled neutron->photon production bank. Empty / zero counters when
+    /// the run was coupled-OFF; otherwise the secondary photons emitted at
+    /// collisions, ready for `photon::from_bank` to drain and transport.
     pub photon_bank: PhotonBankResult,
     /// Histories that ended in no cell, i.e. lost particles.
     /// `count` is every loss this launch saw; `records` carries diagnostics for

@@ -67,8 +67,7 @@ impl OverlayXsData {
 
     /// Per-nuclide number density (atoms / barn-cm) to weight the microscopic
     /// XS by. Returns `1.0` for any nuclide without a stored density, so a
-    /// unit-density nuclide overlay (empty `densities`) behaves exactly as
-    /// before - the historical microscopic overlay scored bare barns.
+    /// unit-density nuclide overlay (empty `densities`) scores bare barns.
     pub fn density(&self, nuclide: &str) -> f64 {
         self.densities.get(nuclide).copied().unwrap_or(1.0)
     }

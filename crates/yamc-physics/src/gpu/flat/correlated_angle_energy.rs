@@ -1,5 +1,5 @@
-//! Correlated angle-energy sampler (slice D in the GPU kernel
-//! taxonomy: `EOUT_KIND_CORRELATED`).
+//! Correlated angle-energy sampler (the GPU kernel's
+//! `EOUT_KIND_CORRELATED`).
 //!
 //! Joint `(E_out, μ)` distribution where the angular sub-table lives
 //! at the chosen `(bin_e, j)` bin of the per-incident-energy E_out
@@ -8,9 +8,9 @@
 //! continuous + bracket-stretch -- but with an additional second
 //! tabulated angular distribution sampled at the chosen bin.
 //!
-//! No `histogram_outer` flag here (unlike slice C / `tabulated
-//! _continuous_eout`); the bracket pick and stretch are always active
-//! when both adjacent brackets carry usable data.
+//! No `histogram_outer` flag here (unlike `tabulated_continuous_eout`); the
+//! bracket pick and stretch are always active when both adjacent brackets
+//! carry usable data.
 //!
 //! Bit-identical to the cubecl kernel's `EOUT_KIND_CORRELATED`
 //! branch. RNG draw schedule on the happy path: 3 draws -- `xi_ceb`
@@ -61,8 +61,8 @@ pub const INTERP_LINLIN: u32 = 1;
 /// `Some((e_out, Some(mu)))` when both E_out and μ are sampled.
 /// `Some((e_out, None))` when E_out is sampled but the chosen
 /// `(bin_e, j)` bin has no μ sub-table -- the caller keeps its
-/// existing μ value (typically the slice-B sample or the isotropic
-/// fallback). `None` when the slot is empty or the chosen E_out
+/// existing μ value (typically the per-MT angular-table sample or the
+/// isotropic fallback). `None` when the slot is empty or the chosen E_out
 /// bracket has fewer than 2 `(x, c)` points.
 #[allow(clippy::too_many_arguments)]
 pub fn sample_correlated_angle_energy(
@@ -108,9 +108,9 @@ pub fn sample_correlated_angle_energy(
     // Discrete-then-continuous CDF search, matching the CPU reference
     // `sample_with_discrete_info`. Discrete head (first `n_disc`
     // points) searched with `xi < c[k]` (exact discrete line); continuous tail
-    // from `n_disc` with `xi <= c[k+1]`, carrying `c_j` as the CPU does. The
-    // old single unified scan collapsed every discrete line onto index 0. For
-    // `n_disc == 0` this is identical to the old continuous-only scan.
+    // from `n_disc` with `xi <= c[k+1]`, carrying `c_j` as the CPU does. A
+    // single unified scan would collapse every discrete line onto index 0.
+    // For `n_disc == 0` this is a continuous-only scan.
     let mut j = 0usize;
     let mut c_j = c_table[x_off];
     let mut is_discrete = false;
@@ -195,22 +195,22 @@ pub fn sample_correlated_angle_energy(
 
     // Sample μ from the angular sub-table at the chosen (bin_e, j)
     // bin. The kernel uses a per-`(i, j)` table with the same
-    // tabulated CDF inversion shape as the slice-B angular tables.
+    // tabulated CDF inversion shape as the per-MT angular tables.
     // When no sub-table is present at this bin, return `None` for μ
     // -- the caller keeps whatever μ it had before this branch.
-    // Which of the bracketing E_out points supplies the angular sub-table.
-    // The correlated law tabulates μ AT the E_out grid points, so a sampled
+    //
+    // Which of the bracketing E_out points supplies the angular sub-table:
+    // the correlated law tabulates μ AT the E_out grid points, so a sampled
     // energy strictly inside `[x_j, x_j+1]` has two candidates and the law
     // takes the NEARER one, measured on the CDF:
     //
     //   xi - c_j < c_j+1 - xi  ->  j, else j+1
     //
-    // This flat path used to take `j` unconditionally. That is not a rounding
-    // difference: the sub-tables at adjacent E_out points differ most exactly
-    // where the spectrum falls off, so on W184 MT91 at 14.06 MeV it doubled
-    // the population above 12.84 MeV and cut the bin below it by 4.6%. The
-    // pick reads `c_table` only, so the RNG draw schedule is unchanged and the
-    // kernel twin stays in lockstep.
+    // Taking `j` unconditionally is not a rounding difference: the sub-tables
+    // at adjacent E_out points differ most exactly where the spectrum falls
+    // off, so on W184 MT91 at 14.06 MeV it would double the population above
+    // 12.84 MeV and cut the bin below it by 4.6%. The pick reads `c_table`
+    // only, so it costs no RNG draw and the kernel twin stays in lockstep.
     //
     // A point in the discrete head, or a histogram row, takes `j` outright --
     // there is no "inside the bracket" to be nearer one end of.
@@ -390,16 +390,15 @@ mod tests {
     ///
     /// The law tabulates μ AT the E_out grid points, so a sample landing
     /// strictly inside `[x_j, x_j+1]` has two candidates, and the reference
-    /// (`CorrelatedAngleEnergy::sample`) takes whichever the
-    /// sampled CDF value is closer to. This path used to take `j` outright.
+    /// (`CorrelatedAngleEnergy::sample`) takes whichever the sampled CDF
+    /// value is closer to.
     ///
     /// Every other test in this module uses the SAME μ sub-table at every
-    /// `(i, j)`, which cannot tell the two rules apart -- that is how the bug
-    /// survived. Here the two ends of the single E_out bracket disagree
-    /// completely: μ = -1 at point 0, μ = +1 at point 1. The sign of the
-    /// sampled μ then reports which end was used, and the CDF is uniform, so
-    /// the lower half of the draws must take point 0 and the upper half
-    /// point 1.
+    /// `(i, j)`, which cannot tell this rule from always taking `j`. Here the
+    /// two ends of the single E_out bracket disagree completely: μ = -1 at
+    /// point 0, μ = +1 at point 1. The sign of the sampled μ then reports
+    /// which end was used, and the CDF is uniform, so the lower half of the
+    /// draws must take point 0 and the upper half point 1.
     #[test]
     fn mu_sub_table_comes_from_the_nearer_e_out_point() {
         let n_e = 2usize;
@@ -474,7 +473,8 @@ mod tests {
 
     /// When the chosen `(bin_e, j)` bin has no μ table, the sampler
     /// returns `mu = None` so the caller can keep its existing μ
-    /// value (e.g. the slice-B sample or the isotropic fallback).
+    /// value (e.g. the per-MT angular-table sample or the isotropic
+    /// fallback).
     #[test]
     fn returns_none_mu_when_no_mu_table() {
         let max_x = 4usize;

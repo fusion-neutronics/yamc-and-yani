@@ -6,10 +6,10 @@
 //!
 //! This is the per-scatter energy-loss core. The full transport adds the
 //! incoherent scattering function S(x,Z) and Doppler broadening on top of
-//! this; those are separate samplers (follow-up extractions). Isolating
-//! the bare Klein-Nishina here lets a distribution test catch a per-scatter
-//! energy-loss bias directly, instead of only via a downstream tally
-//! (where a real photoelectric deficit once went unnoticed).
+//! this; those are separate samplers. Isolating the bare Klein-Nishina here
+//! lets a distribution test catch a per-scatter energy-loss bias directly,
+//! instead of only via a downstream tally (where a photoelectric deficit
+//! can go unnoticed).
 //!
 //! Kahn's method (valid for `alpha < 3`, i.e. E < ~1.53 MeV; the CPU
 //! switches to a different sampler above that, and so should this kernel

@@ -119,9 +119,9 @@ pub fn sample_correlated_eout(
         // Discrete-then-continuous CDF search matching the CPU reference
         // `sample_with_discrete_info`: discrete head (first
         // `n_disc` points) searched with `xi < c[k]` (exact line), continuous
-        // tail from `n_disc` with `xi <= c[k+1]`, carrying `c_j`. The previous
-        // single scan collapsed every discrete line onto index 0. For
-        // `n_disc == 0` this is identical to the old scan.
+        // tail from `n_disc` with `xi <= c[k+1]`, carrying `c_j`. A single
+        // scan over both would collapse every discrete line onto index 0. For
+        // `n_disc == 0` the two agree.
         let mut j = 0u32;
         let mut c_j = corr_cdf[x_off as usize];
         let mut is_discrete = 0u32;

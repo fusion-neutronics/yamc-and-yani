@@ -132,9 +132,9 @@ pub fn sample_kalbach_mann(
         // Discrete-then-continuous CDF inversion matching the CPU reference
         // `sample_with_discrete_info`: discrete head (first
         // `n_disc` points) searched with `xi < c[k]` (exact line), continuous
-        // tail from `n_disc` with `xi <= c[k+1]`, carrying `c_kj`. The previous
-        // single scan collapsed every discrete line onto index 0. For
-        // `n_disc == 0` this is identical to the old scan.
+        // tail from `n_disc` with `xi <= c[k+1]`, carrying `c_kj`. A single
+        // scan over both would collapse every discrete line onto index 0. For
+        // `n_disc == 0` the two agree.
         let mut kj = 0u32;
         let mut c_kj = km_c[x_off_k as usize];
         let mut is_discrete = 0u32;

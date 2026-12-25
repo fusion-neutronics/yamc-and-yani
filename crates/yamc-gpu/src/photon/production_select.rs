@@ -13,16 +13,16 @@
 //!    factor linearly interpolated in the collision bracket `[idx_lo, idx_hi]`
 //!    (factor `frac`) so the weight tracks the exact collision energy, matching
 //!    the CPU `photon_rxn_xs_interp` / `product_yield.evaluate` (the per-product
-//!    layout S1 packs into
+//!    layout packed into
 //!    [`crate::neutron::xs::photon_production::GpuPhotonProductionXs`]).
 //!
-//! This slice (P4 S2) proves both **selection walks** in isolation, the
+//! This module proves both **selection walks** in isolation, the
 //! coupled-production analogue of the neutron
 //! [`crate::neutron::nuclide_select`] walk and the photon
 //! [`crate::photon::discrete_spectrum`] line walk. Each is pure integer-PCG +
-//! f64 add/mul (no FMA, no transcendentals), so the GPU kernels and their
-//! CPU twins agree **bit-for-bit** -- `gpu_photon_product_select_matches_cpu`
-//! and `gpu_photon_count_matches_cpu` pin that on real hardware.
+//! f64 add/mul (no FMA, no transcendentals), so the GPU kernels and their CPU
+//! twins agree **bit-for-bit** -- `gpu_photon_product_select_matches_cpu` and
+//! `gpu_photon_count_matches_cpu` pin that on real hardware.
 //!
 //! Faithful to `yamc_physics::photon::photon_production`:
 //! [`sample_photon_product`] mirrors the two-pass `sample_photon_product`
@@ -36,7 +36,7 @@
 //! The per-product weights are interpolated at the live collision energy: the
 //! selection walk takes the collision bracket `[idx_lo, idx_hi]` and the
 //! linear-E factor `frac`, and both samplers are wired into the production
-//! neutron kernel so emitted photons append to the device particle bank (P4).
+//! neutron kernel so emitted photons append to the device particle bank.
 //!
 //! [`sample_photon_product`]: crate::photon::production_select::sample_photon_product()
 //! [`sample_photon_count`]: crate::photon::production_select::sample_photon_count()
@@ -61,7 +61,7 @@ use crate::common::pcg32::{draw_uniform, draw_uniform_cpu, expand_seed};
 /// Product `i`'s weight is the rxn-xs * yield product **linearly interpolated
 /// in the collision bracket**:
 /// `lerp(rxn_xs[row_lo], rxn_xs[row_hi]) * lerp(prod_yield_grid[lo], prod_yield_grid[hi])`
-/// (the S1 `prod_scaling` is folded to `1.0`). This mirrors the CPU
+/// (`prod_scaling` is folded to `1.0`). This mirrors the CPU
 /// `sample_photon_product`, which evaluates each per-(reaction, product) term
 /// from `photon_rxn_xs_interp(i_grid, f, j)` and `product_yield.evaluate(E)` at
 /// the *exact* collision energy -- both linearly interpolated, not floored at

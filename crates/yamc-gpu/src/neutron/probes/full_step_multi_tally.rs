@@ -1,7 +1,7 @@
 //! Multi-bin tally generalisation of `full_step_tally`. Same physics
-//! step, but the absorption-rate tally is now an array of `N` bins
-//! instead of a single accumulator. Each particle picks its bin from
-//! its energy and atomic-adds to that bin only.
+//! step, but the absorption-rate tally is an array of `N` bins instead of a
+//! single accumulator. Each particle picks its bin from its energy and
+//! atomic-adds to that bin only.
 //!
 //! # Bin scheme
 //!

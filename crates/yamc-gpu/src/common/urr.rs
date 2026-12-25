@@ -507,8 +507,8 @@ mod tests {
     use crate::{GpuContext, GpuInitError};
 
     /// A representative `(base, za)` table: adjacent W ZAs (the natural-W
-    /// isotopes the multimaterial-slab regression exercises), a handful of
-    /// other isotopes, and an FNV name-hash fallback key (top bit set).
+    /// isotopes the multimaterial-slab test exercises), a handful of other
+    /// isotopes, and an FNV name-hash fallback key (top bit set).
     fn table() -> (Vec<f64>, Vec<u32>) {
         let bases = [
             0.0,

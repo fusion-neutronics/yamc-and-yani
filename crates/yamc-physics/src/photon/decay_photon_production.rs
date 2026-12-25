@@ -584,11 +584,10 @@ mod tests {
         assert_eq!(reaction_type_to_mt("(n,4n)"), Some(37));
     }
 
-    /// The N1S path used to carry its own copy of the reaction name table, in
-    /// which `(n,2nd)` was mapped to MT 35. MT 35 is `(n,nd2a)`, so every
-    /// `(n,2nd)` chain reaction scored decay photon production against another
-    /// channel's cross section. There is one table now; this pins the value the
-    /// N1S path actually resolves.
+    /// `(n,2nd)` is MT 11. MT 35 is `(n,nd2a)`: resolving `(n,2nd)` to it would
+    /// score decay photon production against another channel's cross section.
+    /// This pins the value the N1S path resolves from the shared reaction name
+    /// table.
     #[test]
     fn n1s_resolves_two_neutron_deuteron_to_mt_11() {
         assert_eq!(reaction_type_to_mt("(n,2nd)"), Some(11));

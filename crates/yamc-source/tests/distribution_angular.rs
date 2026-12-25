@@ -112,8 +112,8 @@ mod tests {
         AngularDistribution::new_monodirectional(direction[0], direction[1], direction[2])
     }
 
-    /// The zero vector used to panic, and a NaN or infinite component was
-    /// kept, to surface mid-transport as lost particles.
+    /// The zero vector must not panic, and a NaN or infinite component must
+    /// not be kept, to surface mid-transport as lost particles.
     #[test]
     fn a_direction_that_points_nowhere_is_refused() {
         for (direction, says) in [

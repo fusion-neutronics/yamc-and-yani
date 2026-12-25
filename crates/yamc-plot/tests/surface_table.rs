@@ -139,9 +139,9 @@ fn surfaces_dedupe_even_when_arcs_dont_share_identity() {
     // logically the same surface. The walker has to fall back to
     // content equality or the table contains duplicates.
     //
-    // Regression for the user-reported "surface name shows multiple times
-    // in the hover tooltip" -- caused by the wasm plot_html path running
-    // build_surface_table on a CsgGeometry rebuilt from JSON.
+    // Duplicates would show a surface name multiple times in the hover
+    // tooltip: the wasm plot_html path runs build_surface_table on a
+    // CsgGeometry rebuilt from JSON.
     let mk_inner = || sphere(Some("inner"), None, 3.0);
     let mk_outer = || sphere(Some("outer"), None, 10.0);
     // Different Arcs that wrap surfaces with identical content.

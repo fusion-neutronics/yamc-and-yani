@@ -523,8 +523,8 @@ pub fn run_multi_cell_transport_cpu(
             bank_source_idx: Vec::new(),
             n_bins_per_tally: tallies.n_bins_per_tally.clone(),
             n_cells,
-            // The CPU mirror does not emit coupled photons (S4b is GPU-only);
-            // the bank is empty.
+            // The CPU mirror does not emit coupled photons (that is
+            // GPU-only); the bank is empty.
             photon_bank: super::PhotonBankResult::default(),
             lost,
             n_spilled_secondaries,
