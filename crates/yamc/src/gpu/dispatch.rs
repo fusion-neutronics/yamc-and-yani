@@ -4460,6 +4460,12 @@ fn run_on_gpu_coupled(
                 capacity: bank_capacity,
             });
         }
+        lost.absorb(
+            &kernel.lost,
+            ParticleType::Neutron,
+            &csg_geometry(model).cells,
+            model.max_lost_particles,
+        )?;
         let mut pst_n = vec![0.0f64; chunk_sources * total_out_len_n];
         accumulate_src_acc(&kernel.src_acc, &flat_scales_n, total_out_len_n, &mut pst_n);
         fail_if_truncated(&kernel.alive, max_steps)?;
@@ -5005,6 +5011,12 @@ fn run_on_gpu_mixed(
                     capacity: bank_capacity,
                 });
             }
+            lost.absorb(
+                &kernel.lost,
+                ParticleType::Neutron,
+                &csg_geometry(model).cells,
+                model.max_lost_particles,
+            )?;
             accumulate_src_acc(&kernel.src_acc, &flat_scales_n, total_out_len_n, &mut pst_n);
             fail_if_truncated(&kernel.alive, max_steps)?;
             alive_all.extend(kernel.alive);
