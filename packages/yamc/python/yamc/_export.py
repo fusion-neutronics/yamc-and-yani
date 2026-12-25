@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Iterable
 
@@ -29,6 +30,21 @@ _APP_JS = _TEMPLATE_DIR / "app.js"
 _WASM_DIR = _HERE / "_wasm"
 _WASM_BIN = _WASM_DIR / "yamc_sim_bg.wasm"
 _WASM_JS_GLUE = _WASM_DIR / "yamc_sim.js"
+
+
+def _require_native() -> None:
+    """Refuse under Pyodide, whose wheel leaves the browser blobs out.
+
+    Every visitor to a page downloads the whole wheel, and in a browser there
+    is no way to build the blobs, so ``_require_wasm``'s advice does not apply.
+    """
+    if sys.platform == "emscripten":
+        raise RuntimeError(
+            "Model.to_html() is not available in the browser: the page it writes "
+            "embeds yamc's simulation engine, which this build of yamc leaves out "
+            "to keep the download small. Run it with yamc installed on a computer "
+            "(pip install yamc)."
+        )
 
 
 def _require_wasm() -> None:
@@ -381,6 +397,7 @@ def to_html(
     """
     import yamc
 
+    _require_native()
     selected = self._cross_section_sources()
     neutron_default = yamc.neutron_cross_section_data
     cache = Path(cache_dir) if cache_dir is not None else (
