@@ -208,10 +208,9 @@ impl PyMaterialCollection {
             internal.volume(Some(v)).map_err(PyValueError::new_err)?;
         }
         if let Some(t) = temperature {
-            if !t.is_finite() {
-                return Err(PyValueError::new_err("temperature must be a finite number"));
-            }
-            internal.set_temperature(format!("{t}"));
+            internal
+                .set_temperature_k(t)
+                .map_err(PyValueError::new_err)?;
         }
         internal
             .assign_material_id(id)

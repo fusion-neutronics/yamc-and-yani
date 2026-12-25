@@ -106,7 +106,7 @@ def test_conical_frustum_surfaces_and_repr():
     f = yamc.ConicalFrustum(base=(1.0, 2.0, 3.0), axis="z", height=10.0,
                             r1=5.0, r2=2.0, boundary="vacuum")
     assert "sheet='-'" in repr(f.side)
-    assert "Plane(axis=z)" in repr(f.base_plane)
+    assert "Plane(axis=z, offset=3)" in repr(f.base_plane)
     assert f.base_plane.z0 == 3.0 and f.top_plane.z0 == 13.0
     for s in (f.side, f.base_plane, f.top_plane):
         assert s.boundary == "vacuum"
@@ -120,7 +120,7 @@ def test_conical_frustum_surfaces_and_repr():
     assert "sheet='+'" in repr(widening.side)
     cylinder = yamc.ConicalFrustum(base=(0, 0, 0), axis="x", height=4.0,
                                    r1=2.0, r2=2.0)
-    assert "Cylinder(axis=x)" in repr(cylinder.side)
+    assert "Cylinder(axis=x, radius=2)" in repr(cylinder.side)
 
 
 def test_conical_frustum_regions():

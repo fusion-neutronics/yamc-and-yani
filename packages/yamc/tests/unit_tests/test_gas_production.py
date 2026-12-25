@@ -118,10 +118,11 @@ def test_starting_gas_is_subtracted_unless_the_total_is_asked_for():
     assert total["He4"] == water_gas["He4"]
 
 
-def test_an_unknown_material_is_none():
+def test_an_unknown_material_is_refused():
     iron = _material({"Fe56": 1.0})
     results = iron.transmute(schedule=_schedule())
-    assert results.get_gas_production(iron.id + 1000) is None
+    with pytest.raises(KeyError):
+        results.get_gas_production(iron.id + 1000)
 
 
 def test_uncertainty_is_none_unless_asked_for():

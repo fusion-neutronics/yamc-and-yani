@@ -128,7 +128,7 @@ if worst is not None:
     print(worst["index"], worst["relative_error"], worst["histories_needed"])
 ```
 
-Tally-level reliability scalars, computed from the per-history *total* score:
+Tally-level reliability scalars, computed from the per-history *total* score. A tally of several scores has no total (a flux and a heating do not add), so these raise ``ValueError`` for one:
 
 | Attribute | Meaning |
 |-----------|---------|

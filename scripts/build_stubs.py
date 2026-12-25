@@ -486,11 +486,11 @@ def package_surface(pkg: Package) -> set[str]:
                 continue
             if not any(getattr(t, "id", None) == "__all__" for t in node.targets):
                 continue
-            if isinstance(node.value, ast.List):
+            # Submodule members are referenced through their module
+            # (`yamc.sources.Discrete`), so only the module's name counts.
+            if isinstance(node.value, ast.List) and path.stem == "__init__":
                 names.update(el.value for el in node.value.elts
                              if isinstance(el, ast.Constant))
-        # Submodule members are referenced bare in the prose (`yamc.Discrete`,
-        # not `yamc.sources.Discrete`), so a flat set is what matches.
         names.add(path.stem)
     names.discard("__init__")
 

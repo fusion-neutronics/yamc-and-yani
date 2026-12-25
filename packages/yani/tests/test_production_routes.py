@@ -85,7 +85,15 @@ def test_routes_need_a_step(foil):
     mid, results = foil
     with pytest.raises(IndexError, match="initial composition"):
         results.get_production_routes(mid, "W185", 0)
-    assert results.get_production_routes(mid + 1000, "W185", 1) is None
+    with pytest.raises(KeyError, match="no material with id"):
+        results.get_production_routes(mid + 1000, "W185", 1)
+    with pytest.raises(ValueError, match="not a nuclide name"):
+        results.get_nuclide_evolution(mid, "tungsten")
+    with pytest.raises(IndexError, match="out of range"):
+        results.get_material(mid, 99)
+    assert results.get_nuclide_density(mid, "Co60", -1) == 0.0
+    last = results.get_nuclide_evolution(mid, "W185")[-1]
+    assert results.get_nuclide_density(mid, "W185", -1) == last
 
 
 def test_dominant_nuclides_make_up_the_quantity(foil):

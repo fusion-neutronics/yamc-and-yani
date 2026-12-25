@@ -1889,6 +1889,18 @@ impl Material {
         self.invalidate_temperature_caches();
     }
 
+    /// [`Material::set_temperature`] from kelvin, refusing a value no material
+    /// can be at.
+    pub fn set_temperature_k(&mut self, kelvin: f64) -> Result<(), String> {
+        if !(kelvin > 0.0 && kelvin.is_finite()) {
+            return Err(format!(
+                "temperature must be a positive, finite number of kelvin (got {kelvin})"
+            ));
+        }
+        self.set_temperature(format!("{kelvin}"));
+        Ok(())
+    }
+
     /// Resolve temperature with fallback chain:
     /// 1. Use provided temperature if Some, once it resolves against the data
     /// 2. Fall back to material.temperature if set AND resolvable
@@ -2719,6 +2731,17 @@ mod tests {
 
     /// `temperature_k` must follow the label, or the material transports at
     /// 294 K whatever its label says.
+    #[test]
+    fn set_temperature_k_refuses_what_no_material_can_be_at() {
+        let mut m = Material::new(HashMap::new(), "atom", "sum", None).unwrap();
+        for bad in [0.0, -3.0, f64::NAN, f64::INFINITY] {
+            assert!(m.set_temperature_k(bad).is_err(), "{bad}");
+        }
+        assert_eq!(m.temperature(), "", "a refused value changes nothing");
+        m.set_temperature_k(450.5).unwrap();
+        assert_eq!((m.temperature(), m.temperature_k()), ("450.5", 450.5));
+    }
+
     #[test]
     fn temperature_k_tracks_the_label() {
         let mut m = Material::new(HashMap::new(), "atom", "sum", None).unwrap();

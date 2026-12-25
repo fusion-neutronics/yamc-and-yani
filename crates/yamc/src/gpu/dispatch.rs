@@ -148,6 +148,8 @@ pub enum GpuDispatchError {
     PhotonDataPrep(String),
     /// A mesh source limited to cells or materials it cannot emit in.
     InvalidSource(String),
+    /// Cells that overlap.
+    InvalidGeometry(String),
     /// `Model::ensure_nuclear_data_loaded` or
     /// `Model::ensure_neutron_temperatures_for_gpu` failed -- a nuclide has no
     /// data source, or a material is labelled with a temperature its nuclide
@@ -305,7 +307,7 @@ impl std::fmt::Display for GpuDispatchError {
                  which is not present in the model's geometry"
             ),
             Self::PhotonDataPrep(msg) => write!(f, "{msg}"),
-            Self::InvalidSource(msg) => write!(f, "{msg}"),
+            Self::InvalidSource(msg) | Self::InvalidGeometry(msg) => write!(f, "{msg}"),
             Self::NeutronDataPrep(msg) => write!(f, "{msg}"),
             Self::BankNotDrained { pending, launches } => write!(
                 f,
@@ -369,14 +371,9 @@ impl std::fmt::Display for GpuDispatchError {
             ),
             Self::MaxLostParticlesExceeded { count, max, .. } => write!(
                 f,
-                "Maximum lost particles exceeded ({count} > {max}). Most often this means the \
-                 outermost surface of the geometry does not have `boundary='vacuum'` -- particles \
-                 that escape the geometry have nowhere to terminate, so they are flagged as lost. \
-                 Set `boundary='vacuum'` on the outer surface, fix any gaps between cells (the \
-                 lost particle diagnostics above show where each particle was last located), or \
-                 pass `max_lost_particles=` to `Model(...)` if leakage is expected and \
-                 acceptable. (compute='gpu' counts losses per launch, so the count can exceed \
-                 the cap by up to one launch.)"
+                "{} (compute='gpu' counts losses per launch, so the count can exceed the cap by \
+                 up to one launch.)",
+                crate::transport::too_many_lost(*count, *max)
             ),
         }
     }
@@ -479,7 +476,7 @@ impl LostTracker {
         }
         self.count += lost.count;
         for r in &lost.records {
-            // Keep (and print) a bounded number of records for the whole run:
+            // Keep a bounded number of records for the whole run:
             // the counter drives the abort, so extra records add spam, not
             // information. A run that aborts at the default cap of 10 still has
             // every record behind the decision.
@@ -500,7 +497,9 @@ impl LostTracker {
                 // than at the crossing itself.
                 surface_id: None,
             };
-            record.print_diagnostic();
+            if self.records.is_empty() {
+                eprintln!("WARNING: {}", record.diagnostic());
+            }
             self.records.push(record);
         }
         if self.count > max_lost as u64 {
@@ -798,6 +797,9 @@ fn run_on_gpu_dispatch(
     model
         .check_source_in_geometry()
         .map_err(GpuDispatchError::InvalidSource)?;
+    model
+        .check_cell_overlaps()
+        .map_err(GpuDispatchError::InvalidGeometry)?;
     // The neutron kernel plays survival biasing and neutron weight windows;
     // anything else is refused rather than silently ignored.
     for vr in &model.variance_reduction {
@@ -2646,7 +2648,7 @@ fn spill_bounded_mem_safe_max(total_out_len: usize, max_steps: u32, n_tallies: u
 ///   chunked.
 /// - **Finalize.** Per bin: `mean = sum / N`, `m2 = sum_sq − sum^2 / N`
 ///   (clamped `>= 0` against round-off), `n_histories = N` (the true particle
-///   count). Installed into the tally's [`WelfordTallyStats`] exactly as the
+///   count). Installed into the tally's `WelfordTallyStats` exactly as the
 ///   CPU represents it. The tally-level reliability moments (`agg`) are ZERO for
 ///   now (variance-of-variance on GPU is a later enhancement).
 ///

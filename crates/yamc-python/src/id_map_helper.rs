@@ -158,6 +158,18 @@ pub struct IdMapParams {
 pub use yamc_plot::PresampledGrid;
 
 /// Parse the sample_slice parameters, applying defaults from bounding box
+/// Refuse a `color_by` or `outline` a slice plot has no rule for.
+pub fn check_plot_colors(color_by: &str, outline: Option<&str>) -> PyResult<()> {
+    for (what, value) in [("color_by", Some(color_by)), ("outline", outline)] {
+        if let Some(value) = value.filter(|v| !["cell", "material"].contains(v)) {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "{what} must be \"cell\" or \"material\", not {value:?}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn parse_sample_slice_params(
     origin: Option<pyo3::Py<pyo3::PyAny>>,
     width: Option<pyo3::Py<pyo3::PyAny>>,
@@ -235,6 +247,12 @@ pub fn parse_sample_slice_params(
         let pixels_h = (total as f64 / pixels_v) as usize;
         (pixels_h, pixels_v as usize)
     };
+
+    if pixels_tuple.0 == 0 || pixels_tuple.1 == 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "resolution must be at least one pixel each way",
+        ));
+    }
 
     Ok(IdMapParams {
         origin,

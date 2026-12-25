@@ -285,7 +285,7 @@ def deplete(problem, fold_region) -> dict:
             material_id = 1
     return {
         "densities": [
-            dict(results.get_material_nuclides(material_id=material_id, step=i) or {})
+            results.get_material_nuclides(material_id=material_id, step=i)
             for i in range(1, len(d.timesteps) + 1)
         ]
     }

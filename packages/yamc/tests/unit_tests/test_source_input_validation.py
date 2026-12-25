@@ -61,9 +61,9 @@ def test_a_strength_of_zero_is_allowed():
 
 @pytest.mark.parametrize("energy", [NAN, INF])
 def test_an_energy_that_is_not_finite_raises(energy):
-    with pytest.raises(ValueError, match=r"energy must be a finite number \(got (NaN|inf)\)"):
+    with pytest.raises(ValueError, match=r"energy must be a positive, finite number of eV \(got (NaN|inf)\)"):
         yamc.NeutronSource(energy=energy)
-    with pytest.raises(ValueError, match="energy must be a finite number"):
+    with pytest.raises(ValueError, match="energy must be a positive, finite number"):
         yamc.PhotonSource(energy=energy)
 
 

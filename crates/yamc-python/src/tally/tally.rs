@@ -755,6 +755,18 @@ impl PyTally {
 
         if let Some(scores) = scores {
             tally.set_scores_mixed(parse_scores_arg(scores)?);
+            if tally.scores.is_empty() {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "scores is empty, so the tally would score nothing",
+                ));
+            }
+            let mut seen = std::collections::HashSet::new();
+            if let Some(twice) = tally.scores.iter().find(|s| !seen.insert(s.name())) {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "score '{}' is given twice",
+                    twice.name()
+                )));
+            }
         }
         if let Some(bins) = overlay_nuclide_bins {
             // Nuclide axis comes from `response` (virtual-overlay regime).

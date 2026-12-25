@@ -671,32 +671,30 @@ def test_temperature_kwarg():
     mat = Material(
         composition={"Fe56": 1.0}, density=7.87, temperature=600.0
     )
-    assert mat.temperature == "600"
+    assert mat.temperature == 600.0
 
 
 def test_temperature_round_trips_through_its_own_setter():
     """Assigning a material's own temperature back to it must work.
 
-    The getter returns a label and the setter took only numbers, so
-    ``m.temperature = m.temperature`` raised ValueError. Harmless-looking until
-    a non-integer temperature became legitimate input, at which point the
-    label form is the one a caller is most likely to have. Reads no nuclear
-    data.
+    Reads no nuclear data.
     """
-    mat = Material(composition={"Fe56": 1.0}, density=7.87, temperature=600.0)
-    mat.temperature = mat.temperature
-    assert mat.temperature == "600"
-
-    # The on-disk spelling names the same temperature as the bare number, which
-    # is what strip_k is for.
-    mat.temperature = "900K"
-    assert mat.temperature == "900"
-
+    mat = Material(composition={"Fe56": 1.0}, density=7.87)
+    assert mat.temperature is None
     mat.temperature = 450.5
-    assert mat.temperature == "450.5"
+    mat.temperature = mat.temperature
+    assert mat.temperature == 450.5
 
-    with pytest.raises(ValueError):
-        mat.temperature = object()
+
+@pytest.mark.parametrize("bad", [0, -3, float("nan"), float("inf")])
+def test_a_temperature_no_material_can_be_at_is_refused(bad):
+    mat = Material(composition={"Fe56": 1.0}, density=7.87)
+    with pytest.raises(ValueError, match="temperature must be a positive"):
+        mat.temperature = bad
+    with pytest.raises(ValueError, match="temperature must be a positive"):
+        Material(composition={"Fe56": 1.0}, density=7.87, temperature=bad)
+    with pytest.raises(TypeError):
+        mat.temperature = "banana"
 
 
 # ---------------------------------------------------------------------------
@@ -842,7 +840,7 @@ def test_material_vs_nuclide_microscopic_xs_li6():
     assert reactions is not None
     energy_map = nuclide.energy
     assert energy_map is not None
-    energy_grid = energy_map.get(temperature)
+    energy_grid = energy_map.get(f"{temperature:g}")
     assert energy_grid is not None
     for mt, xs_mat in micro_xs_mat["Li6"].items():
         if mt in reactions:
@@ -1044,7 +1042,7 @@ def test_macroscopic_cross_section_without_temperature():
     xs, energy = mat.macroscopic_cross_section(reaction="(n,total)")
     assert len(xs) > 0
     assert len(xs) == len(energy)
-    assert mat.temperature == "294"
+    assert mat.temperature == 294
 
     explicit = Material(
         composition={"Li6": 1.0}, density=1.0, temperature=294

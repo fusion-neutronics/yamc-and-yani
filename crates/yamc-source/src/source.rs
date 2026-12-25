@@ -30,12 +30,111 @@ pub enum SourceSpatialDistribution {
 }
 
 impl SourceEnergyDistribution {
+    /// Refuse a distribution that reaches a zero or negative energy. The
+    /// distributions themselves allow one, since a position may be drawn from
+    /// them too.
+    pub fn check(&self) -> Result<(), String> {
+        let positive = |what: String, energy: f64| {
+            if energy > 0.0 {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{what} must be a positive energy in eV (got {energy})"
+                ))
+            }
+        };
+        match self {
+            Self::Discrete(d) => d
+                .energies()
+                .iter()
+                .enumerate()
+                .try_for_each(|(i, &e)| positive(format!("Discrete energies[{i}]"), e)),
+            Self::Normal(n) => positive("Normal mean".into(), n.mean_val()),
+            Self::Uniform(u) if u.a() < 0.0 => Err(format!(
+                "Uniform low cannot be a negative energy (got {})",
+                u.a()
+            )),
+            // A histogram, always of energy, checks its own.
+            Self::Uniform(_) | Self::Histogram(_) => Ok(()),
+        }
+    }
+
+    /// The distribution as energy groups: `(boundaries, values)`, one value per
+    /// group, rising in energy. A histogram is its own groups and a uniform is
+    /// one. A line gets a group a millionth of its energy wide, over which no
+    /// cross section changes, and a Gaussian gets groups a twentieth of its
+    /// standard deviation wide out to six of them.
+    pub fn groups(&self) -> (Vec<f64>, Vec<f64>) {
+        match self {
+            Self::Histogram(h) => (h.boundaries().to_vec(), h.probabilities().to_vec()),
+            Self::Uniform(u) => (vec![u.a(), u.b()], vec![1.0]),
+            Self::Normal(n) => {
+                let (mean, sd) = (n.mean_val(), n.standard_deviation());
+                let boundaries: Vec<f64> = (-120..=120)
+                    .map(|k| mean + sd * f64::from(k) / 20.0)
+                    .filter(|&e| e > 0.0)
+                    .collect();
+                let values = boundaries
+                    .windows(2)
+                    .map(|w| (-0.5 * ((0.5 * (w[0] + w[1]) - mean) / sd).powi(2)).exp())
+                    .collect();
+                (boundaries, values)
+            }
+            Self::Discrete(d) => {
+                let mut lines: Vec<(f64, f64)> = d
+                    .energies()
+                    .iter()
+                    .copied()
+                    .zip(d.probabilities().iter().copied())
+                    .collect();
+                lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let (mut boundaries, mut values): (Vec<f64>, Vec<f64>) = (vec![], vec![]);
+                for (energy, p) in lines {
+                    match boundaries.last() {
+                        Some(&last) if last == energy => {
+                            *values.last_mut().expect("a line before this one") += p;
+                            continue;
+                        }
+                        Some(&last) if last >= energy * (1.0 - 1e-6) => {}
+                        last => {
+                            // The gap up to this line is an empty group.
+                            if last.is_some() {
+                                values.push(0.0);
+                            }
+                            boundaries.push(energy * (1.0 - 1e-6));
+                        }
+                    }
+                    boundaries.push(energy);
+                    values.push(p);
+                }
+                (boundaries, values)
+            }
+        }
+    }
+
     pub fn sample<R: rand::Rng + ?Sized>(&self, rng: &mut R) -> f64 {
         match self {
             SourceEnergyDistribution::Discrete(d) => d.sample(rng),
             SourceEnergyDistribution::Histogram(h) => h.sample(rng),
             SourceEnergyDistribution::Uniform(u) => u.sample(rng),
-            SourceEnergyDistribution::Normal(n) => n.sample(rng),
+            // A wide one reaches below zero: draw again.
+            SourceEnergyDistribution::Normal(n) => std::iter::repeat_with(|| n.sample(rng))
+                .take(64)
+                .find(|&e| e > 0.0)
+                .unwrap_or(n.mean_val()),
+        }
+    }
+
+    /// The highest energy (eV) this emits, or the mean of a `Normal`, which
+    /// has none.
+    pub fn max_energy(&self) -> f64 {
+        match self {
+            SourceEnergyDistribution::Discrete(d) => {
+                d.energies().iter().copied().fold(0.0, f64::max)
+            }
+            SourceEnergyDistribution::Histogram(h) => h.boundaries()[h.boundaries().len() - 1],
+            SourceEnergyDistribution::Uniform(u) => u.b(),
+            SourceEnergyDistribution::Normal(n) => n.mean_val(),
         }
     }
 }
@@ -130,7 +229,7 @@ impl Source {
             (ParticleType::Photon, None) => {
                 return Err(
                     "PhotonSource requires an explicit energy: photons have no default \
-                     birth energy (pass e.g. energy=1e6 or yamc.Discrete([1e6], [1.0]))"
+                     birth energy (pass e.g. energy=1e6 or sources.Discrete([1e6], [1.0]))"
                         .to_string(),
                 );
             }

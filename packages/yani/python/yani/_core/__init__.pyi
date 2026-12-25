@@ -301,7 +301,7 @@ class CylindricalRing:
     
     Args:
         radius: Radius in cm, or its distribution (e.g., ``300.0`` for a
-            thin ring, or ``yamc.Uniform(200, 400)`` for an annulus).
+            thin ring, or ``sources.Uniform(200, 400)`` for an annulus).
         phi: Distribution of azimuthal angle in radians. Defaults to a full
             turn, ``Uniform(0, 2*pi)``.
         z: Axial coordinate in cm relative to ``origin``, or its distribution.
@@ -316,9 +316,9 @@ class CylindricalRing:
     Examples:
         >>> import yani
         >>> # Ring source at radius=300 cm in the midplane
-        >>> space = yamc.CylindricalRing(radius=300.0)
+        >>> space = sources.CylindricalRing(radius=300.0)
         >>> # An annulus 1 m tall
-        >>> space = yamc.CylindricalRing(radius=yamc.Uniform(200, 400), z=yamc.Uniform(-50, 50))
+        >>> space = sources.CylindricalRing(radius=sources.Uniform(200, 400), z=sources.Uniform(-50, 50))
     """
     @property
     def origin(self) -> builtins.list[builtins.float]:
@@ -657,7 +657,7 @@ class Discrete:
         Examples:
             >>> import yani
             >>> # 14.06 MeV neutrons (D-T fusion)
-            >>> energy_dist = yamc.Discrete([14.06e6], [1.0])
+            >>> energy_dist = sources.Discrete([14.06e6], [1.0])
         """
     def sample(self) -> builtins.float:
         r"""
@@ -894,6 +894,9 @@ class Element:
         
         Args:
             name (str): Element symbol (e.g. "Fe", "U", "H").
+        
+        Raises:
+            ValueError: If ``name`` is not an element symbol.
         """
     def __repr__(self) -> builtins.str: ...
     def get_nuclides(self) -> builtins.list[builtins.str]:
@@ -1151,7 +1154,7 @@ class Isotropic:
         
         Examples:
             >>> import yani
-            >>> angle_dist = yamc.Isotropic()
+            >>> angle_dist = sources.Isotropic()
         """
     def sample(self) -> builtins.list[builtins.float]:
         r"""
@@ -1311,7 +1314,7 @@ class Material:
         Get the name of the material
         """
     @name.setter
-    def name(self, value: builtins.str) -> None:
+    def name(self, value: typing.Optional[builtins.str]) -> None:
         r"""
         Set the name of the material
         """
@@ -1391,9 +1394,9 @@ class Material:
         Material volume in cm^3, if set.
         """
     @volume.setter
-    def volume(self, value: builtins.float) -> None:
+    def volume(self, value: typing.Optional[builtins.float]) -> None:
         r"""
-        Set the material volume (cm^3).
+        Set the material volume (cm^3), or clear it with None.
         """
     @property
     def density(self) -> builtins.float:
@@ -1408,21 +1411,13 @@ class Material:
         Density units string ("g/cm3", "kg/m3", or "atom/barn-cm").
         """
     @property
-    def temperature(self) -> builtins.str:
+    def temperature(self) -> typing.Optional[builtins.float]:
         r"""
-        Temperature label in Kelvin (e.g. "293").
+        Temperature in kelvin, or None when it is not set: the material then
+        uses the only temperature its data has, else 294 K.
         """
     @temperature.setter
-    def temperature(self, value: typing.Any) -> None:
-        r"""
-        Set current temperature label.
-        
-        Takes a number or a label. The label form matters because the getter
-        returns one: without it ``m.temperature = m.temperature`` raised
-        ``ValueError``, which is a defect on its own and becomes a sharper one
-        now that a non-integer temperature is legitimate input. Both spellings
-        name one temperature, since the core normalises the ``K`` suffix away.
-        """
+    def temperature(self, value: builtins.float) -> None: ...
     @property
     def reaction_mts(self) -> builtins.list[builtins.int]:
         r"""
@@ -1999,8 +1994,9 @@ class Material:
         Transmute this material over an irradiation/cooling schedule, without
         re-running transport.
         
-        Each irradiation ``Pulse`` carries a ``NeutronSource`` whose energy is a
-        ``Histogram`` (the multigroup spectrum); the pulse ``rate`` is the total
+        Each irradiation ``Pulse`` carries a ``NeutronSource`` whose energy is
+        the spectrum: a ``sources.Histogram`` of groups, or a single energy; the
+        pulse ``rate`` is the total
         flux magnitude [n/cm²/s]. The spectrum collapses cross sections into
         one-group reaction rates, scaled by ``rate``. A ``Cooldown`` is a
         decay-only step. Different pulses may carry different spectra (e.g. a DD
@@ -2008,8 +2004,7 @@ class Material:
         
         Args:
             schedule (PulseSchedule): The irradiation/cooling timeline. Every
-                irradiation ``Pulse`` must carry a ``NeutronSource`` whose energy
-                is a ``Histogram``; its ``rate`` is the flux magnitude [n/cm²/s].
+                irradiation ``Pulse`` must carry a ``NeutronSource``; its ``rate`` is the flux magnitude [n/cm²/s].
                 The source's position/direction are ignored (no transport runs).
                 Use ``Cooldown`` for decay-only steps.
         
@@ -2125,8 +2120,7 @@ class Material:
                 solve populates, which is exact.
         
         Raises:
-            ValueError: If an irradiation pulse lacks a NeutronSource, its energy
-                is not a Histogram, a transmutation source the schedule reads is
+            ValueError: If an irradiation pulse lacks a NeutronSource, a transmutation source the schedule reads is
                 unset, or on other invalid inputs.
         
         Examples:
@@ -2292,7 +2286,7 @@ class Monodirectional:
         Examples:
             >>> import yani
             >>> # Particles emitted in +z direction
-            >>> angle_dist = yamc.Monodirectional([0.0, 0.0, 1.0])
+            >>> angle_dist = sources.Monodirectional([0.0, 0.0, 1.0])
         """
     def sample(self) -> builtins.list[builtins.float]:
         r"""
@@ -2371,9 +2365,9 @@ class NeutronSource:
                    (yani.sources.CylindricalRing, yani.sources.MeshDistribution) for finer control.
                    Defaults to the origin (0, 0, 0).
             energy: Birth energy. Pass a float in eV for a single energy (recommended),
-                   or an energy distribution (yamc.Discrete, yamc.Uniform, yamc.Normal)
+                   or an energy distribution (sources.Discrete, sources.Uniform, sources.Normal)
                    for a spectrum. Defaults to 14.06 MeV (D-T fusion).
-            direction: Angular distribution (e.g., yamc.Isotropic()).
+            direction: Angular distribution (e.g., sources.Isotropic()).
                    Defaults to Isotropic.
             strength: Source strength for multi-source weighting. Defaults to 1.0.
         
@@ -2426,7 +2420,7 @@ class Normal:
         Examples:
             >>> import yani
             >>> # Normal distribution centered at 14.06 MeV
-            >>> energy_dist = yamc.Normal(14.06e6, 0.1e6)
+            >>> energy_dist = sources.Normal(14.06e6, 0.1e6)
         """
     def sample(self) -> builtins.float:
         r"""
@@ -2786,8 +2780,8 @@ class PhotonCoefficients:
         r"""
         The coefficient at ``energy`` (eV), log-log interpolated.
         
-        Energies outside the tabulated range return the nearest end value rather
-        than extrapolating: the tabulation stops where the data does.
+        Raises:
+            ValueError: if ``energy`` is outside the tabulated range.
         """
     def as_energy_function(self) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.str, builtins.str]:
         r"""
@@ -2916,10 +2910,10 @@ class PhotonSource:
                    (yani.sources.CylindricalRing, yani.sources.MeshDistribution) for finer control.
                    Defaults to the origin (0, 0, 0).
             energy: Birth energy. Pass a float in eV for a single energy (recommended),
-                   or an energy distribution (yamc.Discrete, yamc.Uniform, yamc.Normal)
+                   or an energy distribution (sources.Discrete, sources.Uniform, sources.Normal)
                    for a spectrum. Required: photons have no default birth energy, so
                    omitting this raises a ValueError.
-            direction: Angular distribution (e.g., yamc.Isotropic()).
+            direction: Angular distribution (e.g., sources.Isotropic()).
                    Defaults to Isotropic.
             strength: Source strength for multi-source weighting. Defaults to 1.0.
         
@@ -3078,15 +3072,15 @@ class Pulse:
         Args:
             rate: For ``Model.simulate_transmutation``, the source emission rate
                 in particles/second (n/s). For ``Material.transmute``, the total
-                flux magnitude [n/cm^2/s] (the source's ``Histogram`` energy gives
+                flux magnitude [n/cm^2/s] (the source's energy distribution gives
                 the spectrum shape).
             duration: A number of seconds, or a ``(value, unit)`` tuple such as
                 ``(1, "a")`` or ``(30, "d")``. Units: s (and ms, us, ns), min, h,
                 d, and a for a year (annum, 365.25 days).
             source: The NeutronSource for this campaign. Defaults to ``None``,
                 which ``Model.simulate_transmutation`` accepts (transport uses the
-                model's source); ``Material.transmute`` requires a source whose
-                energy is a ``Histogram`` and ignores its position/direction.
+                model's source); ``Material.transmute`` requires one and
+                reads only its energy distribution.
             flux_standard_deviation: Per-bin standard deviation of the flux, in the same
                 units and the same order as the ``Histogram`` values. Optional,
                 and omitting it is the common case: a spectrum taken from a
@@ -3720,7 +3714,12 @@ class TransmutationResults:
     Results from a transmutation calculation.
     
     Contains material compositions at each timestep for all transmuted materials.
-    Index 0 is the initial composition, index i is after timestep[i-1].
+    Index 0 is the initial composition, index i is after timestep[i-1], and a
+    negative step counts from the end: -1 is the final state.
+    
+    A method given a ``material_id`` the result does not hold raises
+    ``KeyError``, and one given a step it does not reach ``IndexError``.
+    ``None`` means the run did not compute what was asked for.
     """
     @property
     def data_gaps(self) -> dict:
@@ -3865,7 +3864,7 @@ class TransmutationResults:
             >>> years = results.cooling_times(m.id, units="a")[2:]
             >>> doses = [mat.contact_dose(units="uSv/h") for mat in results.step_materials(m.id)[2:]]
         """
-    def get_source_rates(self, material_id: builtins.int) -> typing.Optional[builtins.list[builtins.float]]:
+    def get_source_rates(self, material_id: builtins.int) -> builtins.list[builtins.float]:
         r"""
         The rate each step drove a material at, indexed as ``times``: entry
         ``i`` is the step that ends at ``times[i]``, zero for a cooldown, and
@@ -3952,7 +3951,7 @@ class TransmutationResults:
             step: The step that ends at ``times[step]``, as
                 ``get_reaction_rates`` takes it.
         """
-    def get_nuclide_evolution(self, material_id: builtins.int, nuclide: builtins.str) -> typing.Optional[builtins.list[builtins.float]]:
+    def get_nuclide_evolution(self, material_id: builtins.int, nuclide: builtins.str) -> builtins.list[builtins.float]:
         r"""
         Get the evolution of a specific nuclide over all timesteps.
         
@@ -3963,9 +3962,8 @@ class TransmutationResults:
         Returns:
             List of atom densities [atoms/barn-cm] at each time point
             (index 0 = initial, index i = after step i).
-            Returns None if material_id not found.
         """
-    def get_nuclide_density(self, material_id: builtins.int, nuclide: builtins.str, step: builtins.int) -> typing.Optional[builtins.float]:
+    def get_nuclide_density(self, material_id: builtins.int, nuclide: builtins.str, step: builtins.int) -> builtins.float:
         r"""
         Get nuclide density at a specific timestep.
         
@@ -3975,7 +3973,7 @@ class TransmutationResults:
             step: Timestep index (0 = initial).
         
         Returns:
-            Atom density [atoms/barn-cm] or None if not found.
+            Atom density [atoms/barn-cm]; 0.0 for a nuclide it does not hold.
         """
     def get_nuclide_uncertainty(self, material_id: builtins.int, nuclide: builtins.str, step: builtins.int) -> typing.Optional[builtins.float]:
         r"""
@@ -4840,7 +4838,7 @@ class TransmutationResults:
             ...     if e is not None:
             ...         print(step, e["density_nuclide"], e["density"], e["density_noise"])
         """
-    def get_material_nuclides(self, material_id: builtins.int, step: builtins.int) -> typing.Optional[builtins.dict[builtins.str, builtins.float]]:
+    def get_material_nuclides(self, material_id: builtins.int, step: builtins.int) -> builtins.dict[builtins.str, builtins.float]:
         r"""
         Get material composition at a specific timestep as a dict.
         
@@ -4849,9 +4847,9 @@ class TransmutationResults:
             step: Timestep index (0 = initial).
         
         Returns:
-            Dict of nuclide -> density [atoms/barn-cm], or None if not found.
+            Dict of nuclide -> density [atoms/barn-cm].
         """
-    def get_material(self, material_id: builtins.int, step: builtins.int) -> typing.Optional[Material]:
+    def get_material(self, material_id: builtins.int, step: builtins.int) -> Material:
         r"""
         Get material composition at a specific timestep.
         
@@ -4864,7 +4862,7 @@ class TransmutationResults:
             step: Timestep index (0 = initial).
         
         Returns:
-            Material object with composition at that timestep, or None if not found.
+            Material object with composition at that timestep.
         """
     def step_materials(self, material_id: builtins.int) -> builtins.list[Material]:
         r"""
@@ -4878,10 +4876,9 @@ class TransmutationResults:
             material_id: Material ID number.
         
         Returns:
-            List[Material]: One material per state; empty if the material is
-            unknown.
+            List[Material]: One material per state.
         """
-    def get_final_material(self, material_id: builtins.int) -> typing.Optional[Material]:
+    def get_final_material(self, material_id: builtins.int) -> Material:
         r"""
         Final composition for a material, after the last step. It keeps
         ``material_id``, as ``get_material`` says.
@@ -4890,8 +4887,7 @@ class TransmutationResults:
             material_id: Material ID number.
         
         Returns:
-            Material at the end of the schedule, or None if the material is
-            unknown.
+            Material at the end of the schedule.
         """
     def get_dpa(self, material_id: builtins.int, element: typing.Optional[builtins.str] = None) -> typing.Optional[builtins.list[builtins.float]]:
         r"""
@@ -5515,7 +5511,7 @@ class Uniform:
         Examples:
             >>> import yani
             >>> # Uniform distribution from 1 MeV to 20 MeV
-            >>> energy_dist = yamc.Uniform(1e6, 20e6)
+            >>> energy_dist = sources.Uniform(1e6, 20e6)
         """
     def sample(self) -> builtins.float:
         r"""
