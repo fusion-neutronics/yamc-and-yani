@@ -84,16 +84,18 @@ pub const VR_WW_EDGES: usize = VR_WW_MESH + 15;
 /// Words per bin of the packed direction lobes.
 pub const VR_WW_LOBE_WORDS: usize = 7;
 
-/// Device bank slots per source neutron a run with weight windows adds for
-/// split copies that do not fit their thread's stack, beside the one per
-/// source the dispatch keeps for (n,xn) spills. The kernel lets copies fill
-/// the bank only up to `WW_BANK_SLOTS_PER_SOURCE` of every
-/// `WW_BANK_SLOTS_PER_SOURCE + 1` slots, so the (n,xn) head-room stays; a copy
-/// with no room left stays with its parent, whose weight it adds back, as the
-/// CPU leaves a particle whole once its split budget is spent. Either way no
-/// weight is lost, so the tallies stay unbiased; only the variance can gain
-/// less than the CPU's from the same windows.
-pub const WW_BANK_SLOTS_PER_SOURCE: u64 = 16;
+/// Depth of a kernel's window-split stack. One entry holds every copy of a
+/// split, so this is how deep splits may nest.
+pub const WW_STACK: usize = 16;
+pub const WW_STACK_U32: u32 = WW_STACK as u32;
+
+/// Most window-split copies one history makes in all, the CPU's
+/// `WW_SPLIT_COPIES_PER_HISTORY`: past it a particle goes on whole.
+pub const WW_SPLIT_COPIES_PER_HISTORY: u32 = 1_000_000;
+
+/// What a transport kernel writes to `out_alive` for a history paused at its
+/// dispatch's step limit, to go on in the next.
+pub const HISTORY_PAUSED: u32 = 2;
 
 /// A window bin's direction lobe, as the CPU's `DirectionLobe` holds it: a
 /// von Mises-Fisher lobe about `mean` carrying `share` of the importance.

@@ -118,6 +118,11 @@ real GPU box. The same applies in user code: each `model.simulate_transport(
 compute='gpu')` call resets the shared client, so back-to-back calls are safe,
 but only one GPU transport runs at a time within a process.)
 
+On AMD GPUs, Mesa's driver (RADV) needs `RADV_PERFTEST=cswave32` to compile the
+neutron kernels correctly. `.cargo/config.toml` sets it for `cargo test` and
+`cargo run`, and `import yamc` sets it in Python. Set it yourself when running a
+built test binary directly.
+
 ## 5. Build the Python Extension
 
 (Optional) Create a Python virtual environment:

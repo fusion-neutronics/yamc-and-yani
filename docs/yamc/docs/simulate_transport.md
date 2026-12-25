@@ -189,6 +189,8 @@ results = model.simulate_transport(total_particles=1_000_000, compute=adapters[0
 
 ``yamc.parallel.gpu_available()`` returns ``True`` only when a GPU with f64 compute support is reachable. The kernel uses double-precision throughout (cross-section interpolation, sampling, and the variance accumulator), so single-precision-only consumer GPUs are rejected.
 
+On AMD GPUs under Linux, Mesa's Vulkan driver (RADV) compiles the neutron kernels wrongly at its default shader width. ``import yamc`` therefore sets the environment variable ``RADV_PERFTEST=cswave32``, unless ``RADV_PERFTEST`` is already set. If you set it yourself, include ``cswave32`` in its comma-separated list: a neutron run on that driver without it is refused. The driver reads the variable when the GPU is first used, so import yamc before other packages that use Vulkan.
+
 The GPU path supports a defined subset of the options, verified to match the CPU path on real discrete hardware (NVIDIA RTX A500): `cpu_gpu_equivalence_two_materials` is bit-exact and the `gpu_*.rs` GPU-vs-CPU suite passes. It currently supports:
 
 - Neutron transport, primary-photon transport (a `PhotonSource`), coupled neutron-to-photon secondary production (`transport_secondary_photons=True`) and N1S decay photons (`use_decay_photons=True`). N1S on a mixed neutron and photon source is rejected.

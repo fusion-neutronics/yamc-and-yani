@@ -7,11 +7,8 @@
 //! scatters unaimed, so they run the same game: the shell's flux mean and its
 //! per-history standard deviation must agree within Monte Carlo spread.
 //!
-//! A split can make up to `max_split` copies at once, more than the kernel's
-//! four in-thread slots, so copies spill to the device bank and finish in a
-//! later launch. The standard deviation comparison is what checks that their
-//! scores fold back into their own history's sample; the test asserts copies
-//! did spill, so it exercises that path rather than assuming it.
+//! A split's copies fly in their history's own thread, so their scores join
+//! that history's sample. The standard deviation comparison is what checks it.
 //!
 //! Run it:
 //!   cargo test -p yamc --features gpu --release \
@@ -175,14 +172,14 @@ fn stats(model: &Model) -> (f64, f64) {
     (t.get_mean()[0], t.get_standard_deviation()[0])
 }
 
-/// A GPU run's `(mean, standard_deviation)` and the copies it spilled to the
-/// device bank, retrying the shared adapter's transient errors.
-fn run_gpu(checks: Option<WindowChecks>) -> ((f64, f64), u64) {
+/// A GPU run's `(mean, standard_deviation)`, retrying the shared adapter's
+/// transient errors.
+fn run_gpu(checks: Option<WindowChecks>) -> (f64, f64) {
     let mut last = String::new();
     for _ in 0..5 {
         let (mut model, settings) = build(checks);
         match yamc::gpu::run_on_gpu(&mut model, &settings) {
-            Ok(r) => return (stats(&model), r.n_spilled_secondaries),
+            Ok(_) => return stats(&model),
             Err(e) => {
                 last = e.to_string();
                 if !(last.contains("BufferAsync") || last.contains("buffer async")) {
@@ -200,7 +197,7 @@ fn gpu_windows_agree_with_the_cpu() {
         eprintln!("skipping gpu_weight_windows: Fe56 data or f64 GPU absent");
         return;
     }
-    let ((analog_mean, analog_sd), _) = run_gpu(None);
+    let (analog_mean, analog_sd) = run_gpu(None);
     for checks in [WindowChecks::COLLISIONS, COLLISIONS_AND_ENTRIES] {
         compare_with_the_cpu(checks, analog_mean, analog_sd);
     }
@@ -214,16 +211,12 @@ fn compare_with_the_cpu(checks: WindowChecks, analog_mean: f64, analog_sd: f64) 
         .simulate_transport(&cpu_settings)
         .expect("CPU run");
     let (cpu_mean, cpu_sd) = stats(&cpu_model);
-    let ((gpu_mean, gpu_sd), spilled) = run_gpu(Some(checks));
+    let (gpu_mean, gpu_sd) = run_gpu(Some(checks));
     eprintln!(
         "shell flux, {N_HISTORIES} histories, {checks:?}:\n  \
          CPU windows  {cpu_mean:.6e} +- {cpu_sd:.3e}\n  \
-         GPU windows  {gpu_mean:.6e} +- {gpu_sd:.3e} ({spilled} copies spilled)\n  \
+         GPU windows  {gpu_mean:.6e} +- {gpu_sd:.3e}\n  \
          GPU analog   {analog_mean:.6e} +- {analog_sd:.3e}"
-    );
-    assert!(
-        spilled > 0,
-        "no split copy spilled to the device bank, so the drain went untested"
     );
     let z = (gpu_mean - cpu_mean) / cpu_sd.hypot(gpu_sd);
     assert!(
@@ -236,9 +229,9 @@ fn compare_with_the_cpu(checks: WindowChecks, analog_mean: f64, analog_sd: f64) 
         "GPU windows' mean {gpu_mean:.6e} vs GPU analog {analog_mean:.6e} is \
          {z_analog:.2} sigma apart"
     );
-    // The same game on both backends spreads the same: a spilled copy whose
-    // scores formed a sample of their own, or joined the wrong history's,
-    // would move it.
+    // The same game on both backends spreads the same: a copy whose scores
+    // formed a sample of their own, or joined the wrong history's, would move
+    // it.
     let ratio = gpu_sd / cpu_sd;
     assert!(
         (ratio - 1.0).abs() < 0.1,
