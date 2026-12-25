@@ -3510,7 +3510,8 @@ fn drain_banked_neutrons(
     let mut left_in_generation = pending_count;
     while pending_count > 0 && generations < max_generations {
         let avail = pending_f64.len() / 8;
-        let n_drain = pending_count.min(avail).min(chunk);
+        // Stop at the end of the generation, so the count of them is right.
+        let n_drain = left_in_generation.min(avail).min(chunk);
         let (gen_inputs, gen_source_idx) =
             fission_source_inputs(inputs, &pending_f64, &pending_u32, &pending_src, n_drain);
         let n_launch = gen_inputs.seeds.len();
@@ -3681,7 +3682,8 @@ fn drain_banked_neutrons_coupled(
     let mut generations = 0;
     let mut left_in_generation = pending.count;
     while pending.count > 0 && generations < MAX_FISSION_GENERATIONS {
-        let n_drain = pending.count.min(chunk);
+        // Stop at the end of the generation, so the count of them is right.
+        let n_drain = left_in_generation.min(chunk);
         let (gen_inputs, gen_source_idx) =
             fission_source_inputs(inputs, &pending.f64s, &pending.u32s, &pending.src, n_drain);
         let n_launch = gen_inputs.seeds.len();
