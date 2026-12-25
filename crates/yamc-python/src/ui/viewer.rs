@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 use pyo3::prelude::*;
 use pyo3::types::{PyAnyMethods, PyDictMethods};
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 pub use yamc_plot::{
     build_interactive_html, draw_source_overlay, escape_js, parse_hex_color, render_grid_rgba,

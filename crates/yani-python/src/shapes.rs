@@ -11,8 +11,8 @@
 //! these are the shape of the sample being activated, and the two must not
 //! answer to the same name in one namespace.
 
+use crate::stub::{gen_stub_pyclass, gen_stub_pymethods};
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yani_transmute::Shape;
 
 /// A sphere, sized by the material's volume.

@@ -1,5 +1,5 @@
+use crate::stub::{gen_stub_pyclass, gen_stub_pymethods};
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yamc_particle::particle::{Particle, ParticleType};
 
 /// A single transport particle: position, direction, energy, and alive/id state.

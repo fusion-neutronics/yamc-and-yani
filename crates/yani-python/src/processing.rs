@@ -5,9 +5,9 @@
 
 use std::collections::HashMap;
 
+use crate::stub::{gen_stub_pyclass, gen_stub_pymethods};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yani_transmute::processing::{Processing, ProcessingRun, Rate};
 
 use crate::distribution::parse_duration;

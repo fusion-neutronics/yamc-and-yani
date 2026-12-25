@@ -22,7 +22,6 @@ path = "src/lib.rs"
 
 [dependencies]
 once_cell = "1.21.3"
-nalgebra = "0.34.1"
 rand = "0.10"
 rand_chacha = { version = "0.10", optional = true }
 rayon = "1.10"

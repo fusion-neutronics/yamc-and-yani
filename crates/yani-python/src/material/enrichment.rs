@@ -10,9 +10,9 @@
 //! are checked when they are built rather than several frames later inside the
 //! composition expansion.
 
+use crate::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 
 use yamc_nuclide::composition::validate_fraction_type;
 

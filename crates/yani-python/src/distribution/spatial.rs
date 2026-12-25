@@ -1,7 +1,7 @@
 use crate::distribution::{PyDiscrete, PyNormal, PyUniform};
+use crate::stub::{gen_stub_pyclass, gen_stub_pymethods};
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yamc_source::distribution::mesh::{MeshDistribution, MeshElements, SourceDomain};
 use yamc_source::distribution::spatial::{CylindricalRing, Univariate};
 use yamc_source::source::SourceEnergyDistribution;

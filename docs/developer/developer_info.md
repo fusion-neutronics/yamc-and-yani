@@ -16,7 +16,7 @@ Install Rust by following the [official Rust installation guide](https://rust-la
 
 ## 3. Build Rust Package:
 
-The project is a Cargo workspace of 27 crates. See [Workspace Layout](#workspace-layout) below for what lives where. Build everything with:
+The project is a Cargo workspace of 28 crates. See [Workspace Layout](#workspace-layout) below for what lives where. Build everything with:
 
 ```bash
 cargo build
@@ -497,6 +497,7 @@ core/
     yani-convert/   -- Converts ENDF decay, fission-yield and neutron
                        evaluations into the transmutation Arrow format yani
                        reads
+    no-stub-gen/    -- No-op stub attributes, for builds that write no .pyi files
     yani-python/    -- pyo3 bindings for the transmutation stack
                        (materials, nuclides, chains, schedules,
                        inventories), shared by both wheels

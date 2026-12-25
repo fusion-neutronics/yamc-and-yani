@@ -33,7 +33,7 @@ doc = false
 
 [dependencies]
 pyo3 = { version = "0.30", features = ["abi3-py310"] }
-pyo3-stub-gen = "0.23.3"
+pyo3-stub-gen = { version = "0.23.3", optional = true }
 rand = "0.10"
 rayon = "1.10"
 serde_json = "1.0"
@@ -52,7 +52,6 @@ getrandom = { version = "0.3", features = ["wasm_js"] }
 getrandom_v04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
 yamc = { path = "../yamc", features = ["arrow", "download"] }
-yamc-element = { path = "../yamc-element", features = ["download", "arrow"] }
 yamc-nuclide = { path = "../yamc-nuclide", features = ["download", "arrow"] }
 yamc-materials = { path = "../yamc-materials", features = ["download", "arrow"] }
 yamc-particle = { path = "../yamc-particle" }
@@ -70,12 +69,10 @@ yamm = { path = "../yamm", optional = true }
 # This commit adds an imprint within a contact tolerance (springcraft-ai/springrep#1037): back to
 # crates.io once a release has it.
 springrep = { git = "https://github.com/shimwell/springrep", rev = "c5abeae129dead8252932ce4215086a4534d74b1", optional = true }
-yani = { path = "../yani" }
 yani-transmute = { path = "../yani-transmute", features = ["arrow", "download"] }
 # Shared transmutation bindings. Its `entry-point` feature is left off, so only
 # the `yani` wheel defines `PyInit__core`.
 yani-python = { path = "../yani-python", default-features = false, features = ["transport"] }
-yani-decay = { path = "../yani-decay" }
 yamc-gpu = { path = "../yamc-gpu", optional = true }
 
 [features]
@@ -104,7 +101,6 @@ default = ["mesh", "cad", "download-tls", "gpu"]
 download-tls = [
     "yamc/download-tls",
     "yani-python/download-tls",
-    "yamc-element/download-tls",
     "yamc-nuclide/download-tls",
     "yamc-materials/download-tls",
 ]
@@ -113,7 +109,7 @@ download-tls = [
 # libpython out of the cdylib's link line, and a plain cargo build (the
 # `stub_gen` binary, `cargo test`) leaves it unset and links libpython.
 # Build gate for the `stub_gen` binary (see [[bin]] above).
-stub-gen = []
+stub-gen = ["dep:pyo3-stub-gen", "yani-python/stub-gen"]
 mesh = ["yamc/mesh"]
 cad = ["mesh", "yamc/cad", "dep:yamm", "dep:springrep"]
 mpi = ["yamc/mpi"]

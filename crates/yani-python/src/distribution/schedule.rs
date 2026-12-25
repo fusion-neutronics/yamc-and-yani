@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 use numpy::{PyArray1, PyArrayMethods};
 #[cfg(feature = "transport")]
 use pyo3::exceptions::PyIndexError;
@@ -21,7 +22,6 @@ use pyo3::prelude::*;
 #[cfg(feature = "transport")]
 use pyo3::types::PyBool;
 use pyo3::types::{PyDict, PyList};
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 
 #[cfg(feature = "transport")]
 use super::decay_photons::resolve_chain;

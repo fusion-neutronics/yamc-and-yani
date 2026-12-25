@@ -29,7 +29,8 @@ doc = false
 
 [dependencies]
 pyo3 = { version = "0.30", features = ["abi3-py310"] }
-pyo3-stub-gen = "0.23.3"
+pyo3-stub-gen = { version = "0.23.3", optional = true }
+no-stub-gen = { path = "../no-stub-gen" }
 # `DoseResult` holds its values as float64 arrays: a mesh tally's values as
 # Python floats cost four times the memory.
 numpy = "0.30"
@@ -84,7 +85,7 @@ download-tls = [
 # (see the note in yamc-python's manifest).
 entry-point = []
 # Build gate for the `stub_gen` binary (see [[bin]] above).
-stub-gen = []
+stub-gen = ["dep:pyo3-stub-gen"]
 # The transport-only Python surface: particle sampling, the source shapes a
 # transport run is built from, and the N1S time correction. Enabled by the yamc
 # wheel only; an inventory calculation never uses any of it.

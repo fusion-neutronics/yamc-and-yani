@@ -1,6 +1,6 @@
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yamc::geo::BoundingBox;
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 /// Map a basis string to axis indices and labels.
 ///

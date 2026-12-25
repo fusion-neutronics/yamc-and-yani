@@ -2,10 +2,10 @@ use crate::geometry::PyBoundingBox;
 use crate::material::PyMaterial;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use std::collections::HashMap;
 use std::sync::Arc;
 use yamc::geometry::mesh::MeshGeometry;
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 /// Mesh-based geometry loaded from a mesh file.
 ///

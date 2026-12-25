@@ -7,8 +7,8 @@
 //! spectrum can be plotted, tabulated, or folded against a cross section on
 //! its own grid.
 
+use crate::stub::gen_stub_pyfunction;
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::gen_stub_pyfunction;
 use yamc_nuclide::group_structures::{available_group_structures, get_group_structure};
 
 /// Energy boundaries of a built-in group structure, in eV.

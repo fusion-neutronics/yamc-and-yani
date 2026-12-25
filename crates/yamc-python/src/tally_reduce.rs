@@ -8,7 +8,7 @@
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::gen_stub_pyfunction;
+use yani_python::stub::gen_stub_pyfunction;
 
 fn summed_errors(
     source: Option<&Bound<'_, PyAny>>,

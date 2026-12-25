@@ -1,7 +1,7 @@
+use crate::stub::gen_stub_pyfunction;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use pyo3_stub_gen::derive::gen_stub_pyfunction;
 use yamc_nuclide::config::{BranchSources, Config, CrossSectionSource, SubsectionSource, CONFIG};
 
 /// Refuse a chain-only library keyword (`irdff-ii`, `ukdd-2020`, ...) where
@@ -215,6 +215,7 @@ pub enum SubsectionArg {
     Source(String),
 }
 
+#[cfg(feature = "stub-gen")]
 impl pyo3_stub_gen::PyStubType for SubsectionArg {
     fn type_input() -> pyo3_stub_gen::TypeInfo {
         // `Literal[False]` rather than `bool`, because `True` is not accepted:
@@ -415,6 +416,7 @@ pub enum BranchSourcesArg {
     Ordered(Vec<String>),
 }
 
+#[cfg(feature = "stub-gen")]
 impl pyo3_stub_gen::PyStubType for BranchSourcesArg {
     fn type_input() -> pyo3_stub_gen::TypeInfo {
         pyo3_stub_gen::TypeInfo::builtin("str")

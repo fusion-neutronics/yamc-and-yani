@@ -4,10 +4,10 @@
 //! factorized or sampled, and the inventories are bit-identical to a build that
 //! never had this feature.
 
+use crate::stub::{gen_stub_pyclass, gen_stub_pymethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
 use yani_transmute::nearest_correlation::CorrelationRepair;
 use yani_transmute::resonance_rates::ResonanceMethod;

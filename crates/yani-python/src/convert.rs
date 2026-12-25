@@ -15,9 +15,9 @@
 use std::error::Error;
 use std::path::PathBuf;
 
+use crate::stub::gen_stub_pyfunction;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::gen_stub_pyfunction;
 
 /// Run `convert` with the GIL released, raising its error as `RuntimeError`.
 fn detached<T: Send>(

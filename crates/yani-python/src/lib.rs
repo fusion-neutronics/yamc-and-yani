@@ -28,7 +28,13 @@
 #![allow(rustdoc::broken_intra_doc_links, rustdoc::invalid_rust_codeblocks)]
 
 use pyo3::prelude::*;
+
+/// The attributes that record the `.pyi` metadata, which only `stub_gen` reads.
+#[cfg(not(feature = "stub-gen"))]
+pub use no_stub_gen as stub;
 use pyo3::wrap_pyfunction;
+#[cfg(feature = "stub-gen")]
+pub use pyo3_stub_gen::derive as stub;
 
 pub mod args;
 pub mod build_identity;
@@ -482,6 +488,7 @@ mod _core {
 /// `define_stub_info_gatherer!`. Defining it in the lib (and calling it from
 /// the bin) also forces the rlib, and thus the `inventory`-registered stub
 /// metadata, to be linked.
+#[cfg(feature = "stub-gen")]
 pub fn gen_stub_info() -> pyo3_stub_gen::Result<pyo3_stub_gen::StubInfo> {
     let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = crate_dir

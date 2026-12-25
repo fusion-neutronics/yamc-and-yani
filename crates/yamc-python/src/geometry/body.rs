@@ -1,6 +1,6 @@
 use crate::geometry::PyCell;
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 /// A body: geometry in its own local frame, placed inside a host cell.
 ///

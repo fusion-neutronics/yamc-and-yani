@@ -15,10 +15,10 @@
 //! Registered on both wheels. Reading a directory back is not transport, and
 //! `yani` writes chains that want the same check.
 
+use crate::stub::gen_stub_pyfunction;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use pyo3_stub_gen::derive::gen_stub_pyfunction;
 
 use yamc_nuclide::load_scope::{LoadScope, SectionScope};
 

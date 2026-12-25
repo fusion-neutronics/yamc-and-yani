@@ -3,8 +3,8 @@ use crate::material::PyMaterial;
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
 use pyo3::types::PyDict;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yamc::geometry::cell::Cell;
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 /// A region of space filled with an optional material.
 ///

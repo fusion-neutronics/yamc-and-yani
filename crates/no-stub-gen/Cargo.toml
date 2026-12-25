@@ -1,0 +1,13 @@
+[package]
+name = "no-stub-gen"
+version = "0.1.0"
+edition = "2024"
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Stands in for pyo3-stub-gen's attributes in builds that write no stubs"
+
+[lib]
+proc-macro = true
+
+[lints.rust]
+unsafe_code = "forbid"

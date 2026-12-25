@@ -47,7 +47,7 @@ use numpy::{Element, PyArray1, PyArrayDyn, PyArrayMethods, PyUntypedArray, PyUnt
 use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyString};
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 /// How many bytes of an array are read at a time while the file is written.
 const BLOCK_BYTES: usize = 1 << 20;

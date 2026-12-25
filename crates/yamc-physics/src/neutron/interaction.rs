@@ -1,6 +1,5 @@
 // Elastic scattering physics for Monte Carlo transport
 
-use nalgebra::Vector3;
 use rand::{Rng, RngExt};
 use smallvec::SmallVec;
 use yamc_particle::particle::Particle;
@@ -13,7 +12,7 @@ pub const SECONDARY_NEUTRON_INLINE: usize = 4;
 /// Heap-lift-avoiding vector of secondary neutrons for fission / (n,xn).
 pub type SecondaryNeutrons = SmallVec<[Particle; SECONDARY_NEUTRON_INLINE]>;
 
-/// Fast direction rotation using direct scalar math (no Vector3 allocation)
+/// Fast direction rotation using direct scalar math
 /// Rotates direction u by angle with cos(theta)=mu and azimuthal angle phi
 /// Returns the rotated direction as [f64; 3]
 #[inline(always)]
@@ -51,15 +50,7 @@ pub fn rotate_direction_fast(ux: f64, uy: f64, uz: f64, mu: f64, phi: f64) -> [f
     }
 }
 
-/// Rotate a vector by a random angle mu_cm around a random axis
-#[inline]
-pub fn rotate_angle(u_cm: Vector3<f64>, mu_cm: f64, rng: &mut impl Rng) -> Vector3<f64> {
-    let phi = 2.0 * std::f64::consts::PI * rng.random::<f64>();
-    let result = rotate_direction_fast(u_cm.x, u_cm.y, u_cm.z, mu_cm, phi);
-    Vector3::new(result[0], result[1], result[2])
-}
-
-/// Sample target velocity - returns [f64; 3] array (faster, no Vector3 allocation)
+/// Sample target velocity - returns [f64; 3] array
 #[inline]
 pub fn sample_cxs_target_velocity_array(
     awr: f64,

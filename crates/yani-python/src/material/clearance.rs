@@ -9,10 +9,10 @@
 
 use std::collections::HashMap;
 
+use crate::stub::{gen_stub_pyclass, gen_stub_pymethods};
 use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use radiological_material_clearance_finder as clearance;
 use yamc_materials::material::Material;
 use yani::ChainNuclide;

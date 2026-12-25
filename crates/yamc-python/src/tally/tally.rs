@@ -1,6 +1,5 @@
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use std::sync::Arc;
 use yamc_particle::particle::ParticleType;
 use yamc_tallies::filter::Filter;
@@ -9,6 +8,7 @@ use yamc_tallies::{
     CellFilter, EnergyFilter, EnergyFunctionFilter, MaterialFilter, MeshFilter,
     ParentNuclideFilter, ParticleTypeFilter,
 };
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 use crate::geometry::PyCell;
 use crate::geometry::PyGeometry;
