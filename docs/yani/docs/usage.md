@@ -246,7 +246,9 @@ you already hold as number densities:
 
 <!-- doctest: skip -->
 ```python
-eurofer = yani.Material(composition={"Fe": 0.9, "Cr": 0.09, "W": 0.01}, density=7.8)
+eurofer = yani.Material(
+    composition={"Fe": 0.9, "Cr": 0.09, "W": 0.01}, density=7.8, fraction_type="mass"
+)
 water = yani.Material(composition={"H2O": 1.0}, density=1.0)
 blanket = yani.Material.mix_materials(
     materials=[eurofer, water], fractions=[0.8, 0.2], fraction_type="volume"

@@ -54,7 +54,7 @@ material4 = yamc.Material(
 # Concrete, slimmed to its light constituents (O/Si/Al/H/Na). The trace
 # Ca and Fe are dropped: as natural elements they expand to full isotope
 # sets (Ca40-48, Fe54-58) whose embedded neutron data dominates the
-# offline HTML (~460 MB) for a <6% atom-fraction contribution.
+# offline HTML (~460 MB) for a <6% mass-fraction contribution.
 material5 = yamc.Material(
     composition={
         "O": 0.532,
@@ -63,6 +63,7 @@ material5 = yamc.Material(
         "H": 0.023,
         "Na": 0.016,
     },
+    fraction_type="mass",
     density=2.3,
     temperature=294,
     name="concrete")
