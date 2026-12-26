@@ -479,6 +479,7 @@ pub mod cpu {
 }
 
 /// Test kernel: `ln_polyfill_kernel(x) = ln_f64(x)` per element.
+#[cfg(test)]
 #[cube(launch)]
 fn ln_polyfill_kernel(input: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= input.len() {
@@ -488,6 +489,7 @@ fn ln_polyfill_kernel(input: &[f64], output: &mut [f64]) {
 }
 
 /// Test kernel: `exp_polyfill_kernel(x) = exp_f64(x)` per element.
+#[cfg(test)]
 #[cube(launch)]
 fn exp_polyfill_kernel(input: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= input.len() {
@@ -497,6 +499,7 @@ fn exp_polyfill_kernel(input: &[f64], output: &mut [f64]) {
 }
 
 /// Test kernel: `expm1_polyfill_kernel(x) = expm1_f64(x)` per element.
+#[cfg(test)]
 #[cube(launch)]
 fn expm1_polyfill_kernel(input: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= input.len() {
@@ -506,6 +509,7 @@ fn expm1_polyfill_kernel(input: &[f64], output: &mut [f64]) {
 }
 
 /// Test kernel: `cos_polyfill_kernel(x) = cos_f64(x)` per element.
+#[cfg(test)]
 #[cube(launch)]
 fn cos_polyfill_kernel(input: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= input.len() {
@@ -515,6 +519,7 @@ fn cos_polyfill_kernel(input: &[f64], output: &mut [f64]) {
 }
 
 /// Test kernel: `sin_polyfill_kernel(x) = sin_f64(x)` per element.
+#[cfg(test)]
 #[cube(launch)]
 fn sin_polyfill_kernel(input: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= input.len() {
@@ -524,6 +529,7 @@ fn sin_polyfill_kernel(input: &[f64], output: &mut [f64]) {
 }
 
 /// Test kernel: `atan2_polyfill_kernel(y, x) = atan2_f64(y, x)` per element.
+#[cfg(test)]
 #[cube(launch)]
 fn atan2_polyfill_kernel(y_in: &[f64], x_in: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= y_in.len() {
@@ -534,6 +540,7 @@ fn atan2_polyfill_kernel(y_in: &[f64], x_in: &[f64], output: &mut [f64]) {
 
 /// Probe: f64 → i64 → f64 round-trip. Checks that cubecl-spirv's `as i64`
 /// does not produce garbage on AMD RADV.
+#[cfg(test)]
 #[cube(launch)]
 fn i64_cast_probe(input: &[f64], output: &mut [f64]) {
     if ABSOLUTE_POS >= input.len() {
@@ -544,130 +551,47 @@ fn i64_cast_probe(input: &[f64], output: &mut [f64]) {
     output[ABSOLUTE_POS] = k as f64;
 }
 
+#[cfg(test)]
 use crate::GpuContext;
 
-/// Run the i64-cast probe on the GPU. Returns rounded values
-/// `(input[i] + 0.5f64) as i64 as f64`.
-pub fn run_i64_cast_probe(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
-    let client = ctx.client();
-    let n = input.len();
-    let input_handle = client.create_from_slice(bytemuck::cast_slice(input));
-    let output_handle = client.empty(std::mem::size_of_val(input));
-    const WORKGROUP_SIZE: u32 = 64;
-    let groups = n.div_ceil(WORKGROUP_SIZE as usize) as u32;
-    launch!(
-        i64_cast_probe,
-        &client,
-        CubeCount::Static(groups, 1, 1),
-        CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(input_handle, n),
-        BufferArg::from_raw_parts(output_handle.clone(), n),
-    );
-    bytemuck::cast_slice(&client.read_one(output_handle).unwrap()).to_vec()
+/// A launcher that runs one array-in, array-out kernel on the GPU.
+#[cfg(test)]
+macro_rules! unary_launcher {
+    ($($(#[$doc:meta])* $name:ident => $kernel:ident;)*) => {$(
+        $(#[$doc])*
+        #[cfg(test)]
+        pub fn $name(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
+            let client = ctx.client();
+            let n = input.len();
+            let input_handle = client.create_from_slice(bytemuck::cast_slice(input));
+            let output_handle = client.empty(std::mem::size_of_val(input));
+            const WORKGROUP_SIZE: u32 = 64;
+            launch!(
+                $kernel,
+                &client,
+                CubeCount::Static(n.div_ceil(WORKGROUP_SIZE as usize) as u32, 1, 1),
+                CubeDim::new_1d(WORKGROUP_SIZE),
+                BufferArg::from_raw_parts(input_handle, n),
+                BufferArg::from_raw_parts(output_handle.clone(), n),
+            );
+            bytemuck::cast_slice(&client.read_one(output_handle).unwrap()).to_vec()
+        }
+    )*};
 }
 
-/// Run the polyfill `ln` over the input array on the GPU.
-pub fn run_ln_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
-    let client = ctx.client();
-    let n = input.len();
-    let input_handle = client.create_from_slice(bytemuck::cast_slice(input));
-    let output_handle = client.empty(std::mem::size_of_val(input));
-
-    const WORKGROUP_SIZE: u32 = 64;
-    let groups = n.div_ceil(WORKGROUP_SIZE as usize) as u32;
-
-    launch!(
-        ln_polyfill_kernel,
-        &client,
-        CubeCount::Static(groups, 1, 1),
-        CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(input_handle, n),
-        BufferArg::from_raw_parts(output_handle.clone(), n),
-    );
-    bytemuck::cast_slice(&client.read_one(output_handle).unwrap()).to_vec()
-}
-
-/// Run the polyfill `exp` over the input array on the GPU.
-pub fn run_exp_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
-    let client = ctx.client();
-    let n = input.len();
-    let input_handle = client.create_from_slice(bytemuck::cast_slice(input));
-    let output_handle = client.empty(std::mem::size_of_val(input));
-
-    const WORKGROUP_SIZE: u32 = 64;
-    let groups = n.div_ceil(WORKGROUP_SIZE as usize) as u32;
-
-    launch!(
-        exp_polyfill_kernel,
-        &client,
-        CubeCount::Static(groups, 1, 1),
-        CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(input_handle, n),
-        BufferArg::from_raw_parts(output_handle.clone(), n),
-    );
-    bytemuck::cast_slice(&client.read_one(output_handle).unwrap()).to_vec()
-}
-
-/// Run the polyfill `expm1` over the input array on the GPU.
-pub fn run_expm1_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
-    let client = ctx.client();
-    let n = input.len();
-    let input_handle = client.create_from_slice(bytemuck::cast_slice(input));
-    let output_handle = client.empty(std::mem::size_of_val(input));
-
-    const WORKGROUP_SIZE: u32 = 64;
-    let groups = n.div_ceil(WORKGROUP_SIZE as usize) as u32;
-
-    launch!(
-        expm1_polyfill_kernel,
-        &client,
-        CubeCount::Static(groups, 1, 1),
-        CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(input_handle, n),
-        BufferArg::from_raw_parts(output_handle.clone(), n),
-    );
-    bytemuck::cast_slice(&client.read_one(output_handle).unwrap()).to_vec()
-}
-
-/// Run the polyfill `cos` over the input array on the GPU.
-pub fn run_cos_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
-    let client = ctx.client();
-    let n = input.len();
-    let input_handle = client.create_from_slice(bytemuck::cast_slice(input));
-    let output_handle = client.empty(std::mem::size_of_val(input));
-    const WORKGROUP_SIZE: u32 = 64;
-    let groups = n.div_ceil(WORKGROUP_SIZE as usize) as u32;
-    launch!(
-        cos_polyfill_kernel,
-        &client,
-        CubeCount::Static(groups, 1, 1),
-        CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(input_handle, n),
-        BufferArg::from_raw_parts(output_handle.clone(), n),
-    );
-    bytemuck::cast_slice(&client.read_one(output_handle).unwrap()).to_vec()
-}
-
-/// Run the polyfill `sin` over the input array on the GPU.
-pub fn run_sin_polyfill(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
-    let client = ctx.client();
-    let n = input.len();
-    let input_handle = client.create_from_slice(bytemuck::cast_slice(input));
-    let output_handle = client.empty(std::mem::size_of_val(input));
-    const WORKGROUP_SIZE: u32 = 64;
-    let groups = n.div_ceil(WORKGROUP_SIZE as usize) as u32;
-    launch!(
-        sin_polyfill_kernel,
-        &client,
-        CubeCount::Static(groups, 1, 1),
-        CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(input_handle, n),
-        BufferArg::from_raw_parts(output_handle.clone(), n),
-    );
-    bytemuck::cast_slice(&client.read_one(output_handle).unwrap()).to_vec()
+#[cfg(test)]
+unary_launcher! {
+    /// `(input[i] + 0.5) as i64 as f64`.
+    run_i64_cast_probe => i64_cast_probe;
+    run_ln_polyfill => ln_polyfill_kernel;
+    run_exp_polyfill => exp_polyfill_kernel;
+    run_expm1_polyfill => expm1_polyfill_kernel;
+    run_cos_polyfill => cos_polyfill_kernel;
+    run_sin_polyfill => sin_polyfill_kernel;
 }
 
 /// Run the polyfill `atan2` over the paired input arrays on the GPU.
+#[cfg(test)]
 pub fn run_atan2_polyfill(ctx: &GpuContext, y_in: &[f64], x_in: &[f64]) -> Vec<f64> {
     assert_eq!(y_in.len(), x_in.len(), "atan2 inputs must be equal length");
     let client = ctx.client();

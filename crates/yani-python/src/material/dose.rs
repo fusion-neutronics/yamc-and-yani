@@ -1,8 +1,8 @@
 //! Python bindings for dose coefficient functions.
 
+use crate::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 use yamc_nuclide::data::effective_dose::{
     ambient_dose_coefficients as rust_ambient_dose_coefficients,
     dose_coefficients as rust_dose_coefficients, DoseDataSource, DoseGeometry, DoseParticle,

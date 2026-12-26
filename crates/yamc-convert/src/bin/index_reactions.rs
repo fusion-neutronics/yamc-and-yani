@@ -34,25 +34,12 @@
 //!
 //! Each DIR either is a `{Name}.arrow` folder or holds them.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use yamc_convert::energy_ranges::write_energy_ranges;
+use yamc_convert::folders::folders;
 use yamc_convert::reaction_ranges::write_reaction_ranges;
-
-/// The `*.arrow` folders under `root`, or `root` itself when it is one.
-fn folders(root: &Path) -> std::io::Result<Vec<PathBuf>> {
-    if root.join("version.json").exists() {
-        return Ok(vec![root.to_path_buf()]);
-    }
-    let mut out: Vec<PathBuf> = std::fs::read_dir(root)?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.is_dir() && p.extension().is_some_and(|e| e == "arrow"))
-        .collect();
-    out.sort();
-    Ok(out)
-}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

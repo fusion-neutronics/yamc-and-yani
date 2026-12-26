@@ -5,8 +5,6 @@
 pub mod birth;
 pub mod boundary_distance;
 pub mod bvh_cell_finding;
-pub mod cell_finding;
 pub mod cell_surfaces;
-pub mod direction_rotation;
 pub mod region_eval;
 pub mod surface_distance;

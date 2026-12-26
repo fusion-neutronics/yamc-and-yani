@@ -1,7 +1,7 @@
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yamc::track::{ParticleTrack, ParticleType, TrackEvent, TrackEventType, TrackStorage};
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 fn particle_name(p: ParticleType) -> &'static str {
     match p {

@@ -246,3 +246,70 @@ pub(super) fn woodcock_flight_exit(
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geo::{BoundaryType, HalfspaceType, Region, RegionExpr, Surface};
+    use crate::geometry::cell::Cell;
+
+    fn inside(surface: &Arc<Surface>) -> RegionExpr {
+        RegionExpr::Halfspace(HalfspaceType::Below(surface.clone()))
+    }
+
+    /// Void shells of radius 1 (transmissive) and 3 (vacuum) about the origin,
+    /// and a separate vacuum ball of radius 1 at x = 10.
+    fn geometry() -> (GeometryKind, Vec<Arc<Surface>>) {
+        let sphere = |x, r, id, boundary| {
+            Arc::new(Surface::new_sphere(
+                x,
+                0.0,
+                0.0,
+                r,
+                Some(id),
+                Some(boundary),
+            ))
+        };
+        let inner = sphere(0.0, 1.0, 1, BoundaryType::Transmission);
+        let outer = sphere(0.0, 3.0, 2, BoundaryType::Vacuum);
+        let far = sphere(10.0, 1.0, 3, BoundaryType::Vacuum);
+        let shell = RegionExpr::Intersection(
+            Box::new(RegionExpr::Halfspace(HalfspaceType::Above(inner.clone()))),
+            Box::new(inside(&outer)),
+        );
+        let cells = [inside(&inner), shell, inside(&far)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, expr)| Cell::new(Some(i as u32 + 1), Region { expr }, None, None))
+            .collect();
+        let geometry = crate::geometry::Geometry::new(cells, Vec::new()).unwrap();
+        (GeometryKind::Csg(geometry), vec![outer, far])
+    }
+
+    #[test]
+    fn a_flight_exits_at_the_first_vacuum_surface_with_nothing_beyond() {
+        let (geometry, vacuum) = geometry();
+        let mut lists = NeighborLists::new(3);
+        let mut exit = |start, direction, d| {
+            woodcock_flight_exit(&geometry, &mut lists, &vacuum, 0, start, direction, d)
+        };
+        let x = [1.0, 0.0, 0.0];
+        // It would land in the far ball, but leaves the shells on the way.
+        assert!((exit([0.0; 3], x, 10.0).unwrap() - 3.0).abs() < 1e-9);
+        assert!((exit([-2.0, 0.0, 0.0], x, 10.0).unwrap() - 5.0).abs() < 1e-9);
+        // A flight that ends before the boundary stays inside.
+        assert_eq!(exit([0.0; 3], x, 2.9), None);
+    }
+
+    #[test]
+    fn the_walk_to_the_exit_crosses_every_cell_and_stops_at_the_cap() {
+        let (geometry, _) = geometry();
+        let mut lists = NeighborLists::new(3);
+        let mut walk = |cap| {
+            let x = [1.0, 0.0, 0.0];
+            distance_to_geometry_exit(&geometry, &mut lists, 0, [0.0; 3], x, cap)
+        };
+        assert!((walk(f64::INFINITY) - 3.0).abs() < 1e-5);
+        assert_eq!(walk(2.0), 2.0);
+    }
+}

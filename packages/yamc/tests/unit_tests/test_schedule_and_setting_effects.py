@@ -45,3 +45,37 @@ def test_only_a_moving_target_speeds_a_neutron_up(monkeypatch, threshold, upscat
     assert model.free_gas_threshold == threshold
     faster = model.simulate_transport(total_particles=200, seed=1)["faster"].mean[0]
     assert (faster > 0) == upscatters
+
+
+@pytest.mark.parametrize("cutoff, scores", [(1e3, True), (2e5, False)])
+def test_a_photon_dies_below_the_cutoff(monkeypatch, cutoff, scores):
+    monkeypatch.setattr(
+        yamc, "neutron_cross_section_data", {"Fe56": "tests/Fe56.arrow"}
+    )
+    monkeypatch.setattr(yamc, "photon_cross_section_data", {"Fe": "tests/Fe.arrow"})
+    iron = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
+    cell = yamc.Cell(region=yamc.Sphere(radius=5.0, boundary="vacuum").below, material=iron)
+    model = yamc.Model(
+        geometry=yamc.Geometry(cell),
+        source=yamc.PhotonSource(energy=1e6),
+        tallies=yamc.Tally(
+            scores="flux", cells=cell, energy_bins=[1e3, 1.9e5], name="soft"
+        ),
+        photon_cutoff_energy=cutoff,
+        verbose=[],
+    )
+    soft = model.simulate_transport(total_particles=200, seed=1)["soft"].mean[0]
+    assert (soft > 0) == scores
+
+
+def test_thermal_tables_are_named_once_with_a_bound_fraction():
+    def water(tables):
+        return yamc.Material(composition={"H2O": 1.0}, density=1.0, s_alpha_beta=tables)
+
+    assert water("c_H_in_H2O").s_alpha_beta == {"c_H_in_H2O": 1.0}
+    assert water({"c_H_in_H2O": 0.6}).s_alpha_beta == {"c_H_in_H2O": 0.6}
+    for fraction in (0, -1, 1.5, float("nan")):
+        with pytest.raises(ValueError, match="bound fraction"):
+            water({"c_H_in_H2O": fraction})
+    with pytest.raises(ValueError, match="twice"):
+        water(["c_H_in_H2O", "c_H_in_H2O"])

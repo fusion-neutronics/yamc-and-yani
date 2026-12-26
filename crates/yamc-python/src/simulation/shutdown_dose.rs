@@ -9,7 +9,7 @@ use std::sync::Arc;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 
 use yamc::geometry::body::Placement;
 use yamc::shutdown_dose::{Layout, Step};

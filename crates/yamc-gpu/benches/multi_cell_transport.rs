@@ -20,9 +20,8 @@ use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 use yamc_gpu::common::geometry::boundary_distance::SURFACE_PARAM_STRIDE;
 use yamc_gpu::common::tallies::{TalliesPack, TallyVarianceMode};
 use yamc_gpu::neutron::transport::{
-    run_multi_cell_transport, run_multi_cell_transport_cpu, run_multi_cell_transport_cpu_rayon,
-    CoupledPhotonInputs, DecayPhotonInputs, FissionBankInputs, NuclideSelectInputs, PendDrain,
-    VarianceReductionInputs, PERMT_META_COLS,
+    run_multi_cell_transport, run_multi_cell_transport_cpu, CoupledPhotonInputs, DecayPhotonInputs,
+    FissionBankInputs, NuclideSelectInputs, PendDrain, VarianceReductionInputs, PERMT_META_COLS,
 };
 use yamc_gpu::neutron::xs::MT_INELASTIC_COUNT;
 use yamc_gpu::{GpuContext, GpuInitError};
@@ -590,7 +589,7 @@ fn bench_one(c: &mut Criterion, name: &str, w: &Workload) {
     let watt_ae_offset = vec![0u32; n_mat * mt];
 
     // Inline-vec args hoisted out of the timed closures so they are built once
-    // and reused across cpu_seq / cpu_rayon / gpu (clippy::useless_vec).
+    // and reused across cpu / gpu (clippy::useless_vec).
     let region_program = vec![0u32; (w.cell_aabbs.len() / 6) + 1]; // identity region
     let xs_fission_per_mat = vec![0.0_f64; w.xs_a_per_mat.len()];
     let nu_bar_per_mat = vec![0.0_f64; w.xs_a_per_mat.len()];
@@ -600,7 +599,7 @@ fn bench_one(c: &mut Criterion, name: &str, w: &Workload) {
 
     let _ = (n_grid,);
 
-    group.bench_function("cpu_seq", |b| {
+    group.bench_function("cpu", |b| {
         b.iter(|| {
             run_multi_cell_transport_cpu(
                 &w.seeds,
@@ -739,147 +738,6 @@ fn bench_one(c: &mut Criterion, name: &str, w: &Workload) {
                 400.0,
                 false,
                 PendDrain::Fifo,
-            )
-        });
-    });
-
-    group.bench_function("cpu_rayon", |b| {
-        b.iter(|| {
-            run_multi_cell_transport_cpu_rayon(
-                &w.seeds,
-                &w.energies,
-                &w.positions,
-                &w.directions,
-                &w.weights,
-                &w.cell_aabbs,
-                &w.cell_to_material,
-                &w.surface_types,
-                &w.surface_params,
-                &w.surface_boundaries,
-                &region_program,
-                &w.log_grid,
-                &w.log_grid, // coarse_log_energy_grid == fine (single-nuclide)
-                &single_nuclide_coarse_meta(&w.target_mass, w.log_grid.len()),
-                &single_nuclide_fine_grid(&w.log_grid, w.target_mass.len()),
-                &single_nuclide_fine_meta(&w.target_mass, w.log_grid.len()),
-                &w.xs_e_per_mat,
-                &w.xs_a_per_mat,
-                &w.xs_i_per_mat,
-                &xs_fission_per_mat,
-                &nu_bar_per_mat,
-                &beta_delayed_per_mat,
-                &fission_a,
-                &fission_b,
-                &fission_eout_kind,
-                &fission_eout_n_e,
-                &fission_eout_ae_offset,
-                &fission_eout_eg,
-                &fission_eout_n_x,
-                &fission_eout_x_offset,
-                &fission_eout_x,
-                &fission_eout_cdf,
-                &fission_eout_p,
-                &fission_eout_interp,
-                &w.xs_i_per_mt_sparse,
-                &w.target_mass,
-                &w.q_per_mt,
-                &w.yield_per_mt_sparse,
-                &w.permt_meta,
-                &w.angle_n_energies,
-                &angle_ae_offset,
-                &w.angle_energy_grid,
-                &w.angle_n_mu,
-                &angle_mu_offset,
-                &w.angle_mu,
-                &w.angle_cdf,
-                &angle_pdf,
-                &w.angle_interp,
-                &w.eout_kind,
-                &w.eout_n_energies,
-                &eout_ae_offset,
-                &w.eout_energy_grid,
-                &w.eout_n_x,
-                &eout_x_offset,
-                &w.eout_x,
-                &w.eout_cdf,
-                &eout_hist_interp,
-                &eout_p,
-                &eout_interp,
-                &eout_n_discrete,
-                &w.corr_n_energies,
-                &w.corr_n_components,
-                &corr_ae_offset,
-                &w.corr_energy_grid,
-                &w.corr_n_x,
-                &corr_x_offset,
-                &w.corr_x,
-                &w.corr_cdf,
-                &corr_p,
-                &corr_interp,
-                &corr_n_discrete,
-                &w.corr_n_mu,
-                &corr_mu_offset,
-                &w.corr_mu,
-                &w.corr_mu_cdf,
-                &corr_mu_pdf,
-                &corr_mu_interp,
-                &w.scatter_in_cm,
-                &el_n_e,
-                &el_ae_offset,
-                &el_eg,
-                &el_n_mu,
-                &el_mu_offset,
-                &el_mu,
-                &el_cdf,
-                &el_pdf,
-                &el_interp,
-                &temp_k,
-                &km_n_e,
-                &km_ae_offset,
-                &km_eg,
-                &km_interp_b,
-                &km_n_d,
-                &km_n_x,
-                &km_x_offset,
-                &km_x,
-                &km_p,
-                &km_c,
-                &km_r,
-                &km_a,
-                &evap_n_e,
-                &evap_n_components,
-                &evap_ae_offset,
-                &evap_theta_offset,
-                &evap_eg,
-                &evap_theta,
-                &evap_u,
-                &nbps_n,
-                &nbps_tm,
-                &maxwell_n_e,
-                &maxwell_ae_offset,
-                &maxwell_eg,
-                &maxwell_theta,
-                &maxwell_u,
-                &watt_n_e,
-                &watt_ae_offset,
-                &watt_eg,
-                &watt_a,
-                &watt_b,
-                &watt_u,
-                &urr_meta,
-                &urr_ae_offset,
-                &urr_cdf_offset,
-                &urr_eg,
-                &urr_cdf,
-                &urr_xs,
-                &urr_atom_density,
-                &tallies,
-                &[],
-                &VarianceReductionInputs::off(),
-                &NuclideSelectInputs::single_nuclide(&w.target_mass, w.log_grid.len()),
-                &FissionBankInputs::off(),
-                MAX_STEPS,
-                400.0,
             )
         });
     });

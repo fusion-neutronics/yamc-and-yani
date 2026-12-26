@@ -21,7 +21,9 @@
 //! [`invert_angle_cdf_cpu`] twin to within a few ULPs
 //! (`gpu_invert_angle_cdf_matches_cpu`).
 
-use crate::common::pcg32::{expand_seed, pcg_out};
+#[cfg(test)]
+use crate::common::pcg32::expand_seed;
+use crate::common::pcg32::pcg_out;
 use crate::common::rng::{PCG_INCR, PCG_MULT};
 use crate::neutron::xs::constants::ANGLE_INTERP_LINLIN;
 use cubecl::prelude::*;
@@ -193,6 +195,7 @@ pub fn invert_angle_cdf_cpu(
 
 /// Test/validation kernel: one sample per thread, each with its own slice
 /// offset, point count, interpolation flag, default mu, and PCG seed.
+#[cfg(test)]
 #[cube(launch)]
 #[allow(clippy::too_many_arguments)]
 fn angle_cdf_test_kernel(

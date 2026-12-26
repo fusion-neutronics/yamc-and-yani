@@ -59,11 +59,14 @@
 //! - **`MISS_SENTINEL = 1e30`** for "no forward intersection with any
 //!   surface in the set."
 
+#[cfg(test)]
 use crate::common::geometry::surface_distance::{
     cone_smallest_positive, cone_smallest_positive_cpu, quadric_smallest_positive,
     quadric_smallest_positive_cpu, torus_smallest_positive, torus_smallest_positive_cpu,
 };
+#[cfg(test)]
 use crate::GpuContext;
+#[cfg(test)]
 use cubecl::prelude::*;
 
 /// Distance returned when no surface in the set is hit forward.
@@ -86,6 +89,7 @@ pub const SURFACE_CONE: u32 = 7;
 /// cylinder seven, the tori six, the cone seven).
 pub const SURFACE_PARAM_STRIDE: usize = 10;
 
+#[cfg(test)]
 #[cube(launch)]
 fn boundary_distance_kernel(
     positions: &[f64],
@@ -232,6 +236,7 @@ fn boundary_distance_kernel(
 /// Run the boundary-distance kernel. Each particle (`positions[i*3..]`,
 /// `directions[i*3..]`) gets the min positive distance to any surface
 /// in the shared surface set, or `MISS_SENTINEL` if none.
+#[cfg(test)]
 pub fn run_boundary_distance(
     ctx: &GpuContext,
     positions: &[f64],
@@ -273,6 +278,7 @@ pub fn run_boundary_distance(
 }
 
 /// CPU equivalent of `run_boundary_distance`. Same algorithm.
+#[cfg(test)]
 pub fn run_boundary_distance_cpu(
     positions: &[f64],
     directions: &[f64],

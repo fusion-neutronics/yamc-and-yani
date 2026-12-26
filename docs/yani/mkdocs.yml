@@ -70,8 +70,8 @@ plugins:
             show_submodules: false
             filters: ["!^_"]
             extensions:
-              - docs/griffe_ext.py:PyO3Constructor
-              - docs/griffe_ext.py:PublicApi
+              - ../shared/griffe_ext.py:PyO3Constructor
+              - ../shared/griffe_ext.py:PublicApi
   - exporter:
       formats:
         pdf:

@@ -8,7 +8,6 @@
 //! stochastic incident-energy bracket pick.
 
 pub mod angle_cdf_invert;
-pub mod distance_to_collision;
 pub mod energy_bracket;
 pub mod eout_continuous_tabular;
 pub mod eout_correlated;
@@ -17,4 +16,3 @@ pub mod fission_chi;
 pub mod kalbach_mann;
 pub mod marsaglia_phi;
 pub mod nbody_phase_space;
-pub mod xs_lookup;

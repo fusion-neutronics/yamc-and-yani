@@ -3,10 +3,10 @@
 //! The composition of every previous kernel into one launch. Per
 //! particle, per step:
 //!
-//! 1. **Find the current cell** via linear AABB scan (`cell_finding`).
+//! 1. **Find the current cell** via linear AABB scan.
 //!    If outside all cells, mark the particle escaped and break.
 //! 2. **XS lookup at the particle's energy** via log-energy binary
-//!    search + linear interpolation (`xs_lookup`). All cells share
+//!    search + linear interpolation. All cells share
 //!    the same single-material XS arrays in this first cut.
 //! 3. **Sample free flight** `d_xs = -ln(ξ₁) / Σ_t`.
 //! 4. **Distance to nearest surface** `d_boundary` via the same
@@ -50,7 +50,6 @@ use crate::neutron::xs::{MT_INELASTIC_COUNT, URR_META_COLS, URR_XS_COLS};
 use crate::GpuContext;
 
 mod cpu;
-mod cpu_rayon;
 mod decay_photon_emission;
 mod dispatch;
 mod host;
@@ -116,7 +115,6 @@ pub use crate::neutron::xs::{
     COL_PERMT_I_START, COL_PERMT_N_STORED, COL_PERMT_VALUE_OFFSET, PERMT_META_COLS,
 };
 pub use cpu::run_multi_cell_transport_cpu;
-pub use cpu_rayon::run_multi_cell_transport_cpu_rayon;
 pub use decay_photon_emission::{
     decay_spectrum_span, DecayPhotonInputs, MaterialDecayTable, DECAY_COUNT_MASK, DECAY_META_COLS,
     DECAY_SPECTRUM_HISTOGRAM, DECAY_SPECTRUM_LINEAR_LINEAR, DECAY_SPECTRUM_LINES,
@@ -126,12 +124,11 @@ pub use host::run_multi_cell_transport;
 pub use photon_emission::{CoupledPhotonInputs, PhotonBankResult};
 pub use shared::{CollisionRecord, PendDrain, PEND_SLOTS, PEND_SLOTS_U32};
 
-/// Surface boundary discriminants. Match the yamc-geo
+/// A vacuum surface's boundary discriminant, transmission being 0. Matches the yamc-geo
 /// `BoundaryType` enum order so callers can `as u32` straight from
 /// the public type. Transmission lets the particle continue (the
 /// existing kernel behaviour); vacuum kills the particle on the
 /// step where the surface is crossed.
-pub const BOUNDARY_TRANSMISSION: u32 = 0;
 pub const BOUNDARY_VACUUM: u32 = 1;
 
 /// Maximum allowed particle weight before the kernel terminates the
@@ -254,7 +251,6 @@ pub const COL_CORR_N_COMPONENTS: u32 = 10;
 /// aliasing past the limit, ratio 0.37 in the free-gas regression
 /// test).
 pub const MT_SLOT_F64_COLS: u32 = 4;
-pub const COL_EVAP_U: u32 = 0;
 pub const COL_MAXWELL_U: u32 = 1;
 pub const COL_WATT_U: u32 = 2;
 pub const COL_NBPS_TOTAL_MASS: u32 = 3;
@@ -472,7 +468,7 @@ fn sum_bins(flat: &[f64], n_cells: usize, n_bins: usize) -> Vec<f64> {
 /// scale is per-tally (`fixed_point_scales[t]`) so KERMA-shape
 /// tallies that use a smaller scale to avoid u64 overflow are
 /// unpacked at the same scale they were packed with.
-pub(super) fn unpack_tally_outputs(bits: &[u64], tallies: &TalliesPack) -> Vec<Vec<f64>> {
+pub(crate) fn unpack_tally_outputs(bits: &[u64], tallies: &TalliesPack) -> Vec<Vec<f64>> {
     let n_tallies = tallies.n_tallies() as usize;
     let mut out = Vec::with_capacity(n_tallies);
     for t in 0..n_tallies {
@@ -524,8 +520,7 @@ pub(super) fn log_edges_bin(edges: &[f64], log_e: f64) -> Option<usize> {
 /// tally's `log_edges` slice for the energy bin, picks the score
 /// factor (1.0 / σ_t / σ_a) by `score_kind`, and atomic-adds the
 /// fixed-point bits into `tally_acc[out_offset + cell_bin * n_bins +
-/// bin_e]`. Sequential here; the `_rayon` path operates on a
-/// per-thread buffer that's reduced after the chunk completes.
+/// bin_e]`. The CPU twin sums one such buffer per chunk of histories.
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub(super) fn accumulate_tallies(

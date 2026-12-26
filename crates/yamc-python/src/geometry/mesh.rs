@@ -6,8 +6,8 @@ use crate::material::PyMaterial;
 use crate::simulation::PyModel;
 use pyo3::prelude::*;
 use pyo3::types::PyType;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yamc_tallies::{CylindricalMesh, RegularRectangularMesh};
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 #[cfg(feature = "mesh")]
 use crate::geometry::PyMeshGeometry;

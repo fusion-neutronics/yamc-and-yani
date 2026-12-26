@@ -11,7 +11,7 @@
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 
 use super::cad::on_threads;
 use yamm::mesher::{mesh_faces_scene, MeshMode, SceneFace, SceneFaceEdge};

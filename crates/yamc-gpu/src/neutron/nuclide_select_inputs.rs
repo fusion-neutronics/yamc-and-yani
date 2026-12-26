@@ -209,102 +209,18 @@ impl NuclideSelectInputs {
         };
     }
 
-    /// Build from per-material `(macro_total_rows, awr)` where `macro_total_rows`
-    /// is that material's `[n_nuclides x n_grid]` flat block (nuclide-major, as
-    /// produced by [`crate::extract_per_nuclide_macro_total_xs`]) and `awr` is its
-    /// per-nuclide AWR. Materials are concatenated in the given order, building
-    /// the slab offset table as it goes.
-    ///
-    /// Every material must have at least one nuclide. `n_grid` is the shared grid
-    /// length (columns per row).
-    pub fn from_materials(materials: &[(Vec<f64>, Vec<f64>)], n_grid: usize) -> Self {
-        Self::from_materials_with_partials(
-            &materials
-                .iter()
-                .map(|(rows, awr)| (rows.clone(), awr.clone(), Vec::new()))
-                .collect::<Vec<_>>(),
-            n_grid,
-        )
-    }
-
-    /// Like [`Self::from_materials`] but each material also supplies its
-    /// per-(nuclide, energy) reaction partials packed `[n_nuclides x n_grid x
+    /// Build from per-material `(macro_total_rows, awr, partials)`: the flat
+    /// `[n_nuclides x fine_n]` macroscopic totals (nuclide-major), the AWR of
+    /// each nuclide, and the reaction partials packed `[n_nuclides x fine_n x
     /// NUC_PARTIAL_COLS]` (column order elastic / absorption / inelastic /
-    /// fission, density-weighted), as produced by
-    /// [`crate::extract_per_nuclide_inelastic`] and packed by the translator.
-    /// An empty `partials` block falls back to a zero block of the right size
-    /// (single-nuclide materials never read it).
-    pub fn from_materials_with_partials(
-        materials: &[(Vec<f64>, Vec<f64>, Vec<f64>)],
-        n_grid: usize,
-    ) -> Self {
-        let mut nuc_macro_total = Vec::new();
-        let mut nuc_awr = Vec::new();
-        let mut nuc_partial_xs = Vec::new();
-        let mut mat_nuclide_meta = Vec::with_capacity(materials.len() * 2);
-        let mut slab_base: u32 = 0;
-        for (rows, awr, partials) in materials {
-            let count = awr.len();
-            debug_assert_eq!(
-                rows.len(),
-                count * n_grid,
-                "macro-total block must be [n_nuclides x n_grid]"
-            );
-            mat_nuclide_meta.push(slab_base);
-            mat_nuclide_meta.push(count as u32);
-            nuc_macro_total.extend_from_slice(rows);
-            nuc_awr.extend_from_slice(awr);
-            if partials.is_empty() {
-                nuc_partial_xs.extend(std::iter::repeat_n(0.0, count * n_grid * NUC_PARTIAL_COLS));
-            } else {
-                debug_assert_eq!(
-                    partials.len(),
-                    count * n_grid * NUC_PARTIAL_COLS,
-                    "partials block must be [n_nuclides x n_grid x NUC_PARTIAL_COLS]"
-                );
-                nuc_partial_xs.extend_from_slice(partials);
-            }
-            slab_base += count as u32;
-        }
-        // cubecl rejects zero-length buffers; pad an empty model to one slot.
-        if nuc_macro_total.is_empty() {
-            nuc_macro_total = vec![0.0; n_grid.max(1)];
-        }
-        if nuc_awr.is_empty() {
-            nuc_awr = vec![1.0];
-        }
-        if mat_nuclide_meta.is_empty() {
-            mat_nuclide_meta = vec![0, 1];
-        }
-        if nuc_partial_xs.is_empty() {
-            nuc_partial_xs = vec![0.0; n_grid.max(1) * NUC_PARTIAL_COLS];
-        }
-        let chi_slab_meta = two_rows_per_slab(nuc_awr.len());
-        let nuc_fission_yield = vec![0.0; nuc_partial_xs.len() / NUC_PARTIAL_COLS * NUC_YIELD_COLS];
-        Self {
-            nuc_macro_total,
-            nuc_awr,
-            mat_nuclide_meta,
-            nuc_partial_xs,
-            chi_slab_meta,
-            fission_channel_xs: vec![0.0],
-            nuc_fission_yield,
-            thermal: ThermalInputs::empty(0),
-        }
-    }
-
-    /// Like [`Self::from_materials_with_partials`] but each material may ride its
-    /// OWN fine grid: the row/partial blocks are concatenated tight
-    /// without assuming a uniform `n_grid`, so material `m`'s block is
-    /// `nuc_count[m] × fine_n[m]` (and `× NUC_PARTIAL_COLS` for the partials).
-    /// Each material's `fine_n` is derived from its own row block
-    /// (`rows.len() / count`); the caller records the per-material element bases
-    /// (`nuc_macro_total` base) in `fine_meta` separately. Materials are
-    /// concatenated in the given order, building the slab offset table as it
-    /// goes; every material must have at least one nuclide.
-    pub fn from_materials_with_partials_per_material(
-        materials: &[(Vec<f64>, Vec<f64>, Vec<f64>)],
-    ) -> Self {
+    /// fission, density-weighted). Empty `partials` stand for zeros, which is
+    /// what a single-nuclide material, whose partials are never read, passes.
+    ///
+    /// Each material rides its own fine grid, so `fine_n` is its row block's
+    /// length over its nuclide count, and the blocks are concatenated tight. The
+    /// caller records where each starts in `fine_meta`. Every material must have
+    /// at least one nuclide.
+    pub fn from_materials(materials: &[(Vec<f64>, Vec<f64>, Vec<f64>)]) -> Self {
         let mut nuc_macro_total = Vec::new();
         let mut nuc_awr = Vec::new();
         let mut nuc_partial_xs = Vec::new();
@@ -401,10 +317,10 @@ mod tests {
     /// draw is ever taken.
     #[test]
     fn builders_default_to_two_rows_per_slab() {
-        let inputs = NuclideSelectInputs::from_materials(
-            &[(vec![0.0; 6], vec![1.0, 2.0]), (vec![0.0; 3], vec![3.0])],
-            3,
-        );
+        let inputs = NuclideSelectInputs::from_materials(&[
+            (vec![0.0; 6], vec![1.0, 2.0], Vec::new()),
+            (vec![0.0; 3], vec![3.0], Vec::new()),
+        ]);
         assert_eq!(inputs.nuc_awr.len(), 3);
         assert_eq!(
             inputs.chi_slab_meta,
@@ -420,14 +336,16 @@ mod tests {
     /// two rows.
     #[test]
     fn set_fission_chi_replaces_the_table_and_the_void_slot_appends() {
-        let mut inputs = NuclideSelectInputs::from_materials(&[(vec![0.0; 4], vec![1.0])], 4);
+        let mut inputs =
+            NuclideSelectInputs::from_materials(&[(vec![0.0; 4], vec![1.0], Vec::new())]);
         inputs.set_fission_chi(vec![0, 4, 4, 0], vec![1.0, 2.0, 3.0, 4.0]);
         assert_eq!(inputs.chi_slab_meta, vec![0, 4, 4, 0]);
         assert_eq!(inputs.fission_channel_xs.len(), 4);
         inputs.push_single_nuclide_material(0.0, 2, 5, 6);
         assert_eq!(inputs.chi_slab_meta, vec![0, 4, 4, 0, 5, 1, 6, 0]);
         assert_eq!(inputs.nuc_awr.len(), 2);
-        let mut padded = NuclideSelectInputs::from_materials(&[(vec![0.0; 4], vec![1.0])], 4);
+        let mut padded =
+            NuclideSelectInputs::from_materials(&[(vec![0.0; 4], vec![1.0], Vec::new())]);
         padded.set_fission_chi(vec![0, 1, 1, 0], Vec::new());
         assert_eq!(padded.fission_channel_xs, vec![0.0]);
     }
@@ -435,7 +353,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "chi_slab_meta must be [n_slab x CHI_SLAB_META_COLS]")]
     fn set_fission_chi_rejects_a_table_of_the_wrong_size() {
-        let mut inputs = NuclideSelectInputs::from_materials(&[(vec![0.0; 4], vec![1.0])], 4);
+        let mut inputs =
+            NuclideSelectInputs::from_materials(&[(vec![0.0; 4], vec![1.0], Vec::new())]);
         inputs.set_fission_chi(vec![0, 1, 1], Vec::new());
     }
 }

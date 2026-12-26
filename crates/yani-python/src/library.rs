@@ -7,10 +7,10 @@
 //! building are native only: nothing in a browser runs NJOY, and a browser
 //! fetches only the files a run reads.
 
+use crate::stub::gen_stub_pyfunction;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use pyo3_stub_gen::derive::gen_stub_pyfunction;
 use yamc_nuclide::storage::library_contents::{self, LibraryContents};
 
 /// What each hosted nuclear data library provides, keyed by library keyword.

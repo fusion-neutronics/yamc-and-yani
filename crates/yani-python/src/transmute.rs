@@ -1,8 +1,8 @@
 //! `transmute(materials, schedules)`: several materials in one call.
 
+use crate::stub::gen_stub_pyfunction;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::gen_stub_pyfunction;
 
 use crate::distribution::PyPulseSchedule;
 use crate::material::PyMaterial;

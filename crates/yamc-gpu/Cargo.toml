@@ -42,9 +42,13 @@ yamc-physics = { path = "../yamc-physics" }
 # We drive the wgpu backend through cubecl-wgpu directly. cubecl-runtime is
 # named only for the `Runtime` trait (`WgpuRuntime::client`), which cubecl-core
 # does not re-export publicly.
-cubecl = { package = "cubecl-core", version = "=0.11.4" }
-cubecl-runtime = "=0.11.4"
-cubecl-wgpu = { version = "=0.11.4", features = ["spirv"] }
+#
+# The default features are off to leave out `persistence`, an on-disk cache for
+# compiled kernels and autotuning. The kernel cache is off unless a cubecl.toml
+# asks for it and nothing here autotunes, yet it builds turso, an SQL database.
+cubecl = { package = "cubecl-core", version = "=0.11.4", default-features = false, features = ["std"] }
+cubecl-runtime = { version = "=0.11.4", default-features = false, features = ["std", "channel-mutex", "channel-mpsc", "channel-cell"] }
+cubecl-wgpu = { version = "=0.11.4", default-features = false, features = ["std", "spirv"] }
 wgpu = "30"
 pollster = "0.4"
 
@@ -54,26 +58,6 @@ pollster = "0.4"
 yamc-test-cache = { path = "../yamc-test-cache" }
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 rand = "0.10"
-
-[[bench]]
-name = "distance_to_collision"
-harness = false
-
-[[bench]]
-name = "transport_step"
-harness = false
-
-[[bench]]
-name = "sphere_distance"
-harness = false
-
-[[bench]]
-name = "full_step"
-harness = false
-
-[[bench]]
-name = "multi_step"
-harness = false
 
 [[bench]]
 name = "multi_cell_transport"

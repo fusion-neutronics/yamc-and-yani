@@ -6,11 +6,11 @@
 
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yamc::variance_reduction::{
     SurvivalBiasing, VarianceReduction, WeightWindowBounds, WeightWindowGeneratorDeGVR,
 };
 use yamc_particle::particle::ParticleType;
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 use crate::geometry::PyRegularRectangularMesh;
 

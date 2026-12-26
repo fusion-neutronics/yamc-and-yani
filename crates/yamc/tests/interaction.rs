@@ -1,21 +1,30 @@
 mod tests {
-    use nalgebra::Vector3;
     use rand::rngs::StdRng;
     use rand::RngExt;
     use rand::SeedableRng;
     use yamc_particle::particle::{Particle, ParticleType};
     use yamc_physics::neutron::interaction::*;
 
+    /// About a direction in general position, along z, and along y (which the
+    /// z special case expands about).
     #[test]
-    fn test_rotate_angle_preserves_norm() {
-        let mut rng = StdRng::seed_from_u64(42);
-        let u_cm = Vector3::new(0.0, 0.0, 1.0);
-        let mu_cm = 0.5;
-        let v = rotate_angle(u_cm, mu_cm, &mut rng);
-        // Should be unit vector
-        assert!((v.norm() - 1.0).abs() < 1e-12, "norm = {}", v.norm());
-        // z-component should be mu_cm
-        assert!((v.z - mu_cm).abs() < 1e-12, "z = {} mu_cm = {}", v.z, mu_cm);
+    fn rotating_keeps_unit_length_and_turns_by_mu() {
+        let s = 1.0 / 3.0_f64.sqrt();
+        for u in [
+            [s, -s, s],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0],
+        ] {
+            for mu in [-1.0, -0.3, 0.5, 1.0] {
+                for phi in [0.0, 1.0, 4.0] {
+                    let v = rotate_direction_fast(u[0], u[1], u[2], mu, phi);
+                    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                    assert!((dot(v, v) - 1.0).abs() < 1e-12, "{u:?} {mu} {phi}: {v:?}");
+                    assert!((dot(u, v) - mu).abs() < 1e-12, "{u:?} {mu} {phi}: {v:?}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use pyo3::exceptions::{PyIndexError, PyKeyError};
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 use yani_python::PyTransmutationResults;
 
 use crate::simulation::{provenance_version, PyTransportResults};

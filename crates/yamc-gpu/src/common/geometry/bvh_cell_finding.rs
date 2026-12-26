@@ -1,6 +1,6 @@
 //! BVH-based cell-finding kernel.
 //!
-//! Replaces the linear AABB scan from `cell_finding.rs` with a
+//! Replaces a linear AABB scan with a
 //! stackless BVH traversal. For geometries with thousands of cells
 //! the BVH is asymptotically `O(log N)` per particle instead of
 //! `O(N)`, while remaining a single launchable kernel with no
@@ -50,27 +50,181 @@
 //! # Containment
 //!
 //! - The standalone `bvh_cell_finding_kernel` / `run_bvh_cell_finding*`
-//!   helpers below do **AABB-only** containment (same as `cell_finding.rs`):
+//!   helpers below do **AABB-only** containment :
 //!   they expect non-overlapping cell AABBs and exist for the standalone
 //!   cell-finding diagnostics / benches.
 //! - The transport path uses [`bvh_find_cell_at_point`], which confirms
 //!   each AABB candidate with the cell's actual CSG region predicate
 //!   ([`crate::common::geometry::region_eval::region_contains_cpu`]) -- so
 //!   nested / overlapping cells (concentric shells) resolve to the cell
-//!   that genuinely contains the point, matching the CPU. The GPU kernel's
-//!   inlined cell-find (in `kernel.rs`) does the same with the `#[cube]`
+//!   that genuinely contains the point, matching the CPU. The GPU's
+//!   [`find_cell()`] does the same with the `#[cube]`
 //!   `region_contains`.
 //! - **First-match-wins** within a leaf and across leaves visited in DFS
 //!   order. With the region test this is the unique containing cell; for
 //!   the AABB-only helpers it's the first AABB hit.
 
-use crate::common::geometry::cell_finding::CELL_NOT_FOUND;
-use crate::common::geometry::region_eval::region_contains_cpu;
+use crate::common::geometry::birth::birth_step;
+use crate::common::geometry::region_eval::{region_contains, region_contains_cpu};
+#[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
 use yamc_geo::Bvh;
 
+/// What the search returns for a point in no cell.
+pub const CELL_NOT_FOUND: u32 = u32::MAX;
+
+/// The cell a particle is in, or [`CELL_NOT_FOUND`]. Every GPU cell find is
+/// this one.
+///
+/// A particle with no cell yet (`last_cell` unset: a source particle) is
+/// located a birth step along its flight first, then at the point itself, as
+/// the CPU's `GeometryKind::find_cell_index_along` does, so a birth exactly on
+/// a surface starts in the cell it is heading into. Every later find has one
+/// attempt, at the point.
+#[cube]
+#[allow(clippy::too_many_arguments)]
+pub fn find_cell(
+    px: f64,
+    py: f64,
+    pz: f64,
+    dx: f64,
+    dy: f64,
+    dz: f64,
+    last_cell: u32,
+    n_bvh_nodes: u32,
+    bvh_aabbs: &[f64],
+    bvh_meta: &[u32],
+    bvh_prim_indices: &[u32],
+    n_bvh_unbounded: u32,
+    bvh_unbounded: &[u32],
+    cell_aabbs: &[f64],
+    n_cells: u32,
+    region_program: &[u32],
+    surface_types: &[u32],
+    surface_params: &[f64],
+) -> u32 {
+    let mut qx = px;
+    let mut qy = py;
+    let mut qz = pz;
+    let mut attempts = 1u32;
+    if last_cell == 4_294_967_295u32 {
+        let s = birth_step(px, py, pz, dx, dy, dz);
+        qx = px + s * dx;
+        qy = py + s * dy;
+        qz = pz + s * dz;
+        attempts = 2u32;
+    }
+    let mut cell = 4_294_967_295u32;
+    let mut attempt = 0u32;
+    while attempt < attempts && cell == 4_294_967_295u32 {
+        if attempt == 1u32 {
+            qx = px;
+            qy = py;
+            qz = pz;
+        }
+        let mut bi = 0u32;
+        while bi < n_bvh_nodes && cell == 4_294_967_295u32 {
+            let ab: u32 = bi * 6u32;
+            let min_x = bvh_aabbs[ab as usize];
+            let min_y = bvh_aabbs[(ab + 1u32) as usize];
+            let min_z = bvh_aabbs[(ab + 2u32) as usize];
+            let max_x = bvh_aabbs[(ab + 3u32) as usize];
+            let max_y = bvh_aabbs[(ab + 4u32) as usize];
+            let max_z = bvh_aabbs[(ab + 5u32) as usize];
+            let in_aabb = qx >= min_x
+                && qx <= max_x
+                && qy >= min_y
+                && qy <= max_y
+                && qz >= min_z
+                && qz <= max_z;
+            let mb: u32 = bi * 3u32;
+            let r_or_f = bvh_meta[mb as usize];
+            let n_prims = bvh_meta[(mb + 1u32) as usize];
+            let escape = bvh_meta[(mb + 2u32) as usize];
+            if in_aabb {
+                if n_prims > 0u32 {
+                    let mut p = 0u32;
+                    while p < n_prims && cell == 4_294_967_295u32 {
+                        let prim_idx = bvh_prim_indices[(r_or_f + p) as usize];
+                        let cb: u32 = prim_idx * 6u32;
+                        let cmin_x = cell_aabbs[cb as usize];
+                        let cmin_y = cell_aabbs[(cb + 1u32) as usize];
+                        let cmin_z = cell_aabbs[(cb + 2u32) as usize];
+                        let cmax_x = cell_aabbs[(cb + 3u32) as usize];
+                        let cmax_y = cell_aabbs[(cb + 4u32) as usize];
+                        let cmax_z = cell_aabbs[(cb + 5u32) as usize];
+                        // AABB is a cheap pre-filter; the actual CSG region
+                        // test disambiguates nested / overlapping cells.
+                        if qx >= cmin_x
+                            && qx <= cmax_x
+                            && qy >= cmin_y
+                            && qy <= cmax_y
+                            && qz >= cmin_z
+                            && qz <= cmax_z
+                            && region_contains(
+                                region_program,
+                                surface_types,
+                                surface_params,
+                                n_cells,
+                                prim_idx,
+                                qx,
+                                qy,
+                                qz,
+                            )
+                        {
+                            cell = prim_idx;
+                        }
+                        p += 1u32;
+                    }
+                }
+                bi += 1u32;
+            } else {
+                bi = escape;
+            }
+        }
+        // Unbounded fallback (BVH-uncovered primitives).
+        if cell == 4_294_967_295u32 {
+            let mut u = 0u32;
+            while u < n_bvh_unbounded && cell == 4_294_967_295u32 {
+                let prim_idx = bvh_unbounded[u as usize];
+                let cb: u32 = prim_idx * 6u32;
+                let cmin_x = cell_aabbs[cb as usize];
+                let cmin_y = cell_aabbs[(cb + 1u32) as usize];
+                let cmin_z = cell_aabbs[(cb + 2u32) as usize];
+                let cmax_x = cell_aabbs[(cb + 3u32) as usize];
+                let cmax_y = cell_aabbs[(cb + 4u32) as usize];
+                let cmax_z = cell_aabbs[(cb + 5u32) as usize];
+                if qx >= cmin_x
+                    && qx <= cmax_x
+                    && qy >= cmin_y
+                    && qy <= cmax_y
+                    && qz >= cmin_z
+                    && qz <= cmax_z
+                    && region_contains(
+                        region_program,
+                        surface_types,
+                        surface_params,
+                        n_cells,
+                        prim_idx,
+                        qx,
+                        qy,
+                        qz,
+                    )
+                {
+                    cell = prim_idx;
+                }
+                u += 1u32;
+            }
+        }
+        attempt += 1u32;
+    }
+    cell
+}
+
+#[cfg(test)]
 #[cube(launch)]
+#[allow(clippy::too_many_arguments)]
 fn bvh_cell_finding_kernel(
     positions: &[f64],
     bvh_aabbs: &[f64],
@@ -78,95 +232,36 @@ fn bvh_cell_finding_kernel(
     prim_indices: &[u32],
     unbounded_indices: &[u32],
     cell_aabbs: &[f64],
+    region_program: &[u32],
+    surface_types: &[u32],
+    surface_params: &[f64],
     out_cell: &mut [u32],
 ) {
     if ABSOLUTE_POS >= out_cell.len() {
         terminate!();
     }
-
     let i3 = ABSOLUTE_POS * 3;
-    let px = positions[i3];
-    let py = positions[i3 + 1];
-    let pz = positions[i3 + 2];
-
-    let n_nodes: u32 = (bvh_aabbs.len() / 6) as u32;
-    let n_unbounded: u32 = unbounded_indices.len() as u32;
-
-    let mut found = 4_294_967_295u32;
-    let mut i = 0u32;
-    while i < n_nodes && found == 4_294_967_295u32 {
-        let aabb_base: u32 = i * 6u32;
-        let min_x = bvh_aabbs[aabb_base as usize];
-        let min_y = bvh_aabbs[(aabb_base + 1u32) as usize];
-        let min_z = bvh_aabbs[(aabb_base + 2u32) as usize];
-        let max_x = bvh_aabbs[(aabb_base + 3u32) as usize];
-        let max_y = bvh_aabbs[(aabb_base + 4u32) as usize];
-        let max_z = bvh_aabbs[(aabb_base + 5u32) as usize];
-        let in_aabb =
-            px >= min_x && px <= max_x && py >= min_y && py <= max_y && pz >= min_z && pz <= max_z;
-
-        let meta_base: u32 = i * 3u32;
-        let r_or_f = bvh_meta[meta_base as usize];
-        let n_prims = bvh_meta[(meta_base + 1u32) as usize];
-        let escape = bvh_meta[(meta_base + 2u32) as usize];
-
-        if in_aabb {
-            if n_prims > 0u32 {
-                // Leaf: scan primitives, AABB-contains each.
-                let mut p = 0u32;
-                while p < n_prims && found == 4_294_967_295u32 {
-                    let prim_idx = prim_indices[(r_or_f + p) as usize];
-                    let cb: u32 = prim_idx * 6u32;
-                    let cmin_x = cell_aabbs[cb as usize];
-                    let cmin_y = cell_aabbs[(cb + 1u32) as usize];
-                    let cmin_z = cell_aabbs[(cb + 2u32) as usize];
-                    let cmax_x = cell_aabbs[(cb + 3u32) as usize];
-                    let cmax_y = cell_aabbs[(cb + 4u32) as usize];
-                    let cmax_z = cell_aabbs[(cb + 5u32) as usize];
-                    if px >= cmin_x
-                        && px <= cmax_x
-                        && py >= cmin_y
-                        && py <= cmax_y
-                        && pz >= cmin_z
-                        && pz <= cmax_z
-                    {
-                        found = prim_idx;
-                    }
-                    p += 1u32;
-                }
-            }
-            i += 1u32;
-        } else {
-            i = escape;
-        }
-    }
-
-    // Unbounded fallback: primitives the BVH couldn't index.
-    if found == 4_294_967_295u32 {
-        let mut u = 0u32;
-        while u < n_unbounded && found == 4_294_967_295u32 {
-            let prim_idx = unbounded_indices[u as usize];
-            let cb: u32 = prim_idx * 6u32;
-            let cmin_x = cell_aabbs[cb as usize];
-            let cmin_y = cell_aabbs[(cb + 1u32) as usize];
-            let cmin_z = cell_aabbs[(cb + 2u32) as usize];
-            let cmax_x = cell_aabbs[(cb + 3u32) as usize];
-            let cmax_y = cell_aabbs[(cb + 4u32) as usize];
-            let cmax_z = cell_aabbs[(cb + 5u32) as usize];
-            if px >= cmin_x
-                && px <= cmax_x
-                && py >= cmin_y
-                && py <= cmax_y
-                && pz >= cmin_z
-                && pz <= cmax_z
-            {
-                found = prim_idx;
-            }
-            u += 1u32;
-        }
-    }
-
-    out_cell[ABSOLUTE_POS] = found;
+    // A `last_cell` that is set asks for the point itself, with no birth step.
+    out_cell[ABSOLUTE_POS] = find_cell(
+        positions[i3],
+        positions[i3 + 1],
+        positions[i3 + 2],
+        1.0,
+        0.0,
+        0.0,
+        0u32,
+        (bvh_aabbs.len() / 6) as u32,
+        bvh_aabbs,
+        bvh_meta,
+        prim_indices,
+        unbounded_indices.len() as u32,
+        unbounded_indices,
+        cell_aabbs,
+        (cell_aabbs.len() / 6) as u32,
+        region_program,
+        surface_types,
+        surface_params,
+    );
 }
 
 /// Build a BVH directly from a stride-6 packed cell-AABB slice and
@@ -233,6 +328,7 @@ pub fn flatten_bvh(bvh: &Bvh) -> (Vec<f64>, Vec<u32>, Vec<u32>, Vec<u32>) {
 /// in the BVH's `prim_indices` and `unbounded`. Returns one cell
 /// index per particle, or `CELL_NOT_FOUND` if the point is outside
 /// every cell's AABB.
+#[cfg(test)]
 pub fn run_bvh_cell_finding(
     ctx: &GpuContext,
     positions: &[f64],
@@ -269,6 +365,12 @@ pub fn run_bvh_cell_finding(
     let prim_h = client.create_from_slice(bytemuck::cast_slice(prim_data));
     let unb_h = client.create_from_slice(bytemuck::cast_slice(unbounded_data));
     let cell_h = client.create_from_slice(bytemuck::cast_slice(cell_aabbs));
+    // No region programs, so a cell is its box: the search alone is under test.
+    let region = vec![0u32; cell_aabbs.len() / 6 + 1];
+    let (types, params) = ([0u32], [0.0f64; 10]);
+    let region_h = client.create_from_slice(bytemuck::cast_slice(&region));
+    let types_h = client.create_from_slice(bytemuck::cast_slice(&types));
+    let params_h = client.create_from_slice(bytemuck::cast_slice(&params));
     let out_h = client.empty(n * core::mem::size_of::<u32>());
 
     const WG: u32 = 64;
@@ -285,6 +387,9 @@ pub fn run_bvh_cell_finding(
         BufferArg::from_raw_parts(prim_h, prim_data.len()),
         BufferArg::from_raw_parts(unb_h, unbounded_data.len()),
         BufferArg::from_raw_parts(cell_h, cell_aabbs.len()),
+        BufferArg::from_raw_parts(region_h, region.len()),
+        BufferArg::from_raw_parts(types_h, types.len()),
+        BufferArg::from_raw_parts(params_h, params.len()),
         BufferArg::from_raw_parts(out_h.clone(), n),
     );
     bytemuck::cast_slice(&client.read_one(out_h).unwrap()).to_vec()
@@ -398,6 +503,7 @@ pub fn bvh_find_cell_at_point(
 }
 
 /// CPU mirror. Same flattened layout, same rope-traversal order.
+#[cfg(test)]
 pub fn run_bvh_cell_finding_cpu(
     positions: &[f64],
     bvh_aabbs: &[f64],
@@ -538,8 +644,16 @@ mod tests {
         assert_eq!(bvh_gpu, bvh_cpu, "GPU and CPU BVH paths must agree");
 
         // Compare to the ground-truth linear scan.
-        let linear =
-            crate::common::geometry::cell_finding::run_cell_finding_cpu(&positions, &cell_aabbs);
+        let linear: Vec<u32> = positions
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| {
+                let inside = |b: &[f64; 6]| (0..3).all(|k| (b[k]..=b[k + 3]).contains(&p[k]));
+                let found = cell_aabbs.as_chunks::<6>().0.iter().position(inside);
+                found.map_or(CELL_NOT_FOUND, |c| c as u32)
+            })
+            .collect();
         assert_eq!(
             bvh_cpu, linear,
             "BVH must give the same cell assignments as linear scan"

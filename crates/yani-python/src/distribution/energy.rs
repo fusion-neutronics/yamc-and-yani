@@ -1,5 +1,5 @@
+use crate::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 use yamc_source::distribution::energy::{Discrete, Histogram, Normal, Uniform};
 
 /// Resolve a `boundaries` argument into explicit energy edges (eV).

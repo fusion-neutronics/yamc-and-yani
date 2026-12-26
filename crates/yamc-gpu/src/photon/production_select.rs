@@ -16,13 +16,11 @@
 //!    layout packed into
 //!    [`crate::neutron::xs::photon_production::GpuPhotonProductionXs`]).
 //!
-//! This module proves both **selection walks** in isolation, the
-//! coupled-production analogue of the neutron
-//! [`crate::neutron::nuclide_select`] walk and the photon
-//! [`crate::photon::discrete_spectrum`] line walk. Each is pure integer-PCG +
-//! f64 add/mul (no FMA, no transcendentals), so the GPU kernels and their CPU
-//! twins agree **bit-for-bit** -- `gpu_photon_product_select_matches_cpu` and
-//! `gpu_photon_count_matches_cpu` pin that on real hardware.
+//! This module proves both **selection walks** in isolation. Each is pure
+//! integer-PCG + f64 add/mul (no FMA, no transcendentals), so the GPU kernels
+//! and their CPU twins agree **bit-for-bit** --
+//! `gpu_photon_product_select_matches_cpu` and `gpu_photon_count_matches_cpu`
+//! pin that on real hardware.
 //!
 //! Faithful to `yamc_physics::photon::photon_production`:
 //! [`sample_photon_product`] mirrors the two-pass `sample_photon_product`
@@ -41,12 +39,15 @@
 //! [`sample_photon_product`]: crate::photon::production_select::sample_photon_product()
 //! [`sample_photon_count`]: crate::photon::production_select::sample_photon_count()
 
+#[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
 
 // `draw_uniform` / `pcg_next` live in `crate::common::pcg32`; pull the cube
 // helpers in directly so the kernels share the single tested PCG source.
-use crate::common::pcg32::{draw_uniform, draw_uniform_cpu, expand_seed};
+use crate::common::pcg32::draw_uniform;
+#[cfg(test)]
+use crate::common::pcg32::{draw_uniform_cpu, expand_seed};
 
 // ----------------------- product selection --------------------------
 
@@ -71,6 +72,7 @@ use crate::common::pcg32::{draw_uniform, draw_uniform_cpu, expand_seed};
 /// last positive-weight product. A non-positive total returns the last
 /// positive-weight product (or `0` if none), never a zero-weight slot. Uses the
 /// kernel's 32-bit PCG so it matches the `#[cube]` kernel bit-for-bit.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn sample_photon_product_cpu(
     rxn_xs: &[f64],
@@ -149,7 +151,7 @@ pub fn sample_photon_product_cpu(
 
 /// The total weight of a material's photon products at the collision, and
 /// the last product carrying positive weight (the selection's fall-back): the
-/// first pass of [`sample_photon_product_cpu`].
+/// first pass of `sample_photon_product_cpu`.
 #[derive(CubeType)]
 pub struct ProductTotal {
     pub total: f64,
@@ -213,7 +215,7 @@ pub fn band_channel_factor(
 }
 
 /// `#[cube]` first pass of the photon-product selection (see
-/// [`sample_photon_product_cpu`]): the total of the material's product
+/// `sample_photon_product_cpu`): the total of the material's product
 /// weights at the collision and the last positive-weight product. Each
 /// weight is the rxn-xs * yield product linearly interpolated in the
 /// collision bracket `[idx_lo, idx_hi]` (factor `frac`), times, when a band
@@ -319,7 +321,7 @@ pub fn photon_product_total(
     ProductTotal { total, last_pos }
 }
 
-/// `#[cube]` photon-product selection walk: see [`sample_photon_product_cpu`]
+/// `#[cube]` photon-product selection walk: see `sample_photon_product_cpu`
 /// for the contract. `total` and `last_pos` are [`photon_product_total()`] of
 /// the same collision, computed once per collision rather than per photon.
 /// Takes `seed` by value and makes ONE [`draw_uniform()`] draw; returns the
@@ -438,6 +440,7 @@ pub fn sample_photon_product(
 /// `rxn_xs` / `prod_rxn_idx` / `prod_yield_grid` table is shared across all
 /// threads (it is one material's table); `i_grids` and `seeds` are per-thread.
 /// Writes the selected product index.
+#[cfg(test)]
 #[cube(launch)]
 fn photon_product_select_kernel(
     rxn_xs: &[f64],
@@ -526,6 +529,7 @@ fn photon_product_select_kernel(
 /// (`rxn_xs`, `prod_rxn_idx`, `prod_yield_grid`, `n_product`, `n_grid`) is one
 /// material's; `i_grids[k]` / `seeds[k]` drive sample `k`. Returns the
 /// selected per-sample product index. For test/validation use.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn run_photon_product_select(
     ctx: &GpuContext,
@@ -579,6 +583,7 @@ pub fn run_photon_product_select(
 /// after the floor (and the Bernoulli fraction is `<= 0`), matching the CPU
 /// guard `photon_prod_xs <= 0 || total <= 0 => 0`. Uses the kernel's 32-bit
 /// PCG so it matches the `#[cube]` kernel bit-for-bit.
+#[cfg(test)]
 pub fn sample_photon_count_cpu(photon_prod_g: f64, total_g: f64, seed: u64) -> u32 {
     if total_g <= 0.0 || photon_prod_g <= 0.0 {
         return 0;
@@ -593,7 +598,7 @@ pub fn sample_photon_count_cpu(photon_prod_g: f64, total_g: f64, seed: u64) -> u
     }
 }
 
-/// `#[cube]` photon-count sampler: see [`sample_photon_count_cpu`]. Takes
+/// `#[cube]` photon-count sampler: see `sample_photon_count_cpu`. Takes
 /// `seed` by value and makes ONE [`draw_uniform()`] draw; returns the photon
 /// count.
 #[cube]
@@ -615,6 +620,7 @@ pub fn sample_photon_count(photon_prod_g: f64, total_g: f64, seed: u64) -> u32 {
 
 /// Test/validation kernel: one photon-count draw per thread from its
 /// `(photon_prod, total, seed)`.
+#[cfg(test)]
 #[cube(launch)]
 fn photon_count_kernel(photon_prod: &[f64], total: &[f64], seeds: &[u32], out: &mut [u32]) {
     if ABSOLUTE_POS >= out.len() {
@@ -629,6 +635,7 @@ fn photon_count_kernel(photon_prod: &[f64], total: &[f64], seeds: &[u32], out: &
 
 /// Run the photon-count kernel for each sample (`photon_prod[k]`, `total[k]`,
 /// `seeds[k]`). Returns the per-sample photon count. For test/validation use.
+#[cfg(test)]
 pub fn run_photon_count(
     ctx: &GpuContext,
     photon_prod: &[f64],

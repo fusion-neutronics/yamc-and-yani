@@ -6,7 +6,7 @@
 //! tests):
 //!
 //! - **Bank-source equivalence**: a synthetic device bank of N photons,
-//!   drained and transported via `run_photon_transport_from_bank`, yields
+//!   drained and transported, yields
 //!   tallies byte-identical to transporting the SAME N photons (same
 //!   seeds/energies/positions/directions, all weight 1.0) directly via
 //!   `run_multi_cell_photon_transport`.
@@ -31,7 +31,7 @@ use yamc_gpu::common::particle_bank::{
     BANK_F64_STRIDE, BANK_U32_STRIDE, PTYPE_NEUTRON, PTYPE_PHOTON,
 };
 use yamc_gpu::common::tallies::TalliesPack;
-use yamc_gpu::photon::from_bank::run_photon_transport_from_bank;
+use yamc_gpu::photon::from_bank::{drain_bank_to_photon_source, PhotonSource};
 use yamc_gpu::photon::transport::{run_multi_cell_photon_transport, PhotonMultiCellResult};
 use yamc_gpu::GpuContext;
 use yamc_materials::Material;
@@ -130,23 +130,42 @@ fn pack_bank(
     (bf, bu)
 }
 
-/// Transport `inputs` directly through the photon launcher with the given
-/// per-particle weights.
+/// Transport the source held in `inputs` directly, with the given per-particle
+/// weights.
 fn run_direct(
     ctx: &GpuContext,
     inputs: &GpuPhotonTransportInputs,
     weights: &[f64],
     pack: &TalliesPack,
 ) -> PhotonMultiCellResult {
-    let parent_ids = vec![0u32; inputs.seeds.len()];
+    let src = PhotonSource {
+        seeds: inputs.seeds.clone(),
+        energies: inputs.energies.clone(),
+        positions: inputs.positions.clone(),
+        directions: inputs.directions.clone(),
+        weights: weights.to_vec(),
+        parent_nuclides: vec![0; inputs.seeds.len()],
+        ..Default::default()
+    };
+    run_photons(ctx, inputs, &src, false, pack)
+}
+
+/// Launch the photon kernel on `src` with the geometry and data in `inputs`.
+fn run_photons(
+    ctx: &GpuContext,
+    inputs: &GpuPhotonTransportInputs,
+    src: &PhotonSource,
+    banked: bool,
+    pack: &TalliesPack,
+) -> PhotonMultiCellResult {
     run_multi_cell_photon_transport(
         ctx,
-        &inputs.seeds,
-        &inputs.energies,
-        weights,
-        &parent_ids,
-        &inputs.positions,
-        &inputs.directions,
+        &src.seeds,
+        &src.energies,
+        &src.weights,
+        &src.parent_nuclides,
+        &src.positions,
+        &src.directions,
         &inputs.cell_aabbs,
         &inputs.cell_to_material,
         &inputs.surface_types,
@@ -206,13 +225,12 @@ fn run_direct(
         MAX_STEPS,
         1000.0, // photon_cutoff_energy (default)
         &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs::off(),
-        false,
+        banked,
         yamc_gpu::common::tallies::TallyVarianceMode::PerStep,
     )
 }
 
-/// Transport a populated bank through the drain adapter, forwarding the
-/// same geometry / cross-section arrays held in `inputs`.
+/// Transport a populated bank through the drain adapter.
 fn run_from_bank(
     ctx: &GpuContext,
     bank_f64: &[f64],
@@ -221,72 +239,8 @@ fn run_from_bank(
     inputs: &GpuPhotonTransportInputs,
     pack: &TalliesPack,
 ) -> PhotonMultiCellResult {
-    run_photon_transport_from_bank(
-        ctx,
-        bank_f64,
-        bank_u32,
-        count,
-        &inputs.cell_aabbs,
-        &inputs.cell_to_material,
-        &inputs.surface_types,
-        &inputs.surface_params,
-        &inputs.surface_boundaries,
-        &inputs.region_program,
-        &inputs.log_energy_grid,
-        &inputs.xs_total,
-        &inputs.xs_coherent,
-        &inputs.xs_incoherent,
-        &inputs.xs_photoelectric,
-        &inputs.xs_pair,
-        &inputs.xs_heating,
-        &inputs.rayleigh_x2,
-        &inputs.rayleigh_cdf,
-        &inputs.rayleigh_n_points,
-        &inputs.ttb.e_grid_log,
-        &inputs.ttb.electron_pdf,
-        &inputs.ttb.electron_cdf,
-        &inputs.ttb.electron_yield,
-        &inputs.ttb.has_data,
-        &inputs.doppler.pz_grid,
-        &inputs.doppler.electron_pdf,
-        &inputs.doppler.binding_energy,
-        &inputs.doppler.profile_pdf,
-        &inputs.doppler.profile_cdf,
-        &inputs.doppler.profile_tail_slope,
-        &inputs.doppler.profile_negative_mass,
-        &inputs.doppler.n_shells,
-        &inputs.doppler.has_data,
-        &inputs.doppler.subshell_idx,
-        &inputs.doppler.subshell_w0,
-        &inputs.doppler.subshell_cnt,
-        &inputs.iff.x,
-        &inputs.iff.s,
-        &inputs.iff.n_points,
-        &inputs.iff.has_data,
-        &inputs.atomic_relaxation.has_data,
-        &inputs.atomic_relaxation.n_shells,
-        &inputs.atomic_relaxation.binding_energy,
-        &inputs.atomic_relaxation.pe_subshell_xs_log,
-        &inputs.atomic_relaxation.n_trans,
-        &inputs.atomic_relaxation.trans_primary,
-        &inputs.atomic_relaxation.trans_secondary,
-        &inputs.atomic_relaxation.trans_energy,
-        &inputs.atomic_relaxation.trans_cum_prob,
-        &inputs.ttb.positron_pdf,
-        &inputs.ttb.positron_cdf,
-        &inputs.ttb.positron_yield,
-        &inputs.pair.has_data,
-        &inputs.pair.r_z,
-        &inputs.pair.a,
-        &inputs.pair.c,
-        &inputs.element_select.elem_macro_total,
-        &inputs.element_select.mat_elem_meta,
-        pack,
-        MAX_STEPS,
-        1000.0, // photon_cutoff_energy (default)
-        &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs::off(),
-        yamc_gpu::common::tallies::TallyVarianceMode::PerStep,
-    )
+    let src = drain_bank_to_photon_source(bank_f64, bank_u32, count, None);
+    run_photons(ctx, inputs, &src, true, pack)
 }
 
 /// Bank-source equivalence: draining a synthetic bank of N photons and

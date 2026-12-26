@@ -15,6 +15,8 @@ pub mod xs;
 pub mod element_select_inputs;
 
 #[cfg(not(target_os = "macos"))]
+pub mod sampling;
+#[cfg(not(target_os = "macos"))]
 pub mod transport;
 
 /// Host-side adapter: drain a populated device particle bank's photon
@@ -28,12 +30,6 @@ pub mod from_bank;
 /// the transport kernel's TTB loops; tested against the CPU reference).
 #[cfg(not(target_os = "macos"))]
 pub mod ttb_energy;
-
-/// On-device discrete photon-line energy sampling (intensity-weighted line
-/// walk for N1S decay spectra / ENDF discrete-photon production; tested
-/// bit-for-bit against the CPU twin).
-#[cfg(not(target_os = "macos"))]
-pub mod discrete_spectrum;
 
 /// On-device coupled neutron->photon production sampling: the per-(reaction,
 /// product) selection walk and the photon-count (yield floor + Bernoulli)

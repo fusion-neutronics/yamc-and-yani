@@ -1,9 +1,9 @@
 use crate::distribution::PyCylindricalRing;
 use crate::distribution::{PyDiscrete, PyHistogram, PyNormal, PyUniform};
 use crate::distribution::{PyIsotropic, PyMonodirectional};
+use crate::stub::{gen_stub_pyclass, gen_stub_pymethods};
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yamc_source::distribution::angular::AngularDistribution;
 use yamc_source::source::{
     ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
@@ -528,7 +528,7 @@ fn sample_by_strength(
 /// Examples:
 ///     >>> positions, energies = yamc.sources.sample_n(plasma, 40_000, seed=1)
 #[cfg(feature = "transport")]
-#[pyo3_stub_gen::derive::gen_stub_pyfunction]
+#[crate::stub::gen_stub_pyfunction]
 #[pyfunction(name = "sample_n")]
 #[pyo3(signature = (sources, n, seed=None))]
 pub fn py_sample_n(

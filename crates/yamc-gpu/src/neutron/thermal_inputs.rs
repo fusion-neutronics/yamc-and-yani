@@ -369,3 +369,96 @@ pub fn sample_bound_cpu(
         pcg,
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use yamc_nuclide::thermal_scattering::{Inelastic, OutgoingDistribution};
+
+    fn table(kelvin: f64, xs: f64) -> ThermalTemperature {
+        let energy = vec![1e-5, 1.0];
+        let distributions = energy
+            .iter()
+            .map(|&e| OutgoingDistribution {
+                energy_out: vec![0.0, e],
+                pdf: vec![1.0 / e; 2],
+                cdf: vec![0.0, 1.0],
+                mu: vec![-0.5, 0.5, -0.5, 0.5],
+            })
+            .collect();
+        ThermalTemperature {
+            kelvin,
+            kt: 8.617333262e-5 * kelvin,
+            inelastic: Inelastic {
+                energy,
+                xs: vec![xs; 2],
+                distributions,
+                n_mu: 2,
+            },
+            elastic: None,
+        }
+    }
+
+    fn slab<'a>(
+        fraction: f64,
+        lo: &'a ThermalTemperature,
+        hi: Option<(&'a ThermalTemperature, f64)>,
+    ) -> Option<SlabThermal<'a>> {
+        Some(SlabThermal {
+            fraction,
+            energy_max: 0.5,
+            density: 0.1,
+            lo,
+            hi,
+        })
+    }
+
+    #[test]
+    fn a_table_shared_by_slabs_is_stored_once() {
+        let (cold, hot) = (table(300.0, 4.0), table(600.0, 8.0));
+        let inputs = ThermalInputs::from_slabs(&[
+            slab(1.0, &cold, None),
+            None,
+            slab(1.0, &cold, Some((&hot, 0.25))),
+        ]);
+        let u = &inputs.sab_u32;
+        assert_eq!(u[SAB_HEADER..SAB_HEADER + 3], [0, SAB_NONE, 1]);
+        let bindings = u[1] as usize;
+        assert_eq!(u[bindings..bindings + 4], [0, SAB_NONE, 0, 1]);
+        assert_eq!((u[3] - u[2]) as usize, 2 * SAB_TABLE_COLS);
+        for (t, xs) in [(0, 4.0), (1, 8.0)] {
+            let at = u[2] as usize + SAB_TABLE_COLS * t;
+            assert_eq!(inelastic_xs_cpu(u, &inputs.sab_f64, at, 0.1), xs);
+        }
+        assert!(inputs.any_bound());
+        assert!(!ThermalInputs::empty(3).any_bound());
+    }
+
+    /// A nuclide bound by half scatters off its table with probability
+    /// `f sigma_bound / sigma`, blended between two temperatures, and never at
+    /// or above the table's limit.
+    #[test]
+    fn a_partly_bound_nuclide_uses_its_table_in_proportion() {
+        let (cold, hot) = (table(300.0, 4.0), table(600.0, 8.0));
+        let inputs = ThermalInputs::from_slabs(&[slab(0.5, &cold, Some((&hot, 0.25))), None]);
+        let mut pcg = 7;
+        let mut draw = |slab, e| {
+            sample_bound_cpu(
+                &inputs.sab_u32,
+                &inputs.sab_f64,
+                &inputs.sab_mu,
+                slab,
+                e,
+                0.1 * 10.0,
+                &mut pcg,
+            )
+        };
+        assert!(draw(0, 0.5).is_none());
+        assert!(draw(1, 0.1).is_none());
+        assert!(draw(2, 0.1).is_none());
+        let n = 100_000;
+        let bound = (0..n).filter(|_| draw(0, 0.1).is_some()).count() as f64 / n as f64;
+        // 0.5 x (0.75 x 4 + 0.25 x 8) / 10
+        assert!((bound - 0.25).abs() < 0.006, "{bound}");
+    }
+}

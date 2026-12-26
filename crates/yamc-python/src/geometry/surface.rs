@@ -2,7 +2,7 @@
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 // ...existing code...
 
 use crate::geometry::PyBoundingBox;

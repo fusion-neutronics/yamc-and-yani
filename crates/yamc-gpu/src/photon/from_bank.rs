@@ -21,11 +21,10 @@
 //! [`particle_bank`]: crate::common::particle_bank
 
 use crate::common::particle_bank::{BANK_F64_STRIDE, BANK_U32_STRIDE, PTYPE_PHOTON};
-use crate::common::tallies::TalliesPack;
-use crate::photon::transport::{run_multi_cell_photon_transport, PhotonMultiCellResult};
-use crate::GpuContext;
+use crate::common::tallies::TallyVarianceMode;
 
-/// The photon kernel's structure-of-arrays source, unpacked from a bank.
+/// The photon kernel's structure-of-arrays source: sampled, or unpacked from a
+/// bank.
 /// Field lengths are all the photon record count `m`, except `positions`
 /// and `directions` which are stride-3 (`3 * m`).
 #[derive(Debug, Clone, Default)]
@@ -124,197 +123,32 @@ pub fn drain_bank_to_photon_source(
     src
 }
 
-/// Drain a populated bank's photon records and transport them with the
-/// photon kernel -- the coupled-pipeline entry point.
-///
-/// This is a thin convenience over [`drain_bank_to_photon_source`] +
-/// [`run_multi_cell_photon_transport`]: it unpacks the bank on the host
-/// and feeds the resulting SoA source straight into the launcher (which
-/// re-uploads it). The geometry / cross-section / TTB / Doppler / IFF /
-/// atomic-relaxation / pair arguments are identical to
-/// [`run_multi_cell_photon_transport`] and forwarded verbatim.
-///
-/// See the module-level note: the host round-trip is a simplification; an
-/// on-device drain would only be faster.
-#[allow(clippy::too_many_arguments)]
-pub fn run_photon_transport_from_bank(
-    ctx: &GpuContext,
-    bank_f64: &[f64],
-    bank_u32: &[u32],
-    count: usize,
-    cell_aabbs: &[f64],
-    cell_to_material: &[u32],
-    surface_types: &[u32],
-    surface_params: &[f64],
-    surface_boundaries: &[u32],
-    region_program: &[u32],
-    log_energy_grid: &[f64],
-    xs_total_per_material: &[f64],
-    xs_coherent_per_material: &[f64],
-    xs_incoherent_per_material: &[f64],
-    xs_photoelectric_per_material: &[f64],
-    xs_pair_per_material: &[f64],
-    heating_xs_per_material: &[f64],
-    rayleigh_x2: &[f64],
-    rayleigh_cdf: &[f64],
-    rayleigh_n_points: &[u32],
-    ttb_e_grid_log: &[f64],
-    ttb_electron_pdf: &[f64],
-    ttb_electron_cdf: &[f64],
-    ttb_electron_yield: &[f64],
-    ttb_has_data: &[u32],
-    dop_pz_grid: &[f64],
-    dop_electron_pdf: &[f64],
-    dop_binding_energy: &[f64],
-    dop_profile_pdf: &[f64],
-    dop_profile_cdf: &[f64],
-    dop_tail_slope: &[f64],
-    dop_negative_mass: &[f64],
-    dop_n_shells: &[u32],
-    dop_has_data: &[u32],
-    dop_subshell_idx: &[u32],
-    dop_subshell_w0: &[f64],
-    dop_subshell_cnt: &[u32],
-    iff_x: &[f64],
-    iff_s: &[f64],
-    iff_n_points: &[u32],
-    iff_has_data: &[u32],
-    ar_has_data: &[u32],
-    ar_n_shells: &[u32],
-    ar_binding_energy: &[f64],
-    ar_pe_subshell_xs_log: &[f64],
-    ar_n_trans: &[u32],
-    ar_trans_primary: &[u32],
-    ar_trans_secondary: &[u32],
-    ar_trans_energy: &[f64],
-    ar_trans_cum_prob: &[f64],
-    ttb_positron_pdf: &[f64],
-    ttb_positron_cdf: &[f64],
-    ttb_positron_yield: &[f64],
-    pair_has_data: &[u32],
-    pair_r_z: &[f64],
-    pair_a: &[f64],
-    pair_c: &[f64],
-    // Per-collision element-selection inputs, forwarded verbatim.
-    elem_macro_total: &[f64],
-    mat_elem_meta: &[u32],
-    tallies: &TalliesPack,
-    max_steps: u32,
-    // `Model::photon_cutoff_energy` in eV, forwarded to the kernel
-    // so drained secondaries obey the same cutoff as primaries.
-    photon_cutoff_energy: f64,
-    // Photon weight windows, or `off()`.
-    vr: &crate::neutron::variance_reduction::VarianceReductionInputs,
-    // Tally variance mode. For the coupled `PerSource` case
-    // the caller builds `source_idx` from the neutron kernel's `bank_source_idx`
-    // (the drained secondaries' originating source-neutron indices), one entry
-    // PER RAW BANK SLOT of the drained range. The drain filters non-photon slots,
-    // so we compact that per-slot index in lockstep here and forward the
-    // compacted slice (aligned with the drained SoA the kernel reads) rather than
-    // the raw one, which would desync if the shared bank ever holds a non-photon.
-    variance: crate::common::tallies::TallyVarianceMode,
-) -> PhotonMultiCellResult {
-    use crate::common::tallies::TallyVarianceMode;
-    let raw_source_idx = match variance {
-        TallyVarianceMode::PerSource { source_idx, .. }
-        | TallyVarianceMode::PerSourceDirect { source_idx, .. } => source_idx,
-        _ => None,
-    };
-    let src = drain_bank_to_photon_source(bank_f64, bank_u32, count, raw_source_idx);
-    // Re-point `source_idx` at the drained-and-compacted indices. `PerSourceDirect`
-    // (mesh tallies) folds per originating source neutron exactly like
-    // `PerSource`; both remap in lockstep with the drained SoA.
-    let variance = match variance {
-        TallyVarianceMode::PerSource {
-            chunk_sources,
-            total_bins,
-            source_idx: Some(_),
-        } => TallyVarianceMode::PerSource {
-            chunk_sources,
-            total_bins,
-            source_idx: Some(&src.source_indices),
-        },
-        TallyVarianceMode::PerSourceDirect {
-            chunk_sources,
-            total_bins,
-            source_idx: Some(_),
-        } => TallyVarianceMode::PerSourceDirect {
-            chunk_sources,
-            total_bins,
-            source_idx: Some(&src.source_indices),
-        },
-        other => other,
-    };
-    run_multi_cell_photon_transport(
-        ctx,
-        &src.seeds,
-        &src.energies,
-        &src.weights,
-        &src.parent_nuclides,
-        &src.positions,
-        &src.directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
-        surface_params,
-        surface_boundaries,
-        region_program,
-        log_energy_grid,
-        xs_total_per_material,
-        xs_coherent_per_material,
-        xs_incoherent_per_material,
-        xs_photoelectric_per_material,
-        xs_pair_per_material,
-        heating_xs_per_material,
-        rayleigh_x2,
-        rayleigh_cdf,
-        rayleigh_n_points,
-        ttb_e_grid_log,
-        ttb_electron_pdf,
-        ttb_electron_cdf,
-        ttb_electron_yield,
-        ttb_has_data,
-        dop_pz_grid,
-        dop_electron_pdf,
-        dop_binding_energy,
-        dop_profile_pdf,
-        dop_profile_cdf,
-        dop_tail_slope,
-        dop_negative_mass,
-        dop_n_shells,
-        dop_has_data,
-        dop_subshell_idx,
-        dop_subshell_w0,
-        dop_subshell_cnt,
-        iff_x,
-        iff_s,
-        iff_n_points,
-        iff_has_data,
-        ar_has_data,
-        ar_n_shells,
-        ar_binding_energy,
-        ar_pe_subshell_xs_log,
-        ar_n_trans,
-        ar_trans_primary,
-        ar_trans_secondary,
-        ar_trans_energy,
-        ar_trans_cum_prob,
-        ttb_positron_pdf,
-        ttb_positron_cdf,
-        ttb_positron_yield,
-        pair_has_data,
-        pair_r_z,
-        pair_a,
-        pair_c,
-        elem_macro_total,
-        mat_elem_meta,
-        tallies,
-        max_steps,
-        photon_cutoff_energy,
-        vr,
-        true,
-        variance,
-    )
+impl PhotonSource {
+    /// `variance` with its source indices replaced by this source's own, which
+    /// the drain compacted in step with the photons it kept.
+    pub fn variance<'a>(&'a self, variance: TallyVarianceMode<'a>) -> TallyVarianceMode<'a> {
+        match variance {
+            TallyVarianceMode::PerSource {
+                chunk_sources,
+                total_bins,
+                source_idx: Some(_),
+            } => TallyVarianceMode::PerSource {
+                chunk_sources,
+                total_bins,
+                source_idx: Some(&self.source_indices),
+            },
+            TallyVarianceMode::PerSourceDirect {
+                chunk_sources,
+                total_bins,
+                source_idx: Some(_),
+            } => TallyVarianceMode::PerSourceDirect {
+                chunk_sources,
+                total_bins,
+                source_idx: Some(&self.source_indices),
+            },
+            other => other,
+        }
+    }
 }
 
 // ----------------------------- Tests -----------------------------

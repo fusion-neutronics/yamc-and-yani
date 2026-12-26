@@ -7,8 +7,9 @@ use rayon;
 
 use crate::error::{MesherError, Result};
 
+use super::batch::estimate_cost;
 use super::face::mesh_face;
-use super::types::{FaceInput, FaceOutput, MeshMode};
+use super::types::{FaceInput, FaceOutput};
 
 /// A face task with its priority for the scheduling queue.
 struct PrioritizedFace {
@@ -153,27 +154,6 @@ impl MeshDag {
     }
 }
 
-/// Estimate the cost of meshing a face.
-fn estimate_cost(input: &FaceInput) -> f64 {
-    let total_points: usize = input.boundary_edges.iter().map(|e| e.uv_points.len()).sum();
-    let hole_points: usize = input
-        .holes
-        .iter()
-        .flat_map(|w| w.iter())
-        .map(|e| e.uv_points.len())
-        .sum();
-    let is_fine = matches!(
-        input.mode,
-        MeshMode::Fine { .. } | MeshMode::Adaptive { .. }
-    );
-    let base = (total_points + hole_points) as f64;
-    if is_fine {
-        base * 10.0
-    } else {
-        base
-    }
-}
-
 /// Mesh faces using the DAG scheduler.
 pub fn mesh_faces_dag(inputs: Vec<FaceInput>) -> Result<Vec<FaceOutput>> {
     let dag = MeshDag::new(inputs);
@@ -186,6 +166,7 @@ pub fn mesh_faces_dag(inputs: Vec<FaceInput>) -> Result<Vec<FaceOutput>> {
 mod tests {
     use super::*;
     use crate::mesher::types::EdgeInput;
+    use crate::mesher::types::MeshMode;
 
     fn make_square(id: u64) -> FaceInput {
         FaceInput {

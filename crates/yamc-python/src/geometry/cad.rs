@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 
 use yamm::mesher::{self, EdgeInput, FaceInput, MeshMode};
 use yamt::io::arrow::{write_arrow_mesh, MeshData};

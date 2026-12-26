@@ -4,8 +4,8 @@
 
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yamc_tallies::tally::Score;
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 pub(crate) fn mesh_error(message: String) -> PyErr {
     if message == yamc_tallies::tally::MISSING_MESH_COVARIANCE {

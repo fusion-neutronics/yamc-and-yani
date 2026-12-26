@@ -3,9 +3,9 @@
 //! `PulseSchedule` (see `schedule.rs`), which calls the `yamc-physics` core
 //! directly. `get_radionuclides_from_chain` backs `Model.radionuclides()`.
 
+use crate::stub::gen_stub_pyfunction;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::gen_stub_pyfunction;
 
 use yamc_nuclide::config::{ChainUse, Config};
 use yani::LoadedChain;

@@ -1,7 +1,7 @@
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yamc::util::lost_particle::LostParticle;
 use yamc_particle::particle::ParticleType;
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 /// A particle that was lost during transport due to a geometry gap.
 ///

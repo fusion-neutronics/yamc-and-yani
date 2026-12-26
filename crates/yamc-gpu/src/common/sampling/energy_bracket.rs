@@ -19,7 +19,9 @@
 //! kernel matches the [`pick_energy_bracket_cpu`] twin bit-for-bit
 //! (`gpu_pick_energy_bracket_matches_cpu`).
 
-use crate::common::pcg32::{expand_seed, pcg_out};
+#[cfg(test)]
+use crate::common::pcg32::expand_seed;
+use crate::common::pcg32::pcg_out;
 use crate::common::rng::{PCG_INCR, PCG_MULT};
 use cubecl::prelude::*;
 
@@ -64,6 +66,7 @@ pub fn pick_energy_bracket_cpu(r: f64, i: u32, n: u32, state_in: u64) -> (u32, u
 }
 
 /// Test/validation kernel: one bracket pick per thread.
+#[cfg(test)]
 #[cube(launch)]
 fn bracket_test_kernel(
     r: &[f64],

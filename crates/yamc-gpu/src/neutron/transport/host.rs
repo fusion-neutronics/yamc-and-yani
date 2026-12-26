@@ -1948,7 +1948,7 @@ fn pack_mt_slot_u32_meta(
 /// into one `[n_slots × MT_SLOT_F64_COLS]` buffer. Evaporation's
 /// restriction energy `u` is NOT packed here -- it is incident-energy
 /// dependent (multi-law applicability) and lives in its own per-grid
-/// `evap_u` storage buffer; `COL_EVAP_U` stays zero.
+/// `evap_u` storage buffer; column 0 stays zero.
 fn pack_mt_slot_f64_meta(maxwell_u: &[f64], watt_u: &[f64], nbps_total_mass: &[f64]) -> Vec<f64> {
     let cols = MT_SLOT_F64_COLS as usize;
     let n = nbps_total_mass.len();

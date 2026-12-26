@@ -517,7 +517,7 @@ pub(super) fn build_urr_buffers(
             for j in 0..n_urr_cdf {
                 cdf.push(cdf_row[j]);
                 let xs_set = xs_row[j];
-                // Column order matches URR_XS_TOTAL / ELASTIC / FISSION / NGAMMA.
+                // The column order `URR_XS_COLS` documents.
                 xs.push(xs_set.total);
                 xs.push(xs_set.elastic);
                 xs.push(xs_set.fission);

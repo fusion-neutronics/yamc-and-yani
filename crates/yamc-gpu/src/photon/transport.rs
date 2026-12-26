@@ -45,22 +45,12 @@
 //! execution ordering. Use the CPU path (`compute="cpu"`) when exact
 //! run-to-run reproducibility is required.
 
-use crate::common::geometry::birth::birth_step;
-use crate::common::geometry::bvh_cell_finding::build_and_flatten_bvh;
-use crate::common::geometry::region_eval::{region_contains, surface_crossing_mu};
+use crate::common::geometry::bvh_cell_finding::{build_and_flatten_bvh, find_cell};
 use crate::common::geometry::surface_distance::{
     cone_smallest_positive, quadric_smallest_positive, torus_smallest_positive,
 };
 use crate::common::polyfills::{cos_f64, exp_f64, ln_f64, sin_f64};
-use crate::common::probes::atomic_relaxation::sample_relax_transition;
-use crate::common::probes::compton_doppler::compton_doppler_sample;
-use crate::common::probes::compton_scatter::compton_kahn_propose;
-use crate::common::probes::incoherent_sf::incoherent_s_at;
-use crate::common::probes::pe_subshell::sample_pe_subshell;
-use crate::common::probes::photon_element_select::select_photon_element;
-use crate::common::probes::photon_select::select_photon_reaction;
-use crate::common::probes::rayleigh_scatter::rayleigh_propose;
-use crate::common::probes::sauter_direction::sample_sauter_direction;
+use crate::common::scoring::{add_to_history, score_surface_crossing};
 use crate::common::tallies::{TalliesPack, TallyVarianceMode};
 use crate::neutron::transport::roulette::weight_cutoff_roulette;
 use crate::neutron::transport::windows::{
@@ -69,13 +59,22 @@ use crate::neutron::transport::windows::{
 };
 use crate::neutron::transport::{
     cyl_mesh_bin_at_kernel, cyl_mesh_score_src_acc, energy_function_weight_kernel,
-    mesh_rect_score_src_acc, per_history_spill_cap, rect_mesh_bin_at_kernel, PERHIST_K,
-    REGION_CROSS_EPS,
+    mesh_rect_score_src_acc, per_history_spill_cap, rect_mesh_bin_at_kernel, BOUNDARY_VACUUM,
+    PERHIST_K, REGION_CROSS_EPS,
 };
 use crate::neutron::variance_reduction::{
     VarianceReductionInputs, HISTORY_PAUSED, WW_SPLIT_COPIES_PER_HISTORY, WW_STACK, WW_STACK_U32,
 };
-use crate::photon::ttb_energy::ttb_photon_energy;
+use crate::photon::sampling::atomic_relaxation::sample_relax_transition;
+use crate::photon::sampling::compton_doppler::compton_doppler_sample;
+use crate::photon::sampling::compton_scatter::compton_kahn_propose;
+use crate::photon::sampling::incoherent_sf::incoherent_s_at;
+use crate::photon::sampling::pe_subshell::sample_pe_subshell;
+use crate::photon::sampling::photon_element_select::select_photon_element;
+use crate::photon::sampling::photon_select::select_photon_reaction;
+use crate::photon::sampling::rayleigh_scatter::rayleigh_propose;
+use crate::photon::sampling::sauter_direction::sample_sauter_direction;
+use crate::photon::ttb_energy::bank_ttb_photons;
 use crate::photon::xs::photon_xs::MAX_RAYLEIGH_FF;
 use crate::GpuContext;
 use cubecl::prelude::*;
@@ -90,11 +89,6 @@ pub const MASS_ELECTRON_EV: f64 = 0.510_998_950_00e6;
 /// `h · c` in eV·angstrom -- used in the Rayleigh momentum-transfer
 /// parameter `x = (m_e/hc) · α · sin(θ/2)`.
 pub const PLANCK_C_EVA: f64 = 12_398.419_843_320_026;
-
-/// Surface boundary discriminants (match the neutron kernel +
-/// `yamc-geo`'s `BoundaryType` enum).
-pub const PHOTON_BOUNDARY_TRANSMISSION: u32 = 0;
-pub const PHOTON_BOUNDARY_VACUUM: u32 = 1;
 
 /// Sanity-test target: number of read-only `&[...]` slice parameters in the
 /// `multi_cell_photon_transport_kernel` signature (excludes the `&mut [...]`
@@ -788,118 +782,26 @@ fn multi_cell_photon_transport_kernel(
             // point itself, as the CPU's `GeometryKind::find_cell_index_along`
             // does, so a birth exactly on a surface starts in the cell it is
             // heading into. Every later find has one attempt, at the point.
-            let mut qx = px;
-            let mut qy = py;
-            let mut qz = pz;
-            let mut attempts = 1u32;
-            if last_cell == 4_294_967_295u32 {
-                let s = birth_step(px, py, pz, dx, dy, dz);
-                qx = px + s * dx;
-                qy = py + s * dy;
-                qz = pz + s * dz;
-                attempts = 2u32;
-            }
-            let mut cell = 4_294_967_295u32;
-            let mut attempt = 0u32;
-            while attempt < attempts && cell == 4_294_967_295u32 {
-                if attempt == 1u32 {
-                    qx = px;
-                    qy = py;
-                    qz = pz;
-                }
-                let mut bi = 0u32;
-                while bi < n_bvh_nodes && cell == 4_294_967_295u32 {
-                    let ab: u32 = bi * 6u32;
-                    let min_x = bvh_aabbs[ab as usize];
-                    let min_y = bvh_aabbs[(ab + 1u32) as usize];
-                    let min_z = bvh_aabbs[(ab + 2u32) as usize];
-                    let max_x = bvh_aabbs[(ab + 3u32) as usize];
-                    let max_y = bvh_aabbs[(ab + 4u32) as usize];
-                    let max_z = bvh_aabbs[(ab + 5u32) as usize];
-                    let in_aabb = qx >= min_x
-                        && qx <= max_x
-                        && qy >= min_y
-                        && qy <= max_y
-                        && qz >= min_z
-                        && qz <= max_z;
-                    let mb: u32 = bi * 3u32;
-                    let r_or_f = bvh_meta[mb as usize];
-                    let n_prims = bvh_meta[(mb + 1u32) as usize];
-                    let escape = bvh_meta[(mb + 2u32) as usize];
-                    if in_aabb {
-                        if n_prims > 0u32 {
-                            let mut p = 0u32;
-                            while p < n_prims && cell == 4_294_967_295u32 {
-                                let prim_idx = bvh_prim_indices[(r_or_f + p) as usize];
-                                let cb: u32 = prim_idx * 6u32;
-                                let cmin_x = cell_aabbs[cb as usize];
-                                let cmin_y = cell_aabbs[(cb + 1u32) as usize];
-                                let cmin_z = cell_aabbs[(cb + 2u32) as usize];
-                                let cmax_x = cell_aabbs[(cb + 3u32) as usize];
-                                let cmax_y = cell_aabbs[(cb + 4u32) as usize];
-                                let cmax_z = cell_aabbs[(cb + 5u32) as usize];
-                                if qx >= cmin_x
-                                    && qx <= cmax_x
-                                    && qy >= cmin_y
-                                    && qy <= cmax_y
-                                    && qz >= cmin_z
-                                    && qz <= cmax_z
-                                    && region_contains(
-                                        region_program,
-                                        surface_types,
-                                        surface_params,
-                                        n_cells,
-                                        prim_idx,
-                                        qx,
-                                        qy,
-                                        qz,
-                                    )
-                                {
-                                    cell = prim_idx;
-                                }
-                                p += 1u32;
-                            }
-                        }
-                        bi += 1u32;
-                    } else {
-                        bi = escape;
-                    }
-                }
-                if cell == 4_294_967_295u32 {
-                    let mut u = 0u32;
-                    while u < n_bvh_unbounded && cell == 4_294_967_295u32 {
-                        let prim_idx = bvh_unbounded[u as usize];
-                        let cb: u32 = prim_idx * 6u32;
-                        let cmin_x = cell_aabbs[cb as usize];
-                        let cmin_y = cell_aabbs[(cb + 1u32) as usize];
-                        let cmin_z = cell_aabbs[(cb + 2u32) as usize];
-                        let cmax_x = cell_aabbs[(cb + 3u32) as usize];
-                        let cmax_y = cell_aabbs[(cb + 4u32) as usize];
-                        let cmax_z = cell_aabbs[(cb + 5u32) as usize];
-                        if qx >= cmin_x
-                            && qx <= cmax_x
-                            && qy >= cmin_y
-                            && qy <= cmax_y
-                            && qz >= cmin_z
-                            && qz <= cmax_z
-                            && region_contains(
-                                region_program,
-                                surface_types,
-                                surface_params,
-                                n_cells,
-                                prim_idx,
-                                qx,
-                                qy,
-                                qz,
-                            )
-                        {
-                            cell = prim_idx;
-                        }
-                        u += 1u32;
-                    }
-                }
-                attempt += 1u32;
-            }
+            let cell = find_cell(
+                px,
+                py,
+                pz,
+                dx,
+                dy,
+                dz,
+                last_cell,
+                n_bvh_nodes,
+                bvh_aabbs,
+                bvh_meta,
+                bvh_prim_indices,
+                n_bvh_unbounded,
+                bvh_unbounded,
+                cell_aabbs,
+                n_cells,
+                region_program,
+                surface_types,
+                surface_params,
+            );
 
             // Weight windows, checked before the photon flies on from a
             // collision, a stop at a window face or a cell surface: the same
@@ -1421,38 +1323,19 @@ fn multi_cell_photon_transport_kernel(
                                 // this history's per-bin PHYSICAL total in the touched-list
                                 // (dedup on tally_idx), spilling past PERHIST_K. Flushed at
                                 // history end.
-                                let mut found = false;
-                                let mut j = 0u32;
-                                while j < th_count {
-                                    if th_bin[j as usize] == tally_idx {
-                                        th_val[j as usize] += contrib;
-                                        found = true;
-                                    }
-                                    j += 1u32;
-                                }
-                                if !found {
-                                    if th_count < PERHIST_K {
-                                        th_bin[th_count as usize] = tally_idx;
-                                        th_val[th_count as usize] = contrib;
-                                        th_count += 1u32;
-                                    } else {
-                                        let mut sfound = false;
-                                        let mut k = 0u32;
-                                        while k < spill_count {
-                                            if spill_bin[spill_base + k as usize] == tally_idx {
-                                                spill_val[spill_base + k as usize] += contrib;
-                                                sfound = true;
-                                            }
-                                            k += 1u32;
-                                        }
-                                        if !sfound {
-                                            spill_bin[spill_base + spill_count as usize] =
-                                                tally_idx;
-                                            spill_val[spill_base + spill_count as usize] = contrib;
-                                            spill_count += 1u32;
-                                        }
-                                    }
-                                }
+                                let touched = add_to_history(
+                                    &mut th_bin,
+                                    &mut th_val,
+                                    spill_bin,
+                                    spill_val,
+                                    spill_base,
+                                    th_count,
+                                    spill_count,
+                                    tally_idx,
+                                    contrib,
+                                );
+                                th_count = touched.listed;
+                                spill_count = touched.spilled;
                             } else {
                                 tally_out[tally_idx as usize].fetch_add(bits);
                             }
@@ -1628,40 +1511,19 @@ fn multi_cell_photon_transport_kernel(
                                         }
                                     }
                                 } else if per_history_var {
-                                    let mut found = false;
-                                    let mut j = 0u32;
-                                    while j < th_count {
-                                        if th_bin[j as usize] == tally_idx_c {
-                                            th_val[j as usize] += contrib_c;
-                                            found = true;
-                                        }
-                                        j += 1u32;
-                                    }
-                                    if !found {
-                                        if th_count < PERHIST_K {
-                                            th_bin[th_count as usize] = tally_idx_c;
-                                            th_val[th_count as usize] = contrib_c;
-                                            th_count += 1u32;
-                                        } else {
-                                            let mut sfound = false;
-                                            let mut k = 0u32;
-                                            while k < spill_count {
-                                                if spill_bin[spill_base + k as usize] == tally_idx_c
-                                                {
-                                                    spill_val[spill_base + k as usize] += contrib_c;
-                                                    sfound = true;
-                                                }
-                                                k += 1u32;
-                                            }
-                                            if !sfound {
-                                                spill_bin[spill_base + spill_count as usize] =
-                                                    tally_idx_c;
-                                                spill_val[spill_base + spill_count as usize] =
-                                                    contrib_c;
-                                                spill_count += 1u32;
-                                            }
-                                        }
-                                    }
+                                    let touched = add_to_history(
+                                        &mut th_bin,
+                                        &mut th_val,
+                                        spill_bin,
+                                        spill_val,
+                                        spill_base,
+                                        th_count,
+                                        spill_count,
+                                        tally_idx_c,
+                                        contrib_c,
+                                    );
+                                    th_count = touched.listed;
+                                    spill_count = touched.spilled;
                                 } else {
                                     tally_out[tally_idx_c as usize].fetch_add(bits_c);
                                 }
@@ -1956,133 +1818,37 @@ fn multi_cell_photon_transport_kernel(
                                 && n_ttb_e >= 2u32
                                 && current_depth < 3u32
                             {
-                                let log_ke = ln_f64(electron_ke);
-                                let mut j_lo = 0u32;
-                                let mut j_hi = n_ttb_e;
-                                let mut j_iter = 0u32;
-                                while j_iter < 16u32 && j_lo + 1u32 < j_hi {
-                                    let j_mid = (j_lo + j_hi) / 2u32;
-                                    if ttb_e_grid_log[j_mid as usize] <= log_ke {
-                                        j_lo = j_mid;
-                                    } else {
-                                        j_hi = j_mid;
-                                    }
-                                    j_iter += 1u32;
-                                }
-                                let mut j_idx = j_lo;
-                                if j_idx >= n_ttb_e - 1u32 {
-                                    j_idx = n_ttb_e - 2u32;
-                                }
-                                let e_l_log = ttb_e_grid_log[j_idx as usize];
-                                let e_r_log = ttb_e_grid_log[(j_idx + 1u32) as usize];
-                                let denom_e = e_r_log - e_l_log;
-                                let mut f_int = 0.0_f64;
-                                if denom_e > 1e-30 {
-                                    f_int = (log_ke - e_l_log) / denom_e;
-                                }
-                                let yield_off = mat_idx * n_ttb_e;
-                                let y_l = ttb_electron_yield[(yield_off + j_idx) as usize];
-                                let y_r = ttb_electron_yield[(yield_off + j_idx + 1u32) as usize];
-                                let y = exp_f64(y_l + (y_r - y_l) * f_int);
-
-                                let d_n = crate::common::pcg32::draw_uniform(state);
-                                state = d_n.state;
-                                let xi_n = d_n.xi;
-                                let n_int = y as u32;
-                                let frac_y = y - (n_int as f64);
-                                let mut n_photons = n_int;
-                                if xi_n < frac_y {
-                                    n_photons += 1u32;
-                                }
-
-                                let d_ie = crate::common::pcg32::draw_uniform(state);
-                                state = d_ie.state;
-                                let xi_ie = d_ie.xi;
-
-                                let slab_off = mat_idx * n_ttb_e * n_ttb_e;
-                                let mut i_e = j_idx;
-                                let mut c_max = 0.0_f64;
-                                if xi_ie <= f_int || j_idx == 0u32 {
-                                    i_e = j_idx + 1u32;
-                                    let p_l = ttb_electron_pdf
-                                        [(slab_off + i_e * n_ttb_e + (i_e - 1u32)) as usize];
-                                    let p_r =
-                                        ttb_electron_pdf[(slab_off + i_e * n_ttb_e + i_e) as usize];
-                                    let c_l = ttb_electron_cdf
-                                        [(slab_off + i_e * n_ttb_e + (i_e - 1u32)) as usize];
-                                    let a_int = ln_f64(p_r / p_l) / denom_e + 1.0;
-                                    let exp_term = exp_f64(a_int * (log_ke - e_l_log)) - 1.0;
-                                    c_max = c_l + exp_f64(e_l_log) * p_l / a_int * exp_term;
-                                } else {
-                                    i_e = j_idx;
-                                    c_max =
-                                        ttb_electron_cdf[(slab_off + i_e * n_ttb_e + i_e) as usize];
-                                }
-
-                                let mut e_lost = electron_ke * 0.0_f64;
-                                let mut k_photon = 0u32;
-                                while k_photon < n_photons
-                                    && stack_size < PHOTON_CASCADE_STACK_CAP
-                                    && i_e >= 2u32
-                                {
-                                    let d_c = crate::common::pcg32::draw_uniform(state);
-                                    state = d_c.state;
-                                    let xi_c = d_c.xi;
-                                    let c = xi_c * c_max;
-
-                                    let cdf_row_off = slab_off + i_e * n_ttb_e;
-                                    let mut iw_lo = 0u32;
-                                    let mut iw_hi = i_e;
-                                    let mut iw_iter = 0u32;
-                                    while iw_iter < 16u32 && iw_lo + 1u32 < iw_hi {
-                                        let iw_mid = (iw_lo + iw_hi) / 2u32;
-                                        if ttb_electron_cdf[(cdf_row_off + iw_mid) as usize] <= c {
-                                            iw_lo = iw_mid;
-                                        } else {
-                                            iw_hi = iw_mid;
-                                        }
-                                        iw_iter += 1u32;
-                                    }
-                                    let i_w = iw_lo;
-
-                                    let w_l_log = ttb_e_grid_log[i_w as usize];
-                                    let w_r_log = ttb_e_grid_log[(i_w + 1u32) as usize];
-                                    let p_l_w = ttb_electron_pdf[(cdf_row_off + i_w) as usize];
-                                    let p_r_w =
-                                        ttb_electron_pdf[(cdf_row_off + i_w + 1u32) as usize];
-                                    let c_l_w = ttb_electron_cdf[(cdf_row_off + i_w) as usize];
-                                    let mut w =
-                                        ttb_photon_energy(c, w_l_log, w_r_log, p_l_w, p_r_w, c_l_w);
-
-                                    // Auger-TTB brem photons inherit
-                                    // the Auger electron's (isotropic)
-                                    // direction sampled in the multi-
-                                    // hop loop above, not the parent
-                                    // photon's direction -- matches CPU
-                                    // `thick_target_bremsstrahlung`,
-                                    // which is fed the electron's
-                                    // direction by
-                                    // `atomic_relaxation`.
-                                    if w > photon_cutoff && stack_size < PHOTON_CASCADE_STACK_CAP {
-                                        if e_lost + w > electron_ke {
-                                            w = electron_ke - e_lost;
-                                        }
-                                        if w > photon_cutoff {
-                                            stack_e[stack_size as usize] = w;
-                                            stack_dx[stack_size as usize] = auger_dx;
-                                            stack_dy[stack_size as usize] = auger_dy;
-                                            stack_dz[stack_size as usize] = auger_dz;
-                                            stack_px[stack_size as usize] = px;
-                                            stack_py[stack_size as usize] = py;
-                                            stack_pz[stack_size as usize] = pz;
-                                            stack_depth[stack_size as usize] = current_depth + 1u32;
-                                            stack_w[stack_size as usize] = weight;
-                                            stack_size += 1u32;
-                                            e_lost += w;
-                                        }
-                                    }
-                                    k_photon += 1u32;
-                                }
+                                let banked = bank_ttb_photons(
+                                    state,
+                                    electron_ke,
+                                    photon_cutoff,
+                                    mat_idx,
+                                    n_ttb_e,
+                                    ttb_e_grid_log,
+                                    ttb_electron_yield,
+                                    ttb_electron_pdf,
+                                    ttb_electron_cdf,
+                                    px,
+                                    py,
+                                    pz,
+                                    auger_dx,
+                                    auger_dy,
+                                    auger_dz,
+                                    weight,
+                                    current_depth,
+                                    &mut stack_e,
+                                    &mut stack_dx,
+                                    &mut stack_dy,
+                                    &mut stack_dz,
+                                    &mut stack_px,
+                                    &mut stack_py,
+                                    &mut stack_pz,
+                                    &mut stack_depth,
+                                    &mut stack_w,
+                                    stack_size,
+                                );
+                                state = banked.state;
+                                stack_size = banked.stack_size;
                             }
                         }
 
@@ -2116,160 +1882,37 @@ fn multi_cell_photon_transport_kernel(
                             let pe_dy = pe.dy;
                             let pe_dz = pe.dz;
 
-                            let log_ke = ln_f64(electron_ke);
-                            // Binary search for largest j with
-                            // ttb_e_grid_log[j] <= log_ke (matches the
-                            // CPU's `lower_bound_index`).
-                            let mut j_lo = 0u32;
-                            let mut j_hi = n_ttb_e;
-                            let mut j_iter = 0u32;
-                            while j_iter < 16u32 && j_lo + 1u32 < j_hi {
-                                let j_mid = (j_lo + j_hi) / 2u32;
-                                if ttb_e_grid_log[j_mid as usize] <= log_ke {
-                                    j_lo = j_mid;
-                                } else {
-                                    j_hi = j_mid;
-                                }
-                                j_iter += 1u32;
-                            }
-                            let mut j_idx = j_lo;
-                            if j_idx >= n_ttb_e - 1u32 {
-                                j_idx = n_ttb_e - 2u32;
-                            }
-
-                            let e_l_log = ttb_e_grid_log[j_idx as usize];
-                            let e_r_log = ttb_e_grid_log[(j_idx + 1u32) as usize];
-                            let denom_e = e_r_log - e_l_log;
-                            let mut f_int = 0.0_f64;
-                            if denom_e > 1e-30 {
-                                f_int = (log_ke - e_l_log) / denom_e;
-                            }
-                            let yield_off = mat_idx * n_ttb_e;
-                            let y_l = ttb_electron_yield[(yield_off + j_idx) as usize];
-                            let y_r = ttb_electron_yield[(yield_off + j_idx + 1u32) as usize];
-                            // y in log space; exponentiate after interp.
-                            let y = exp_f64(y_l + (y_r - y_l) * f_int);
-
-                            // Sample N = floor(y) + Bernoulli(frac).
-                            let d_n = crate::common::pcg32::draw_uniform(state);
-                            state = d_n.state;
-                            let xi_n = d_n.xi;
-                            let n_int = y as u32;
-                            let frac_y = y - (n_int as f64);
-                            let mut n_photons = n_int;
-                            if xi_n < frac_y {
-                                n_photons += 1u32;
-                            }
-
-                            // Choose CDF row (j or j+1) -- matches the
-                            // CPU sampler's branch where it picks j+1
-                            // with probability f_int (and always j+1
-                            // when j == 0).
-                            let d_ie = crate::common::pcg32::draw_uniform(state);
-                            state = d_ie.state;
-                            let xi_ie = d_ie.xi;
-
-                            let slab_off = mat_idx * n_ttb_e * n_ttb_e;
-                            let mut i_e = j_idx;
-                            let mut c_max = 0.0_f64;
-                            if xi_ie <= f_int || j_idx == 0u32 {
-                                i_e = j_idx + 1u32;
-                                let p_l = ttb_electron_pdf
-                                    [(slab_off + i_e * n_ttb_e + (i_e - 1u32)) as usize];
-                                let p_r =
-                                    ttb_electron_pdf[(slab_off + i_e * n_ttb_e + i_e) as usize];
-                                let c_l = ttb_electron_cdf
-                                    [(slab_off + i_e * n_ttb_e + (i_e - 1u32)) as usize];
-                                let a_int = ln_f64(p_r / p_l) / denom_e + 1.0;
-                                let exp_term = exp_f64(a_int * (log_ke - e_l_log)) - 1.0;
-                                c_max = c_l + exp_f64(e_l_log) * p_l / a_int * exp_term;
-                            } else {
-                                i_e = j_idx;
-                                c_max = ttb_electron_cdf[(slab_off + i_e * n_ttb_e + i_e) as usize];
-                            }
-
-                            // Sample n_photons photon energies via
-                            // inverse CDF, push to per-thread stack.
-                            // Track cumulative emitted energy and cap
-                            // each photon so total never exceeds the
-                            // electron's KE -- matches CPU
-                            // `thick_target_bremsstrahlung`'s energy-
-                            // conservation cap and prevents the
-                            // tail-of-spectrum over-emission that
-                            // otherwise inflates downstream Compton
-                            // and pair-cascade tallies.
-                            let mut e_lost = electron_ke * 0.0_f64;
-                            let mut k_photon = 0u32;
-                            while k_photon < n_photons
-                                && stack_size < PHOTON_CASCADE_STACK_CAP
-                                && i_e >= 2u32
-                            {
-                                let d_c = crate::common::pcg32::draw_uniform(state);
-                                state = d_c.state;
-                                let xi_c = d_c.xi;
-                                let c = xi_c * c_max;
-
-                                // Binary search row [0..i_e] for the
-                                // largest i_w with cdf[i_w] <= c.
-                                let cdf_row_off = slab_off + i_e * n_ttb_e;
-                                let mut iw_lo = 0u32;
-                                let mut iw_hi = i_e;
-                                let mut iw_iter = 0u32;
-                                while iw_iter < 16u32 && iw_lo + 1u32 < iw_hi {
-                                    let iw_mid = (iw_lo + iw_hi) / 2u32;
-                                    if ttb_electron_cdf[(cdf_row_off + iw_mid) as usize] <= c {
-                                        iw_lo = iw_mid;
-                                    } else {
-                                        iw_hi = iw_mid;
-                                    }
-                                    iw_iter += 1u32;
-                                }
-                                // No clamp on i_w. CPU's
-                                // `lower_bound_index(cdf[..i_e], c)` returns
-                                // i_w in [0, i_e-1]. When `i_w == i_e - 1`
-                                // (the partial last-bin case where the
-                                // photon energy lands between grid[i_e-1]
-                                // and log_ke), the inverse-CDF formula
-                                // pairs the real PDF at i_e-1 with the
-                                // sentinel `pdf[i_e][i_e] = exp(-500)` --
-                                // matches the c_max calculation above
-                                // (very-negative `a` gives a steep
-                                // exponential decay sample). Forcing
-                                // i_w down to i_e-2 broke that branch
-                                // and produced wildly inflated TTB
-                                // contributions for the partial bin.
-                                let i_w = iw_lo;
-
-                                let w_l_log = ttb_e_grid_log[i_w as usize];
-                                let w_r_log = ttb_e_grid_log[(i_w + 1u32) as usize];
-                                let p_l_w = ttb_electron_pdf[(cdf_row_off + i_w) as usize];
-                                let p_r_w = ttb_electron_pdf[(cdf_row_off + i_w + 1u32) as usize];
-                                let c_l_w = ttb_electron_cdf[(cdf_row_off + i_w) as usize];
-                                let mut w =
-                                    ttb_photon_energy(c, w_l_log, w_r_log, p_l_w, p_r_w, c_l_w);
-
-                                if w > photon_cutoff && stack_size < PHOTON_CASCADE_STACK_CAP {
-                                    // Cap photon energy so cumulative
-                                    // emission ≤ electron KE.
-                                    if e_lost + w > electron_ke {
-                                        w = electron_ke - e_lost;
-                                    }
-                                    if w > photon_cutoff {
-                                        stack_e[stack_size as usize] = w;
-                                        stack_dx[stack_size as usize] = pe_dx;
-                                        stack_dy[stack_size as usize] = pe_dy;
-                                        stack_dz[stack_size as usize] = pe_dz;
-                                        stack_px[stack_size as usize] = px;
-                                        stack_py[stack_size as usize] = py;
-                                        stack_pz[stack_size as usize] = pz;
-                                        stack_depth[stack_size as usize] = current_depth + 1u32;
-                                        stack_w[stack_size as usize] = weight;
-                                        stack_size += 1u32;
-                                        e_lost += w;
-                                    }
-                                }
-                                k_photon += 1u32;
-                            }
+                            let banked = bank_ttb_photons(
+                                state,
+                                electron_ke,
+                                photon_cutoff,
+                                mat_idx,
+                                n_ttb_e,
+                                ttb_e_grid_log,
+                                ttb_electron_yield,
+                                ttb_electron_pdf,
+                                ttb_electron_cdf,
+                                px,
+                                py,
+                                pz,
+                                pe_dx,
+                                pe_dy,
+                                pe_dz,
+                                weight,
+                                current_depth,
+                                &mut stack_e,
+                                &mut stack_dx,
+                                &mut stack_dy,
+                                &mut stack_dz,
+                                &mut stack_px,
+                                &mut stack_py,
+                                &mut stack_pz,
+                                &mut stack_depth,
+                                &mut stack_w,
+                                stack_size,
+                            );
+                            state = banked.state;
+                            stack_size = banked.stack_size;
                         }
                         // ----------- end TTB sampling -----------
                         // ----------- end photoelectric branch -----------
@@ -2573,131 +2216,37 @@ fn multi_cell_photon_transport_kernel(
                                     && n_ttb_e >= 2u32
                                     && current_depth < 3u32
                                 {
-                                    let log_ke = ln_f64(electron_ke);
-                                    let mut j_lo = 0u32;
-                                    let mut j_hi = n_ttb_e;
-                                    let mut j_iter = 0u32;
-                                    while j_iter < 16u32 && j_lo + 1u32 < j_hi {
-                                        let j_mid = (j_lo + j_hi) / 2u32;
-                                        if ttb_e_grid_log[j_mid as usize] <= log_ke {
-                                            j_lo = j_mid;
-                                        } else {
-                                            j_hi = j_mid;
-                                        }
-                                        j_iter += 1u32;
-                                    }
-                                    let mut j_idx = j_lo;
-                                    if j_idx >= n_ttb_e - 1u32 {
-                                        j_idx = n_ttb_e - 2u32;
-                                    }
-                                    let e_l_log = ttb_e_grid_log[j_idx as usize];
-                                    let e_r_log = ttb_e_grid_log[(j_idx + 1u32) as usize];
-                                    let denom_e = e_r_log - e_l_log;
-                                    let mut f_int = 0.0_f64;
-                                    if denom_e > 1e-30 {
-                                        f_int = (log_ke - e_l_log) / denom_e;
-                                    }
-                                    let yield_off = mat_idx * n_ttb_e;
-                                    let y_l = ttb_electron_yield[(yield_off + j_idx) as usize];
-                                    let y_r =
-                                        ttb_electron_yield[(yield_off + j_idx + 1u32) as usize];
-                                    let y = exp_f64(y_l + (y_r - y_l) * f_int);
-
-                                    let d_n = crate::common::pcg32::draw_uniform(state);
-                                    state = d_n.state;
-                                    let xi_n = d_n.xi;
-                                    let n_int = y as u32;
-                                    let frac_y = y - (n_int as f64);
-                                    let mut n_photons = n_int;
-                                    if xi_n < frac_y {
-                                        n_photons += 1u32;
-                                    }
-
-                                    let d_ie = crate::common::pcg32::draw_uniform(state);
-                                    state = d_ie.state;
-                                    let xi_ie = d_ie.xi;
-
-                                    let slab_off = mat_idx * n_ttb_e * n_ttb_e;
-                                    let mut i_e = j_idx;
-                                    let mut c_max = log_ke * 0.0_f64;
-                                    if xi_ie <= f_int || j_idx == 0u32 {
-                                        i_e = j_idx + 1u32;
-                                        let p_l = ttb_electron_pdf
-                                            [(slab_off + i_e * n_ttb_e + (i_e - 1u32)) as usize];
-                                        let p_r = ttb_electron_pdf
-                                            [(slab_off + i_e * n_ttb_e + i_e) as usize];
-                                        let c_l = ttb_electron_cdf
-                                            [(slab_off + i_e * n_ttb_e + (i_e - 1u32)) as usize];
-                                        let a_int = ln_f64(p_r / p_l) / denom_e + 1.0;
-                                        let exp_term = exp_f64(a_int * (log_ke - e_l_log)) - 1.0;
-                                        c_max = c_l + exp_f64(e_l_log) * p_l / a_int * exp_term;
-                                    } else {
-                                        i_e = j_idx;
-                                        c_max = ttb_electron_cdf
-                                            [(slab_off + i_e * n_ttb_e + i_e) as usize];
-                                    }
-
-                                    let mut e_lost = electron_ke * 0.0_f64;
-                                    let mut k_photon = 0u32;
-                                    while k_photon < n_photons
-                                        && stack_size < PHOTON_CASCADE_STACK_CAP
-                                        && i_e >= 2u32
-                                    {
-                                        let d_c = crate::common::pcg32::draw_uniform(state);
-                                        state = d_c.state;
-                                        let xi_c = d_c.xi;
-                                        let c = xi_c * c_max;
-
-                                        let cdf_row_off = slab_off + i_e * n_ttb_e;
-                                        let mut iw_lo = 0u32;
-                                        let mut iw_hi = i_e;
-                                        let mut iw_iter = 0u32;
-                                        while iw_iter < 16u32 && iw_lo + 1u32 < iw_hi {
-                                            let iw_mid = (iw_lo + iw_hi) / 2u32;
-                                            if ttb_electron_cdf[(cdf_row_off + iw_mid) as usize]
-                                                <= c
-                                            {
-                                                iw_lo = iw_mid;
-                                            } else {
-                                                iw_hi = iw_mid;
-                                            }
-                                            iw_iter += 1u32;
-                                        }
-                                        let i_w = iw_lo;
-
-                                        let w_l_log = ttb_e_grid_log[i_w as usize];
-                                        let w_r_log = ttb_e_grid_log[(i_w + 1u32) as usize];
-                                        let p_l_w = ttb_electron_pdf[(cdf_row_off + i_w) as usize];
-                                        let p_r_w =
-                                            ttb_electron_pdf[(cdf_row_off + i_w + 1u32) as usize];
-                                        let c_l_w = ttb_electron_cdf[(cdf_row_off + i_w) as usize];
-                                        let mut w = ttb_photon_energy(
-                                            c, w_l_log, w_r_log, p_l_w, p_r_w, c_l_w,
-                                        );
-
-                                        if w > photon_cutoff
-                                            && stack_size < PHOTON_CASCADE_STACK_CAP
-                                        {
-                                            if e_lost + w > electron_ke {
-                                                w = electron_ke - e_lost;
-                                            }
-                                            if w > photon_cutoff {
-                                                stack_e[stack_size as usize] = w;
-                                                stack_dx[stack_size as usize] = dx;
-                                                stack_dy[stack_size as usize] = dy;
-                                                stack_dz[stack_size as usize] = dz;
-                                                stack_px[stack_size as usize] = px;
-                                                stack_py[stack_size as usize] = py;
-                                                stack_pz[stack_size as usize] = pz;
-                                                stack_depth[stack_size as usize] =
-                                                    current_depth + 1u32;
-                                                stack_w[stack_size as usize] = weight;
-                                                stack_size += 1u32;
-                                                e_lost += w;
-                                            }
-                                        }
-                                        k_photon += 1u32;
-                                    }
+                                    let banked = bank_ttb_photons(
+                                        state,
+                                        electron_ke,
+                                        photon_cutoff,
+                                        mat_idx,
+                                        n_ttb_e,
+                                        ttb_e_grid_log,
+                                        ttb_electron_yield,
+                                        ttb_electron_pdf,
+                                        ttb_electron_cdf,
+                                        px,
+                                        py,
+                                        pz,
+                                        dx,
+                                        dy,
+                                        dz,
+                                        weight,
+                                        current_depth,
+                                        &mut stack_e,
+                                        &mut stack_dx,
+                                        &mut stack_dy,
+                                        &mut stack_dz,
+                                        &mut stack_px,
+                                        &mut stack_py,
+                                        &mut stack_pz,
+                                        &mut stack_depth,
+                                        &mut stack_w,
+                                        stack_size,
+                                    );
+                                    state = banked.state;
+                                    stack_size = banked.stack_size;
                                 }
                             }
                             // ---- end electron TTB ----
@@ -2752,131 +2301,37 @@ fn multi_cell_photon_transport_kernel(
                                     && n_ttb_e >= 2u32
                                     && current_depth < 3u32
                                 {
-                                    let log_ke = ln_f64(electron_ke);
-                                    let mut j_lo = 0u32;
-                                    let mut j_hi = n_ttb_e;
-                                    let mut j_iter = 0u32;
-                                    while j_iter < 16u32 && j_lo + 1u32 < j_hi {
-                                        let j_mid = (j_lo + j_hi) / 2u32;
-                                        if ttb_e_grid_log[j_mid as usize] <= log_ke {
-                                            j_lo = j_mid;
-                                        } else {
-                                            j_hi = j_mid;
-                                        }
-                                        j_iter += 1u32;
-                                    }
-                                    let mut j_idx = j_lo;
-                                    if j_idx >= n_ttb_e - 1u32 {
-                                        j_idx = n_ttb_e - 2u32;
-                                    }
-                                    let e_l_log = ttb_e_grid_log[j_idx as usize];
-                                    let e_r_log = ttb_e_grid_log[(j_idx + 1u32) as usize];
-                                    let denom_e = e_r_log - e_l_log;
-                                    let mut f_int = 0.0_f64;
-                                    if denom_e > 1e-30 {
-                                        f_int = (log_ke - e_l_log) / denom_e;
-                                    }
-                                    let yield_off = mat_idx * n_ttb_e;
-                                    let y_l = ttb_positron_yield[(yield_off + j_idx) as usize];
-                                    let y_r =
-                                        ttb_positron_yield[(yield_off + j_idx + 1u32) as usize];
-                                    let y = exp_f64(y_l + (y_r - y_l) * f_int);
-
-                                    let d_n = crate::common::pcg32::draw_uniform(state);
-                                    state = d_n.state;
-                                    let xi_n = d_n.xi;
-                                    let n_int = y as u32;
-                                    let frac_y = y - (n_int as f64);
-                                    let mut n_photons = n_int;
-                                    if xi_n < frac_y {
-                                        n_photons += 1u32;
-                                    }
-
-                                    let d_ie = crate::common::pcg32::draw_uniform(state);
-                                    state = d_ie.state;
-                                    let xi_ie = d_ie.xi;
-
-                                    let slab_off = mat_idx * n_ttb_e * n_ttb_e;
-                                    let mut i_e = j_idx;
-                                    let mut c_max = log_ke * 0.0_f64;
-                                    if xi_ie <= f_int || j_idx == 0u32 {
-                                        i_e = j_idx + 1u32;
-                                        let p_l = ttb_positron_pdf
-                                            [(slab_off + i_e * n_ttb_e + (i_e - 1u32)) as usize];
-                                        let p_r = ttb_positron_pdf
-                                            [(slab_off + i_e * n_ttb_e + i_e) as usize];
-                                        let c_l = ttb_positron_cdf
-                                            [(slab_off + i_e * n_ttb_e + (i_e - 1u32)) as usize];
-                                        let a_int = ln_f64(p_r / p_l) / denom_e + 1.0;
-                                        let exp_term = exp_f64(a_int * (log_ke - e_l_log)) - 1.0;
-                                        c_max = c_l + exp_f64(e_l_log) * p_l / a_int * exp_term;
-                                    } else {
-                                        i_e = j_idx;
-                                        c_max = ttb_positron_cdf
-                                            [(slab_off + i_e * n_ttb_e + i_e) as usize];
-                                    }
-
-                                    let mut e_lost = electron_ke * 0.0_f64;
-                                    let mut k_photon = 0u32;
-                                    while k_photon < n_photons
-                                        && stack_size < PHOTON_CASCADE_STACK_CAP
-                                        && i_e >= 2u32
-                                    {
-                                        let d_c = crate::common::pcg32::draw_uniform(state);
-                                        state = d_c.state;
-                                        let xi_c = d_c.xi;
-                                        let c = xi_c * c_max;
-
-                                        let cdf_row_off = slab_off + i_e * n_ttb_e;
-                                        let mut iw_lo = 0u32;
-                                        let mut iw_hi = i_e;
-                                        let mut iw_iter = 0u32;
-                                        while iw_iter < 16u32 && iw_lo + 1u32 < iw_hi {
-                                            let iw_mid = (iw_lo + iw_hi) / 2u32;
-                                            if ttb_positron_cdf[(cdf_row_off + iw_mid) as usize]
-                                                <= c
-                                            {
-                                                iw_lo = iw_mid;
-                                            } else {
-                                                iw_hi = iw_mid;
-                                            }
-                                            iw_iter += 1u32;
-                                        }
-                                        let i_w = iw_lo;
-
-                                        let w_l_log = ttb_e_grid_log[i_w as usize];
-                                        let w_r_log = ttb_e_grid_log[(i_w + 1u32) as usize];
-                                        let p_l_w = ttb_positron_pdf[(cdf_row_off + i_w) as usize];
-                                        let p_r_w =
-                                            ttb_positron_pdf[(cdf_row_off + i_w + 1u32) as usize];
-                                        let c_l_w = ttb_positron_cdf[(cdf_row_off + i_w) as usize];
-                                        let mut w = ttb_photon_energy(
-                                            c, w_l_log, w_r_log, p_l_w, p_r_w, c_l_w,
-                                        );
-
-                                        if w > photon_cutoff
-                                            && stack_size < PHOTON_CASCADE_STACK_CAP
-                                        {
-                                            if e_lost + w > electron_ke {
-                                                w = electron_ke - e_lost;
-                                            }
-                                            if w > photon_cutoff {
-                                                stack_e[stack_size as usize] = w;
-                                                stack_dx[stack_size as usize] = dx;
-                                                stack_dy[stack_size as usize] = dy;
-                                                stack_dz[stack_size as usize] = dz;
-                                                stack_px[stack_size as usize] = px;
-                                                stack_py[stack_size as usize] = py;
-                                                stack_pz[stack_size as usize] = pz;
-                                                stack_depth[stack_size as usize] =
-                                                    current_depth + 1u32;
-                                                stack_w[stack_size as usize] = weight;
-                                                stack_size += 1u32;
-                                                e_lost += w;
-                                            }
-                                        }
-                                        k_photon += 1u32;
-                                    }
+                                    let banked = bank_ttb_photons(
+                                        state,
+                                        electron_ke,
+                                        photon_cutoff,
+                                        mat_idx,
+                                        n_ttb_e,
+                                        ttb_e_grid_log,
+                                        ttb_positron_yield,
+                                        ttb_positron_pdf,
+                                        ttb_positron_cdf,
+                                        px,
+                                        py,
+                                        pz,
+                                        dx,
+                                        dy,
+                                        dz,
+                                        weight,
+                                        current_depth,
+                                        &mut stack_e,
+                                        &mut stack_dx,
+                                        &mut stack_dy,
+                                        &mut stack_dz,
+                                        &mut stack_px,
+                                        &mut stack_py,
+                                        &mut stack_pz,
+                                        &mut stack_depth,
+                                        &mut stack_w,
+                                        stack_size,
+                                    );
+                                    state = banked.state;
+                                    stack_size = banked.stack_size;
                                 }
                             }
                             // ---- end positron TTB ----
@@ -3369,152 +2824,37 @@ fn multi_cell_photon_transport_kernel(
                                 && n_ttb_e >= 2u32
                                 && current_depth < 3u32
                             {
-                                let log_ke = ln_f64(electron_ke);
-                                // Binary search for largest j with
-                                // ttb_e_grid_log[j] <= log_ke (matches the
-                                // CPU's `lower_bound_index`).
-                                let mut j_lo = 0u32;
-                                let mut j_hi = n_ttb_e;
-                                let mut j_iter = 0u32;
-                                while j_iter < 16u32 && j_lo + 1u32 < j_hi {
-                                    let j_mid = (j_lo + j_hi) / 2u32;
-                                    if ttb_e_grid_log[j_mid as usize] <= log_ke {
-                                        j_lo = j_mid;
-                                    } else {
-                                        j_hi = j_mid;
-                                    }
-                                    j_iter += 1u32;
-                                }
-                                let mut j_idx = j_lo;
-                                if j_idx >= n_ttb_e - 1u32 {
-                                    j_idx = n_ttb_e - 2u32;
-                                }
-
-                                let e_l_log = ttb_e_grid_log[j_idx as usize];
-                                let e_r_log = ttb_e_grid_log[(j_idx + 1u32) as usize];
-                                let denom_e = e_r_log - e_l_log;
-                                let mut f_int = 0.0_f64;
-                                if denom_e > 1e-30 {
-                                    f_int = (log_ke - e_l_log) / denom_e;
-                                }
-                                let yield_off = mat_idx * n_ttb_e;
-                                let y_l = ttb_electron_yield[(yield_off + j_idx) as usize];
-                                let y_r = ttb_electron_yield[(yield_off + j_idx + 1u32) as usize];
-                                // y in log space; exponentiate after interp.
-                                let y = exp_f64(y_l + (y_r - y_l) * f_int);
-
-                                // Sample N = floor(y) + Bernoulli(frac).
-                                let d_n = crate::common::pcg32::draw_uniform(state);
-                                state = d_n.state;
-                                let xi_n = d_n.xi;
-                                let n_int = y as u32;
-                                let frac_y = y - (n_int as f64);
-                                let mut n_photons = n_int;
-                                if xi_n < frac_y {
-                                    n_photons += 1u32;
-                                }
-
-                                // Choose CDF row (j or j+1) -- matches the
-                                // CPU sampler's branch where it picks j+1
-                                // with probability f_int (and always j+1
-                                // when j == 0).
-                                let d_ie = crate::common::pcg32::draw_uniform(state);
-                                state = d_ie.state;
-                                let xi_ie = d_ie.xi;
-
-                                let slab_off = mat_idx * n_ttb_e * n_ttb_e;
-                                let mut i_e = j_idx;
-                                let mut c_max = 0.0_f64;
-                                if xi_ie <= f_int || j_idx == 0u32 {
-                                    i_e = j_idx + 1u32;
-                                    let p_l = ttb_electron_pdf
-                                        [(slab_off + i_e * n_ttb_e + (i_e - 1u32)) as usize];
-                                    let p_r =
-                                        ttb_electron_pdf[(slab_off + i_e * n_ttb_e + i_e) as usize];
-                                    let c_l = ttb_electron_cdf
-                                        [(slab_off + i_e * n_ttb_e + (i_e - 1u32)) as usize];
-                                    let a_int = ln_f64(p_r / p_l) / denom_e + 1.0;
-                                    let exp_term = exp_f64(a_int * (log_ke - e_l_log)) - 1.0;
-                                    c_max = c_l + exp_f64(e_l_log) * p_l / a_int * exp_term;
-                                } else {
-                                    i_e = j_idx;
-                                    c_max =
-                                        ttb_electron_cdf[(slab_off + i_e * n_ttb_e + i_e) as usize];
-                                }
-
-                                // Sample n_photons photon energies via
-                                // inverse CDF, push to per-thread stack.
-                                let mut e_lost = electron_ke * 0.0_f64;
-                                let mut k_photon = 0u32;
-                                while k_photon < n_photons
-                                    && stack_size < PHOTON_CASCADE_STACK_CAP
-                                    && i_e >= 2u32
-                                {
-                                    let d_c = crate::common::pcg32::draw_uniform(state);
-                                    state = d_c.state;
-                                    let xi_c = d_c.xi;
-                                    let c = xi_c * c_max;
-
-                                    // Binary search row [0..i_e] for the
-                                    // largest i_w with cdf[i_w] <= c.
-                                    let cdf_row_off = slab_off + i_e * n_ttb_e;
-                                    let mut iw_lo = 0u32;
-                                    let mut iw_hi = i_e;
-                                    let mut iw_iter = 0u32;
-                                    while iw_iter < 16u32 && iw_lo + 1u32 < iw_hi {
-                                        let iw_mid = (iw_lo + iw_hi) / 2u32;
-                                        if ttb_electron_cdf[(cdf_row_off + iw_mid) as usize] <= c {
-                                            iw_lo = iw_mid;
-                                        } else {
-                                            iw_hi = iw_mid;
-                                        }
-                                        iw_iter += 1u32;
-                                    }
-                                    // No clamp on i_w. CPU's
-                                    // `lower_bound_index(cdf[..i_e], c)` returns
-                                    // i_w in [0, i_e-1]. When `i_w == i_e - 1`
-                                    // (the partial last-bin case where the
-                                    // photon energy lands between grid[i_e-1]
-                                    // and log_ke), the inverse-CDF formula
-                                    // pairs the real PDF at i_e-1 with the
-                                    // sentinel `pdf[i_e][i_e] = exp(-500)` --
-                                    // matches the c_max calculation above
-                                    // (very-negative `a` gives a steep
-                                    // exponential decay sample). Forcing
-                                    // i_w down to i_e-2 broke that branch
-                                    // and produced wildly inflated TTB
-                                    // contributions for the partial bin.
-                                    let i_w = iw_lo;
-
-                                    let w_l_log = ttb_e_grid_log[i_w as usize];
-                                    let w_r_log = ttb_e_grid_log[(i_w + 1u32) as usize];
-                                    let p_l_w = ttb_electron_pdf[(cdf_row_off + i_w) as usize];
-                                    let p_r_w =
-                                        ttb_electron_pdf[(cdf_row_off + i_w + 1u32) as usize];
-                                    let c_l_w = ttb_electron_cdf[(cdf_row_off + i_w) as usize];
-                                    let mut w =
-                                        ttb_photon_energy(c, w_l_log, w_r_log, p_l_w, p_r_w, c_l_w);
-
-                                    if w > photon_cutoff && stack_size < PHOTON_CASCADE_STACK_CAP {
-                                        if e_lost + w > electron_ke {
-                                            w = electron_ke - e_lost;
-                                        }
-                                        if w > photon_cutoff {
-                                            stack_e[stack_size as usize] = w;
-                                            stack_dx[stack_size as usize] = e_dx_compton;
-                                            stack_dy[stack_size as usize] = e_dy_compton;
-                                            stack_dz[stack_size as usize] = e_dz_compton;
-                                            stack_px[stack_size as usize] = px;
-                                            stack_py[stack_size as usize] = py;
-                                            stack_pz[stack_size as usize] = pz;
-                                            stack_depth[stack_size as usize] = current_depth + 1u32;
-                                            stack_w[stack_size as usize] = weight;
-                                            stack_size += 1u32;
-                                            e_lost += w;
-                                        }
-                                    }
-                                    k_photon += 1u32;
-                                }
+                                let banked = bank_ttb_photons(
+                                    state,
+                                    electron_ke,
+                                    photon_cutoff,
+                                    mat_idx,
+                                    n_ttb_e,
+                                    ttb_e_grid_log,
+                                    ttb_electron_yield,
+                                    ttb_electron_pdf,
+                                    ttb_electron_cdf,
+                                    px,
+                                    py,
+                                    pz,
+                                    e_dx_compton,
+                                    e_dy_compton,
+                                    e_dz_compton,
+                                    weight,
+                                    current_depth,
+                                    &mut stack_e,
+                                    &mut stack_dx,
+                                    &mut stack_dy,
+                                    &mut stack_dz,
+                                    &mut stack_px,
+                                    &mut stack_py,
+                                    &mut stack_pz,
+                                    &mut stack_depth,
+                                    &mut stack_w,
+                                    stack_size,
+                                );
+                                state = banked.state;
+                                stack_size = banked.stack_size;
                             }
                             // ----------- end TTB sampling -----------
                         } else {
@@ -3765,42 +3105,19 @@ fn multi_cell_photon_transport_kernel(
                                             }
                                         }
                                     } else if per_history_var {
-                                        let mut found = false;
-                                        let mut j = 0u32;
-                                        while j < th_count {
-                                            if th_bin[j as usize] == tally_idx_h {
-                                                th_val[j as usize] += heat_scored_h;
-                                                found = true;
-                                            }
-                                            j += 1u32;
-                                        }
-                                        if !found {
-                                            if th_count < PERHIST_K {
-                                                th_bin[th_count as usize] = tally_idx_h;
-                                                th_val[th_count as usize] = heat_scored_h;
-                                                th_count += 1u32;
-                                            } else {
-                                                let mut sfound = false;
-                                                let mut k = 0u32;
-                                                while k < spill_count {
-                                                    if spill_bin[spill_base + k as usize]
-                                                        == tally_idx_h
-                                                    {
-                                                        spill_val[spill_base + k as usize] +=
-                                                            heat_scored_h;
-                                                        sfound = true;
-                                                    }
-                                                    k += 1u32;
-                                                }
-                                                if !sfound {
-                                                    spill_bin[spill_base + spill_count as usize] =
-                                                        tally_idx_h;
-                                                    spill_val[spill_base + spill_count as usize] =
-                                                        heat_scored_h;
-                                                    spill_count += 1u32;
-                                                }
-                                            }
-                                        }
+                                        let touched = add_to_history(
+                                            &mut th_bin,
+                                            &mut th_val,
+                                            spill_bin,
+                                            spill_val,
+                                            spill_base,
+                                            th_count,
+                                            spill_count,
+                                            tally_idx_h,
+                                            heat_scored_h,
+                                        );
+                                        th_count = touched.listed;
+                                        spill_count = touched.spilled;
                                     } else {
                                         tally_out[tally_idx_h as usize].fetch_add(bits_h);
                                     }
@@ -3819,147 +3136,49 @@ fn multi_cell_photon_transport_kernel(
                     // the CPU scores with. One crossing per step, so an entry
                     // touches at most one bin per step (the spill bound holds).
                     if surface_tallies {
-                        let n_surfaces = surface_types.len() as u32;
-                        let mut mu = 0.0_f64;
-                        let mut have_mu = false;
-                        let mut ts = 0u32;
-                        while ts < n_tallies {
-                            let sbin =
-                                tally_surface_to_bin[(ts * n_surfaces + winner_surface) as usize];
-                            if tally_is_collision[ts as usize] == 2u32 && sbin != 4_294_967_295u32 {
-                                if !have_mu {
-                                    mu = surface_crossing_mu(
-                                        surface_types,
-                                        surface_params,
-                                        winner_surface,
-                                        px,
-                                        py,
-                                        pz,
-                                        dx,
-                                        dy,
-                                        dz,
-                                    );
-                                    have_mu = true;
-                                }
-                                // Energy bin: the same search, bounds and edge
-                                // convention as the per-step block.
-                                let n_bins_s = tally_n_bins[ts as usize];
-                                let edges_off_s = tally_edges_offsets[ts as usize];
-                                let lo_edge_s = tally_log_edges[edges_off_s as usize];
-                                let hi_edge_s = tally_log_edges[(edges_off_s + n_bins_s) as usize];
-                                let mut counts = log_e >= lo_edge_s && log_e <= hi_edge_s;
-                                let mut lo_s = 0u32;
-                                let mut hi_s = n_bins_s;
-                                let mut iter_s = 0u32;
-                                while iter_s < 16u32 && lo_s + 1u32 < hi_s {
-                                    let mid_s: u32 = (lo_s + hi_s) / 2u32;
-                                    if log_e <= tally_log_edges[(edges_off_s + mid_s) as usize] {
-                                        hi_s = mid_s;
-                                    } else {
-                                        lo_s = mid_s;
-                                    }
-                                    iter_s += 1u32;
-                                }
-                                let mut bin_s = lo_s;
-                                if bin_s >= n_bins_s {
-                                    bin_s = n_bins_s - 1u32;
-                                }
-                                // Direction: CPU `CurrentScore::contribution`.
-                                // `mu >= 0` is above (a crossing along the
-                                // surface counts as above, and positive in net).
-                                let direction = tally_score_data[ts as usize];
-                                let above = mu >= 0.0;
-                                let mut value = weight;
-                                if direction == 0u32 && !above {
-                                    counts = false;
-                                }
-                                if direction == 1u32 && above {
-                                    counts = false;
-                                }
-                                if direction == 2u32 && !above {
-                                    value = -weight;
-                                }
-                                // Energy-function weight, or no score off its table.
-                                let ef_lo_s = tally_efunc_offsets[ts as usize];
-                                let ef_hi_s = tally_efunc_offsets[(ts + 1u32) as usize];
-                                if ef_hi_s > ef_lo_s {
-                                    let n_ef_s = tally_efunc_params[ef_lo_s as usize] as u32;
-                                    let e_first_s = tally_efunc_params[(ef_lo_s + 2u32) as usize];
-                                    let e_last_s =
-                                        tally_efunc_params[(ef_lo_s + n_ef_s + 1u32) as usize];
-                                    if energy < e_first_s || energy > e_last_s {
-                                        counts = false;
-                                    } else {
-                                        value = value
-                                            * energy_function_weight_kernel(
-                                                tally_efunc_params,
-                                                ef_lo_s,
-                                                energy,
-                                            );
-                                    }
-                                }
-                                if counts {
-                                    let scale_s = tally_fixed_point_scales[ts as usize];
-                                    let scaled_fs = value * scale_s;
-                                    let scaled_s = if scaled_fs >= 0.0 {
-                                        (scaled_fs + 0.5) as i64
-                                    } else {
-                                        -((-scaled_fs + 0.5) as i64)
-                                    };
-                                    let idx_s =
-                                        tally_out_offsets[ts as usize] + sbin * n_bins_s + bin_s;
-                                    if mesh_direct {
-                                        src_acc[src_base + idx_s as usize]
-                                            .fetch_add(u64::reinterpret(scaled_s));
-                                    } else if per_history_var {
-                                        let mut found_s = false;
-                                        let mut j_s = 0u32;
-                                        while j_s < th_count {
-                                            if th_bin[j_s as usize] == idx_s {
-                                                th_val[j_s as usize] += value;
-                                                found_s = true;
-                                            }
-                                            j_s += 1u32;
-                                        }
-                                        if !found_s {
-                                            if th_count < PERHIST_K {
-                                                th_bin[th_count as usize] = idx_s;
-                                                th_val[th_count as usize] = value;
-                                                th_count += 1u32;
-                                            } else {
-                                                let mut sfound_s = false;
-                                                let mut k_s = 0u32;
-                                                while k_s < spill_count {
-                                                    if spill_bin[spill_base + k_s as usize] == idx_s
-                                                    {
-                                                        spill_val[spill_base + k_s as usize] +=
-                                                            value;
-                                                        sfound_s = true;
-                                                    }
-                                                    k_s += 1u32;
-                                                }
-                                                if !sfound_s {
-                                                    spill_bin[spill_base + spill_count as usize] =
-                                                        idx_s;
-                                                    spill_val[spill_base + spill_count as usize] =
-                                                        value;
-                                                    spill_count += 1u32;
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        tally_out[idx_s as usize]
-                                            .fetch_add(u64::reinterpret(scaled_s));
-                                    }
-                                }
-                            }
-                            ts += 1u32;
-                        }
+                        let touched = score_surface_crossing(
+                            n_tallies,
+                            winner_surface,
+                            px,
+                            py,
+                            pz,
+                            dx,
+                            dy,
+                            dz,
+                            energy,
+                            log_e,
+                            weight,
+                            surface_types,
+                            surface_params,
+                            tally_surface_to_bin,
+                            tally_is_collision,
+                            tally_n_bins,
+                            tally_edges_offsets,
+                            tally_log_edges,
+                            tally_score_data,
+                            tally_efunc_offsets,
+                            tally_efunc_params,
+                            tally_fixed_point_scales,
+                            tally_out_offsets,
+                            tally_out,
+                            mesh_direct,
+                            src_acc,
+                            src_base,
+                            per_history_var,
+                            &mut th_bin,
+                            &mut th_val,
+                            spill_bin,
+                            spill_val,
+                            spill_base,
+                            th_count,
+                            spill_count,
+                        );
+                        th_count = touched.listed;
+                        spill_count = touched.spilled;
                     }
                     // Surface crossing. Apply boundary semantics.
                     let boundary = surface_boundaries[winner_surface as usize];
-                    if boundary == 1u32 {
-                        // PHOTON_BOUNDARY_VACUUM
+                    if boundary == BOUNDARY_VACUUM {
                         alive = 0u32;
                     }
                     // Nudge across so we don't re-find the same surface.
@@ -4164,23 +3383,6 @@ pub struct PhotonMultiCellResult {
     /// Photons that ended in no cell, i.e. lost particles. The
     /// dispatch enforces `max_lost_particles` from `count`, matching the CPU.
     pub lost: crate::common::lost_particles::LostParticleResult,
-}
-
-fn unpack_photon_tally_outputs(bits: &[u64], tallies: &TalliesPack) -> Vec<Vec<f64>> {
-    let n_tallies = tallies.n_tallies() as usize;
-    let mut out = Vec::with_capacity(n_tallies);
-    for t in 0..n_tallies {
-        let start = tallies.out_offsets[t] as usize;
-        let end = tallies.out_offsets[t + 1] as usize;
-        let slice = &bits[start..end];
-        let inv_scale = 1.0 / tallies.fixed_point_scales[t];
-        let f: Vec<f64> = slice
-            .iter()
-            .map(|&b| (b as i64 as f64) * inv_scale)
-            .collect();
-        out.push(f);
-    }
-    out
 }
 
 /// Launch the GPU photon transport kernel.
@@ -4827,7 +4029,8 @@ pub fn run_multi_cell_photon_transport(
         let tally_bits: Vec<u64> =
             bytemuck::cast_slice(&client.read_one(tally_out_h).unwrap()).to_vec();
         let sum_len = total_out_len.max(1);
-        let outputs = unpack_photon_tally_outputs(&tally_bits[..sum_len], tallies);
+        let outputs =
+            crate::neutron::transport::unpack_tally_outputs(&tally_bits[..sum_len], tallies);
         let sum_sq = if per_history {
             crate::common::tallies::unpack_sum_sq(
                 &tally_bits[total_out_len..total_out_len * 2],

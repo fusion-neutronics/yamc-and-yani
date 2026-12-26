@@ -1,8 +1,8 @@
 //! A decay photon continuum, as `Material.decay_photon_continua` returns it.
 
+use crate::stub::{gen_stub_pyclass, gen_stub_pymethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yani_decay::PhotonContinuum;
 
 /// One nuclide's decay photon continuum within a material's inventory.

@@ -19,6 +19,7 @@ pub mod distributions;
 pub mod energy_ranges;
 pub mod entry;
 pub mod fission_nu;
+pub mod folders;
 pub mod heating;
 pub mod marker;
 pub mod nubar_covariance;

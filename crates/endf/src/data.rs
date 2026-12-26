@@ -122,6 +122,24 @@ pub fn sum_rule(mt: i32) -> Option<&'static [i32]> {
     SUM_RULES.iter().find(|&&(k, _)| k == mt).map(|&(_, v)| v)
 }
 
+/// The reactions a redundant one is made of, among those `has` says are there.
+///
+/// The sum rules are applied recursively. An MT that is not a sum, or whose
+/// components are all absent, gives itself back, or nothing if it is absent
+/// too.
+pub(crate) fn sum_components(mt: i32, has: &impl Fn(i32) -> bool) -> Vec<i32> {
+    let parts: Vec<i32> = sum_rule(mt)
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|&component| sum_components(component, has))
+        .collect();
+    if parts.is_empty() && has(mt) {
+        vec![mt]
+    } else {
+        parts
+    }
+}
+
 /// A nuclide's name in GNDS convention, e.g. `gnds_name(95, 242, 1)` gives
 /// `"Am242_m1"`.
 pub fn gnds_name(z: u32, a: u32, m: u32) -> String {

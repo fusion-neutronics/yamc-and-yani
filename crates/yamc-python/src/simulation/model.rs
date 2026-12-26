@@ -3,11 +3,11 @@ use crate::geometry::PyGeometry;
 use crate::tally::PyTally;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use std::collections::HashMap;
 use yamc::model::Model;
 use yamc::track::HistorySelection;
 use yamc_source::source::ParticleSource;
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 /// Parse the `capture_tracks=` argument into a [`HistorySelection`].
 ///

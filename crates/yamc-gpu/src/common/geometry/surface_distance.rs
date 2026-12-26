@@ -549,6 +549,7 @@ pub fn cone_smallest_positive_cpu(
 
 /// Test kernel: `torus_smallest_positive` per thread. `cases` is
 /// stride-10 `[t1, t2, ax, dt1, dt2, dax, a, b, c, on_surface_offset]`.
+#[cfg(test)]
 #[cube(launch)]
 fn torus_distance_kernel(cases: &[f64], out: &mut [f64]) {
     if ABSOLUTE_POS >= out.len() {
@@ -571,6 +572,7 @@ fn torus_distance_kernel(cases: &[f64], out: &mut [f64]) {
 
 /// Run `torus_smallest_positive()` on the GPU for the parity tests;
 /// `cases` as in `torus_distance_kernel`.
+#[cfg(test)]
 pub fn run_torus_distance(ctx: &crate::GpuContext, cases: &[f64]) -> Vec<f64> {
     assert!(cases.len().is_multiple_of(10));
     let n = cases.len() / 10;

@@ -1218,7 +1218,7 @@ pub fn extract_material_xs(
 /// `n`-th nuclide at every grid energy, laid out nuclide-major
 /// (`n * n_grid + energy_idx`) to match the existing `xs_inelastic_per_mt`
 /// convention. This is the per-collision weight table the on-device
-/// nuclide selector walks (see [`crate::neutron::nuclide_select`]); summed
+/// nuclide selector walks; summed
 /// over nuclides it equals the aggregate macroscopic total assembled by
 /// [`extract_material_xs`].
 ///

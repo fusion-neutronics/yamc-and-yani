@@ -706,3 +706,60 @@ pub(super) fn recover_segment_coplanar_region(
         Failed
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pyramid on a unit square: the square's four corners lie on a circle, so
+    /// the triangulation may hold either diagonal. The recovery must produce
+    /// the other, keeping the volume.
+    #[test]
+    fn the_missing_diagonal_of_a_flat_square_is_recovered() {
+        let points = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.5, 0.5, -1.0],
+        ];
+        let mut tets = Delaunay3D::new(&points);
+        if !tets.index_active() {
+            tets.build_vert_tets();
+        }
+        let has = |tets: &Delaunay3D, a: usize, b: usize| {
+            tets.extract_tets()
+                .iter()
+                .any(|t| t.contains(&a) && t.contains(&b))
+        };
+        let volume = |tets: &Delaunay3D| -> f64 {
+            let v = |i: usize| tets.vertices[i];
+            tets.extract_tets()
+                .iter()
+                .map(|t| orient_3d(v(t[0]), v(t[1]), v(t[2]), v(t[3])).abs() / 6.0)
+                .sum()
+        };
+        assert!((volume(&tets) - 1.0 / 3.0).abs() < 1e-12);
+        let (a, b, faces) = if has(&tets, 0, 2) {
+            (1, 3, vec![[0, 1, 3], [1, 2, 3]])
+        } else {
+            (0, 2, vec![[0, 1, 2], [0, 2, 3]])
+        };
+        assert!(!has(&tets, a, b));
+
+        let mut inc_faces: HashMap<(usize, usize), Vec<[usize; 3]>> = HashMap::default();
+        let mut segs = HashSet::default();
+        for f in &faces {
+            for (u, w) in [(f[0], f[1]), (f[1], f[2]), (f[0], f[2])] {
+                inc_faces.entry((u, w)).or_default().push(*f);
+                segs.insert((u, w));
+            }
+        }
+        let mut failed = HashSet::default();
+        let outcome =
+            recover_segment_coplanar_region(&mut tets, a, b, &inc_faces, &segs, &mut failed);
+        assert!(matches!(outcome, CoplanarOutcome::Recovered));
+        assert!(has(&tets, a, b));
+        assert!((volume(&tets) - 1.0 / 3.0).abs() < 1e-12);
+    }
+}

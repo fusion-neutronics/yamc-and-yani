@@ -1,9 +1,9 @@
 //! The dominant nuclides of a per-nuclide quantity over a series of steps.
 
+use crate::stub::gen_stub_pyfunction;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use pyo3_stub_gen::derive::gen_stub_pyfunction;
 use yamc_nuclide::config::ChainUse;
 
 use crate::material::PyMaterial;

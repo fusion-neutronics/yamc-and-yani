@@ -20,7 +20,6 @@ use std::time::Instant;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use rayon::prelude::*;
 use springrep::geom::{Curve, Surface};
 use springrep::math::Vec3;
@@ -28,6 +27,7 @@ use springrep::mesh::{edge_params, MeshOptions};
 use springrep::rays::Rays;
 use springrep::topo::{Brep, EdgeId, FaceId};
 use springrep::{boolean, measure, step};
+use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 /// How far apart, in the file's millimetres, two solids' faces may lie and still be imprinted as
 /// one: solids modelled separately each carry their own fit of the surface they share. Fits of one

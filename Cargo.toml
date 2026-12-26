@@ -29,7 +29,7 @@ panic = "unwind"
 
 # This workspace cannot afford full DWARF in dev and test builds. Cargo's
 # default `debug = 2` puts full type and variable-location info for arrow, faer,
-# wgpu, cubecl, rustpython and nalgebra in every `cargo test`, plus a copy in
+# wgpu and cubecl in every `cargo test`, plus a copy in
 # each of the ~40 test binaries. That takes `target/debug` to about 103 GB,
 # which fills a CI runner's disk. `ld` then dies with SIGBUS writing its own
 # mmapped output, which is what a full filesystem looks like from inside the

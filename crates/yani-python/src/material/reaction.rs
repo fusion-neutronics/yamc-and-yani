@@ -1,6 +1,6 @@
 use crate::material::PyReactionProduct;
+use crate::stub::{gen_stub_pyclass, gen_stub_pymethods};
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use yamc_nuclide::reaction::Reaction;
 
 #[gen_stub_pyclass]

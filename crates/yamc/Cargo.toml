@@ -22,7 +22,6 @@ path = "src/lib.rs"
 
 [dependencies]
 once_cell = "1.21.3"
-nalgebra = "0.34.1"
 rand = "0.10"
 rand_chacha = { version = "0.10", optional = true }
 rayon = "1.10"
@@ -105,17 +104,6 @@ harness = false
 [[bench]]
 name = "implicit_surface"
 harness = false
-
-# Probe examples are entirely `#![cfg(feature = "gpu")]`; declare the
-# feature requirement so cargo skips them (rather than compiling an
-# empty crate with no `main`) when `gpu` is off.
-[[example]]
-name = "probe_ttb_sampling"
-required-features = ["gpu"]
-
-[[example]]
-name = "probe_ttb_yields"
-required-features = ["gpu"]
 
 # Builds a mesh geometry, so cargo skips it when `mesh` is off.
 [[example]]

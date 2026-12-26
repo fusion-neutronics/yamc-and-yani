@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ace::{self, MetastableScheme, Table};
-use crate::data::{gnds_name, sum_rule, temperature_str, ATOMIC_SYMBOL, EV_PER_MEV, K_BOLTZMANN};
+use crate::data::{
+    gnds_name, sum_components, sum_rule, temperature_str, ATOMIC_SYMBOL, EV_PER_MEV, K_BOLTZMANN,
+};
 use crate::error::{Error, Result};
 use crate::function::Tabulated1D;
 use crate::material::Material;
@@ -292,20 +294,7 @@ impl IncidentNeutron {
     /// actually has are returned. An MT that is not a sum, or whose components
     /// are all absent, gives itself back, or nothing if it is absent too.
     pub fn reaction_components(&self, mt: i32) -> Vec<i32> {
-        let mut mts = Vec::new();
-        if let Some(rule) = sum_rule(mt) {
-            for &component in rule {
-                mts.extend(self.reaction_components(component));
-            }
-        }
-        if !mts.is_empty() {
-            return mts;
-        }
-        if self.contains(mt) {
-            vec![mt]
-        } else {
-            Vec::new()
-        }
+        sum_components(mt, &|mt| self.contains(mt))
     }
 
     /// Build a redundant reaction by summing its components.

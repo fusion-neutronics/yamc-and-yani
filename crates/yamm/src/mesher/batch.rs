@@ -44,7 +44,7 @@ pub fn mesh_faces_parallel(inputs: &[FaceInput]) -> Result<Vec<FaceOutput>> {
 }
 
 /// Estimate the cost of meshing a face (higher = more expensive).
-fn estimate_cost(input: &FaceInput) -> f64 {
+pub(super) fn estimate_cost(input: &FaceInput) -> f64 {
     let total_points: usize = input.boundary_edges.iter().map(|e| e.uv_points.len()).sum();
     let hole_points: usize = input
         .holes

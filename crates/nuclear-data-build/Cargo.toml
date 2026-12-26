@@ -42,7 +42,6 @@ yani = { path = "../yani" }
 yamc-element = { path = "../yamc-element", features = ["arrow"] }
 # The reactions subsection's parents, which the branching is scoped to, and
 # decoding every chain table in the gate.
-arrow-array = "60"
 arrow-ipc = { version = "60", features = ["lz4"] }
 nuclear-data-schema = { path = "../nuclear-data-schema" }
 serde_json = "1.0"

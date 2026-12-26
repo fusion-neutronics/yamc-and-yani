@@ -15,26 +15,6 @@
 mod cpu_gpu_elastic_parity;
 #[path = "cpu_gpu_secondary_parity.rs"]
 mod cpu_gpu_secondary_parity;
-#[path = "gpu_atomic_relaxation.rs"]
-mod gpu_atomic_relaxation;
-#[path = "gpu_compton_doppler.rs"]
-mod gpu_compton_doppler;
-#[path = "gpu_compton_scatter.rs"]
-mod gpu_compton_scatter;
-#[path = "gpu_incoherent_sf.rs"]
-mod gpu_incoherent_sf;
-#[path = "gpu_pe_subshell.rs"]
-mod gpu_pe_subshell;
-#[path = "gpu_photon_element_select.rs"]
-mod gpu_photon_element_select;
-#[path = "gpu_photon_select.rs"]
-mod gpu_photon_select;
-#[path = "gpu_rayleigh.rs"]
-mod gpu_rayleigh;
-#[path = "gpu_rotate_mu_phi.rs"]
-mod gpu_rotate_mu_phi;
-#[path = "gpu_sauter_direction.rs"]
-mod gpu_sauter_direction;
 #[path = "inelastic_flat_cache_parity.rs"]
 mod inelastic_flat_cache_parity;
 #[path = "photon_dominant_element.rs"]

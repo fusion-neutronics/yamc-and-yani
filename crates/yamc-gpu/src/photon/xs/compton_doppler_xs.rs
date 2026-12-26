@@ -15,7 +15,7 @@
 //! Scope of this module: data plumbing + dominant-element extraction
 //! (parallel pattern to the Rayleigh form-factor in `photon_xs.rs`).
 //! The Doppler sampler that consumes this data is
-//! `crate::common::probes::compton_doppler`.
+//! `crate::photon::sampling::compton_doppler`.
 
 use std::sync::Arc;
 

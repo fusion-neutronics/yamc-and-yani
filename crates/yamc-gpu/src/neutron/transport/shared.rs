@@ -1,10 +1,7 @@
 //! Shared CPU mirror of the multi-cell transport kernel.
 //!
-//! Both [`super::cpu`] (sequential) and [`super::cpu_rayon`]
-//! (rayon-parallel) call into [`transport_one_particle`] for the
-//! per-particle physics. The two drivers differ only in how they
-//! iterate particles and allocate/reduce the tally accumulator --
-//! the algorithm itself (PCG-32 RNG sequence, linear cell scan,
+//! [`super::cpu`] calls [`transport_one_particle`] for each particle and sums
+//! what they tally -- the algorithm itself (PCG-32 RNG sequence, linear cell scan,
 //! XS lookup, Marsaglia rejection, fixed-point u64 tally
 //! accumulation) lives here, in one place, so the
 //! `cpu_gpu_equivalence_*` tests stay bit-for-bit green.
@@ -25,7 +22,7 @@ use super::{
     NUC_YIELD_COLS, NUC_YIELD_NU_BAR, PERMT_META_COLS, REGION_CROSS_EPS,
 };
 use crate::common::geometry::bvh_cell_finding::bvh_find_cell_at_point;
-use crate::common::geometry::cell_finding::CELL_NOT_FOUND;
+use crate::common::geometry::bvh_cell_finding::CELL_NOT_FOUND;
 use crate::common::geometry::surface_distance::{
     cone_smallest_positive_cpu, quadric_smallest_positive_cpu, torus_smallest_positive_cpu,
 };
@@ -112,8 +109,8 @@ pub const PEND_SLOTS_U32: u32 = PEND_SLOTS as u32;
 /// All immutable buffers and scalars the per-particle transport
 /// function reads. Built once per launch by the driver and passed
 /// by reference into [`transport_one_particle`]. The fields mirror
-/// the slice arguments of the public `run_multi_cell_transport_cpu*`
-/// functions one-for-one -- see those docs for the meaning of each
+/// the slice arguments of the public `run_multi_cell_transport_cpu`
+/// function one-for-one -- see those docs for the meaning of each
 /// buffer.
 #[allow(missing_docs)]
 pub(super) struct TransportInputs<'a> {

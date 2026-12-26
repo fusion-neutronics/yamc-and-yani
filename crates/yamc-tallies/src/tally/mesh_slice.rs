@@ -352,3 +352,94 @@ impl Tally {
         Ok(result)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::filter::{mesh::MeshFilter, Filter};
+    use crate::mesh::RegularRectangularMesh;
+    use crate::welford::{packed_row, AggMoments, ScorePdf, WelfordTallyStats};
+    use crate::{EnergyFilter, FluxScore, Score, Tally};
+
+    /// Two energy bins by two voxels, finalized from the given histories, each
+    /// `[(e0, v0), (e0, v1), (e1, v0), (e1, v1)]`.
+    fn tally(histories: &[[f64; 4]]) -> Tally {
+        let mut tally = Tally::new();
+        tally.scores = vec![Score::Flux(FluxScore)];
+        tally.filters = vec![
+            Filter::Energy(EnergyFilter::new(vec![0.0, 1.0, 2.0])),
+            Filter::Mesh(MeshFilter::new(RegularRectangularMesh::new(
+                [0.0; 3],
+                [2.0, 1.0, 1.0],
+                [2, 1, 1],
+            ))),
+        ];
+        assert_eq!(tally.num_bins(), 4);
+        let n = histories.len() as f64;
+        let mean: Vec<f64> = (0..4)
+            .map(|i| histories.iter().map(|h| h[i]).sum::<f64>() / n)
+            .collect();
+        let m2 = (0..4)
+            .map(|i| histories.iter().map(|h| (h[i] - mean[i]).powi(2)).sum())
+            .collect();
+        let mut products = vec![0.0; packed_row(4, 4)];
+        for h in histories {
+            for i in 0..4 {
+                for j in i..4 {
+                    products[packed_row(i, 4) + j - i] += h[i] * h[j];
+                }
+            }
+        }
+        tally.install_finalized(WelfordTallyStats {
+            mean,
+            m2,
+            m3: Vec::new(),
+            m4: Vec::new(),
+            n_histories: histories.len() as u64,
+            agg: AggMoments::ZERO,
+            score_pdf: ScorePdf::default(),
+            comoment: Some(products),
+            replicas: None,
+        });
+        tally
+    }
+
+    /// The standard error of a voxel's sum over energy is that of the
+    /// per-history sums, so correlated bins do not add in quadrature.
+    #[test]
+    fn the_error_of_a_sum_over_energy_counts_the_correlation() {
+        // Voxel 0: the bins move together. Voxel 1: they cancel exactly.
+        let histories = [
+            [1.0, 1.0, 2.0, 3.0],
+            [2.0, 3.0, 4.0, 1.0],
+            [4.0, 2.0, 5.0, 2.0],
+        ];
+        let tally = tally(&histories);
+        let (std, rel) = tally.mesh_sum_errors(None, 0, None, None).unwrap();
+        let sums = [3.0, 6.0, 9.0];
+        let mean = 6.0;
+        let m2: f64 = sums.iter().map(|s: &f64| (s - mean).powi(2)).sum();
+        let want = (m2 / (2.0 * 3.0)).sqrt();
+        assert!((std[0] - want).abs() < 1e-12, "{std:?}");
+        assert!((rel[0] - want / mean).abs() < 1e-12);
+        assert!(std[1] < 1e-7, "{std:?}");
+
+        // The slice with every energy bin summed shows the same numbers.
+        let slice = tally
+            .extract_mesh_slice("xy", None, 0, None, "standard_deviation")
+            .unwrap();
+        assert_eq!(slice, vec![std]);
+        // One bin alone has its own error.
+        let (one, _) = tally.mesh_sum_errors(None, 0, None, Some(1)).unwrap();
+        let direct = tally
+            .extract_mesh_slice("xy", None, 0, Some(1), "standard_deviation")
+            .unwrap();
+        assert!((one[0] - direct[0][0]).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_sum_that_cannot_have_an_error_says_so() {
+        let one_history = tally(&[[1.0; 4]]);
+        let error = one_history.mesh_sum_errors(None, 0, None, None);
+        assert!(error.unwrap_err().contains("two histories"));
+    }
+}

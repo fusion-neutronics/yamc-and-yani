@@ -1,7 +1,7 @@
 //! Photoelectron emission direction.
 //!
 //! Split out of the CPU photoelectric branch so the GPU kernel's `#[cube]`
-//! copy (`yamc_gpu::common::probes::sauter_direction`) is tested against the
+//! copy (`yamc_gpu::photon::sampling::sauter_direction`) is tested against the
 //! exact sampler the CPU transport runs. Keep the two in lock-step, the same
 //! arrangement `sample_ttb_photon_energy` uses for the TTB inverse CDF.
 

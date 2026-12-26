@@ -1,10 +1,10 @@
 //! `TransmutationResults`: the per-timestep inventories a transmutation
 //! produces, whether it was driven by transport or by a supplied spectrum.
 
+use crate::stub::{gen_stub_pyclass, gen_stub_pymethods};
 use pyo3::exceptions::{PyIndexError, PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
-use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use std::collections::{BTreeMap, HashMap};
 use yamc_nuclide::config::ChainUse;
 use yani_transmute::{Estimate, LineEstimate, TransmutationResults};

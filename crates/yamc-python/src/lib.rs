@@ -16,7 +16,7 @@
 use pyo3::prelude::*;
 use pyo3::pymodule;
 use pyo3::wrap_pyfunction;
-use pyo3_stub_gen::derive::gen_stub_pyfunction;
+use yani_python::stub::gen_stub_pyfunction;
 
 pub mod geometry;
 pub mod hdf5_writer;
@@ -40,6 +40,7 @@ pub mod variance_reduction;
 /// `define_stub_info_gatherer!`. Defining this in the lib (and calling it from
 /// the bin) also forces the rlib, and thus the `inventory`-registered stub
 /// metadata, to be linked.
+#[cfg(feature = "stub-gen")]
 pub fn gen_stub_info() -> pyo3_stub_gen::Result<pyo3_stub_gen::StubInfo> {
     let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = crate_dir

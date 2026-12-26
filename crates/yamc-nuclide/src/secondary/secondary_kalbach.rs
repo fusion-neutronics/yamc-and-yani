@@ -33,19 +33,7 @@ pub struct KMTable {
 impl KMTable {
     /// Normalize the PDF and CDF by the integral (last CDF value).
     pub fn normalize(&mut self) {
-        if self.c.is_empty() || self.c.len() < 2 {
-            return;
-        }
-        let integral = *self.c.last().unwrap();
-        if integral <= 0.0 || (integral - 1.0).abs() < 1e-14 {
-            return;
-        }
-        for p_val in &mut self.p {
-            *p_val /= integral;
-        }
-        for c_val in &mut self.c {
-            *c_val /= integral;
-        }
+        crate::reaction_product::tabulated::normalize_table(&mut self.p, &mut self.c);
     }
 }
 
