@@ -25,9 +25,12 @@ pip install yani
 
     It is the same Rust solver compiled to WebAssembly, against the same
     continuous-energy cross sections, so it answers what the wheel answers
-    rather than a reduced version of it. The solve runs on your machine and
-    nothing is uploaded. The page will write your setup out as a Python script
-    when you want to carry it over here.
+    rather than a reduced version of it. The page will write your setup out as a
+    Python script when you want to carry it over here.
+
+    The solve runs on your own computer, inside the browser tab, not on a
+    server. Your inputs and results are never sent anywhere; the page only
+    downloads yani itself and the nuclear data the solve needs.
 
 YANI's priorities are:
 

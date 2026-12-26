@@ -16,9 +16,14 @@ Nuclide Inventory) is the inventory solver behind YAMC's transmutation, also ava
     [**yamc online**](https://fusion-energy.github.io/yamc-and-yani/yamc-online/)
     runs yamc in your browser: pick an example, edit it and run it. It is the
     same API as `pip install yamc` and the same Rust transport engine compiled
-    to WebAssembly, and nothing is uploaded. [Run in your browser](gallery/online.md)
-    lists the examples, and buttons through these docs open the one that goes
-    with the page.
+    to WebAssembly.
+
+    The simulation runs on your own computer, inside the browser tab, not on a
+    server. Your script, model and results are never sent anywhere; the page
+    only downloads yamc itself and the nuclear data your materials need.
+
+    [Run in your browser](gallery/online.md) lists the examples, and buttons
+    through these docs open the one that goes with the page.
 
 YAMC's priorities are:
 
@@ -46,8 +51,9 @@ The sections below are in the same order as the menu.
       [configuring and inspecting cross sections](nuclear_data.md)
     - Building a model: [materials](materials.md), [geometry](geometry.md), [sources](sources.md),
       [tallies](tallies.md), [models](models.md) and [weight windows](weight_windows.md)
-    - Running it: [transport](simulate_transport.md), [transmutation](simulate_transmutation.md)
-      and [shutdown dose](simulate_decay_photons.md)
+    - Running it: [neutron and prompt photon transport](simulate_transport.md),
+      [transmutation](simulate_transmutation.md) and
+      [decay photon transport](simulate_decay_photons.md) for shutdown dose rates
     - [Results](results.md): statistics, units, plotting and export
     - Galleries, each feature's variety in pictures: [nuclear data](gallery/nuclear_data.md),
       [materials](gallery/materials.md), [geometry](gallery/geometry.md),

@@ -8,10 +8,10 @@ transmutation and activation, decay photon sources. The API is the one
 `pip install yamc` gives you, so a script that runs here runs locally, and
 **Download .py** saves it.
 
-Nothing is installed and nothing is uploaded. Python and yamc run in your
-browser through [Pyodide](https://pyodide.org), and the only data fetched is the
-nuclear data for the nuclides your materials name, the first time a run needs
-them.
+Nothing is installed. Python and yamc run on your own computer, inside the
+browser tab, through [Pyodide](https://pyodide.org), not on a server. Your script,
+model and results are never sent anywhere; the page only downloads Python, yamc
+and the nuclear data for the nuclides a run needs, the first time it needs them.
 
 ## Using it
 

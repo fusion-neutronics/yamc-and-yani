@@ -10,7 +10,9 @@ shutdown dose rates out.
 
 The browser version needs no install and no account. It is the same Rust
 transport engine compiled to WebAssembly, against the same continuous-energy
-data. The simulation runs on your machine; nothing is uploaded.
+data. The simulation runs on your own computer, inside the browser tab, not on a
+server: your model and results are never sent anywhere, and the page only
+downloads yamc itself and the nuclear data your materials need.
 
 ```bash
 pip install yamc

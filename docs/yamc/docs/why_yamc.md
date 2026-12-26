@@ -6,8 +6,9 @@ the things it does well.
 ## Easy
 
 [YAMC online](https://fusion-energy.github.io/yamc-and-yani/yamc-online/) runs the same
-transport engine in your browser, on your own machine, with no account and no
-upload, so a first run needs nothing installed.
+transport engine in your browser, so a first run needs no install and no account.
+The simulation runs on your own computer, not on a server, and your model and
+results are never sent anywhere.
 
 `pip install yamc` on Linux, macOS or Windows, on x86 or ARM. The solver is a
 Rust core shipped inside the wheel behind thin

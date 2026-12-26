@@ -14,7 +14,9 @@ can be checked against regulatory clearance and disposal limits.
 The browser version needs no install and no account. It is the same Rust solver
 compiled to WebAssembly, against the same continuous-energy data, so it answers
 what the wheel answers rather than a reduced version of it. The solve runs on
-your machine; nothing is uploaded.
+your own computer, inside the browser tab, not on a server: your inputs and
+results are never sent anywhere, and the page only downloads yani itself and the
+nuclear data the solve needs.
 
 ```bash
 pip install yani
