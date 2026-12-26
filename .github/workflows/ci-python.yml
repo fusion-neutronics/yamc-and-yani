@@ -389,7 +389,7 @@ jobs:
           # `--out-name` is a wasm-pack flag and `--features` is not: anything
           # wasm-pack does not recognise is forwarded to `cargo build`, so with
           # the two in the other order cargo is handed `--out-name` and fails.
-          (cd crates/yamc && wasm-pack build --target web --out-name yamc_sim -- --features wasm)
+          (cd crates/yamc && wasm-pack build --target web --out-name yamc_sim -- --no-default-features --features arrow,wasm)
           # Keeps yamt's default features. `wasm` is not one of them, and
           # without it the crate has no #[wasm_bindgen] exports and wasm-pack
           # happily emits a 366-byte module that compiles into the viewer and

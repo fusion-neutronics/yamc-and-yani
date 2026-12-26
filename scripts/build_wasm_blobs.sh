@@ -33,7 +33,7 @@ echo "building yamc_sim (the transport blob Model.to_html embeds)"
 # `--out-name` is a wasm-pack flag and `--features` is not: anything wasm-pack
 # does not recognise goes to `cargo build`, so reversing these hands cargo an
 # `--out-name` it does not have and the build fails.
-(cd crates/yamc && wasm-pack build --target web --out-name yamc_sim -- --features wasm)
+(cd crates/yamc && wasm-pack build --target web --out-name yamc_sim -- --no-default-features --features arrow,wasm)
 
 echo "building yamt (the engine a mesh geometry plot is re-sliced with)"
 # Keeps yamt's default features. `wasm` is not one of them, and without it the

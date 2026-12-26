@@ -643,7 +643,7 @@ Two `.wasm` and `.js` pairs live under
 
 | files | built from |
 | --- | --- |
-| `yamc_sim_bg.wasm`, `yamc_sim.js` | `crates/yamc`, `--out-name yamc_sim`, `--features wasm` |
+| `yamc_sim_bg.wasm`, `yamc_sim.js` | `crates/yamc`, `--out-name yamc_sim`, `--no-default-features --features arrow,wasm` (no `activation`: a page never runs a shutdown dose, a transmutation or data uncertainty) |
 | `yamt_bg.wasm`, `yamt.js` | `crates/yamt`, `--features wasm` |
 
 They are not committed. The `wasm-blobs` job in `ci-python.yml` builds them and
