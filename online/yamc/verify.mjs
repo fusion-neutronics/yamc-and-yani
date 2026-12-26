@@ -377,6 +377,14 @@ try {
   out = await runCode("import yamc\nyamc.MeshGeometry.from_step(b'not a STEP file', {})\n");
   check(out.includes("not an ISO-10303-21 file"), "mesh geometry reads STEP in the browser", out);
 
+  out = await runCode(
+    "import yamc\n" +
+    "sphere = yamc.Sphere(radius=1.0, boundary='vacuum')\n" +
+    "geometry = yamc.Geometry([yamc.Cell(region=sphere.below)])\n" +
+    "yamc.Model(geometry).to_html()\n",
+  );
+  check(out.includes("Model.to_html() is not available in the browser"), "to_html says it needs an installed yamc", out);
+
   out = await runCode("def f(:\n  pass\n");
   check(out.includes("SyntaxError"), "a syntax error is reported", out);
 

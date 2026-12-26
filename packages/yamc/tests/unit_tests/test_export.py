@@ -36,6 +36,15 @@ def _explicit_export_data_sources():
     yamc.photon_cross_section_data = "endf-b8.1"
 
 
+def test_export_in_a_browser_says_it_needs_an_installed_yamc(monkeypatch):
+    """Under Pyodide the engine is not in the wheel, and cannot be built."""
+    from yamc import _export
+
+    monkeypatch.setattr(_export.sys, "platform", "emscripten")
+    with pytest.raises(RuntimeError, match="not available in the browser"):
+        _li6_model().to_html()
+
+
 def test_export_requires_an_explicit_neutron_source(tmp_path):
     yamc.neutron_cross_section_data = None
     with pytest.raises(ValueError, match="neutron_cross_section_data"):
