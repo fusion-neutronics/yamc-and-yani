@@ -69,9 +69,23 @@ The sections below are in the same order as the menu.
 - [Method](method.md): the physics and numerics behind the code, from nuclear data, tracking and
   collisions through coupled neutron-photon transport, variance reduction, tallies and statistics
   to transmutation coupling, shutdown dose and nuclear-data uncertainty, with references
+- [Validation](validation.md): the benchmarks yamc is checked against, what each one tests, and
+  how to reproduce them
 - [Python API](api.md): the type-annotated reference, generated from the package's stubs
 - [Download as PDF](https://fusion-energy.github.io/yamc-and-yani/yamc/yamc-documentation.pdf):
   all of the above as one document
+
+## Verification and validation
+
+YAMC is compared with OpenMC on the same models and nuclear data, covering neutron, photon and
+decay photon transport and transmutation, and with measured leakage spectra from the OKTAVIAN
+spheres.
+
+- [Validation](validation.md): what is covered, how results are graded and what is not covered yet
+- [V&V site](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/):
+  browse and plot the results of each release
+- [V&V repository](https://github.com/fusion-energy/yamc-and-yani-verification-and-validation):
+  the benchmark models, reference results and grading
 
 ## Getting help
 

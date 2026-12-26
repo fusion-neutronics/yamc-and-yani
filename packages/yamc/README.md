@@ -6,6 +6,7 @@ shutdown dose rates out.
 
 [Try it online](https://fusion-energy.github.io/yamc-and-yani/yamc-online/) 🌐 |
 [Documentation](https://fusion-energy.github.io/yamc-and-yani/yamc/) 📝 |
+[Validation](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/) 📊 |
 [PyPI](https://pypi.org/project/yamc/) 🐍
 
 The browser version needs no install and no account. It is the same Rust
