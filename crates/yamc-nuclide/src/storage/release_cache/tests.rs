@@ -137,7 +137,7 @@ impl Origin {
             "schema_version": 1,
             "keyword": keyword,
             "release": release,
-            "format_version": 2,
+            "format_version": 3,
             "created": "2026-10-01T00:00:00Z",
             "files": entries,
         });
@@ -146,7 +146,7 @@ impl Origin {
         }
         let manifest = serde_json::to_vec(&manifest).unwrap();
         self.put(&format!("{keyword}/{release}/manifest.json"), &manifest);
-        self.point(keyword, release, &manifest, 2);
+        self.point(keyword, release, &manifest, 3);
     }
 
     fn point(&self, keyword: &str, release: &str, manifest: &[u8], format_version: u32) {
@@ -561,7 +561,7 @@ fn a_transfer_cut_short_is_retried() {
 fn a_manifest_that_does_not_match_its_pointer_is_refused() {
     let origin = Origin::start();
     publish(&origin, "2026-10-01", &["Fe56"], &[]);
-    origin.point("endf-b8.1", "2026-10-01", b"some other manifest", 2);
+    origin.point("endf-b8.1", "2026-10-01", b"some other manifest", 3);
     let root = Scratch::new("manifest-hash");
     let err = fetch(&registry(&origin.url, &root), "Fe56").unwrap_err();
     assert!(err.contains("manifest"), "{err}");
@@ -580,7 +580,7 @@ fn a_format_this_build_cannot_read_is_refused_before_any_download() {
         .get("endf-b8.1/2027-01-01/manifest.json")
         .cloned()
         .unwrap();
-    let newer = crate::storage::release::SUPPORTED_FORMAT_VERSIONS.end() + 1;
+    let newer = nuclear_data_schema::FORMAT_VERSION + 1;
     origin.point("endf-b8.1", "2027-01-01", &manifest, newer);
     let root = Scratch::new("format");
     let err = fetch(&registry(&origin.url, &root), "Fe56").unwrap_err();
@@ -1378,7 +1378,7 @@ fn indexed_nuclide(name: &str, hashed: bool) -> Vec<(String, Vec<u8>)> {
         );
     }
     let version = serde_json::json!({
-        "format_version": 2,
+        "format_version": 3,
         "reaction_ranges": reaction_index.to_json(),
         "energy_ranges": energy_index.to_json(),
     });
@@ -2029,7 +2029,7 @@ fn publish_thermal(origin: &Origin, release: &str, name: &str) {
         files.push((format!("{dir}/{section}"), bytes));
     }
     let version = serde_json::json!({
-        "format_version": 2,
+        "format_version": 3,
         "particle": "thermal",
         "temperature_ranges": ranges,
     });

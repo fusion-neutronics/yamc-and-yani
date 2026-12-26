@@ -30,7 +30,7 @@ import {
   COALESCE_GAP, assembleNuclideData, energyRanges, kelvin, nearestTemperature, planEnergyFetch,
   planFetch, planNuclide, publishedTemperatures, rangeHeader, reactionRanges, spliceStream,
   checkFile, checkParts, latestUrl, parseLatest, parseManifest, sha256Hex, POINTER_WINDOW_SECONDS,
-  SUPPORTED_FORMAT_VERSIONS,
+  FORMAT_VERSION,
   wantedParts,
 } from "./src/ranges.js";
 import { SCENARIOS, UNIT_SECONDS, formatDuration, scenarioSchedule, scheduleFluence } from "./src/schedules.js";
@@ -125,13 +125,13 @@ async function fixtureBody(url) {
   const [, keyword, rest] = m;
   const { bodies, listed } = await fixtureFiles();
   const manifest = Buffer.from(JSON.stringify({
-    schema: "yamc-data-manifest", keyword, release: FIXTURE_RELEASE, format_version: 2, files: listed,
+    schema: "yamc-data-manifest", keyword, release: FIXTURE_RELEASE, format_version: 3, files: listed,
   }));
   if (rest === "latest.json") {
     return {
       path: `${keyword}/latest.json`,
       body: Buffer.from(JSON.stringify({
-        schema: "yamc-data-latest", keyword, release: FIXTURE_RELEASE, format_version: 2,
+        schema: "yamc-data-latest", keyword, release: FIXTURE_RELEASE, format_version: 3,
         manifest: `${FIXTURE_RELEASE}/manifest.json`, manifest_bytes: manifest.length,
         manifest_sha256: await sha256Hex(manifest),
       })),
@@ -1081,17 +1081,17 @@ async function checkHashes() {
 
   // The release pointer and manifest, the way the origin publishes them.
   const manifestBytes = new TextEncoder().encode(JSON.stringify({
-    keyword: "endf-b8.1", release: "r1", format_version: 2,
+    keyword: "endf-b8.1", release: "r1", format_version: 3,
     files: [{ path: "neutron/Fe56.arrow/reactions.arrow", bytes: file.length, sha256: await sha256Hex(file) }],
   }));
   const pointer = {
-    keyword: "endf-b8.1", release: "r1", format_version: 2, manifest: "r1/manifest.json",
+    keyword: "endf-b8.1", release: "r1", format_version: 3, manifest: "r1/manifest.json",
     manifest_bytes: manifestBytes.length, manifest_sha256: await sha256Hex(manifestBytes),
   };
   const latest = parseLatest(JSON.stringify(pointer), "endf-b8.1");
   eq(latest.release, "r1", "latest.json is read for its release");
   threw("a release in a format this solver does not read",
-    () => parseLatest(JSON.stringify({ ...pointer, format_version: Math.max(...SUPPORTED_FORMAT_VERSIONS) + 1 }), "endf-b8.1"));
+    () => parseLatest(JSON.stringify({ ...pointer, format_version: FORMAT_VERSION + 1 }), "endf-b8.1"));
   threw("a latest.json without a manifest", () => parseLatest(JSON.stringify({ ...pointer, manifest: undefined }), "endf-b8.1"));
   const files = await parseManifest(manifestBytes, latest, "endf-b8.1");
   eq(files.get("neutron/Fe56.arrow/reactions.arrow").bytes, file.length, "the manifest is indexed by path");

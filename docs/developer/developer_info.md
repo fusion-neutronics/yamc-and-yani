@@ -742,8 +742,8 @@ tag names no project, or if a version is already on PyPI. A manual
 `workflow_dispatch` publish must give the version in its `yamc_version` /
 `yani_version` input, so the placeholder cannot be published.
 
-If a release changes the published data format (`SUPPORTED_FORMAT_VERSIONS`, or
-`crates/nuclear-data-schema/src/`), release both `yamc` and `yani`.
+If a release changes the published data format (`FORMAT_VERSION`, or anything else
+in `crates/nuclear-data-schema/src/`), release both `yamc` and `yani`.
 
 ### Before tagging a yamc release
 
@@ -867,11 +867,8 @@ library's current published release, once per process:
 
 1. `https://yamc-data.xsplot.com/<keyword>/latest.json` names the release, its
    `format_version`, and its manifest with the manifest's size and sha256. A
-   build reads the `format_version`s in
-   `yamc_nuclide::storage::release::SUPPORTED_FORMAT_VERSIONS` and refuses any
-   other with a message saying to upgrade. The converters stamp
-   `nuclear_data_schema::FORMAT_VERSION`, and that range must end at it
-   (checked at compile time). A data fix that keeps the format
+   build reads only `nuclear_data_schema::FORMAT_VERSION`, the one its
+   converters stamp, and refuses any other. A data fix that keeps the format
    needs no yamc release. The pointer is asked for with a query naming the
    one-hour window the request is made in,
    `latest.json?release-check=<unix seconds / 3600, rounded down>`, by the

@@ -25,7 +25,8 @@
 //! else plainly.
 //!
 //! This module is the one place that knows the shape of `latest.json` and
-//! `manifest.json`, and which `format_version`s this build reads. Parsing and
+//! `manifest.json`. A build reads the one `format_version` its converters write
+//! ([`nuclear_data_schema::FORMAT_VERSION`]) and refuses every other. Parsing and
 //! checking them does no I/O, so the native downloader in [`super::url_cache`]
 //! and the browser fetcher in `yamc::wasm` share it. The rest works on a
 //! release folder on disk: [`write_manifest`] describes one, so a library
@@ -34,39 +35,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{ErrorKind, Read, Write};
-use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use nuclear_data_schema::FORMAT_VERSION;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-
-/// The `format_version`s of published data this build reads.
-///
-/// A release whose `format_version` falls outside this range is refused before
-/// any of its files are fetched. Widen it when the reader learns a new format;
-/// a data fix that keeps the format needs no change here, and no yamc release.
-///
-/// Format 2 put the union energy grids in `energy.arrow` and one record batch
-/// per (MT, temperature) in `reactions.arrow`. Format 3, the current one, keeps
-/// that layout and changes only a transmutation chain's `branching.arrow`,
-/// which writes every excited level as evaluated, with the `match_half_life` a
-/// run places it by. A format 2 release is still read: its nuclide folders and
-/// the rest of its chain are format 3's, and its `branching.arrow`, which
-/// lacks the column, is refused when read, with the advice to fetch the
-/// library again.
-///
-/// The range ends at [`nuclear_data_schema::FORMAT_VERSION`], the format the
-/// converters write, and the assertion below holds it there: a build reads
-/// what it writes and nothing newer. How far back it reaches is a separate
-/// decision.
-pub const SUPPORTED_FORMAT_VERSIONS: RangeInclusive<u32> = 2..=3;
-
-const _: () = assert!(
-    *SUPPORTED_FORMAT_VERSIONS.start() <= nuclear_data_schema::FORMAT_VERSION
-        && *SUPPORTED_FORMAT_VERSIONS.end() == nuclear_data_schema::FORMAT_VERSION,
-    "SUPPORTED_FORMAT_VERSIONS must end at nuclear_data_schema::FORMAT_VERSION"
-);
 
 /// The pointer object under `<origin>/<keyword>/`.
 pub const LATEST: &str = "latest.json";
@@ -496,33 +470,19 @@ pub fn check_format_version(
     release: &str,
     format_version: u32,
 ) -> Result<(), String> {
-    if SUPPORTED_FORMAT_VERSIONS.contains(&format_version) {
+    if format_version == FORMAT_VERSION {
         return Ok(());
     }
-    let advice = if format_version > *SUPPORTED_FORMAT_VERSIONS.end() {
+    let advice = if format_version > FORMAT_VERSION {
         "Upgrade yamc / yani to a release that reads it"
     } else {
         "This build no longer reads that format; use an older yamc release"
     };
     Err(format!(
         "'{keyword}' release {release} is published in data format_version {format_version}, \
-         and this build of yamc reads format_version {}. {advice}, or point the data \
-         source at a local directory holding a library this build reads.",
-        readable_formats()
+         and this build of yamc reads format_version {FORMAT_VERSION}. {advice}, or point \
+         the data source at a local directory holding a library this build reads."
     ))
-}
-
-/// The [`SUPPORTED_FORMAT_VERSIONS`] as a message says them: `2`, or `2 to 3`.
-fn readable_formats() -> String {
-    let (lo, hi) = (
-        SUPPORTED_FORMAT_VERSIONS.start(),
-        SUPPORTED_FORMAT_VERSIONS.end(),
-    );
-    if lo == hi {
-        format!("{lo}")
-    } else {
-        format!("{lo} to {hi}")
-    }
 }
 
 /// Parse `latest.json` and check its format and fields.
@@ -745,11 +705,10 @@ pub fn write_manifest_carrying(
         ));
     }
     check_release_id(release)?;
-    if !SUPPORTED_FORMAT_VERSIONS.contains(&format_version) {
+    if format_version != FORMAT_VERSION {
         return Err(format!(
-            "format_version {format_version} is not one this build reads (it reads {}), \
-             so it writes no release in it",
-            readable_formats()
+            "format_version {format_version} is not the one this build reads ({FORMAT_VERSION}), \
+             so it writes no release in it"
         ));
     }
     let created = utc_timestamp(created)?;
@@ -1294,7 +1253,7 @@ mod tests {
     fn pointer_for(release: &str, bytes: &[u8]) -> LatestPointer {
         LatestPointer {
             release: release.into(),
-            format_version: 2,
+            format_version: 3,
             manifest: format!("{release}/manifest.json"),
             manifest_sha256: sha256_hex(bytes),
             manifest_bytes: bytes.len() as u64,
@@ -1365,7 +1324,7 @@ mod tests {
 
     #[test]
     fn a_manifest_matching_its_pointer_parses_and_indexes() {
-        let bytes = manifest_json("endf-b8.1", "2026-10-01", 2);
+        let bytes = manifest_json("endf-b8.1", "2026-10-01", 3);
         let release = parse_manifest(
             "endf-b8.1",
             &bytes,
@@ -1398,7 +1357,7 @@ mod tests {
         r#""sha256":"1245da86f7b99438ba860630a210b18277f3e0c6a81d96fc9457f12caa1711a9"},"#,
         r#"{"bytes":21052,"path":"transmutation/decay.arrow/provenance.json","#,
         r#""sha256":"43184e3209f2c49cb8ef41133701b83802d5044385cfb57ad5cdb3d4d28f7988"}],"#,
-        r#""format_version":2,"keyword":"endf-b8.1","particles":["neutron","photon"],"#,
+        r#""format_version":3,"keyword":"endf-b8.1","particles":["neutron","photon"],"#,
         r#""provenance":{"scripts_commit":"4fe9688493aefeb75c1a3a5d714c9f5b0a4c8439"},"#,
         r#""release":"2026-10-12.1","schema":"yamc-data-manifest","schema_version":1,"#,
         r#""total_bytes":5994239038}"#,
@@ -1426,7 +1385,7 @@ mod tests {
     #[test]
     fn a_data_release_recorded_before_converters_still_loads() {
         let saved =
-            r#"{"release":"2026-10-01","manifest_sha256":"ab","format_version":2,"offline":false}"#;
+            r#"{"release":"2026-10-01","manifest_sha256":"ab","format_version":3,"offline":false}"#;
         let record: DataRelease = serde_json::from_str(saved).unwrap();
         assert_eq!(record.release, "2026-10-01");
         assert!(record.converters.is_empty());
@@ -1446,7 +1405,7 @@ mod tests {
         let bytes = serde_json::to_vec(&serde_json::json!({
             "keyword": "endf-b8.1",
             "release": "2026-10-01",
-            "format_version": 2,
+            "format_version": 3,
             "converter_versions": ["yamc-convert 0.1.0"],
             "files": [],
         }))
@@ -1457,7 +1416,7 @@ mod tests {
 
     #[test]
     fn a_manifest_whose_hash_differs_from_the_pointer_is_refused() {
-        let bytes = manifest_json("endf-b8.1", "2026-10-01", 2);
+        let bytes = manifest_json("endf-b8.1", "2026-10-01", 3);
         let mut pointer = pointer_for("2026-10-01", &bytes);
         pointer.manifest_sha256 = sha256_hex(b"something else");
         let err = parse_manifest("endf-b8.1", &bytes, Some(&pointer)).unwrap_err();
@@ -1467,7 +1426,7 @@ mod tests {
 
     #[test]
     fn a_manifest_for_another_release_is_refused() {
-        let bytes = manifest_json("endf-b8.1", "2026-09-18", 2);
+        let bytes = manifest_json("endf-b8.1", "2026-09-18", 3);
         let err = parse_manifest(
             "endf-b8.1",
             &bytes,
@@ -1478,7 +1437,7 @@ mod tests {
     }
 
     #[test]
-    fn a_format_outside_the_range_is_refused_with_advice() {
+    fn another_format_is_refused_with_advice() {
         let err = check_format_version("endf-b8.1", "2027-01-01", 99).unwrap_err();
         assert!(err.contains("format_version 99"), "{err}");
         assert!(err.contains("Upgrade"), "{err}");
@@ -1491,12 +1450,14 @@ mod tests {
         assert!(err.contains("no longer reads"), "{err}");
     }
 
-    /// A release in the format the converters write is read, and the next
-    /// format is refused with the advice to upgrade.
+    /// Only the format the converters write is read: the one before it is
+    /// refused, and the next is refused with the advice to upgrade.
     #[test]
-    fn the_format_the_converters_write_is_the_newest_this_build_reads() {
+    fn only_the_format_the_converters_write_is_read() {
         let written = nuclear_data_schema::FORMAT_VERSION;
         assert!(check_format_version("endf-b8.1", "2026-10-01", written).is_ok());
+        let err = check_format_version("endf-b8.1", "2026-10-01", written - 1).unwrap_err();
+        assert!(err.contains("no longer reads"), "{err}");
         let err = check_format_version("endf-b8.1", "2027-01-01", written + 1).unwrap_err();
         assert!(err.contains("Upgrade"), "{err}");
     }
@@ -1508,7 +1469,7 @@ mod tests {
         }
         assert!(safe_relative_path("neutron/Fe56.arrow/version.json"));
         let pointer = serde_json::json!({
-            "release": "../../home", "format_version": 2,
+            "release": "../../home", "format_version": 3,
             "manifest": "x/manifest.json", "manifest_sha256": "00", "manifest_bytes": 1
         });
         assert!(parse_latest("endf-b8.1", pointer.to_string().as_bytes()).is_err());
@@ -1551,7 +1512,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("neutron/Fe56.arrow")).unwrap();
         std::fs::write(dir.join("neutron/Fe56.arrow/version.json"), b"abc").unwrap();
-        let bytes = manifest_json("endf-b8.1", "2026-10-01", 2);
+        let bytes = manifest_json("endf-b8.1", "2026-10-01", 3);
         let manifest = parse_manifest("endf-b8.1", &bytes, None).unwrap().manifest;
         assert!(check_sizes(&dir, &manifest, "neutron/Fe56.arrow").is_ok());
         // Absent files are fine: Li6 was never downloaded.
@@ -1570,7 +1531,7 @@ mod tests {
     #[test]
     fn a_local_release_manifest_parses_with_its_own_keyword() {
         let path = std::path::Path::new("/data/jeff-4.0/manifest.json");
-        let bytes = manifest_json("jeff-4.0", "2026-10-01", 2);
+        let bytes = manifest_json("jeff-4.0", "2026-10-01", 3);
         let release = parse_local_manifest(path, &bytes)
             .unwrap()
             .expect("a release manifest");
@@ -1585,7 +1546,7 @@ mod tests {
     #[test]
     fn a_chain_manifest_is_not_a_release_manifest() {
         let path = std::path::Path::new("/data/chain/manifest.json");
-        let chain = br#"{"format_version": 2, "library": "endf-b8.1", "subsections": {"decay": {"path": "decay"}}}"#;
+        let chain = br#"{"format_version": 3, "library": "endf-b8.1", "subsections": {"decay": {"path": "decay"}}}"#;
         assert!(parse_local_manifest(path, chain).unwrap().is_none());
         let err = parse_local_manifest(path, b"{\"files\": [").unwrap_err();
         assert!(
@@ -1610,13 +1571,13 @@ mod tests {
             "{err}"
         );
         let escaping = serde_json::to_vec(&serde_json::json!({
-            "keyword": "endf-b8.1", "release": "2026-10-01", "format_version": 2,
+            "keyword": "endf-b8.1", "release": "2026-10-01", "format_version": 3,
             "files": [{"path": "../outside", "bytes": 1, "sha256": "00"}],
         }))
         .unwrap();
         let err = parse_local_manifest(path, &escaping).unwrap_err();
         assert!(err.contains("not a path inside the release"), "{err}");
-        let unsafe_release = manifest_json("endf-b8.1", "..", 2);
+        let unsafe_release = manifest_json("endf-b8.1", "..", 3);
         assert!(parse_local_manifest(path, &unsafe_release).is_err());
     }
 
@@ -1638,7 +1599,7 @@ mod tests {
         assert!(bad.contains(&expected.sha256) && bad.contains(&sha256_hex(b"abd")));
     }
 
-    const VERSION: &[u8] = br#"{"format_version": 2, "data_version": "2026-10-01", "converter": "yamc-convert 0.1.0", "library": "endf-b8.1"}"#;
+    const VERSION: &[u8] = br#"{"format_version": 3, "data_version": "2026-10-01", "converter": "yamc-convert 0.1.0", "library": "endf-b8.1"}"#;
     const PROVENANCE: &[u8] =
         br#"{"converter": "yani-convert 0.1.0", "data_version": "2026-10-01"}"#;
 
@@ -1679,7 +1640,7 @@ mod tests {
         ("index.txt", b"Am242\nAm242_m1\nFe56\n"),
         (
             ".build/chain/manifest.json",
-            br#"{"format_version": 2, "library": "endf-b8.1", "converter": "yani-convert 0.1.0", "subsections": {}}"#,
+            br#"{"format_version": 3, "library": "endf-b8.1", "converter": "yani-convert 0.1.0", "subsections": {}}"#,
         ),
         (".build/state.json", b"{}"),
     ];
@@ -1711,29 +1672,29 @@ mod tests {
         r#"{"bytes":15,"path":"neutron/Am242.arrow/reactions.arrow","#,
         r#""sha256":"498dbbbb6a01f00bda9b016664aeaaa630dcafebf6f261811c596d0fd4fd3150"},"#,
         r#"{"bytes":110,"path":"neutron/Am242.arrow/version.json","#,
-        r#""sha256":"5e0bf0ddd43296f68efbdaf3e257951794932b20915a353d494f02eac890faab"},"#,
+        r#""sha256":"6914a11b46cc987656ef62ae19d803377fd310dc51a994945bca3862919319c3"},"#,
         r#"{"bytes":18,"path":"neutron/Am242_m1.arrow/reactions.arrow","#,
         r#""sha256":"3c1103f0d6ce0a5ebc677384a6367de35c491470f47cdec4eada8ac50392cfab"},"#,
         r#"{"bytes":110,"path":"neutron/Am242_m1.arrow/version.json","#,
-        r#""sha256":"5e0bf0ddd43296f68efbdaf3e257951794932b20915a353d494f02eac890faab"},"#,
+        r#""sha256":"6914a11b46cc987656ef62ae19d803377fd310dc51a994945bca3862919319c3"},"#,
         r#"{"bytes":12,"path":"neutron/Fe56.arrow/energy.arrow","#,
         r#""sha256":"4ead9a897a3066f53bcecc233c79d964f4734ccaa6e13f015761aa22c913a4d2"},"#,
         r#"{"bytes":0,"path":"neutron/Fe56.arrow/urr.arrow","#,
         r#""sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},"#,
         r#"{"bytes":110,"path":"neutron/Fe56.arrow/version.json","#,
-        r#""sha256":"5e0bf0ddd43296f68efbdaf3e257951794932b20915a353d494f02eac890faab"},"#,
+        r#""sha256":"6914a11b46cc987656ef62ae19d803377fd310dc51a994945bca3862919319c3"},"#,
         r#"{"bytes":13,"path":"neutron/index.json","#,
         r#""sha256":"2f0fd78a91263ee7352df687964d366f9e7323d54cb0412cb1c1d73afeb5bcf1"},"#,
         r#"{"bytes":10,"path":"photon/Fe.arrow/element.arrow","#,
         r#""sha256":"c3c5c3b22b99b16f258814f977bc9aa985dc26770fa73ae2ff520ba240b908bf"},"#,
         r#"{"bytes":110,"path":"photon/Fe.arrow/version.json","#,
-        r#""sha256":"5e0bf0ddd43296f68efbdaf3e257951794932b20915a353d494f02eac890faab"},"#,
+        r#""sha256":"6914a11b46cc987656ef62ae19d803377fd310dc51a994945bca3862919319c3"},"#,
         r#"{"bytes":33,"path":"photon/index.json","#,
         r#""sha256":"7d2e7c53f5f2e7d2c17e0285b8423bbb8b41ab7e6b0c98c3423a9f44088418f5"},"#,
         r#"{"bytes":16,"path":"photonuclear/Be9.arrow/reactions.arrow","#,
         r#""sha256":"35802f6feab4bdd7d73224fea1b0f6e8bb8fec66b50f3ee5a0fa0e4523a3e1ce"},"#,
         r#"{"bytes":110,"path":"photonuclear/Be9.arrow/version.json","#,
-        r#""sha256":"5e0bf0ddd43296f68efbdaf3e257951794932b20915a353d494f02eac890faab"},"#,
+        r#""sha256":"6914a11b46cc987656ef62ae19d803377fd310dc51a994945bca3862919319c3"},"#,
         r#"{"bytes":15,"path":"transmutation/branching.arrow/branching.arrow","#,
         r#""sha256":"3244041a18ca4dc04452ec06d60231ca305dbc62c5ca629f119af811e751085c"},"#,
         r#"{"bytes":65,"path":"transmutation/branching.arrow/provenance.json","#,
@@ -1742,7 +1703,7 @@ mod tests {
         r#""sha256":"eba3b096d5a1eb49549f9e6d217754eb5d3347e03beb4437dc2c179e5c04428f"},"#,
         r#"{"bytes":65,"path":"transmutation/decay.arrow/provenance.json","#,
         r#""sha256":"4cdcdb174399e4f183680b288c1eb49c99b95546d9e6954653477281f0a0eb05"}],"#,
-        r#""format_version":2,"keyword":"endf-b8.1","#,
+        r#""format_version":3,"keyword":"endf-b8.1","#,
         r#""particles":["neutron","photon","photonuclear"],"#,
         r#""provenance":{"scripts_commit":""},"release":"2026-10-01","#,
         r#""schema":"yamc-data-manifest","schema_version":1,"total_bytes":823}"#,
@@ -1773,7 +1734,7 @@ mod tests {
             dir,
             "endf-b8.1",
             "2026-10-01",
-            2,
+            3,
             created(),
             provenance.as_object().unwrap().clone(),
         )
@@ -1871,7 +1832,7 @@ mod tests {
             &dir,
             "jendl-5.0",
             "2026-11-08",
-            2,
+            3,
             created(),
             Default::default(),
         )
@@ -1921,7 +1882,7 @@ mod tests {
             &dir,
             "endf-b8.1",
             "2026-11-29",
-            2,
+            3,
             created(),
             Default::default(),
             &carried,
@@ -1958,7 +1919,7 @@ mod tests {
             &dir,
             "endf-b8.1",
             "2026-11-29",
-            2,
+            3,
             created(),
             Default::default(),
             &both,
@@ -1987,13 +1948,13 @@ mod tests {
             &dir,
             "irdff-ii",
             "2026-10-12.1",
-            2,
+            3,
             created(),
             Default::default(),
         )
         .unwrap();
         let manifest = &release.manifest;
-        assert_eq!(manifest.format_version, 2);
+        assert_eq!(manifest.format_version, 3);
         assert!(manifest.particles.is_empty());
         assert!(manifest.provenance.is_empty());
         assert_eq!(manifest.converters, ["yani-convert 0.1.0"]);
@@ -2089,26 +2050,26 @@ mod tests {
             "2026 10",
             "2026-10-01\n",
         ] {
-            let err = write("endf-b8.1", bad, 2).unwrap_err();
+            let err = write("endf-b8.1", bad, 3).unwrap_err();
             assert!(
                 err.contains("not a valid release identifier"),
                 "{bad:?}: {err}"
             );
         }
         for bad in ["", "..", "endf/b8.1"] {
-            let err = write(bad, "2026-10-01", 2).unwrap_err();
+            let err = write(bad, "2026-10-01", 3).unwrap_err();
             assert!(err.contains("cannot name a library"), "{bad:?}: {err}");
         }
         let err = write("endf-b8.1", "2026-10-01", 99).unwrap_err();
         assert!(
-            err.contains("format_version 99") && err.contains("it reads 2"),
+            err.contains("format_version 99") && err.contains("the one this build reads (3)"),
             "{err}"
         );
 
         // One folder in a format other than the release's.
         let fe56 = dir.join("neutron/Fe56.arrow/version.json");
         std::fs::write(&fe56, r#"{"format_version": 1}"#).unwrap();
-        let err = write("endf-b8.1", "2026-10-01", 2).unwrap_err();
+        let err = write("endf-b8.1", "2026-10-01", 3).unwrap_err();
         assert!(
             err.contains("Fe56.arrow") && err.contains("format_version 1"),
             "{err}"
@@ -2121,7 +2082,7 @@ mod tests {
         #[cfg(unix)]
         {
             std::fs::write(dir.join("photon/Fe.arrow/a:b"), "x").unwrap();
-            let err = write("endf-b8.1", "2026-10-01", 2).unwrap_err();
+            let err = write("endf-b8.1", "2026-10-01", 3).unwrap_err();
             assert!(err.contains("a:b"), "{err}");
             std::fs::remove_file(dir.join("photon/Fe.arrow/a:b")).unwrap();
         }
@@ -2135,7 +2096,7 @@ mod tests {
             &dir.join(".build"),
             "endf-b8.1",
             "2026-10-01",
-            2,
+            3,
             created(),
             Default::default(),
         )
@@ -2212,14 +2173,14 @@ mod tests {
         assert!(err.contains("is not a folder"), "{err}");
 
         // A converted chain's own manifest is not a release's.
-        let chain = r#"{"format_version": 2, "library": "endf-b8.1", "subsections": {}}"#;
+        let chain = r#"{"format_version": 3, "library": "endf-b8.1", "subsections": {}}"#;
         std::fs::write(dir.join(MANIFEST), chain).unwrap();
         let err = verify_folder(&dir).unwrap_err();
         assert!(err.contains("not a release manifest"), "{err}");
 
         std::fs::write(
             dir.join(MANIFEST),
-            manifest_json("endf-b8.1", "2026-10-01", 2),
+            manifest_json("endf-b8.1", "2026-10-01", 3),
         )
         .unwrap();
         let err = verify_folder(&dir).unwrap_err();

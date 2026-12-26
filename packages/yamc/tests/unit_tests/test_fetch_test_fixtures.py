@@ -28,7 +28,7 @@ def _manifest(script, release, **overrides):
     manifest = {
         "keyword": script.LIBRARY,
         "release": release,
-        "format_version": max(script.FORMAT_VERSIONS),
+        "format_version": script.FORMAT_VERSION,
         "files": [{"path": "neutron/Li6.arrow/nuclide.arrow", "bytes": 3, "sha256": "abc"}],
     }
     manifest.update(overrides)
@@ -102,7 +102,7 @@ def test_a_staged_manifest_must_name_its_release(script, monkeypatch, tmp_path):
 
 
 def test_a_staged_manifest_must_be_a_format_this_build_reads(script, monkeypatch, tmp_path):
-    payload = _manifest(script, "2026-12-10", format_version=max(script.FORMAT_VERSIONS) + 1)
+    payload = _manifest(script, "2026-12-10", format_version=script.FORMAT_VERSION + 1)
     _serve(monkeypatch, script, {f"{script.LIBRARY}/2026-12-10/manifest.json": payload})
     pointer, fetched = script.staged_pointer("2026-12-10")
     with pytest.raises(SystemExit, match="format_version"):

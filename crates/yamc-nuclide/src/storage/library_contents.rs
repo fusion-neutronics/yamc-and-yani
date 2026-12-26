@@ -192,7 +192,7 @@ mod tests {
 
     fn manifest(paths: &[&str]) -> Manifest {
         let json = serde_json::json!({
-            "keyword": "lib", "release": "2026-01-01", "format_version": 2,
+            "keyword": "lib", "release": "2026-01-01", "format_version": 3,
             "provenance": {"sources": [
                 {"name": "a.zip", "bytes": 3, "sha256": "ab"},
                 {"name": "b.tar.gz"},

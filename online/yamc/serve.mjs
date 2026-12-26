@@ -83,7 +83,7 @@ function fixtureRelease() {
     schema: "yamc-data-manifest",
     keyword: KEYWORD,
     release: RELEASE,
-    format_version: 2,
+    format_version: 3,
     files: [...files].sort().map(([path, file]) => {
       const bytes = readFileSync(file);
       return { path, bytes: bytes.length, sha256: sha256(bytes) };
@@ -93,7 +93,7 @@ function fixtureRelease() {
     schema: "yamc-data-latest",
     keyword: KEYWORD,
     release: RELEASE,
-    format_version: 2,
+    format_version: 3,
     manifest: `${RELEASE}/manifest.json`,
     manifest_bytes: manifest.length,
     manifest_sha256: sha256(manifest),

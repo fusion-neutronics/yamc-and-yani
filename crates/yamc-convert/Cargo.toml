@@ -23,7 +23,7 @@ nuclear-data-schema = { path = "../nuclear-data-schema" }
 # on because yamc-nuclide does not build without its reader: the lazy loads
 # behind `Nuclide`'s accessors go through it. Inside the workspace another
 # crate usually turns it on, so leaving it off here only fails when this crate
-# is built alone, as `cargo run -p yamc-convert --bin split_energy` does.
+# is built alone, as `cargo run -p yamc-convert --bin split_reactions` does.
 yamc-nuclide = { path = "../yamc-nuclide", default-features = false, features = ["arrow"] }
 arrow-array = "60"
 arrow-schema = "60"
