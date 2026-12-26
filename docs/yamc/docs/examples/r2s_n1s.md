@@ -14,7 +14,7 @@ what does a D-D campaign before the D-T one add?
 ``generate_weight_windows(schedule=...)``, a schedule with D-D and D-T
 pulses, the dose split by radionuclide, and its nuclear-data uncertainty
 (``data_uncertainty``)
-([Shutdown dose](../simulate_decay_photons.md)).
+([Simulate decay photons](../simulate_decay_photons.md)).
 
 ## The plug
 
