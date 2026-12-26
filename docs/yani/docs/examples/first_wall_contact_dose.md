@@ -90,12 +90,12 @@ print(f"below 10 uSv/h after {shutdown.time_below(10, 'uSv/h', time_units='a'):.
 ```
 
 ```text
-at shutdown: 1.51e+05 Sv/h
-after 1000 years: 14.8 uSv/h
-below 10 uSv/h after 1.15e+05 years
+at shutdown: 1.03e+05 Sv/h
+after 1000 years: 9.62 uSv/h
+below 10 uSv/h after 280 years
 ```
 
-Not for a hundred thousand years. To see why, plot the total with the
+Not for almost three centuries, and then only just. To see why, plot the total with the
 nuclides behind it.
 [`largest_contributors`](../usage.md#results) picks the ones with the largest
 share of the dose at any time, so the long-lived ones that carry the tail are
@@ -126,7 +126,7 @@ fig.savefig("first_wall_contact_dose.png", dpi=150)
 
 ![Contact dose rate of the tungsten tile against time after shutdown](../images/first_wall_contact_dose.png)
 
-At shutdown the tile reads about 1.5×10⁵ Sv/h, nearly all of it W187 (24 hour
+At shutdown the tile reads about 1.0×10⁵ Sv/h, nearly all of it W187 (24 hour
 half-life) from capture on W186. Once that has gone, within weeks, Ta182 (114
 days) carries the dose for years, with Re184 beside it. By ten years the dose
 has fallen by seven decades. Ta179 takes over for a while, and then Hf178m2,
@@ -138,9 +138,10 @@ photons give the dose. That is why the Re186 line falls and then turns flat:
 the Re186 made directly during the irradiation decays with its own 3.7 day
 half-life over the first few months, until what is left is the Re186 that
 Re186m keeps making, in equilibrium with it and decaying only as slowly as
-Re186m does. The pair holds the tile at about 15 µSv/h, just above the
-limit, for as long as Re186m lasts: `time_below` follows it past the plot to
-115,000 years, so under this irradiation a tungsten tile is not hands-on
-material on any timescale that matters. Whether it gets there depends on the fluence: a shorter
+Re186m does. The pair holds the tile at about 9.6 µSv/h, just under the
+limit, for as long as Re186m lasts. So this tile is hands-on material after 280
+years, once Hf178m2 has gone, but with no margin: a little more Re186m and it
+would stay above the limit for tens of thousands of years. Which side it lands
+on depends on the fluence: a shorter
 irradiation or a softer spectrum makes less Re186m. That is the question to
 put to this calculation with your own spectrum and lifetime.
