@@ -3,7 +3,7 @@
 !!! example "See it in use"
     Used in: [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md).
 
-Six libraries are available by keyword. Point a setting at one and the sections it
+Ten libraries are available by keyword. Point a setting at one and the sections it
 needs are downloaded on first use from the library's current published release,
 verified against that release's manifest, and cached on disk under
 ``yamc.cache_dir()``. Releases, the cache layout and offline use are described
@@ -20,18 +20,16 @@ yamc.photon_cross_section_data = "endf-b8.1"
 | [``endf-b8.1``][cite-endf-b8.1] | ENDF/B-VIII.1. | [Nobre et al. 2026](#cite-endf-b8-1) |
 | [``jeff-4.0``][cite-jeff-4.0] | JEFF-4.0. | [JEFF-4.0 data sets](#cite-jeff-4-0) |
 | [``jendl-5.0``][cite-jendl-5.0] | JENDL-5. | [Iwamoto et al. 2023](#cite-jendl-5-0) |
-| [``tendl-2025``][cite-tendl-2025] | TENDL-2025. The widest isotope coverage of the six, but it has no hydrogen or helium: see [Hydrogen and helium in TENDL-2025](#hydrogen-and-helium-in-tendl-2025). | [Koning and Rochman 2012; Koning et al. 2019](#cite-tendl) |
+| [``tendl-2025``][cite-tendl-2025] | TENDL-2025. The widest isotope coverage, but it has no hydrogen or helium: see [Hydrogen and helium in TENDL-2025](#hydrogen-and-helium-in-tendl-2025). | [Koning and Rochman 2012; Koning et al. 2019](#cite-tendl) |
 | [``tendl-2017``][cite-tendl-2017] | TENDL-2017, for comparing a result against the older release. | [Koning and Rochman 2012; Koning et al. 2019](#cite-tendl) |
 | [``fendl-3.2d``][cite-fendl-3.2d] | FENDL-3.2d. Cross sections, plus ``reactions`` and ``branching`` subsections. | [Schnabel et al. 2024](#cite-fendl-3-2d) |
+| [``ukdd-2012``][cite-ukdd-2012] | UKAEA decay_2012: 3,875 nuclides. Supplies only ``decay``. | [UKAEA (CC BY 4.0)](#cite-ukdd) |
+| [``ukdd-2020``][cite-ukdd-2020] | UKAEA decay_2020, its update from newer evaluations (JEFF-3.3, JENDL/DDF-2015, ENDF/B-VIII.0 among them): 4,035 nuclides. Supplies only ``decay``. | [UKAEA (CC BY 4.0); Katakura and Minato 2016](#cite-ukdd) |
+| [``ukfy-4.2``][cite-ukfy-4.2] | UKFY-4.2, neutron-induced fission yields evaluated by R.W. Mills (NNL): 223 parents, each at 37 incident energies from 1e-5 eV to 150 MeV. Supplies only ``fission_yields``. | [UKAEA (CC BY 4.0); evaluator R.W. Mills](#cite-ukfy-4-2) |
+| [``irdff-ii``][cite-irdff-ii] | IRDFF-II, dosimetry reactions. Supplies only ``branching``. | [IRDFF-II](#cite-irdff-ii) |
 
 The evaluators who made these libraries ask to be cited wherever their data is
 used: see [Cite the nuclear data you use](#cite-the-nuclear-data-you-use).
-
-Four more keywords each supply one transmutation subsection and no cross
-sections: [``irdff-ii``][cite-irdff-ii] (isomeric branching),
-[``ukdd-2012``][cite-ukdd-2012] and [``ukdd-2020``][cite-ukdd-2020] (decay data)
-and [``ukfy-4.2``][cite-ukfy-4.2] (fission yields). See
-[UKAEA decay data and UKFY fission yields](#ukaea-decay-data-and-ukfy-fission-yields).
 
 Every setting also takes a path instead of a keyword, including a folder that
 holds a whole library laid out as a release, which serves every setting at once
@@ -141,15 +139,9 @@ single-library transmutation chain.
 
 ### UKAEA decay data and UKFY fission yields
 
-Three keywords supply one transmutation subsection each, and no cross sections:
-the decay and fission-yield libraries UKAEA processes for FISPACT-II, from
+``ukdd-2012``, ``ukdd-2020`` and ``ukfy-4.2`` are the decay and fission-yield libraries
+UKAEA processes for FISPACT-II, from
 [UKAEA's FISPACT-II nuclear data repository](https://git.oecd-nea.org/fispact/nuclear_data).
-
-| keyword | what it is | subsection | cite |
-| --- | --- | --- | --- |
-| [``ukdd-2012``][cite-ukdd-2012] | UKAEA decay_2012: 3,875 nuclides. | ``decay`` | [UKAEA (CC BY 4.0)](#cite-ukdd) |
-| [``ukdd-2020``][cite-ukdd-2020] | UKAEA decay_2020, its update from newer evaluations (JEFF-3.3, JENDL/DDF-2015, ENDF/B-VIII.0 among them): 4,035 nuclides. | ``decay`` | [UKAEA (CC BY 4.0); Katakura and Minato 2016](#cite-ukdd) |
-| [``ukfy-4.2``][cite-ukfy-4.2] | UKFY-4.2, neutron-induced fission yields evaluated by R.W. Mills (NNL): 223 parents, each at 37 incident energies from 1e-5 eV to 150 MeV. | ``fission_yields`` | [UKAEA (CC BY 4.0); evaluator R.W. Mills](#cite-ukfy-4-2) |
 
 [TENDL][cite-tendl] has no decay or fission-yield evaluations, so a TENDL
 network takes them from another library, and these are the ones FISPACT-II
@@ -254,21 +246,17 @@ print(summary["name"], summary["mts"])
 
 ## How big each library is
 
-The neutron, photoatomic and photonuclear counts are from each library's
-current release (``2026-11-13``, and ``2026-11-14`` for TENDL-2025 and
-``2026-11-15`` for TENDL-2017); the other columns were counted from release
-``2026-10-12.1``, except the fission yield parents and the last four rows, which
-are from the releases current on 2026-12-26. ``--`` means the release does not
-publish the category, rather than publishing an empty one.
+Every count is from the library's release current on 2026-12-26. ``--`` means the
+release does not publish the category, rather than publishing an empty one.
 
 | library | neutron | photoatomic elements | photonuclear targets | reaction edges | branching channels | decay nuclides | fission yield parents | covariance |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [``endf-b8.1``][cite-endf-b8.1] | 557 | 100 | -- | 12,444 | 917 | 3,820 | 31 | 48% |
-| [``jeff-4.0``][cite-jeff-4.0] | 593 | -- | -- | 81,045 | 8,362 | 3,851 | 19 | 99% |
-| [``jendl-5.0``][cite-jendl-5.0] | 795 | 100 | -- | 145,117 | 5,397 | 4,070 | 31 | 13% |
-| [``fendl-3.2d``][cite-fendl-3.2d] | 192 | 61 | -- | 27,814 | 652 | -- | -- | 35% |
-| [``tendl-2025``][cite-tendl-2025] | 2,848 | -- | 2,850 | 415,154 | 40,934 | -- | -- | 100% |
-| [``tendl-2017``][cite-tendl-2017] | 2,801 | -- | 2,809 | 417,434 | 41,185 | -- | -- | 100% |
+| [``endf-b8.1``][cite-endf-b8.1] | 557 | 100 | -- | 12,373 | 924 | 3,820 | 31 | 48% |
+| [``jeff-4.0``][cite-jeff-4.0] | 593 | -- | -- | 81,230 | 8,480 | 3,851 | 19 | 99% |
+| [``jendl-5.0``][cite-jendl-5.0] | 795 | 100 | -- | 146,146 | 5,397 | 4,070 | 31 | 13% |
+| [``fendl-3.2d``][cite-fendl-3.2d] | 192 | 61 | -- | 27,963 | 657 | -- | -- | 35% |
+| [``tendl-2025``][cite-tendl-2025] | 2,848 | -- | 2,850 | 442,793 | 42,647 | -- | -- | 100% |
+| [``tendl-2017``][cite-tendl-2017] | 2,801 | -- | 2,809 | 442,497 | 42,451 | -- | -- | 100% |
 | [``ukdd-2012``][cite-ukdd-2012] | -- | -- | -- | -- | -- | 3,875 | -- | -- |
 | [``ukdd-2020``][cite-ukdd-2020] | -- | -- | -- | -- | -- | 4,035 | -- | -- |
 | [``ukfy-4.2``][cite-ukfy-4.2] | -- | -- | -- | -- | -- | -- | 223 | -- |

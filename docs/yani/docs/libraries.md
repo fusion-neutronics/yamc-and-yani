@@ -1,6 +1,6 @@
 # Nuclear data libraries
 
-Six libraries are available by keyword. Point a setting at one and the sections it
+Ten libraries are available by keyword. Point a setting at one and the sections it
 needs are downloaded on first use from the library's current published release,
 verified against that release's manifest, and cached on disk (`yani.cache_dir()`
 says where); only the sections activation reads are fetched, never a whole
@@ -22,18 +22,16 @@ yani.transmutation_fission_yields = "endf-b8.1"
 | [`endf-b8.1`][cite-endf-b8.1] | ENDF/B-VIII.1. | [Nobre et al. 2026](#cite-endf-b8-1) |
 | [`jeff-4.0`][cite-jeff-4.0] | JEFF-4.0. | [JEFF-4.0 data sets](#cite-jeff-4-0) |
 | [`jendl-5.0`][cite-jendl-5.0] | JENDL-5. | [Iwamoto et al. 2023](#cite-jendl-5-0) |
-| [`tendl-2025`][cite-tendl-2025] | TENDL-2025. The widest isotope coverage of the six. | [Koning and Rochman 2012; Koning et al. 2019](#cite-tendl) |
+| [`tendl-2025`][cite-tendl-2025] | TENDL-2025. The widest isotope coverage. | [Koning and Rochman 2012; Koning et al. 2019](#cite-tendl) |
 | [`tendl-2017`][cite-tendl-2017] | TENDL-2017, for comparing a result against the older release. | [Koning and Rochman 2012; Koning et al. 2019](#cite-tendl) |
 | [`fendl-3.2d`][cite-fendl-3.2d] | FENDL-3.2d. Cross sections, plus `reactions` and `branching` subsections. | [Schnabel et al. 2024](#cite-fendl-3-2d) |
+| [`ukdd-2012`][cite-ukdd-2012] | UKAEA decay_2012: 3,875 nuclides. Supplies only `decay`. | [UKAEA (CC BY 4.0)](#cite-ukdd) |
+| [`ukdd-2020`][cite-ukdd-2020] | UKAEA decay_2020, its update from newer evaluations (JEFF-3.3, JENDL/DDF-2015, ENDF/B-VIII.0 among them): 4,035 nuclides. Supplies only `decay`. | [UKAEA (CC BY 4.0); Katakura and Minato 2016](#cite-ukdd) |
+| [`ukfy-4.2`][cite-ukfy-4.2] | UKFY-4.2, neutron-induced fission yields evaluated by R.W. Mills (NNL): 223 parents, each at 37 incident energies from 1e-5 eV to 150 MeV. Supplies only `fission_yields`. | [UKAEA (CC BY 4.0); evaluator R.W. Mills](#cite-ukfy-4-2) |
+| [`irdff-ii`][cite-irdff-ii] | IRDFF-II, dosimetry reactions. Supplies only `branching`. | [IRDFF-II](#cite-irdff-ii) |
 
 The evaluators who made these libraries ask to be cited wherever their data is
 used: see [Cite the nuclear data you use](#cite-the-nuclear-data-you-use).
-
-Four more keywords each supply one transmutation subsection and no cross
-sections: [`irdff-ii`][cite-irdff-ii] (isomeric branching),
-[`ukdd-2012`][cite-ukdd-2012] and [`ukdd-2020`][cite-ukdd-2020] (decay data)
-and [`ukfy-4.2`][cite-ukfy-4.2] (fission yields). See
-[UKAEA decay data and UKFY fission yields](#ukaea-decay-data-and-ukfy-fission-yields).
 
 Every setting also takes a path to a converted directory instead of a keyword,
 including a folder that holds a whole library laid out as a release, which
@@ -136,15 +134,9 @@ quietly missing a route.
 
 ### UKAEA decay data and UKFY fission yields
 
-Three keywords supply one transmutation subsection each, and no cross sections:
-the decay and fission-yield libraries UKAEA processes for FISPACT-II, from
+`ukdd-2012`, `ukdd-2020` and `ukfy-4.2` are the decay and fission-yield libraries
+UKAEA processes for FISPACT-II, from
 [UKAEA's FISPACT-II nuclear data repository](https://git.oecd-nea.org/fispact/nuclear_data).
-
-| keyword | what it is | subsection | cite |
-| --- | --- | --- | --- |
-| [`ukdd-2012`][cite-ukdd-2012] | UKAEA decay_2012: 3,875 nuclides. | `decay` | [UKAEA (CC BY 4.0)](#cite-ukdd) |
-| [`ukdd-2020`][cite-ukdd-2020] | UKAEA decay_2020, its update from newer evaluations (JEFF-3.3, JENDL/DDF-2015, ENDF/B-VIII.0 among them): 4,035 nuclides. | `decay` | [UKAEA (CC BY 4.0); Katakura and Minato 2016](#cite-ukdd) |
-| [`ukfy-4.2`][cite-ukfy-4.2] | UKFY-4.2, neutron-induced fission yields evaluated by R.W. Mills (NNL): 223 parents, each at 37 incident energies from 1e-5 eV to 150 MeV. | `fission_yields` | [UKAEA (CC BY 4.0); evaluator R.W. Mills](#cite-ukfy-4-2) |
 
 [TENDL][cite-tendl] has no decay or fission-yield evaluations, so a TENDL
 network takes them from another library, and these are the ones FISPACT-II
@@ -175,21 +167,17 @@ runs read it from the cache.
 
 ## How big each library is
 
-The neutron counts are from each library's current release (`2026-11-13`,
-and `2026-11-14` for TENDL-2025 and `2026-11-15` for TENDL-2017); the other
-columns were counted from release `2026-10-12.1`, except the fission yield
-parents and the last four rows, which are from the releases current on
-2026-12-26. `--` means the release does not publish the category, rather than
-publishing an empty one.
+Every count is from the library's release current on 2026-12-26. `--` means the
+release does not publish the category, rather than publishing an empty one.
 
 | library | neutron | reaction edges | branching channels | decay nuclides | fission yield parents | covariance |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [`endf-b8.1`][cite-endf-b8.1] | 557 | 12,444 | 917 | 3,820 | 31 | 48% |
-| [`jeff-4.0`][cite-jeff-4.0] | 593 | 81,045 | 8,362 | 3,851 | 19 | 99% |
-| [`jendl-5.0`][cite-jendl-5.0] | 795 | 145,117 | 5,397 | 4,070 | 31 | 13% |
-| [`fendl-3.2d`][cite-fendl-3.2d] | 192 | 27,814 | 652 | -- | -- | 35% |
-| [`tendl-2025`][cite-tendl-2025] | 2,848 | 415,154 | 40,934 | -- | -- | 100% |
-| [`tendl-2017`][cite-tendl-2017] | 2,801 | 417,434 | 41,185 | -- | -- | 100% |
+| [`endf-b8.1`][cite-endf-b8.1] | 557 | 12,373 | 924 | 3,820 | 31 | 48% |
+| [`jeff-4.0`][cite-jeff-4.0] | 593 | 81,230 | 8,480 | 3,851 | 19 | 99% |
+| [`jendl-5.0`][cite-jendl-5.0] | 795 | 146,146 | 5,397 | 4,070 | 31 | 13% |
+| [`fendl-3.2d`][cite-fendl-3.2d] | 192 | 27,963 | 657 | -- | -- | 35% |
+| [`tendl-2025`][cite-tendl-2025] | 2,848 | 442,793 | 42,647 | -- | -- | 100% |
+| [`tendl-2017`][cite-tendl-2017] | 2,801 | 442,497 | 42,451 | -- | -- | 100% |
 | [`ukdd-2012`][cite-ukdd-2012] | -- | -- | -- | 3,875 | -- | -- |
 | [`ukdd-2020`][cite-ukdd-2020] | -- | -- | -- | 4,035 | -- | -- |
 | [`ukfy-4.2`][cite-ukfy-4.2] | -- | -- | -- | -- | 223 | -- |
@@ -198,28 +186,26 @@ publishing an empty one.
 `neutron` is the number of evaluations, one per nuclide.
 `reaction edges` is how many `(parent, reaction, product)` triples the network
 holds, which is the number that decides whether a product is reachable at all;
-the isomeric overlay adds more at solve time, 12,817 rather than 12,444 on
-`endf-b8.1`. Most of each count is the residual production of MT=5, the
-`(n,X)` edges described under
-[Weighted, from a solve](usage.md#weighted-from-a-solve): 7,269 of
-ENDF/B-VIII.1's 12,444 and 347,357 of TENDL-2025's 415,154. `fission yield parents`
+the isomeric overlay adds more at solve time. Most of each count is the residual
+production of MT=5, the `(n,X)` edges described under
+[Weighted, from a solve](usage.md#weighted-from-a-solve): 7,293 of
+ENDF/B-VIII.1's 12,373 and 371,007 of TENDL-2025's 442,793. `fission yield parents`
 is how many fissioning nuclides have yields. `covariance` is the
 share of neutron evaluations carrying cross-section covariance.
 
 The spread among the libraries with cross sections is the thing worth noticing: TENDL carries five
-times the evaluations of ENDF/B-VIII.1 and thirty-three times the reaction
+times the evaluations of ENDF/B-VIII.1 and thirty-six times the reaction
 edges, and ENDF/B-VIII.1 carries the decay data that TENDL has none of. That is
 why the usual arrangement is a TENDL `reactions` network with ENDF/B-VIII.1
 `decay` and `fission_yields` beside it.
 
 Mixing that way asks the decay subsection to cover everything the reactions
-network can reach, and the published pairings do: the TENDL-2025 network puts
-3,366 nuclides in play, and both ENDF/B-VIII.1 and JENDL-5 carry decay data for
-every one of them. It is worth knowing what the miss would look like, because a
-hand-built or scoped chain can produce it. A product with no decay entry gets no
-decay term in the burnup matrix, so it accumulates and never decays, reports zero
-activity and zero heat, and is indistinguishable from a genuinely stable
-product.
+network can reach, and no library quite does: TENDL-2025's network names 3,961
+nuclides, of which ENDF/B-VIII.1 has decay records for 3,373 and JENDL-5, which
+has the most, for 3,460. The rest are mostly far from stability. When a run makes one, YANI does
+not assume it is stable: it counts the atoms produced, keeps them out of the
+inventory, bounds their activity, and names the nuclide and the library that
+lacks it in `data_gaps`.
 
 ### Covariance is presence, not coverage
 

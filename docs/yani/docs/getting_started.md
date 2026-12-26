@@ -73,7 +73,7 @@ sublibrary, so those two come from a library that does. It is still what you wan
 nuclides, and that is what decides whether an activation product appears in your
 inventory at all.
 
-Six libraries are available, and each publishes only some of what a calculation
+Ten libraries are available, and each publishes only some of what a calculation
 needs. Which does which, and how much is in each, is in
 [Nuclear data libraries](libraries.md).
 

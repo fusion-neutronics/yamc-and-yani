@@ -1644,11 +1644,8 @@ yani.transmutation_fission_yields = "/data/endf-b8.1"
 yani.transmutation_branch_ratios = "/data/endf-b8.1"
 ```
 
-The libraries are [`"endf-b8.1"`][cite-endf-b8.1], [`"jeff-4.0"`][cite-jeff-4.0], [`"jendl-5.0"`][cite-jendl-5.0], [`"tendl-2025"`][cite-tendl-2025],
-[`"tendl-2017"`][cite-tendl-2017], [`"fendl-3.2d"`][cite-fendl-3.2d], [`"irdff-ii"`][cite-irdff-ii], [`"ukdd-2012"`][cite-ukdd-2012],
-[`"ukdd-2020"`][cite-ukdd-2020] and [`"ukfy-4.2"`][cite-ukfy-4.2]. Each is built from its own
-evaluations only, never with another library's data, so a library publishes the
-parts it can build from what it evaluates:
+Each library is built from its own evaluations only, never with another
+library's data, so a library publishes the parts it can build from what it evaluates:
 
 | keyword | transport parts | transmutation parts |
 | --- | --- | --- |

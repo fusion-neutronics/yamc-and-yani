@@ -576,10 +576,8 @@ evaluated), builds the transmutation chain, reads every folder back through the
 reader a simulation uses, and writes each particle's ``index.json`` and then the
 manifest.
 
-The libraries are [``"endf-b8.1"``][cite-endf-b8.1], [``"jeff-4.0"``][cite-jeff-4.0], [``"jendl-5.0"``][cite-jendl-5.0],
-[``"tendl-2025"``][cite-tendl-2025], [``"tendl-2017"``][cite-tendl-2017], [``"fendl-3.2d"``][cite-fendl-3.2d], [``"irdff-ii"``][cite-irdff-ii], [``"ukdd-2012"``][cite-ukdd-2012],
-[``"ukdd-2020"``][cite-ukdd-2020] and [``"ukfy-4.2"``][cite-ukfy-4.2]. Each is
-built from its own evaluations only, never with another library's data:
+Each library is built from its own evaluations only, never with another
+library's data:
 
 | keyword | particles | transmutation parts |
 | --- | --- | --- |
