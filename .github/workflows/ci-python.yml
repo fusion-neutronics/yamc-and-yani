@@ -1649,7 +1649,9 @@ jobs:
   # newest release on PyPI when it is built (online/versions.mjs), so it has to
   # be built once this release is there, and the docs go out with it rather
   # than ahead of a release that then fails. ci-pyodide.yml checks both pages
-  # on every pull request, against the wheels built from it.
+  # on every pull request, against the wheels built from it. A package with no
+  # release on PyPI gets a placeholder page (online/build-pages.sh), so the docs
+  # deploy without it.
   #
   # Assembling the Pages artifact and deploying it are two jobs, not two steps.
   # deploy-pages looks the artifact up by listing the run's artifacts, and that
@@ -1708,10 +1710,7 @@ jobs:
       - name: Build the online pages
         run: |
           set -euo pipefail
-          for project in yamc yani; do
-            (cd "online/$project" && node build.mjs) | tee -a "$GITHUB_STEP_SUMMARY"
-            cp -r "online/$project/dist" "_site/$project-online"
-          done
+          online/build-pages.sh _site | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-pages-artifact@v5
         with:
