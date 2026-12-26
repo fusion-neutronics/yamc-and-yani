@@ -96,6 +96,10 @@ Hover a column heading for what it holds; the list under the table says the same
 | [``fendl-3.2d``][cite-fendl-3.2d] | yes | yes | -- | yes | -- | yes |
 | [``tendl-2025``][cite-tendl-2025] | yes | -- | -- | yes | -- | yes |
 | [``tendl-2017``][cite-tendl-2017] | yes | -- | -- | yes | -- | yes |
+| [``ukdd-2012``][cite-ukdd-2012] | -- | -- | yes | -- | -- | -- |
+| [``ukdd-2020``][cite-ukdd-2020] | -- | -- | yes | -- | -- | -- |
+| [``ukfy-4.2``][cite-ukfy-4.2] | -- | -- | -- | -- | yes | -- |
+| [``irdff-ii``][cite-irdff-ii] | -- | -- | -- | -- | -- | yes |
 
 - **neutron cross sections**, set by ``neutron_cross_section_data``: data per
   nuclide. Neutron transport samples collisions from them, and they also give
