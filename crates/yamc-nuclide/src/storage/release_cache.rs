@@ -8,8 +8,8 @@
 //!    ([`super::release::pointer_url`]), so the CDN's edge answers the
 //!    processes that start in one window from one read of the origin, and a
 //!    copy it holds from an earlier window does not decide the release. Its
-//!    `format_version` must be one this build reads
-//!    ([`super::release::SUPPORTED_FORMAT_VERSIONS`]). The answer is kept in
+//!    `format_version` must be the one this build reads
+//!    ([`nuclear_data_schema::FORMAT_VERSION`]). The answer is kept in
 //!    the cache under its window (see "The held pointer" below), and a
 //!    process that starts later in the same window reads that and asks the
 //!    origin nothing.

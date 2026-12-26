@@ -46,7 +46,7 @@ fn curve(target: &str, share: bool, lfs: i32, values: &[f64]) -> BranchCurve {
             lfs,
             lmf: None,
             list_complete: true,
-            level_route: if lfs == 0 { "ground" } else { "level_index" }.to_string(),
+            level_route: if lfs == 0 { "ground" } else { "as_evaluated" }.to_string(),
             level_energy: 0.0,
             level_energy_difference: (lfs == 0).then_some(0.0),
             match_energy: None,

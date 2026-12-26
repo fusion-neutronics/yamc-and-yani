@@ -6,12 +6,9 @@
 //! shape because that is the form the format wants.
 
 use std::error::Error;
-use std::fs::File;
 use std::path::Path;
 
-use arrow_array::cast::AsArray;
-use arrow_array::{Array, ArrayRef, RecordBatch};
-use arrow_ipc::reader::FileReader;
+use arrow_array::ArrayRef;
 
 use endf::IncidentNeutron;
 
@@ -102,115 +99,6 @@ pub fn write_energy(data: &IncidentNeutron, dir: &Path) -> Result<bool, Box<dyn 
     }
     write_section_per_row(&dir.join("energy.arrow"), "energy.arrow", rows)?;
     Ok(true)
-}
-
-/// Move the union energy grids of an already-converted folder out of
-/// `nuclide.arrow` and into `energy.arrow`.
-///
-/// For a library published with the grids inside `nuclide.arrow`: the grids are
-/// copied, not recomputed, so NJOY does not run again and every value is what
-/// it was. A folder already migrated is left alone and reported as such.
-///
-/// Both files are staged beside their targets and renamed into place, and
-/// `energy.arrow` is put down BEFORE `nuclide.arrow` loses its columns, so an
-/// interrupted run leaves a folder that still has its grids somewhere. The
-/// caller writes the version marker last, which is what makes it the record of
-/// a finished migration: a folder whose marker still says 1 is re-migrated
-/// correctly on a rerun, since the grids are read from whichever file has them.
-pub fn migrate_energy_out_of_nuclide(dir: &Path) -> Result<bool, Box<dyn Error>> {
-    let nuclide_path = dir.join("nuclide.arrow");
-    if !nuclide_path.exists() {
-        return Ok(false);
-    }
-    let batch = read_one_batch(&nuclide_path)?;
-    let Some(labels) = batch.column_by_name("energy_temperatures") else {
-        // No such column: already migrated. Nothing here to move.
-        return Ok(false);
-    };
-    let labels = labels
-        .as_list_opt::<i32>()
-        .ok_or("`energy_temperatures` is not a ListArray")?
-        .value(0);
-    let labels = labels
-        .as_string_opt::<i32>()
-        .ok_or("`energy_temperatures` items are not strings")?;
-    let grids = batch
-        .column_by_name("energy_values")
-        .ok_or("nuclide.arrow has `energy_temperatures` and no `energy_values`")?
-        .as_list_opt::<i32>()
-        .ok_or("`energy_values` is not a ListArray")?
-        .value(0);
-    let grids = grids
-        .as_list_opt::<i32>()
-        .ok_or("`energy_values` items are not lists")?;
-    if labels.len() != grids.len() {
-        return Err(format!(
-            "nuclide.arrow lists {} energy temperatures and {} grids; they are zipped \
-             positionally, so a migration cannot tell which grid belongs to which label",
-            labels.len(),
-            grids.len()
-        )
-        .into());
-    }
-
-    let rows: Vec<Vec<ArrayRef>> = (0..labels.len())
-        .map(|i| {
-            let grid = grids.value(i);
-            let grid = grid
-                .as_primitive_opt::<arrow_array::types::Float64Type>()
-                .ok_or("an energy grid is not Float64")?;
-            Ok(vec![
-                strings(&[labels.value(i).to_string()]),
-                float_list(grid.values()),
-            ])
-        })
-        .collect::<Result<_, Box<dyn Error>>>()?;
-
-    let staged_energy = dir.join("energy.arrow.tmp");
-    write_section_per_row(&staged_energy, "energy.arrow", rows)?;
-    std::fs::rename(&staged_energy, dir.join("energy.arrow"))?;
-    // A runtime cache that asked an origin for `energy.arrow` before the
-    // library was republished holds a zero-byte `.absent` marker, which the
-    // loader reads as "this nuclide has no such section". The folder now HAS
-    // one, so the marker is a lie and goes.
-    let _ = std::fs::remove_file(dir.join("energy.arrow.absent"));
-
-    // The metadata columns, carried across by name rather than by position so
-    // a file written with a different column order still migrates.
-    let staged_nuclide = dir.join("nuclide.arrow.tmp");
-    let column = |name: &str| -> Result<ArrayRef, Box<dyn Error>> {
-        batch
-            .column_by_name(name)
-            .cloned()
-            .ok_or_else(|| format!("nuclide.arrow has no `{name}`").into())
-    };
-    write_section(
-        &staged_nuclide,
-        "nuclide.arrow",
-        vec![
-            column("name")?,
-            column("Z")?,
-            column("A")?,
-            column("atomic_weight_ratio")?,
-            column("temperatures")?,
-            column("kTs")?,
-        ],
-    )?;
-    std::fs::rename(&staged_nuclide, &nuclide_path)?;
-    Ok(true)
-}
-
-/// Read a single-batch section without checking it against this build's
-/// declaration.
-///
-/// The migration's whole job is to read a file whose columns this build no
-/// longer declares, so the usual validating reader would refuse it.
-fn read_one_batch(path: &Path) -> Result<RecordBatch, Box<dyn Error>> {
-    let mut reader = FileReader::try_new(File::open(path)?, None)?;
-    reader
-        .next()
-        .ok_or_else(|| format!("{}: no record batches", path.display()))?
-        .map_err(Into::into)
 }
 
 /// Write `urr.arrow`, one row per temperature that has tables.

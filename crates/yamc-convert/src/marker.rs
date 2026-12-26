@@ -1,9 +1,8 @@
 //! Edits to a converted folder's `version.json`.
 //!
 //! The marker is what a cache compares to decide whether it holds the current
-//! release, so the two rewriting binaries (`split_energy`, `split_reactions`)
-//! both have to touch it, and both have to touch it the same way: read, set,
-//! write to a temporary, rename. A torn marker is worse than a stale one, since
+//! release, so a rewriting binary (`split_reactions`) has to touch it, and has to
+//! touch it safely: read, set, write to a temporary, rename. A torn marker is worse than a stale one, since
 //! it is the file every client reads first.
 
 use std::error::Error;

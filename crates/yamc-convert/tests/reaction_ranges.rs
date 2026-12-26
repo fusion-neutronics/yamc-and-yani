@@ -367,7 +367,7 @@ fn rerunning_the_indexer_backfills_hashes() {
     old.sha256.clear();
     std::fs::write(
         dir.path().join("version.json"),
-        serde_json::json!({"format_version": 2, "library": "endf-b8.1",
+        serde_json::json!({"format_version": 3, "library": "endf-b8.1",
                            "reaction_ranges": old.to_json()})
         .to_string(),
     )

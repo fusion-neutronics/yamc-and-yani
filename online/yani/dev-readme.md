@@ -57,8 +57,8 @@ can in CI; a local build without it is larger but behaves the same.
 
 The solver and the data move together: a release in a format the solver does
 not read is refused before any of its files are fetched, since `latest.json`
-names its `format_version` (`SUPPORTED_FORMAT_VERSIONS` in `src/ranges.js`,
-the solver's own list); a schema change within a format shows only when the
+names its `format_version` (`FORMAT_VERSION` in `src/ranges.js`, the one the
+solver reads); a schema change within a format shows only when the
 chain loads. When this page vendored a solver by hand it fell behind the data
 more than once, which building it from the same commit as the wheel ends.
 

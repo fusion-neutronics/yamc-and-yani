@@ -498,10 +498,9 @@ export const rangeHeader = ({ off, len }) => `bytes=${off}-${off + len - 1}`;
 // What follows reads the two index objects and checks a file against them. The
 // fetching is app.js's.
 
-/// The `format_version`s of published data the solver reads. Core's
-/// `SUPPORTED_FORMAT_VERSIONS`; widened when a re-vendor brings a reader for a
-/// new format.
-export const SUPPORTED_FORMAT_VERSIONS = [2];
+/// The `format_version` of published data the solver reads:
+/// `nuclear_data_schema::FORMAT_VERSION`.
+export const FORMAT_VERSION = 3;
 
 /// How long one answer for `latest.json` may be shared, in seconds. Core's
 /// `POINTER_WINDOW_SECONDS`.
@@ -543,10 +542,10 @@ export function parseLatest(text, keyword) {
   for (const [field, type] of Object.entries(fields)) {
     if (typeof latest[field] !== type) throw new Error(`${keyword}/latest.json has no ${field}`);
   }
-  if (!SUPPORTED_FORMAT_VERSIONS.includes(latest.format_version)) {
+  if (latest.format_version !== FORMAT_VERSION) {
     throw new Error(
       `${keyword} release ${latest.release} is format_version ${latest.format_version}, ` +
-      `which this page's solver does not read (it reads ${SUPPORTED_FORMAT_VERSIONS.join(", ")}): ` +
+      `which this page's solver does not read (it reads ${FORMAT_VERSION}): ` +
       "the page needs a re-vendor");
   }
   return latest;

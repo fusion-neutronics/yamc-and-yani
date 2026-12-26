@@ -75,9 +75,9 @@ import urllib.request
 ORIGIN = "https://yamc-data.xsplot.com"
 LIBRARY = "endf-b8.1"
 USER_AGENT = "yamc-fetch-test-fixtures/2.0"
-# The release formats this build reads (SUPPORTED_FORMAT_VERSIONS in
-# crates/yamc-nuclide/src/storage/release.rs).
-FORMAT_VERSIONS = (2, 3)
+# The release format this build reads (FORMAT_VERSION in
+# crates/nuclear-data-schema/src/lib.rs).
+FORMAT_VERSION = 3
 
 # The variable naming a staged release to fetch instead of the one latest.json
 # names. CI sets it from the repository variable of the same name.
@@ -336,10 +336,10 @@ def fetch_pointer() -> dict:
         raise SystemExit(f"{url} is not a valid release pointer: {exc}")
     if pointer.get("keyword") != LIBRARY:
         raise SystemExit(f"{url} names keyword {pointer.get('keyword')!r}, not {LIBRARY!r}")
-    if pointer.get("format_version") not in FORMAT_VERSIONS:
+    if pointer.get("format_version") != FORMAT_VERSION:
         raise SystemExit(
             f"{url} names release {pointer.get('release')} at format_version "
-            f"{pointer.get('format_version')}, and this build reads {FORMAT_VERSIONS}"
+            f"{pointer.get('format_version')}, and this build reads {FORMAT_VERSION}"
         )
     return pointer
 
@@ -429,10 +429,10 @@ def release_files(
         if not check:
             write_atomically(cached, payload)
     manifest = json.loads(payload)
-    if pointer["format_version"] not in FORMAT_VERSIONS:
+    if pointer["format_version"] != FORMAT_VERSION:
         raise SystemExit(
             f"manifest {pointer['manifest']} has format_version "
-            f"{pointer['format_version']!r}, and this build reads {FORMAT_VERSIONS}"
+            f"{pointer['format_version']!r}, and this build reads {FORMAT_VERSION}"
         )
     expected = {
         "keyword": LIBRARY,
@@ -577,10 +577,10 @@ def main() -> int:
         release, source = staged
         for library in libraries:
             pointer, _ = staged_pointer(release, library)
-            if pointer["format_version"] not in FORMAT_VERSIONS:
+            if pointer["format_version"] != FORMAT_VERSION:
                 raise SystemExit(
                     f"{library} release {release} is at format_version "
-                    f"{pointer['format_version']}, and this build reads {FORMAT_VERSIONS}"
+                    f"{pointer['format_version']}, and this build reads {FORMAT_VERSION}"
                 )
             for path in hold_pointer(pointer, cache_root()):
                 print(f"{library} resolves to release {release} (from {source}) through {path}")

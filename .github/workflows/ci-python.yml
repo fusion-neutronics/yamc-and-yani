@@ -1795,8 +1795,8 @@ jobs:
           check yamc "$PUBLISH_YAMC" "${YAMC_VERSION:-}"
           check yani "$PUBLISH_YANI" "${YANI_VERSION:-}"
           exit $fail
-      # Both wheels read any published release whose format_version they
-      # support (yamc-nuclide's SUPPORTED_FORMAT_VERSIONS), so the release
+      # Both wheels read only releases of the format_version they write
+      # (nuclear-data-schema's FORMAT_VERSION), so the release
       # waits until the origin serves, for every keyword, a latest.json with
       # such a format and a manifest matching its hash. A keyword not yet
       # published in the release layout fails the gate: every keyword the
