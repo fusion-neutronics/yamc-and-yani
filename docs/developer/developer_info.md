@@ -504,7 +504,7 @@ core/
     yani-wasm/      -- WebAssembly bindings for yani (transmutation and
                        activation in the browser)
   packages/
-    yamc/           -- The yamc wheel: pyproject.toml, README.md, LICENSE
+    yamc/           -- The yamc wheel: pyproject.toml, README.md, licences
       python/
         yamc/       -- Python package (re-exports from yamc._core)
           cad/      -- CAD meshing pipeline behind MeshGeometry.from_cadquery

@@ -1926,14 +1926,15 @@ fn mesh_volume_delaunay(
     // The legacy centroid filter drops tets straddling thin/curved boundaries
     // (the Pipe / ThinWalledCylinder under-fill) and cannot represent exact
     // interiors. Compare its tet-sum volume to the (nesting-aware) boundary-
-    // enclosed volume; if they disagree beyond 1%, the filter is wrong HERE, so
+    // enclosed volume; if they disagree beyond `CONFORMING_TRIGGER_DEFAULT`, or a
+    // boundary triangle is not a tet face, the filter is wrong HERE, so
     // attempt the exact conforming carve. The carve self-validates (carved
     // volume == boundary volume) and falls back to this legacy mesh on any
     // failure, so correctness can only improve. Confining the attempt to
     // solids the filter actually gets wrong keeps the common case at zero
     // overhead (the conforming build+recovery is paid only where it buys the
     // fix); solids that need it are coarse/thin (small n) or genuinely require
-    // the recovery (e.g. fine curved CAD, where conforming succeeds). The 1%
+    // the recovery (e.g. fine curved CAD, where conforming succeeds). The
     // threshold is a TRIGGER, not a tolerance: below it we keep the legacy
     // mesh (status quo - the volume tests assert 3%); above it we try to do
     // better. Escape hatch: YAMM_NO_CONFORMING. (YAMM_CONFORMING forces the

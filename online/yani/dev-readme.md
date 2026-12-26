@@ -212,13 +212,12 @@ unless something else is typed.
 
 The solver is not told the temperature; the wasm material has none. It reads
 the spliced stream, finds one temperature carrying reactions, and settles on it.
-That is the same rule it applies to a whole file with every temperature in it,
-where it settles on the *lowest*, 250 K on ENDF/B-8.1, and it is also what the
-`yani` wheel does for a material that names no temperature. Left to that rule
-the page would answer at 250 K without saying so. It answers at 294 K by
-default, and the Python export writes the temperature onto the material so the
-wheel reads the same one (exactly when the label is published, as a blend of the
-bracketing pair otherwise, where the page takes the nearest). On the Fe56 check
+Given a whole file with every temperature in it, it settles on 294 K instead,
+which is also what the `yani` wheel does for a material that names no
+temperature. Left to that rule the page would answer at 294 K whatever the
+**Temperature** field said. The Python export writes the temperature onto the
+material so the wheel reads the same one (exactly when the label is published,
+as a blend of the bracketing pair otherwise, where the page takes the nearest). On the Fe56 check
 the two temperatures differ in the tenth significant digit of the peak activity,
 4.4382587336e14 Bq at 250 K against 4.4382587341e14 at 294 K.
 
@@ -309,8 +308,8 @@ body used as the whole file. That is the right answer through a proxy that does
 not pass ranges through, and once one request comes back that way the page stops
 asking for ranges for the rest of the session. A reaction index without a grid
 index narrows the reactions and fetches the grids whole; a grid index without a
-reaction index narrows nothing, because the solver would settle on the lowest
-temperature in the whole reactions file and need that temperature's grid.
+reaction index narrows nothing, because the solver would choose its own
+temperature from the whole reactions file and need that temperature's grid.
 
 ### Checking it
 
