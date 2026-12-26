@@ -179,8 +179,8 @@ pub struct BranchState {
     /// list without it gives isomers only.
     pub list_complete: bool,
     /// How the level was matched to the target: `ground`, `energy`,
-    /// `near_energy`, `level_index`, `single_isomer`, `isomer_order`,
-    /// `no_isomers`, `as_evaluated`, or `unresolved` (placed on no isomer: the
+    /// `half_life`, `isomer_order`, `below_isomers`, `no_isomers`,
+    /// `as_evaluated`, or `unresolved` (placed on no isomer: the
     /// target is the level's as-evaluated name, a product of unknown fate).
     pub level_route: String,
     /// The level's excitation energy in eV. Where MF=8 names the state (`lmf`
@@ -199,8 +199,8 @@ pub struct BranchState {
     pub match_energy: Option<f64>,
     /// Half-life in seconds of the isomer the level's own library's decay
     /// data matches it to by energy, which a run on other decay data names its
-    /// state by. `None` for a library without decay data, a level it does not
-    /// match by energy, and in a file written before the column was.
+    /// state by. `None` for a library without decay data and a level it does
+    /// not match by energy.
     pub match_half_life: Option<f64>,
     /// The evaluation's MF=3 for `mt` on the curve's `energy` nodes, in barns:
     /// the tape's value where a node is one of its points and its own law

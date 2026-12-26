@@ -98,7 +98,7 @@ fn source(dir: &Path) -> String {
 #[test]
 fn every_transmutation_part_resolves_under_transmutation() {
     let dir = scratch("every-part");
-    write_release(&dir, "endf-b8.1", "2026-10-23", 2, EVERY_PART);
+    write_release(&dir, "endf-b8.1", "2026-10-23", 3, EVERY_PART);
     for subsection in ["decay", "reactions", "fission_yields", "branching"] {
         let resolved = resolve_subsection(&source(&dir), subsection).unwrap();
         assert_eq!(
@@ -114,7 +114,7 @@ fn every_transmutation_part_resolves_under_transmutation() {
 #[test]
 fn the_cross_sections_resolve_under_neutron_and_photon() {
     let dir = scratch("particles");
-    write_release(&dir, "endf-b8.1", "2026-10-23", 2, EVERY_PART);
+    write_release(&dir, "endf-b8.1", "2026-10-23", 3, EVERY_PART);
     let scope = LoadScope::full();
     let neutron = resolve_path_or_url(&source(&dir), "Fe56", DataKind::Neutron, &scope).unwrap();
     assert_eq!(neutron, dir.join("neutron").join("Fe56.arrow"));
@@ -128,7 +128,7 @@ fn the_cross_sections_resolve_under_neutron_and_photon() {
 #[test]
 fn a_part_the_folder_lacks_is_refused_by_name() {
     let dir = scratch("tendl");
-    write_release(&dir, "tendl-2025", "2026-10-18", 2, REACTIONS_AND_BRANCHING);
+    write_release(&dir, "tendl-2025", "2026-10-18", 3, REACTIONS_AND_BRANCHING);
     for subsection in ["decay", "fission_yields"] {
         let err = resolve_subsection(&source(&dir), subsection)
             .expect_err("TENDL publishes no such part")
@@ -152,7 +152,7 @@ fn a_part_the_folder_lacks_is_refused_by_name() {
 #[test]
 fn a_listed_file_the_folder_lacks_is_refused() {
     let dir = scratch("incomplete");
-    write_release(&dir, "endf-b8.1", "2026-10-23", 2, EVERY_PART);
+    write_release(&dir, "endf-b8.1", "2026-10-23", 3, EVERY_PART);
     std::fs::remove_file(dir.join("transmutation/decay.arrow/decay_modes.arrow")).unwrap();
     let err = resolve_subsection(&source(&dir), "decay")
         .expect_err("an incomplete copy")
@@ -167,7 +167,7 @@ fn a_listed_file_the_folder_lacks_is_refused() {
 #[test]
 fn a_truncated_subsection_file_is_refused() {
     let dir = scratch("truncated");
-    write_release(&dir, "endf-b8.1", "2026-10-23", 2, EVERY_PART);
+    write_release(&dir, "endf-b8.1", "2026-10-23", 3, EVERY_PART);
     std::fs::write(
         dir.join("transmutation/reactions.arrow/reactions.arrow"),
         b"re",
@@ -204,7 +204,7 @@ fn a_folder_in_a_format_this_build_does_not_read_is_refused() {
 #[test]
 fn a_folder_read_is_recorded_by_its_path() {
     let dir = scratch("provenance");
-    let manifest = write_release(&dir, "jeff-4.0", "2026-10-20", 2, EVERY_PART);
+    let manifest = write_release(&dir, "jeff-4.0", "2026-10-20", 3, EVERY_PART);
     let key = source(&std::path::absolute(&dir).unwrap());
     assert!(!data_releases().contains_key(&key));
 
@@ -212,7 +212,7 @@ fn a_folder_read_is_recorded_by_its_path() {
     let record = &data_releases()[&key];
     assert_eq!(record.release, "2026-10-20");
     assert_eq!(record.manifest_sha256, sha256_hex(&manifest));
-    assert_eq!(record.format_version, 2);
+    assert_eq!(record.format_version, 3);
     assert!(!record.offline);
     assert_eq!(
         record.converters,
@@ -234,7 +234,7 @@ fn a_folder_read_is_recorded_by_its_path() {
 
     // A manifest rewritten in place (the folder rebuilt) is read again, and
     // the new release is the one recorded.
-    let rebuilt = write_release(&dir, "jeff-4.0", "2026-10-21.1", 2, EVERY_PART);
+    let rebuilt = write_release(&dir, "jeff-4.0", "2026-10-21.1", 3, EVERY_PART);
     let scope = LoadScope::full();
     resolve_path_or_url(&source(&dir), "Fe56", DataKind::Neutron, &scope).unwrap();
     let record = &data_releases()[&key];
@@ -252,7 +252,7 @@ fn a_chain_directory_with_its_own_manifest_reads_as_before() {
     std::fs::create_dir_all(dir.join("decay")).unwrap();
     std::fs::write(
         dir.join("manifest.json"),
-        br#"{"format_version": 2, "library": "endf-b8.1", "subsections": {"decay": {"path": "decay"}}}"#,
+        br#"{"format_version": 3, "library": "endf-b8.1", "subsections": {"decay": {"path": "decay"}}}"#,
     )
     .unwrap();
     assert_eq!(
@@ -281,7 +281,7 @@ fn a_locally_processed_subsection_is_recorded_by_its_path() {
     std::fs::create_dir_all(&decay).unwrap();
     std::fs::write(
         dir.join("manifest.json"),
-        br#"{"format_version": 2, "library": "ukdd-2020", "subsections": {"decay": {"path": "decay"}}}"#,
+        br#"{"format_version": 3, "library": "ukdd-2020", "subsections": {"decay": {"path": "decay"}}}"#,
     )
     .unwrap();
     std::fs::write(
@@ -298,7 +298,7 @@ fn a_locally_processed_subsection_is_recorded_by_its_path() {
     assert!(record.locally_processed);
     assert_eq!(record.library, "ukdd-2020");
     assert_eq!(record.release, "decay2020.tar.bz2");
-    assert_eq!(record.format_version, 2);
+    assert_eq!(record.format_version, 3);
     assert!(!record.offline);
     assert_eq!(record.converters, ["yani-python 0.30.0 (core abc)"]);
     // The library it names is credited as a keyword's would be: UKAEA's
@@ -329,7 +329,7 @@ fn a_locally_processed_subsection_is_recorded_by_its_path() {
 #[test]
 fn a_release_folder_subsection_is_not_locally_processed() {
     let dir = scratch("release-not-processed");
-    write_release(&dir, "jeff-4.0", "2026-10-20", 2, EVERY_PART);
+    write_release(&dir, "jeff-4.0", "2026-10-20", 3, EVERY_PART);
     resolve_subsection(&source(&dir), "decay").unwrap();
     let folder = source(&std::path::absolute(&dir).unwrap());
     assert!(!data_releases()[&folder].locally_processed);
@@ -346,8 +346,8 @@ fn a_release_folder_subsection_is_not_locally_processed() {
 fn a_calculation_lists_only_the_releases_it_read() {
     let earlier = scratch("read-earlier");
     let later = scratch("read-later");
-    write_release(&earlier, "jeff-4.0", "2026-10-20", 2, EVERY_PART);
-    write_release(&later, "endf-b8.1", "2026-10-23", 2, EVERY_PART);
+    write_release(&earlier, "jeff-4.0", "2026-10-20", 3, EVERY_PART);
+    write_release(&later, "endf-b8.1", "2026-10-23", 3, EVERY_PART);
     resolve_subsection(&source(&earlier), "decay").unwrap();
     resolve_subsection(&source(&later), "decay").unwrap();
     let earlier_key = source(&std::path::absolute(&earlier).unwrap());
@@ -397,7 +397,7 @@ fn a_keyword_release_holds_its_cache_folder() {
     let release = yamc_nuclide::storage::release::DataRelease {
         release: "2026-11-13".to_string(),
         manifest_sha256: String::new(),
-        format_version: 2,
+        format_version: 3,
         offline: false,
         converters: Vec::new(),
         locally_processed: false,

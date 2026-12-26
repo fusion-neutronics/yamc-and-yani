@@ -1,27 +1,21 @@
 //! The union energy grids as their own section, one batch per temperature.
 //!
-//! Three claims, in order of how much they would cost to get wrong:
+//! Two claims, in order of how much they would cost to get wrong:
 //!
-//! 1. A version 1 folder migrates without changing a single number. The grids
-//!    are copied, so this is checkable exactly rather than to a tolerance.
-//! 2. One temperature's batch can be spliced out on its own and read back,
+//! 1. One temperature's batch can be spliced out on its own and read back,
 //!    which is the whole point of the index.
-//! 3. The real fixture loads through the reader a run uses, and the grid it
+//! 2. The real fixture loads through the reader a run uses, and the grid it
 //!    hands out at each temperature is the one the section holds.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use arrow_array::builder::{Float64Builder, ListBuilder, StringBuilder};
 use arrow_array::cast::AsArray;
 use arrow_array::types::Float64Type;
-use arrow_array::{ArrayRef, Int32Array, RecordBatch, StringArray};
+use arrow_array::RecordBatch;
 use arrow_ipc::reader::StreamReader;
-use arrow_ipc::writer::FileWriter;
-use arrow_schema::{DataType, Field, Schema};
 use nuclear_data_schema::reaction_ranges::splice_spans;
 use yamc_convert::energy_ranges::index_energy;
-use yamc_convert::nuclide::migrate_energy_out_of_nuclide;
+use yamc_convert::sections::{float_list, strings, write_section_per_row};
 
 fn fixture(nuclide: &str) -> Option<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -60,142 +54,19 @@ fn grids_of(dir: &Path) -> Vec<(String, Vec<f64>)> {
         .collect()
 }
 
-/// A `list<double>` column of one row.
-fn f64_list_col(values: &[f64]) -> ArrayRef {
-    let mut b = ListBuilder::new(Float64Builder::new());
-    b.values().append_slice(values);
-    b.append(true);
-    Arc::new(b.finish())
-}
-
-/// A `list<utf8>` column of one row.
-fn str_list_col(values: &[&str]) -> ArrayRef {
-    let mut b = ListBuilder::new(StringBuilder::new());
-    for v in values {
-        b.values().append_value(v);
-    }
-    b.append(true);
-    Arc::new(b.finish())
-}
-
-/// A `list<list<double>>` column of one row: the shape version 1 used.
-fn nested_f64_list_col(grids: &[Vec<f64>]) -> ArrayRef {
-    let mut b = ListBuilder::new(ListBuilder::new(Float64Builder::new()));
-    for g in grids {
-        b.values().values().append_slice(g);
-        b.values().append(true);
-    }
-    b.append(true);
-    Arc::new(b.finish())
-}
-
-/// A version 1 `{Name}.arrow` folder: the grids inside `nuclide.arrow`.
-///
-/// Built here rather than taken from the cache so this runs in CI whatever the
-/// published library is, and keeps running once every library is version 2 and
-/// no version 1 folder exists to borrow.
-fn v1_folder(labels: &[&str], grids: &[Vec<f64>]) -> tempfile::TempDir {
-    let tmp = tempfile::tempdir().unwrap();
-    let list = |name: &str, item: DataType| {
-        Field::new(
-            name,
-            DataType::List(Arc::new(Field::new("item", item, true))),
-            true,
-        )
-    };
-    let schema = Arc::new(Schema::new(vec![
-        Field::new("name", DataType::Utf8, true),
-        Field::new("Z", DataType::Int32, true),
-        Field::new("A", DataType::Int32, true),
-        Field::new("atomic_weight_ratio", DataType::Float64, true),
-        list("temperatures", DataType::Utf8),
-        list("kTs", DataType::Float64),
-        list("energy_temperatures", DataType::Utf8),
-        list(
-            "energy_values",
-            DataType::List(Arc::new(Field::new("item", DataType::Float64, true))),
-        ),
-    ]));
-    let batch = RecordBatch::try_new(
-        schema.clone(),
-        vec![
-            Arc::new(StringArray::from(vec!["Xx1"])),
-            Arc::new(Int32Array::from(vec![1])),
-            Arc::new(Int32Array::from(vec![1])),
-            Arc::new(arrow_array::Float64Array::from(vec![0.999])),
-            str_list_col(labels),
-            f64_list_col(&vec![0.0253; labels.len()]),
-            str_list_col(labels),
-            nested_f64_list_col(grids),
-        ],
-    )
-    .unwrap();
-    let file = std::fs::File::create(tmp.path().join("nuclide.arrow")).unwrap();
-    let mut writer = FileWriter::try_new(file, &schema).unwrap();
-    writer.write(&batch).unwrap();
-    writer.finish().unwrap();
-    std::fs::write(
-        tmp.path().join("version.json"),
-        serde_json::to_string_pretty(&serde_json::json!({
-            "format_version": 1,
-            "library": "test",
-            "data_version": "test",
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    tmp
-}
-
 #[test]
-fn a_migration_moves_every_grid_across_unchanged() {
-    let labels = ["294K", "600K", "0K"];
-    let grids = vec![
-        vec![1.0e-5, 1.0, 2.0e7],
-        vec![1.0e-5, 1.5, 2.5, 2.0e7],
-        vec![1.0e-5, 2.0e7],
-    ];
-    let dir = v1_folder(&labels, &grids);
-
-    assert!(migrate_energy_out_of_nuclide(dir.path()).unwrap());
-    let moved = grids_of(dir.path());
-    assert_eq!(
-        moved.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(),
-        labels,
-        "the rows keep the order nuclide.arrow listed them in, 0 K last"
-    );
-    for ((label, got), want) in moved.iter().zip(&grids) {
-        assert_eq!(got, want, "the {label} grid changed in the move");
-    }
-
-    // nuclide.arrow keeps its identity and loses the grids, which is the whole
-    // saving: a client that only wants to know what a nuclide IS no longer
-    // reads every grid to find out.
-    let slim =
-        yamc_nuclide::arrow_helpers::read_arrow_file(&dir.path().join("nuclide.arrow")).unwrap();
-    assert_eq!(
-        slim.column_by_name("name")
-            .unwrap()
-            .as_string::<i32>()
-            .value(0),
-        "Xx1"
-    );
-    assert!(slim.column_by_name("energy_values").is_none());
-    assert!(slim.column_by_name("energy_temperatures").is_none());
-
-    // Idempotent: a rerun over a folder already moved finds nothing to do,
-    // which is what makes an interrupted migration safe to repeat.
-    assert!(!migrate_energy_out_of_nuclide(dir.path()).unwrap());
-}
-
-#[test]
-fn a_migrated_folder_indexes_one_batch_per_temperature() {
+fn the_index_names_one_batch_per_temperature() {
     let labels = ["294K", "600K"];
     let grids = vec![vec![1.0e-5, 1.0, 2.0e7], vec![1.0e-5, 2.0, 3.0, 2.0e7]];
-    let dir = v1_folder(&labels, &grids);
-    migrate_energy_out_of_nuclide(dir.path()).unwrap();
-
+    let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("energy.arrow");
+    let rows = labels
+        .iter()
+        .zip(&grids)
+        .map(|(label, grid)| vec![strings(&[label.to_string()]), float_list(grid)])
+        .collect();
+    write_section_per_row(&path, "energy.arrow", rows).unwrap();
+
     let index = index_energy(&path).unwrap();
     assert_eq!(
         index.temperatures.keys().cloned().collect::<Vec<_>>(),

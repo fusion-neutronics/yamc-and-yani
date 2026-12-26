@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     fn a_marker_without_the_key_has_no_index() {
-        let version = serde_json::json!({"format_version": 2});
+        let version = serde_json::json!({"format_version": 3});
         assert_eq!(EnergyRanges::from_version_json(&version), None);
     }
 

@@ -36,9 +36,8 @@ pub mod reaction_ranges;
 ///
 /// Every `{Name}.arrow/version.json` and every transmutation chain's
 /// `manifest.json` is stamped with it, so a release's `manifest.json` and
-/// `latest.json` carry it too. The nuclide loader reads exactly this version,
-/// and `yamc_nuclide::storage::release::SUPPORTED_FORMAT_VERSIONS` must end at
-/// it, which that crate checks at compile time.
+/// `latest.json` carry it too. A build reads exactly this version and
+/// refuses every other.
 ///
 /// 2 since the union energy grids moved out of `nuclide.arrow` into
 /// `energy.arrow` and `reactions.arrow` became one record batch per (MT,

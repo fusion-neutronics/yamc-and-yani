@@ -767,7 +767,7 @@ mod tests {
                 yamc_nuclide::storage::release::DataRelease {
                     release: release.into(),
                     manifest_sha256: format!("sha-of-{release}"),
-                    format_version: 2,
+                    format_version: 3,
                     offline: false,
                     converters: vec!["yamc-convert 0.1.0".into()],
                     locally_processed: false,

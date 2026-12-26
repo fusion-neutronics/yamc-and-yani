@@ -174,15 +174,12 @@ struct BranchStateColumns<'a> {
     mf3_cross_section: &'a ListArray,
     normalisation: &'a StringArray,
     match_energy: &'a ListArray,
-    /// Absent from a file written before the column was.
-    match_half_life: Option<&'a ListArray>,
+    match_half_life: &'a ListArray,
 }
 
 /// The `level_route` labels a branching file can carry: one per
-/// `endf::radionuclide_production::LevelRoute`, and the three that releases
-/// built before levels were placed in order also wrote (`near_energy`,
-/// `level_index` and `single_isomer`), so a run still reads those releases.
-const LEVEL_ROUTES: [&str; 11] = [
+/// `endf::radionuclide_production::LevelRoute`.
+const LEVEL_ROUTES: [&str; 8] = [
     "ground",
     "no_isomers",
     "energy",
@@ -191,9 +188,6 @@ const LEVEL_ROUTES: [&str; 11] = [
     "below_isomers",
     "unresolved",
     "as_evaluated",
-    "near_energy",
-    "level_index",
-    "single_isomer",
 ];
 
 impl<'a> BranchStateColumns<'a> {
@@ -209,14 +203,7 @@ impl<'a> BranchStateColumns<'a> {
             mf3_cross_section: col(batch, "mf3_cross_section")?,
             normalisation: col(batch, "normalisation")?,
             match_energy: col(batch, "match_energy")?,
-            match_half_life: batch
-                .column_by_name("match_half_life")
-                .map(|c| {
-                    c.as_any()
-                        .downcast_ref::<ListArray>()
-                        .ok_or("column 'match_half_life' is not a list")
-                })
-                .transpose()?,
+            match_half_life: col(batch, "match_half_life")?,
         })
     }
 
@@ -278,9 +265,10 @@ impl<'a> BranchStateColumns<'a> {
         } else {
             Some(items(self.match_energy, i, "match_energy")?)
         };
-        let half_lives: Option<Float64Array> = match self.match_half_life {
-            Some(list) if !list.is_null(i) => Some(items(list, i, "match_half_life")?),
-            _ => None,
+        let half_lives: Option<Float64Array> = if self.match_half_life.is_null(i) {
+            None
+        } else {
+            Some(items(self.match_half_life, i, "match_half_life")?)
         };
         let n = mt.len();
         let lengths = [
@@ -630,7 +618,7 @@ fn anything_curve(
         lfs,
         lmf: None,
         list_complete: true,
-        level_route: if lfs == 0 { "ground" } else { "level_index" }.to_string(),
+        level_route: if lfs == 0 { "ground" } else { "as_evaluated" }.to_string(),
         // MF=6 states a product's isomer by index only; zero on an excited
         // state is the format's "not stated".
         level_energy: 0.0,
@@ -2316,6 +2304,7 @@ mod tests {
             ("mf3_cross_section", Arc::new(mf3.finish())),
             ("normalisation", Arc::new(normalisation.finish())),
             ("match_energy", floats(states)),
+            ("match_half_life", floats(states)),
         ]
     }
 
@@ -2336,6 +2325,12 @@ mod tests {
         missing.retain(|(name, _)| *name != "lmf");
         let err = read_row(missing, 3).unwrap_err();
         assert!(err.contains("column 'lmf' not found"), "{err}");
+
+        // The column format 3 added, which a format 2 file lacks.
+        let mut format_2 = state_columns(1, 1, 3);
+        format_2.retain(|(name, _)| *name != "match_half_life");
+        let err = read_row(format_2, 3).unwrap_err();
+        assert!(err.contains("match_half_life"), "{err}");
 
         let err = read_row(state_columns(2, 1, 3), 3).unwrap_err();
         assert!(err.contains("states in mt but"), "{err}");

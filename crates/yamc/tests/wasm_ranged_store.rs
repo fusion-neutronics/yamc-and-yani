@@ -70,7 +70,7 @@ fn fill_like_the_browser(sim: &WasmSimulation, dir: &Path, temperature: &str) ->
         serde_json::from_slice(&std::fs::read(dir.join("version.json")).unwrap()).unwrap();
     assert!(
         version.get("reaction_ranges").is_some() && version.get("energy_ranges").is_some(),
-        "the Li6 fixture carries no byte-range index; refetch it (format_version 2)"
+        "the Li6 fixture carries no byte-range index; refetch it"
     );
 
     // Through the store, as the fetcher reads it.
