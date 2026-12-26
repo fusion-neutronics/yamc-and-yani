@@ -86,6 +86,23 @@ def test_export_preserves_distinct_particle_sources(tmp_path, monkeypatch):
     assert "const LIBRARY_URL = default_library_url()" not in html
 
 
+def test_page_names_the_seed_it_runs_with(tmp_path, monkeypatch):
+    """The summary and the run share one seed, `simulate_transport`'s default."""
+    from yamc import _export
+
+    wasm = tmp_path / "metadata-only.wasm"
+    glue = tmp_path / "metadata-only.js"
+    wasm.write_bytes(b"\x00asm")
+    glue.write_text("export default function init() {}")
+    monkeypatch.setattr(_export, "_WASM_BIN", wasm)
+    monkeypatch.setattr(_export, "_WASM_JS_GLUE", glue)
+    html = _li6_model().to_html().decode("utf-8")
+
+    assert re.findall(r"const SEED = (\w+);", html) == ["1n"]
+    assert "(seed ${SEED})" in html
+    assert "sim.simulate_transport(totalParticles, 1, SEED)" in html
+
+
 def _make_fake_nuclide(cache_dir: Path, name: str, payload: bytes = b"<arrow-data>") -> None:
     """Create a fake `neutron/<name>.arrow/` directory in the release folder
     ``cache_dir`` with the standard yamc file set. Contents are arbitrary

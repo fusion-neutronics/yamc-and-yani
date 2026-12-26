@@ -106,6 +106,10 @@ const ALL_EMBEDDED_AT_BUILD =
   && sim.model_required_elements().split(",").filter(Boolean)
        .every((e) => EMBEDDED_PHOTON_XS[e] !== undefined);
 
+// The seed a run uses, and the one the summary names. A model carries none: this is
+// `simulate_transport`'s default, so the page repeats a native run that sets none.
+const SEED = 1n;
+
 const summary = document.getElementById("model-summary");
 function renderSummary() {
   const required = sim.model_required_nuclides().split(",").filter(Boolean);
@@ -114,7 +118,7 @@ function renderSummary() {
   summary.textContent =
 `Cells: ${cellCount}  Materials: ${matCount}  Sources: ${model.sources.length}  Tallies: ${model.tallies.length}
 Required nuclides: ${required.join(", ") || "(none)"}
-Default total particles: ${model.total_particles ?? 1000}  (seed ${model.seed ?? 1})`;
+Default total particles: ${model.total_particles ?? 1000}  (seed ${SEED})`;
   return required;
 }
 
@@ -806,7 +810,6 @@ refreshSimGate();
 const simBtn = document.getElementById("sim");
 const simStatus = document.getElementById("sim-status");
 const resultEl = document.getElementById("result");
-const SEED = 42n;
 simBtn.onclick = () => {
   const totalParticles = parseInt(document.getElementById("total-particles").value, 10);
   simBtn.disabled = true;
