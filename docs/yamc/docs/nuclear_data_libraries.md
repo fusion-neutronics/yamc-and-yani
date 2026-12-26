@@ -78,8 +78,8 @@ same information, summarised.
 Hover a column heading for what it holds; the list under the table says the same.
 
 !!! note "Cross sections or reactions?"
-    There is one set of cross sections, and it is the first column: transport
-    samples collisions from it, and transmutation folds the same neutron cross
+    There is one set of neutron cross sections, and it is the first column:
+    transport samples collisions from it, and transmutation folds the same cross
     sections with the spectrum to get its reaction rates. The ``reactions``
     subsection is not a second set: it holds no cross sections, only the network
     of which reaction on which nuclide makes which product. The cross sections
@@ -88,19 +88,20 @@ Hover a column heading for what it holds; the list under the table says the same
     can come from different libraries. More in
     [The two that both say reactions](nuclear_data.md#the-two-that-both-say-reactions).
 
-| library | <abbr title="neutron_cross_section_data and photon_cross_section_data: the cross sections transport samples collisions from. The neutron ones are also folded with the spectrum into transmutation reaction rates, so they decide how fast each reaction runs. The only cross sections a calculation uses.">cross sections</abbr> | <abbr title="transmutation_decay_data: half-lives, decay modes, decay energies and decay photon lines. Decides how the inventory decays and the photon source of a shutdown dose run.">``decay``</abbr> | <abbr title="transmutation_reactions: the network of which reaction on which nuclide makes which activation product, with its Q. Holds no cross sections. Decides which products can be made at all.">``reactions``</abbr> | <abbr title="transmutation_fission_yields: which fission products a fission makes, and how many. Only read when something fissions.">``fission_yields``</abbr> | <abbr title="transmutation_branch_ratios: how a reaction's product splits between ground and metastable states, against incident energy.">``branching``</abbr> |
-| --- | --- | :---: | :---: | :---: | :---: |
-| [``endf-b8.1``][cite-endf-b8.1] | neutron + photoatomic | yes | yes | yes | yes |
-| [``jeff-4.0``][cite-jeff-4.0] | neutron | yes | yes | yes | yes |
-| [``jendl-5.0``][cite-jendl-5.0] | neutron + photoatomic | yes | yes | yes | yes |
-| [``fendl-3.2d``][cite-fendl-3.2d] | neutron + photoatomic | -- | yes | -- | yes |
-| [``tendl-2025``][cite-tendl-2025] | neutron + photonuclear (data only) | -- | yes | -- | yes |
-| [``tendl-2017``][cite-tendl-2017] | neutron + photonuclear (data only) | -- | yes | -- | yes |
+| library | <abbr title="neutron_cross_section_data: the cross sections neutron transport samples collisions from. Also folded with the spectrum into transmutation reaction rates, so they decide how fast each reaction runs.">neutron cross sections</abbr> | <abbr title="photon_cross_section_data: the photoatomic cross sections photon transport samples collisions from.">photon cross sections</abbr> | <abbr title="transmutation_decay_data: half-lives, decay modes, decay energies and decay photon lines. Decides how the inventory decays and the photon source of a shutdown dose run.">``decay``</abbr> | <abbr title="transmutation_reactions: the network of which reaction on which nuclide makes which activation product, with its Q. Holds no cross sections. Decides which products can be made at all.">``reactions``</abbr> | <abbr title="transmutation_fission_yields: which fission products a fission makes, and how many. Only read when something fissions.">``fission_yields``</abbr> | <abbr title="transmutation_branch_ratios: how a reaction's product splits between ground and metastable states, against incident energy.">``branching``</abbr> |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: |
+| [``endf-b8.1``][cite-endf-b8.1] | yes | yes | yes | yes | yes | yes |
+| [``jeff-4.0``][cite-jeff-4.0] | yes | -- | yes | yes | yes | yes |
+| [``jendl-5.0``][cite-jendl-5.0] | yes | yes | yes | yes | yes | yes |
+| [``fendl-3.2d``][cite-fendl-3.2d] | yes | yes | -- | yes | -- | yes |
+| [``tendl-2025``][cite-tendl-2025] | yes | -- | -- | yes | -- | yes |
+| [``tendl-2017``][cite-tendl-2017] | yes | -- | -- | yes | -- | yes |
 
-- **cross sections**: neutron data per nuclide, set by
-  ``neutron_cross_section_data``, and photoatomic data per element, set by
-  ``photon_cross_section_data``. Transport samples collisions from them, and the
-  neutron ones also give transmutation its reaction rates.
+- **neutron cross sections**, set by ``neutron_cross_section_data``: data per
+  nuclide. Neutron transport samples collisions from them, and they also give
+  transmutation its reaction rates.
+- **photon cross sections**, set by ``photon_cross_section_data``: photoatomic
+  data per element. Photon transport samples collisions from them.
 - **``decay``**, set by ``transmutation_decay_data``: half-lives, decay modes,
   decay energies and decay photon lines.
 - **``reactions``**, set by ``transmutation_reactions``: which reaction on which
@@ -112,9 +113,9 @@ Hover a column heading for what it holds; the list under the table says the same
   product splits between its ground and metastable states.
 
 ``yamc.neutron_cross_section_data`` selects a library's neutron data and
-``yamc.photon_cross_section_data`` its photoatomic data, independently. The
-photonuclear entries describe additional evaluated data, not another photon
-transport library.
+``yamc.photon_cross_section_data`` its photoatomic data, independently.
+``tendl-2025`` and ``tendl-2017`` also publish [photonuclear data](#tendl-photonuclear-data), which photon
+transport does not use, so their photon column is empty.
 The neutron setting is not transport-only: ``Material.transmute()`` and
 ``Model.simulate_transmutation()`` fold the same cross sections against the
 spectrum to get their reaction rates, so an activation run needs it as much as a
