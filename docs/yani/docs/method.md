@@ -168,8 +168,8 @@ At the ends of the evaluated energy range:
 Cross sections are taken at the material's temperature. A temperature between
 two in the data is served by blending the two that bracket it, linearly in
 temperature, and one outside the data's range is refused, naming the range. If
-the material has no temperature set, the lowest temperature in the data is
-used, 250 K on the published libraries.
+the material has no temperature set, 294 K is used, or the only temperature in
+the data when there is just one.
 
 Within each group the flux is assumed flat in energy. This assumption has an
 error of its own. Compared with a pointwise reference for the FNS foil
