@@ -20,22 +20,20 @@
 //!       --test integration gpu_lost_particles:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::gpu::gpu_available;
+use crate::common::setup::{data_present, nuclide_material, point_neutrons};
 use std::collections::HashMap;
 use std::sync::Arc;
+use yamc_test_cache::nuclide_path;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::gpu::{GpuDispatchError, GpuRunResult};
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
@@ -48,44 +46,23 @@ const OUTER_R: f64 = 15.0;
 const NUCLIDE: &str = "Fe56";
 const TOTAL: usize = 5_000;
 
-fn cache_dir(nuclide: &str) -> String {
-    yamc_test_cache::nuclide_path(nuclide)
-}
-
-fn data_present(nuclide: &str) -> bool {
-    std::path::Path::new(&cache_dir(nuclide)).is_dir()
-}
-
-fn gpu_available() -> bool {
-    yamc_gpu::GpuContext::new().is_ok()
-}
-
 fn sphere(id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: Some(id),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary,
-        name: None,
-    })
+    Arc::new(Surface::sphere(
+        0.0,
+        0.0,
+        0.0,
+        radius,
+        Some(id),
+        Some(boundary),
+    ))
 }
 
 /// Iron, with the photon data of its element when `photon_data` is given.
 fn iron(photon_data: Option<&HashMap<String, String>>) -> Material {
-    let mut material = Material::new(
-        HashMap::from([(NUCLIDE.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
+    let mut material = nuclide_material(NUCLIDE, 7.874);
     material.set_material_id(1);
     material.set_temperature("294");
-    let nm = HashMap::from([(NUCLIDE.to_string(), cache_dir(NUCLIDE))]);
+    let nm = HashMap::from([(NUCLIDE.to_string(), nuclide_path(NUCLIDE))]);
     material.read_nuclear_data(&nm, photon_data).unwrap();
     if let Some(photon_data) = photon_data {
         material.init_photon_data(photon_data).unwrap();
@@ -114,14 +91,7 @@ fn shells_with_gap(gap: f64, material: Material) -> Geometry {
 }
 
 fn neutron_source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![SOURCE_E], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_neutrons(SOURCE_E)
 }
 
 fn cell_flux_tally() -> Arc<Tally> {

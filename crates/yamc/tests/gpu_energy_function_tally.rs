@@ -26,20 +26,16 @@
 //!       --test integration gpu_energy_function_tally:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::gpu::gpu_available;
+use crate::common::setup::{data_present, loaded_material, point_neutrons};
 use std::sync::Arc;
+use yamc_test_cache::nuclide_path;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
@@ -57,18 +53,6 @@ const SOURCE_E: f64 = 14.06e6;
 /// a coincidentally exact ratio.
 const CONST_Y: f64 = 3.25;
 
-fn cache_dir(nuclide: &str) -> String {
-    yamc_test_cache::nuclide_path(nuclide)
-}
-
-fn data_present(nuclide: &str) -> bool {
-    std::path::Path::new(&cache_dir(nuclide)).is_dir()
-}
-
-fn gpu_available() -> bool {
-    yamc_gpu::GpuContext::new().is_ok()
-}
-
 /// One moderating sphere. C12 at fast energies down-scatters strongly, so the
 /// flux spans many decades of energy -- which is what makes the out-of-range
 /// gate test below score a meaningful fraction of the histories rather than
@@ -83,33 +67,13 @@ fn sphere_geometry(nuclide: &str, density: f64) -> Geometry {
         Some(BoundaryType::Vacuum),
     ));
     let region = Region::new_from_halfspace(HalfspaceType::Below(s));
-    let mut m = Material::new(
-        HashMap::from([(nuclide.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density),
-    )
-    .unwrap();
-    m.set_material_id(1);
-    m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([(nuclide.to_string(), cache_dir(nuclide))]),
-        None,
-    )
-    .unwrap();
+    let m = loaded_material(nuclide, density, &nuclide_path(nuclide));
     let cell = Cell::new(Some(1), region, Some("sphere".into()), Some(0));
     Geometry::new(vec![cell], vec![Arc::new(m)]).unwrap()
 }
 
 fn neutron_source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![SOURCE_E], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_neutrons(SOURCE_E)
 }
 
 fn flux_tally(name: &str, filters: Vec<Filter>) -> Arc<Tally> {

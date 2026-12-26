@@ -17,10 +17,10 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::setup::coupled_iron;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
@@ -46,20 +46,7 @@ const SHELL_ID: u32 = 3;
 const N_HISTORIES: usize = 50_000;
 
 fn iron() -> Material {
-    let mut iron = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    iron.set_material_id(1);
-    iron.set_temperature("294");
-    let paths = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-    iron.read_nuclear_data(&paths, Some(&photon_paths)).unwrap();
-    iron.init_photon_data(&photon_paths).unwrap();
-    iron
+    coupled_iron()
 }
 
 /// An iron ball, a void gap and an iron shell.
@@ -68,21 +55,18 @@ fn geometry() -> Geometry {
         .iter()
         .enumerate()
         .map(|(i, &radius)| {
-            Arc::new(Surface {
-                surface_id: Some(i + 1),
-                kind: SurfaceKind::Sphere {
-                    x0: 0.0,
-                    y0: 0.0,
-                    z0: 0.0,
-                    radius,
-                },
-                boundary: if i + 1 == RADII.len() {
+            Arc::new(Surface::sphere(
+                0.0,
+                0.0,
+                0.0,
+                radius,
+                Some(i + 1),
+                Some(if i + 1 == RADII.len() {
                     BoundaryType::Vacuum
                 } else {
                     BoundaryType::Transmission
-                },
-                name: None,
-            })
+                }),
+            ))
         })
         .collect();
     let below =

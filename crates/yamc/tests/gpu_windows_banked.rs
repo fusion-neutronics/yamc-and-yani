@@ -19,7 +19,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
@@ -69,17 +69,14 @@ fn material(fissile: bool) -> Option<Material> {
 }
 
 fn sphere(id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: Some(id),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary,
-        name: None,
-    })
+    Arc::new(Surface::sphere(
+        0.0,
+        0.0,
+        0.0,
+        radius,
+        Some(id),
+        Some(boundary),
+    ))
 }
 
 /// A point source at the centre of a sphere of radius `outer`, whose outer

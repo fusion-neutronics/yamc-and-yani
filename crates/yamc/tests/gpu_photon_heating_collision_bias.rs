@@ -19,21 +19,16 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::gpu::gpu_available;
+use crate::common::setup::{nuclide_material, point_photons, read_coupled_data, vacuum_sphere};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
@@ -49,42 +44,21 @@ fn data_present() -> bool {
         && std::path::Path::new("tests/Fe56.arrow").exists()
 }
 
-fn gpu_available() -> bool {
-    yamc_gpu::GpuContext::new().is_ok()
-}
-
 fn fe_sphere(cell_id: u32) -> (Geometry, u32) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
+    let sphere = vacuum_sphere(1, RADIUS);
     let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
 
-    let mut material = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
+    let mut material = nuclide_material("Fe56", 7.874);
     material.set_material_id(1);
     material.set_temperature("294");
     // Mirror gpu_cpu_comparison_matrix::fe_sphere: load neutron + photon data
     // through read_nuclear_data (this populates photon_data_paths so the
     // auto-enabled secondary-photon validation passes), then init photon data.
-    let nm = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-    material
-        .read_nuclear_data(&nm, Some(&photon_paths))
-        .unwrap();
-    material.init_photon_data(&photon_paths).unwrap();
+    read_coupled_data(
+        &mut material,
+        &[("Fe56", "tests/Fe56.arrow")],
+        &[("Fe", "tests/Fe.arrow")],
+    );
 
     let cell = Cell::new(Some(cell_id), region, Some("fe".into()), Some(0));
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
@@ -92,12 +66,7 @@ fn fe_sphere(cell_id: u32) -> (Geometry, u32) {
 }
 
 fn photon_source() -> ParticleSource {
-    ParticleSource::Photon(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1.25e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    })
+    point_photons(1.25e6)
 }
 
 /// One photon-heating tally on the cell with the given estimator.

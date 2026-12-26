@@ -17,20 +17,16 @@
 //! Self-skips without an f64 GPU adapter or the cached data.
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::setup::{point_neutrons, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
+use yamc_test_cache::nuclide_path;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::{FluxScore, Score};
@@ -42,10 +38,6 @@ const HISTORIES: usize = 200_000;
 /// grid smearing was 40%, the multi-nuclide URR mis-weighting was 5%.
 const TOL: f64 = 0.03;
 
-fn cache(n: &str) -> String {
-    yamc_test_cache::nuclide_path(n)
-}
-
 fn build(
     comp: &[(&str, f64)],
     density: f64,
@@ -54,25 +46,15 @@ fn build(
 ) -> Option<(Model, Vec<Arc<Tally>>, TransportSettings)> {
     if comp
         .iter()
-        .any(|(x, _)| !std::path::Path::new(&cache(x)).exists())
+        .any(|(x, _)| !std::path::Path::new(&nuclide_path(x)).exists())
     {
         return None;
     }
-    let surface = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 20.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surface = Arc::new(vacuum_sphere(1, 20.0));
     let composition: HashMap<String, f64> = comp.iter().map(|(x, f)| (x.to_string(), *f)).collect();
     let data: HashMap<String, String> = comp
         .iter()
-        .map(|(x, _)| (x.to_string(), cache(x)))
+        .map(|(x, _)| (x.to_string(), nuclide_path(x)))
         .collect();
     let mut m = Material::new(composition, "atom", "g/cm3", Some(density)).ok()?;
     m.set_material_id(1);
@@ -85,12 +67,7 @@ fn build(
         Some(0),
     );
     let geometry = Geometry::new(vec![cell], vec![Arc::new(m)]).ok()?;
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![src], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(src);
     let tallies: Vec<Arc<Tally>> = scores
         .iter()
         .map(|sc| {

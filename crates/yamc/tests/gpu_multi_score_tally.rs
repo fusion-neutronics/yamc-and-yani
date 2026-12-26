@@ -29,7 +29,7 @@
 
 #![cfg(feature = "gpu")]
 
-use std::collections::HashMap;
+use crate::common::setup::{coupled_iron, nuclide_material, point_neutrons, read_data};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
@@ -38,12 +38,7 @@ use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
@@ -78,16 +73,9 @@ fn sphere(id: usize, r: f64, boundary: BoundaryType) -> Arc<Surface> {
 }
 
 fn iron(density_g_cm3: f64) -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density_g_cm3),
-    )
-    .unwrap();
+    let mut m = nuclide_material("Fe56", density_g_cm3);
     m.set_temperature("294");
-    let nuclide_map = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    m.read_nuclear_data(&nuclide_map, None).unwrap();
+    read_data(&mut m, &[("Fe56", "tests/Fe56.arrow")], &[]);
     Arc::new(m)
 }
 
@@ -114,14 +102,7 @@ fn build_geometry() -> Geometry {
 }
 
 fn neutron_source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_neutrons(14.06e6)
 }
 
 fn tally(name: &str, scores: &[&str], filters: Vec<Filter>) -> Arc<Tally> {
@@ -383,21 +364,7 @@ fn coupled_geometry_and_source() -> (Geometry, ParticleSource) {
     let s = sphere(1, 10.0, BoundaryType::Vacuum);
     let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::clone(&s)));
 
-    let mut material = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nm = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-    material
-        .read_nuclear_data(&nm, Some(&photon_paths))
-        .unwrap();
-    material.init_photon_data(&photon_paths).unwrap();
+    let material = coupled_iron();
 
     let cell = Cell::new(Some(1), region, Some("fe".into()), Some(0));
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();

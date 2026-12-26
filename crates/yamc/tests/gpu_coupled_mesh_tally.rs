@@ -15,22 +15,14 @@
 //!       --test integration gpu_coupled_mesh_tally:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", feature = "mesh", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::gpu::{gpu_available, run_gpu_retry};
+use crate::common::setup::{coupled_iron, point_neutrons, sphere_geometry};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::gpu::GpuRunResult;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::mesh::MeshFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
@@ -47,53 +39,14 @@ fn data_present() -> bool {
         && std::path::Path::new("tests/Fe.arrow").is_dir()
 }
 
-fn gpu_available() -> bool {
-    yamc_gpu::GpuContext::new().is_ok()
-}
-
 fn fe_sphere() -> Geometry {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
+    let material = coupled_iron();
 
-    let mut material = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nm = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-    material
-        .read_nuclear_data(&nm, Some(&photon_paths))
-        .unwrap();
-    material.init_photon_data(&photon_paths).unwrap();
-
-    let cell = Cell::new(Some(1), region, Some("fe".into()), Some(0));
-    Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap()
+    sphere_geometry(RADIUS, material)
 }
 
 fn neutron_source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14_000_000.0], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_neutrons(14_000_000.0)
 }
 
 /// A `mesh=`-only flux tally filtered to `particle`: `shape^3` voxels over the
@@ -127,24 +80,6 @@ fn build_model(tallies: Vec<Arc<Tally>>, total_particles: usize) -> (Model, Tran
         ..Default::default()
     };
     (model, settings)
-}
-
-fn run_gpu_retry(model: &mut Model, settings: &TransportSettings) -> Result<GpuRunResult, String> {
-    let mut last = String::new();
-    for attempt in 0..5 {
-        match yamc::gpu::run_on_gpu(model, settings) {
-            Ok(r) => return Ok(r),
-            Err(e) => {
-                last = e.to_string();
-                let transient = last.contains("BufferAsync") || last.contains("buffer async");
-                if !transient {
-                    return Err(last);
-                }
-                eprintln!("GPU transient error (attempt {attempt}): {last}; retrying");
-            }
-        }
-    }
-    Err(last)
 }
 
 #[test]

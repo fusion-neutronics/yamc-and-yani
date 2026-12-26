@@ -29,25 +29,18 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::gpu::{gpu_available, run_gpu_retry};
+use crate::common::setup::{data_present, loaded_material, point_neutrons, sphere_geometry};
 use std::sync::Arc;
+use yamc_test_cache::nuclide_path;
 
 use crate::common;
 use common::relaunch::in_child_with_env;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::gpu::GpuRunResult;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
@@ -60,60 +53,17 @@ const RADIUS: f64 = 30.0;
 const SOURCE_E: f64 = 14_000_000.0;
 const MAX_STEPS: u32 = 10_000;
 
-fn cache_dir(nuclide: &str) -> String {
-    yamc_test_cache::nuclide_path(nuclide)
-}
-
-fn data_present(nuclide: &str) -> bool {
-    std::path::Path::new(&cache_dir(nuclide)).is_dir()
-}
-
-fn gpu_available() -> bool {
-    yamc_gpu::GpuContext::new().is_ok()
-}
-
 /// Single-nuclide sphere (r=RADIUS, `Below` so the GPU AABB pass accepts it),
 /// vacuum boundary. Non-fissile nuclides only.
 fn nuclide_sphere(nuclide: &str, density: f64) -> (Geometry, u32) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
+    let material = loaded_material(nuclide, density, &nuclide_path(nuclide));
 
-    let mut material = Material::new(
-        HashMap::from([(nuclide.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nm = HashMap::from([(nuclide.to_string(), cache_dir(nuclide))]);
-    material.read_nuclear_data(&nm, None).unwrap();
-
-    let cell = Cell::new(Some(1), region, Some("mat".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
+    let geometry = sphere_geometry(RADIUS, material);
     (geometry, 1)
 }
 
 fn neutron_source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![SOURCE_E], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_neutrons(SOURCE_E)
 }
 
 /// 64 log-spaced energy bins from 1 meV to 15 MeV -- fine enough that a
@@ -171,27 +121,6 @@ fn build_model(
         ..Default::default()
     };
     (model, settings)
-}
-
-/// Run the GPU with a small retry loop (the shared AMD adapter intermittently
-/// surfaces a transient `BufferAsyncError`), returning the per-history
-/// diagnostics.
-fn run_gpu_retry(model: &mut Model, settings: &TransportSettings) -> Result<GpuRunResult, String> {
-    let mut last = String::new();
-    for attempt in 0..5 {
-        match yamc::gpu::run_on_gpu(model, settings) {
-            Ok(r) => return Ok(r),
-            Err(e) => {
-                last = e.to_string();
-                let transient = last.contains("BufferAsync") || last.contains("buffer async");
-                if !transient {
-                    return Err(last);
-                }
-                eprintln!("GPU transient error (attempt {attempt}): {last}; retrying");
-            }
-        }
-    }
-    Err(last)
 }
 
 #[test]

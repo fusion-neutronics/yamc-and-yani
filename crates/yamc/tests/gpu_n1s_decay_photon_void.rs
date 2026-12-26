@@ -25,7 +25,9 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+mod common;
+
+use crate::common::setup::coupled_iron;
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, RegionExpr, Surface, SurfaceKind};
@@ -88,20 +90,7 @@ fn box_region(parts: &[(Arc<Surface>, bool)]) -> Region {
 }
 
 fn fe56_material() -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    m.set_material_id(1);
-    m.set_temperature("294");
-    let nuclide_map = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-    m.read_nuclear_data(&nuclide_map, Some(&photon_paths))
-        .unwrap();
-    m.init_photon_data(&photon_paths).unwrap();
+    let m = coupled_iron();
     Arc::new(m)
 }
 

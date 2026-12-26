@@ -12,14 +12,15 @@
 //!   cargo test -p yamc --features gpu --release --test integration gpu_ring_cell:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::gpu::gpu_available;
+use crate::common::setup::{data_present, loaded_material};
 use std::sync::Arc;
+use yamc_test_cache::nuclide_path;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
 use yamc_source::distribution::angular::AngularDistribution;
 use yamc_source::distribution::energy::Discrete;
@@ -37,16 +38,6 @@ const SEED: u64 = 90210;
 const H: f64 = 10.0; // outer box half-width
 const HOLE: f64 = 5.0; // central column half-width (x,y)
 const SOURCE_E: f64 = 14_000_000.0;
-
-fn cache_dir(nuclide: &str) -> String {
-    yamc_test_cache::nuclide_path(nuclide)
-}
-fn data_present(nuclide: &str) -> bool {
-    std::path::Path::new(&cache_dir(nuclide)).is_dir()
-}
-fn gpu_available() -> bool {
-    yamc_gpu::GpuContext::new().is_ok()
-}
 
 /// Axis-aligned plane `a*x+b*y+c*z = d`. `Above` => coord >= d, `Below` => <= d.
 fn plane(a: f64, b: f64, c: f64, d: f64, id: u32, boundary: &BoundaryType) -> Arc<Surface> {
@@ -101,21 +92,7 @@ fn ring_geometry() -> Geometry {
         .intersection(&hs(HalfspaceType::Above(iy_lo)))
         .intersection(&hs(HalfspaceType::Below(iy_hi)));
 
-    let mut material = Material::new(
-        HashMap::from([("C12".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(2.0),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    material
-        .read_nuclear_data(
-            &HashMap::from([("C12".to_string(), cache_dir("C12"))]),
-            None,
-        )
-        .unwrap();
+    let material = loaded_material("C12", 2.0, &nuclide_path("C12"));
 
     let ring = Cell::new(Some(1), ring_region, Some("c12".into()), Some(0));
     let hole = Cell::new(Some(2), hole_region, None, None);

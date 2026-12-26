@@ -16,21 +16,10 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::setup::{coupled_iron, point_photons, sphere_geometry};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
-use yamc::geo::{HalfspaceType, Region};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
@@ -42,45 +31,9 @@ fn fe_sphere_with_component_tallies(
     radius: f64,
     source_energy: f64,
 ) -> (Model, Vec<Arc<Tally>>, TransportSettings) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let mut material = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let mut nm = HashMap::new();
-    nm.insert("Fe56".to_string(), "tests/Fe56.arrow".to_string());
-    let mut photon_paths: HashMap<String, String> = HashMap::new();
-    photon_paths.insert("Fe".to_string(), "tests/Fe.arrow".to_string());
-    material
-        .read_nuclear_data(&nm, Some(&photon_paths))
-        .unwrap();
-    material.init_photon_data(&photon_paths).unwrap();
-    let cell = Cell::new(Some(1), region, Some("fe".into()), Some(0));
-    let geometry = Geometry::new(vec![cell.clone()], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Photon(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![source_energy], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let material = coupled_iron();
+    let geometry = sphere_geometry(radius, material);
+    let source = point_photons(source_energy);
     let n_particles = 80_000;
 
     // Build 5 tallies: flux + 4 photon-component XS. Each carries a
@@ -88,8 +41,7 @@ fn fe_sphere_with_component_tallies(
     // verification notebook builds from Python.
     let mk = |score: Score| {
         let mut t = Tally::new();
-        t.filters
-            .push(Filter::Cell(CellFilter::from_id(cell.cell_id.unwrap())));
+        t.filters.push(Filter::Cell(CellFilter::from_id(1)));
         t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
             yamc_particle::particle::ParticleType::Photon,
         )));

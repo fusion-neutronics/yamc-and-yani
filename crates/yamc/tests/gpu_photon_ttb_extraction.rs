@@ -17,7 +17,7 @@
 
 #![cfg(feature = "gpu")]
 
-use std::collections::HashMap;
+use crate::common::setup::{nuclide_material, point_photons, read_data};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, Surface, SurfaceKind};
@@ -26,13 +26,6 @@ use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::gpu::translate_photon::translate_photon_for_gpu;
 use yamc::model::Model;
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 
 fn fe_broomstick(ttb_on: bool) -> Model {
     let cylinder = Surface {
@@ -75,32 +68,17 @@ fn fe_broomstick(ttb_on: bool) -> Model {
             z_top,
         ))));
 
-    let mut material = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
+    let mut material = nuclide_material("Fe56", 7.874);
     material.set_material_id(1);
     material.set_temperature("294");
-    let mut nm = HashMap::new();
-    nm.insert("Fe56".to_string(), "tests/Fe56.arrow".to_string());
-    let mut photon_paths: HashMap<String, String> = HashMap::new();
-    photon_paths.insert("Fe".to_string(), "tests/Fe.arrow".to_string());
-    material
-        .read_nuclear_data(&nm, Some(&photon_paths))
-        .unwrap();
+    read_data(
+        &mut material,
+        &[("Fe56", "tests/Fe56.arrow")],
+        &[("Fe", "tests/Fe.arrow")],
+    );
     let cell = Cell::new(Some(1), region, Some("fe".into()), Some(0));
     let geometry = Geometry::new(vec![cell.clone()], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Photon(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![1.0e6_f64], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_photons(1.0e6_f64);
 
     let mut model = Model::new(geometry, vec![source], vec![]);
     model.transport_secondary_photons = true;

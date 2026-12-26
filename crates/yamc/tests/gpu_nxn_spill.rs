@@ -35,21 +35,14 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::gpu::gpu_available;
+use crate::common::setup::{nuclide_material, point_neutrons, sphere_geometry};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
@@ -82,10 +75,6 @@ fn data_present(nuclide: &str) -> bool {
     std::path::Path::new(&data_path(nuclide)).exists()
 }
 
-fn gpu_available() -> bool {
-    yamc_gpu::GpuContext::new().is_ok()
-}
-
 fn be9_sphere(radius: f64) -> (Geometry, u32) {
     be9_sphere_with_photons(radius, false)
 }
@@ -93,26 +82,7 @@ fn be9_sphere(radius: f64) -> (Geometry, u32) {
 /// The same sphere, optionally with beryllium photon data loaded so the
 /// material can run coupled neutron -> photon transport.
 fn be9_sphere_with_photons(radius: f64, coupled: bool) -> (Geometry, u32) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-
-    let mut material = Material::new(
-        HashMap::from([("Be9".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(BE_DENSITY),
-    )
-    .unwrap();
+    let mut material = nuclide_material("Be9", BE_DENSITY);
     material.set_material_id(1);
     material.set_temperature("294");
     let nm = HashMap::from([("Be9".to_string(), data_path("Be9"))]);
@@ -126,11 +96,7 @@ fn be9_sphere_with_photons(radius: f64, coupled: bool) -> (Geometry, u32) {
         material.read_nuclear_data(&nm, None).unwrap();
     }
 
-    let cell = Cell::new(Some(1), region, Some("be".into()), Some(0));
-    (
-        Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap(),
-        1,
-    )
+    (sphere_geometry(radius, material), 1)
 }
 
 /// Cell-total neutron flux. Deliberately NOT energy-binned: the quantity under
@@ -154,14 +120,7 @@ fn particle_flux_tally(cell_id: u32, particle: ParticleType) -> Arc<Tally> {
 
 fn build_model(total_particles: usize, energy_ev: f64, radius: f64) -> (Model, TransportSettings) {
     let (geometry, cell_id) = be9_sphere(radius);
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![energy_ev], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(energy_ev);
     let mut model = Model::new(geometry, vec![source], vec![flux_tally(cell_id)]);
     model.verbose = Verbose::silent();
     model.gpu_max_steps_per_particle = MAX_STEPS;
@@ -184,14 +143,7 @@ fn build_coupled_model(
     radius: f64,
 ) -> (Model, TransportSettings) {
     let (geometry, cell_id) = be9_sphere_with_photons(radius, true);
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![energy_ev], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(energy_ev);
     let tallies = vec![
         particle_flux_tally(cell_id, ParticleType::Neutron),
         particle_flux_tally(cell_id, ParticleType::Photon),

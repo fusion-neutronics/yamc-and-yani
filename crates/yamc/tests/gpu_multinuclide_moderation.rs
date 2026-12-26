@@ -32,20 +32,16 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::gpu::gpu_available;
+use crate::common::setup::{point_neutrons, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
@@ -57,10 +53,6 @@ const N_PER_BATCH: usize = 20_000;
 const N_BATCHES: usize = 4;
 const MAX_STEPS: u32 = 20_000;
 const RADIUS: f64 = 15.0;
-
-fn gpu_available() -> bool {
-    yamc_gpu::GpuContext::new().is_ok()
-}
 
 /// Energy-binned flux tally: bin 0 = thermal (< 0.5 eV), then a few decade bins
 /// up to 20 MeV. `get_mean()[0]` is the thermal-bin flux.
@@ -84,17 +76,7 @@ fn build_sphere(
     density_g_cc: f64,
     neutron_data: HashMap<String, String>,
 ) -> (Model, Arc<Tally>, TransportSettings) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
+    let sphere = vacuum_sphere(1, RADIUS);
     let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
 
     let mut material = Material::new(composition, "atom", "g/cm3", Some(density_g_cc)).unwrap();
@@ -113,17 +95,7 @@ fn try_build_sphere(
     density_g_cc: f64,
     neutron_data: HashMap<String, String>,
 ) -> Option<(Model, Arc<Tally>, TransportSettings)> {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
+    let sphere = vacuum_sphere(1, RADIUS);
     let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
 
     let mut material = Material::new(composition, "atom", "g/cm3", Some(density_g_cc)).unwrap();
@@ -141,12 +113,7 @@ fn finish_model(material: Material, region: Region) -> (Model, Arc<Tally>, Trans
     let cell = Cell::new(Some(1), region, Some("c".into()), Some(0));
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
 
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![14.0e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.0e6);
 
     let tally = energy_binned_tally(1);
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);

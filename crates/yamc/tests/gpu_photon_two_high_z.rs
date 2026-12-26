@@ -27,20 +27,15 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::gpu::gpu_available;
+use crate::common::setup::{point_photons, sphere_geometry};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
@@ -70,10 +65,6 @@ fn data_present() -> bool {
         .all(|n| yamc_test_cache::have(n))
 }
 
-fn gpu_available() -> bool {
-    yamc_gpu::GpuContext::new().is_ok()
-}
-
 /// Build a sphere of the given material composition (nuclide -> atom fraction)
 /// with W/Pb photon data attached. `density` g/cm3.
 fn sphere_model(
@@ -82,19 +73,6 @@ fn sphere_model(
     neutron_paths: HashMap<String, String>,
     density: f64,
 ) -> (Geometry, u32) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-
     let mut material = Material::new(nuclides, "atom", "g/cm3", Some(density)).unwrap();
     material.set_material_id(1);
     material.set_temperature("294");
@@ -103,20 +81,12 @@ fn sphere_model(
         .unwrap();
     material.init_photon_data(&photon_paths).unwrap();
 
-    let cell = Cell::new(Some(1), region, Some("hz".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
+    let geometry = sphere_geometry(RADIUS, material);
     (geometry, 1)
 }
 
 fn photon_source() -> ParticleSource {
-    ParticleSource::Photon(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![SOURCE_E], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_photons(SOURCE_E)
 }
 
 /// A coarse-binned photon flux tally over [1 keV, 10 MeV], plus optional

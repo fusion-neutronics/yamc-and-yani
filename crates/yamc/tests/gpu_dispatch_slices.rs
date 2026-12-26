@@ -19,11 +19,12 @@
 //!       -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::setup::vacuum_sphere;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
@@ -76,17 +77,7 @@ fn iron(photon: bool) -> Option<Material> {
 
 /// The 20 cm iron sphere, with photon data when `photon`.
 fn geometry(photon: bool) -> Option<Geometry> {
-    let sphere = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 20.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let sphere = Arc::new(vacuum_sphere(1, 20.0));
     let cell = Cell::new(
         Some(1),
         Region::new_from_halfspace(HalfspaceType::Below(sphere)),

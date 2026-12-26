@@ -31,20 +31,16 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::gpu::gpu_available;
+use crate::common::setup::{loaded_material, point_neutrons};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
@@ -76,37 +72,13 @@ fn data_present() -> bool {
     std::path::Path::new(&c12_path()).exists()
 }
 
-fn gpu_available() -> bool {
-    yamc_gpu::GpuContext::new().is_ok()
-}
-
 fn graphite() -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([("C12".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(DENSITY),
-    )
-    .unwrap();
-    m.set_material_id(1);
-    m.set_temperature("294");
-    m.read_nuclear_data(&HashMap::from([("C12".to_string(), c12_path())]), None)
-        .unwrap();
+    let m = loaded_material("C12", DENSITY, &c12_path());
     Arc::new(m)
 }
 
 fn sphere(id: usize, r: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: Some(id),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: r,
-        },
-        boundary,
-        name: None,
-    })
+    Arc::new(Surface::sphere(0.0, 0.0, 0.0, r, Some(id), Some(boundary)))
 }
 
 /// `n_cells` concentric graphite shells: a core plus `n_cells - 1` shells, all
@@ -144,14 +116,7 @@ fn concentric_shells(n_cells: usize) -> (Geometry, Vec<u32>) {
 }
 
 fn neutron_source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![SOURCE_E], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_neutrons(SOURCE_E)
 }
 
 /// Log-spaced energy edges from 1e-5 eV to 20 MeV: the moderating spectrum
