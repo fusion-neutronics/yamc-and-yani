@@ -1,8 +1,6 @@
 # Nuclear data
 
 !!! example "See it in use"
-    Pictures: [Nuclear data gallery](gallery/nuclear_data.md).
-
     Used in: [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md), [What TBR does my blanket give?](examples/tbr_sweep.md).
 
 ### Configuring the nuclear data
@@ -168,6 +166,29 @@ from io import StringIO as _S
 _b = _S(); plt.savefig(_b, format="svg", bbox_inches="tight"); print(_b.getvalue())
 ```
 
+The reactions behind a fusion blanket: tritium production in Li6 and Li7, and
+neutron multiplication by (n,2n) in Be9. ``"H3-production"`` is every reaction
+that makes a triton (MT 205, which ENDF calls ``(n,Xt)``), so it includes Li7's
+(n,n't) as well as Li6's (n,t). It is the same name a tritium production tally
+scores, so the curve plotted here is the one a TBR tally folds with the flux.
+
+```python
+fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
+for nuclide, reaction in [("Li6", "H3-production"), ("Li7", "H3-production"), ("Be9", "(n,2n)")]:
+    energy, xs = yamc.Nuclide(nuclide).microscopic_cross_section(reaction=reaction, temperature="294")
+    ax.loglog(energy, xs, label=f"{nuclide} {reaction}")
+ax.set_xlabel("Energy [eV]")
+ax.set_ylabel("Cross section [barn]")
+ax.legend()
+fig.savefig("nuclide_cross_sections.png", dpi=100)
+```
+
+![Li6 and Li7 tritium production and Be9 (n,2n)](nuclear_data/nuclide_cross_sections.png)
+
+Li6 breeds at every energy, most of all at thermal energies, where its cross
+section rises as 1/v. Li7 breeds only above about 3 MeV, and Be9 multiplies
+neutrons above about 2 MeV.
+
 ### Elements and natural abundances
 
 An element's microscopic cross section, in barns, weights its isotopes' cross
@@ -175,8 +196,21 @@ sections by their natural abundances. It takes the same reaction names as a
 nuclide:
 
 ```python
-energy, xs = yamc.Element("Li").microscopic_cross_section(reaction="H3-production", temperature="294")
+fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
+for element, reaction in [("Li", "H3-production"), ("Pb", "(n,2n)")]:
+    energy, xs = yamc.Element(element).microscopic_cross_section(reaction=reaction, temperature="294")
+    ax.loglog(energy, xs, label=f"{element} {reaction}")
+ax.set_xlabel("Energy [eV]")
+ax.set_ylabel("Cross section [barn]")
+ax.legend()
+fig.savefig("element_cross_sections.png", dpi=100)
 ```
+
+![Natural lithium tritium production and lead (n,2n)](nuclear_data/element_cross_sections.png)
+
+Natural lithium is 7.6% Li6, so below a few MeV its tritium production is the
+Li6 curve scaled down by 13. Lead is the neutron multiplier in a lithium-lead
+blanket, with an (n,2n) threshold near 7 MeV.
 
 Element data is available via the ``yamc.data`` module.
 

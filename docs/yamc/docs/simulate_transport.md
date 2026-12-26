@@ -1,8 +1,5 @@
 !!! example "See it in use"
-    Pictures: [Particle tracks gallery](gallery/particle_tracks.md).
-    Used in: [How many particles does an answer need?](examples/convergence.md), [How far can the nuclear data move an answer?](examples/data_uncertainty.md).
-
-    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md).
+    Used in: [How many particles does an answer need?](examples/convergence.md), [How far can the nuclear data move an answer?](examples/data_uncertainty.md), [What happens to a 14 MeV neutron in a blanket?](examples/blanket_histories.md), [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md).
 
 ## Running the Simulation
 
@@ -302,6 +299,12 @@ photons = df[df.particle_type == "photon"]
 ```
 
 Each ``TrackEvent`` includes: ``particle_type``, ``event_type``, ``position``, ``direction``, ``energy_in``, ``energy_out``, ``weight``, ``cell_id``, ``reaction_mt``, ``nuclide``, and ``birth_reaction``. A track starts with a ``source_birth`` or a ``secondary_birth`` event, and the other event types are ``collision``, ``surface_crossing``, ``absorption``, ``russian_roulette`` and ``leak``.
+
+Five histories of a D-T source in a spherical blanket, from the example
+[What happens to a 14 MeV neutron in a blanket?](examples/blanket_histories.md),
+which has the code that draws them:
+
+![Five coupled neutron-photon histories](examples/blanket_histories/coupled_tracks.png)
 
 #### Viewing tracks in ParaView
 

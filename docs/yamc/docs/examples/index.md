@@ -61,6 +61,10 @@ page that explains them, which is where every option is listed.
 - [How many particles does a shielding answer need?](convergence.md)
   The statistical checks, ``worst_bin``, running until converged at each
   level, precision targets on a tally and a mesh, and a time budget.
+- [What happens to a 14 MeV neutron in a blanket?](blanket_histories.md)
+  Neutron and photon histories followed collision by collision, drawn over the
+  geometry: where they scatter, what takes their energy, and which nuclides
+  make the photons.
 - [How far can the nuclear data move a TBR and a waste class?](data_uncertainty.md)
   The nuclear-data uncertainty of a TBR beside its statistical error, the
   nuclides it comes from, and the uncertainty of a steel shield's activity by
@@ -78,3 +82,6 @@ page that explains them, which is where every option is listed.
   Eurofer97, F82H, 316L(N)-IG and V-4Cr-4Ti from the fusion materials
   collection, thirty years in a vessel's spectrum: contact dose and time to
   low level waste, compared on equal impurities.
+
+For short scripts to run and edit without installing anything, see
+[Run in your browser](online.md).

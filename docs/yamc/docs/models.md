@@ -336,6 +336,19 @@ doc = model.plot(basis="xz", color_by="material", outline="cell", n_samples=400)
 print(f'<iframe srcdoc="{html.escape(doc, quote=True)}" width="100%" height="520" style="border:1px solid #ddd;border-radius:4px"></iframe>')
 ```
 
+``n_samples`` source points are drawn and those within ``plane_tolerance`` cm of
+the slice are shown. A plasma source is thousands of small ones, so it takes more
+of them: the [tokamak](geometry.md#tokamak) with its
+[plasma source](sources.md#parametric-tokamak-plasma-source):
+
+```python
+plasma_model = yamc.Model(geometry=tokamak, source=sources)
+plasma_model.plot(
+    basis="xz", width=(2800.0, 1400.0), color_by="material", n_samples=200_000, plane_tolerance=20.0,
+).to_png("tokamak_with_source.png")
+```
+
+![Plasma source birth sites on the tokamak slice](models/tokamak_with_source.png)
 
 For manual matplotlib plotting:
 

@@ -1,7 +1,6 @@
 # Geometry
 
 !!! example "See it in use"
-    Pictures: [Geometry gallery](gallery/geometry.md), [Visualisation gallery](gallery/visualise.md).
     Used in: [How much gets out of a shield tank, and where?](examples/shield_tank.md), [Where does a CAD blanket module make its tritium?](examples/blanket_module.md), [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Can one sector stand for the whole machine?](examples/sector_model.md).
 
 ## Units
@@ -149,6 +148,8 @@ first_wall_region = plasma_boundary.above & wall_boundary.below
 Offsets compose by adding their distances. A large offset can have creases
 where fronts meet; construction warns rather than silently changing the
 distance. These are geometric surfaces, not a material or source assignment.
+[Fusion geometries](#fusion-geometries) builds a whole tokamak and stellarator
+this way.
 
 `ImplicitSurface` accepts a formula whose zero is the surface. Its negative
 side is `.below`; `^` is the formula language's power operator:
@@ -375,6 +376,167 @@ A ``Geometry`` is constructed from a list of cells. IDs are not assigned by the 
 geometry = yamc.Geometry([pipe_cell, water_cell, void_cell])
 ```
 
+### Fusion geometries
+
+A blanket module, a tokamak, a stellarator and a lattice, from these materials:
+
+```python
+tungsten = yamc.Material(composition={"W": 1.0}, density=19.3, name="tungsten")
+eurofer = yamc.Material(
+    composition={"Fe": 0.89, "Cr": 0.09, "W": 0.011, "Mn": 0.004, "V": 0.002, "C": 0.001},
+    density=7.78, fraction_type="mass", name="eurofer",
+)
+helium = yamc.Material(composition={"He4": 1.0}, density=8e-3, name="helium")
+breeder = yamc.Material(composition={"Pb": 0.83, "Li": 0.17}, density=9.4, name="lithium lead")
+```
+
+#### Blanket module
+
+A slice of a blanket module: 2 mm of tungsten armour on a 25 mm Eurofer first
+wall with five helium channels through it, then 50 cm of lithium lead. A
+surface's ``.below`` and ``.above`` are its two sides; ``&`` intersects
+regions, ``|`` joins them and ``~`` takes the rest of space.
+
+```python
+armour_front, wall_front = yamc.Plane(axis="x", offset=0.0), yamc.Plane(axis="x", offset=0.2)
+wall_back, blanket_back = yamc.Plane(axis="x", offset=2.7), yamc.Plane(axis="x", offset=52.7)
+sides = (
+    yamc.Plane(axis="y", offset=-10.0, boundary="vacuum").above
+    & yamc.Plane(axis="y", offset=10.0, boundary="vacuum").below
+    & yamc.Plane(axis="z", offset=-10.0, boundary="vacuum").above
+    & yamc.Plane(axis="z", offset=10.0, boundary="vacuum").below
+)
+channels = yamc.Cylinder(axis="y", x0=1.45, z0=-8.0, radius=0.5).below
+for z0 in (-4.0, 0.0, 4.0, 8.0):
+    channels = channels | yamc.Cylinder(axis="y", x0=1.45, z0=z0, radius=0.5).below
+
+front = yamc.Plane(axis="x", offset=-20.0, boundary="vacuum")
+module = yamc.Geometry(
+    [
+        yamc.Cell(region=front.above & armour_front.below & sides, name="plasma side"),
+        yamc.Cell(region=armour_front.above & wall_front.below & sides, material=tungsten),
+        yamc.Cell(region=wall_front.above & wall_back.below & sides & ~channels, material=eurofer),
+        yamc.Cell(region=channels & sides, material=helium),
+        yamc.Cell(region=wall_back.above & blanket_back.below & sides, material=breeder),
+    ]
+)
+module.plot(basis="xz", origin=(5.0, 0.0, 0.0), width=(30.0, 20.0), color_by="material").to_png("blanket_module.png")
+```
+
+![Blanket module slice](geometry/blanket_module.png)
+
+#### Tokamak
+
+<!-- run-online: tokamak -->
+
+A ``TokamakShape`` describes a plasma's cross section, ``FluxSurface`` turns it
+into a surface and ``OffsetSurface`` makes a surface a fixed distance outside
+another (see [Plasma and formula surfaces](#plasma-and-formula-surfaces)), so
+the first wall, blanket and vessel follow the plasma exactly. The same shape
+drives the [tokamak plasma source](sources.md#parametric-tokamak-plasma-source),
+so the source and the first wall fit each other.
+
+```python
+shape = yamc.sources.TokamakShape(
+    major_radius=906.0,
+    minor_radius=292.258,
+    elongation=1.557,
+    triangularity=0.270,
+    shafranov_factor=0.44789,
+)
+
+plasma = yamc.FluxSurface(shape)
+first_wall_front = yamc.OffsetSurface(plasma, 15.0)
+first_wall_back = yamc.OffsetSurface(plasma, 17.0)
+blanket_back = yamc.OffsetSurface(plasma, 67.0)
+vessel_back = yamc.OffsetSurface(plasma, 87.0)
+world = yamc.Sphere(radius=1400.0, boundary="vacuum")
+tokamak = yamc.Geometry(
+    [
+        yamc.Cell(region=plasma.below, name="plasma"),
+        yamc.Cell(region=plasma.above & first_wall_front.below, name="scrape-off layer"),
+        yamc.Cell(region=first_wall_front.above & first_wall_back.below, material=tungsten, name="first wall"),
+        yamc.Cell(region=first_wall_back.above & blanket_back.below, material=breeder, name="blanket"),
+        yamc.Cell(region=blanket_back.above & vessel_back.below, material=eurofer, name="vessel"),
+        yamc.Cell(region=vessel_back.above & world.below, name="outside"),
+    ]
+)
+tokamak.plot(basis="xz", width=(2800.0, 1400.0), color_by="material").to_png("tokamak_by_material.png")
+```
+
+![Tokamak slice coloured by material](geometry/tokamak_by_material.png)
+
+#### Stellarator
+
+The same for a stellarator: a ``StellaratorShape`` from Fourier-Zernike
+coefficients, here a five-period shape, with the layers offset from it.
+
+```python
+a, e = 150.0, 50.0
+stellarator_shape = yamc.sources.StellaratorShape(
+    num_field_periods=5,
+    r_modes=[(0, 0, 0), (1, 1, 0), (1, 1, 1), (1, -1, -1)],
+    r_lmn=[600.0, a, e, e],
+    z_modes=[(1, -1, 0), (1, -1, 1), (1, 1, -1)],
+    z_lmn=[a, -e, e],
+)
+plasma = yamc.FluxSurface(stellarator_shape)
+first_wall_front = yamc.OffsetSurface(plasma, 15.0)
+first_wall_back = yamc.OffsetSurface(plasma, 17.0)
+blanket_back = yamc.OffsetSurface(plasma, 67.0)
+world = yamc.Sphere(radius=1100.0, boundary="vacuum")
+stellarator = yamc.Geometry(
+    [
+        yamc.Cell(region=plasma.below, name="plasma"),
+        yamc.Cell(region=plasma.above & first_wall_front.below, name="scrape-off layer"),
+        yamc.Cell(region=first_wall_front.above & first_wall_back.below, material=tungsten),
+        yamc.Cell(region=first_wall_back.above & blanket_back.below, material=breeder),
+        yamc.Cell(region=blanket_back.above & world.below),
+    ]
+)
+stellarator.plot(basis="xy", width=(2200.0, 2200.0), color_by="material").to_png("stellarator.png")
+```
+
+![CSG stellarator first wall and blanket, seen from above](geometry/stellarator.png)
+
+#### Gyroid lattice
+
+An ``ImplicitSurface`` makes shapes no primitive describes. Here the steel of a module is
+a gyroid lattice, a sheet around the gyroid's minimal surface, and the breeder
+fills the two channels either side of it. A second formula rounds the
+module's corners.
+
+```python
+lattice = yamc.ImplicitSurface(
+    "abs(sin(pi / 2 * x) * cos(pi / 2 * y) + sin(pi / 2 * y) * cos(pi / 2 * z)"
+    " + sin(pi / 2 * z) * cos(pi / 2 * x)) - 0.3"
+)
+rounded_box = yamc.ImplicitSurface("((x - 21) / 20)^8 + (y / 20)^8 + (z / 20)^8 - 1")
+first_wall_back = yamc.Plane(axis="x", offset=1.0)
+world = yamc.Sphere(radius=100.0, boundary="vacuum")
+
+inside = rounded_box.below & first_wall_back.above
+first_wall = (
+    yamc.Plane(axis="x", offset=0.0).above & first_wall_back.below
+    & yamc.Plane(axis="y", offset=-20.0).above & yamc.Plane(axis="y", offset=20.0).below
+    & yamc.Plane(axis="z", offset=-20.0).above & yamc.Plane(axis="z", offset=20.0).below
+)
+gyroid_module = yamc.Geometry(
+    [
+        yamc.Cell(region=first_wall, material=tungsten),
+        yamc.Cell(region=inside & lattice.below, material=eurofer, name="structure"),
+        yamc.Cell(region=inside & lattice.above, material=breeder, name="breeder"),
+        yamc.Cell(region=world.below & ~first_wall & ~inside),
+    ]
+)
+gyroid_module.plot(basis="xy", origin=(20.0, 0.0, 0.0), width=(50.0, 50.0), color_by="material").to_png(
+    "gyroid_module.png"
+)
+```
+
+![Gyroid lattice blanket module](geometry/gyroid_module.png)
+
+
 ### Bodies
 
 A ``Body`` is geometry with its own local frame, placed inside a *host
@@ -531,6 +693,18 @@ The PNG has a legend beside the slice naming each material or cell shown (by
 its ``name``, or ``Material 3`` / ``Cell 3`` without one); the interactive
 viewer has the same legend, where a click on a swatch changes the colour.
 
+The [tokamak](#tokamak) by cell shows the plasma, the scrape-off layer and the
+outside in three colours; by material they are all void, one colour:
+
+```python
+for color_by in ("cell", "material"):
+    tokamak.plot(basis="xz", width=(2800.0, 1400.0), color_by=color_by).to_png(f"tokamak_by_{color_by}.png")
+```
+
+| By cell | By material |
+| --- | --- |
+| ![Tokamak slice coloured by cell](geometry/tokamak_by_cell.png) | ![Tokamak slice coloured by material](geometry/tokamak_by_material.png) |
+
 The geometry viewer below is rendered live when the docs are built (drag to pan, scroll to zoom):
 
 ```python exec="1" html="1"
@@ -650,6 +824,28 @@ print(
 )
 ```
 
+
+PyVista reads the same file in Python, here the [tokamak](#tokamak) cut in half:
+
+```python
+import pyvista as pv
+from vtkmodules.vtkIOHDF import vtkHDFReader
+
+tokamak.to_vtkhdf("tokamak.vtkhdf", resolution=3_000_000)
+
+reader = vtkHDFReader()
+reader.SetFileName("tokamak.vtkhdf")
+reader.Update()
+grid = pv.wrap(reader.GetOutput())
+solid = grid.threshold(-0.5, scalars="material_id").clip(normal="y")
+
+plotter = pv.Plotter(off_screen=True, window_size=[900, 600])
+plotter.add_mesh(solid, scalars="material_id", cmap="Set2", show_scalar_bar=False)
+plotter.camera_position = [(1800, 3200, 1600), (0, 0, 0), (0, 0, 1)]
+plotter.screenshot("tokamak_3d.png")
+```
+
+![The tokamak geometry in 3D, cut in half](geometry/tokamak_3d.png)
 
 ### Volume calculation
 
@@ -862,6 +1058,70 @@ Before the checks run, every facet is compared with the CAD surface it approxima
 Two solids whose meshes overlap deeper than twice the larger ``tolerance`` of the two, more than their facetings explain, raise ``OverlappingSolidsError``. The imprint shares the surfaces where solids coincide, but does not split solids whose surfaces cross, so such an overlap is in the CAD: transport would give it to whichever solid a particle was already in, and lose no particles to show it. ``overlaps="ignore"`` skips the check.
 
 ``threads`` (all of them by default) sets how many threads meshing uses, from the face meshing to the overlap checks and tet meshing. The mesh is the same on any number of threads.
+
+#### A blanket module in CAD
+
+A module with rounded edges and four coolant pipes through its breeder, with the
+[materials above](#fusion-geometries):
+
+```python
+import cadquery as cq
+
+box = cq.Workplane("XY").box(50, 40, 40).edges("|Z").fillet(4)
+pipes = (
+    cq.Workplane("XZ")
+    .rarray(20, 20, 2, 2)
+    .circle(3)
+    .extrude(25, both=True)
+)
+casing = box.cut(cq.Workplane("XY").box(46, 36, 36))
+breeder_zone = cq.Workplane("XY").box(46, 36, 36).cut(pipes)
+coolant = cq.Workplane("XY").box(46, 36, 36).intersect(pipes)
+
+assembly = cq.Assembly()
+assembly.add(casing, name="casing")
+assembly.add(breeder_zone, name="breeder")
+assembly.add(coolant, name="coolant")
+
+cad_module = yamc.MeshGeometry.from_cadquery(
+    assembly, materials={"casing": eurofer, "breeder": breeder, "coolant": helium}
+)
+cad_module.plot(basis="xz", color_by="material").to_png("cad_module.png")
+```
+
+![CAD blanket module](geometry/cad_module.png)
+
+#### A CAD module in a CSG model
+
+As a [body](#bodies) inside a CSG cell, the detailed part is CAD and the rest
+of the model stays CSG. The module above sits in front of a CSG shield
+block, inside a void room. ``translation`` places it in the CSG frame:
+
+```python
+slot = yamc.Sphere(x0=0.0, radius=40.0)
+shield_block = (
+    yamc.Plane(axis="x", offset=40.0).above & yamc.Plane(axis="x", offset=100.0).below
+    & yamc.Plane(axis="y", offset=-60.0).above & yamc.Plane(axis="y", offset=60.0).below
+    & yamc.Plane(axis="z", offset=-60.0).above & yamc.Plane(axis="z", offset=60.0).below
+)
+room = yamc.Sphere(radius=200.0, boundary="vacuum")
+hybrid = yamc.Geometry(
+    [
+        yamc.Cell(
+            region=slot.below,
+            bodies=[yamc.Body(mesh=cad_module, translation=(5.0, 0.0, 0.0))],
+        ),
+        yamc.Cell(region=shield_block, material=eurofer),
+        yamc.Cell(region=room.below & slot.above & ~shield_block),
+    ]
+)
+hybrid.plot(basis="xz", width=(240.0, 240.0), color_by="material").to_png("hybrid.png")
+```
+
+![CAD module inside a CSG cell, beside a CSG shield block](geometry/hybrid.png)
+
+The space between the module and the sphere that hosts it is the cell's own
+``material``, void here.
 
 ### Meshing without imprinting
 

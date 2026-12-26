@@ -159,7 +159,7 @@ nav:
   - Quick start: quick_start.md
   - Try it online: https://fusion-energy.github.io/yamc-and-yani/yamc-online/
   # Usage: one feature per page, what it does and every option it takes, with
-  # short snippets. The galleries show each feature's variety in pictures.
+  # short snippets and pictures.
   - Usage guide:
     - Overview: usage_guide.md
     - Nuclear data libraries: nuclear_data_libraries.md
@@ -176,14 +176,6 @@ nav:
     - Simulate transmutation: simulate_transmutation.md
     - Simulate decay photons: simulate_decay_photons.md
     - Results: results.md
-    - Galleries:
-      - Nuclear data: gallery/nuclear_data.md
-      - Materials: gallery/materials.md
-      - Geometry: gallery/geometry.md
-      - Sources: gallery/sources.md
-      - Visualisation: gallery/visualise.md
-      - Particle tracks: gallery/particle_tracks.md
-      - Run in your browser: gallery/online.md
   # Examples: one question per page, answered by a complete analysis from
   # materials to a conclusion.
   - Examples:
@@ -203,10 +195,12 @@ nav:
     - When can activated parts leave the site?: examples/activation_waste.md
     - Do the one-step and two-step decay photon methods agree?: examples/r2s_n1s.md
     - How many particles does an answer need?: examples/convergence.md
+    - What happens to a 14 MeV neutron in a blanket?: examples/blanket_histories.md
     - How far can the nuclear data move an answer?: examples/data_uncertainty.md
     - How fast do coupled weight windows get a gamma dose?: examples/coupled_windows.md
     - Can one sector stand for the whole machine?: examples/sector_model.md
     - Which alloy lets the vessel become low level waste?: examples/vessel_material.md
+    - Run in your browser: examples/online.md
   - Method: method.md
   - Validation: validation.md
   - Python API: api.md
