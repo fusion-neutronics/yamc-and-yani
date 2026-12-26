@@ -14,6 +14,8 @@
 
 use std::collections::HashMap;
 
+use crate::mesh_engine::MeshEngine;
+
 /// 16-color discrete palette (same as plot_helper.rs)
 pub const DISCRETE_COLORS: &[&str] = &[
     "#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f",
@@ -44,14 +46,6 @@ pub struct InteractiveViewParams {
     /// Source point size in pixels (from source_kwargs["size"]).
     pub source_size: usize,
 }
-
-// Compile-time embedded yamt WASM binary (only included in mesh HTML).
-#[cfg(feature = "mesh")]
-static YAMT_WASM_BYTES: &[u8] =
-    include_bytes!("../../../packages/yamc/python/yamc/_wasm/yamt_bg.wasm");
-// Compile-time embedded yamt wasm-bindgen JS glue (only included in mesh HTML).
-#[cfg(feature = "mesh")]
-static YAMT_WASM_JS: &str = include_str!("../../../packages/yamc/python/yamc/_wasm/yamt.js");
 
 /// Viewer JavaScript body -- model-independent rendering / interaction
 /// code. Lives in `viewer.js` so it can be edited as a real JS file;
@@ -1120,6 +1114,8 @@ function sampleSourcePoints(dist, n) {
 /// # Arguments
 /// * `geometry_json` -- serialized CsgGeometry or GeoMesh
 /// * `geometry_kind` -- `"csg"` or `"mesh"`
+/// * `mesh_engine` -- the engine a mesh geometry is re-sliced with; without it
+///   the page keeps its pre-rendered image and says so
 /// * `params` -- initial view parameters
 /// * `cell_names` -- map of cell_id -> name
 /// * `material_names` -- map of material_id -> name
@@ -1128,7 +1124,7 @@ function sampleSourcePoints(dist, n) {
 pub fn build_interactive_html(
     geometry_json: &str,
     geometry_kind: &str,
-    _wasm_base64: &str,
+    mesh_engine: Option<&MeshEngine>,
     params: &InteractiveViewParams,
     cell_names: &HashMap<i32, String>,
     material_names: &HashMap<i32, String>,
@@ -1171,55 +1167,11 @@ pub fn build_interactive_html(
         format!("{{{}}}", entries.join(","))
     };
 
-    // Build WASM section for mesh geometries (empty for CSG)
-    #[cfg(feature = "mesh")]
-    let mesh_wasm_section = if geometry_kind == "mesh" {
-        use base64::Engine;
-        let wasm_b64 = base64::engine::general_purpose::STANDARD.encode(YAMT_WASM_BYTES);
-        // Adapt the wasm-bindgen JS glue for inline use:
-        // - Remove ES module exports (export class, export { ... })
-        // - Replace class name to avoid conflicts
-        // - Add initSync wrapper
-        let js_glue = YAMT_WASM_JS
-            .replace("export { initSync, __wbg_init as default };", "")
-            // Rename all occurrences (class, FinalizationRegistry, Symbol.dispose)
-            .replace("WasmMeshPlotter", "YamtWasmMeshPlotter")
-            // Remove 'export' keyword from class declaration
-            .replace("export class", "class");
-        // Remove the async __wbg_init function -- it contains `import.meta` which
-        // causes a parse error in non-module <script> tags. We only use initSync.
-        let js_glue = if let Some(start) = js_glue.find("async function __wbg_init(") {
-            let before = &js_glue[..start];
-            // Find the matching closing brace by counting braces
-            let rest = &js_glue[start..];
-            let mut depth = 0;
-            let mut end = rest.len();
-            for (i, ch) in rest.char_indices() {
-                match ch {
-                    '{' => depth += 1,
-                    '}' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            end = i + 1;
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            format!("{}{}", before, &rest[end..])
-        } else {
-            js_glue
-        };
-        format!(
-            "// --- yamt WASM mesh engine ---\nconst YAMT_WASM_BASE64 = \"{}\";\n{}\nfunction yamtWasmInitSync(bytes) {{ initSync(bytes); }}\n",
-            wasm_b64, js_glue
-        )
-    } else {
-        String::new()
+    // The engine that re-slices a mesh (empty for CSG, which JavaScript samples).
+    let mesh_wasm_section = match mesh_engine {
+        Some(engine) if geometry_kind == "mesh" => engine.script(),
+        _ => String::new(),
     };
-    #[cfg(not(feature = "mesh"))]
-    let mesh_wasm_section = String::new();
 
     // Build pre-sampled grid data (base64-encoded little-endian i32 pairs)
     let presampled_section = if let Some(grid) = presampled {
@@ -1437,10 +1389,11 @@ const INITIAL = {{
 }};
 
 // The viewer JS body lives in viewer.js (an editable JS file) and
-// is inlined here. It depends on the consts declared above.
+// is inlined here. It depends on the consts declared above, and on the mesh
+// engine, which it looks for as it loads.
+{mesh_wasm_section}
 const CSG_WORKER_SOURCE = `{csg_worker_source}`;
 {viewer_js_body}
-{mesh_wasm_section}
 
 init();
 </script>

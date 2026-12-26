@@ -1411,7 +1411,7 @@ impl PyMeshGeometry {
         let html = build_interactive_html(
             &geometry_json,
             "mesh",
-            "",
+            crate::ui::mesh_engine(py)?.as_ref(),
             &view_params,
             &cell_names,
             &material_names,

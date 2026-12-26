@@ -164,7 +164,7 @@ fn geometry_viewer_answers_nan_and_keeps_the_presampled_image() {
     let html = build_interactive_html(
         "{\"cells\":[]}",
         "csg",
-        "",
+        None,
         &params,
         &HashMap::new(),
         &HashMap::new(),
@@ -220,6 +220,7 @@ fn tally_viewer_answers_nan_and_does_not_resample_outlines() {
     let html = build_interactive_tally_html(
         Some("{\"cells\":[]}"),
         Some("csg"),
+        None,
         &mesh,
         &slices,
         &[],

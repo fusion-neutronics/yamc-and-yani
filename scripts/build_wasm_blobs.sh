@@ -35,7 +35,7 @@ echo "building yamc_sim (the transport blob Model.to_html embeds)"
 # `--out-name` it does not have and the build fails.
 (cd crates/yamc && wasm-pack build --target web --out-name yamc_sim -- --features wasm)
 
-echo "building yamt (the mesh viewer blob yamc-plot embeds under its mesh feature)"
+echo "building yamt (the engine a mesh geometry plot is re-sliced with)"
 # Keeps yamt's default features. `wasm` is not one of them, and without it the
 # crate has no #[wasm_bindgen] exports and wasm-pack emits a 366-byte module
 # that compiles in and does nothing. `--no-default-features` is also wrong: it

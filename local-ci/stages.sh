@@ -75,7 +75,6 @@ wheels() {
     step wasm blobs
     bash scripts/build_wasm_blobs.sh
     python3 scripts/check_binary_paths.py packages/yamc/python/yamc/_wasm/*.wasm
-    cargo check -p yamc-plot --features mesh
     step wheels
     uv python install -q 3.14
     local py; py=$(uv python find 3.14)

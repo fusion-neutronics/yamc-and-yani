@@ -653,10 +653,10 @@ the wheel jobs fetch them, so a fresh checkout has none until you build them:
 scripts/build_wasm_blobs.sh
 ```
 
-Needed for `maturin develop`, for `Model.to_html()`, which base64-embeds
-`yamc_sim_bg.wasm` into every file it writes, and for
-`cargo check -p yamc-plot --features mesh`, which `include_bytes!`s the yamt
-pair.
+Both are read when they are used, not when yamc is built. `Model.to_html()`
+base64-embeds `yamc_sim_bg.wasm` into every file it writes. A plot of a mesh
+geometry embeds the yamt pair, which re-slices the mesh in the page; without
+them the page keeps its first image and says so.
 
 The script passes a `$HOME` remap on the command line because
 `.cargo/config.toml` names the CI runner homes and cannot name yours: cargo

@@ -29,6 +29,22 @@ pub use yamc_plot::{
 // from the same module path. Re-export so the existing call sites compile.
 pub use yamc_plot::viewer_html::render_png_rgba;
 
+/// The engine a mesh plot is re-sliced with, read from `yamc/_wasm/` in the
+/// installed package. `None` where the files are absent: a source checkout that
+/// has not built them, or the Pyodide wheel, which leaves them out.
+pub fn mesh_engine(py: Python<'_>) -> PyResult<Option<yamc_plot::MeshEngine>> {
+    let package: String = py.import("yamc")?.getattr("__file__")?.extract()?;
+    let dir = std::path::Path::new(&package).with_file_name("_wasm");
+    let (wasm, glue) = (dir.join("yamt_bg.wasm"), dir.join("yamt.js"));
+    if !wasm.is_file() || !glue.is_file() {
+        return Ok(None);
+    }
+    Ok(Some(yamc_plot::MeshEngine {
+        wasm: std::fs::read(wasm)?,
+        glue: std::fs::read_to_string(glue)?,
+    }))
+}
+
 /// Extract contour_kwargs from a Python dict.
 pub fn parse_contour_kwargs(
     kwargs: Option<&pyo3::prelude::Bound<'_, pyo3::types::PyDict>>,

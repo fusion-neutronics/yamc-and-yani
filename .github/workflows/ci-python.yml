@@ -421,13 +421,6 @@ jobs:
       - name: The blobs must carry no builder paths
         run: python3 scripts/check_binary_paths.py packages/yamc/python/yamc/_wasm/*.wasm
 
-      # yamt_bg.wasm and yamt.js are include_bytes!/include_str!'d by
-      # crates/yamc-plot behind its own `mesh` feature, which nothing in the
-      # workspace enables, so a plain build would not notice if the
-      # regenerated glue stopped matching. This is the only thing that does.
-      - name: The mesh viewer still compiles against the new blobs
-        run: cargo check -p yamc-plot --features mesh
-
       # The failure this whole job exists to prevent is someone committing a
       # hand-built blob again. They cannot be gitignored, because maturin
       # honours gitignore when it copies `python-source` and the directory

@@ -1,4 +1,6 @@
-"""``MeshGeometry.plot`` paints with the ``colors`` it is given."""
+"""``MeshGeometry.plot``: the colours it is given, and the engine it re-slices with."""
+
+from pathlib import Path
 
 import pytest
 
@@ -38,3 +40,12 @@ def test_colors_reach_the_plot(cube, tmp_path):
     default.to_png(str(tmp_path / "default.png"))
     painted.to_png(str(tmp_path / "painted.png"))
     assert (tmp_path / "default.png").read_bytes() != (tmp_path / "painted.png").read_bytes()
+
+
+def test_the_page_carries_the_engine_it_re_slices_with(cube):
+    """The page's script calls all three names; without them it stops."""
+    if not (Path(yamc.__file__).parent / "_wasm" / "yamt_bg.wasm").is_file():
+        pytest.skip("this build has no wasm blobs (scripts/build_wasm_blobs.sh)")
+    for plot in (cube.plot(resolution=(20, 20)), yamc.Model(cube).plot(resolution=(20, 20))):
+        assert "const YAMT_WASM_BASE64 = " in plot.html
+        assert "const { yamtWasmInitSync, YamtWasmMeshPlotter } = " in plot.html
