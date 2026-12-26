@@ -7,48 +7,18 @@
 //! the normalisation's and its own sigma in quadrature, its energy by its dER,
 //! and a contact dose fed by one spectrum by the normalisation alone.
 
+use crate::common::{branch, clear_stated_uncertainties, cooling_step, nuclide_material};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use yamc_materials::Material;
 use yani_transmute::uncertainty::{DataUncertainty, Source};
-use yani_transmute::{transmute_material, TransmutationResults, TransmuteStep};
+use yani_transmute::{transmute_material, TransmutationResults};
 
 const LINE_1173: f64 = 1_173_228.0;
 const LINE_1332: f64 = 1_332_492.0;
 const LINE_826: f64 = 826_100.0;
-
-/// Clear every uncertainty the published chain states, so a test sees only
-/// the sigmas it sets itself. The data are otherwise the chain's own.
-fn clear_stated_uncertainties(chain: &mut HashMap<String, yani::ChainNuclide>) {
-    for nuc in chain.values_mut() {
-        nuc.half_life_uncertainty = None;
-        nuc.decay_energy_uncertainty = None;
-        for part in nuc.decay_energy_components.iter_mut().flatten() {
-            part.uncertainty = None;
-        }
-        for mode in nuc.decays.iter_mut() {
-            mode.branching_uncertainty = None;
-        }
-        for rx in Arc::make_mut(&mut nuc.reactions).iter_mut() {
-            rx.branching_uncertainty = None;
-        }
-        for source in Arc::make_mut(&mut nuc.sources).iter_mut() {
-            source.uncertainty = None;
-        }
-        if let Some(set) = nuc.fission_yields.as_mut() {
-            for y in Arc::make_mut(set).yields.iter_mut() {
-                for evaluated in [y.independent.as_mut(), y.cumulative.as_mut()]
-                    .into_iter()
-                    .flatten()
-                {
-                    evaluated.uncertainties.iter_mut().for_each(|u| *u = None);
-                }
-            }
-        }
-    }
-}
 
 /// The fixture chain with Co60's photon spectrum given a normalisation sigma
 /// `fd` (relative), and when `own` is set, a dRI and dER on its two strong
@@ -97,13 +67,7 @@ fn chain(fd: f64, own: bool) -> Arc<HashMap<String, yani::ChainNuclide>> {
 }
 
 fn cobalt() -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Co60".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Co60 material");
+    let mut m = nuclide_material("Co60");
     m.nuclides.insert("Co60".to_string(), 1.0e-6);
     m.volume = Some(1.0);
     m
@@ -115,10 +79,7 @@ fn run(
     samples: usize,
 ) -> TransmutationResults {
     let mut material = cobalt();
-    let steps = vec![TransmuteStep {
-        dt: 86400.0,
-        irradiation: None,
-    }];
+    let steps = vec![cooling_step(86400.0)];
     let request = DataUncertainty {
         seed: 11,
         samples: Some(samples),
@@ -143,18 +104,6 @@ fn assert_close(got: f64, want: f64, tolerance: f64, what: &str) {
         (got / want - 1.0).abs() < tolerance,
         "{what}: {got:.5e} against {want:.5e}"
     );
-}
-
-/// The chain fixture's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    static BRANCH: std::sync::OnceLock<yani::BranchTable> = std::sync::OnceLock::new();
-    BRANCH.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        yani::parse_chain_dir(&dir)
-            .expect("parse the chain fixture")
-            .1
-    })
 }
 
 #[test]
@@ -377,13 +326,7 @@ fn endf_b8_1_contact_dose_ranges_from_the_lines_alone() {
         return;
     }
     let range = |emitter: &str| -> (f64, f64) {
-        let mut material = Material::new(
-            HashMap::from([("Fe56".to_string(), 1.0)]),
-            "atom",
-            "sum",
-            None,
-        )
-        .expect("material");
+        let mut material = nuclide_material("Fe56");
         material.nuclides.insert("Fe56".to_string(), 8.4e-2);
         material.nuclides.insert(emitter.to_string(), 1.0e-9);
         material.volume = Some(1.0);
@@ -397,10 +340,7 @@ fn endf_b8_1_contact_dose_ranges_from_the_lines_alone() {
         let results = transmute_material(
             &mut material,
             &[],
-            &[TransmuteStep {
-                dt: 1.0,
-                irradiation: None,
-            }],
+            &[cooling_step(1.0)],
             Arc::clone(&chain),
             branch(),
             Default::default(),

@@ -14,6 +14,9 @@
 //! Needs no nuclear data for the refusal case: it is checked before any cross
 //! section is read.
 
+mod common;
+
+use crate::common::nuclide_material;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -58,13 +61,7 @@ fn chain_driven_by(parent: &str) -> Arc<HashMap<String, yani::ChainNuclide>> {
 }
 
 fn material(nuclide: &str, density: f64) -> Material {
-    let mut m = Material::new(
-        HashMap::from([(nuclide.to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("material");
+    let mut m = nuclide_material(nuclide);
     m.density = Some(density);
     m.set_temperature("294");
     m

@@ -8,9 +8,10 @@
 //! geometry does not have, and a `current` score without surfaces are
 //! refused. No nuclear data is needed.
 
+use crate::common::setup::{above, below};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
+use yamc::geo::{BoundaryType, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
@@ -25,14 +26,6 @@ use yamc_tallies::tally::{Score, Tally};
 use yamc_tallies::{CosineFilter, CurrentScore, Estimator, SurfaceFilter};
 
 const PARTICLES: usize = 20_000;
-
-fn below(s: &Arc<Surface>) -> Region {
-    Region::new_from_halfspace(HalfspaceType::Below(s.clone()))
-}
-
-fn above(s: &Arc<Surface>) -> Region {
-    Region::new_from_halfspace(HalfspaceType::Above(s.clone()))
-}
 
 fn sphere(radius: f64, id: usize, boundary: Option<BoundaryType>) -> Arc<Surface> {
     Arc::new(Surface::new_sphere(

@@ -21,17 +21,17 @@
 //!   same mesh through different paths; no double counting).
 //! - The photon flight path scores the same way (Fe sphere).
 
+use crate::common::setup::{
+    coupled_iron, nuclide_material, point_neutrons, point_photons, vacuum_sphere,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+use yamc::geo::Surface;
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::source::{ParticleSource, Source, SourceEnergyDistribution};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::mesh::MeshFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::mesh::RegularRectangularMesh;
@@ -42,28 +42,8 @@ use yamc_tallies::CellFilter;
 /// Two materials so Woodcock takes real rejection branches, and a
 /// boundary at r=10 inside the mesh below so flights leak mid-mesh.
 fn build_two_material_geometry() -> Geometry {
-    let inner = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 5.0,
-        },
-        boundary: BoundaryType::Transmission,
-        name: None,
-    });
-    let outer = Arc::new(Surface {
-        surface_id: Some(2),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let inner = Arc::new(Surface::sphere(0.0, 0.0, 0.0, 5.0, Some(1), None));
+    let outer = Arc::new(vacuum_sphere(2, 10.0));
     let inner_region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
             inner.clone(),
@@ -78,25 +58,13 @@ fn build_two_material_geometry() -> Geometry {
         ),
     };
 
-    let mut mat_li6 = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.534),
-    )
-    .unwrap();
+    let mut mat_li6 = nuclide_material("Li6", 0.534);
     mat_li6.set_material_id(1);
     mat_li6.set_temperature("294");
     let nuclide_map = HashMap::from([("Li6".to_string(), "tests/Li6.arrow".to_string())]);
     mat_li6.read_nuclear_data(&nuclide_map, None).unwrap();
 
-    let mut mat_be9 = Material::new(
-        HashMap::from([("Be9".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(1.85),
-    )
-    .unwrap();
+    let mut mat_be9 = nuclide_material("Be9", 1.85);
     mat_be9.set_material_id(2);
     mat_be9.set_temperature("294");
     let nuclide_map = HashMap::from([("Be9".to_string(), "tests/Be9.arrow".to_string())]);
@@ -122,16 +90,7 @@ fn build_two_material_geometry() -> Geometry {
 }
 
 fn make_source_14mev() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_neutrons(14.06e6)
 }
 
 /// 4x4x4 mesh over [-12,12]^3: extends 2 cm past the vacuum boundary,
@@ -706,37 +665,13 @@ fn print_mesh_variance_ab_numbers() {
 /// Fe sphere for the photon flight path (only Be/Fe/Li carry photon
 /// data among the bundled fixtures).
 fn build_fe_photon_geometry() -> Geometry {
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 10.0));
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
             surf.clone(),
         )))),
     };
-    let mut material = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nuclide_map = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-    material
-        .read_nuclear_data(&nuclide_map, Some(&photon_paths))
-        .unwrap();
-    material.init_photon_data(&photon_paths).unwrap();
+    let material = coupled_iron();
     let cell = Cell::new(Some(1), region, Some("fe".to_string()), Some(0));
     Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap()
 }
@@ -748,16 +683,7 @@ fn woodcock_photon_mesh_flux_matches_surface() {
     let run = |mode: TrackingMode| -> (Vec<f64>, f64, f64) {
         let geometry = build_fe_photon_geometry();
         let tally = make_mesh_flux_tally(yamc_tallies::Estimator::TrackLength, "photon_mesh_flux");
-        let source = ParticleSource::Photon(Source {
-            space: yamc_source::source::SourceSpatialDistribution::Point(
-                yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-            ),
-            angle: AngularDistribution::Isotropic,
-            energy: SourceEnergyDistribution::Discrete(
-                Discrete::new(vec![1.0e6], vec![1.0]).unwrap(),
-            ),
-            strength: 1.0,
-        });
+        let source = point_photons(1.0e6);
         let mut model = Model::new(geometry, vec![source], vec![Arc::new(tally)]);
         model.verbose = yamc::model::Verbose::silent();
         model.transport_secondary_photons = true;

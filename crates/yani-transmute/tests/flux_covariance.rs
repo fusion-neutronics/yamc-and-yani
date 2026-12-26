@@ -8,49 +8,20 @@
 //!
 //! Self-skips when the Fe56 fixture is missing.
 
+use crate::common::{branch, chain, irradiation_step, nuclide_material};
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use yamc_materials::Material;
 use yani_transmute::flux_uncertainty::{FluxError, RelativeFluxCovariance};
 use yani_transmute::uncertainty::{DataUncertainty, Source};
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
+use yani_transmute::{transmute_material, MultigroupSpectrum};
 
 const RELATIVE: f64 = 0.10;
 const FLUX: [f64; 2] = [1.0, 1.0];
 
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
-
 fn iron() -> Option<Material> {
     let path = yamc_test_cache::nuclide("Fe56")?;
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Fe56 material");
+    let mut m = nuclide_material("Fe56");
     m.nuclides.insert("Fe56".to_string(), 8.5e-2);
     m.volume = Some(1.0);
     m.set_temperature("294");
@@ -69,10 +40,7 @@ fn mn56_relative_sigma(error: FluxError) -> Option<f64> {
     };
     // Short, so Mn56 is far from saturation and its density is proportional
     // to the rate.
-    let steps = vec![TransmuteStep {
-        dt: 60.0,
-        irradiation: Some((0, 1.0e14)),
-    }];
+    let steps = vec![irradiation_step(60.0, 1.0e14)];
     let request = DataUncertainty {
         seed: 2,
         samples: Some(1024),

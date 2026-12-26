@@ -18,9 +18,9 @@
 //! Self-skips when the nuclear-data fixtures are missing, the way every other
 //! test that needs them does.
 
+use crate::common::{loaded, nuclide_material};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use yamc_materials::Material;
 use yani_transmute::compute_multigroup_reaction_rates;
@@ -32,20 +32,6 @@ const CR52_ENDF: &[u8] = include_bytes!("../../endf/fixtures/n-024_Cr_052_trimme
 /// every Cr52 (n,p) block.
 const GROUPS: [f64; 2] = [14.0e6, 14.2e6];
 const FLUX: [f64; 1] = [1.0];
-
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
 
 fn chain() -> HashMap<String, yani::ChainNuclide> {
     (*loaded().0).clone()
@@ -76,13 +62,7 @@ fn cr52_with_covariance(tmp: &Path) -> Option<PathBuf> {
 }
 
 fn chromium(data: &Path) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Cr52".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Cr52 material");
+    let mut m = nuclide_material("Cr52");
     m.density = Some(7.19);
     m.set_temperature("294");
     m.read_nuclear_data(

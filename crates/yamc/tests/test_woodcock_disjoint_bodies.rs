@@ -19,7 +19,7 @@
 //! - Leak events: leaking woodcock flights die AT body A's boundary
 //!   (x <= 3), not in the gap or at body B, with the live weight.
 
-use std::collections::HashMap;
+use crate::common::setup::{nuclide_material, read_data};
 use std::sync::Arc;
 use yamc::geo::{BoundaryType, Surface, SurfaceKind};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
@@ -38,32 +38,22 @@ use yamc_tallies::tally::{FluxScore, Score, Tally};
 use yamc_tallies::CellFilter;
 
 fn be9_material(id: u32) -> Arc<Material> {
-    let mut mat = Material::new(
-        HashMap::from([("Be9".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(1.85),
-    )
-    .unwrap();
+    let mut mat = nuclide_material("Be9", 1.85);
     mat.set_material_id(id);
     mat.set_temperature("294");
-    let map = HashMap::from([("Be9".to_string(), "tests/Be9.arrow".to_string())]);
-    mat.read_nuclear_data(&map, None).unwrap();
+    read_data(&mut mat, &[("Be9", "tests/Be9.arrow")], &[]);
     Arc::new(mat)
 }
 
 fn vacuum_sphere(id: usize, x0: f64, radius: f64) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: Some(id),
-        kind: SurfaceKind::Sphere {
-            x0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    })
+    Arc::new(Surface::sphere(
+        x0,
+        0.0,
+        0.0,
+        radius,
+        Some(id),
+        Some(BoundaryType::Vacuum),
+    ))
 }
 
 /// Two disjoint vacuum Be9 spheres r=3 at x=0 and x=20; the space

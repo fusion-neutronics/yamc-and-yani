@@ -21,24 +21,20 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common;
+use crate::common::setup::{point_neutrons, vacuum_sphere};
+use yamc_test_cache::nuclide_path;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use common::gpu_twin::run_twin;
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_gpu::common::tallies::TalliesPack;
 use yamc_gpu::neutron::transport::PendDrain;
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::{FluxScore, Score};
@@ -62,46 +58,25 @@ const SEED: u64 = 478;
 const COLD: &str = "294";
 const HOT: &str = "900";
 
-fn cache(n: &str) -> String {
-    yamc_test_cache::nuclide_path(n)
-}
-
 /// One H1 sphere at `temperature`, with flux tallied over the whole of it.
 fn build(temperature: &str) -> Option<(Model, Arc<Tally>, TransportSettings)> {
-    if !std::path::Path::new(&cache(ISOTOPE)).exists() {
+    if !std::path::Path::new(&nuclide_path(ISOTOPE)).exists() {
         return None;
     }
     let composition = HashMap::from([(ISOTOPE.to_string(), 1.0)]);
-    let data = HashMap::from([(ISOTOPE.to_string(), cache(ISOTOPE))]);
+    let data = HashMap::from([(ISOTOPE.to_string(), nuclide_path(ISOTOPE))]);
     let mut material = Material::new(composition, "atom", "g/cm3", Some(DENSITY)).ok()?;
     material.set_material_id(1);
     material.set_temperature(temperature);
     material.read_nuclear_data(&data, None).ok()?;
     let material = Arc::new(material);
 
-    let surface = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surface = Arc::new(vacuum_sphere(1, RADIUS));
     let region = Region::new_from_halfspace(HalfspaceType::Below(surface));
     let cells = vec![Cell::new(Some(1), region, Some("sphere".into()), Some(0))];
     let geometry = Geometry::new(cells, vec![material]).unwrap();
 
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![SOURCE_ENERGY], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(SOURCE_ENERGY);
 
     let mut tally = Tally::new();
     tally.filters.push(Filter::Cell(CellFilter::from_id(1)));

@@ -16,13 +16,16 @@
 //! `cargo test -p yani-transmute --test mt5_gas_production -- --ignored --nocapture`.
 //! Each check prints its numbers before any assertion.
 
+mod common;
+
+use crate::common::{cooling_step, irradiation_step};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use yamc_materials::Material;
 use yamc_nuclide::load_scope::LoadScope;
 use yamc_nuclide::reaction::Reaction;
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
+use yani_transmute::{transmute_material, MultigroupSpectrum};
 
 /// The gases and the MT that states each one's production.
 const GASES: [(&str, i32); 5] = [
@@ -278,10 +281,7 @@ fn irradiate(
             masses: spectrum.shape.clone(),
             flux_error: None,
         }],
-        &[TransmuteStep {
-            dt: SECONDS,
-            irradiation: Some((0, FLUX)),
-        }],
+        &[irradiation_step(SECONDS, FLUX)],
         std::sync::Arc::clone(&loaded.chain),
         &loaded.branch,
         loaded.parts,
@@ -607,18 +607,9 @@ fn tendl_under_dt_is_unchanged() {
 
     let spectrum = Spectrum::first_wall();
     let steps = [
-        TransmuteStep {
-            dt: 3.15576e7,
-            irradiation: Some((0, 1.0e14)),
-        },
-        TransmuteStep {
-            dt: 86400.0,
-            irradiation: None,
-        },
-        TransmuteStep {
-            dt: 3.15576e7,
-            irradiation: None,
-        },
+        irradiation_step(3.15576e7, 1.0e14),
+        cooling_step(86400.0),
+        cooling_step(3.15576e7),
     ];
     let materials: [(&str, &[(&str, f64)]); 3] = [
         ("Fe", &[("Fe", 1.0)]),
@@ -775,10 +766,7 @@ fn mt5_is_perturbed_where_its_covariance_is_given() {
             masses: spectrum.shape.clone(),
             flux_error: None,
         }],
-        &[TransmuteStep {
-            dt: 3600.0,
-            irradiation: Some((0, 1.0e14)),
-        }],
+        &[irradiation_step(3600.0, 1.0e14)],
         std::sync::Arc::clone(&loaded.chain),
         &loaded.branch,
         loaded.parts,

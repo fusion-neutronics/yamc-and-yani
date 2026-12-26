@@ -15,50 +15,22 @@
 //! analog eV deposit into overlay tallies too (unit mixing with the eV*barn
 //! KERMA contributions).
 
+use crate::common::setup::{coupled_iron, point_photons, read_coupled_data, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::source::{ParticleSource, Source, SourceEnergyDistribution};
 use yamc_tallies::tally::{HeatingScore, NuclideBin, Score, Tally};
 
 fn build_fe_material() -> Material {
-    let mut material = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nuclide_map = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-    material
-        .read_nuclear_data(&nuclide_map, Some(&photon_paths))
-        .unwrap();
-    material.init_photon_data(&photon_paths).unwrap();
-    material
+    coupled_iron()
 }
 
 fn build_fe_photon_geometry() -> Geometry {
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 10.0));
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
             surf.clone(),
@@ -86,14 +58,7 @@ fn overlay_photon_heating_matches_analog_deposit() {
     overlay.estimator = yamc_tallies::Estimator::TrackLength;
     overlay.name = Some("overlay_heating".to_string());
 
-    let source = ParticleSource::Photon(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1.0e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_photons(1.0e6);
 
     let mut model = Model::new(
         geometry,
@@ -148,17 +113,16 @@ fn build_natural_fe_material() -> Material {
     .unwrap();
     material.set_material_id(1);
     material.set_temperature("294");
-    let nuclide_map = HashMap::from([
-        ("Fe54".to_string(), "tests/Fe54.arrow".to_string()),
-        ("Fe56".to_string(), "tests/Fe56.arrow".to_string()),
-        ("Fe57".to_string(), "tests/Fe57.arrow".to_string()),
-        ("Fe58".to_string(), "tests/Fe58.arrow".to_string()),
-    ]);
-    let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-    material
-        .read_nuclear_data(&nuclide_map, Some(&photon_paths))
-        .unwrap();
-    material.init_photon_data(&photon_paths).unwrap();
+    read_coupled_data(
+        &mut material,
+        &[
+            ("Fe54", "tests/Fe54.arrow"),
+            ("Fe56", "tests/Fe56.arrow"),
+            ("Fe57", "tests/Fe57.arrow"),
+            ("Fe58", "tests/Fe58.arrow"),
+        ],
+        &[("Fe", "tests/Fe.arrow")],
+    );
     material
 }
 
@@ -202,14 +166,7 @@ fn material_response_matches_nuclide_sum_workaround() {
         tallies.push(Arc::new(t));
     }
 
-    let source = ParticleSource::Photon(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1.0e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_photons(1.0e6);
 
     let mut model = Model::new(geometry, vec![source], tallies);
     model.verbose = yamc::model::Verbose::silent();

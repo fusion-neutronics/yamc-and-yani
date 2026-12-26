@@ -11,6 +11,7 @@
 //! Be9, whose elastic and level reactions only NC blocks cover, converted
 //! onto the fetched fixtures.
 
+use crate::common::nuclide_material;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -42,13 +43,7 @@ fn with_covariance(nuclide: &str, tape: &[u8], tmp: &Path) -> Option<PathBuf> {
 }
 
 fn material(nuclide: &str, dir: &std::path::Path) -> Material {
-    let mut m = Material::new(
-        HashMap::from([(nuclide.to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("material");
+    let mut m = nuclide_material(nuclide);
     m.density = Some(8.0);
     m.set_temperature("294");
     m.read_nuclear_data(

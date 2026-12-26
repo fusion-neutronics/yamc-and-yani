@@ -1,23 +1,14 @@
 mod tests {
+    use crate::common::setup::vacuum_sphere;
     use std::sync::Arc;
-    use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+    use yamc::geo::{BoundaryType, Surface};
     use yamc::geo::{HalfspaceType, Region};
     use yamc::geometry::cell::Cell;
     use yamc_tallies::filter::cell::*;
 
     #[test]
     fn test_cell_filter_creation() {
-        let sphere = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 2.0,
-            },
-            boundary: BoundaryType::Vacuum,
-            name: None,
-        };
+        let sphere = vacuum_sphere(1, 2.0);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
         let cell = Cell::new(Some(42), region, Some("test_cell".to_string()), None);
 
@@ -27,30 +18,10 @@ mod tests {
 
     #[test]
     fn test_cell_filter_matching() {
-        let sphere1 = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 2.0,
-            },
-            boundary: BoundaryType::Vacuum,
-            name: None,
-        };
+        let sphere1 = vacuum_sphere(1, 2.0);
         let region1 = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere1)));
 
-        let sphere2 = Surface {
-            surface_id: Some(2),
-            kind: SurfaceKind::Sphere {
-                x0: 1.0,
-                y0: 1.0,
-                z0: 1.0,
-                radius: 3.0,
-            },
-            boundary: BoundaryType::Vacuum,
-            name: None,
-        };
+        let sphere2 = Surface::sphere(1.0, 1.0, 1.0, 3.0, Some(2), Some(BoundaryType::Vacuum));
         let region2 = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere2)));
 
         let cell = Cell::new(Some(42), region1, Some("test_cell".to_string()), None);
@@ -66,17 +37,7 @@ mod tests {
 
     #[test]
     fn test_cell_filter_equality() {
-        let sphere = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 2.0,
-            },
-            boundary: BoundaryType::Vacuum,
-            name: None,
-        };
+        let sphere = vacuum_sphere(1, 2.0);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
 
         let cell1 = Cell::new(
@@ -99,17 +60,7 @@ mod tests {
     }
 
     fn make_cell(id: u32) -> Cell {
-        let sphere = Surface {
-            surface_id: Some(id as usize),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 2.0,
-            },
-            boundary: BoundaryType::Vacuum,
-            name: None,
-        };
+        let sphere = vacuum_sphere(id as usize, 2.0);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
         Cell::new(Some(id), region, None, None)
     }

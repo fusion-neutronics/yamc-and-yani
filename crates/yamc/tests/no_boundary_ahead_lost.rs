@@ -17,20 +17,14 @@
 //!
 //! Self-skips if the endf-b8.1 Fe56 fixture is absent.
 
-use std::collections::HashMap;
+use crate::common::setup::{loaded_material, point_neutrons};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 
 const NUCLIDE: &str = "Fe56";
 const RADIUS: f64 = 5.0;
@@ -44,18 +38,7 @@ fn data_present() -> bool {
 }
 
 fn iron() -> Material {
-    let mut material = Material::new(
-        HashMap::from([(NUCLIDE.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nm = HashMap::from([(NUCLIDE.to_string(), yamc_test_cache::nuclide_path(NUCLIDE))]);
-    material.read_nuclear_data(&nm, None).unwrap();
-    material
+    loaded_material(NUCLIDE, 7.874, &yamc_test_cache::nuclide_path(NUCLIDE))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -74,17 +57,14 @@ fn geometry(outside: Outside) -> Geometry {
     } else {
         BoundaryType::Transmission
     };
-    let sphere = Arc::new(Surface {
-        surface_id: Some(SPHERE_ID),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary,
-        name: None,
-    });
+    let sphere = Arc::new(Surface::sphere(
+        0.0,
+        0.0,
+        0.0,
+        RADIUS,
+        Some(SPHERE_ID),
+        Some(boundary),
+    ));
     let mut cells = vec![Cell::new(
         Some(IRON_CELL_ID),
         Region::new_from_halfspace(HalfspaceType::Below(sphere.clone())),
@@ -103,14 +83,7 @@ fn geometry(outside: Outside) -> Geometry {
 }
 
 fn model(outside: Outside, mode: TrackingMode, max_lost: usize) -> Model {
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.06e6);
     let mut model = Model::new(geometry(outside), vec![source], vec![]);
     model.verbose = Verbose::silent();
     model.tracking_mode = mode;

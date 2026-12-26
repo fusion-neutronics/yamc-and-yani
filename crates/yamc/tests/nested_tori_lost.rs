@@ -16,7 +16,7 @@
 //! f64 GPU is present. Self-skips if the endf-b8.1 Fe56 fixture is
 //! absent.
 
-use std::collections::HashMap;
+use crate::common::setup::loaded_material;
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
@@ -40,18 +40,7 @@ fn data_present() -> bool {
 }
 
 fn iron() -> Material {
-    let mut material = Material::new(
-        HashMap::from([(NUCLIDE.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.8),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nm = HashMap::from([(NUCLIDE.to_string(), yamc_test_cache::nuclide_path(NUCLIDE))]);
-    material.read_nuclear_data(&nm, None).unwrap();
-    material
+    loaded_material(NUCLIDE, 7.8, &yamc_test_cache::nuclide_path(NUCLIDE))
 }
 
 /// Four nested z-tori; `axial` is the axial minor radius of the

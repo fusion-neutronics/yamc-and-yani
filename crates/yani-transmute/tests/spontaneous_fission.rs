@@ -15,36 +15,12 @@
 //!
 //! Needs no nuclear data: nothing is irradiated.
 
+use crate::common::{branch, chain, cooling_step, nuclide_material};
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use yamc_materials::Material;
 use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
 
 const N0: f64 = 1.0e-3;
-
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
 
 fn lambda(chain: &HashMap<String, yani::ChainNuclide>, name: &str) -> f64 {
     std::f64::consts::LN_2 / chain[name].half_life.expect("unstable")
@@ -53,13 +29,7 @@ fn lambda(chain: &HashMap<String, yani::ChainNuclide>, name: &str) -> f64 {
 /// Densities after each cooling step of `durations`, starting from `N0` of
 /// `parent` alone.
 fn cool(parent: &str, durations: &[f64]) -> Vec<HashMap<String, f64>> {
-    let mut material = Material::new(
-        HashMap::from([(parent.to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("material");
+    let mut material = nuclide_material(parent);
     material.nuclides.insert(parent.to_string(), N0);
     material.set_temperature("294");
     // Never folded: a decay-only schedule reads no cross section.
@@ -68,13 +38,7 @@ fn cool(parent: &str, durations: &[f64]) -> Vec<HashMap<String, f64>> {
         masses: vec![1.0],
         flux_error: None,
     };
-    let steps: Vec<TransmuteStep> = durations
-        .iter()
-        .map(|&dt| TransmuteStep {
-            dt,
-            irradiation: None,
-        })
-        .collect();
+    let steps: Vec<TransmuteStep> = durations.iter().map(|&dt| cooling_step(dt)).collect();
     let results = transmute_material(
         &mut material,
         &[spectrum],

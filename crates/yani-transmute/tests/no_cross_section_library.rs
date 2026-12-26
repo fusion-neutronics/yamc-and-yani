@@ -7,10 +7,12 @@
 //! configuration empty, which a test sharing a binary with one that
 //! configures it could not rely on.
 
+mod common;
+
+use crate::common::nuclide_material;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc_materials::Material;
 use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
 
 fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
@@ -45,13 +47,7 @@ fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
 }
 
 fn run(irradiation: Option<(usize, f64)>) -> Result<(), String> {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("material");
+    let mut m = nuclide_material("Fe56");
     m.density = Some(7.87);
     m.set_temperature("294");
     transmute_material(

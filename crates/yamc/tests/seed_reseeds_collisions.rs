@@ -21,15 +21,14 @@
 //! scores `energy_out == energy_in == source energy` whatever the stream, so
 //! two independent realisations can produce the same one-entry trace.
 
-use std::collections::HashMap;
+use crate::common::setup::{loaded_material, vacuum_sphere};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc::track::{HistorySelection, TrackEventType};
-use yamc_materials::Material;
 use yamc_source::distribution::angular::AngularDistribution;
 use yamc_source::distribution::energy::Discrete;
 use yamc_source::distribution::spatial::Point;
@@ -67,34 +66,10 @@ type Col = (u64, u64);
 /// Single-nuclide Fe56 sphere with a deterministic monodirectional +z point
 /// source at the origin, plus an (n,gamma) reaction-rate tally.
 fn build_model() -> Model {
-    let surface = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surface = Arc::new(vacuum_sphere(1, RADIUS));
     let region = Region::new_from_halfspace(HalfspaceType::Below(surface));
 
-    let mut material = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    material
-        .read_nuclear_data(
-            &HashMap::from([("Fe56".to_string(), DATA.to_string())]),
-            None,
-        )
-        .unwrap();
+    let material = loaded_material("Fe56", 7.874, DATA);
 
     let cell = Cell::new(Some(1), region, Some("c".into()), Some(0));
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();

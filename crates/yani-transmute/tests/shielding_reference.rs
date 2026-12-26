@@ -15,11 +15,12 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
+use crate::common::irradiation_step;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use yamc_materials::Material;
-use yani_transmute::{transmute_material_shielded, MultigroupSpectrum, Shielding, TransmuteStep};
+use yani_transmute::{transmute_material_shielded, MultigroupSpectrum, Shielding};
 
 const ABSORBER: &str = "W186";
 const ATOMS_PER_BARN_CM: f64 = 0.0625;
@@ -75,10 +76,7 @@ fn capture(data: &str, lo: f64, hi: f64, shielding: Option<&Shielding>) -> f64 {
         masses: vec![0.0, 1.0, 0.0],
         flux_error: None,
     }];
-    let steps = vec![TransmuteStep {
-        dt: 1.0,
-        irradiation: Some((0, 1.0e10)),
-    }];
+    let steps = vec![irradiation_step(1.0, 1.0e10)];
     let results = transmute_material_shielded(
         &mut m,
         &spectra,

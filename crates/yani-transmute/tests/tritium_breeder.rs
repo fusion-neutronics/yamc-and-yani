@@ -24,9 +24,9 @@
 //! That is not a defect of the benchmark: it is the coverage gap the report
 //! exists to make visible, and it is what the next source will close.
 
+use crate::common::{branch, chain, cooling_step, irradiation_step};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use yamc_materials::Material;
 use yani_transmute::uncertainty::{DataUncertainty, Source};
@@ -47,29 +47,6 @@ const LI6_ENRICHMENT: f64 = 0.60;
 /// large at thermal energies and again at 14 MeV, so both ends matter.
 const GROUPS: [f64; 5] = [1.0e-5, 1.0e0, 1.0e5, 1.0e6, 2.0e7];
 const FLUX: [f64; 4] = [2.0e13, 1.0e13, 3.0e13, 1.4e14];
-
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
 
 /// Every nuclide the blanket needs, mapped to the data directory to read it
 /// from. Li6 gets a writable copy carrying `covariance.arrow`.
@@ -155,14 +132,8 @@ fn spectra() -> Vec<MultigroupSpectrum> {
 /// One year of irradiation, then a day of cooling.
 fn schedule() -> Vec<TransmuteStep> {
     vec![
-        TransmuteStep {
-            dt: 365.0 * 24.0 * 3600.0,
-            irradiation: Some((0, FLUX.iter().sum())),
-        },
-        TransmuteStep {
-            dt: 24.0 * 3600.0,
-            irradiation: None,
-        },
+        irradiation_step(365.0 * 24.0 * 3600.0, FLUX.iter().sum()),
+        cooling_step(24.0 * 3600.0),
     ]
 }
 

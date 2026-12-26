@@ -10,22 +10,12 @@
 //! Self-skips without the W184 neutron and W photon fixtures
 //! (`python3 scripts/fetch_test_fixtures.py`).
 
-use std::collections::HashMap;
+use crate::common::setup::{nuclide_material, point_neutrons, read_coupled_data, sphere_geometry};
 use std::path::Path;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
-use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{HeatingLocalScore, HeatingScore, ReactionRateScore, Score, Tally};
@@ -41,49 +31,17 @@ const PHOTON: &str = "tests/W.arrow";
 /// heating-local and heating scored by neutrons, heating scored by photons,
 /// and absorptions.
 fn tungsten_sphere() -> (Model, Vec<Arc<Tally>>) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 30.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let mut material = Material::new(
-        HashMap::from([("W184".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(19.3),
-    )
-    .unwrap();
+    let mut material = nuclide_material("W184", 19.3);
     material.set_material_id(1);
     material.set_temperature("294");
-    let photons = HashMap::from([("W".to_string(), PHOTON.to_string())]);
-    material
-        .read_nuclear_data(
-            &HashMap::from([("W184".to_string(), NEUTRON.to_string())]),
-            Some(&photons),
-        )
-        .unwrap();
-    material.init_photon_data(&photons).unwrap();
-    let cell = Cell::new(Some(1), region, Some("tungsten".to_string()), Some(0));
-    let geometry = Geometry::new(vec![cell.clone()], vec![Arc::new(material)]).unwrap();
+    read_coupled_data(&mut material, &[("W184", NEUTRON)], &[("W", PHOTON)]);
+    let geometry = sphere_geometry(30.0, material);
 
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![0.0253], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(0.0253);
 
     let tally = |score: Score, particle: ParticleType| {
         let mut t = Tally::new();
-        t.filters
-            .push(Filter::Cell(CellFilter::from_id(cell.cell_id.unwrap())));
+        t.filters.push(Filter::Cell(CellFilter::from_id(1)));
         t.filters
             .push(Filter::ParticleType(ParticleTypeFilter::new(particle)));
         t.scores = vec![score];

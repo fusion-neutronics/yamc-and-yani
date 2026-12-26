@@ -20,6 +20,7 @@
 //! fixture and, for the solve, the In115 cross sections, which
 //! `scripts/fetch_test_fixtures.py` fetches, and self-skip without them.
 
+use crate::common::irradiation_step;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -461,10 +462,7 @@ fn solve(
     let results = transmute_material(
         &mut material,
         &[spectrum],
-        &[TransmuteStep {
-            dt: 60.0,
-            irradiation: Some((0, FLUX)),
-        }],
+        &[irradiation_step(60.0, FLUX)],
         Arc::clone(&loaded.chain),
         &loaded.branch,
         loaded.parts,

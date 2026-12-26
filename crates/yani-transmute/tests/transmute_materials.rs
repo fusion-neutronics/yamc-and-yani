@@ -8,6 +8,7 @@
 //!
 //! Self-skips when the Fe56 fixture is missing.
 
+use crate::common::{branch, chain, cooling_step, irradiation_step, nuclide_material};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -20,39 +21,10 @@ use yani_transmute::{
 
 const DAY: f64 = 86400.0;
 
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
-
 /// Fe56 at `density` atoms/b-cm, with id `id`.
 fn iron(id: u32, density: f64) -> Option<Material> {
     let path = yamc_test_cache::nuclide("Fe56")?;
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Fe56 material");
+    let mut m = nuclide_material("Fe56");
     m.nuclides.insert("Fe56".to_string(), density);
     m.volume = Some(1.0);
     m.set_temperature("294");
@@ -72,16 +44,7 @@ fn spectrum(masses: &[f64]) -> MultigroupSpectrum {
 
 /// Irradiate for two days at `rate`, then cool for one.
 fn steps(rate: f64) -> Vec<TransmuteStep> {
-    vec![
-        TransmuteStep {
-            dt: 2.0 * DAY,
-            irradiation: Some((0, rate)),
-        },
-        TransmuteStep {
-            dt: DAY,
-            irradiation: None,
-        },
-    ]
+    vec![irradiation_step(2.0 * DAY, rate), cooling_step(DAY)]
 }
 
 fn alone(mut material: Material, s: &MultigroupSpectrum, rate: f64) -> TransmutationResults {

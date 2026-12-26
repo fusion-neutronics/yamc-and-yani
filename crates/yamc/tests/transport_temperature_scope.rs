@@ -14,20 +14,17 @@
 //! Each test uses its own nuclide: the nuclide cache is process-wide, and a
 //! wider entry left by one test would satisfy another's narrower request.
 
-use std::collections::{BTreeSet, HashMap};
+mod common;
+
+use crate::common::setup::{nuclide_material, point_neutrons, vacuum_sphere};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::Score;
@@ -42,13 +39,7 @@ fn configure(nuclide: &str) -> Option<()> {
 
 /// A material of `nuclide` with no nuclear data read, so transport loads it.
 fn material(nuclide: &str, temperature: Option<&str>) -> Material {
-    let mut m = Material::new(
-        HashMap::from([(nuclide.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(2.0),
-    )
-    .unwrap();
+    let mut m = nuclide_material(nuclide, 2.0);
     m.set_material_id(1);
     if let Some(t) = temperature {
         m.set_temperature(t);
@@ -59,29 +50,12 @@ fn material(nuclide: &str, temperature: Option<&str>) -> Material {
 /// Run a 14 MeV point source in a 10 cm sphere of `material`, returning the
 /// flux tally and the material as transport left it.
 fn run(material: Material) -> (Vec<f64>, Arc<Material>) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
+    let sphere = vacuum_sphere(1, 10.0);
     let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
     let cell = Cell::new(Some(1), region, Some("sphere".into()), Some(0));
     let cell_id = cell.cell_id.unwrap();
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.06e6);
     let mut tally = Tally::new();
     tally
         .filters

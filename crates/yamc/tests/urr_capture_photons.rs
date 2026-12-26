@@ -14,21 +14,13 @@
 //! whether the neutrons are born inside the band. Needs the W186 neutron and
 //! W photon fixtures, and skips without them.
 
+use crate::common::setup::{point_neutrons, sphere_geometry};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{ElectronTreatment, Model, TransportSettings, Verbose};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::Score;
@@ -63,20 +55,7 @@ fn tungsten() -> Option<Material> {
 /// Photon energy per capture, and its relative standard error, for neutrons
 /// born at `energy` at the centre of a tungsten sphere.
 fn photon_energy_per_capture(material: Material, energy: f64, particles: usize) -> (f64, f64) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 20.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("w".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).expect("geometry");
+    let geometry = sphere_geometry(20.0, material);
 
     let mut capture = Tally::new();
     capture.scores = vec!["(n,gamma)".parse::<Score>().unwrap()];
@@ -91,12 +70,7 @@ fn photon_energy_per_capture(material: Material, energy: f64, particles: usize) 
         )));
     let tallies = [Arc::new(capture), Arc::new(heating)];
 
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![energy], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(energy);
     let mut model = Model::new(
         geometry,
         vec![source],

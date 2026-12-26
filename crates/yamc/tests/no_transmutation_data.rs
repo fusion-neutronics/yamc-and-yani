@@ -8,14 +8,15 @@
 //! which a test sharing a binary with one that configures it could not rely
 //! on.
 
-use std::collections::HashMap;
+mod common;
+
+use crate::common::setup::nuclide_material;
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
-use yamc_materials::Material;
 
 #[test]
 fn a_decay_photon_run_names_its_unset_sources_before_loading_data() {
@@ -28,13 +29,7 @@ fn a_decay_photon_run_names_its_unset_sources_before_loading_data() {
         Some(1),
         Some(BoundaryType::Vacuum),
     ));
-    let iron = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.87),
-    )
-    .expect("material");
+    let iron = nuclide_material("Fe56", 7.87);
     let cell = Cell::new(
         Some(1),
         Region::new_from_halfspace(HalfspaceType::Below(sphere)),

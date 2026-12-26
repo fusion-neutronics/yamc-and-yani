@@ -13,6 +13,7 @@
 //! Self-skips when the nuclear-data fixtures are missing, the way every other
 //! test that needs them does.
 
+use crate::common::{clear_stated_uncertainties, cooling_step, irradiation_step, nuclide_material};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -28,37 +29,6 @@ use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
 /// that `(n,p)` (a threshold reaction) actually fires.
 const GROUPS: [f64; 4] = [1.0e-5, 0.625, 1.0e5, 2.0e7];
 const FLUX: [f64; 3] = [1.0e12, 5.0e12, 1.0e14];
-
-/// Clear every uncertainty the published chain states, so a test sees only
-/// the sigmas it sets itself. The data are otherwise the chain's own.
-fn clear_stated_uncertainties(chain: &mut HashMap<String, yani::ChainNuclide>) {
-    for nuc in chain.values_mut() {
-        nuc.half_life_uncertainty = None;
-        nuc.decay_energy_uncertainty = None;
-        for part in nuc.decay_energy_components.iter_mut().flatten() {
-            part.uncertainty = None;
-        }
-        for mode in nuc.decays.iter_mut() {
-            mode.branching_uncertainty = None;
-        }
-        for rx in Arc::make_mut(&mut nuc.reactions).iter_mut() {
-            rx.branching_uncertainty = None;
-        }
-        for source in Arc::make_mut(&mut nuc.sources).iter_mut() {
-            source.uncertainty = None;
-        }
-        if let Some(set) = nuc.fission_yields.as_mut() {
-            for y in Arc::make_mut(set).yields.iter_mut() {
-                for evaluated in [y.independent.as_mut(), y.cumulative.as_mut()]
-                    .into_iter()
-                    .flatten()
-                {
-                    evaluated.uncertainties.iter_mut().for_each(|u| *u = None);
-                }
-            }
-        }
-    }
-}
 
 /// The published chain fixture and its branching table, parsed once.
 fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
@@ -85,13 +55,7 @@ fn branch() -> &'static yani::BranchTable {
 }
 
 fn iron(data: &Path) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Fe56 material");
+    let mut m = nuclide_material("Fe56");
     m.density = Some(7.87);
     m.set_temperature("294");
     m.read_nuclear_data(
@@ -105,14 +69,8 @@ fn iron(data: &Path) -> Material {
 /// One hour of irradiation, then one hour of cooling.
 fn schedule() -> Vec<TransmuteStep> {
     vec![
-        TransmuteStep {
-            dt: 3600.0,
-            irradiation: Some((0, FLUX.iter().sum())),
-        },
-        TransmuteStep {
-            dt: 3600.0,
-            irradiation: None,
-        },
+        irradiation_step(3600.0, FLUX.iter().sum()),
+        cooling_step(3600.0),
     ]
 }
 

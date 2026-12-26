@@ -7,21 +7,16 @@
 //! Fe56, whose covariance covers elastic, capture and the total inelastic.
 //! Self-skips where the fixture carries no covariance.
 
+use crate::common::setup::{loaded_material, point_neutrons, read_data, sphere_geometry};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportDataUncertainty, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::Score;
@@ -39,20 +34,7 @@ fn fixture() -> Option<PathBuf> {
 }
 
 fn iron(dir: &std::path::Path) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.87),
-    )
-    .expect("material");
-    m.set_material_id(1);
-    m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([("Fe56".to_string(), dir.to_string_lossy().into_owned())]),
-        None,
-    )
-    .expect("read Fe56");
+    let mut m = loaded_material("Fe56", 7.87, &dir.to_string_lossy());
     m.ensure_covariance_loaded().expect("read covariance");
     m
 }
@@ -73,14 +55,14 @@ fn mixed_iron(dir: &std::path::Path) -> Option<Material> {
     .expect("material");
     m.set_material_id(1);
     m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([
-            ("Fe56".to_string(), dir.to_string_lossy().into_owned()),
-            ("Fe57".to_string(), fe57.to_string_lossy().into_owned()),
-        ]),
-        None,
-    )
-    .expect("read iron");
+    read_data(
+        &mut m,
+        &[
+            ("Fe56", &dir.to_string_lossy()),
+            ("Fe57", &fe57.to_string_lossy()),
+        ],
+        &[],
+    );
     m.ensure_covariance_loaded().expect("read covariance");
     Some(m)
 }
@@ -154,20 +136,7 @@ fn run_estimator(
     estimator: Estimator,
     tracking: TrackingMode,
 ) -> Vec<Arc<Tally>> {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("c".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).expect("geometry");
+    let geometry = sphere_geometry(radius, material);
     let tallies: Vec<Arc<Tally>> = scores
         .iter()
         .map(|score| {
@@ -178,12 +147,7 @@ fn run_estimator(
             configured
         })
         .collect();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![energy], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(energy);
     let mut model = Model::new(
         geometry,
         vec![source],
@@ -530,26 +494,8 @@ fn modes_the_weights_do_not_carry_yet_are_refused() {
         return;
     };
     let m = iron(&dir);
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 1.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("c".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(m)]).expect("geometry");
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1.0e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let geometry = sphere_geometry(1.0, m);
+    let source = point_neutrons(1.0e6);
     let mut model = Model::new(geometry, vec![source], vec![tally("flux")]);
     model.verbose = Verbose::silent();
     model.tracking_mode = TrackingMode::Surface;
@@ -583,20 +529,7 @@ fn a_model_with_no_covariance_is_refused_not_reported_exact() {
         eprintln!("skipping: needs an Fe57 fixture without covariance");
         return;
     }
-    let mut m = Material::new(
-        HashMap::from([("Fe57".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.87),
-    )
-    .expect("material");
-    m.set_material_id(1);
-    m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([("Fe57".to_string(), fe57.to_string_lossy().into_owned())]),
-        None,
-    )
-    .expect("read Fe57");
+    let m = loaded_material("Fe57", 7.87, &fe57.to_string_lossy());
     let result = std::panic::catch_unwind(|| {
         run(
             m,
@@ -634,14 +567,14 @@ fn lithium() -> Option<Material> {
     .expect("material");
     m.set_material_id(1);
     m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([
-            ("Li6".to_string(), li6.to_string_lossy().into_owned()),
-            ("Li7".to_string(), li7.to_string_lossy().into_owned()),
-        ]),
-        None,
-    )
-    .expect("read lithium");
+    read_data(
+        &mut m,
+        &[
+            ("Li6", &li6.to_string_lossy()),
+            ("Li7", &li7.to_string_lossy()),
+        ],
+        &[],
+    );
     m.ensure_covariance_loaded().expect("covariance");
     Some(m)
 }
@@ -738,20 +671,7 @@ fn tungsten() -> Option<Material> {
     if !dir.join("covariance.arrow").is_file() || !dir.join("urr.arrow").is_file() {
         return None;
     }
-    let mut m = Material::new(
-        HashMap::from([("W184".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(19.3),
-    )
-    .expect("material");
-    m.set_material_id(1);
-    m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([("W184".to_string(), dir.to_string_lossy().into_owned())]),
-        None,
-    )
-    .expect("read W184");
+    let mut m = loaded_material("W184", 19.3, &dir.to_string_lossy());
     m.ensure_covariance_loaded().expect("covariance");
     Some(m)
 }
@@ -846,17 +766,14 @@ fn transmitted_flux(
     data: Option<TransportDataUncertainty>,
 ) -> Arc<Tally> {
     let sphere = |id: usize, radius: f64, boundary: BoundaryType| {
-        Arc::new(Surface {
-            surface_id: Some(id),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius,
-            },
-            boundary,
-            name: None,
-        })
+        Arc::new(Surface::sphere(
+            0.0,
+            0.0,
+            0.0,
+            radius,
+            Some(id),
+            Some(boundary),
+        ))
     };
     let inner = sphere(1, radius, BoundaryType::Transmission);
     let outer = sphere(2, radius + 1.0, BoundaryType::Vacuum);
@@ -875,12 +792,7 @@ fn transmitted_flux(
     );
     let geometry = Geometry::new(vec![body, shell], vec![Arc::new(material)]).expect("geometry");
     let flux = tally_in(2, "flux");
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![energy], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(energy);
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&flux)]);
     model.verbose = Verbose::silent();
     model.tracking_mode = TrackingMode::Surface;

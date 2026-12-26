@@ -1,17 +1,15 @@
 // Integration test for absorption, leakage, and filter logic in Rust
 // This test should be placed in tests/absorption_leakage_filters.rs
 
-use std::collections::HashMap;
+use crate::common::setup::{
+    loaded_material, nuclide_material, point_neutrons, read_data, vacuum_sphere,
+};
 use std::sync::Arc;
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+use yamc::geo::Surface;
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::source::{ParticleSource, Source, SourceEnergyDistribution};
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{Mt, ReactionRateScore, Score, Tally};
 use yamc_tallies::{CellFilter, MaterialFilter};
@@ -19,28 +17,8 @@ use yamc_tallies::{CellFilter, MaterialFilter};
 #[test]
 fn test_absorption_leakage_filters() {
     // Create two spheres as surfaces
-    let surf1 = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 1.0,
-        },
-        boundary: BoundaryType::Transmission,
-        name: None,
-    });
-    let surf2 = Arc::new(Surface {
-        surface_id: Some(2),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 2.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf1 = Arc::new(Surface::sphere(0.0, 0.0, 0.0, 1.0, Some(1), None));
+    let surf2 = Arc::new(vacuum_sphere(2, 2.0));
 
     // Define regions using region expressions
     let region1 = Region {
@@ -58,31 +36,12 @@ fn test_absorption_leakage_filters() {
     };
 
     // Create materials and load nuclide data
-    let mut material1 = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(10.0),
-    )
-    .unwrap();
-    material1.set_material_id(1);
-    material1.set_temperature("294");
-    let mut nuclide_map1 = HashMap::new();
-    nuclide_map1.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material1.read_nuclear_data(&nuclide_map1, None).unwrap();
+    let material1 = loaded_material("Li6", 10.0, "tests/Li6.arrow");
 
-    let mut material2 = Material::new(
-        HashMap::from([("Be9".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(20.0),
-    )
-    .unwrap();
+    let mut material2 = nuclide_material("Be9", 20.0);
     material2.set_material_id(2);
     material2.set_temperature("294");
-    let mut nuclide_map2 = HashMap::new();
-    nuclide_map2.insert("Be9".to_string(), "tests/Be9.arrow".to_string());
-    material2.read_nuclear_data(&nuclide_map2, None).unwrap();
+    read_data(&mut material2, &[("Be9", "tests/Be9.arrow")], &[]);
 
     let mat1_arc = Arc::new(material1);
     let mat2_arc = Arc::new(material2);
@@ -97,14 +56,7 @@ fn test_absorption_leakage_filters() {
     .unwrap();
 
     // Source: neutrons starting at origin, isotropic, 1 MeV
-    let source = ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(1e6);
     let particles = 50;
     let batches = 2;
 

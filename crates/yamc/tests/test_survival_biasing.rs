@@ -9,18 +9,16 @@
 //! deep tally at equal history count, and must stay bit-reproducible at
 //! a fixed seed.
 
-use std::collections::HashMap;
+use crate::common::setup::{nuclide_material, point_neutrons, read_data};
 use std::sync::Arc;
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, Surface};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
 use yamc::variance_reduction::{SurvivalBiasing, VarianceReduction};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::source::{ParticleSource, Source, SourceEnergyDistribution};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{FluxScore, Mt, ReactionRateScore, Score, Tally};
 use yamc_tallies::CellFilter;
@@ -33,46 +31,26 @@ fn survival_entry() -> Vec<VarianceReduction> {
 }
 
 fn li6_material(density: f64, id: u32) -> Arc<Material> {
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density),
-    )
-    .unwrap();
+    let mut material = nuclide_material("Li6", density);
     material.set_material_id(id);
     material.set_temperature("294");
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    read_data(&mut material, &[("Li6", "tests/Li6.arrow")], &[]);
     Arc::new(material)
 }
 
 fn point_source(energy_ev: f64) -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![energy_ev], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_neutrons(energy_ev)
 }
 
 fn sphere_surface(id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: Some(id),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary,
-        name: None,
-    })
+    Arc::new(Surface::sphere(
+        0.0,
+        0.0,
+        0.0,
+        radius,
+        Some(id),
+        Some(boundary),
+    ))
 }
 
 /// Single Li6 sphere (radius 10 cm, 2.0 g/cm3) with a central 1 MeV

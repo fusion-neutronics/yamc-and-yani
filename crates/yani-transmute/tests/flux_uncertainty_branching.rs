@@ -11,29 +11,17 @@
 //! that moves the isomer's production more than the total has to move the
 //! share.
 
+use crate::common::{irradiation_step, isomer_only, reaction, stable_nuclide};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
 use yamc_nuclide::nuclide::Nuclide;
 use yamc_nuclide::reaction::Reaction;
-use yani::{BranchCurve, BranchQuantity, BranchState, BranchTable, ChainNuclide, ChainReaction};
+use yani::{BranchCurve, BranchQuantity, BranchTable, ChainNuclide, ChainReaction};
 use yani_transmute::flux_uncertainty::{FluxError, RelativeFluxCovariance};
 use yani_transmute::uncertainty::{DataUncertainty, Source};
 use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
-
-fn reaction(mt: i32, energy: Vec<f64>, cross_section: Vec<f64>) -> Reaction {
-    Reaction {
-        cross_section: cross_section.into(),
-        threshold_idx: 0,
-        energy: energy.into(),
-        mt_number: mt,
-        q_value: 0.0,
-        products: vec![].into(),
-        scatter_in_cm: false,
-        redundant: false,
-    }
-}
 
 /// In115 with an inelastic total and a flat 1 b (n,2n) over both groups.
 fn indium() -> Material {
@@ -98,24 +86,6 @@ fn indium() -> Material {
     m
 }
 
-fn nuclide(name: &str, reactions: Vec<ChainReaction>) -> ChainNuclide {
-    ChainNuclide {
-        name: name.to_string(),
-        half_life: None,
-        half_life_uncertainty: None,
-        decay_energy: 0.0,
-        decay_energy_uncertainty: None,
-        decay_evaluated: true,
-        excitation_energy: None,
-        level_index: None,
-        decay_energy_components: Default::default(),
-        reactions: reactions.into(),
-        decays: vec![],
-        fission_yields: None,
-        sources: Default::default(),
-    }
-}
-
 /// In115's (n,n') grafted to its isomer and its (n,2n) to the ground state at
 /// 1.0 with the isomer grafted at 0.0. Every product is stable, so over a
 /// short step each density is its production rate times the step.
@@ -132,7 +102,7 @@ fn chain() -> Arc<HashMap<String, ChainNuclide>> {
     let mut map = HashMap::new();
     map.insert(
         "In115".to_string(),
-        nuclide(
+        stable_nuclide(
             "In115",
             vec![
                 edge("(n,n')", "In115_m1", 0.0),
@@ -142,25 +112,9 @@ fn chain() -> Arc<HashMap<String, ChainNuclide>> {
         ),
     );
     for name in ["In115_m1", "In114", "In114_m1"] {
-        map.insert(name.to_string(), nuclide(name, vec![]));
+        map.insert(name.to_string(), stable_nuclide(name, vec![]));
     }
     Arc::new(map)
-}
-
-/// The converter's facts for an isomer its list gives alone.
-fn isomer_only(mt: i32) -> Arc<[BranchState]> {
-    Arc::from(vec![BranchState {
-        mt,
-        lfs: 1,
-        lmf: Some(10),
-        list_complete: false,
-        level_route: "energy".to_string(),
-        level_energy: 0.0,
-        level_energy_difference: Some(0.0),
-        match_energy: None,
-        match_half_life: None,
-        mf3_cross_section: None,
-    }])
 }
 
 /// The MF=10 partials: (n,n') to In115_m1 across both groups, and (n,2n) to
@@ -205,10 +159,7 @@ fn spectrum(flux_error: Option<FluxError>) -> MultigroupSpectrum {
 }
 
 fn steps() -> [TransmuteStep; 1] {
-    [TransmuteStep {
-        dt: 60.0,
-        irradiation: Some((0, 1.0e14)),
-    }]
+    [irradiation_step(60.0, 1.0e14)]
 }
 
 fn flux_only(samples: usize) -> DataUncertainty {

@@ -14,20 +14,11 @@
 //! covariance of a single transport instead. Self-skips when the nuclear-data
 //! fixtures are missing.
 
+use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yani_transmute::coupled_uncertainty::CoupledReplicas;
 use yani_transmute::uncertainty::{DataUncertainty, FluxResponseReport, Source as UqSource};
 use yani_transmute::{Schedule, ScheduleStep, TransmutationResults};
@@ -67,42 +58,14 @@ fn chain() -> Option<Chain> {
 
 /// A bare B10 sphere around a 1 keV point source.
 fn model(path: &str) -> Model {
-    let mut m = Material::new(
-        HashMap::from([("B10".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(2.3),
-    )
-    .expect("material");
+    let mut m = nuclide_material("B10", 2.3);
     m.set_material_id(1);
     m.set_temperature("294");
     m.volume = Some(4.0 / 3.0 * std::f64::consts::PI * RADIUS.powi(3));
     m.transmutable = true;
-    m.read_nuclear_data(
-        &HashMap::from([("B10".to_string(), path.to_string())]),
-        None,
-    )
-    .expect("read B10");
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("b10".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(m)]).expect("geometry");
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1.0e3], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    read_data(&mut m, &[("B10", path)], &[]);
+    let geometry = sphere_geometry(RADIUS, m);
+    let source = point_neutrons(1.0e3);
     let mut model = Model::new(geometry, vec![source], vec![]);
     model.verbose = Verbose::silent();
     model

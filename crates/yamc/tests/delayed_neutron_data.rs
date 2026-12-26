@@ -26,6 +26,7 @@ use yamc_nuclide::nuclide::Nuclide;
 use yamc_nuclide::reaction_product::{
     AngleEnergyDistribution, EnergyDistribution, ParticleType, TabulatedProbability,
 };
+use yamc_test_cache::nuclide_path;
 
 /// Incident energies spanning the whole transport range.
 const ENERGIES: [f64; 7] = [1.0e-5, 1.0e-2, 1.0, 1.0e3, 1.0e5, 1.0e6, 1.4e7];
@@ -33,12 +34,8 @@ const ENERGIES: [f64; 7] = [1.0e-5, 1.0e-2, 1.0, 1.0e3, 1.0e5, 1.0e6, 1.4e7];
 /// Fissile nuclides with delayed data in ENDF/B-VIII.1.
 const FISSILE: [&str; 4] = ["U235", "U238", "Pu239", "Th232"];
 
-fn cache(n: &str) -> String {
-    yamc_test_cache::nuclide_path(n)
-}
-
 fn load(name: &str) -> Option<Nuclide> {
-    let p = cache(name);
+    let p = nuclide_path(name);
     if !std::path::Path::new(&p).exists() {
         eprintln!("skipping {name} -- endf-b8.1-{name}.arrow cache absent");
         return None;

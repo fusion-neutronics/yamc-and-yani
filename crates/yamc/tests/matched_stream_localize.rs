@@ -24,11 +24,10 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::setup::{loaded_material, sphere_geometry};
 use std::collections::HashMap;
-use std::sync::Arc;
+use yamc_test_cache::nuclide_path;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::gpu::translate_for_gpu;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
@@ -38,7 +37,6 @@ use yamc_gpu::neutron::transport::{
     run_multi_cell_transport_cpu, CollisionRecord, FissionBankInputs, PendDrain,
     VarianceReductionInputs,
 };
-use yamc_materials::Material;
 use yamc_source::distribution::angular::AngularDistribution;
 use yamc_source::distribution::energy::Discrete;
 use yamc_source::distribution::spatial::Point;
@@ -50,10 +48,6 @@ const RADIUS: f64 = 5.0;
 const MAX_STEPS: u32 = 5_000;
 const SEED: u64 = 4242;
 const FAST_ENERGY: f64 = 14.06e6;
-
-fn cache_dir(nuclide: &str) -> String {
-    yamc_test_cache::nuclide_path(nuclide)
-}
 
 /// Whether this machine can supply `nuclide` at the scope these tests need.
 ///
@@ -74,33 +68,9 @@ fn data_present(nuclide: &str) -> bool {
 /// Single-nuclide sphere (vacuum boundary), neutron data from the endf-b8.1
 /// cache. `Below(sphere)` keeps it a single bounded cell for the GPU AABB pass.
 fn nuclide_sphere(nuclide: &str, density: f64) -> Geometry {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
+    let material = loaded_material(nuclide, density, &nuclide_path(nuclide));
 
-    let mut material = Material::new(
-        HashMap::from([(nuclide.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nm = HashMap::from([(nuclide.to_string(), cache_dir(nuclide))]);
-    material.read_nuclear_data(&nm, None).unwrap();
-
-    let cell = Cell::new(Some(1), region, Some("mat".into()), Some(0));
-    Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap()
+    sphere_geometry(RADIUS, material)
 }
 
 /// Monodirectional (+z) point source at the origin, single discrete energy:

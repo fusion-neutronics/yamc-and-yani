@@ -19,15 +19,12 @@
 //! guard; this is the direct one.
 
 use std::collections::HashMap;
+use yamc_test_cache::nuclide_path;
 
 use yamc_materials::Material;
 
-fn cache(nuclide: &str) -> String {
-    yamc_test_cache::nuclide_path(nuclide)
-}
-
 fn load(nuclide: &str) -> Option<Material> {
-    if !std::path::Path::new(&cache(nuclide)).exists() {
+    if !std::path::Path::new(&nuclide_path(nuclide)).exists() {
         return None;
     }
     let mut m = Material::new(
@@ -40,7 +37,7 @@ fn load(nuclide: &str) -> Option<Material> {
     m.set_material_id(1);
     m.set_temperature("294");
     m.read_nuclear_data(
-        &HashMap::from([(nuclide.to_string(), cache(nuclide))]),
+        &HashMap::from([(nuclide.to_string(), nuclide_path(nuclide))]),
         None,
     )
     .ok()?;

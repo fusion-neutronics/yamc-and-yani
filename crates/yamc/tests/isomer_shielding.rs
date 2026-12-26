@@ -18,20 +18,15 @@
 //! Needs the ENDF/B-VIII.1 In115, H1 and O16 fixtures at full scope, and skips
 //! without them.
 
+use crate::common::setup::{nuclide_material, point_neutrons, read_data, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
@@ -61,50 +56,20 @@ fn data(nuclide: &str) -> Option<String> {
 }
 
 fn indium(path: &str) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("In115".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.31),
-    )
-    .unwrap();
+    let mut m = nuclide_material("In115", 7.31);
     m.set_material_id(1);
     m.set_temperature("294");
     m.transmutable = true;
     m.volume = Some(4.0 / 3.0 * std::f64::consts::PI * RADIUS.powi(3));
-    m.read_nuclear_data(
-        &HashMap::from([("In115".to_string(), path.to_string())]),
-        None,
-    )
-    .unwrap();
+    read_data(&mut m, &[("In115", path)], &[]);
     m
 }
 
 /// The foil at the centre of a water ball, a 2 MeV point source inside it, and
 /// whatever tallies are asked for.
 fn model(paths: &HashMap<&str, String>, tallies: Vec<Arc<Tally>>) -> Model {
-    let foil = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Transmission,
-        name: None,
-    });
-    let ball = Arc::new(Surface {
-        surface_id: Some(2),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 8.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let foil = Arc::new(Surface::sphere(0.0, 0.0, 0.0, RADIUS, Some(1), None));
+    let ball = Arc::new(vacuum_sphere(2, 8.0));
     let inside = Region::new_from_halfspace(HalfspaceType::Below(Arc::clone(&foil)));
     let shell = Region::new_from_halfspace(HalfspaceType::Below(ball))
         .intersection(&Region::new_from_halfspace(HalfspaceType::Above(foil)));
@@ -118,15 +83,11 @@ fn model(paths: &HashMap<&str, String>, tallies: Vec<Arc<Tally>>) -> Model {
     .unwrap();
     water.set_material_id(2);
     water.set_temperature("294");
-    water
-        .read_nuclear_data(
-            &HashMap::from([
-                ("H1".to_string(), paths["H1"].clone()),
-                ("O16".to_string(), paths["O16"].clone()),
-            ]),
-            None,
-        )
-        .unwrap();
+    read_data(
+        &mut water,
+        &[("H1", &paths["H1"]), ("O16", &paths["O16"])],
+        &[],
+    );
 
     let cells = vec![
         Cell::new(Some(1), inside, Some("foil".into()), Some(0)),
@@ -137,12 +98,7 @@ fn model(paths: &HashMap<&str, String>, tallies: Vec<Arc<Tally>>) -> Model {
         vec![Arc::new(indium(&paths["In115"])), Arc::new(water)],
     )
     .unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![2.0e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(2.0e6);
     let mut model = Model::new(geometry, vec![source], tallies);
     model.verbose = Verbose::silent();
     model

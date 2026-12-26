@@ -11,6 +11,7 @@
 //!
 //! Self-skips when the nuclear-data fixtures or their covariance are missing.
 
+use crate::common::{branch, chain, nuclide_material};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -20,29 +21,6 @@ use yamc_nuclide::covariance::expand::expand_ni;
 use yamc_nuclide::covariance::{CovarianceBlock, CovarianceData};
 use yani_transmute::covariance_fold::{fold_rate_covariance, Coverage};
 use yani_transmute::multigroup::compute_multigroup_reaction_rates_shielded;
-
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
 
 /// Three groups with all the flux in the middle one, `[lo, hi]`, the top
 /// one ending at 20 MeV or, for a group above that, at twice its top.
@@ -69,13 +47,7 @@ fn material_in(dir: String, name: &str, mat: i32) -> Option<(Material, Vec<Covar
     for block in blocks.iter_mut().filter(|b| b.mat == 0) {
         block.mat = mat;
     }
-    let mut m = Material::new(
-        HashMap::from([(name.to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("material");
+    let mut m = nuclide_material(name);
     m.set_temperature("294");
     m.read_nuclear_data(&HashMap::from([(name.to_string(), dir)]), None)
         .expect("read nuclide");
@@ -374,13 +346,7 @@ fn h2_n2n_cancelling_derivation_is_the_hand_sandwich() {
             eprintln!("skipping: {library} H2 has no covariance.arrow");
             continue;
         };
-        let mut m = Material::new(
-            HashMap::from([("H2".to_string(), 1.0)]),
-            "atom",
-            "sum",
-            None,
-        )
-        .expect("material");
+        let mut m = nuclide_material("H2");
         m.set_temperature("294");
         m.nuclide_data.insert("H2".to_string(), nd);
         assert_eq!(derivation(&blocks, 16), [(1.0, 1), (-1.0, 2), (-1.0, 102)]);
@@ -607,13 +573,7 @@ fn a_transport_run_reads_the_reactions_a_channel_is_derived_from() {
     }
     let held = nd.reactions_for_temp("294").expect("294 K");
     assert!(!held.contains_key(&600), "the activation load holds MT 600");
-    let mut m = Material::new(
-        HashMap::from([("O16".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("material");
+    let mut m = nuclide_material("O16");
     m.set_temperature("294");
     m.nuclide_data.insert("O16".to_string(), nd);
 

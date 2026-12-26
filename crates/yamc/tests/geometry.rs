@@ -1,23 +1,13 @@
 mod tests {
     use std::sync::Arc;
-    use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+    use yamc::geo::Surface;
     use yamc::geo::{HalfspaceType, Region};
     use yamc::geometry::cell::Cell;
     use yamc::geometry::*;
 
     #[test]
     fn test_find_cell() {
-        let s1 = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 2.0,
-            },
-            boundary: BoundaryType::default(),
-            name: None,
-        };
+        let s1 = Surface::sphere(0.0, 0.0, 0.0, 2.0, Some(1), None);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(s1)));
         let cell = Cell::new(Some(1), region, Some("cell1".to_string()), None);
         let geometry =
@@ -30,20 +20,10 @@ mod tests {
 
     #[test]
     fn test_cell_id_validation() {
-        use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+        use yamc::geo::Surface;
         use yamc::geo::{HalfspaceType, Region};
 
-        let s1 = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 1.0,
-            },
-            boundary: BoundaryType::default(),
-            name: None,
-        };
+        let s1 = Surface::sphere(0.0, 0.0, 0.0, 1.0, Some(1), None);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(s1)));
 
         // Test duplicate cell IDs
@@ -56,20 +36,10 @@ mod tests {
 
     #[test]
     fn test_cells_auto_assign_ids() {
-        use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+        use yamc::geo::Surface;
         use yamc::geo::{HalfspaceType, Region};
 
-        let s1 = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 1.0,
-            },
-            boundary: BoundaryType::default(),
-            name: None,
-        };
+        let s1 = Surface::sphere(0.0, 0.0, 0.0, 1.0, Some(1), None);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(s1)));
 
         // Cells without IDs should get auto-assigned IDs
@@ -91,20 +61,10 @@ mod tests {
 
     #[test]
     fn test_cell_ids_must_be_unique() {
-        use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+        use yamc::geo::Surface;
         use yamc::geo::{HalfspaceType, Region};
 
-        let s1 = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 1.0,
-            },
-            boundary: BoundaryType::default(),
-            name: None,
-        };
+        let s1 = Surface::sphere(0.0, 0.0, 0.0, 1.0, Some(1), None);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(s1)));
 
         // All cells have IDs assigned
@@ -123,21 +83,11 @@ mod tests {
     fn test_material_id_validation() {
         use std::collections::HashMap;
         use std::sync::Arc;
-        use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+        use yamc::geo::Surface;
         use yamc::geo::{HalfspaceType, Region};
         use yamc_materials::Material;
 
-        let s1 = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 1.0,
-            },
-            boundary: BoundaryType::default(),
-            name: None,
-        };
+        let s1 = Surface::sphere(0.0, 0.0, 0.0, 1.0, Some(1), None);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(s1)));
 
         // Test duplicate material IDs
@@ -160,21 +110,11 @@ mod tests {
     fn test_materials_auto_assign_ids() {
         use std::collections::HashMap;
         use std::sync::Arc;
-        use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+        use yamc::geo::Surface;
         use yamc::geo::{HalfspaceType, Region};
         use yamc_materials::Material;
 
-        let s1 = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 1.0,
-            },
-            boundary: BoundaryType::default(),
-            name: None,
-        };
+        let s1 = Surface::sphere(0.0, 0.0, 0.0, 1.0, Some(1), None);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(s1)));
 
         // Materials without IDs get one from the process-wide allocator, so
@@ -229,21 +169,11 @@ mod tests {
     fn test_material_ids_must_be_unique() {
         use std::collections::HashMap;
         use std::sync::Arc;
-        use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+        use yamc::geo::Surface;
         use yamc::geo::{HalfspaceType, Region};
         use yamc_materials::Material;
 
-        let s1 = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 1.0,
-            },
-            boundary: BoundaryType::default(),
-            name: None,
-        };
+        let s1 = Surface::sphere(0.0, 0.0, 0.0, 1.0, Some(1), None);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(s1)));
 
         // All materials have IDs assigned
@@ -275,20 +205,10 @@ mod tests {
 
     #[test]
     fn test_cells_without_materials() {
-        use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+        use yamc::geo::Surface;
         use yamc::geo::{HalfspaceType, Region};
 
-        let s1 = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 1.0,
-            },
-            boundary: BoundaryType::default(),
-            name: None,
-        };
+        let s1 = Surface::sphere(0.0, 0.0, 0.0, 1.0, Some(1), None);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(s1)));
 
         // Cells without materials (void cells) should work fine
@@ -318,17 +238,7 @@ mod tests {
         use yamc::geo::{HalfspaceType, Region};
 
         // Test duplicate surface IDs
-        let s1 = Surface {
-            surface_id: Some(10),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 1.0,
-            },
-            boundary: BoundaryType::default(),
-            name: None,
-        };
+        let s1 = Surface::sphere(0.0, 0.0, 0.0, 1.0, Some(10), None);
         let s2 = Surface {
             surface_id: Some(10), // Same ID - should fail
             kind: SurfaceKind::Sphere {
@@ -381,32 +291,12 @@ mod tests {
 
     #[test]
     fn test_valid_surface_ids() {
-        use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+        use yamc::geo::Surface;
         use yamc::geo::{HalfspaceType, Region};
 
         // Test valid unique surface IDs
-        let s1 = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 1.0,
-            },
-            boundary: BoundaryType::default(),
-            name: None,
-        };
-        let s2 = Surface {
-            surface_id: Some(2),
-            kind: SurfaceKind::Sphere {
-                x0: 2.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 1.0,
-            },
-            boundary: BoundaryType::default(),
-            name: None,
-        };
+        let s1 = Surface::sphere(0.0, 0.0, 0.0, 1.0, Some(1), None);
+        let s2 = Surface::sphere(2.0, 0.0, 0.0, 1.0, Some(2), None);
 
         let region1 = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(s1)));
         let region2 = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(s2)));
@@ -422,22 +312,12 @@ mod tests {
     #[test]
     fn test_id_map_xy_basis() {
         use std::collections::HashMap;
-        use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+        use yamc::geo::Surface;
         use yamc::geo::{HalfspaceType, Region};
         use yamc_materials::Material;
 
         // Create a sphere at origin with radius 2
-        let sphere = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 2.0,
-            },
-            boundary: BoundaryType::default(),
-            name: None,
-        };
+        let sphere = Surface::sphere(0.0, 0.0, 0.0, 2.0, Some(1), None);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
         let mut mat_inner = Material::new(HashMap::new(), "atom", "sum", None).unwrap();
         mat_inner.set_material_id(10);
@@ -470,21 +350,11 @@ mod tests {
 
     #[test]
     fn test_id_map_xz_basis() {
-        use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+        use yamc::geo::Surface;
         use yamc::geo::{HalfspaceType, Region};
 
         // Create a sphere at origin with radius 2
-        let sphere = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 2.0,
-            },
-            boundary: BoundaryType::default(),
-            name: None,
-        };
+        let sphere = Surface::sphere(0.0, 0.0, 0.0, 2.0, Some(1), None);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
         let cell = Cell::new(Some(7), region, Some("sphere".to_string()), None);
 
@@ -506,21 +376,11 @@ mod tests {
 
     #[test]
     fn test_id_map_yz_basis() {
-        use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+        use yamc::geo::Surface;
         use yamc::geo::{HalfspaceType, Region};
 
         // Create a sphere at origin with radius 2
-        let sphere = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 2.0,
-            },
-            boundary: BoundaryType::default(),
-            name: None,
-        };
+        let sphere = Surface::sphere(0.0, 0.0, 0.0, 2.0, Some(1), None);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
         let cell = Cell::new(Some(3), region, Some("sphere".to_string()), None);
 

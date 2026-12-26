@@ -10,6 +10,7 @@
 //! chain gives the Ta182 isomers their excitation energies, which a run places
 //! the capture level by.
 
+use crate::common::{irradiation_step, stable_nuclide};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -17,7 +18,7 @@ use endf::radionuclide_production::ISOMER_ENERGY_TOLERANCE;
 use yamc_materials::Material;
 use yani::{ChainNuclide, ChainReaction};
 use yani_convert::branching::{extract_branching, write_branching, DEFAULT_LINEARIZE_TOL};
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
+use yani_transmute::{transmute_material, MultigroupSpectrum};
 
 const TA181: &[u8] = include_bytes!("../../endf/fixtures/n-073_Ta_181_jeff-4.0_trimmed.endf.xz");
 const TA182M1: &[u8] = include_bytes!("../../endf/fixtures/dec-073_Ta_182m1.jeff40.endf.xz");
@@ -27,24 +28,6 @@ fn evaluation(compressed: &[u8]) -> endf::Material {
     let mut text = Vec::new();
     lzma_rs::xz_decompress(&mut &compressed[..], &mut text).expect("fixture decompresses");
     endf::Material::from_str(std::str::from_utf8(&text).expect("UTF-8")).expect("parses")
-}
-
-fn nuclide(name: &str, reactions: Vec<ChainReaction>) -> ChainNuclide {
-    ChainNuclide {
-        name: name.to_string(),
-        half_life: None,
-        half_life_uncertainty: None,
-        decay_energy: 0.0,
-        decay_energy_uncertainty: None,
-        decay_evaluated: true,
-        excitation_energy: None,
-        level_index: None,
-        decay_energy_components: Default::default(),
-        reactions: reactions.into(),
-        decays: vec![],
-        fission_yields: None,
-        sources: Default::default(),
-    }
 }
 
 /// Ta181 at 294 K with a 20.5 b 1/v capture and nothing else, so capture is
@@ -151,11 +134,11 @@ fn jeff40_ta181_capture_is_read_as_published_and_solved_on_its_1_kev_split() {
     };
     let isomer = |name: &str, excitation_energy: f64| ChainNuclide {
         excitation_energy: Some(excitation_energy),
-        ..nuclide(name, vec![])
+        ..stable_nuclide(name, vec![])
     };
     let chain: HashMap<String, ChainNuclide> = [
-        nuclide("Ta181", vec![to_ground]),
-        nuclide("Ta182", vec![]),
+        stable_nuclide("Ta181", vec![to_ground]),
+        stable_nuclide("Ta182", vec![]),
         isomer("Ta182_m1", 16_263.0),
         isomer("Ta182_m2", 519_572.0),
     ]
@@ -185,10 +168,7 @@ fn jeff40_ta181_capture_is_read_as_published_and_solved_on_its_1_kev_split() {
         masses: vec![0.5, 0.3, 0.2],
         flux_error: None,
     };
-    let steps = [TransmuteStep {
-        dt: 3600.0,
-        irradiation: Some((0, 1.0e12)),
-    }];
+    let steps = [irradiation_step(3600.0, 1.0e12)];
     let results = transmute_material(
         &mut tantalum(),
         &[spectrum],

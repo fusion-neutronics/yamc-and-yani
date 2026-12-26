@@ -15,9 +15,9 @@
 //! Self-skips when the nuclear-data fixtures are missing, the way every other
 //! test that needs them does.
 
+use crate::common::{branch, chain, irradiation_step, nuclide_material};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use yamc_materials::Material;
 use yani_transmute::resonance_rates::ResonanceMethod;
@@ -82,37 +82,8 @@ fn w186(tmp: &Path, parameters: Parameters) -> Option<PathBuf> {
     Some(dir)
 }
 
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
-
 fn tungsten(data: &Path, temperature: &str) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("W186".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("W186 material");
+    let mut m = nuclide_material("W186");
     m.density = Some(19.3);
     m.set_temperature(temperature);
     m.read_nuclear_data(
@@ -141,10 +112,7 @@ fn spectra() -> Vec<MultigroupSpectrum> {
 
 /// One second at 1e10 n/cm2/s: W187 is the capture rate times the fluence.
 fn schedule() -> Vec<TransmuteStep> {
-    vec![TransmuteStep {
-        dt: 1.0,
-        irradiation: Some((0, 1.0e10)),
-    }]
+    vec![irradiation_step(1.0, 1.0e10)]
 }
 
 fn run(material: &mut Material, samples: usize) -> yani_transmute::TransmutationResults {

@@ -9,63 +9,30 @@
 //!    tolerance band based on the per-batch std-error-of-std-error.
 //! 3. `get_n_realizations()` returns the count of source histories
 //!    processed (`particles × batches`), not the batch count.
-use std::collections::HashMap;
+use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
 use std::sync::Arc;
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::source::{ParticleSource, Source, SourceEnergyDistribution};
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{Mt, ReactionRateScore, Score, Tally};
 use yamc_tallies::CellFilter;
 
 fn run_li6_sim(seed: u64, particles: usize, batches: usize) -> Arc<Tally> {
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 200.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 200.0));
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
             surf.clone(),
         )))),
     };
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.534),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Li6", 0.534, "tests/Li6.arrow");
 
     let mat_arc = Arc::new(material);
     let cell = Cell::new(Some(1), region, Some("test_cell".to_string()), Some(0));
     let geometry = Geometry::new(vec![cell.clone()], vec![mat_arc]).unwrap();
 
-    let source = ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(1e6);
     let cell_filter = Filter::Cell(CellFilter::from_id(cell.cell_id.unwrap()));
     let mut tally = Tally::new();
     tally.filters = vec![cell_filter];

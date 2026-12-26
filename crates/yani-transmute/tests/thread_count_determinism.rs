@@ -16,8 +16,9 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+mod common;
+
+use crate::common::{branch, chain, cooling_step, irradiation_step, nuclide_material};
 
 use yamc_materials::Material;
 use yani_transmute::uncertainty::DataUncertainty;
@@ -31,29 +32,6 @@ const DAY: f64 = 86400.0;
 /// number of replicas by construction rather than by the assertion below.
 const SAMPLES: usize = 24;
 
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
-
 /// Iron, with CONFIG pointed at the fixture cache so the driver's own preload
 /// -- the parallel one -- is what resolves and reads the data.
 fn iron() -> Option<Material> {
@@ -64,13 +42,7 @@ fn iron() -> Option<Material> {
             .unwrap_or_else(|p| p.into_inner());
         cfg.set_cross_section("Fe56", Some(&path));
     }
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Fe56 material");
+    let mut m = nuclide_material("Fe56");
     m.density = Some(7.87);
     m.volume = Some(1.0);
     m.set_temperature("294");
@@ -93,18 +65,9 @@ fn spectra(with_sigma: bool) -> Vec<MultigroupSpectrum> {
 
 fn steps() -> Vec<TransmuteStep> {
     vec![
-        TransmuteStep {
-            dt: DAY,
-            irradiation: Some((0, FLUX.iter().sum())),
-        },
-        TransmuteStep {
-            dt: DAY,
-            irradiation: None,
-        },
-        TransmuteStep {
-            dt: 7.0 * DAY,
-            irradiation: Some((0, FLUX.iter().sum())),
-        },
+        irradiation_step(DAY, FLUX.iter().sum()),
+        cooling_step(DAY),
+        irradiation_step(7.0 * DAY, FLUX.iter().sum()),
     ]
 }
 

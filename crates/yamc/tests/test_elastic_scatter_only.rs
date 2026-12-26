@@ -3,11 +3,11 @@
 // The source is monoenergetic at 15 MeV, and a flux tally with energy filter is used.
 // The expected result is that all neutrons remain at 15 MeV (no energy loss).
 
+mod common;
+
+use crate::common::setup::{nuclide_material, point_neutrons};
 use yamc::model::{Model, TransportSettings};
 use yamc::*;
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::source::{ParticleSource, Source};
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{FluxScore, Score, Tally};
 use yamc_tallies::EnergyFilter;
@@ -15,14 +15,8 @@ use yamc_tallies::EnergyFilter;
 #[test]
 fn test_elastic_scatter_only_flux() {
     // Create a material with only elastic scattering
-    use std::collections::HashMap;
-    let mut mat = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(1.0),
-    )
-    .unwrap();
+
+    let mut mat = nuclide_material("Fe56", 1.0);
     mat.set_name("ElasticOnly");
     mat.set_temperature("294");
     // Set cross section for Fe56 using global Config
@@ -48,16 +42,8 @@ fn test_elastic_scatter_only_flux() {
     let geometry = Geometry::new(vec![cell], vec![Arc::new(mat)]).unwrap();
 
     // Source: monoenergetic at 15 MeV
-    use yamc_source::distribution::energy::Discrete;
-    use yamc_source::source::{SourceEnergyDistribution, SourceSpatialDistribution};
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(yamc_source::distribution::spatial::Point::new([
-            0.0, 0.0, 0.0,
-        ])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![15.0e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+
+    let source = point_neutrons(15.0e6);
 
     let particles = 10000;
     let batches = 5;

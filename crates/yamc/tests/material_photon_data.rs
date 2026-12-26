@@ -3,24 +3,17 @@
 //! the yamc-materials crate) because they need on-disk Arrow nuclide /
 //! element fixtures that ship with the yamc test directory.
 
+use crate::common::setup::{nuclide_material, read_data};
 use std::collections::HashMap;
 use std::sync::Arc;
 use yamc_materials::Material;
 
 /// Helper: create a pure-Fe material with density and nuclide data loaded.
 fn make_fe_material() -> Material {
-    let mut mat = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
+    let mut mat = nuclide_material("Fe56", 7.874);
     mat.set_temperature("294");
 
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("Fe56".to_string(), "tests/Fe56.arrow".to_string());
-    mat.read_nuclear_data(&nuclide_map, None).unwrap();
+    read_data(&mut mat, &[("Fe56", "tests/Fe56.arrow")], &[]);
 
     let mt_filter = vec![1];
     mat.calculate_macroscopic_xs(&mt_filter, false);
@@ -101,16 +94,9 @@ fn test_sample_element_fe() {
 
 /// A pure-Fe material at `density` g/cm3 with its photon data loaded.
 fn make_fe_photon_material(density: f64) -> Material {
-    let mut mat = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density),
-    )
-    .unwrap();
+    let mut mat = nuclide_material("Fe56", density);
     mat.set_temperature("294");
-    let nuclide_map = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    mat.read_nuclear_data(&nuclide_map, None).unwrap();
+    read_data(&mut mat, &[("Fe56", "tests/Fe56.arrow")], &[]);
     mat.calculate_macroscopic_xs(&vec![1], false);
     let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
     mat.init_photon_data(&photon_paths).unwrap();
