@@ -68,48 +68,7 @@ impl Model {
         self.check_decay_photon_sources()?;
         self.validate_source_domains()?;
 
-        // Bodies require surface tracking: Woodcock/hybrid flights cross
-        // cells against a global majorant and never see the body surfaces,
-        // so results would be silently biased.
-        if self.tracking_mode != TrackingMode::Surface && self.geometry.has_bodies() {
-            return Err(format!(
-                "tracking_mode='{}' does not support bodies (Cell(bodies=...)): \
-                 delta tracking never sees the body surfaces. Use tracking_mode='surface'.",
-                self.tracking_mode
-            ));
-        }
-
-        // A reflection or periodic move happens where a flight meets the
-        // surface, which only surface tracking finds: a delta-tracking flight
-        // would fly through it and out of the geometry.
-        if self.tracking_mode != TrackingMode::Surface && self.geometry.has_returning_surfaces() {
-            return Err(format!(
-                "tracking_mode='{}' does not support reflective, periodic or stellarator-symmetric surfaces: \
-                 delta tracking does not stop on surfaces, so it cannot turn a particle \
-                 back there. Use tracking_mode='surface'.",
-                self.tracking_mode
-            ));
-        }
-
-        // Surface tallies score at exact surface crossings, which only
-        // surface tracking produces: delta tracking flies through surfaces
-        // against a majorant and never stops on them.
-        let has_surface_tallies = self.tallies.iter().any(|t| t.is_surface_tally());
-        if has_surface_tallies && self.tracking_mode != TrackingMode::Surface {
-            return Err(format!(
-                "tracking_mode='{}' does not support surface tallies: delta tracking \
-                 does not stop on surfaces, so it cannot score crossings. Use \
-                 tracking_mode='surface'.",
-                self.tracking_mode
-            ));
-        }
-        if has_surface_tallies && settings.data_uncertainty.is_some() {
-            return Err(
-                "data_uncertainty does not yet cover surface tallies: run them without \
-                 data_uncertainty, or tally a cell instead"
-                    .to_string(),
-            );
-        }
+        self.check_surface_tracking_needs(settings)?;
 
         // Auto-enable transport_secondary_photons if any source emits photons
         if self
@@ -152,24 +111,7 @@ impl Model {
         }
         self.check_cell_overlaps()?;
 
-        if self.geometry.has_tet_fields() {
-            if self.tracking_mode == TrackingMode::Surface {
-                return Err(
-                    "per-tet fields (density factors, temperatures, materials) need \
-                            delta tracking: set tracking_mode='hybrid' (or 'woodcock')"
-                        .to_string(),
-                );
-            }
-            if settings.data_uncertainty.is_some() {
-                return Err("data_uncertainty does not yet support per-tet fields".to_string());
-            }
-            if transmutation_tallies.is_some() {
-                return Err(
-                    "transport-coupled transmutation does not yet support per-tet fields"
-                        .to_string(),
-                );
-            }
-        }
+        self.check_tet_fields(settings, transmutation_tallies.is_some())?;
 
         // Nuclear-data replica weights: refuse what they do not carry yet, and
         // load covariance before the tables are prepared from the same data.
@@ -309,47 +251,7 @@ impl Model {
             }
         }
 
-        // Prepare overlay XS for tallies with multiply_density=false.
-        // Collect photon data paths from all materials for photon overlay.
-        let has_overlay_tallies = self.tallies.iter().any(|t| !t.multiply_density);
-        if has_overlay_tallies {
-            let mut all_photon_paths: HashMap<String, String> = HashMap::new();
-            for mat in self.geometry.materials() {
-                for (elem, path) in &mat.photon_data_paths {
-                    all_photon_paths
-                        .entry(elem.clone())
-                        .or_insert_with(|| path.clone());
-                }
-            }
-            // Which species can actually score an overlay tally in THIS run:
-            // what the model transports, narrowed by the tally's ParticleType
-            // filter. Missing data for a species that will score is fatal --
-            // continuing would score the plain, un-responded quantity (or a flat
-            // zero) behind a warning. Missing data for a species
-            // that cannot score is irrelevant and stays a warning.
-            let model_has_neutrons = self
-                .sources
-                .iter()
-                .any(|s| s.particle_type() == yamc_particle::particle::ParticleType::Neutron);
-            let model_has_photons = self.has_photons();
-            for tally_arc in &self.tallies {
-                if !tally_arc.multiply_density {
-                    let filtered = tally_arc.filters.iter().find_map(|f| match f {
-                        yamc_tallies::filter::Filter::ParticleType(pf) => Some(pf.particle_type),
-                        _ => None,
-                    });
-                    let allows =
-                        |p: yamc_particle::particle::ParticleType| filtered.is_none_or(|f| f == p);
-                    tally_arc.prepare_overlay_xs(
-                        &mt_filter,
-                        &all_photon_paths,
-                        model_has_neutrons
-                            && allows(yamc_particle::particle::ParticleType::Neutron),
-                        model_has_photons && allows(yamc_particle::particle::ParticleType::Photon),
-                    )?;
-                }
-            }
-        }
+        self.prepare_overlay_tallies(&mt_filter)?;
 
         // Load N1S chain file and precompute N1S photon data if decay photon mode is enabled.
         // Chain data replaces prompt photon yields with decay photon yields at setup time,
@@ -480,43 +382,17 @@ impl Model {
             .filter(|_| transmutation_tallies.is_none())
             .or(cell_replicas.map(|replicas| TransportDataUncertainty { seed: 0, replicas }));
         if let Some(data) = &settings.data_uncertainty {
-            let bins: usize = if replica_tallies.is_some() {
-                welford_tally_num_bins.iter().sum()
-            } else {
-                0
-            };
-            let modes = replica_ctx.as_ref().map_or(0, |r| r.n_modes());
-            let width = 2 * data.replicas
-                + 2
-                + if modes > 0 {
-                    2 * modes + 2 * data.replicas + 2
+            check_replica_memory(
+                data,
+                if replica_tallies.is_some() {
+                    welford_tally_num_bins.iter().sum()
                 } else {
                     0
-                };
-            let bytes = bins as f64 * width as f64 * 8.0 * n_rayon_threads as f64;
-            const LIMIT: f64 = 8.0 * 1024.0 * 1024.0 * 1024.0;
-            let transmutation_bytes = transmutation_tallies
-                .as_ref()
-                .map_or(0.0, |t| t.replica_doubles(n_rayon_threads) as f64 * 8.0);
-            if transmutation_bytes > LIMIT {
-                return Err(format!(
-                    "data_uncertainty would keep {:.1} GiB of transmutation replica sums \
-                     ({} replicas x the rates, yield channels and flux bins of every \
-                     transmutable material, x {n_rayon_threads} threads); reduce samples or \
-                     threads",
-                    transmutation_bytes / 1024f64.powi(3),
-                    data.replicas
-                ));
-            }
-            if bytes > LIMIT {
-                return Err(format!(
-                    "data_uncertainty would keep {:.1} GiB of replica sums ({bins} tally bins x \
-                     {} replicas x {n_rayon_threads} threads); reduce samples, threads or the \
-                     number of tally bins",
-                    bytes / 1024f64.powi(3),
-                    data.replicas
-                ));
-            }
+                },
+                replica_ctx.as_ref().map_or(0, |r| r.n_modes()),
+                transmutation_tallies.as_deref(),
+                n_rayon_threads,
+            )?;
         }
         // A run keeping weight-window maps also traces where its scores come
         // from: the window bin in which each scoring track's weight was last
@@ -525,65 +401,19 @@ impl Model {
         let traces_origins = settings.weight_window_maps
             && self.importance_estimation.is_none()
             && !self.weight_windows().is_empty();
+        let worker_plan = WorkerPlan {
+            num_bins: &welford_tally_num_bins,
+            covariance: &welford_covariance,
+            replicas: replica_tallies,
+            modes: replica_ctx.as_ref().and_then(|r| r.modes.clone()),
+            dose: dose.as_ref(),
+            cell_folds: cell_folds.as_deref(),
+            bin_tails: until_converged && settings.convergence.needs_tail(),
+            importance: self.importance_estimation.as_ref(),
+            origins: traces_origins,
+        };
         let welford_workers: Vec<WelfordSlot> = (0..n_rayon_threads)
-            .map(|_| {
-                let state = yamc_tallies::welford::WelfordWorkerState::new(&welford_tally_num_bins)
-                    .with_covariance(&welford_covariance);
-                let state = match &replica_tallies {
-                    Some(data) => state.with_replicas(
-                        &vec![true; welford_tally_num_bins.len()],
-                        data.replicas,
-                        data.seed,
-                        replica_ctx.as_ref().and_then(|r| r.modes.clone()),
-                    ),
-                    None => state,
-                };
-                // A shutdown dose run takes the statistics of each
-                // history's time-corrected dose, by class, rather than
-                // of its raw tallies.
-                let state = match (&dose, &cell_folds) {
-                    (Some(d), _) => state
-                        .with_class_folds(&d.folds.iter().cloned().map(Some).collect::<Vec<_>>())?,
-                    (None, Some(f)) => {
-                        state.with_class_folds(&f.iter().cloned().map(Some).collect::<Vec<_>>())?
-                    }
-                    (None, None) => state,
-                };
-                // A run stopping on convergence at the strict level keeps
-                // each bin's largest scores for its tail slope.
-                let state = if until_converged && settings.convergence.needs_tail() {
-                    state.with_bin_tails()
-                } else {
-                    state
-                };
-                let state = match &self.importance_estimation {
-                    Some(request) => {
-                        let importance = yamc_tallies::importance::ImportanceState::new(
-                            request.bins.n_bins(),
-                            request.credit.clone(),
-                        );
-                        let importance = if request.direction_bins > 0 {
-                            importance.with_directions(request.direction_bins)
-                        } else {
-                            importance
-                        };
-                        // A shutdown dose pass credits its copies' scores
-                        // by what they add to the time-corrected rows.
-                        let importance = match dose.as_ref().and_then(|d| d.class_credit.clone()) {
-                            Some(c) => importance.with_class_credit(c),
-                            None => importance,
-                        };
-                        state.with_importance(importance)
-                    }
-                    None => state,
-                };
-                let state = if traces_origins {
-                    state.with_origins()
-                } else {
-                    state
-                };
-                Ok(CachePadded::new(parking_lot::Mutex::new(state)))
-            })
+            .map(|_| worker_plan.slot())
             .collect::<Result<_, String>>()?;
 
         // The transmutation tally's per-history statistics, when on, keep a
@@ -691,83 +521,20 @@ impl Model {
             let jupyter_status = is_root && in_jupyter && wants_progress;
             let panel_active = live_status || jupyter_status;
 
-            // Heartbeat thread: re-draws progress/ETA periodically even
-            // mid-chunk (read from the global particle counter), so a long
-            // chunk on a large run never looks hung. Parked between wakeups
-            // (~zero CPU), only reads an already-hot atomic, never touches the
-            // per-particle path. Non-wasm only (no threads on wasm32).
             let live_panel = Arc::new(Mutex::new(LivePanel::default()));
-            let heartbeat_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let heartbeat_handle: Option<std::thread::JoinHandle<()>> = {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    if panel_active {
-                        const HEARTBEAT_SECS: u64 = 60;
-                        let panel = Arc::clone(&live_panel);
-                        let counter = Arc::clone(&histories_begun);
-                        let stop = Arc::clone(&heartbeat_stop);
-                        // 0 = uncapped (no total to scale against or cap to).
-                        let total = settings.total_particles.unwrap_or(0) as u64;
-                        let ranks = mpi_size.max(1) as u64;
-                        let spawn_elapsed = transport_loop_start.elapsed_secs();
-                        let show_progress = self.verbose.progress;
-                        let show_eta = self.verbose.eta;
-                        let show_tally = self.verbose.tally_stream;
-                        let jupyter = jupyter_status;
-                        Some(std::thread::spawn(move || {
-                            let start = std::time::Instant::now();
-                            let step = std::time::Duration::from_millis(200);
-                            let interval = std::time::Duration::from_secs(HEARTBEAT_SECS);
-                            let mut since = std::time::Duration::ZERO;
-                            while !stop.load(std::sync::atomic::Ordering::Acquire) {
-                                std::thread::sleep(step);
-                                since += step;
-                                if since < interval {
-                                    continue;
-                                }
-                                since = std::time::Duration::ZERO;
-                                // Root's counter covers only its own MPI
-                                // share; scale to a global estimate (ranks==1
-                                // for the common single-process case). An
-                                // uncapped run (total == 0) has nothing to cap
-                                // against, so report the raw scaled count.
-                                let scaled = counter
-                                    .iter()
-                                    .map(|c| c.load(std::sync::atomic::Ordering::Relaxed))
-                                    .sum::<u64>()
-                                    .saturating_mul(ranks);
-                                let done = if total == 0 {
-                                    scaled
-                                } else {
-                                    scaled.min(total)
-                                };
-                                let elapsed = spawn_elapsed + start.elapsed().as_secs_f64();
-                                let mut p = panel.lock().unwrap_or_else(|e| e.into_inner());
-                                render_live_panel(
-                                    &mut p,
-                                    done,
-                                    total,
-                                    elapsed,
-                                    show_progress,
-                                    show_eta,
-                                    show_tally,
-                                    jupyter,
-                                );
-                            }
-                        }))
-                    } else {
-                        None
-                    }
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    None
-                }
-            };
-            // RAII: stops + joins the heartbeat even on early return / panic.
-            let hb_guard = HeartbeatGuard {
-                stop: Arc::clone(&heartbeat_stop),
-                handle: heartbeat_handle,
+            let hb_guard = if panel_active {
+                start_heartbeat(
+                    &live_panel,
+                    &histories_begun,
+                    // 0 = uncapped (no total to scale against or cap to).
+                    settings.total_particles.unwrap_or(0) as u64,
+                    mpi_size.max(1) as u64,
+                    transport_loop_start.elapsed_secs(),
+                    &self.verbose,
+                    jupyter_status,
+                )
+            } else {
+                HeartbeatGuard::idle()
             };
 
             // Read-only inputs shared by every particle history across all
@@ -839,64 +606,12 @@ impl Model {
             let inelastic_flat_cache = InelasticFlatCache::default();
             let surface_scoring =
                 crate::transport::SurfaceScoring::build(&self.geometry, &tallies)?;
-            // Scatter aiming for the window sets that ask for it: the run's,
-            // and a shutdown dose run's photon windows per configuration (its
-            // neutron walks score nothing, so have nothing to aim at). Under
-            // surface tracking only: a delta-tracking collision does not end
-            // the streaming an aimed outcome starts.
-            let dose_windows: Vec<&crate::variance_reduction::WeightWindowBounds> = dose
-                .as_ref()
-                .map(|d| d.walk_windows())
-                .unwrap_or_default()
-                .into_iter()
-                .flat_map(|[_, photon]| photon)
-                .collect();
-            // Source particles the aim weighs the targets' direct arrivals
-            // by, on a stream of their own.
-            let aim_births: Vec<yamc_particle::particle::Particle> = if self.tracking_mode
-                == TrackingMode::Surface
-                && !self.sources.is_empty()
-                && weight_window_refs
-                    .iter()
-                    .chain(&dose_windows)
-                    .any(|w| w.scatter_aim)
-            {
-                let selector = SourceSelector::new(&self.sources);
-                let mut rng = FastRng::new(0x5EED_A1D5);
-                (0..crate::transport::scatter_aim::DIRECT_BIRTHS)
-                    .map(|_| self.sample_source_with(&selector, &mut rng))
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            let [photon_aim, neutron_aim] = [
-                yamc_particle::particle::ParticleType::Photon,
-                yamc_particle::particle::ParticleType::Neutron,
-            ]
-            .map(|particle| {
-                if self.tracking_mode != TrackingMode::Surface {
-                    return None;
-                }
-                // The aim's setup works out sight in parallel, on the run's
-                // threads.
-                let setup = || {
-                    crate::transport::scatter_aim::ScatterAimSetup::for_run(
-                        &self.scatter_aim_cache,
-                        &self.geometry,
-                        &tallies,
-                        weight_window_refs
-                            .iter()
-                            .copied()
-                            .chain(dose_windows.iter().copied()),
-                        particle,
-                        &aim_births,
-                    )
-                };
-                match &local_pool {
-                    Some(pool) => pool.install(setup),
-                    None => setup(),
-                }
-            });
+            let [photon_aim, neutron_aim] = self.scatter_aims(
+                &tallies,
+                &weight_window_refs,
+                dose.as_ref(),
+                local_pool.as_ref(),
+            );
             let transport_ctx = TransportCtx {
                 geometry: &self.geometry,
                 photon_cutoff_energy: self.photon_cutoff_energy,
@@ -975,29 +690,11 @@ impl Model {
             // shape never affects results. Advances by each chunk's size
             // (uniform for now; a non-uniform schedule advances by its size).
             let mut particles_before_chunk: u64 = 0;
-            // Convergence stop state (runs with no stop condition): passing
-            // checkpoints in a row, the last checkpoint's state for the
-            // progress line, and when to print the next plain-mode line.
-            let mut converged_streak = 0u32;
-            let mut convergence_state: Option<(yamc_tallies::ConvergenceStatus, usize)> = None;
+            // When to print the next plain-mode line.
             let mut next_status = 0.0_f64;
-            // A warning worth acting on while the run goes: printed at once with
-            // the progress, else said with the others at the end.
-            let live = self.verbose.shows_progress();
-            let say_now = |message: String| {
-                if live {
-                    eprintln!("WARNING: {message}");
-                } else {
-                    yamc_nuclide::output::warn(message);
-                }
-            };
-            let mut hard_warned = false;
-            // When every scored bin's error first projected as converged,
-            // and whether the run has warned that a check still holds it.
-            let mut errors_met_at: Option<u64> = None;
-            let mut held_warned = false;
-            let mut bin_convergence =
-                until_converged.then(|| yamc_tallies::BinConvergence::new(settings.convergence));
+            let mut until_converged_monitor = until_converged.then(|| {
+                UntilConverged::new(settings.convergence, &self.verbose, is_root, panel_active)
+            });
             if until_converged && is_root && self.verbose.summary {
                 println!(
                     "No stop condition set: running until every scored bin passes the {} \
@@ -1059,57 +756,18 @@ impl Model {
                 #[cfg(feature = "debug_diagnostics")]
                 crate::transport::debug::BATCH_COLLISIONS
                     .store(0, std::sync::atomic::Ordering::Relaxed);
-                if is_root {
-                    let particles_done = chunk_start_global as usize;
-                    let bucket = if total_particles_for_progress == 0 {
-                        0
-                    } else {
-                        ((particles_done as u128 * 10) / total_particles_for_progress as u128)
-                            as i64
-                    };
-                    let crossed_boundary = bucket != last_progress_bucket;
-                    // In live mode the progress line is redrawn in place at
-                    // end-of-batch, so skip the throttled start-of-batch print.
-                    // An uncapped run has no total to show a fraction of; its
-                    // checkpoint lines report the count instead.
-                    if crossed_boundary && !panel_active && total_particles_for_progress > 0 {
-                        last_progress_bucket = bucket;
-                        if self.verbose.shows_progress() {
-                            if self.verbose.eta {
-                                if batch == 0 {
-                                    println!(
-                                        "Progress: 0/{total} particles (0%)",
-                                        total = total_particles_for_progress,
-                                    );
-                                } else {
-                                    // Average wall-clock so far is over the
-                                    // completed chunks.
-                                    let elapsed = transport_loop_start.elapsed_secs();
-                                    let frac_done =
-                                        particles_done as f64 / total_particles_for_progress as f64;
-                                    let eta = if frac_done > 0.0 {
-                                        elapsed * (1.0 - frac_done) / frac_done
-                                    } else {
-                                        0.0
-                                    };
-                                    println!(
-                                        "Progress: {particles_done}/{total} particles ({pct}%) \
-                                         (elapsed {el}, ETA ~{eta_s})",
-                                        total = total_particles_for_progress,
-                                        pct = bucket * 10,
-                                        el = format_secs(elapsed),
-                                        eta_s = format_secs(eta),
-                                    );
-                                }
-                            } else {
-                                println!(
-                                    "Progress: {particles_done}/{total} particles ({pct}%)",
-                                    total = total_particles_for_progress,
-                                    pct = bucket * 10,
-                                );
-                            }
-                        }
-                    }
+                // In live mode the progress line is redrawn in place at
+                // end-of-batch, so skip the throttled start-of-batch print.
+                // An uncapped run has no total to show a fraction of; its
+                // checkpoint lines report the count instead.
+                if is_root && !panel_active && total_particles_for_progress > 0 {
+                    self.print_chunk_start(
+                        batch,
+                        chunk_start_global as usize,
+                        total_particles_for_progress,
+                        transport_loop_start.elapsed_secs(),
+                        &mut last_progress_bucket,
+                    );
                 }
 
                 // Parallel execution per batch using fold to collect tracker state.
@@ -1711,218 +1369,37 @@ impl Model {
                     // reduced below before any convergence target is tested, so the
                     // decision is made on the true global statistics rather than a
                     // rank's own share.
-                    let mut local_aggs: Vec<yamc_tallies::welford::AggMoments> =
-                        Vec::with_capacity(tallies.len());
-                    let mut local_pdfs: Vec<yamc_tallies::welford::ScorePdf> =
-                        Vec::with_capacity(tallies.len());
-                    for ti in 0..tallies.len() {
-                        let mut agg = yamc_tallies::welford::AggMoments::ZERO;
-                        let mut pdf = yamc_tallies::welford::ScorePdf::default();
-                        for w in welford_workers.iter() {
-                            let g = w.lock();
-                            if let Some(tw) = g.tallies.get(ti) {
-                                agg.combine(&tw.agg);
-                                pdf.combine(&tw.score_pdf);
-                            }
-                        }
-                        local_aggs.push(agg);
-                        local_pdfs.push(pdf);
-                    }
+                    let (local_aggs, local_pdfs) = rank_aggregates(&welford_workers, tallies.len());
                     // The run's history point is all the ranks' histories:
                     // under MPI each rank's aggregate is its own share, so
                     // every rank folds them (in rank order, on root, then
                     // broadcast) and records the same point.
                     let (run_aggs, tail_slopes) =
                         fold_aggregates_across_ranks(&mpi_ctx, &local_aggs, &local_pdfs);
-                    for (ti, tally) in tallies.iter().enumerate() {
-                        let agg = run_aggs[ti];
-                        let std = if agg.n >= 2 {
-                            let n = agg.n as f64;
-                            (agg.m2 / ((n - 1.0) * n)).max(0.0).sqrt()
+                    let lines = record_checkpoint(
+                        &tallies,
+                        &run_aggs,
+                        &tail_slopes,
+                        elapsed,
+                        &mut convergence_history,
+                    );
+                    if is_root && self.verbose.tally_stream {
+                        if panel_active {
+                            stream_lines = lines;
                         } else {
-                            0.0
-                        };
-                        let rel = if agg.mean.abs() > 0.0 {
-                            std / agg.mean.abs()
-                        } else {
-                            0.0
-                        };
-                        let vov = agg.variance_of_variance();
-                        let fom = if rel > 0.0 && elapsed > 0.0 {
-                            1.0 / (rel * rel * elapsed)
-                        } else {
-                            0.0
-                        };
-                        let tail_slope = tail_slopes[ti];
-                        convergence_history[ti].push(yamc_tallies::ConvergencePoint {
-                            n_histories: agg.n,
-                            mean: agg.mean,
-                            relative_error: rel,
-                            variance_of_variance: vov,
-                            figure_of_merit: fom,
-                            tail_slope,
-                            elapsed_secs: elapsed,
-                        });
-                        // Live convergence line from the freshly-combined
-                        // aggregate. Mesh tallies are skipped: their summed-
-                        // across-bins mean isn't physically meaningful (users
-                        // care about per-voxel error, not a single scalar).
-                        if is_root && self.verbose.tally_stream && !tally.has_mesh_filter() {
-                            let name = tally.name.as_deref().unwrap_or("(unnamed)");
-                            let line = if rel > 0.0 {
-                                format!(
-                                    "  {name:<24} {:.4e} ± {std:.2e}   ({:.1}% r.e.)",
-                                    agg.mean,
-                                    rel * 100.0
-                                )
-                            } else {
-                                format!("  {name:<24} {:.4e}", agg.mean)
-                            };
-                            if panel_active {
-                                stream_lines.push(line);
-                            } else {
+                            for line in lines {
                                 println!("{line}");
                             }
                         }
                     }
 
-                    // --- Convergence targets, collectively under MPI ---
-                    // Each rank transports its own share, so its aggregate is a
-                    // partial view: testing a target against it would stop the run
-                    // at the wrong precision, and ranks disagreeing about when to
-                    // stop would desync the post-loop gather collectives. So the
-                    // per-tally moments are gathered to root, folded there with
-                    // Chen's exact parallel combine (the same fold the post-loop
-                    // tally reduction uses), evaluated once, and the single decision
-                    // bit is broadcast -- the same shape as the `max_runtime`
-                    // collective stop. Evaluating on root and broadcasting, rather
-                    // than each rank allreducing and deciding for itself, keeps the
-                    // decision bit-identical across ranks: a borderline target must
-                    // not flip on summation order.
-                    //
-                    // The collective runs at every checkpoint whenever targets are
-                    // set (and not at all when they are not), so every rank reaches
-                    // it in lockstep.
-                    // Per-bin relative errors, only for tallies a bin target
-                    // watches (NaN elsewhere). Under MPI root folds every
-                    // rank's raw bins, so only root's values are meaningful,
-                    // and only root decides below.
-                    let bin_errors: Vec<f64> = tallies
-                        .iter()
-                        .enumerate()
-                        .map(|(ti, tally)| {
-                            if !self.convergence_targets.iter().any(|t| {
-                                t.metric == yamc_tallies::ConvergenceMetric::BinRelativeError
-                                    && t.targets(tally)
-                            }) {
-                                return f64::NAN;
-                            }
-                            let mut n_hist = 0_u64;
-                            let mut bins: Vec<yamc_tallies::welford::WelfordBin> = Vec::new();
-                            for w in welford_workers.iter() {
-                                let g = w.lock();
-                                n_hist += g.n_histories;
-                                let b = &g.tallies[ti].welford;
-                                if bins.is_empty() {
-                                    bins = b.clone();
-                                } else {
-                                    yamc_tallies::welford::combine_bins(&mut bins, b);
-                                }
-                            }
-                            if mpi_size > 1 {
-                                let mut packed = Vec::with_capacity(1 + 3 * bins.len());
-                                packed.push(n_hist as f64);
-                                for b in &bins {
-                                    packed.extend_from_slice(&[b.n_touched as f64, b.mean, b.m2]);
-                                }
-                                let Some(g) = mpi_ctx.gather_f64(&packed, 0) else {
-                                    return f64::NAN;
-                                };
-                                n_hist = 0;
-                                bins.fill(yamc_tallies::welford::WelfordBin::ZERO);
-                                for rank in g.chunks_exact(packed.len()) {
-                                    n_hist += rank[0] as u64;
-                                    let other: Vec<_> = rank[1..]
-                                        .as_chunks::<3>()
-                                        .0
-                                        .iter()
-                                        .map(|&[n, mean, m2]| yamc_tallies::welford::WelfordBin {
-                                            n_touched: n as u32,
-                                            mean,
-                                            m2,
-                                            // The relative-error quantile reads
-                                            // only the mean and M2.
-                                            ..yamc_tallies::welford::WelfordBin::ZERO
-                                        })
-                                        .collect();
-                                    yamc_tallies::welford::combine_bins(&mut bins, &other);
-                                }
-                            }
-                            yamc_tallies::welford::bin_relative_error_quantile(
-                                &bins,
-                                n_hist,
-                                yamc_tallies::BIN_RELATIVE_ERROR_QUANTILE,
-                            )
-                        })
-                        .collect();
-                    let all_targets_met = if self.convergence_targets.is_empty() {
-                        false
-                    } else if mpi_size > 1 {
-                        let mut packed: Vec<f64> = Vec::with_capacity(local_aggs.len() * 5);
-                        for a in &local_aggs {
-                            packed.extend_from_slice(&[a.n as f64, a.mean, a.m2, a.m3, a.m4]);
-                        }
-                        let gathered = mpi_ctx.gather_f64(&packed, 0);
-                        let mut decision = [0.0_f64];
-                        if let Some(g) = gathered {
-                            let n_tallies = local_aggs.len();
-                            let mut folded =
-                                vec![yamc_tallies::welford::AggMoments::ZERO; n_tallies];
-                            for r in 0..mpi_size as usize {
-                                for (t, slot) in folded.iter_mut().enumerate() {
-                                    let off = (r * n_tallies + t) * 5;
-                                    slot.combine(&yamc_tallies::welford::AggMoments {
-                                        n: g[off] as u64,
-                                        mean: g[off + 1],
-                                        m2: g[off + 2],
-                                        m3: g[off + 3],
-                                        m4: g[off + 4],
-                                    });
-                                }
-                            }
-                            targets_ratio = convergence_targets_ratio(
-                                &folded,
-                                &tallies,
-                                &self.convergence_targets,
-                                &bin_errors,
-                            );
-                            decision[0] = if convergence_targets_met(
-                                &folded,
-                                &tallies,
-                                &self.convergence_targets,
-                                &bin_errors,
-                            ) {
-                                1.0
-                            } else {
-                                0.0
-                            };
-                        }
-                        mpi_ctx.broadcast_f64(&mut decision, 0);
-                        decision[0] > 0.5
-                    } else {
-                        targets_ratio = convergence_targets_ratio(
-                            &local_aggs,
-                            &tallies,
-                            &self.convergence_targets,
-                            &bin_errors,
-                        );
-                        convergence_targets_met(
-                            &local_aggs,
-                            &tallies,
-                            &self.convergence_targets,
-                            &bin_errors,
-                        )
-                    };
+                    let all_targets_met;
+                    (all_targets_met, targets_ratio) = self.check_convergence_targets(
+                        &mpi_ctx,
+                        &tallies,
+                        &welford_workers,
+                        &local_aggs,
+                    );
                     if all_targets_met {
                         if is_root && self.verbose.summary {
                             let done = particles_before_chunk as usize;
@@ -1936,89 +1413,11 @@ impl Model {
                     }
 
                     // --- No stop condition: run until the checks pass ---
-                    // Two checkpoints in a row must pass, so a run checked over
-                    // and over does not stop on one chance pass.
-                    // Every scored bin of every tally is judged like a
-                    // single-bin tally, all bins as one Bonferroni family.
-                    if let Some(monitor) = bin_convergence.as_mut() {
-                        let guards: Vec<_> = welford_workers.iter().map(|w| w.lock()).collect();
-                        let done: u64 = guards.iter().map(|g| g.n_histories).sum();
-                        let status = monitor.checkpoint(guards.iter().map(|g| &**g), done);
-                        drop(guards);
-                        let n_checks = settings.convergence.n_checks();
-                        converged_streak = if status.converged {
-                            converged_streak + 1
-                        } else {
-                            0
-                        };
-                        convergence_state = Some((status, n_checks));
-                        if converged_streak >= 2 {
-                            if is_root && self.verbose.summary {
-                                println!(
-                                    "Every scored bin passed the {} statistical checks ({n_checks}) \
-                                     after {done} particles; stopping.",
-                                    settings.convergence.name()
-                                );
-                            }
-                            stop_reason = StopReason::StatisticalChecks;
-                            break;
-                        }
-                        if is_root && !panel_active && self.verbose.eta && elapsed >= next_status {
-                            println!(
-                                "Progress: {done} particles  elapsed {}{}",
-                                format_secs(elapsed),
-                                convergence_eta((status, n_checks), done, elapsed)
-                            );
-                            next_status = (elapsed * 2.0).max(elapsed + 1.0).min(elapsed + 60.0);
-                        }
-                        // Warn once when the projection says the run will
-                        // take ten times as long again as it has so far.
-                        if let (false, Some(needed), Some((ti, bin, rel))) =
-                            (hard_warned, status.needed, status.worst)
-                        {
-                            let eta = elapsed * needed.saturating_sub(done) as f64 / done as f64;
-                            if is_root && elapsed >= 60.0 && eta > 10.0 * elapsed {
-                                hard_warned = true;
-                                let name = tallies[ti].name.as_deref().unwrap_or("(unnamed)");
-                                say_now(format!(
-                                    "slow to converge. Tally '{name}' bin {bin} has a \
-                                     relative error of {:.1}% after {done} particles; at this rate \
-                                     the statistical checks pass in ~{}. Variance reduction \
-                                     (weight windows) speeds this up, or set total_particles, \
-                                     max_runtime or a convergence target to stop sooner.",
-                                    rel * 100.0,
-                                    format_secs(eta)
-                                ));
-                            }
-                        }
-                        // Warn once when every scored bin's error has
-                        // converged but a check still holds the run, after
-                        // four times the histories that took.
-                        if status.needed.is_some_and(|n| n <= done) {
-                            errors_met_at.get_or_insert(done);
-                        }
-                        if let (false, Some(met), Some((ti, bin, check))) =
-                            (held_warned, errors_met_at, status.holding)
-                            && is_root
-                            && elapsed >= 60.0
-                            && done >= 4 * met
-                        {
-                            held_warned = true;
-                            let name = tallies[ti].name.as_deref().unwrap_or("(unnamed)");
-                            let what = if settings.convergence.needs_higher_moments() {
-                                "relative error and variance of the variance"
-                            } else {
-                                "relative error"
-                            };
-                            say_now(format!(
-                                "every scored bin's {what} reached 0.10 by {met} \
-                                 particles, but after {done} tally '{name}' bin {bin} still \
-                                 does not pass '{check}'. Its scores may hold rare large \
-                                 values the run has not yet outgrown. Variance reduction \
-                                 (weight windows) speeds this up, or set total_particles, \
-                                 max_runtime or a convergence target to stop sooner."
-                            ));
-                        }
+                    if let Some(monitor) = until_converged_monitor.as_mut()
+                        && monitor.checkpoint(&welford_workers, &tallies, elapsed, &mut next_status)
+                    {
+                        stop_reason = StopReason::StatisticalChecks;
+                        break;
                     }
                 }
 
@@ -2099,7 +1498,7 @@ impl Model {
                         particles_before_chunk.min(total)
                     };
                     let mut p = live_panel.lock().unwrap_or_else(|e| e.into_inner());
-                    p.convergence = convergence_state;
+                    p.convergence = until_converged_monitor.as_ref().and_then(|m| m.state);
                     if self.verbose.tally_stream {
                         p.tally_values = std::mem::take(&mut stream_lines);
                         p.checkpoint_elapsed_secs = elapsed;
@@ -2159,58 +1558,23 @@ impl Model {
         // Where the run's scores came from, when it traced them.
         let mut score_origins: Option<yamc_tallies::origins::OriginTally> = None;
         if any_welford {
-            let combined: Option<yamc_tallies::welford::WelfordWorkerState> = welford_workers
-                .into_iter()
-                .map(|m| CachePadded::into_inner(m).into_inner())
-                .reduce(|a, b| a.combine(b));
-            if let Some(mut combined) = combined {
-                self.last_importance = combined.importance.take().map(|state| state.tally);
-                score_origins = combined.origins.take().map(|state| state.tally);
-                let mut global_stats = combined.finalize();
-                // A shutdown dose run hands back its folded statistics as
-                // they are: the tallies' own layout is the raw one, not the
-                // folded.
-                // Under MPI the folded statistics fold across ranks as any
-                // tally's do, and the class sums, being sums, add.
-                if let Some(out) = dose_out.take() {
-                    let run = match (&dose, cell_source, &cell_folds) {
-                        (Some(d), _, _) => {
-                            Some(d.finish(std::mem::take(&mut global_stats.per_tally)))
-                        }
-                        (None, Some(c), Some(f)) => {
-                            Some(c.finish(std::mem::take(&mut global_stats.per_tally), f))
-                        }
-                        _ => None,
-                    };
-                    if let Some(mut run) = run {
-                        fold_stats_across_ranks(&mpi_ctx, &mut run.per_tally);
-                        for sums in &mut run.class_sums {
-                            *sums = sum_class_sums(&mpi_ctx, std::mem::take(sums));
-                        }
-                        *out = Some(run);
-                    }
-                }
-                // Under MPI each rank's Welford state covers only its own
-                // particle range. Gather the per-rank raw (mean, m2, n)
-                // state to root and fold in rank order with the same Chen
-                // combine used for thread reduction. (A moment-space
-                // reduce_sum would be cheaper but reconstructing m2 from
-                // summed squares is catastrophically cancellation-prone, so
-                // the raw state is gathered instead.) Root then broadcasts
-                // the folded state, so every rank installs the same complete
-                // statistics and anything read from the tallies after the
-                // run (the DeGVR passes, for one) agrees across ranks. Every
-                // rank holding the same global result is also why
-                // `combine_results` refuses non-root MPI results: combining
-                // two ranks' results would count the run twice.
-                fold_stats_across_ranks(&mpi_ctx, &mut global_stats.per_tally);
-                for (i, tally) in tallies.iter().enumerate() {
-                    if let Some(ts) = global_stats.per_tally.get(i) {
-                        tally.install_finalized(ts.clone());
-                    }
-                    tally.install_convergence_history(std::mem::take(&mut convergence_history[i]));
-                }
-            }
+            let finish_dose = |per_tally: &mut Vec<yamc_tallies::welford::WelfordTallyStats>| match (
+                &dose,
+                cell_source,
+                &cell_folds,
+            ) {
+                (Some(d), _, _) => Some(d.finish(std::mem::take(per_tally))),
+                (None, Some(c), Some(f)) => Some(c.finish(std::mem::take(per_tally), f)),
+                _ => None,
+            };
+            (self.last_importance, score_origins) = install_statistics(
+                &mpi_ctx,
+                welford_workers,
+                &tallies,
+                convergence_history,
+                dose_out.take(),
+                finish_dose,
+            );
         }
 
         // Transmutation accumulators are rank-local while their normalisation
@@ -2280,61 +1644,12 @@ impl Model {
         );
         self.last_weight_window_maps = window_maps;
         let score_origins = score_origins.map(|o| sum_score_origins(&mpi_ctx, o));
-        let mut run_findings = if windowed {
-            crate::ww_diagnose::check_run(
-                &ww_counts,
-                &self.last_weight_window_coverage,
-                &self.weight_windows(),
-                &self.last_weight_window_maps,
-            )
-        } else {
-            Vec::new()
-        };
-        if let Some(origins) = &score_origins {
-            let labels: Vec<String> = self
-                .tallies
-                .iter()
-                .enumerate()
-                .map(|(i, t)| Self::tally_label(i, t))
-                .collect();
-            run_findings.extend(crate::ww_diagnose::check_score_origins(
-                origins,
-                &self.weight_windows(),
-                &labels,
-            ));
-            let mut offset = 0usize;
-            for map in self.last_weight_window_maps.iter_mut() {
-                let n = map.n_bins();
-                map.score_origins =
-                    crate::ww_maps::ScoreOriginShares::from_origins(origins, offset, n, &labels);
-                offset += n;
-            }
-        }
-        self.last_score_origins = score_origins;
-        // The tallies against the windows' generation's estimates of them.
-        if windowed && dose_options.is_none() && !self.generation_tally_estimates.is_empty() {
-            let run: Vec<crate::ww_diagnose::TallyEstimate> = self
-                .tallies
-                .iter()
-                .enumerate()
-                .map(|(i, t)| (Self::tally_label(i, t), t))
-                .filter(|(label, _)| {
-                    self.generation_tally_estimates
-                        .iter()
-                        .any(|g| &g.tally == label)
-                })
-                .map(|(label, t)| crate::ww_diagnose::TallyEstimate {
-                    tally: label,
-                    mean: t.get_mean(),
-                    standard_deviation: t.get_standard_deviation(),
-                    n_histories: t.get_n_histories(),
-                })
-                .collect();
-            run_findings.extend(crate::ww_diagnose::check_generation_agreement(
-                &run,
-                &self.generation_tally_estimates,
-            ));
-        }
+        let run_findings = self.check_windows_after_run(
+            &ww_counts,
+            score_origins,
+            windowed,
+            dose_options.is_some(),
+        );
 
         // Only root rank prints the summary (or all ranks if single process),
         // and only when the `summary` verbose flag is set.
@@ -2389,6 +1704,462 @@ impl Model {
         }
 
         Ok(merged)
+    }
+
+    /// Refuse what needs a particle to stop on surfaces under delta tracking,
+    /// which does not, and surface tallies with nuclear-data replicas.
+    fn check_surface_tracking_needs(&self, settings: &TransportSettings) -> Result<(), String> {
+        // Bodies require surface tracking: Woodcock/hybrid flights cross
+        // cells against a global majorant and never see the body surfaces,
+        // so results would be silently biased.
+        if self.tracking_mode != TrackingMode::Surface && self.geometry.has_bodies() {
+            return Err(format!(
+                "tracking_mode='{}' does not support bodies (Cell(bodies=...)): \
+                 delta tracking never sees the body surfaces. Use tracking_mode='surface'.",
+                self.tracking_mode
+            ));
+        }
+
+        // A reflection or periodic move happens where a flight meets the
+        // surface, which only surface tracking finds: a delta-tracking flight
+        // would fly through it and out of the geometry.
+        if self.tracking_mode != TrackingMode::Surface && self.geometry.has_returning_surfaces() {
+            return Err(format!(
+                "tracking_mode='{}' does not support reflective, periodic or stellarator-symmetric surfaces: \
+                 delta tracking does not stop on surfaces, so it cannot turn a particle \
+                 back there. Use tracking_mode='surface'.",
+                self.tracking_mode
+            ));
+        }
+
+        // Surface tallies score at exact surface crossings, which only
+        // surface tracking produces: delta tracking flies through surfaces
+        // against a majorant and never stops on them.
+        let has_surface_tallies = self.tallies.iter().any(|t| t.is_surface_tally());
+        if has_surface_tallies && self.tracking_mode != TrackingMode::Surface {
+            return Err(format!(
+                "tracking_mode='{}' does not support surface tallies: delta tracking \
+                 does not stop on surfaces, so it cannot score crossings. Use \
+                 tracking_mode='surface'.",
+                self.tracking_mode
+            ));
+        }
+        if has_surface_tallies && settings.data_uncertainty.is_some() {
+            return Err(
+                "data_uncertainty does not yet cover surface tallies: run them without \
+                 data_uncertainty, or tally a cell instead"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Refuse a geometry with per-tet fields where the run does not carry them.
+    fn check_tet_fields(
+        &self,
+        settings: &TransportSettings,
+        transmutes: bool,
+    ) -> Result<(), String> {
+        if self.geometry.has_tet_fields() {
+            if self.tracking_mode == TrackingMode::Surface {
+                return Err(
+                    "per-tet fields (density factors, temperatures, materials) need \
+                            delta tracking: set tracking_mode='hybrid' (or 'woodcock')"
+                        .to_string(),
+                );
+            }
+            if settings.data_uncertainty.is_some() {
+                return Err("data_uncertainty does not yet support per-tet fields".to_string());
+            }
+            if transmutes {
+                return Err(
+                    "transport-coupled transmutation does not yet support per-tet fields"
+                        .to_string(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Give each tally with `multiply_density = false` the cross sections it
+    /// scores with.
+    fn prepare_overlay_tallies(&self, mt_filter: &[i32]) -> Result<(), String> {
+        // Prepare overlay XS for tallies with multiply_density=false.
+        // Collect photon data paths from all materials for photon overlay.
+        let has_overlay_tallies = self.tallies.iter().any(|t| !t.multiply_density);
+        if has_overlay_tallies {
+            let mut all_photon_paths: HashMap<String, String> = HashMap::new();
+            for mat in self.geometry.materials() {
+                for (elem, path) in &mat.photon_data_paths {
+                    all_photon_paths
+                        .entry(elem.clone())
+                        .or_insert_with(|| path.clone());
+                }
+            }
+            // Which species can actually score an overlay tally in THIS run:
+            // what the model transports, narrowed by the tally's ParticleType
+            // filter. Missing data for a species that will score is fatal --
+            // continuing would score the plain, un-responded quantity (or a flat
+            // zero) behind a warning. Missing data for a species
+            // that cannot score is irrelevant and stays a warning.
+            let model_has_neutrons = self
+                .sources
+                .iter()
+                .any(|s| s.particle_type() == yamc_particle::particle::ParticleType::Neutron);
+            let model_has_photons = self.has_photons();
+            for tally_arc in &self.tallies {
+                if !tally_arc.multiply_density {
+                    let filtered = tally_arc.filters.iter().find_map(|f| match f {
+                        yamc_tallies::filter::Filter::ParticleType(pf) => Some(pf.particle_type),
+                        _ => None,
+                    });
+                    let allows =
+                        |p: yamc_particle::particle::ParticleType| filtered.is_none_or(|f| f == p);
+                    tally_arc.prepare_overlay_xs(
+                        mt_filter,
+                        &all_photon_paths,
+                        model_has_neutrons
+                            && allows(yamc_particle::particle::ParticleType::Neutron),
+                        model_has_photons && allows(yamc_particle::particle::ParticleType::Photon),
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether every convergence target is met, and how many times the
+    /// histories so far they need (on root).
+    ///
+    /// Each rank transports its own share, so its aggregate is a
+    /// partial view: testing a target against it would stop the run
+    /// at the wrong precision, and ranks disagreeing about when to
+    /// stop would desync the post-loop gather collectives. So the
+    /// per-tally moments are gathered to root, folded there with
+    /// Chen's exact parallel combine (the same fold the post-loop
+    /// tally reduction uses), evaluated once, and the single decision
+    /// bit is broadcast -- the same shape as the `max_runtime`
+    /// collective stop. Evaluating on root and broadcasting, rather
+    /// than each rank allreducing and deciding for itself, keeps the
+    /// decision bit-identical across ranks: a borderline target must
+    /// not flip on summation order.
+    ///
+    /// The collective runs at every checkpoint whenever targets are
+    /// set (and not at all when they are not), so every rank reaches
+    /// it in lockstep.
+    fn check_convergence_targets(
+        &self,
+        mpi_ctx: &MpiContext,
+        tallies: &[&Tally],
+        welford_workers: &[WelfordSlot],
+        local_aggs: &[yamc_tallies::welford::AggMoments],
+    ) -> (bool, Option<f64>) {
+        let mpi_size = mpi_ctx.size();
+        let mut targets_ratio = None;
+        let bin_errors = self.bin_target_errors(mpi_ctx, tallies, welford_workers);
+        let all_targets_met = if self.convergence_targets.is_empty() {
+            false
+        } else if mpi_size > 1 {
+            let mut packed: Vec<f64> = Vec::with_capacity(local_aggs.len() * 5);
+            for a in local_aggs {
+                packed.extend_from_slice(&[a.n as f64, a.mean, a.m2, a.m3, a.m4]);
+            }
+            let gathered = mpi_ctx.gather_f64(&packed, 0);
+            let mut decision = [0.0_f64];
+            if let Some(g) = gathered {
+                let n_tallies = local_aggs.len();
+                let mut folded = vec![yamc_tallies::welford::AggMoments::ZERO; n_tallies];
+                for r in 0..mpi_size as usize {
+                    for (t, slot) in folded.iter_mut().enumerate() {
+                        let off = (r * n_tallies + t) * 5;
+                        slot.combine(&yamc_tallies::welford::AggMoments {
+                            n: g[off] as u64,
+                            mean: g[off + 1],
+                            m2: g[off + 2],
+                            m3: g[off + 3],
+                            m4: g[off + 4],
+                        });
+                    }
+                }
+                targets_ratio = convergence_targets_ratio(
+                    &folded,
+                    tallies,
+                    &self.convergence_targets,
+                    &bin_errors,
+                );
+                decision[0] = if convergence_targets_met(
+                    &folded,
+                    tallies,
+                    &self.convergence_targets,
+                    &bin_errors,
+                ) {
+                    1.0
+                } else {
+                    0.0
+                };
+            }
+            mpi_ctx.broadcast_f64(&mut decision, 0);
+            decision[0] > 0.5
+        } else {
+            targets_ratio = convergence_targets_ratio(
+                local_aggs,
+                tallies,
+                &self.convergence_targets,
+                &bin_errors,
+            );
+            convergence_targets_met(local_aggs, tallies, &self.convergence_targets, &bin_errors)
+        };
+        (all_targets_met, targets_ratio)
+    }
+
+    /// Per-bin relative errors, only for tallies a bin target
+    /// watches (NaN elsewhere). Under MPI root folds every
+    /// rank's raw bins, so only root's values are meaningful,
+    /// and only root decides below.
+    fn bin_target_errors(
+        &self,
+        mpi_ctx: &MpiContext,
+        tallies: &[&Tally],
+        welford_workers: &[WelfordSlot],
+    ) -> Vec<f64> {
+        let mpi_size = mpi_ctx.size();
+        tallies
+            .iter()
+            .enumerate()
+            .map(|(ti, tally)| {
+                if !self.convergence_targets.iter().any(|t| {
+                    t.metric == yamc_tallies::ConvergenceMetric::BinRelativeError
+                        && t.targets(tally)
+                }) {
+                    return f64::NAN;
+                }
+                let mut n_hist = 0_u64;
+                let mut bins: Vec<yamc_tallies::welford::WelfordBin> = Vec::new();
+                for w in welford_workers.iter() {
+                    let g = w.lock();
+                    n_hist += g.n_histories;
+                    let b = &g.tallies[ti].welford;
+                    if bins.is_empty() {
+                        bins = b.clone();
+                    } else {
+                        yamc_tallies::welford::combine_bins(&mut bins, b);
+                    }
+                }
+                if mpi_size > 1 {
+                    let mut packed = Vec::with_capacity(1 + 3 * bins.len());
+                    packed.push(n_hist as f64);
+                    for b in &bins {
+                        packed.extend_from_slice(&[b.n_touched as f64, b.mean, b.m2]);
+                    }
+                    let Some(g) = mpi_ctx.gather_f64(&packed, 0) else {
+                        return f64::NAN;
+                    };
+                    n_hist = 0;
+                    bins.fill(yamc_tallies::welford::WelfordBin::ZERO);
+                    for rank in g.chunks_exact(packed.len()) {
+                        n_hist += rank[0] as u64;
+                        let other: Vec<_> = rank[1..]
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
+                            .map(|&[n, mean, m2]| yamc_tallies::welford::WelfordBin {
+                                n_touched: n as u32,
+                                mean,
+                                m2,
+                                // The relative-error quantile reads
+                                // only the mean and M2.
+                                ..yamc_tallies::welford::WelfordBin::ZERO
+                            })
+                            .collect();
+                        yamc_tallies::welford::combine_bins(&mut bins, &other);
+                    }
+                }
+                yamc_tallies::welford::bin_relative_error_quantile(
+                    &bins,
+                    n_hist,
+                    yamc_tallies::BIN_RELATIVE_ERROR_QUANTILE,
+                )
+            })
+            .collect()
+    }
+
+    /// Check what the weight windows did in the run just finished, and keep
+    /// where its scores came from on the model and its window maps.
+    fn check_windows_after_run(
+        &mut self,
+        ww_counts: &WeightWindowCounts,
+        score_origins: Option<yamc_tallies::origins::OriginTally>,
+        windowed: bool,
+        doses: bool,
+    ) -> Vec<crate::ww_diagnose::Finding> {
+        let mut run_findings = if windowed {
+            crate::ww_diagnose::check_run(
+                ww_counts,
+                &self.last_weight_window_coverage,
+                &self.weight_windows(),
+                &self.last_weight_window_maps,
+            )
+        } else {
+            Vec::new()
+        };
+        if let Some(origins) = &score_origins {
+            let labels: Vec<String> = self
+                .tallies
+                .iter()
+                .enumerate()
+                .map(|(i, t)| Self::tally_label(i, t))
+                .collect();
+            run_findings.extend(crate::ww_diagnose::check_score_origins(
+                origins,
+                &self.weight_windows(),
+                &labels,
+            ));
+            let mut offset = 0usize;
+            for map in self.last_weight_window_maps.iter_mut() {
+                let n = map.n_bins();
+                map.score_origins =
+                    crate::ww_maps::ScoreOriginShares::from_origins(origins, offset, n, &labels);
+                offset += n;
+            }
+        }
+        self.last_score_origins = score_origins;
+        // The tallies against the windows' generation's estimates of them.
+        if windowed && !doses && !self.generation_tally_estimates.is_empty() {
+            let run: Vec<crate::ww_diagnose::TallyEstimate> = self
+                .tallies
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (Self::tally_label(i, t), t))
+                .filter(|(label, _)| {
+                    self.generation_tally_estimates
+                        .iter()
+                        .any(|g| &g.tally == label)
+                })
+                .map(|(label, t)| crate::ww_diagnose::TallyEstimate {
+                    tally: label,
+                    mean: t.get_mean(),
+                    standard_deviation: t.get_standard_deviation(),
+                    n_histories: t.get_n_histories(),
+                })
+                .collect();
+            run_findings.extend(crate::ww_diagnose::check_generation_agreement(
+                &run,
+                &self.generation_tally_estimates,
+            ));
+        }
+        run_findings
+    }
+
+    /// Scatter aiming for the window sets that ask for it: the run's,
+    /// and a shutdown dose run's photon windows per configuration (its
+    /// neutron walks score nothing, so have nothing to aim at). Under
+    /// surface tracking only: a delta-tracking collision does not end
+    /// the streaming an aimed outcome starts.
+    /// Photons' first, then neutrons'.
+    fn scatter_aims(
+        &self,
+        tallies: &[&Tally],
+        weight_window_refs: &[&crate::variance_reduction::WeightWindowBounds],
+        dose: Option<&crate::shutdown_dose::DoseSetup<'_>>,
+        pool: Option<&rayon::ThreadPool>,
+    ) -> [Option<Arc<crate::transport::scatter_aim::ScatterAimSetup>>; 2] {
+        let dose_windows: Vec<&crate::variance_reduction::WeightWindowBounds> = dose
+            .map(|d| d.walk_windows())
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|[_, photon]| photon)
+            .collect();
+        // Source particles the aim weighs the targets' direct arrivals
+        // by, on a stream of their own.
+        let aim_births: Vec<yamc_particle::particle::Particle> = if self.tracking_mode
+            == TrackingMode::Surface
+            && !self.sources.is_empty()
+            && weight_window_refs
+                .iter()
+                .chain(&dose_windows)
+                .any(|w| w.scatter_aim)
+        {
+            let selector = SourceSelector::new(&self.sources);
+            let mut rng = FastRng::new(0x5EED_A1D5);
+            (0..crate::transport::scatter_aim::DIRECT_BIRTHS)
+                .map(|_| self.sample_source_with(&selector, &mut rng))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        [
+            yamc_particle::particle::ParticleType::Photon,
+            yamc_particle::particle::ParticleType::Neutron,
+        ]
+        .map(|particle| {
+            if self.tracking_mode != TrackingMode::Surface {
+                return None;
+            }
+            // The aim's setup works out sight in parallel, on the run's
+            // threads.
+            let setup = || {
+                crate::transport::scatter_aim::ScatterAimSetup::for_run(
+                    &self.scatter_aim_cache,
+                    &self.geometry,
+                    tallies,
+                    weight_window_refs
+                        .iter()
+                        .copied()
+                        .chain(dose_windows.iter().copied()),
+                    particle,
+                    &aim_births,
+                )
+            };
+            match pool {
+                Some(pool) => pool.install(setup),
+                None => setup(),
+            }
+        })
+    }
+
+    /// The plain-mode progress line at a chunk's start, when the histories done
+    /// have crossed another tenth of the total.
+    fn print_chunk_start(
+        &self,
+        batch: usize,
+        particles_done: usize,
+        total: usize,
+        elapsed: f64,
+        last_bucket: &mut i64,
+    ) {
+        let bucket = ((particles_done as u128 * 10) / total as u128) as i64;
+        if bucket == *last_bucket {
+            return;
+        }
+        *last_bucket = bucket;
+        if self.verbose.shows_progress() {
+            if self.verbose.eta {
+                if batch == 0 {
+                    println!("Progress: 0/{total} particles (0%)");
+                } else {
+                    // Average wall-clock so far is over the
+                    // completed chunks.
+                    let frac_done = particles_done as f64 / total as f64;
+                    let eta = if frac_done > 0.0 {
+                        elapsed * (1.0 - frac_done) / frac_done
+                    } else {
+                        0.0
+                    };
+                    println!(
+                        "Progress: {particles_done}/{total} particles ({pct}%) \
+                         (elapsed {el}, ETA ~{eta_s})",
+                        pct = bucket * 10,
+                        el = format_secs(elapsed),
+                        eta_s = format_secs(eta),
+                    );
+                }
+            } else {
+                println!(
+                    "Progress: {particles_done}/{total} particles ({pct}%)",
+                    pct = bucket * 10,
+                );
+            }
+        }
     }
 
     /// The weight-window line of the run summary (with `verbose.summary`), and
@@ -3514,6 +3285,506 @@ pub(crate) fn uncapped_chunk_size(done: u64, converge: bool) -> usize {
     } else {
         size.min(100_000)
     }
+}
+
+/// Refuse a run whose replica sums, over `bins` tally bins and `modes`
+/// principal modes, or whose transmutation replicas would not fit in memory.
+fn check_replica_memory(
+    data: &TransportDataUncertainty,
+    bins: usize,
+    modes: usize,
+    transmutation_tallies: Option<&TransmutationTallies>,
+    n_rayon_threads: usize,
+) -> Result<(), String> {
+    let width = 2 * data.replicas
+        + 2
+        + if modes > 0 {
+            2 * modes + 2 * data.replicas + 2
+        } else {
+            0
+        };
+    let bytes = bins as f64 * width as f64 * 8.0 * n_rayon_threads as f64;
+    const LIMIT: f64 = 8.0 * 1024.0 * 1024.0 * 1024.0;
+    let transmutation_bytes =
+        transmutation_tallies.map_or(0.0, |t| t.replica_doubles(n_rayon_threads) as f64 * 8.0);
+    if transmutation_bytes > LIMIT {
+        return Err(format!(
+            "data_uncertainty would keep {:.1} GiB of transmutation replica sums \
+                     ({} replicas x the rates, yield channels and flux bins of every \
+                     transmutable material, x {n_rayon_threads} threads); reduce samples or \
+                     threads",
+            transmutation_bytes / 1024f64.powi(3),
+            data.replicas
+        ));
+    }
+    if bytes > LIMIT {
+        return Err(format!(
+            "data_uncertainty would keep {:.1} GiB of replica sums ({bins} tally bins x \
+                     {} replicas x {n_rayon_threads} threads); reduce samples, threads or the \
+                     number of tally bins",
+            bytes / 1024f64.powi(3),
+            data.replicas
+        ));
+    }
+    Ok(())
+}
+
+/// What each worker thread's statistics keep in one run.
+struct WorkerPlan<'a> {
+    /// Bins of each tally.
+    num_bins: &'a [usize],
+    /// Which tallies keep their covariance.
+    covariance: &'a [bool],
+    replicas: Option<TransportDataUncertainty>,
+    modes: Option<Arc<yamc_tallies::welford::ReplicaModes>>,
+    dose: Option<&'a crate::shutdown_dose::DoseSetup<'a>>,
+    cell_folds: Option<&'a [Arc<yamc_tallies::welford::ClassFold>]>,
+    /// Keep each bin's largest scores, for its tail slope.
+    bin_tails: bool,
+    importance: Option<&'a crate::forward_importance::ImportanceRequest>,
+    /// Trace which window bin each score came from.
+    origins: bool,
+}
+
+impl WorkerPlan<'_> {
+    /// One worker's empty statistics.
+    fn slot(&self) -> Result<WelfordSlot, String> {
+        let state = yamc_tallies::welford::WelfordWorkerState::new(self.num_bins)
+            .with_covariance(self.covariance);
+        let state = match &self.replicas {
+            Some(data) => state.with_replicas(
+                &vec![true; self.num_bins.len()],
+                data.replicas,
+                data.seed,
+                self.modes.clone(),
+            ),
+            None => state,
+        };
+        // A shutdown dose run takes the statistics of each
+        // history's time-corrected dose, by class, rather than
+        // of its raw tallies.
+        let state = match (self.dose, self.cell_folds) {
+            (Some(d), _) => {
+                state.with_class_folds(&d.folds.iter().cloned().map(Some).collect::<Vec<_>>())?
+            }
+            (None, Some(f)) => {
+                state.with_class_folds(&f.iter().cloned().map(Some).collect::<Vec<_>>())?
+            }
+            (None, None) => state,
+        };
+        // A run stopping on convergence at the strict level keeps
+        // each bin's largest scores for its tail slope.
+        let state = if self.bin_tails {
+            state.with_bin_tails()
+        } else {
+            state
+        };
+        let state = match self.importance {
+            Some(request) => {
+                let importance = yamc_tallies::importance::ImportanceState::new(
+                    request.bins.n_bins(),
+                    request.credit.clone(),
+                );
+                let importance = if request.direction_bins > 0 {
+                    importance.with_directions(request.direction_bins)
+                } else {
+                    importance
+                };
+                // A shutdown dose pass credits its copies' scores
+                // by what they add to the time-corrected rows.
+                let importance = match self.dose.and_then(|d| d.class_credit.clone()) {
+                    Some(c) => importance.with_class_credit(c),
+                    None => importance,
+                };
+                state.with_importance(importance)
+            }
+            None => state,
+        };
+        let state = if self.origins {
+            state.with_origins()
+        } else {
+            state
+        };
+        Ok(CachePadded::new(parking_lot::Mutex::new(state)))
+    }
+}
+
+/// Heartbeat thread: re-draws progress/ETA periodically even
+/// mid-chunk (read from the global particle counter), so a long
+/// chunk on a large run never looks hung. Parked between wakeups
+/// (~zero CPU), only reads an already-hot atomic, never touches the
+/// per-particle path. Non-wasm only (no threads on wasm32).
+///
+/// Dropping the guard stops and joins the thread, also on an early return or a
+/// panic.
+#[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+fn start_heartbeat(
+    live_panel: &Arc<Mutex<LivePanel>>,
+    histories_begun: &Arc<Vec<CachePadded<AtomicU64>>>,
+    total: u64,
+    ranks: u64,
+    spawn_elapsed: f64,
+    verbose: &crate::options::Verbose,
+    jupyter: bool,
+) -> HeartbeatGuard {
+    #[cfg(target_arch = "wasm32")]
+    return HeartbeatGuard::idle();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        const HEARTBEAT_SECS: u64 = 60;
+        let panel = Arc::clone(live_panel);
+        let counter = Arc::clone(histories_begun);
+        let guard_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = Arc::clone(&guard_stop);
+        let show_progress = verbose.progress;
+        let show_eta = verbose.eta;
+        let show_tally = verbose.tally_stream;
+        let handle = std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            let step = std::time::Duration::from_millis(200);
+            let interval = std::time::Duration::from_secs(HEARTBEAT_SECS);
+            let mut since = std::time::Duration::ZERO;
+            while !stop.load(std::sync::atomic::Ordering::Acquire) {
+                std::thread::sleep(step);
+                since += step;
+                if since < interval {
+                    continue;
+                }
+                since = std::time::Duration::ZERO;
+                // Root's counter covers only its own MPI
+                // share; scale to a global estimate (ranks==1
+                // for the common single-process case). An
+                // uncapped run (total == 0) has nothing to cap
+                // against, so report the raw scaled count.
+                let scaled = counter
+                    .iter()
+                    .map(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+                    .sum::<u64>()
+                    .saturating_mul(ranks);
+                let done = if total == 0 {
+                    scaled
+                } else {
+                    scaled.min(total)
+                };
+                let elapsed = spawn_elapsed + start.elapsed().as_secs_f64();
+                let mut p = panel.lock().unwrap_or_else(|e| e.into_inner());
+                render_live_panel(
+                    &mut p,
+                    done,
+                    total,
+                    elapsed,
+                    show_progress,
+                    show_eta,
+                    show_tally,
+                    jupyter,
+                );
+            }
+        });
+        HeartbeatGuard {
+            stop: guard_stop,
+            handle: Some(handle),
+        }
+    }
+}
+
+impl HeartbeatGuard {
+    /// No heartbeat: nothing to stop.
+    fn idle() -> Self {
+        Self {
+            stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            handle: None,
+        }
+    }
+}
+
+/// Each tally's aggregate moments and score distribution over this rank's
+/// workers.
+fn rank_aggregates(
+    welford_workers: &[WelfordSlot],
+    n_tallies: usize,
+) -> (
+    Vec<yamc_tallies::welford::AggMoments>,
+    Vec<yamc_tallies::welford::ScorePdf>,
+) {
+    let mut local_aggs: Vec<yamc_tallies::welford::AggMoments> = Vec::with_capacity(n_tallies);
+    let mut local_pdfs: Vec<yamc_tallies::welford::ScorePdf> = Vec::with_capacity(n_tallies);
+    for ti in 0..n_tallies {
+        let mut agg = yamc_tallies::welford::AggMoments::ZERO;
+        let mut pdf = yamc_tallies::welford::ScorePdf::default();
+        for w in welford_workers.iter() {
+            let g = w.lock();
+            if let Some(tw) = g.tallies.get(ti) {
+                agg.combine(&tw.agg);
+                pdf.combine(&tw.score_pdf);
+            }
+        }
+        local_aggs.push(agg);
+        local_pdfs.push(pdf);
+    }
+    (local_aggs, local_pdfs)
+}
+
+/// Add this checkpoint to each tally's convergence history, and return the
+/// line that shows it for each tally.
+fn record_checkpoint(
+    tallies: &[&Tally],
+    run_aggs: &[yamc_tallies::welford::AggMoments],
+    tail_slopes: &[f64],
+    elapsed: f64,
+    convergence_history: &mut [Vec<yamc_tallies::ConvergencePoint>],
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (ti, tally) in tallies.iter().enumerate() {
+        let agg = run_aggs[ti];
+        let std = if agg.n >= 2 {
+            let n = agg.n as f64;
+            (agg.m2 / ((n - 1.0) * n)).max(0.0).sqrt()
+        } else {
+            0.0
+        };
+        let rel = if agg.mean.abs() > 0.0 {
+            std / agg.mean.abs()
+        } else {
+            0.0
+        };
+        let vov = agg.variance_of_variance();
+        let fom = if rel > 0.0 && elapsed > 0.0 {
+            1.0 / (rel * rel * elapsed)
+        } else {
+            0.0
+        };
+        let tail_slope = tail_slopes[ti];
+        convergence_history[ti].push(yamc_tallies::ConvergencePoint {
+            n_histories: agg.n,
+            mean: agg.mean,
+            relative_error: rel,
+            variance_of_variance: vov,
+            figure_of_merit: fom,
+            tail_slope,
+            elapsed_secs: elapsed,
+        });
+        // Live convergence line from the freshly-combined
+        // aggregate. Mesh tallies are skipped: their summed-
+        // across-bins mean isn't physically meaningful (users
+        // care about per-voxel error, not a single scalar).
+        if !tally.has_mesh_filter() {
+            let name = tally.name.as_deref().unwrap_or("(unnamed)");
+            lines.push(if rel > 0.0 {
+                format!(
+                    "  {name:<24} {:.4e} ± {std:.2e}   ({:.1}% r.e.)",
+                    agg.mean,
+                    rel * 100.0
+                )
+            } else {
+                format!("  {name:<24} {:.4e}", agg.mean)
+            });
+        }
+    }
+    lines
+}
+
+/// A run with no stop condition: every scored bin of every tally judged at
+/// each checkpoint, until they all pass.
+struct UntilConverged<'a> {
+    level: yamc_tallies::ConvergenceLevel,
+    bins: yamc_tallies::BinConvergence,
+    /// Passing checkpoints in a row.
+    streak: u32,
+    /// The last checkpoint's state and its number of checks, for the progress
+    /// line.
+    state: Option<(yamc_tallies::ConvergenceStatus, usize)>,
+    hard_warned: bool,
+    /// When every scored bin's error first projected as converged.
+    errors_met_at: Option<u64>,
+    /// Whether the run has warned that a check still holds it.
+    held_warned: bool,
+    verbose: &'a crate::options::Verbose,
+    is_root: bool,
+    panel_active: bool,
+}
+
+impl<'a> UntilConverged<'a> {
+    fn new(
+        level: yamc_tallies::ConvergenceLevel,
+        verbose: &'a crate::options::Verbose,
+        is_root: bool,
+        panel_active: bool,
+    ) -> Self {
+        Self {
+            level,
+            bins: yamc_tallies::BinConvergence::new(level),
+            streak: 0,
+            state: None,
+            hard_warned: false,
+            errors_met_at: None,
+            held_warned: false,
+            verbose,
+            is_root,
+            panel_active,
+        }
+    }
+
+    /// A warning worth acting on while the run goes: printed at once with the
+    /// progress, else said with the others at the end.
+    fn say_now(&self, message: String) {
+        if self.verbose.shows_progress() {
+            eprintln!("WARNING: {message}");
+        } else {
+            yamc_nuclide::output::warn(message);
+        }
+    }
+
+    /// Judge the run so far; `true` once it may stop.
+    ///
+    /// Two checkpoints in a row must pass, so a run checked over
+    /// and over does not stop on one chance pass.
+    /// Every scored bin of every tally is judged like a
+    /// single-bin tally, all bins as one Bonferroni family.
+    fn checkpoint(
+        &mut self,
+        welford_workers: &[WelfordSlot],
+        tallies: &[&Tally],
+        elapsed: f64,
+        next_status: &mut f64,
+    ) -> bool {
+        let guards: Vec<_> = welford_workers.iter().map(|w| w.lock()).collect();
+        let done: u64 = guards.iter().map(|g| g.n_histories).sum();
+        let status = self.bins.checkpoint(guards.iter().map(|g| &**g), done);
+        drop(guards);
+        let n_checks = self.level.n_checks();
+        self.streak = if status.converged { self.streak + 1 } else { 0 };
+        self.state = Some((status, n_checks));
+        if self.streak >= 2 {
+            if self.is_root && self.verbose.summary {
+                println!(
+                    "Every scored bin passed the {} statistical checks ({n_checks}) \
+                                     after {done} particles; stopping.",
+                    self.level.name()
+                );
+            }
+            return true;
+        }
+        if self.is_root && !self.panel_active && self.verbose.eta && elapsed >= *next_status {
+            println!(
+                "Progress: {done} particles  elapsed {}{}",
+                format_secs(elapsed),
+                convergence_eta((status, n_checks), done, elapsed)
+            );
+            *next_status = (elapsed * 2.0).max(elapsed + 1.0).min(elapsed + 60.0);
+        }
+        // Warn once when the projection says the run will
+        // take ten times as long again as it has so far.
+        if let (false, Some(needed), Some((ti, bin, rel))) =
+            (self.hard_warned, status.needed, status.worst)
+        {
+            let eta = elapsed * needed.saturating_sub(done) as f64 / done as f64;
+            if self.is_root && elapsed >= 60.0 && eta > 10.0 * elapsed {
+                self.hard_warned = true;
+                let name = tallies[ti].name.as_deref().unwrap_or("(unnamed)");
+                self.say_now(format!(
+                    "slow to converge. Tally '{name}' bin {bin} has a \
+                                     relative error of {:.1}% after {done} particles; at this rate \
+                                     the statistical checks pass in ~{}. Variance reduction \
+                                     (weight windows) speeds this up, or set total_particles, \
+                                     max_runtime or a convergence target to stop sooner.",
+                    rel * 100.0,
+                    format_secs(eta)
+                ));
+            }
+        }
+        // Warn once when every scored bin's error has
+        // converged but a check still holds the run, after
+        // four times the histories that took.
+        if status.needed.is_some_and(|n| n <= done) {
+            self.errors_met_at.get_or_insert(done);
+        }
+        if let (false, Some(met), Some((ti, bin, check))) =
+            (self.held_warned, self.errors_met_at, status.holding)
+            && self.is_root
+            && elapsed >= 60.0
+            && done >= 4 * met
+        {
+            self.held_warned = true;
+            let name = tallies[ti].name.as_deref().unwrap_or("(unnamed)");
+            let what = if self.level.needs_higher_moments() {
+                "relative error and variance of the variance"
+            } else {
+                "relative error"
+            };
+            self.say_now(format!(
+                "every scored bin's {what} reached 0.10 by {met} \
+                                 particles, but after {done} tally '{name}' bin {bin} still \
+                                 does not pass '{check}'. Its scores may hold rare large \
+                                 values the run has not yet outgrown. Variance reduction \
+                                 (weight windows) speeds this up, or set total_particles, \
+                                 max_runtime or a convergence target to stop sooner."
+            ));
+        }
+        false
+    }
+}
+
+/// Combine the workers' statistics, fold them across ranks and install them on
+/// the tallies, or hand a staged run's back in `dose_out`. Returns the
+/// importances and score origins the run kept.
+fn install_statistics(
+    mpi_ctx: &MpiContext,
+    welford_workers: Vec<WelfordSlot>,
+    tallies: &[&Tally],
+    mut convergence_history: Vec<Vec<yamc_tallies::ConvergencePoint>>,
+    dose_out: Option<&mut Option<crate::shutdown_dose::DoseRun>>,
+    finish_dose: impl Fn(
+        &mut Vec<yamc_tallies::welford::WelfordTallyStats>,
+    ) -> Option<crate::shutdown_dose::DoseRun>,
+) -> (
+    Option<yamc_tallies::importance::ImportanceTally>,
+    Option<yamc_tallies::origins::OriginTally>,
+) {
+    let combined: Option<yamc_tallies::welford::WelfordWorkerState> = welford_workers
+        .into_iter()
+        .map(|m| CachePadded::into_inner(m).into_inner())
+        .reduce(|a, b| a.combine(b));
+    let Some(mut combined) = combined else {
+        return (None, None);
+    };
+    let importance = combined.importance.take().map(|state| state.tally);
+    let score_origins = combined.origins.take().map(|state| state.tally);
+    let mut global_stats = combined.finalize();
+    // A shutdown dose run hands back its folded statistics as
+    // they are: the tallies' own layout is the raw one, not the
+    // folded.
+    // Under MPI the folded statistics fold across ranks as any
+    // tally's do, and the class sums, being sums, add.
+    if let Some(out) = dose_out
+        && let Some(mut run) = finish_dose(&mut global_stats.per_tally)
+    {
+        fold_stats_across_ranks(mpi_ctx, &mut run.per_tally);
+        for sums in &mut run.class_sums {
+            *sums = sum_class_sums(mpi_ctx, std::mem::take(sums));
+        }
+        *out = Some(run);
+    }
+    // Under MPI each rank's Welford state covers only its own
+    // particle range. Gather the per-rank raw (mean, m2, n)
+    // state to root and fold in rank order with the same Chen
+    // combine used for thread reduction. (A moment-space
+    // reduce_sum would be cheaper but reconstructing m2 from
+    // summed squares is catastrophically cancellation-prone, so
+    // the raw state is gathered instead.) Root then broadcasts
+    // the folded state, so every rank installs the same complete
+    // statistics and anything read from the tallies after the
+    // run (the DeGVR passes, for one) agrees across ranks. Every
+    // rank holding the same global result is also why
+    // `combine_results` refuses non-root MPI results: combining
+    // two ranks' results would count the run twice.
+    fold_stats_across_ranks(mpi_ctx, &mut global_stats.per_tally);
+    for (i, tally) in tallies.iter().enumerate() {
+        if let Some(ts) = global_stats.per_tally.get(i) {
+            tally.install_finalized(ts.clone());
+        }
+        tally.install_convergence_history(std::mem::take(&mut convergence_history[i]));
+    }
+    (importance, score_origins)
 }
 
 #[cfg(test)]
