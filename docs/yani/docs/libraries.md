@@ -177,17 +177,23 @@ runs read it from the cache.
 
 The neutron counts are from each library's current release (`2026-11-13`,
 and `2026-11-14` for TENDL-2025 and `2026-11-15` for TENDL-2017); the other
-columns were counted from release `2026-10-12.1`. `--` means the release does
-not publish the category, rather than publishing an empty one.
+columns were counted from release `2026-10-12.1`, except the fission yield
+parents and the last four rows, which are from the releases current on
+2026-12-26. `--` means the release does not publish the category, rather than
+publishing an empty one.
 
-| library | neutron | reaction edges | branching channels | decay nuclides | covariance |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| [`endf-b8.1`][cite-endf-b8.1] | 557 | 12,444 | 917 | 3,820 | 48% |
-| [`jeff-4.0`][cite-jeff-4.0] | 593 | 81,045 | 8,362 | 3,851 | 99% |
-| [`jendl-5.0`][cite-jendl-5.0] | 795 | 145,117 | 5,397 | 4,070 | 13% |
-| [`fendl-3.2d`][cite-fendl-3.2d] | 192 | 27,814 | 652 | -- | 35% |
-| [`tendl-2025`][cite-tendl-2025] | 2,848 | 415,154 | 40,934 | -- | 100% |
-| [`tendl-2017`][cite-tendl-2017] | 2,801 | 417,434 | 41,185 | -- | 100% |
+| library | neutron | reaction edges | branching channels | decay nuclides | fission yield parents | covariance |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [`endf-b8.1`][cite-endf-b8.1] | 557 | 12,444 | 917 | 3,820 | 31 | 48% |
+| [`jeff-4.0`][cite-jeff-4.0] | 593 | 81,045 | 8,362 | 3,851 | 19 | 99% |
+| [`jendl-5.0`][cite-jendl-5.0] | 795 | 145,117 | 5,397 | 4,070 | 31 | 13% |
+| [`fendl-3.2d`][cite-fendl-3.2d] | 192 | 27,814 | 652 | -- | -- | 35% |
+| [`tendl-2025`][cite-tendl-2025] | 2,848 | 415,154 | 40,934 | -- | -- | 100% |
+| [`tendl-2017`][cite-tendl-2017] | 2,801 | 417,434 | 41,185 | -- | -- | 100% |
+| [`ukdd-2012`][cite-ukdd-2012] | -- | -- | -- | 3,875 | -- | -- |
+| [`ukdd-2020`][cite-ukdd-2020] | -- | -- | -- | 4,035 | -- | -- |
+| [`ukfy-4.2`][cite-ukfy-4.2] | -- | -- | -- | -- | 223 | -- |
+| [`irdff-ii`][cite-irdff-ii] | -- | -- | 18 | -- | -- | -- |
 
 `neutron` is the number of evaluations, one per nuclide.
 `reaction edges` is how many `(parent, reaction, product)` triples the network
@@ -196,10 +202,11 @@ the isomeric overlay adds more at solve time, 12,817 rather than 12,444 on
 `endf-b8.1`. Most of each count is the residual production of MT=5, the
 `(n,X)` edges described under
 [Weighted, from a solve](usage.md#weighted-from-a-solve): 7,269 of
-ENDF/B-VIII.1's 12,444 and 347,357 of TENDL-2025's 415,154. `covariance` is the
+ENDF/B-VIII.1's 12,444 and 347,357 of TENDL-2025's 415,154. `fission yield parents`
+is how many fissioning nuclides have yields. `covariance` is the
 share of neutron evaluations carrying cross-section covariance.
 
-The spread between the two ends is the thing worth noticing: TENDL carries five
+The spread among the libraries with cross sections is the thing worth noticing: TENDL carries five
 times the evaluations of ENDF/B-VIII.1 and thirty-three times the reaction
 edges, and ENDF/B-VIII.1 carries the decay data that TENDL has none of. That is
 why the usual arrangement is a TENDL `reactions` network with ENDF/B-VIII.1

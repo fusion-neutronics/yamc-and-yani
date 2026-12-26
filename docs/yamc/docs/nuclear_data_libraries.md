@@ -257,26 +257,32 @@ print(summary["name"], summary["mts"])
 The neutron, photoatomic and photonuclear counts are from each library's
 current release (``2026-11-13``, and ``2026-11-14`` for TENDL-2025 and
 ``2026-11-15`` for TENDL-2017); the other columns were counted from release
-``2026-10-12.1``. ``--`` means the release does not publish the category, rather
-than publishing an empty one.
+``2026-10-12.1``, except the fission yield parents and the last four rows, which
+are from the releases current on 2026-12-26. ``--`` means the release does not
+publish the category, rather than publishing an empty one.
 
-| library | neutron | photoatomic elements | photonuclear targets | reaction edges | branching channels | decay nuclides | covariance |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [``endf-b8.1``][cite-endf-b8.1] | 557 | 100 | -- | 12,444 | 917 | 3,820 | 48% |
-| [``jeff-4.0``][cite-jeff-4.0] | 593 | -- | -- | 81,045 | 8,362 | 3,851 | 99% |
-| [``jendl-5.0``][cite-jendl-5.0] | 795 | 100 | -- | 145,117 | 5,397 | 4,070 | 13% |
-| [``fendl-3.2d``][cite-fendl-3.2d] | 192 | 61 | -- | 27,814 | 652 | -- | 35% |
-| [``tendl-2025``][cite-tendl-2025] | 2,848 | -- | 2,850 | 415,154 | 40,934 | -- | 100% |
-| [``tendl-2017``][cite-tendl-2017] | 2,801 | -- | 2,809 | 417,434 | 41,185 | -- | 100% |
+| library | neutron | photoatomic elements | photonuclear targets | reaction edges | branching channels | decay nuclides | fission yield parents | covariance |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [``endf-b8.1``][cite-endf-b8.1] | 557 | 100 | -- | 12,444 | 917 | 3,820 | 31 | 48% |
+| [``jeff-4.0``][cite-jeff-4.0] | 593 | -- | -- | 81,045 | 8,362 | 3,851 | 19 | 99% |
+| [``jendl-5.0``][cite-jendl-5.0] | 795 | 100 | -- | 145,117 | 5,397 | 4,070 | 31 | 13% |
+| [``fendl-3.2d``][cite-fendl-3.2d] | 192 | 61 | -- | 27,814 | 652 | -- | -- | 35% |
+| [``tendl-2025``][cite-tendl-2025] | 2,848 | -- | 2,850 | 415,154 | 40,934 | -- | -- | 100% |
+| [``tendl-2017``][cite-tendl-2017] | 2,801 | -- | 2,809 | 417,434 | 41,185 | -- | -- | 100% |
+| [``ukdd-2012``][cite-ukdd-2012] | -- | -- | -- | -- | -- | 3,875 | -- | -- |
+| [``ukdd-2020``][cite-ukdd-2020] | -- | -- | -- | -- | -- | 4,035 | -- | -- |
+| [``ukfy-4.2``][cite-ukfy-4.2] | -- | -- | -- | -- | -- | -- | 223 | -- |
+| [``irdff-ii``][cite-irdff-ii] | -- | -- | -- | -- | 18 | -- | -- | -- |
 
 ``neutron`` and ``photoatomic elements`` are evaluations, one per nuclide and one per element.
 ``reaction edges`` is how many ``(parent, reaction, product)`` triples the network
 holds, which is what decides whether a product is reachable at all. Most of them
 are the products of ``(n,X)`` (MT=5), its residuals and light particles, one
-triple each. ``covariance`` is the share of neutron evaluations carrying
+triple each. ``fission yield parents`` is how many fissioning nuclides have
+yields. ``covariance`` is the share of neutron evaluations carrying
 cross-section covariance.
 
-The two ends of the table differ widely. TENDL carries five times the
+The libraries with cross sections differ widely in size. TENDL carries five times the
 evaluations of ENDF/B-VIII.1 and over thirty times the reaction edges, and has none
 of the decay data. That is why a TENDL ``reactions`` network with
 ENDF/B-VIII.1 ``decay`` and ``fission_yields`` beside it is the usual arrangement.
