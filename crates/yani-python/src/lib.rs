@@ -34,6 +34,7 @@ pub mod args;
 pub mod build_identity;
 pub mod config;
 pub mod contributors;
+#[cfg(not(target_os = "emscripten"))]
 pub mod convert;
 pub mod data_uncertainty;
 pub mod distribution;
@@ -125,19 +126,24 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
     )?)?;
 
     // Nuclear-data configuration: which library, and which chain subsections.
-    m.add_function(wrap_pyfunction!(convert::convert_transmutation, m)?)?;
-    m.add_function(wrap_pyfunction!(convert::convert_branching, m)?)?;
-    m.add_function(wrap_pyfunction!(convert::radionuclide_production, m)?)?;
-    m.add_function(wrap_pyfunction!(convert::convert_neutron_xs, m)?)?;
-    m.add_function(wrap_pyfunction!(convert::convert_neutron_transport, m)?)?;
-    m.add_function(wrap_pyfunction!(convert::convert_photon, m)?)?;
-    m.add_function(wrap_pyfunction!(convert::convert_photonuclear, m)?)?;
-    // Outside the `transport` gate with the converters: reading a written
-    // directory back through the real loader is the gate on a conversion, and
-    // both wheels convert.
+    // The converters read evaluated files and write a library, which is work
+    // for a native install: the Pyodide build leaves them out, since every
+    // visitor to a page downloads the whole wheel.
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        m.add_function(wrap_pyfunction!(convert::convert_transmutation, m)?)?;
+        m.add_function(wrap_pyfunction!(convert::convert_branching, m)?)?;
+        m.add_function(wrap_pyfunction!(convert::radionuclide_production, m)?)?;
+        m.add_function(wrap_pyfunction!(convert::convert_neutron_xs, m)?)?;
+        m.add_function(wrap_pyfunction!(convert::convert_neutron_transport, m)?)?;
+        m.add_function(wrap_pyfunction!(convert::convert_photon, m)?)?;
+        m.add_function(wrap_pyfunction!(convert::convert_photonuclear, m)?)?;
+        m.add_function(wrap_pyfunction!(read::read_photonuclear_from_arrow, m)?)?;
+    }
+    // Outside the `transport` gate: reading a written directory back through the
+    // real loader is the gate on a conversion, and both wheels convert.
     m.add_function(wrap_pyfunction!(read::read_nuclide_from_arrow, m)?)?;
     m.add_function(wrap_pyfunction!(read::read_element_from_arrow, m)?)?;
-    m.add_function(wrap_pyfunction!(read::read_photonuclear_from_arrow, m)?)?;
     m.add_function(wrap_pyfunction!(config::cache_dir, m)?)?;
     m.add_function(wrap_pyfunction!(library::verify_library, m)?)?;
     m.add_function(wrap_pyfunction!(
@@ -378,6 +384,7 @@ mod _core {
     };
     #[pymodule_export]
     use crate::contributors::largest_contributors;
+    #[cfg(not(target_os = "emscripten"))]
     #[pymodule_export]
     use crate::convert::{
         convert_branching, convert_neutron_transport, convert_neutron_xs, convert_photon,
@@ -406,10 +413,11 @@ mod _core {
     };
     #[pymodule_export]
     use crate::processing::PyProcessing;
+    #[cfg(not(target_os = "emscripten"))]
     #[pymodule_export]
-    use crate::read::{
-        read_element_from_arrow, read_nuclide_from_arrow, read_photonuclear_from_arrow,
-    };
+    use crate::read::read_photonuclear_from_arrow;
+    #[pymodule_export]
+    use crate::read::{read_element_from_arrow, read_nuclide_from_arrow};
     #[pymodule_export]
     use crate::transmutation_results::{PyEstimate, PyLineEstimate, PyTransmutationResults};
     #[pymodule_export]
