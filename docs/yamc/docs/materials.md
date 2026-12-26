@@ -274,7 +274,7 @@ yamc.materials.pnnl.search("concrete")   # -> ['Concrete [Los Alamos (MCNP) Mix]
 yamc.materials.pnnl.names()              # -> all 410 names
 len(yamc.materials.pnnl)                 # -> 410
 "Steel, Stainless 304" in yamc.materials.pnnl
-yamc.materials.collections()             # -> ['pnnl']
+yamc.materials.collections()             # -> ['pnnl', 'fusion']
 ```
 
 An unrecognised name raises ``KeyError`` and suggests near matches.
@@ -604,7 +604,7 @@ The transmutation network is assembled from the configured per-subsection source
 #### Clearance
 
 A transmuted material can be checked against the regulatory clearance,
-exemption and disposal limits directly, from yamc 0.14.0.
+exemption and disposal limits directly.
 ``clearance_index()`` divides each radionuclide's activity by its limit in a set
 and sums the ratios; the material meets the limits when the sum is below the
 set's threshold, normally 1. The sets cover the UK (EPR 2016, IRR 2017, and

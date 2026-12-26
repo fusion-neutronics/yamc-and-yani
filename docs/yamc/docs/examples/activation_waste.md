@@ -193,7 +193,7 @@ shield:
 - **The steels do not cool to low level waste in any useful time.** Fe55
   (2.7 years) holds the first wall's activity up for decades, and behind it is
   Mn53 (3.7 million years), made from Fe54 by (n,d) and (n,np): about
-  20,000 Bq/g after a century, against the UK low level limit of 12 Bq/g. The shield is held up by Ni63 (101
+  20,000 Bq/g after a century, against the UK low level limit of 12,000 Bq/g. The shield is held up by Ni63 (101
   years) and, longer still, Ni59, from the nickel in SS316.
 - **Clearance out of regulation is out of reach for all three.** Each part
   stays above the EPR16 out-of-scope limits for more than 100,000 years: the

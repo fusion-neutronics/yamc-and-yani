@@ -608,7 +608,7 @@ draws differ from those of a run without `displacement_damage`.
 ### Clearance and disposal limits
 
 A material can also be checked against the regulatory clearance, exemption and
-disposal limits directly, from yani 0.19.0. `clearance_index()` divides
+disposal limits directly. `clearance_index()` divides
 each radionuclide's activity by its limit in a set and sums the ratios; the
 material meets the limits when the sum is below the set's threshold, normally 1.
 The sets cover the UK (EPR 2016, IRR 2017, and the LLW and VLLW waste
@@ -1429,7 +1429,7 @@ release's files, as its manifest lists them, such as
 `"yani-python 0.29.0 (core 1db838a3...)"`. Each entry names the wheel that did
 the converting, so data a yamc converter wrote reads `"yamc-python ..."`, and
 the version is `unknown` when that wheel's distribution metadata was not
-installed. It is empty for a release published before manifests listed them.
+installed.
 
 Every setting also accepts a **path** to a local converted directory instead of
 a keyword:
@@ -1496,11 +1496,11 @@ pprint.pprint(report, sort_dicts=False)
 
 ```text
 {'keyword': 'irdff-ii',
- 'release': '2026-10-12.1',
+ 'release': '2026-12-24',
  'format_version': 3,
- 'manifest_sha256': '547003e2d63c167978be82915986206c581af7373c6f71ca0bb78732a1e182c5',
- 'file_count': 3,
- 'total_bytes': 6508798,
+ 'manifest_sha256': '3c0154afe2df139f3d8e194196625f695f517e4c160f057c5418b0147256fd66',
+ 'file_count': 4,
+ 'total_bytes': 8293472,
  'missing': [],
  'changed': [],
  'unlisted': [],
@@ -1566,16 +1566,16 @@ rather than downloaded:
 
 ```text
 {'keyword': 'irdff-ii',
- 'release': '2026-11-13',
- 'manifest_sha256': '531a37f2c9e526edc404a586bb1159f9edcbd9656dbeed769cf8204570a4a80b',
+ 'release': '2026-12-24',
+ 'manifest_sha256': '3c0154afe2df139f3d8e194196625f695f517e4c160f057c5418b0147256fd66',
  'path': '/data/irdff-ii',
  'parts': ['branching'],
- 'file_count': 3,
- 'total_bytes': 6509599,
+ 'file_count': 4,
+ 'total_bytes': 8293472,
  'downloaded': 0,
  'downloaded_bytes': 0,
- 'copied': 3,
- 'copied_bytes': 6509599,
+ 'copied': 4,
+ 'copied_bytes': 8293472,
  'already_present': 0}
 ```
 

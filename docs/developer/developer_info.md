@@ -52,8 +52,7 @@ The cache is the platform's per-user cache directory with `yamc` appended:
 (`yamc.cache_dir()` reports it). There is no setting or environment variable
 that moves it. The fixtures keep their own flat layout there
 (`endf-b8.1-<Name>.arrow`), apart from the per-release folders the downloader
-writes, and are fetched from the unversioned layout until the libraries are
-republished in the release layout.
+writes.
 
 The tests find it through `yamc_test_cache` (`crates/yamc-test-cache`) rather
 than resolving it themselves, so every test agrees with production on where the
@@ -444,7 +443,7 @@ levels against the library's decay data), exactly as in a whole build.
 ## Workspace Layout
 
 ```
-core/
+yamc-and-yani/
   crates/
     yamc/           -- Top-level Monte Carlo transport driver (Model,
                        simulate_transport, coupled transmutation, GPU
@@ -497,6 +496,9 @@ core/
     yani-convert/   -- Converts ENDF decay, fission-yield and neutron
                        evaluations into the transmutation Arrow format yani
                        reads
+    yamc-test-cache/
+                    -- Finds the cached nuclear-data fixtures the test
+                       suites read
     no-stub-gen/    -- No-op stub attributes, for builds that write no .pyi files
     yani-python/    -- pyo3 bindings for the transmutation stack
                        (materials, nuclides, chains, schedules,

@@ -18,8 +18,9 @@ pip install yani matplotlib
 
 ## The spectrum, the steel and the two schedules
 
-The first-wall spectrum and the Eurofer97 are those of the
-[gas production example](first_wall_gas_production.md). For a real machine
+The first-wall spectrum is that of the
+[gas production example](first_wall_gas_production.md), and the steel is
+Eurofer97 by mass with assumed impurities. For a real machine
 the spectrum comes from a transport calculation, which
 [yamc](https://fusion-energy.github.io/yamc-and-yani/yamc/) does with its
 [flux spectrum tally](https://fusion-energy.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).

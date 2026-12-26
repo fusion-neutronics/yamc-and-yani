@@ -412,8 +412,9 @@ $(\bar\nu_p + \bar\nu_d)/\bar\nu_p$ to include delayed fission photons.
 
 ## Variance reduction
 
-The default is fully analog. Two methods can be switched on. Survival biasing
-runs on the CPU and the GPU, and weight windows on the CPU only.
+The default is fully analog. Two methods can be switched on, survival
+biasing and weight windows, on the CPU and the GPU (see what the
+[GPU leaves out](weight_windows.md#on-the-gpu)).
 
 ### Survival biasing
 

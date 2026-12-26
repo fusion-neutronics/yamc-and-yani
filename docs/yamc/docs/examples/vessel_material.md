@@ -2,7 +2,7 @@
 
 The first wall of a power plant stays above the low level waste limit
 whatever steel it is made of (see the [activation example](activation_waste.md)).
-The vacuum vessel sits behind the blanket and shield, in a flux a thousand
+The vacuum vessel sits behind the blanket and shield, in a flux ten thousand
 times lower, for the life of the plant. There the choice of alloy can decide
 whether it is low level waste when the plant closes. Which of the candidate
 alloys in yamc's fusion materials collection gets there, after how long, and
@@ -18,9 +18,10 @@ plant lifetime, and contact dose and clearance
 Four alloys from ``yamc.materials.fusion``: the reduced-activation ferritic
 martensitic steels Eurofer97 and F82H, the ITER vessel's 316L(N)-IG, and the
 vanadium alloy V-4Cr-4Ti. What decides a waste class is mostly the
-impurities, and the collection's entries are not alike there: ``entry(name)["source"]``
-says Eurofer97 and 316L(N)-IG carry their specified impurity maxima, while
-the F82H and V-4Cr-4Ti entries are analyses of their alloying elements alone.
+impurities, so three of them are the collection's ``-with-impurities``
+entries: ``entry(name)["source"]`` says the two steels carry their specified
+impurity maxima, and the vanadium alloy the analysis of one heat. The
+collection has no impurity analysis for F82H.
 
 ```python
 import matplotlib.pyplot as plt
@@ -33,50 +34,44 @@ yamc.transmutation_decay_data = "endf-b8.1"
 yamc.transmutation_reactions = "endf-b8.1"
 yamc.transmutation_fission_yields = "endf-b8.1"
 
-names = ["Eurofer97", "F82H", "316L(N)-IG", "V-4Cr-4Ti"]
-for name in names:
-    print(f"{name:>11}: {yamc.materials.fusion.entry(name)['source']}")
+fusion = yamc.materials.fusion
+entries = {
+    "Eurofer97": "Eurofer97-with-impurities",
+    "F82H": "F82H",
+    "316L(N)-IG": "316L(N)-IG-with-impurities",
+    "V-4Cr-4Ti": "V-4Cr-4Ti-with-impurities",
+}
+for name, key in entries.items():
+    print(f"{name:>10}: {fusion.entry(key)['source']}")
 ```
 
 ```text
-  Eurofer97: F4E-2008-GRT-010 technical specification: target values for C, Mn, Cr, Ta, W and N, mid-range V (0.15-0.25 wt%), maxima for every impurity; density at room temperature
-       F82H: IEA heat 9741 analysis of the alloying elements; no impurity analysis is bundled
- 316L(N)-IG: ITER grade 316L(N): mid-range of the specified alloying ranges, maxima for the impurities (Co 0.05, Nb 0.01, Ta 0.01 wt%)
-  V-4Cr-4Ti: NIFS-HEAT-2 analysis of Cr, Ti, C, N and O; no metallic impurity analysis is bundled
+ Eurofer97: F4E-2008-GRT-010 technical specification: target values for C, Mn, Cr, Ta, W and N, mid-range V (0.15-0.25 wt%), maxima for every impurity; density at room temperature
+      F82H: IEA heat 9741 analysis of the alloying elements; no impurity analysis is bundled
+316L(N)-IG: ITER grade 316L(N): mid-range of the specified alloying ranges, maxima for the impurities (Co 0.05, Nb 0.01, Ta 0.01 wt%; Cu, Ti, P, S and B)
+ V-4Cr-4Ti: NIFS-HEAT-2: Cr and Ti analysis, impurities (wppm) as tabulated for the activation analysis of "Activation analysis for the reference low-activation vanadium alloy NIFS-HEAT-2", Nucl. Mater. Energy (2020), https://www.sciencedirect.com/science/article/pii/S2352179120300582
 ```
 
-Compared as they are, an alloy with no impurities would win by default. So
-F82H and V-4Cr-4Ti are given Eurofer97's specified impurity maxima for every
-element they don't already have, taken from their main element (iron or
-vanadium), and the four are compared on equal terms:
+Compared as it is, a steel with no impurities would win by default. So F82H is
+given Eurofer97's specified maxima for every impurity it does not already
+have, taken from its iron:
 
 ```python
-eurofer = yamc.materials.fusion.entry("Eurofer97")["composition"]
-impurities = {element: fraction for element, fraction in eurofer.items() if fraction <= 1e-4}
-
-
-def with_impurities(name, main):
-    entry = yamc.materials.fusion.entry(name)
-    composition = dict(entry["composition"])
-    added = {element: f for element, f in impurities.items() if element not in composition}
-    composition[main] -= sum(added.values())
-    composition.update(added)
-    return yamc.Material(
-        composition=composition, density=entry["density"], fraction_type="mass", name=name
-    )
-
-
-alloys = {
-    "Eurofer97": yamc.materials.fusion.material("Eurofer97"),
-    "F82H": with_impurities("F82H", "Fe"),
-    "316L(N)-IG": yamc.materials.fusion.material("316L(N)-IG"),
-    "V-4Cr-4Ti": with_impurities("V-4Cr-4Ti", "V"),
-}
-print("impurities added where missing:", ", ".join(f"{e} {f * 1e6:.0f} wppm" for e, f in impurities.items()))
+alloys = {name: fusion.material(key, name=name) for name, key in entries.items()}
+f82h, eurofer = (fusion.entry(entries[name])["composition"] for name in ("F82H", "Eurofer97"))
+targets = fusion.entry("Eurofer97")["composition"]
+added = {element: f for element, f in eurofer.items() if element not in targets and element not in f82h}
+alloys["F82H"] = yamc.Material(
+    composition={**f82h, **added, "Fe": f82h["Fe"] - sum(added.values())},
+    density=fusion.entry("F82H")["density"],
+    fraction_type="mass",
+    name="F82H",
+)
+print("added to F82H:", ", ".join(f"{e} {f * 1e6:.0f} wppm" for e, f in added.items()))
 ```
 
 ```text
-impurities added where missing: O 100 wppm, Al 100 wppm, Ni 100 wppm, Cu 100 wppm, Co 100 wppm, P 50 wppm, S 50 wppm, Mo 50 wppm, Nb 50 wppm, B 20 wppm
+added to F82H: O 100 wppm, Al 100 wppm, Ti 200 wppm, Ni 100 wppm, Cu 100 wppm, Co 100 wppm, P 50 wppm, S 50 wppm, Mo 50 wppm, Nb 50 wppm, B 20 wppm
 ```
 
 ## The vessel's spectrum
@@ -140,7 +135,7 @@ years_cooled = (times - times[0]) / (365.25 * 24 * 3600)
 
 ```python
 fig, ax = plt.subplots(figsize=(8, 4.5), layout="constrained")
-for name in names:
+for name in alloys:
     states = cooled["vessel", name]
     ax.loglog(years_cooled[1:], [s.contact_dose(units="uSv/h") for s in states[1:]], label=name)
 ax.set_xlabel("years after shutdown")
@@ -155,7 +150,7 @@ def years(t):
 
 for place in ["first wall", "vessel"]:
     print(f"{place}:")
-    for name in names:
+    for name in alloys:
         states = cooled[place, name]
         llw = states[0].time_to_clear("UK_LLW", time_units="a")
         held_by = states[-1].clearance_index("UK_LLW").dominant(2)
@@ -173,15 +168,15 @@ for place in ["first wall", "vessel"]:
 
 ```text
 first wall:
-    Eurofer97: LLW after       never; at 10 years 1.76e+08 uSv/h, 100% Co60; after a century held by Pt193 (6.4e+02), C14 (1.4e+02)
-         F82H: LLW after       never; at 10 years 1.76e+08 uSv/h, 100% Co60; after a century held by Pt193 (1.1e+03), Ni63 (99)
+    Eurofer97: LLW after       never; at 10 years 1.76e+08 uSv/h, 100% Co60; after a century held by Pt193 (6.3e+02), C14 (1.4e+02)
+         F82H: LLW after       never; at 10 years 1.75e+08 uSv/h, 100% Co60; after a century held by Pt193 (1.1e+03), Ni63 (1e+02)
    316L(N)-IG: LLW after       never; at 10 years 1.41e+09 uSv/h, 100% Co60; after a century held by Ni63 (3.9e+04), Nb91 (3.7e+03)
-    V-4Cr-4Ti: LLW after 7.18e+04 years; at 10 years 7.27e+07 uSv/h, 100% Co60; after a century held by Ni63 (99), C14 (40)
+    V-4Cr-4Ti: LLW after 3.47e+04 years; at 10 years 5.74e+05 uSv/h, 100% Co60; after a century held by C14 (58), H3 (39)
 vessel:
-    Eurofer97: LLW after    35 years; at 10 years 9.71e+04 uSv/h, 100% Co60; after a century held by C14 (0.064), Ni63 (0.039)
-         F82H: LLW after  34.5 years; at 10 years 9.66e+04 uSv/h, 100% Co60; after a century held by Ni63 (0.039), Nb94 (0.002)
-   316L(N)-IG: LLW after 1.83e+03 years; at 10 years 5.15e+05 uSv/h, 100% Co60; after a century held by Ni63 (45), Ni59 (0.7)
-    V-4Cr-4Ti: LLW after  31.9 years; at 10 years 1.02e+05 uSv/h, 100% Co60; after a century held by Ni63 (0.039), C14 (0.018)
+    Eurofer97: LLW after    35 years; at 10 years 9.84e+04 uSv/h, 100% Co60; after a century held by C14 (0.064), Ni63 (0.04)
+         F82H: LLW after  34.5 years; at 10 years 9.79e+04 uSv/h, 100% Co60; after a century held by Ni63 (0.04), Nb94 (0.002)
+   316L(N)-IG: LLW after 1.9e+03 years; at 10 years 5.22e+05 uSv/h, 100% Co60; after a century held by Ni63 (45), Ni59 (0.7)
+    V-4Cr-4Ti: LLW after   3.4 years; at 10 years      726 uSv/h, 100% Co60; after a century held by C14 (0.026), Ni63 (0.0026)
 ```
 
 Each nuclide after "held by" is followed by its share of the UK low level
@@ -194,24 +189,23 @@ above the limit.
   low level limit for good, as in the [activation example](activation_waste.md),
   held by Ni63 from their nickel and by long chains through the tungsten
   of the reduced-activation steels (W to Re to Os to Pt193). The vanadium
-  alloy would take 70,000 years.
-- **In the vessel the three low-activation alloys are alike.** With the same
-  impurities, Eurofer97, F82H and V-4Cr-4Ti all reach low level waste 32 to
-  35 years after shutdown, and their dose after a few years is the same,
-  all of it Co60 from 100 wppm of cobalt. 316L(N)-IG, with 12% nickel and
-  five times the cobalt, takes 1,800 years, held by Ni63 (101 years) and
-  Ni59.
-- **The impurities decide it, not the alloy.** Taken straight from the
-  collection, F82H gave a contact dose 2,000 times lower than Eurofer97's
-  at ten years, and V-4Cr-4Ti reached low level waste in under three years.
-  Both came from their entries having no impurities at all.
+  alloy would take 35,000 years.
+- **In the vessel the low-activation alloys all get there.** Eurofer97 and
+  F82H reach low level waste 35 years after shutdown, and their dose at ten
+  years is the same, all of it Co60, mostly from their 100 wppm of cobalt.
+  V-4Cr-4Ti gets there in 3.4 years, with a dose at ten years over a hundred
+  times lower. 316L(N)-IG, with 12% nickel and five times the cobalt, takes
+  1,900 years, held by Ni63 (101 years) and Ni59.
+- **The impurities decide much of it.** The steels carry the most their
+  specification allows, while the vanadium alloy carries what was measured
+  in one heat, with 0.7 wppm of cobalt. Some of its lead is that purity,
+  not the alloy.
 
 ## Conclusion
 
 Any of the reduced-activation alloys makes a vessel that is low level waste
-about 35 years after the plant closes, while the austenitic 316L(N)-IG
-doesn't in any useful time. Between the reduced-activation alloys, the
-difference is the cobalt and nickel the specification allows, so the
-specification is worth tightening more than the alloy is worth changing.
-Compare alloys from the collection only after giving them the same
-impurities: F82H and V-4Cr-4Ti come without any.
+within about 35 years of the plant closing, while the austenitic 316L(N)-IG
+doesn't in any useful time. The steels' cobalt sets both their dose at ten
+years and much of that wait, so a tighter specification, or a measured heat,
+is worth having before comparing alloys. An entry without impurities, such as
+F82H's, makes an alloy look better than it is.

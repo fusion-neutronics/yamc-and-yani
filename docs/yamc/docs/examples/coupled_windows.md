@@ -135,6 +135,4 @@ photons'), and 7 collisions in 10 found none and ran analog there.
 - **Energy groups hold up on a short generation.** A group's windows come from
   its flux extrapolated to full density, and where few histories reach a group
   that is noise raised to a high power, so there it takes the windows of one
-  group instead. Before it did, this run split nearly every history to the
-  split budget, and the photon figure of merit fell eighteenfold below
-  analog's.
+  group instead.

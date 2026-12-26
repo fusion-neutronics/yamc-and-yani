@@ -57,7 +57,7 @@ assert flux_tally in results
 assert "flux" in results
 ```
 
-A ``TallyResult`` exposes ``mean``, ``standard_deviation``, ``relative_error``, ``variance``, ``shape``, ``dim_labels``, and ``to_numpy()``, plus a set of statistical-reliability metrics and a PASS/FAIL verdict that print whenever you display a result (see [Statistical reliability](results.md#statistical-reliability) and [Results](results.md) below).
+A ``TallyResult`` exposes ``mean``, ``standard_deviation``, ``relative_error``, ``variance``, ``shape``, ``dim_labels``, and ``to_numpy()``, plus a set of statistical-reliability metrics and a PASS/FAIL verdict that print whenever you display a result (see [Statistical reliability](results.md#statistical-reliability) and [Results](results.md)).
 
 ### Running until converged
 

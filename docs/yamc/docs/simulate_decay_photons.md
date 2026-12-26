@@ -178,7 +178,7 @@ dose.data_uncertainty_info     # samples, sources, not_perturbed, half_lives_per
   the neutrons through the transport, and on each decay photon from the
   reaction that made its emitter. Each replica's dose is time corrected with
   that replica's half-lives and photon normalisations, as above.
-- **R2S** solves each region's inventory per replica as ``Model.transmute``
+- **R2S** solves each region's inventory per replica as ``Model.simulate_transmutation``
   does, so it draws what that draws (cross sections, flux spectrum,
   half-lives, branching, yields), and each decay photon carries its emission
   rate in every replica over the nominal one through the photon transport.

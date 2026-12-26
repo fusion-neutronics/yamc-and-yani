@@ -23,7 +23,7 @@ are in cm throughout, including in the heat solve.
 
 ## Installing
 
-yamc with its CAD extra, and FEniCSx with PETSc. FEniCSx is not on PyPI yet;
+yamc with CadQuery, and FEniCSx with PETSc. FEniCSx is not on PyPI yet;
 [these wheels](https://github.com/shimwell/wheels) install it with pip on
 Linux, for Python 3.12 or newer and glibc 2.34 or newer (Ubuntu 22.04 on):
 
