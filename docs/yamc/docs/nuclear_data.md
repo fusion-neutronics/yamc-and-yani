@@ -5,7 +5,7 @@
 
     Used in: [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md), [What TBR does my blanket give?](examples/tbr_sweep.md).
 
-### Config the nuclear data
+### Configuring the nuclear data
 
 This minimal example uses a single nuclear data library for every nuclide's
 neutron data and every element's photon data. Other configurations are covered
@@ -37,51 +37,37 @@ libraries by particle and by subsection.
 | ``neutron_cross_section_data`` | neutron cross sections per nuclide, and the thermal scattering tables that go with them | reaction rates in neutron transport and transmutation | no default library; set it or provide explicit material data |
 | ``photon_cross_section_data`` | photoatomic photon data per element | photon interactions in photon transport | no default library; set it or provide explicit material data |
 | ``transmutation_reactions`` | which reaction on which nuclide gives which product, and its Q | which activation products exist to be made | no default: a calculation that reads it is refused |
-| ``transmutation_decay_data`` | half-lives, decay modes, mean decay energies, decay photon lines | how the inventory decays, and the photon source a shutdown dose rate transports | no default: a calculation that reads it is refused |
+| ``transmutation_decay_data`` | half-lives, decay modes, mean decay energies, decay photon lines | how the inventory decays, and the source decay photon transport uses | no default: a calculation that reads it is refused |
 | ``transmutation_fission_yields`` | fission product yields | what a fission makes | no default: a calculation that reads it is refused; an irradiation reads it only when a material holds an actinide (Z of 90 or more) |
 | ``transmutation_branch_ratios`` | isomeric branching against incident energy | which product is left in a metastable state | no overlay: every product lands in its ground state, and a run warns where one has an isomer |
 
-Only ``transmutation_branch_ratios`` has a default. The other five name the
-data a calculation reads, so nothing is downloaded from a library you did not
-choose: a calculation that needs a setting you have left unset is refused before
-it starts, with a message naming each unset setting and the line to copy. Every
-transmutation and shutdown-dose example on these pages sets what it reads.
-Which transmutation settings a calculation reads is listed under
-[Transmutation data](#transmutation-data).
+Nothing is downloaded from a library you did not choose: a calculation that needs
+a setting you have left unset is refused before it starts, with a message naming
+each unset setting and the line to copy, and no other library is substituted.
+Which settings each calculation reads:
 
-``neutron_cross_section_data`` and ``transmutation_reactions`` are the pair most
-often confused. They are not alternatives: the cross sections decide how fast each
-reaction runs, and the reactions network, which holds no cross sections, decides
-which reactions and products exist. See
-[The two that both say reactions](#the-two-that-both-say-reactions).
+| calculation | cross sections | transmutation settings |
+| --- | --- | --- |
+| neutron transport | neutron | none |
+| transport from a ``PhotonSource`` | photon | none |
+| coupled neutron-photon transport (``transport_secondary_photons=True``) | both | none |
+| N1S decay photon transport (``use_decay_photons=True``) | both | decay data, reactions |
+| an irradiation: ``Material.transmute()``, ``yamc.transmute()`` and ``Model.simulate_transmutation()`` | neutron | decay data, reactions, and fission yields when a material holds an actinide |
+| ``Model.radionuclides()`` and ``PulseSchedule.time_correct_tally`` | none | decay data, reactions |
+| activity, decay heat, decay photon lines and contact dose, and a schedule that only cools | none | decay data |
 
 #### Neutron and photon cross sections
 
 ``neutron_cross_section_data`` and ``photon_cross_section_data`` are
-independent. Both start unset, and setting one never sets, reads or changes the
-other, so each particle's data comes from the library you name for it. Each
-takes a library keyword, a local directory, or a dict: keyed by nuclide
-(``"Fe56"``) for neutrons and by element (``"Fe"``) for photons. Assigning a
-value replaces that particle's whole selection, and ``None`` or an empty dict
-clears it. What a calculation reads:
-
-| calculation | cross-section settings it reads |
-| --- | --- |
-| neutron transport | ``neutron_cross_section_data`` |
-| transport from a ``PhotonSource`` | ``photon_cross_section_data`` |
-| coupled neutron-photon transport (``transport_secondary_photons=True``) | both |
-| a N1S shutdown dose run (``use_decay_photons=True``) | both, plus the decay data and reactions network |
-| an irradiation: ``Material.transmute()``, ``yamc.transmute()`` and ``Model.simulate_transmutation()`` | ``neutron_cross_section_data``, plus the transmutation settings |
-| activity, decay heat, decay photon lines and contact dose, and a schedule that only cools | neither, only ``transmutation_decay_data`` |
+independent: setting one never sets, reads or changes the other. Each takes a
+library keyword, a local directory, or a dict keyed by nuclide (``"Fe56"``) for
+neutrons and by element (``"Fe"``) for photons. Assigning a value replaces that
+particle's whole selection, and ``None`` or an empty dict clears it.
 
 In a coupled run the photons a neutron makes come from the neutron evaluation,
-and ``photon_cross_section_data`` decides how those photons then interact. The
-data are loaded automatically when a calculation needs them, and a calculation
-missing the data it needs is refused before it starts, naming the setting and
-the nuclides or elements without a source; no other library is substituted.
-Explicit per-material sources are available too. See
-[Nuclear data libraries](nuclear_data_libraries.md#photon-data-is-selected-separately)
-for which libraries publish photon data.
+and ``photon_cross_section_data`` decides how those photons then interact. Not
+every library publishes photon data: see
+[Photon data is selected separately](nuclear_data_libraries.md#photon-data-is-selected-separately).
 
 #### The two that both say reactions
 
@@ -94,11 +80,7 @@ Swap the library behind ``transmutation_reactions`` and products appear or
 disappear; swap the one behind ``neutron_cross_section_data`` and the same products
 arrive at different rates.
 
-They also fail differently, which is how to tell them apart in practice. A missing
-``neutron_cross_section_data`` stops a neutron transport, an irradiation or a
-cross-section query before it starts, with an error naming the setting and a
-nuclide it has no data for; a decay-only schedule needs no cross sections and still runs. A
-network pointed at the wrong material is refused before the solve, naming what
+A network pointed at the wrong material is refused before the solve, naming what
 the material holds against what the network drives.
 
 ### Nuclide properties and cross sections
@@ -118,9 +100,16 @@ print(nuclide.reaction_mts)            # [1, 2, 3, 4, 27, 32, ..., 444, 901]
 
 ``reaction_mts`` loads the nuclide's data on first use, from
 ``yamc.neutron_cross_section_data``, and raises ``ValueError`` when no library
-is configured for it.
+is configured for it. ``yamc.data.reaction_names()`` maps MT numbers to their
+names:
 
-Microscopic cross sections are retrieved by reaction name or MT number. Each call returns ``(xs_values, energy_grid)``. Different reactions may have different energy grids.
+```python
+names = yamc.data.reaction_names()
+print({mt: names.get(mt) for mt in nuclide.reaction_mts})
+# {1: '(n,total)', 2: '(n,elastic)', ..., 105: '(n,t)', ...}
+```
+
+Microscopic cross sections are retrieved by reaction name or MT number. Each call returns ``(energy, cross_section)``, in eV and barns. Different reactions may have different energy grids.
 
 ```python
 energy, xs_total = nuclide.microscopic_cross_section(reaction=1, temperature="294")           # total
@@ -202,8 +191,8 @@ nuclides = yamc.data.element_nuclides()
 print(nuclides["Li"])  # ["Li6", "Li7"]
 ```
 
-The abundances are the IUPAC TICE 2013 isotopic compositions (Meija et al.,
-Pure Appl. Chem. 88 (2016) 293, doi:10.1515/pac-2015-0503). Each value is the
+The abundances are the [IUPAC TICE 2013](https://doi.org/10.1515/pac-2015-0503)
+isotopic compositions (Meija et al., Pure Appl. Chem. 88 (2016) 293). Each value is the
 column 9 representative isotopic composition. The 12 elements that TICE gives
 as an interval rather than a value (H, Li, B, C, N, O, Mg, Si, S, Cl, Br, Tl)
 use the column 6 best measurement instead, and mononuclidic elements are 1.
@@ -249,12 +238,10 @@ raising, because ENDF libraries really do ship a neutron material (JENDL is one)
 and a caller walking a sublibrary will meet it. ``atomic_number`` is case
 sensitive and takes the symbol alone: ``"fe"`` and ``"iron"`` are both refused.
 
-Element and reaction labels are available for building tables and selectors:
+Element names are available for building tables and selectors:
 
 ```python
 print(yamc.data.element_names()["Fe"])
-print(yamc.data.reaction_names()[102])
-print(yamc.cache_dir())
 ```
 
 ### Photon attenuation and converted-data inspection
@@ -297,23 +284,10 @@ yamc.neutron_cross_section_data = "fendl-3.2d"
 yamc.photon_cross_section_data = "endf-b8.1"
 ```
 
-There are six recognized keywords: [``endf-b8.1``][cite-endf-b8.1], [``jeff-4.0``][cite-jeff-4.0], [``jendl-5.0``][cite-jendl-5.0],
-[``tendl-2025``][cite-tendl-2025], [``tendl-2017``][cite-tendl-2017] and [``fendl-3.2d``][cite-fendl-3.2d].
-[Nuclear data libraries](nuclear_data_libraries.md) has what each one publishes,
-how big each one is, which can serve as a photon source, and
+[Nuclear data libraries](nuclear_data_libraries.md) lists the keywords, what each
+one publishes and
 [what to cite](nuclear_data_libraries.md#cite-the-nuclear-data-you-use) when you
-use it: each library's evaluators ask to be cited wherever their data is used.
-
-TENDL has no decay or fission-yield evaluations. Take ``decay``/``fission_yields``
-from a library that has them while sourcing ``reactions`` and/or ``branching``
-from TENDL: a complete library, or UKAEA's ``ukdd-2012``, ``ukdd-2020`` and
-``ukfy-4.2``, which publish decay data or fission yields and nothing else (see
-[UKAEA decay data and UKFY fission yields](nuclear_data_libraries.md#ukaea-decay-data-and-ukfy-fission-yields)). TENDL publishes no photoatomic data, so for coupled neutron/photon
-transport set ``photon_cross_section_data`` to a library that does. TENDL also
-publishes
-[photonuclear evaluated data](nuclear_data_libraries.md#tendl-photonuclear-data),
-which does not replace photoatomic transport data. Pointing a transmutation part
-at a library that does not provide it still fails immediately.
+use it.
 
 A keyword resolves, once per process, to the library's current published
 release: a dated folder such as ``2026-10-10.1`` with a manifest that lists every
@@ -324,11 +298,15 @@ range against its own hash), and only then kept. A file that does not match is
 refused with an error naming it. A load of many nuclides downloads them in
 concurrent batches and prints a ``Downloaded k of N nuclides`` counter.
 
-Which release is current is asked at most once an hour. The answer is kept in
-the cache beside the release folders (``latest.<hour>.json``) and reused by
-every run that starts in the same clock hour, so a run whose files are all in
-the cache starts without contacting the server at all. A newly published
-release is therefore picked up by the first run of the next hour.
+Which release is current is asked at most once an hour, so a run whose files are
+all in the cache usually starts without contacting the server at all. When a
+newer release is published, the first run of the next hour downloads what it
+needs from it, says so once, and leaves the older folder in place; every file one
+run reads from a library comes from a single release. Without a connection, yamc
+uses the newest cached release that already holds every file the run needs and
+says which; only a file missing from the cache is then an error. To have every
+file in the cache before going without one, see
+[Downloading a whole library](#downloading-a-whole-library).
 
 The cache is a ``yamc`` folder in the platform's per-user cache directory, and
 ``yamc.cache_dir()`` returns it:
@@ -348,16 +326,10 @@ Each release has its own folder, laid out as the published tree:
 <cache dir>/<keyword>/<release>/transmutation/<subsection>.arrow/...
 ```
 
-No setting or environment variable moves the cache (``YAMC_CACHE_DIR`` is gone).
 To read data from somewhere else, point the setting at a local directory, as
-below, which bypasses the cache. When a newer release is published, the first
-run of the next hour downloads what it needs from it, says so once, and leaves
-the older folder in place; every file one run reads from a library comes from a single release.
-Without a connection, yamc uses the newest cached release that already holds
-every file the run needs and says which; only a file missing from the cache is
-then an error. To have every file in the cache before going without one, see
-[Downloading a whole library](#downloading-a-whole-library). Results record the
-release of each library they used:
+below, which bypasses the cache.
+
+Results record the release of each library they used:
 ``TransportResults.runs[i]["data_releases"]`` and
 ``TransmutationResults.data_releases``, each mapping a keyword to its
 ``release``, ``manifest_sha256``, ``format_version``, ``offline`` and
@@ -387,11 +359,7 @@ part from ``transmutation/<part>.arrow/``:
 
 <!-- doctest: skip -->
 ```python
-yamc.neutron_cross_section_data = "/data/endf-b8.1"
-yamc.photon_cross_section_data = "/data/endf-b8.1"
-yamc.transmutation_decay_data = "/data/endf-b8.1"
-yamc.transmutation_reactions = "/data/endf-b8.1"
-yamc.transmutation_fission_yields = "/data/endf-b8.1"
+yamc.nuclear_data = "/data/endf-b8.1"
 ```
 
 A copy of every file a published release's ``manifest.json`` lists, from
@@ -424,11 +392,11 @@ pprint.pprint(report, sort_dicts=False)
 
 ```text
 {'keyword': 'irdff-ii',
- 'release': '2026-10-12.1',
+ 'release': '2026-12-24',
  'format_version': 3,
- 'manifest_sha256': '547003e2d63c167978be82915986206c581af7373c6f71ca0bb78732a1e182c5',
- 'file_count': 3,
- 'total_bytes': 6508798,
+ 'manifest_sha256': '3c0154afe2df139f3d8e194196625f695f517e4c160f057c5418b0147256fd66',
+ 'file_count': 4,
+ 'total_bytes': 8293472,
  'missing': [],
  'changed': [],
  'unlisted': [],
@@ -490,16 +458,16 @@ rather than downloaded:
 
 ```text
 {'keyword': 'irdff-ii',
- 'release': '2026-11-13',
- 'manifest_sha256': '531a37f2c9e526edc404a586bb1159f9edcbd9656dbeed769cf8204570a4a80b',
+ 'release': '2026-12-24',
+ 'manifest_sha256': '3c0154afe2df139f3d8e194196625f695f517e4c160f057c5418b0147256fd66',
  'path': '/data/irdff-ii',
  'parts': ['branching'],
- 'file_count': 3,
- 'total_bytes': 6509599,
+ 'file_count': 4,
+ 'total_bytes': 8293472,
  'downloaded': 0,
  'downloaded_bytes': 0,
- 'copied': 3,
- 'copied_bytes': 6509599,
+ 'copied': 4,
+ 'copied_bytes': 8293472,
  'already_present': 0}
 ```
 
@@ -560,36 +528,23 @@ setting as above:
 report = yamc.generate_library("endf-b8.1", "/data/endf-b8.1")
 print(report["release"], report["file_count"], report["njoy"])
 
-yamc.neutron_cross_section_data = "/data/endf-b8.1"
-yamc.photon_cross_section_data = "/data/endf-b8.1"
-yamc.transmutation_decay_data = "/data/endf-b8.1"
-yamc.transmutation_reactions = "/data/endf-b8.1"
-yamc.transmutation_fission_yields = "/data/endf-b8.1"
-yamc.transmutation_branch_ratios = "/data/endf-b8.1"
+yamc.nuclear_data = "/data/endf-b8.1"
 ```
 
 It downloads each source archive and checks it against the size and sha256 it
-is pinned to, unpacks it, converts every evaluation (neutron data through NJOY
-with every covariance section the evaluation has, photon data with the Compton
+is pinned to, unpacks it, converts every evaluation (neutron data through
+[rustjoy](https://github.com/nuclidahq/rustjoy), a Rust port of NJOY2016 that
+writes the same tapes, with every covariance section the evaluation has, photon data with the Compton
 profile, density effect and bremsstrahlung tabulations, photonuclear data as
 evaluated), builds the transmutation chain, reads every folder back through the
 reader a simulation uses, and writes each particle's ``index.json`` and then the
 manifest.
 
-The libraries are [``"endf-b8.1"``][cite-endf-b8.1], [``"jeff-4.0"``][cite-jeff-4.0], [``"jendl-5.0"``][cite-jendl-5.0],
-[``"tendl-2025"``][cite-tendl-2025], [``"tendl-2017"``][cite-tendl-2017], [``"fendl-3.2d"``][cite-fendl-3.2d], [``"irdff-ii"``][cite-irdff-ii], [``"ukdd-2012"``][cite-ukdd-2012],
-[``"ukdd-2020"``][cite-ukdd-2020] and [``"ukfy-4.2"``][cite-ukfy-4.2]. Each is
-built from its own evaluations only, never with another library's data:
-
-| keyword | particles | transmutation parts |
-| --- | --- | --- |
-| [``endf-b8.1``][cite-endf-b8.1], [``jendl-5.0``][cite-jendl-5.0] | neutron, photon | decay, reactions, fission_yields, branching |
-| [``jeff-4.0``][cite-jeff-4.0] | neutron | decay, reactions, fission_yields, branching |
-| [``tendl-2025``][cite-tendl-2025], [``tendl-2017``][cite-tendl-2017] | neutron, photonuclear | reactions, branching |
-| [``fendl-3.2d``][cite-fendl-3.2d] | neutron, photon | reactions, branching |
-| [``irdff-ii``][cite-irdff-ii] | none | branching |
-| [``ukdd-2012``][cite-ukdd-2012], [``ukdd-2020``][cite-ukdd-2020] | none | decay |
-| [``ukfy-4.2``][cite-ukfy-4.2] | none | fission_yields |
+Each library is built from its own evaluations only, never with another
+library's data. Its parts are those in
+[What each library publishes](nuclear_data_libraries.md#what-each-library-publishes),
+plus ``"photonuclear"`` for TENDL and ``"thermal"`` for ENDF/B-VIII.1, JEFF-4.0
+and JENDL-5.
 
 A library without decay data of its own (TENDL, FENDL, IRDFF-II) writes each
 excited product level of its branching as the evaluation gives it, and a run
@@ -601,7 +556,7 @@ The keyword arguments narrow a build:
 
 <!-- doctest: skip -->
 ```python
-# The transmutation chain alone: no NJOY, minutes.
+# The transmutation chain alone: no rustjoy, minutes.
 yamc.generate_library("endf-b8.1", "/data/endf-b8.1-chain",
                       parts=["decay", "reactions", "fission_yields", "branching"])
 
@@ -610,9 +565,8 @@ yamc.generate_library("endf-b8.1", "/data/endf-b8.1-few",
                       nuclides=["Li6", "Li7", "Fe"], temperatures=[293.6, 600.0])
 ```
 
-- ``parts``: of ``"neutron"``, ``"photon"``, ``"photonuclear"``, ``"decay"``,
-  ``"reactions"``, ``"fission_yields"`` and ``"branching"``; the default is
-  every part the library's release carries.
+- ``parts``: the names ``yamc.download_library`` takes; the default is every part
+  the library's release carries.
 - ``nuclides``: nuclides and element symbols. The chain is always built whole.
 - ``temperatures``: in Kelvin, by default 250, 293.6, 600, 900, 1200 and 2500 K.
   The 0 K grid is always kept.
@@ -621,7 +575,7 @@ yamc.generate_library("endf-b8.1", "/data/endf-b8.1-few",
 Running it again resumes: a folder finished for this release is kept and only
 the rest are converted. The release stamp is the date the build started, kept on
 every resume. No manifest is written unless every evaluation converted (or is
-one NJOY is known not to process, declared with the reason), every folder reads
+one rustjoy is known not to process, declared with the reason), every folder reads
 back and the chain loads; a failed evaluation's reason is kept in
 ``<path>/.build/failed/``, and running again retries only those. The returned
 dict has ``keyword``, ``release``, ``path``, ``parts``, ``converted`` and
@@ -642,10 +596,9 @@ extension compiled from uncommitted changes builds only a partial library (one
 given ``parts``, ``nuclides`` or ``temperatures``), since no commit describes
 what it would write; commit the changes and rebuild to build a whole one.
 
-A full build is long, most of it NJOY: on a 32-core machine about 50 minutes
-for ENDF/B-VIII.1, 9 hours for JENDL-5 and a day or more for each TENDL. NJOY
-is built in ([rustjoy](https://github.com/nuclidahq/rustjoy), a Rust port of
-NJOY2016 that writes the same tapes), so there is nothing to install.
+A full build is long, most of it rustjoy: on a 32-core machine about 50 minutes
+for ENDF/B-VIII.1, 9 hours for JENDL-5 and a day or more for each TENDL.
+rustjoy is built in, so there is nothing to install.
 
 #### Converting single evaluations
 
@@ -654,12 +607,12 @@ your own or a patched evaluation. Each writes the same folders a library holds:
 
 <!-- doctest: skip -->
 ```python
-# Transport data, through NJOY, with the evaluation's covariance sections.
+# Transport data, through rustjoy, with the evaluation's covariance sections.
 yamc.convert_neutron_transport(
     input_path="n-026_Fe_056.endf", output_dir="out/neutron",
     temperatures=[293.6, 600.0], covariance=True)
 
-# Cross sections only, for a rate collapse; from ENDF, or from ACE without NJOY.
+# Cross sections only, for a rate collapse; from ENDF, or from ACE without rustjoy.
 yamc.convert_neutron_xs(
     input_path="n-026_Fe_056.endf", output_dir="out/neutron-xs")
 
@@ -771,25 +724,21 @@ if reaction is not None:    # None where no reaction can be sampled
 
 ### Transmutation data
 
-For transmutation (``Material.transmute()``), coupled transport-transmutation (``Model.simulate_transmutation()``) and shutdown dose rate (N1S), YAMC also needs a transmutation network: the chain of reactions, decays and decay-photon sources used to evolve nuclide inventories.
-
-The network is assembled from four independently sourced parts, each set globally to a library keyword (its subsection's files are downloaded from the library's current release on first use, verified and cached) or a path to a local chain directory:
+Transmutation and decay photon transport also need a transmutation network: the
+chain of reactions, decays and decay photon sources that evolves nuclide
+inventories. It is assembled from four independently sourced parts, each set
+globally to a library keyword or a path to a local chain directory. There is no
+per-call override. Which part each calculation reads is in
+[Nuclear data settings](#nuclear-data-settings).
 
 <!-- doctest: skip -->
 ```python
-# decay / reactions / fission_yields have no default: set each part the
-# calculation reads (keyword or path). Parts may come from different libraries.
+# Parts may come from different libraries. TENDL's reactions network covers far
+# more parent nuclides than endf-b8.1's.
 yamc.transmutation_decay_data     = "endf-b8.1"
-yamc.transmutation_reactions      = "endf-b8.1"
+yamc.transmutation_reactions      = "tendl-2025"
 yamc.transmutation_fission_yields = "endf-b8.1"
-
-# Isomeric branching is a separate overlay part; sourced (when available) from a
-# TENDL release. Unset means no branching overlay is applied.
 yamc.transmutation_branch_ratios  = "tendl-2025"
-
-# The reactions network topology + Q values can also come from a TENDL release,
-# which covers far more parent nuclides than endf-b8.1:
-yamc.transmutation_reactions      = "tendl-2017"
 
 # A value can also be a path to a local chain directory that holds decay/,
 # reactions/ and fission_yields/ subsection subdirectories, or to a whole
@@ -801,8 +750,6 @@ A reactions or fission-yields folder must hold its ``reactions.arrow`` or
 ``fission_yields.arrow``: one without it is refused, naming the folder, rather
 than read as a network with no reactions or no yields. Set the part to ``False``
 (below) to leave it out.
-
-See [Nuclear data libraries](nuclear_data_libraries.md) for which library provides which subsection. Setting a part to a library that does not publish it fails fast with a message listing that library's available subsections.
 
 An irradiation reads the fission yields only when one of its materials holds
 an actinide (Z of 90 or more), the only nuclides that fission, so they need
@@ -818,16 +765,9 @@ yamc.transmutation_fission_yields = False  # nothing here fissions
 
 ``False`` is not the same as leaving a part unset, which is refused by any
 calculation that reads it. Read back, each setting is what was assigned: the
-source, ``False`` when off, or ``None`` when unset. A rate that then needs the part that was switched off is refused when the
+source, ``False`` when off, or ``None`` when unset.
+
+A rate that then needs the part that was switched off is refused when the
 burnup matrix is built, naming the nuclide and the reaction, rather than being
 solved as though the reaction produced nothing, or losing its fission products
 while still burning the nuclide.
-
-The transmutation APIs and the decay-photon post-processing (``PulseSchedule.time_correct_tally``) read these settings; there is no per-call override. What each calculation reads:
-
-| calculation | reads |
-| --- | --- |
-| activity, decay heat, decay photon lines and contact dose of a result, and a schedule that only cools | ``transmutation_decay_data`` |
-| a N1S run (``use_decay_photons=True``), ``Model.radionuclides()`` and ``PulseSchedule.time_correct_tally`` | ``transmutation_decay_data`` and ``transmutation_reactions`` |
-| a schedule with an irradiating step: ``Material.transmute()``, ``yamc.transmute()`` and ``Model.simulate_transmutation()`` | all three |
-

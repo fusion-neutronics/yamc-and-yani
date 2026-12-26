@@ -19,10 +19,9 @@ patched one, or a new one produced by a code such as TALYS.
 pip install yani matplotlib
 ```
 
-NJOY, which reconstructs the resonances and Doppler broadens the evaluations,
-is built into yani ([rustjoy](https://github.com/nuclidahq/rustjoy), a Rust
-port of NJOY2016 that writes the same tapes), so there is nothing else to
-install.
+[rustjoy](https://github.com/nuclidahq/rustjoy), a Rust port of NJOY2016 that
+writes the same tapes, reconstructs the resonances and Doppler broadens the
+evaluations. It is built into yani, so there is nothing else to install.
 
 ## Download the evaluations
 
@@ -41,7 +40,7 @@ for a in (54, 56, 57, 58):
 
 ## Convert them to Arrow
 
-`convert_neutron_xs` runs NJOY on an evaluation and writes the cross sections
+`convert_neutron_xs` runs rustjoy on an evaluation and writes the cross sections
 an activation calculation reads. Ask for the temperature the material will be
 at, here room temperature:
 

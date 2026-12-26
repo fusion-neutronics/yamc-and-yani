@@ -832,7 +832,7 @@ xs_only = yamc.DataUncertainty(seed=42, sources=["cross_sections"])
   and again in the activity, decay heat and dose evaluated from its inventory.
   That keeps a saturated activity (``lambda N = R``) insensitive to its own
   half-life, where using the nominal value in either place would hand it the
-  density's whole spread. A shutdown-dose ``PulseSchedule.time_correct_tally``
+  density's whole spread. A decay photon ``PulseSchedule.time_correct_tally``
   applies it, and ``decay_photon_lines`` (below), and no other source.
 - ``decay_branching``: the decay branching ratios of each reachable parent with
   two or more modes and a stated sigma, however many modes it has. Each draw
@@ -997,7 +997,7 @@ kind, with mean one and variance equal to its squared relative sigma, drawn per
 nuclide (for decay energy, per beta, gamma and alpha component, or on the total
 where no component carries a sigma). The decay data states an expected value and
 a standard deviation and no correlation, so each draw keeps exactly what the
-evaluation states and cannot go negative, and there is no floor. A shutdown-dose
+evaluation states and cannot go negative, and there is no floor. A decay photon
 ``time_correct_tally`` draws its half-lives the same way. A sigma no draw can
 carry, one stated on a decay energy of zero or one that is not finite, is held at
 nominal and listed in ``half_life_uncertainty_not_carried`` or
@@ -1218,12 +1218,12 @@ of a sum. Each item says which way it goes, and where.
   are drawn independently apart from their shared normalisation, and the
   photon outputs are given at both ends of that range (``standard_deviation`` and
   ``standard_deviation_correlated``). A continuum's shape is held, and only its
-  normalisation is drawn. A shutdown dose draws the normalisations alone.
+  normalisation is drawn. Decay photon transport draws the normalisations alone.
 - **Dose constants.** Contact dose is built from the material's photon mass
   attenuation coefficients, the air mass energy-absorption coefficients or the
   ICRP-116 conversion coefficients (by the ``units``: Gy or Sv), and a build-up
   factor (tabulated per line and material, or the constant ``build_up``). A
-  shutdown dose tally is scored with fluence-to-dose coefficients. None of these
+  decay photon dose tally is scored with fluence-to-dose coefficients. None of these
   tables publishes a per-value uncertainty, so none is perturbed.
 - **Natural isotopic abundances.** An element is expanded into its isotopes with
   the same abundances in every sample. The published isotopic-composition tables

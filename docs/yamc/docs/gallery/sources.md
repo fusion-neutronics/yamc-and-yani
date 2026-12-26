@@ -171,8 +171,8 @@ co60 = yamc.PhotonSource(energy=yamc.sources.Discrete(energies, rates))
 Two lines of equal intensity, from 1 cm3 of Co-60.
 
 The same call on a material irradiated with ``material.transmute`` gives the
-decay photons of everything the irradiation made, which is the source for a
-shutdown dose calculation; see the [Variance reduction](../examples/variance_reduction.md)
+decay photons of everything the irradiation made, which is the source for
+decay photon transport; see the [Variance reduction](../examples/variance_reduction.md)
 example's photon flask for this source in a shield.
 
 ## Regular mesh source

@@ -1,4 +1,4 @@
-# Shutdown Dose Rate
+# Simulate decay photons
 
 After irradiation, activated materials keep emitting decay gammas. The dose rate once the neutron source is switched off is the shutdown dose rate. YAMC computes it from a single transport run with the N1S (Novel-1-Step) method, published by UKAEA ([Eade et al. 2022](https://doi.org/10.1016/j.fusengdes.2022.113213)) as an extension of D1S (Direct-1-Step, [Valenza et al. 2001](https://doi.org/10.1016/S0920-3796(01)00188-0)), as opposed to R2S (Rigorous-2-Step), which runs a separate activation step. As in D1S, decay photons are coupled directly into the neutron transport run, replacing the prompt photons. Unlike D1S, which emits only the decay gammas of the nuclide a reaction makes, N1S follows every decay path from the reaction product to a photon emitter, so the decay gammas of decay products are included. Time correction factors (TCFs) are computed automatically for every path and applied in post-processing, so the irradiation and cooling schedule can change without re-running transport. R2S is available too, through ``yamc.simulate_decay_photons(method="r2s")``: see [Rigorous two-step (R2S)](#rigorous-two-step-r2s).
 
@@ -440,7 +440,7 @@ The share of bins with an importance (``known_share``) says less: most bins of
 a large mesh are rarely entered and never resolve, however well the windows
 serve the dose. How they are made, what each knob does and
 what they gained on benchmarks:
-[Shutdown dose windows](weight_windows.md#shutdown-dose-windows-simulate_decay_photons).
+[Decay photon windows over a schedule](weight_windows.md#decay-photon-windows-over-a-schedule-simulate_decay_photons).
 
 ### Is the result to be trusted?
 
@@ -619,7 +619,7 @@ Judge what the windows gain by ``standard_deviation``, which carries the
 neutron transport's noise: on a steel slab the photon window alone cut the photon
 transport's error fourfold and left that spread where analog's was, while
 both windows gained 4.7 to 7 times from a day after shutdown on (see
-[Shutdown dose windows](weight_windows.md#shutdown-dose-windows-simulate_decay_photons)).
+[Decay photon windows over a schedule](weight_windows.md#decay-photon-windows-over-a-schedule-simulate_decay_photons)).
 
 Without them, both transports play the model's own weight windows for one
 geometry, if it carries any: neutron windows in the
@@ -636,7 +636,7 @@ early scores the histories it reached.
 ### Reference
 
 - ``model.radionuclides()``: the decay-photon emitters reachable from a Model's materials, each named as itself or, where made through a decaying parent, by its decay path (``"Cs137>Ba137m"``); pass to ``Tally(parent_nuclides=...)``.
-- ``yamc.Pulse(rate, duration, source=None, flux_standard_deviation=None, flux_covariance=None, layout=None)``: an irradiation campaign. ``duration`` is seconds or a ``(value, unit)`` tuple (units: s and its prefixes such as ms, min, h, d, and a for a year, the annum; the same time units tally results take). ``source`` is the NeutronSource for transport and SDR. ``Model.simulate_transmutation`` may omit it and transports the model's source; ``Material.transmute`` needs one whose energy is a ``Histogram``, and there ``rate`` is the total flux in n/cm^2/s, and ``flux_standard_deviation`` or ``flux_covariance`` its uncertainty (see [Materials](materials.md)).
+- ``yamc.Pulse(rate, duration, source=None, flux_standard_deviation=None, flux_covariance=None, layout=None)``: an irradiation campaign. ``duration`` is seconds or a ``(value, unit)`` tuple (units: s and its prefixes such as ms, min, h, d, and a for a year, the annum; the same time units tally results take). ``source`` is the NeutronSource for transport and decay photon runs. ``Model.simulate_transmutation`` may omit it and transports the model's source; ``Material.transmute`` needs one whose energy is a ``Histogram``, and there ``rate`` is the total flux in n/cm^2/s, and ``flux_standard_deviation`` or ``flux_covariance`` its uncertainty (see [Materials](materials.md)).
   ``layout`` places the model's bodies during the pulse, for ``simulate_decay_photons``: ``{body or name: None, (dx, dy, dz) or a 4x4 matrix}``, relative to where each body was built; ``None`` keeps the previous step's. ``.layout`` returns it as ``{name: None or 4x4 matrix}``.
 - ``yamc.Cooldown(duration, layout=None)``: a cooling step (no source); ``layout`` as for ``Pulse``.
 - ``yamc.simulate_decay_photons(model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, data_uncertainty=None)``: what the decay photons of ``model`` score (a dose, flux, spectrum, heating) over a schedule whose steps may move or take out its bodies, in ``tallies`` that each have ``particle="photon"``; returns ``{tally name: DoseResult}`` with one row per step; with N1S, each has ``.variance_of_variance`` and ``.diagnose()`` ([Is the result to be trusted?](#is-the-result-to-be-trusted)). ``method="n1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s). Either method runs under the model's ``variance_reduction``, windows made for the schedule included ([Weight windows](#weight-windows)). ``data_uncertainty`` adds ``.data_standard_deviation`` / ``.total_standard_deviation`` / ``.data_uncertainty_info`` ([Nuclear-data uncertainty on the dose](#nuclear-data-uncertainty-on-the-dose)).

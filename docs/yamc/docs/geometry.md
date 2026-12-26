@@ -458,7 +458,7 @@ what happens to the cell it goes into.
 | Too big for the cell | silently clipped by the cell | refused, unless ``allow_clipping`` |
 | Several in one cell | one fill per cell | many bodies per host, checked not to overlap |
 | CAD | a separate DAGMC universe | a ``MeshGeometry`` body in a CSG host |
-| Moving between steps | a new geometry for each step | a named body moves, or is taken out, between the steps of a shutdown dose schedule, its activation going with it |
+| Moving between steps | a new geometry for each step | a named body moves, or is taken out, between the steps of a decay photon schedule, its activation going with it |
 | Nesting and lattices | universes nest, and lattices repeat them | one level, no lattices |
 
 Universes were made for fission cores: a pin in an assembly in a core, the

@@ -59,7 +59,7 @@ model = yamc.Model(
 )
 ```
 
-For N1S shutdown dose rate calculations, enable decay photon production. A N1S
+For N1S decay photon transport, enable decay photon production. A N1S
 run reads both cross-section settings, set above, and also the decay data and
 the reactions network, which have no default
 (see [Transmutation data](nuclear_data.md#transmutation-data)):

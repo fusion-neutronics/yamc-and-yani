@@ -23,9 +23,9 @@ The guide is organised by API area:
 - [Tallies](tallies.md): scores, estimators, filters and meshes
 - [Models](models.md): assembling a model and its settings
 - [Weight windows](weight_windows.md): variance reduction for deep penetration and streaming
-- [Simulating transport](simulate_transport.md): running particle transport, and its output
+- [Simulating transport](simulate_transport.md): neutron and prompt photon transport, and its output
 - [Simulating transmutation](simulate_transmutation.md): depletion and activation
-- [Simulating shutdown dose](simulate_decay_photons.md): residual dose after shutdown
+- [Simulating decay photons](simulate_decay_photons.md): decay photon transport for shutdown dose rates
 - [Results and post-processing](results.md): statistics, units, plotting and export
 
 The galleries show the variety of one feature at a glance, each picture with

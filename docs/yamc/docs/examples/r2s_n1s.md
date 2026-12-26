@@ -1,4 +1,4 @@
-# Do the one-step and two-step shutdown dose methods agree, and does a DD campaign matter?
+# Do the one-step and two-step decay photon methods agree, and does a DD campaign matter?
 
 A steel port plug, 60 cm across and 1 m long, faces a D-T neutron source
 30 cm from its front end for a year. Once the source is off, how much dose is
@@ -14,7 +14,7 @@ what does a D-D campaign before the D-T one add?
 ``generate_weight_windows(schedule=...)``, a schedule with D-D and D-T
 pulses, the dose split by radionuclide, and its nuclear-data uncertainty
 (``data_uncertainty``)
-([Shutdown dose](../simulate_decay_photons.md)).
+([Simulate decay photons](../simulate_decay_photons.md)).
 
 ## The plug
 

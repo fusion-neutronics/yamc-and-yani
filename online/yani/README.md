@@ -10,8 +10,9 @@ WebAssembly. Cross sections are continuous-energy -- nothing is collapsed to a
 multigroup approximation to make it fit -- so a browser run and a `pip install
 yani` run give the same answer.
 
-Nothing is installed and nothing is uploaded: the page is one self-contained
-file that runs the solve locally, and nuclear data is the only thing it fetches
+Nothing is installed. The page is one self-contained file that runs the solve on
+your own computer, inside the browser tab, not on a server, so your inputs and
+results are never sent anywhere. Nuclear data is the only thing the form fetches
 -- and only the reaction channels the chain actually names, at the one
 temperature the material is at, in byte ranges out of the published files rather
 than the files themselves, which is about thirty times less to download for the

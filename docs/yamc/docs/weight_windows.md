@@ -1330,7 +1330,7 @@ cover the directions away from the regions. The streaming direction is then
 found at every scatter, with the small weight the physics gives it, and the
 photons it sends up the duct arrive near the weight the windows expect there.
 Prompt photons emitted evenly by neutron collisions in such a bin, N1S
-decay photons and a shutdown dose run's copies of them are aimed the same
+decay photons and a decay photon run's copies of them are aimed the same
 way when they are born, and so are the two
 photons of a positron's annihilation, together along the axis they share. A
 coherent scatter keeps
@@ -1443,7 +1443,7 @@ photon.scatter_aim = False  # scatters drawn as the physics alone gives them
 
 Scatters are aimed under surface tracking (the default ``tracking_mode``);
 delta tracking (``"woodcock"``, ``"hybrid"``) and the GPU kernels scatter
-unaimed, and so is a shutdown dose run's neutron transport, which scores
+unaimed, and so is a decay photon run's neutron transport, which scores
 nothing to aim at.
 
 On a set of benchmark shields, aiming changes the detector's figure of merit,
@@ -1789,7 +1789,7 @@ This only affects generation efficiency, never bias.
 
 ### N1S decay photons
 
-A shutdown-dose (N1S, ``use_decay_photons=True``) run is a coupled run whose
+A decay photon (N1S, ``use_decay_photons=True``) run is a coupled run whose
 photon field is the decay photons emitted at activation sites, so the same
 ``particle="photon"`` (or coupled ``["neutron", "photon"]``) generation makes
 windows for them. Tally the decay dose as usual with
@@ -1811,7 +1811,7 @@ Given the schedule, ``model.generate_weight_windows(schedule=schedule,
 tallies=tallies)`` makes windows for it instead, for
 ``yamc.simulate_decay_photons``, which gives the time-corrected dose of every
 step of the same model directly, whether its bodies move between steps or
-not: see [Shutdown dose windows](#shutdown-dose-windows-simulate_decay_photons).
+not: see [Decay photon windows over a schedule](#decay-photon-windows-over-a-schedule-simulate_decay_photons).
 
 One caveat: reducing material density for the DeGVR passes lowers the activation
 rate as well as the attenuation, so the decay-photon source scales with density
@@ -1820,7 +1820,7 @@ attenuation. The window stays unbiased regardless (windows are unbiased for any
 bounds); only its efficiency is affected. Use a modest generation budget (the N1S
 activation path runs twice at reduced density).
 
-### Shutdown dose windows (``simulate_decay_photons``)
+### Decay photon windows over a schedule (``simulate_decay_photons``)
 
 The windows above are for one model in one geometry. A shutdown dose over a
 schedule (``yamc.simulate_decay_photons``, see
@@ -1988,12 +1988,12 @@ behind at shutdown and a day later), windows from a four-minute generation on
 |---|---|---|---|---|
 | analog | 0.73 | 0.055 | 1.5 | 2.7 |
 | ``Model.generate_weight_windows`` on the model as built | 0.0028 | 0.0015 | 281 | 174 |
-| shutdown dose windows | 20 | 4.4 to 4.8 | 190 to 195 | 164 to 168 |
+| schedule windows | 20 | 4.4 to 4.8 | 190 to 195 | 164 to 168 |
 
 The single-model windows (decay photons on, the tally binned by emitter,
 applied to the same schedule) aim at the untimed decay-photon dose: on copper
 they do best, on steel they split 1250 particles a history and lose to analog
-by two orders of magnitude. The shutdown dose windows gain 28 and 80 times on
+by two orders of magnitude. The schedule windows gain 28 and 80 times on
 steel and 130 and 62 times on copper, with every generation within 10% of the
 others. Without the photon fallback windows (photon bins without a resolved
 importance left without a window) they gained 11 and 30 times on steel and 18
@@ -2019,11 +2019,11 @@ and four seeds of 90 s (one generation each; gains over analog per step):
   relative error and its variance of the variance step by step.
 
 What each part is worth, on the same cases (one generation each, gains over
-analog; the shutdown dose windows' own row first):
+analog; the schedule windows' own row first):
 
 | | steel, shutdown | steel, 1 day | copper, shutdown | copper, 1 day | machine, plug in the hot cell | maintenance, steps 0 to 3 |
 |---|---|---|---|---|---|---|
-| shutdown dose windows | 28 | 79 to 88 | 127 to 130 | 61 to 63 | 12 | 17 to 34 |
+| schedule windows | 28 | 79 to 88 | 127 to 130 | 61 to 63 | 12 | 17 to 34 |
 | no check where a decay photon is born | 17 | 40 | 51 | 25 | | |
 | no class factor (``f_k = 1``) | 38 | 72 | 148 | 53 | 1.3 | 8 to 14 |
 | one copy per decay photon in the importance run | 30 | 111 | 134 | 71 | 12 | 7 to 27 |
@@ -2106,7 +2106,7 @@ transport's noise, which dominates here):
 | | shutdown | 1 d | 1e6 s | 1 a | 10 a |
 |---|---|---|---|---|---|
 | analog | 0.29 | 0.082 | 0.081 | 0.026 | 0.021 |
-| shutdown dose windows | 0.33 | 0.45 | 0.53 | 0.18 | 0.10 |
+| schedule windows | 0.33 | 0.45 | 0.53 | 0.18 | 0.10 |
 | photon window only | 0.41 | 0.088 | 0.077 | 0.033 | 0.022 |
 
 With eight seeds each figure is good to about a factor of two, but the
@@ -2137,7 +2137,7 @@ to change: windows checked on leaving a voxel, or not at collisions (set
 ``windows.checks = ["collision", "entry"]``), and ``weight_window_maps=True``.
 Neutron and photon windows run with any source, with secondary photons and
 with fission. Scatters go unaimed on the GPU whatever ``scatter_aim`` says, as under
-delta tracking. A shutdown dose's windows run on the CPU only, and so does
+delta tracking. Schedule windows run on the CPU only, and so does
 generating windows.
 
 <!-- doctest: skip -->

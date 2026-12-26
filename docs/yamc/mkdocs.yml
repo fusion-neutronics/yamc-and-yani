@@ -201,7 +201,7 @@ nav:
     - Where does a CAD blanket module make its tritium?: examples/blanket_module.md
     - What does five years do to a tungsten first wall?: examples/first_wall_transmutation.md
     - When can activated parts leave the site?: examples/activation_waste.md
-    - Do the one-step and two-step shutdown dose methods agree?: examples/r2s_n1s.md
+    - Do the one-step and two-step decay photon methods agree?: examples/r2s_n1s.md
     - How many particles does an answer need?: examples/convergence.md
     - How far can the nuclear data move an answer?: examples/data_uncertainty.md
     - How fast do coupled weight windows get a gamma dose?: examples/coupled_windows.md

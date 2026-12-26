@@ -6,8 +6,9 @@ the things it does well.
 ## Easy
 
 [YAMC online](https://fusion-energy.github.io/yamc-and-yani/yamc-online/) runs the same
-transport engine in your browser, on your own machine, with no account and no
-upload, so a first run needs nothing installed.
+transport engine in your browser, so a first run needs no install and no account.
+The simulation runs on your own computer, not on a server, and your model and
+results are never sent anywhere.
 
 `pip install yamc` on Linux, macOS or Windows, on x86 or ARM. The solver is a
 Rust core shipped inside the wheel behind thin
@@ -55,7 +56,7 @@ Set a target relative error on a tally and the run ends as soon as it is met.
 See [Stopping on a precision target](results.md#stopping-on-a-precision-target).
 
 The dose at any cooling time, for any irradiation schedule, comes from a single
-transport run. See [Shutdown dose rate](simulate_decay_photons.md).
+transport run. See [Simulate decay photons](simulate_decay_photons.md).
 
 ## Flexible
 
@@ -65,7 +66,7 @@ STEP file goes straight into a model, alongside or inside CSG cells. See
 
 Components are placed as bodies: CSG cells or a CAD mesh dropped into a hall,
 port or vessel, which keeps its own material around them, and moved between
-the steps of a shutdown dose schedule. For a model made of a few large parts
+the steps of a decay photon schedule. For a model made of a few large parts
 in large spaces, as a fusion machine is, this fits better than fission-style
 universes and lattices. See
 [Bodies and universes](geometry.md#bodies-and-universes).

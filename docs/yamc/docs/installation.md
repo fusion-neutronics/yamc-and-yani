@@ -161,9 +161,9 @@ mpirun -np 2 python -c "import yamc; print(f'Rank {yamc.parallel.mpi_rank()} of 
 ### Standard Docker Image
 
 ```dockerfile
-FROM python:3.11-slim
+FROM python:3.14-slim
 
-# cadquery, which the cad extra brings, needs the system OpenGL library to import
+# Only for cadquery, if you add it: it needs the system OpenGL library to import
 RUN apt-get update && apt-get install -y --no-install-recommends libgl1 \
     && rm -rf /var/lib/apt/lists/*
 
@@ -176,11 +176,11 @@ CMD ["python"]
 ### Docker Image with MPI
 
 ```dockerfile
-FROM ubuntu:22.04
+FROM ubuntu:26.04
 
 # Install system dependencies
 RUN apt-get update && apt-get install -y \
-    python3 python3-pip \
+    python3 python3-venv \
     libopenmpi-dev openmpi-bin \
     build-essential clang libclang-dev curl git \
     && rm -rf /var/lib/apt/lists/*
@@ -189,8 +189,12 @@ RUN apt-get update && apt-get install -y \
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 ENV PATH="/root/.cargo/bin:${PATH}"
 
+# Ubuntu's own Python refuses pip installs outside a virtual environment
+RUN python3 -m venv /opt/yamc
+ENV PATH="/opt/yamc/bin:${PATH}"
+
 # Build yamc from source with MPI
-RUN MATURIN_PEP517_ARGS="--features mpi" pip3 install \
+RUN MATURIN_PEP517_ARGS="--features mpi" pip install \
     "yamc @ git+https://github.com/fusion-energy/yamc-and-yani.git#subdirectory=packages/yamc"
 
 # The container runs as root, and OpenMPI refuses to start as root without these
