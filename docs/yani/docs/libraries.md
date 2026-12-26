@@ -161,7 +161,7 @@ of a mixed network like this one, and each one in it is to be cited: see
 [Cite the nuclear data you use](#cite-the-nuclear-data-you-use).
 
 UKFY-4.2 is large for a yields table: its `fission_yields` subsection is
-about 0.5 GB, against 2.8 MB for ENDF/B-VIII.1's, because every parent is
+about 0.56 GB, against 2.9 MB for ENDF/B-VIII.1's, because every parent is
 evaluated at 37 energies. The first run that reads it downloads it, and later
 runs read it from the cache.
 
@@ -368,9 +368,9 @@ and 2500 K, so a library swap never changes which temperature is available.
 
 Size is per nuclide rather than per library, because only the nuclides a run
 loads are fetched: those in your material and the products its irradiation
-populates. Fe56 is 56 MB on `endf-b8.1` and 19 MB on `tendl-2025`; U235 is
-179 MB and 387 MB, 346 MB of the latter its cross-section covariance, which
-only an uncertainty run reads. The chains are not small: 88 MB for a TENDL
-network against 67 MB for JENDL-5's complete one, most of it the `(n,X)`
+populates. Fe56 is 57 MB on `endf-b8.1` and 20 MB on `tendl-2025`; U235 is
+184 MB and 406 MB, 362 MB of the latter its cross-section covariance, which
+only an uncertainty run reads. The chains are not small: 98 MB for TENDL-2025's
+network against 70 MB for JENDL-5's complete one, most of it the `(n,X)`
 residual production in `reactions`.
 

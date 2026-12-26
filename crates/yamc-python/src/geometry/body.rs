@@ -14,7 +14,7 @@ use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 ///
 /// ``translation`` and ``rotation`` place the body in the host's frame.
 /// A named body can be moved, or taken out, between the configurations of
-/// a model (for example between the steps of a shutdown dose schedule).
+/// a model (for example between the steps of a decay photon schedule).
 ///
 /// The geometry checks that the body lies inside its host (unless
 /// ``allow_clipping``), and that bodies sharing a host do not overlap.

@@ -32,9 +32,9 @@ A run has these stages:
    convergence target is met, or the runtime budget is spent, whichever comes
    first.
 
-Transmutation and shutdown dose runs build on this loop
+Transmutation and decay photon runs build on this loop
 ([Transmutation coupling](#transmutation-coupling),
-[Shutdown dose rate](#shutdown-dose-rate)).
+[Decay photon transport](#decay-photon-transport)).
 
 ## Nuclear data
 
@@ -394,7 +394,7 @@ locally. With `electron_treatment="local"` all of it is deposited locally.
 Photons below `photon_cutoff_energy` (default 1 keV) are killed.
 
 The photon data are read directly from the ENDF photo-atomic and atomic
-relaxation sublibraries, with no NJOY step.
+relaxation sublibraries, with no rustjoy step.
 
 ## Coupled neutron-photon transport
 
@@ -506,7 +506,7 @@ The number of Klein-Nishina draws a physical outcome took is independent of
 the cosine it kept and averages to $1/P$, so the mean count over the $n$
 physical draws stands in for $1/P$ and the expectation is unchanged. A
 prompt photon emitted evenly by a neutron collision, a N1S decay photon, and
-a shutdown dose run's copy of one (by the windows of the layout it is copied
+a decay photon run's copy of one (by the windows of the layout it is copied
 into), is aimed the same way, with $p = 1/4\pi$. So are the two photons of a positron's annihilation,
 together: they leave back to back along an even axis $\Omega$, a candidate
 axis's importance is $I(\Omega) + I(-\Omega)$, and the factor multiplies
@@ -854,9 +854,9 @@ activity measure, beside the part of it the transports' statistical noise
 accounts for: the same pair solved on rates drawn from each transport's batch
 estimate of its statistical uncertainty.
 
-## Shutdown dose rate
+## Decay photon transport
 
-Shutdown dose uses the novel one-step method (N1S, [Eade et al.
+The shutdown dose rate comes from transporting decay photons with the novel one-step method (N1S, [Eade et al.
 2022](#references)), published by UKAEA as an extension of the direct one-step
 method (D1S, [Valenza et al. 2001](#references)). As in D1S, activation
 reactions are treated during transport as prompt photon sources; unlike D1S,

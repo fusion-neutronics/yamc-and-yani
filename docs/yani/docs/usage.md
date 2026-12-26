@@ -1630,8 +1630,9 @@ print(report["release"], report["file_count"], report["njoy"])
 ```
 
 It downloads each source archive and checks it against the size and sha256 it is
-pinned to, unpacks it, converts every evaluation, builds the transmutation chain,
-reads every folder back, and writes each particle's `index.json` and then the
+pinned to, unpacks it, converts every evaluation (neutron data through
+[rustjoy](https://github.com/nuclidahq/rustjoy), a Rust port of NJOY2016 that
+writes the same tapes, built into yani), builds the transmutation chain, reads every folder back, and writes each particle's `index.json` and then the
 manifest. The folder then serves every setting, as a downloaded release does
 (see [A whole library in one folder](#a-whole-library-in-one-folder)):
 
@@ -1694,7 +1695,7 @@ The keyword arguments narrow a build, for testing or for the part you need:
 
 <!-- doctest: skip -->
 ```python
-# The transmutation chain alone, which needs no NJOY and takes minutes.
+# The transmutation chain alone, which needs no rustjoy and takes minutes.
 yani.generate_library("endf-b8.1", "/data/endf-b8.1-chain",
                       parts=["decay", "reactions", "fission_yields", "branching"])
 
@@ -1752,8 +1753,8 @@ came from. The library's pinned sources must be the ones the current release
 records, its format the one the wheel writes, and the new release newer than
 the one carried from.
 
-No manifest is written unless every evaluation converted (or is one NJOY is known
-not to process, declared in the builder with the reason), every folder reads back,
+No manifest is written unless every evaluation converted (or is one rustjoy is
+known not to process, declared in the builder with the reason), every folder reads back,
 and the chain loads. An evaluation that fails is reported with its reason, which
 is also kept in `<path>/.build/failed/`, and running again retries only those.
 The returned dict says what the build did:
@@ -1762,16 +1763,16 @@ The returned dict says what the build did:
 - `carried_from` and `carried_parts`: the release the other parts were carried
   from and which they are, or `None` and an empty list without `carry`;
 - `converted` and `reused`: `"<particle>/<Name>"` keys;
-- `not_converted`: the declared failures, with NJOY's reason for each;
+- `not_converted`: the declared failures, with rustjoy's reason for each;
 - `stale_declarations`: declared failures that converted after all;
-- `njoy`: what processed the neutron and thermal data (NJOY is built in, as
-  rustjoy), or `None` when the build made neither;
+- `njoy`: what processed the neutron and thermal data (the rustjoy
+  version and the NJOY2016 version it ports), or `None` when the build made neither;
 - `chain_nuclides`, `manifest_sha256`, `file_count` and `total_bytes`.
 
 `verify_library` re-hashes the finished folder against its manifest, as for any
 library folder.
 
-A full build is long, most of it NJOY: on a 32-core machine about 50 minutes for
+A full build is long, most of it rustjoy: on a 32-core machine about 50 minutes for
 ENDF/B-VIII.1, 9 hours for JENDL-5 and a day or more for each TENDL. The builder
 checks the free disk a full build needs before it starts.
 
@@ -1782,7 +1783,7 @@ time:
 
 <!-- doctest: skip -->
 ```python
-# Cross sections for the rate collapse, from ENDF (needs NJOY) or from ACE.
+# Cross sections for the rate collapse, from ENDF (through rustjoy) or from ACE.
 yani.convert_neutron_xs(
     input_path="n-026_Fe_056.endf",
     output_dir="out/")
@@ -1803,9 +1804,9 @@ yani.convert_branching(
 `convert_transmutation`, `convert_branching` and `radionuclide_production` read
 every material in each file, so a tape can be passed as it is published:
 JEFF-4.0's decay and fission yield tapes, or IRDFF-II's neutron tape of 70
-materials, need no splitting first. `convert_neutron_xs` runs NJOY in a hidden
+materials, need no splitting first. `convert_neutron_xs` runs rustjoy in a hidden
 folder inside `output_dir`, removed when the conversion ends, so that disk, not
-the system's temporary folder, needs room for NJOY's tapes.
+the system's temporary folder, needs room for its tapes.
 
 A run that reads a transmutation subsection `convert_transmutation` wrote, given
 by its directory rather than a keyword, records it in
@@ -1908,13 +1909,13 @@ yani.convert_photon("photoat-026_Fe_000.endf", "out/photon",
 
 `convert_photonuclear` keeps a photonuclear evaluation (TENDL's gamma
 sublibrary) as evaluated, its MF=3 cross sections on their own grids and every
-original section, without NJOY. It is for yamc; see
+original section, without rustjoy. It is for yamc; see
 [TENDL photonuclear data](https://fusion-energy.github.io/yamc-and-yani/yamc/nuclear_data_libraries/#tendl-photonuclear-data) in the yamc docs.
 
-NJOY is needed for the ENDF route and nothing avoids it: an ENDF evaluation
+The ENDF route always runs rustjoy: an ENDF evaluation
 describes the resonance region with resonance parameters rather than pointwise
 cross sections, so something has to reconstruct and Doppler broaden it.
-`source_format="ace"` reads an already-processed table and needs no NJOY, at the
+`source_format="ace"` reads an already-processed table and needs no rustjoy, at the
 cost of one temperature and no heating sections.
 
 ## Nuclear-data uncertainty

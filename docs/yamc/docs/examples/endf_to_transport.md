@@ -20,9 +20,9 @@ patched one, or a new one produced by a code such as TALYS.
 pip install yamc matplotlib
 ```
 
-NJOY, which reconstructs the resonances and Doppler broadens the evaluation, is
-built into yamc ([rustjoy](https://github.com/nuclidahq/rustjoy), a Rust port
-of NJOY2016 that writes the same tapes), so there is nothing else to install.
+[rustjoy](https://github.com/nuclidahq/rustjoy), a Rust port of NJOY2016 that
+writes the same tapes, reconstructs the resonances and Doppler broadens the
+evaluation. It is built into yamc, so there is nothing else to install.
 
 ## Download the evaluation
 
@@ -39,7 +39,7 @@ with urllib.request.urlopen(request) as response, open("n-Al027.tendl", "wb") as
 
 ## Convert it to Arrow
 
-`convert_neutron_transport` runs NJOY on the evaluation and writes everything a
+`convert_neutron_transport` runs rustjoy on the evaluation and writes everything a
 transport simulation reads: the cross sections, the secondary angle and energy
 distributions, and the lookup tables. Ask for the temperature the material will
 be simulated at, here room temperature.

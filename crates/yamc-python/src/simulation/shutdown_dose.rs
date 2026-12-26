@@ -486,7 +486,7 @@ pub(crate) fn generate_schedule_windows(
     Ok(PyDecayPhotonWeightWindows { inner })
 }
 
-/// Weight windows for a shutdown dose run, from
+/// Weight windows for a decay photon run, from
 /// ``Model.generate_weight_windows(schedule=..., tallies=...)``: a neutron
 /// window for each irradiated layout of the schedule, a photon window for
 /// each observed one, and the per-step weights a decay photon's weight is

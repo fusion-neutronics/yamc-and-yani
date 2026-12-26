@@ -164,7 +164,7 @@ generations of windows score, and they agree (1.494e-6 and 1.468e-6, each
 threads, and the global mesh tally scores in every one of its 3,204 bins,
 where analog leaves about 690 unscored.
 
-The two shutdown dose cases spend most of their time generating: windows for
+The two decay photon cases spend most of their time generating: windows for
 the neutrons and then for the decay photons, 5,200 to 8,500 CPU seconds, at
 most nine minutes on 16 threads.
 

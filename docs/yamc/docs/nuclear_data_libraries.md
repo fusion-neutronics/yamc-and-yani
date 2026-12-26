@@ -3,11 +3,9 @@
 !!! example "See it in use"
     Used in: [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md).
 
-Ten libraries are available by keyword. Point a setting at one and the sections it
-needs are downloaded on first use from the library's current published release,
-verified against that release's manifest, and cached on disk under
-``yamc.cache_dir()``. Releases, the cache layout and offline use are described
-in [Nuclear data](nuclear_data.md#cross-sections-from-a-library-keyword).
+Ten libraries are available by keyword. Point a setting at one and the files a
+run needs are downloaded on first use, verified and cached: see
+[Cross sections from a library keyword](nuclear_data.md#cross-sections-from-a-library-keyword).
 
 <!-- doctest: skip -->
 ```python
@@ -22,27 +20,17 @@ yamc.photon_cross_section_data = "endf-b8.1"
 | [``jendl-5.0``][cite-jendl-5.0] | JENDL-5. | [Iwamoto et al. 2023](#cite-jendl-5-0) |
 | [``tendl-2025``][cite-tendl-2025] | TENDL-2025. The widest isotope coverage, but it has no hydrogen or helium: see [Hydrogen and helium in TENDL-2025](#hydrogen-and-helium-in-tendl-2025). | [Koning and Rochman 2012; Koning et al. 2019](#cite-tendl) |
 | [``tendl-2017``][cite-tendl-2017] | TENDL-2017, for comparing a result against the older release. | [Koning and Rochman 2012; Koning et al. 2019](#cite-tendl) |
-| [``fendl-3.2d``][cite-fendl-3.2d] | FENDL-3.2d. Cross sections, plus ``reactions`` and ``branching`` subsections. | [Schnabel et al. 2024](#cite-fendl-3-2d) |
+| [``fendl-3.2d``][cite-fendl-3.2d] | FENDL-3.2d, for fusion. | [Schnabel et al. 2024](#cite-fendl-3-2d) |
 | [``ukdd-2012``][cite-ukdd-2012] | UKAEA decay_2012: 3,875 nuclides. Supplies only ``decay``. | [UKAEA (CC BY 4.0)](#cite-ukdd) |
 | [``ukdd-2020``][cite-ukdd-2020] | UKAEA decay_2020, its update from newer evaluations (JEFF-3.3, JENDL/DDF-2015, ENDF/B-VIII.0 among them): 4,035 nuclides. Supplies only ``decay``. | [UKAEA (CC BY 4.0); Katakura and Minato 2016](#cite-ukdd) |
 | [``ukfy-4.2``][cite-ukfy-4.2] | UKFY-4.2, neutron-induced fission yields evaluated by R.W. Mills (NNL): 223 parents, each at 37 incident energies from 1e-5 eV to 150 MeV. Supplies only ``fission_yields``. | [UKAEA (CC BY 4.0); evaluator R.W. Mills](#cite-ukfy-4-2) |
 | [``irdff-ii``][cite-irdff-ii] | IRDFF-II, dosimetry reactions. Supplies only ``branching``. | [IRDFF-II](#cite-irdff-ii) |
 
-The evaluators who made these libraries ask to be cited wherever their data is
-used: see [Cite the nuclear data you use](#cite-the-nuclear-data-you-use).
-
-Every setting also takes a path instead of a keyword, including a folder that
-holds a whole library laid out as a release, which serves every setting at once
-(see [A whole library in one folder](nuclear_data.md#a-whole-library-in-one-folder)),
-and ``neutron_cross_section_data`` and ``photon_cross_section_data``
-additionally take a directory or a dict, keyed by nuclide and by element
-respectively; the four
-``transmutation_*`` parts take one value each, since a network is assembled per
-subsection rather than per nuclide. Which setting does what, and what each does
-when left alone, is in [Nuclear data settings](nuclear_data.md#nuclear-data-settings).
-Each library can also be built locally from its evaluated sources with
-``yamc.generate_library``, into such a folder (see
-[Building a library yourself](nuclear_data.md#building-a-library-yourself)).
+A setting also takes a path to data of your own, or to a
+[whole library in one folder](nuclear_data.md#a-whole-library-in-one-folder),
+which [you can build](nuclear_data.md#building-a-library-yourself) from the
+evaluated sources. What each setting does, and what happens when it is left
+unset, is in [Nuclear data settings](nuclear_data.md#nuclear-data-settings).
 
 --8<-- "cite-nuclear-data.md"
 
@@ -73,20 +61,7 @@ same information, summarised.
 
 ## What each library publishes
 
-Hover a column heading for what it holds; the list under the table says the same.
-
-!!! note "Cross sections or reactions?"
-    There is one set of neutron cross sections, and it is the first column:
-    transport samples collisions from it, and transmutation folds the same cross
-    sections with the spectrum to get its reaction rates. The ``reactions``
-    subsection is not a second set: it holds no cross sections, only the network
-    of which reaction on which nuclide makes which product. The cross sections
-    decide **how fast** each reaction runs and the network decides **which**
-    reactions and products exist, so an activation run needs both, and the two
-    can come from different libraries. More in
-    [The two that both say reactions](nuclear_data.md#the-two-that-both-say-reactions).
-
-| library | <abbr title="neutron_cross_section_data: the cross sections neutron transport samples collisions from. Also folded with the spectrum into transmutation reaction rates, so they decide how fast each reaction runs.">neutron cross sections</abbr> | <abbr title="photon_cross_section_data: the photoatomic cross sections photon transport samples collisions from.">photon cross sections</abbr> | <abbr title="transmutation_decay_data: half-lives, decay modes, decay energies and decay photon lines. Decides how the inventory decays and the photon source of a shutdown dose run.">``decay``</abbr> | <abbr title="transmutation_reactions: the network of which reaction on which nuclide makes which activation product, with its Q. Holds no cross sections. Decides which products can be made at all.">``reactions``</abbr> | <abbr title="transmutation_fission_yields: which fission products a fission makes, and how many. Only read when something fissions.">``fission_yields``</abbr> | <abbr title="transmutation_branch_ratios: how a reaction's product splits between ground and metastable states, against incident energy.">``branching``</abbr> |
+| library | neutron cross sections | photon cross sections | ``decay`` | ``reactions`` | ``fission_yields`` | ``branching`` |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
 | [``endf-b8.1``][cite-endf-b8.1] | yes | yes | yes | yes | yes | yes |
 | [``jeff-4.0``][cite-jeff-4.0] | yes | -- | yes | yes | yes | yes |
@@ -100,55 +75,43 @@ Hover a column heading for what it holds; the list under the table says the same
 | [``irdff-ii``][cite-irdff-ii] | -- | -- | -- | -- | -- | yes |
 
 - **neutron cross sections**, set by ``neutron_cross_section_data``: data per
-  nuclide. Neutron transport samples collisions from them, and they also give
-  transmutation its reaction rates.
+  nuclide. Neutron transport samples collisions from them, and transmutation
+  folds them with the spectrum to get its reaction rates. ``endf-b8.1``,
+  ``jeff-4.0`` and ``jendl-5.0`` also carry thermal scattering tables.
 - **photon cross sections**, set by ``photon_cross_section_data``: photoatomic
   data per element. Photon transport samples collisions from them.
 - **``decay``**, set by ``transmutation_decay_data``: half-lives, decay modes,
   decay energies and decay photon lines.
 - **``reactions``**, set by ``transmutation_reactions``: which reaction on which
-  nuclide makes which product, and its Q. It decides which activation products
-  can be made at all, and holds no cross sections.
+  nuclide makes which product, and its Q. It holds no cross sections: see
+  [The two that both say reactions](nuclear_data.md#the-two-that-both-say-reactions).
 - **``fission_yields``**, set by ``transmutation_fission_yields``: which fission
   products a fission makes, and how many.
 - **``branching``**, set by ``transmutation_branch_ratios``: how a reaction's
   product splits between its ground and metastable states.
 
-``yamc.neutron_cross_section_data`` selects a library's neutron data and
-``yamc.photon_cross_section_data`` its photoatomic data, independently.
-``tendl-2025`` and ``tendl-2017`` also publish [photonuclear data](#tendl-photonuclear-data), which photon
-transport does not use, so their photon column is empty.
-The neutron setting is not transport-only: ``Material.transmute()`` and
-``Model.simulate_transmutation()`` fold the same cross sections against the
-spectrum to get their reaction rates, so an activation run needs it as much as a
-transport run does. The four remaining columns are the transmutation subsections,
-each set independently through its own ``yamc.transmutation_*`` setting. A library
-with no subsections still works for transport, it just cannot supply a chain.
+Each is set on its own, so a run can mix libraries. ``endf-b8.1``, ``jeff-4.0``
+and ``jendl-5.0`` each supply a complete transmutation chain. Pointing a setting
+at a library that does not publish that part fails immediately, with a message
+listing what the library does provide.
 
-[TENDL][cite-tendl] has neutron and photonuclear evaluations, but no decay or fission-yield evaluations. Take
-those from a library that has them and source ``reactions`` and ``branching`` from
-TENDL, whose parent coverage is far wider. [FENDL-3.2d][cite-fendl-3.2d] publishes the same two
-subsections, built against [ENDF/B-VIII.1][cite-endf-b8.1] decay data; its ``branching`` is the
-reason to use it, since 54 of its evaluations carry isomer production (MF=9 or
-MF=10), 15 of them with MF=40 covariances. Pointing a
-transmutation part at a library that does not provide it fails immediately with a
-message listing the subsections that library does provide.
-
-``endf-b8.1``, ``jeff-4.0`` and ``jendl-5.0`` each supply a complete,
-single-library transmutation chain.
+[TENDL][cite-tendl] has no decay or fission-yield evaluations. Take those from
+another library and ``reactions`` and ``branching`` from TENDL, whose parent
+coverage is far wider. [FENDL-3.2d][cite-fendl-3.2d] publishes the same two
+subsections; its ``branching`` is the reason to use it, since 54 of its
+evaluations carry isomer production (MF=9 or MF=10), 15 of them with MF=40
+covariances.
 
 ### UKAEA decay data and UKFY fission yields
 
-``ukdd-2012``, ``ukdd-2020`` and ``ukfy-4.2`` are the decay and fission-yield libraries
-UKAEA processes for FISPACT-II, from
-[UKAEA's FISPACT-II nuclear data repository](https://git.oecd-nea.org/fispact/nuclear_data).
+``ukdd-2012``, ``ukdd-2020`` and ``ukfy-4.2`` are the decay and fission-yield
+libraries UKAEA processes for FISPACT-II, from [UKAEA's FISPACT-II nuclear data
+repository](https://git.oecd-nea.org/fispact/nuclear_data).
 
-[TENDL][cite-tendl] has no decay or fission-yield evaluations, so a TENDL
-network takes them from another library, and these are the ones FISPACT-II
-reads. A calculation set up with them reads the same data as a FISPACT-II
-calculation on the same TENDL release, which is what a comparison with
-published FISPACT-II results needs: those in the IAEA CoNDERC archives were run
-with TENDL-2017 and decay_2012.
+These are the ones FISPACT-II reads, so a calculation set up with them reads the
+same data as a FISPACT-II calculation on the same TENDL release, which is what a
+comparison with published FISPACT-II results needs: those in the IAEA CoNDERC
+archives were run with TENDL-2017 and decay_2012.
 
 <!-- doctest: skip -->
 ```python
@@ -159,37 +122,16 @@ yamc.transmutation_decay_data = "ukdd-2012"
 yamc.transmutation_fission_yields = "ukfy-4.2"
 ```
 
-Each is the source of its one subsection only. Named as cross sections or as
-another subsection, it is refused before anything is downloaded, with a message
-naming the setting that does take it. ``data_releases`` records each library
-of a mixed network like this one, and each one in it is to be cited: see
-[Cite the nuclear data you use](#cite-the-nuclear-data-you-use).
-
 UKFY-4.2 is large for a yields table: its ``fission_yields`` subsection is
-about 0.5 GB, against 2.8 MB for ENDF/B-VIII.1's, because every parent is
-evaluated at 37 energies. The first run that reads it downloads it, and later
-runs read it from the cache.
+about 0.56 GB, against 2.9 MB for ENDF/B-VIII.1's, because every parent is
+evaluated at 37 energies.
 
 ### Photon data is selected separately
 
-``yamc.photon_cross_section_data`` selects photoatomic photon data, and
-``yamc.neutron_cross_section_data`` selects neutron data. Both start unset and
-neither falls back on the other, so a coupled or N1S run sets both, a
-``PhotonSource`` run needs only the photon setting, and a neutron-only run only
-the neutron one. Photon-only and coupled transport load the required elements
-automatically; an extra ``material.read_nuclear_data(...)`` call is not needed
-when the global setting names the intended library. Material construction itself
-downloads nothing: data is loaded when a calculation needs it.
-
-```python
-import yamc
-
-yamc.neutron_cross_section_data = "endf-b8.1"
-yamc.photon_cross_section_data = "endf-b8.1"
-water = yamc.Material(composition={"H1": 2.0, "O16": 1.0}, density=1.0)
-```
-
-Only three libraries provide photoatomic data for photon transport:
+The photon setting never falls back on the neutron one or on another library
+(see [Neutron and photon cross sections](nuclear_data.md#neutron-and-photon-cross-sections)),
+so a run that takes its neutron data from TENDL or JEFF names one of these three
+in ``photon_cross_section_data``:
 
 - [``endf-b8.1``][cite-endf-b8.1] and [``jendl-5.0``][cite-jendl-5.0] publish the photoatomic and atomic-relaxation
   pair a coupled run needs. JENDL-5's is EPICS2017 adopted by JAEA, so it is the
@@ -197,24 +139,20 @@ Only three libraries provide photoatomic data for photon transport:
 - [``fendl-3.2d``][cite-fendl-3.2d] publishes photoatomic cross sections with no atomic relaxation,
   so absorption emits no fluorescence or Auger electrons; the loader warns
   about missing relaxation where it matters.
-- [``jeff-4.0``][cite-jeff-4.0] and both [TENDL][cite-tendl] releases publish no photoatomic data at all. JEFF's
-  photon sublibrary is photonuclear, which is a different quantity.
 
-There is no implicit switch to another photon library. A photon run with
-``photon_cross_section_data = "tendl-2025"`` or ``"tendl-2017"`` fails for
-missing photoatomic data: TENDL's photonuclear files are not photoatomic data.
-A run that takes its neutron data from TENDL takes its photon data from one of
-the three libraries above, named in ``photon_cross_section_data``. A single
-material can also be given an explicit per-element ``photon_data`` map on
+[``jeff-4.0``][cite-jeff-4.0] and both [TENDL][cite-tendl] releases publish no
+photoatomic data. The photonuclear data JEFF and TENDL evaluate is a different
+quantity.
+
+A single material can also be given an explicit per-element ``photon_data`` map on
 [read_nuclear_data](materials.md#loading-nuclear-data), which takes precedence
 over the global selection.
 
 ### TENDL photonuclear data
 
-[TENDL-2025][cite-tendl-2025] and [TENDL-2017][cite-tendl-2017] publish the gamma evaluations from
-``TENDL-g.tgz``: 2,850 targets in TENDL-2025's release ``2026-11-14`` and 2,809
-in TENDL-2017's ``2026-11-15``. These are per-nuclide photonuclear reactions,
-not the per-element photoatomic interactions above.
+[TENDL-2025][cite-tendl-2025] and [TENDL-2017][cite-tendl-2017] publish the gamma
+evaluations from ``TENDL-g.tgz``: per-nuclide photonuclear reactions, not the
+per-element photoatomic interactions above. No transport uses them yet.
 
 The folders are ``photonuclear/{Nuclide}.arrow/``. Each contains:
 
@@ -225,15 +163,11 @@ The folders are ``photonuclear/{Nuclide}.arrow/``. Each contains:
 - ``version.json``: provenance identifying ``particle="photonuclear"`` and
   ``scope="evaluated"``.
 
-``photonuclear/index.json`` lists the evaluations, and the release manifest
-lists and hashes the files. This is data processing, not photonuclear collision
-sampling: neither ``PhotonSource`` nor coupled photon transport consumes these
-tables yet. A new ``photonuclear/`` folder does not supply a photoatomic
-``photon/`` folder.
+``photonuclear/index.json`` lists the evaluations.
 
 A local evaluation converts with ``convert_photonuclear``, and
 ``read_photonuclear_from_arrow`` reads it back, checking the Arrow cross sections
-against the preserved MF=3 source; neither needs NJOY:
+against the preserved MF=3 source; neither needs rustjoy:
 
 <!-- doctest: skip -->
 ```python
@@ -282,52 +216,35 @@ not the same as covariance landing where a given run needs it. Depth varies as
 much as presence: [JENDL-5][cite-jendl-5.0] carries covariance for 13% of its evaluations, and its
 Fe56 covers 56 channels against [ENDF/B-VIII.1][cite-endf-b8.1]'s 7.
 
-Six covariance families reach the converted data, and three of them are sampled.
-The cross sections' MF=33 is drawn by the ``cross_sections`` source.
-Resonance-parameter covariance (MF=32), where an evaluation often keeps its
-resolved-resonance uncertainty while leaving MF=33 at zero over that range, is
-used two ways: where a nuclide's folder carries the parameters themselves
-(``resonance_parameters.arrow``, in the published libraries), each sample draws
-them and rebuilds the resonance range from the draw; otherwise the converter's
-first-order MF=32 rows in ``covariance.arrow`` are folded like MF=33. Data with
-neither arrives with no capture, elastic or fission uncertainty below the top of
-its resolved resonances, and the uncertainty report counts rate from energies
-where the stated variance is zero as uncovered, so that gap shows in
-``rate_fraction_covered``. The radionuclide-production covariance (MF=40, the
-covariance of each product state's production cross section) is in the branching
-subsection's ``branching_covariance.arrow`` and drawn by the
-``isomer_branching`` source. ENDF/B-VIII.1, FENDL-3.2d and TENDL state no
-correlation in MF=40 between a product's states, or with the reaction's MF=33,
-so the split's uncertainty is only partly stated. The fission spectrum
-covariance (MF=35, ``spectrum_covariance.arrow``) is converted and published
-too, and ``Model.data_uncertainty_coverage()`` reports which nuclides carry it,
-but nothing samples it yet. The fission multiplicity covariance (MF=31,
-``nubar_covariance.arrow``) is drawn by transport replica weights: each
-replica's fission neutrons carry its ``ν̄'/ν̄``, from total ν̄'s blocks, or from
-the prompt and delayed blocks where total ν̄ has none of its own. The
-angular-distribution covariance (MF=34, ``angular_covariance.arrow``) of
-elastic scattering in the centre of mass is drawn the same way: replica ``k``
-moves each Legendre coefficient ``a_l`` of the elastic CM distribution, and an
-elastic collision whose CM cosine ``c`` the nominal table drew carries
-``p'_k(c)/p(c)``, with ``p'_k(c) = p(c) + Σ_l (2l+1)/2 Δa_l P_l(c)``. MF=34 of
-other reactions, and lab-frame blocks, are reported but not sampled.
+Six covariance families reach the converted data. All but MF=35 are used by an
+uncertainty run:
 
-Beyond covariance, the decay data carries each nuclide's half-life with the
-standard deviation its evaluation states, and its decay energy with a standard
-deviation built from the evaluation's sigmas on the beta, gamma and alpha
-components. The evaluation states no correlation between them, so they are
-treated as independent and the total's sigma is their quadrature sum. The
-``half_life`` and ``decay_energy`` uncertainty sources draw from these. The
-converter also stores the sigma each evaluation states on a decay mode's
-branching ratio (``branching_ratio_uncertainty`` in ``decay_modes.arrow``),
-which the ``decay_branching`` source draws from for parents with any number of
-modes. Decay data converted before that column existed carries no branching
-sigma. The converter also stores each evaluation's fission yields with their
-stated sigmas (``yield_uncertainties`` in
-``fission_yields/evaluated_yields.arrow``), which the ``fission_yield`` source
-draws, and the sigmas stated on decay photon lines, which the
-``decay_photon_lines`` source draws. [What it does not cover](materials.md#what-it-does-not-cover) lists what a
-nuclear-data uncertainty run holds at nominal.
+| covariance | file | how it is used |
+| --- | --- | --- |
+| cross sections (MF=33) | ``covariance.arrow`` | drawn by the ``cross_sections`` source |
+| resonance parameters (MF=32) | ``resonance_parameters.arrow`` | each sample draws the parameters and rebuilds the resonance range; a nuclide without this file has first-order rows in ``covariance.arrow`` instead, folded like MF=33 |
+| radionuclide production (MF=40) | ``branching_covariance.arrow`` | drawn by the ``isomer_branching`` source |
+| fission multiplicity (MF=31) | ``nubar_covariance.arrow`` | transport replica weights: each replica's fission neutrons carry its ``ν̄'/ν̄``, from total ν̄'s blocks, or the prompt and delayed ones where total ν̄ has none |
+| angular distributions (MF=34) | ``angular_covariance.arrow`` | transport replica weights, for elastic scattering in the centre of mass; other reactions and lab-frame blocks are reported, not sampled |
+| fission spectrum (MF=35) | ``spectrum_covariance.arrow`` | reported by ``Model.data_uncertainty_coverage()``, not sampled |
+
+For MF=34, replica ``k`` moves each Legendre coefficient ``a_l`` of the elastic
+distribution, and a collision whose cosine ``c`` the nominal table drew carries
+``p'_k(c)/p(c)``, with ``p'_k(c) = p(c) + Σ_l (2l+1)/2 Δa_l P_l(c)``.
+
+An evaluation often keeps its resolved-resonance uncertainty in MF=32 and leaves
+MF=33 at zero over that range. Data with neither has no capture, elastic or
+fission uncertainty there, and the report counts that rate as uncovered in
+``rate_fraction_covered``. ENDF/B-VIII.1, FENDL-3.2d and TENDL state no
+correlation in MF=40 between a product's states, or with the reaction's MF=33,
+so the split's uncertainty is only partly stated.
+
+The decay data carries the sigmas its evaluation states, each drawn by its own
+source: ``half_life``, ``decay_energy``, ``decay_branching``, ``fission_yield``
+and ``decay_photon_lines``. A decay energy's sigma is the quadrature sum of those
+on its beta, gamma and alpha components, since the evaluation states no
+correlation between them. [What it does not cover](materials.md#what-it-does-not-cover)
+lists what an uncertainty run holds at nominal.
 
 ### Energy range
 
@@ -348,53 +265,48 @@ ENDF/B-VIII.1 is the only one that is mostly a 20 MeV library, and even its Fe56
 and W186 reach 150 MeV. For a high-energy source, check the ceiling of the
 nuclides that carry the reaction rather than the library's headline figure.
 
-Transport and transmutation treat the ceiling differently. In transport a particle above a nuclide's ceiling finds no
-cross section up there, and that reads as a rate too low rather than as an
-error. In a transmutation collapse, from yamc 0.11.0, it is refused: a group
-spectrum whose flux reaches past an evaluation's last energy point is rejected
-before the fold, naming the nuclide and the energy its evaluation stops at,
-because there is nothing up there to fold against and any answer would be
-invented. Earlier releases carried the last tabulated value forward and folded
-against that, which gives a wrong answer whenever the top groups are populated.
-Groups above the ceiling that carry no flux are accepted, so a padded spectrum
-is safe.
+Transport and transmutation treat the ceiling differently. In transport, a
+particle above a nuclide's ceiling finds no cross section, which reads as a rate
+too low rather than as an error. In transmutation, a group spectrum whose flux
+reaches past an evaluation's last energy point is refused before the fold, naming
+the nuclide and the energy its evaluation stops at. Groups above the ceiling that
+carry no flux are accepted, so a padded spectrum is safe.
 
 ### What a library can quietly lack
 
-A library can lack two things that neither the tables above nor its cross
-sections reveal. Both matter for decay heat and shutdown dose rather than for
+A library can lack three things that neither the tables above nor its cross
+sections reveal. They matter for decay heat and shutdown dose rather than for
 transport.
 
-The first is placeholder mean decay energies. A nuclide whose decay scheme
-nobody has evaluated still gets a decay file, with a third of each beta or
-electron-capture branch's Q booked to the light particles and a third to the
-photons. For an electron-capture emitter that is meaningless, since the
-neutrino carries almost all of Q: [ENDF/B-VIII.1][cite-endf-b8.1] books Sn111 at 1.63 MeV per
-decay against the 0.69 MeV [JENDL-5][cite-jendl-5.0] evaluates from its decay scheme. The counts
-are 1144 records for `endf-b8.1`, 1529 for `jeff-4.0` and 375 for
-`jendl-5.0`. They are exotic nuclides, but early decay heat is carried by
-exactly the short-lived products that tend to be unevaluated. Every one is
-named in the decay subsection's `provenance.json`, in data converted by
-yamc 0.10.0 or newer; libraries published before that carry the numbers
-without the record that says which of them are placeholders.
+**Measured decay energies.** A nuclide whose decay scheme nobody has evaluated
+still gets a decay file, with a third of each beta or electron-capture branch's
+Q booked to the light particles and a third to the photons. For an
+electron-capture emitter that is meaningless, since the neutrino carries almost
+all of Q: [ENDF/B-VIII.1][cite-endf-b8.1] books Sn111 at 1.63 MeV per decay
+against the 0.69 MeV [JENDL-5][cite-jendl-5.0] evaluates from its decay scheme.
+The counts are 1,144 records for `endf-b8.1`, 1,529 for `jeff-4.0`, 377 for
+`jendl-5.0`, 1,286 for `ukdd-2012` and 1,303 for `ukdd-2020`. They are exotic
+nuclides, but early decay heat is carried by exactly the short-lived products
+that tend to be unevaluated. Every one is named in the decay subsection's
+`provenance.json`.
 
-The second is reactions that do not list the isomer they make. A reaction that can leave
-its product in a metastable state has to say so, one entry per final state. One
-that lists the ground state alone puts the isomer outside the network
-altogether, so no code can make it. `Os190 (n,n')` to Os190m at 1706 keV and
-`Ir191 (n,2n)` to Ir190m2 at 377 keV are both carried by `jeff-4.0` and
-`tendl-2025` and both absent from `tendl-2017`, which is why an osmium foil's
-heat five minutes after a 14 MeV irradiation comes out at a third of the
-measured value on that library. Nothing about such a channel looks wrong from
-outside: it is present, its cross section is reasonable, and only the state
-list is short.
+**The isomer a reaction makes.** A reaction that can leave its product in a
+metastable state has to say so, one entry per final state. One that lists the
+ground state alone puts the isomer outside the network altogether, so no code
+can make it. `Os190 (n,n')` to Os190m at 1706 keV and `Ir191 (n,2n)` to Ir190m2
+at 377 keV are both carried by `jeff-4.0` and `tendl-2025` and both absent from
+`tendl-2017`, which is why an osmium foil's heat five minutes after a 14 MeV
+irradiation comes out at a third of the measured value on that library. Nothing
+about such a channel looks wrong from outside: it is present, its cross section
+is reasonable, and only the state list is short.
 
-A library's fission yields can also name a state its own decay data does not
-have. [ENDF/B-VIII.1][cite-endf-b8.1] gives part of some yields to Se85_m1, Br86_m1, As84_m1,
-Xe143_m1, As74_m1 and Tb162_m1, none of which its decay data records, so
-they are reported and kept out of the inventory, and the fission decay heat at
-short cooling times is low by their share: 0.2% to 0.7% of the yield for the
-common fissile nuclides, 2.8% for Th229.
+**Decay data for a fission product.** A library's fission yields can name a
+state its own decay data does not have. [ENDF/B-VIII.1][cite-endf-b8.1] names
+180 products its decay data does not record. Se85_m1, Br86_m1, As84_m1 and
+Xe143_m1 carry nearly all of their yield. They are reported and kept out of the
+inventory, and the fission decay heat at short cooling times is low by their
+share: 0.2% to 0.7% of the yield for the common fissile nuclides, 2.8% for
+Th229.
 
 ### Capture photons counted twice in ENDF/B-VIII.1
 
@@ -461,14 +373,14 @@ there, else the largest):
 | ``tendl-2017`` | 2799 | no capture photons: C13, Cf247, Cf249, Es253, Es254, Es254_m1, He3, N15, O17, U235_m1; short over part of the range: O16 (-59%), N14 (-19%), B11 (-16%) |
 | ``tendl-2025`` | 2847 | no capture photons: Es253, Es254, Es254_m1, O22, Rh105_m1, U235, U235_m1; short at thermal: Pr142_m1 (-13%), Pd108 (-12%); short over part of the range: Li7 (-11%) |
 
-JEFF-4.0's and JENDL-5.0's H1 warn too, and are left out above: there the
-fault is in yamc's conversion, not the evaluation. Their capture photon tables
-carry zero probability from 0.0253 eV up, so ``heating-local`` misses the
+JENDL-5's H1 warns too, and is left out above: there the fault is in yamc's
+conversion, not the evaluation. The capture photon table in its current release
+carries zero probability from 0.0253 eV up, so ``heating-local`` misses the
 2.22 MeV photon of a hydrogen capture, while transport still emits it. Until
-those libraries are republished, take H1 from ``endf-b8.1`` or ``fendl-3.2d``
-for ``heating-local`` in a hydrogenous material.
+``jendl-5.0`` is republished, take H1 from another library for
+``heating-local`` in a hydrogenous material.
 
-The rest are in the evaluations as published. ENDF/B-VIII.1's Kr86 gives 2.14 MeV
+The shortfalls in the table are in the evaluations as published. ENDF/B-VIII.1's Kr86 gives 2.14 MeV
 of photons per capture at thermal, where a capture releases 5.52 MeV, and the
 calcium isotopes, Pb204 and the rhenium isotopes are short at every energy below
 inelastic. Its Al27 carries the full 7.7 MeV up to 10 keV and then almost
@@ -557,8 +469,8 @@ them.
 [TENDL-2025][cite-tendl-2025] has no hydrogen or helium. Its neutron archive, ``TENDL-n.tgz``,
 holds 2850 evaluations and none of them is H1, H2, H3, He3 or He4, so a
 material containing either element (water, polyethylene, a hydride, a helium
-coolant) cannot be modelled on ``tendl-2025``. This is a gap in the library as
-published. Use another library for a model that contains them;
+coolant) cannot be modelled on ``tendl-2025`` alone. This is a gap in the library
+as published. Take those nuclides from another library, as for lithium below;
 ``tendl-2017`` carries all five.
 
 ### Light nuclides in TENDL-2025
@@ -610,10 +522,12 @@ another library and keep ``tendl-2025`` for the rest.
 
 ### Temperatures and size
 
-All six are converted at the same six temperatures, 250, 293.6, 600, 900, 1200 and
-2500 K, so a library swap never changes which temperature is available.
+Every library with neutron cross sections is converted at the same six
+temperatures, 250, 293.6, 600, 900, 1200 and 2500 K, so a library swap never
+changes which temperature is available.
 
 Size is per nuclide rather than per library, because only the nuclides in the
-model are fetched. Fe56 is 56 MB on ``endf-b8.1`` and 18 MB on ``tendl-2025``;
-U235 is 171 MB and 43 MB. Transport pulls the ``distributions`` section on top of
-what an activation run needs, which is 15 MB of Fe56's 56 MB on ENDF/B-VIII.1.
+model are fetched. Without covariance, which only an uncertainty run reads, Fe56
+is 55 MB on ``endf-b8.1`` and 18 MB on ``tendl-2025``; U235 is 168 MB and 44 MB.
+Of ENDF/B-VIII.1's Fe56, 15 MB is the ``distributions`` section, which transport
+needs and an activation run does not.

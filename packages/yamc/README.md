@@ -61,7 +61,7 @@ print("heating", results[heating].mean, "eV per source neutron")
 
 Continuous-energy neutron and photon transport over CSG, CAD or mesh geometry,
 on CPU or GPU, with tallies, variance reduction, transport-coupled transmutation
-and shutdown dose rates. The solver is Rust; the wheel needs no compiler and no
+and decay photon transport. The solver is Rust; the wheel needs no compiler and no
 external toolchain.
 
 ## Transmutation without transport

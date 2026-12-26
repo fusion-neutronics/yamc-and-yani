@@ -4,7 +4,7 @@ YAMC (Yet Another Monte Carlo) is an open-source Monte Carlo particle transport 
 neutron and photon simulations, aimed at fusion neutronics workflows.
 
 It supports constructive solid and mesh-based geometries, coupled neutron-photon transport,
-transmutation, shutdown dose rate analysis, CAD geometry import, flexible tallies, and
+transmutation, decay photon transport for shutdown dose rates, CAD geometry import, flexible tallies, and
 convenient post-processing, all accessible through a Python API.
 
 Its sister code [YANI](https://fusion-energy.github.io/yamc-and-yani/yani/) (Yet Another
@@ -68,7 +68,7 @@ The sections below are in the same order as the menu.
     - [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md)
 - [Method](method.md): the physics and numerics behind the code, from nuclear data, tracking and
   collisions through coupled neutron-photon transport, variance reduction, tallies and statistics
-  to transmutation coupling, shutdown dose and nuclear-data uncertainty, with references
+  to transmutation coupling, decay photon transport and nuclear-data uncertainty, with references
 - [Validation](validation.md): the benchmarks yamc is checked against, what each one tests, and
   how to reproduce them
 - [Python API](api.md): the type-annotated reference, generated from the package's stubs

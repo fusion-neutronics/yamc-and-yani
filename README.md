@@ -4,7 +4,7 @@ Source, documentation and releases for two fusion neutronics codes:
 
 | code | what it does | PyPI | docs | try it |
 |---|---|---|---|---|
-| **yamc** | Monte Carlo neutron and photon transport, with transport-coupled transmutation and shutdown dose | [`yamc`](https://pypi.org/project/yamc/) | [docs](https://fusion-energy.github.io/yamc-and-yani/yamc/) | [online](https://fusion-energy.github.io/yamc-and-yani/yamc-online/) |
+| **yamc** | Monte Carlo neutron and photon transport, with transport-coupled transmutation and decay photon transport | [`yamc`](https://pypi.org/project/yamc/) | [docs](https://fusion-energy.github.io/yamc-and-yani/yamc/) | [online](https://fusion-energy.github.io/yamc-and-yani/yamc-online/) |
 | **yani** | nuclide inventory: transmutation and activation from a material, a schedule and a spectrum | [`yani`](https://pypi.org/project/yani/) | [docs](https://fusion-energy.github.io/yamc-and-yani/yani/) | [online](https://fusion-energy.github.io/yamc-and-yani/yani-online/) |
 
 ```bash

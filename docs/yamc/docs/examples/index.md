@@ -55,7 +55,7 @@ page that explains them, which is where every option is listed.
   Activity, decay heat and contact dose over a century of cooling, the
   nuclides behind them, and how long each part takes to reach the UK waste
   and clearance limits.
-- [Do the one-step and two-step shutdown dose methods agree?](r2s_n1s.md)
+- [Do the one-step and two-step decay photon methods agree?](r2s_n1s.md)
   N1S against R2S for a port plug, how fine the R2S activation mesh
   must be before the two agree, and how far the nuclear data move the dose.
 - [How many particles does a shielding answer need?](convergence.md)
