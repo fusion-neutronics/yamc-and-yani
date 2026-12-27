@@ -2,11 +2,109 @@
 //! between chunks that decide when to stop, and what the run leaves on the
 //! [`Model`] and its tallies.
 
+mod chunks;
+mod history;
+
 use super::*;
+use chunks::{ChunkSchedule, RunError};
+use history::{if_activation, HistorySetup, LostParticles};
 
 /// What a build without the `activation` feature answers to a run that needs it.
 const NO_ACTIVATION: &str = "this build has no shutdown dose, transmutation or nuclear-data \
                              uncertainty: they need yamc's `activation` feature";
+
+/// What a run was asked for.
+struct RunRequest<'a> {
+    settings: &'a TransportSettings,
+    transmutation: Option<Arc<TransmutationTallies>>,
+    /// A shutdown dose run's schedule and options.
+    dose_plan: Option<&'a crate::shutdown_dose::DosePlan>,
+    dose_options: Option<crate::shutdown_dose::DoseRunOptions<'a>>,
+    /// The activated regions an R2S run draws its source photons from.
+    cell_source: Option<&'a crate::r2s::CellDecaySource<'a>>,
+    /// Go on until every scored bin of every tally passes the statistical
+    /// checks of `settings.convergence`: the run was given no other stop
+    /// condition. An uncapped run with a `max_runtime` or convergence targets
+    /// ends on those instead, collectively under MPI.
+    until_converged: bool,
+    debug: bool,
+}
+
+impl<'a> RunRequest<'a> {
+    /// The request, and where a staged run's result goes.
+    fn new(
+        model: &Model,
+        settings: &'a TransportSettings,
+        transmutation: Option<Arc<TransmutationTallies>>,
+        staged: Option<crate::shutdown_dose::StagedRun<'a>>,
+    ) -> Result<(Self, Option<&'a mut Option<crate::shutdown_dose::DoseRun>>), String> {
+        use crate::shutdown_dose::StagedRun;
+        if !cfg!(feature = "activation") && (staged.is_some() || transmutation.is_some()) {
+            return Err(NO_ACTIVATION.to_string());
+        }
+        let (dose_plan, dose_options, dose_out, cell_source) = match if_activation(staged) {
+            None => (None, None, None, None),
+            Some(StagedRun::ShutdownDose { plan, options, out }) => {
+                (Some(plan), Some(options), Some(out), None)
+            }
+            Some(StagedRun::Cells { source, out }) => (None, None, Some(out), Some(source)),
+        };
+        let run = Self {
+            settings,
+            transmutation: if_activation(transmutation),
+            dose_plan,
+            dose_options,
+            cell_source,
+            until_converged: settings.total_particles.is_none()
+                && settings.max_runtime.is_none()
+                && model.convergence_targets.is_empty()
+                && dose_plan.is_none(),
+            debug: std::env::var("YAMC_DEBUG").is_ok(),
+        };
+        Ok((run, dose_out))
+    }
+}
+
+/// What a run loads before its first history.
+struct RunData<'a> {
+    load_secs: f64,
+    /// The nuclear-data draws, when the run carries any.
+    replica: Option<crate::transport::replica::ReplicaContext>,
+    /// Per material, the decay photons its nuclides make under N1S.
+    decay_photons: Vec<Vec<yamc_physics::photon::decay_photon_production::DecayPhotonNuclideData>>,
+    /// An R2S source's parents, as this run's ids.
+    cell_source_ids: Vec<yamc_nuclide::nuclide_registry::NuclideId>,
+    /// Per tally, an R2S run's fold by emitter.
+    cell_folds: Option<Vec<Arc<yamc_tallies::welford::ClassFold>>>,
+    dose: Option<crate::shutdown_dose::DoseSetup<'a>>,
+}
+
+/// What the transport of a run's histories leaves, before it is put on the
+/// model.
+struct Transported {
+    secs: f64,
+    particles_run: u64,
+    stop_reason: StopReason,
+    tracks: TrackStorage,
+    importance: Option<yamc_tallies::importance::ImportanceTally>,
+    /// Where the run's scores came from, when it traced them.
+    score_origins: Option<yamc_tallies::origins::OriginTally>,
+    ww_counts: WeightWindowCounts,
+    window_maps: Vec<crate::ww_maps::WeightWindowMap>,
+    window_coverage: Vec<crate::variance_reduction::WindowCoverage>,
+    /// What the checks before transport found about the windows.
+    window_findings: Vec<crate::ww_diagnose::Finding>,
+}
+
+/// Print the findings worth acting on.
+fn warn_of_windows(findings: &[crate::ww_diagnose::Finding]) {
+    for f in findings
+        .iter()
+        .filter(|f| f.severity == crate::ww_diagnose::Severity::Warning)
+    {
+        yamc_nuclide::output::warn(f.printed());
+    }
+}
 
 impl Model {
     /// Internal generic transport loop - monomorphized for each tracker type.
@@ -46,8 +144,79 @@ impl Model {
         print_tracking_summary: bool,
         staged: Option<crate::shutdown_dose::StagedRun<'_>>,
     ) -> Result<TrackStorage, String> {
-        use crate::shutdown_dose::StagedRun;
-        // A run that fails must not leave the previous run's counts behind.
+        self.forget_last_run();
+        let (run, dose_out) = RunRequest::new(self, settings, transmutation_tallies, staged)?;
+        let start_time = crate::util::timer::Timer::start();
+        let mpi_ctx = self.check_run(&run)?;
+        // An optional local Rayon thread pool, if a specific thread count is
+        // requested.
+        let pool = settings
+            .threads
+            .and_then(|n| rayon::ThreadPoolBuilder::new().num_threads(n).build().ok());
+        let data = self.load_run_data(&run, mpi_ctx.is_root())?;
+        // `None` means "no explicit selection" -- the tracker type alone
+        // decides whether anything is captured.
+        let selection = selection.unwrap_or(HistorySelection::All);
+        let lost = LostParticles::default();
+        let transported = self.transport_histories::<T>(
+            &run,
+            &mpi_ctx,
+            pool.as_ref(),
+            &data,
+            &lost,
+            &selection,
+            dose_out,
+        );
+        let done = match transported {
+            Ok(done) => done,
+            Err(RunError::Refused(message)) => return Err(message),
+            Err(RunError::TooManyLost(count)) => {
+                self.lost_particles = lost.into_collected();
+                return Err(crate::transport::too_many_lost(
+                    count,
+                    self.max_lost_particles,
+                ));
+            }
+        };
+        let tracks = self.finish_run(
+            &run,
+            &mpi_ctx,
+            done,
+            data.load_secs,
+            start_time.elapsed_secs(),
+        );
+
+        // Collect lost particles into the model
+        let total_lost = lost.count();
+        self.lost_particles = lost.into_collected();
+        if total_lost > 0 && mpi_ctx.is_root() {
+            yamc_nuclide::output::warn(format!(
+                "{total_lost} lost particle(s) detected. Geometry may have gaps."
+            ));
+        }
+
+        // Print tracking summary if enabled, with the "summary" verbosity, so
+        // verbose=[] keeps a run with capture_tracks silent.
+        if print_tracking_summary
+            && mpi_ctx.is_root()
+            && self.verbose.summary
+            && !tracks.tracks.is_empty()
+        {
+            println!(
+                "Tracked {} particles from {} histories with {} total events",
+                tracks.tracks.len(),
+                tracks
+                    .tracks
+                    .chunk_by(|a, b| a.history == b.history)
+                    .count(),
+                tracks.total_events()
+            );
+        }
+        Ok(tracks)
+    }
+
+    /// A run that fails must not leave the previous run's counts behind.
+    fn forget_last_run(&mut self) {
         self.last_weight_window_counts = None;
         self.last_weight_window_coverage.clear();
         self.last_weight_window_maps.clear();
@@ -55,36 +224,20 @@ impl Model {
         self.last_weight_window_findings.clear();
         self.last_stop_reason = None;
         self.last_particles_run = 0;
-        // A constant `None` where the build leaves these out, so that nothing
-        // they reach is linked (see the `activation` feature).
-        let (staged, transmutation_tallies) = if cfg!(feature = "activation") {
-            (staged, transmutation_tallies)
-        } else {
-            if staged.is_some() || transmutation_tallies.is_some() {
-                return Err(NO_ACTIVATION.to_string());
-            }
-            (None, None)
-        };
-        let (dose_plan, dose_options, mut dose_out, cell_source) = match staged {
-            None => (None, None, None, None),
-            Some(StagedRun::ShutdownDose { plan, options, out }) => {
-                (Some(plan), Some(options), Some(out), None)
-            }
-            Some(StagedRun::Cells { source, out }) => (None, None, Some(out), Some(source)),
-        };
-        let threads = settings.threads;
-        let start_time = crate::util::timer::Timer::start();
-        let debug = std::env::var("YAMC_DEBUG").is_ok();
+    }
 
-        // Validate the variance-reduction configuration before any expensive work.
+    /// Refuse a run the model or its settings cannot give right answers for,
+    /// before any expensive work, and join the MPI run.
+    ///
+    /// Two settings of the model are completed here: photon transport, when a
+    /// source emits photons, and a whole-model mesh's vacuum box.
+    fn check_run(&mut self, run: &RunRequest) -> Result<MpiContext, String> {
+        let settings = run.settings;
         self.validate_variance_reduction()?;
         self.validate_convergence_targets()?;
         self.check_decay_photon_sources()?;
         self.validate_source_domains()?;
-
         self.check_surface_tracking_needs(settings)?;
-
-        // Auto-enable transport_secondary_photons if any source emits photons
         if self
             .sources
             .iter()
@@ -93,70 +246,48 @@ impl Model {
             self.transport_secondary_photons = true;
         }
 
-        // Initialize MPI context (no-op if MPI not compiled)
+        // No-op if MPI is not compiled.
         let mpi_ctx = MpiContext::init();
-        let mpi_rank = mpi_ctx.rank();
-        let mpi_size = mpi_ctx.size();
+        let is_root = mpi_ctx.is_root();
         // Forward importances are summed over this process's threads only.
-        if self.importance_estimation.is_some() && mpi_size > 1 {
+        if self.importance_estimation.is_some() && mpi_ctx.size() > 1 {
             return Err(
                 "forward importance estimation runs on one MPI rank: generate the windows \
                  without MPI"
                     .to_string(),
             );
         }
-        let importance_request = self.importance_estimation.clone();
-        let is_root = mpi_ctx.is_root();
-
-        // Only root prints MPI info
-        if is_root && mpi_size > 1 {
-            println!("Running with MPI: {mpi_size} ranks");
+        if is_root && mpi_ctx.size() > 1 {
+            println!("Running with MPI: {} ranks", mpi_ctx.size());
         }
 
         // A whole-model mesh with no vacuum boundary gets a vacuum box, or
         // the run is refused when its implicit complement holds a material.
         self.close_mesh_geometry(is_root)?;
-
         // After the vacuum box, which is part of the geometry a particle can
         // be born in. A cell-source run does not sample the model's sources
         // (a shutdown dose run holds every pulse's).
-        if cell_source.is_none() {
+        if run.cell_source.is_none() {
             self.check_source_in_geometry()?;
         }
         self.check_cell_overlaps()?;
-
-        self.check_tet_fields(settings, transmutation_tallies.is_some())?;
+        self.check_tet_fields(settings, run.transmutation.is_some())?;
 
         // Nuclear-data replica weights: refuse what they do not carry yet, and
         // load covariance before the tables are prepared from the same data.
-        if settings.data_uncertainty.is_some() && !cfg!(feature = "activation") {
-            return Err(NO_ACTIVATION.to_string());
-        }
-        if cfg!(feature = "activation")
-            && let Some(data) = &settings.data_uncertainty
-        {
+        if let Some(data) = &settings.data_uncertainty {
+            if !cfg!(feature = "activation") {
+                return Err(NO_ACTIVATION.to_string());
+            }
             self.validate_data_uncertainty(
                 data,
-                transmutation_tallies.is_some(),
-                dose_plan.is_some() || cell_source.is_some(),
+                run.transmutation.is_some(),
+                run.dose_plan.is_some() || run.cell_source.is_some(),
             )?;
             self.load_covariance_for_replicas()?;
         }
 
-        // An uncapped run ends only on `max_runtime` or convergence. Under MPI
-        // both now stop collectively: `max_runtime` through the OR-reduced stop
-        // bit below, and convergence through the gather-fold-broadcast at the
-        // chunk checkpoint. So the only combination left with no stop condition
-        // at all is uncapped, untimed AND with no convergence targets set.
-        // Reject that up front rather than hang.
-        // With none of them set the run instead goes on until every scored
-        // bin of every tally passes the statistical checks of
-        // `settings.convergence` (`until_converged`).
-        let until_converged = settings.total_particles.is_none()
-            && settings.max_runtime.is_none()
-            && self.convergence_targets.is_empty()
-            && dose_plan.is_none();
-        if until_converged && self.tallies.is_empty() {
+        if run.until_converged && self.tallies.is_empty() {
             return Err(
                 "A run with no stop condition stops once every tally passes its \
                         statistical checks, but the model has no tallies. Set total_particles \
@@ -164,7 +295,7 @@ impl Model {
                     .to_string(),
             );
         }
-        if until_converged && mpi_size > 1 {
+        if run.until_converged && mpi_ctx.size() > 1 {
             return Err(
                 "A run with no stop condition (stop once the statistical checks pass) is not \
                  supported under MPI yet. Set total_particles, max_runtime, or convergence \
@@ -173,194 +304,227 @@ impl Model {
             );
         }
 
-        // Derive chunk size for progress reporting (defaults to
-        // total_particles/10 so the user sees ~10 progress lines).
-        // Chunking doesn't affect statistics: every tally uses
-        // per-history Welford.
-        // Front-loaded chunk schedule: early boundaries at 100, 1_000,
-        // 10_000, ... particles, then ~10 evenly-spaced boundaries to the
-        // end -- so ETA/tally/progress appear almost immediately on a large
-        // run, then at a steady cadence. Chunk shape never affects results
-        // (per-history Welford; seeds are keyed to the global particle
-        // index), and the schedule is derived from `total_particles` alone
-        // so every MPI rank computes the identical one. `mpi_decompose` now
-        // runs per chunk inside the loop, since chunk sizes vary.
-        //
-        // A capped run (`Some(total)`) splits `total` into `derive_chunk_count`
-        // chunks whose sizes come lazily from `derive_chunk_size` (bounded by
-        // `MAX_PARTICLES_PER_CPU_CHUNK` so a huge total never materialises a
-        // giant schedule). An uncapped run (`None`) has no finite
-        // count: the batch loop instead draws sizes from `uncapped_chunk_size`
-        // and runs until `max_runtime`/convergence trips. `num_chunks` is 0
-        // for an uncapped run.
-        let num_chunks = match settings.total_particles {
-            Some(total) => derive_chunk_count(total),
-            None => 0,
-        };
-
-        if debug || (is_root && mpi_size > 1) {
-            let (rank_particles, rank_offset) =
-                mpi_decompose(settings.total_particles.unwrap_or(0), mpi_rank, mpi_size);
+        if run.debug || (is_root && mpi_ctx.size() > 1) {
+            let (particles, offset) = mpi_decompose(
+                settings.total_particles.unwrap_or(0),
+                mpi_ctx.rank(),
+                mpi_ctx.size(),
+            );
             eprintln!(
-                "[MPI Rank {mpi_rank}] ~{rank_particles} particles \
-                 (indices {rank_offset}..{}) across {num_chunks} chunks",
-                rank_offset + rank_particles,
+                "[MPI Rank {}] ~{particles} particles (indices {offset}..{}) across {} chunks",
+                mpi_ctx.rank(),
+                offset + particles,
+                ChunkSchedule::new(settings, run.until_converged).n_chunks,
             );
         }
+        Ok(mpi_ctx)
+    }
 
-        // Prepare an optional local Rayon thread pool if a specific thread count is requested
-        let local_pool =
-            threads.and_then(|n| rayon::ThreadPoolBuilder::new().num_threads(n).build().ok());
-
-        // Ensure all nuclear data is loaded before transport
-        if debug {
+    /// Load the nuclear data the run needs, and ready the tallies for it.
+    fn load_run_data<'a>(
+        &mut self,
+        run: &'a RunRequest<'a>,
+        is_root: bool,
+    ) -> Result<RunData<'a>, String> {
+        if run.debug {
             eprintln!(
                 "[DEBUG] Preparing materials: {} cells in geometry",
                 self.geometry.num_cells()
             );
         }
         let mt_filter = self.transport_mt_filter();
-
-        // Check if any tally uses per-nuclide scoring
         let has_nuclide_tallies = self.tallies.iter().any(|t| !t.nuclides.is_empty());
-
         // Log each nuclear-data file as it loads when verbose "nuclear_data" is
         // set, for the data-load phase only: the module setting is put back
         // afterwards, even if loading errors.
-        let prepared = yamc_nuclide::output::with_nuclear_data(self.verbose.nuclear_data, || {
-            self.prepare_transport_data(&mt_filter, has_nuclide_tallies, debug)
-        });
-        let data_load_secs = prepared?;
-
-        // The draws, tabulated per material for the transport loop. An R2S
-        // source's photons carry their replicas' activation from birth, and
-        // photon data moves nothing, so its run needs no draws.
-        let cell_replicas = cell_source.and_then(|c| c.replicas());
-        let replica_ctx = match (&settings.data_uncertainty, cell_replicas) {
-            (Some(data), _) if cfg!(feature = "activation") => {
-                Some(crate::transport::replica::ReplicaContext::new(
-                    self.geometry.materials(),
-                    // A transmutation's replicas are its own tally's; the model's
-                    // tallies are scored at nominal alongside (see
-                    // `validate_data_uncertainty`).
-                    if transmutation_tallies.is_some() {
-                        &[]
-                    } else {
-                        &self.tallies
-                    },
-                    transmutation_tallies.as_deref(),
-                    data.replicas,
-                    data.seed,
-                )?)
-            }
-            (None, Some(r)) if cfg!(feature = "activation") => {
-                Some(crate::transport::replica::ReplicaContext::photons(r))
-            }
-            _ => None,
-        };
+        let load_secs = yamc_nuclide::output::with_nuclear_data(self.verbose.nuclear_data, || {
+            self.prepare_transport_data(&mt_filter, has_nuclide_tallies, run.debug)
+        })?;
+        let replica = self.replica_context(run)?;
 
         // Clear any accumulation left over from a previous run.
-        for tally_arc in &self.tallies {
-            tally_arc.reset_accumulation_shared();
+        for tally in &self.tallies {
+            tally.reset_accumulation_shared();
         }
-
-        // Validate every tally (filter consistency, multiply_density
-        // requirements, score/estimator compatibility -- see
-        // `Tally::validate`). Validation is O(scores+filters) per tally
-        // and only runs once here, so the cost is negligible.
-        for tally_arc in &self.tallies {
-            if let Err(e) = tally_arc.validate() {
-                return Err(format!("Tally validation error: {e}"));
-            }
+        // Filter consistency, multiply_density requirements, score/estimator
+        // compatibility.
+        for tally in &self.tallies {
+            tally
+                .validate()
+                .map_err(|e| format!("Tally validation error: {e}"))?;
         }
-
         self.prepare_overlay_tallies(&mt_filter)?;
 
-        // Load N1S chain file and precompute N1S photon data if decay photon mode is enabled.
-        // Chain data replaces prompt photon yields with decay photon yields at setup time,
-        // avoiding per-collision chain lookups during transport.
-        // Registry for interning nuclide names used on the hot path (Particle.parent_nuclide
-        // and ParentNuclideFilter). Populated during N1S precompute (which re-Arcs the
-        // materials), then used to resolve any parent-nuclide filters on the tallies.
-        // Runs before the `tallies`/`base_seed` reads below so its &mut self borrow
-        // doesn't overlap the immutable `tallies` borrow (both are otherwise independent).
-        let mut nuclide_registry = yamc_nuclide::nuclide_registry::NuclideRegistry::new();
-        let decay_photon_nuclide_data =
-            self.prepare_decay_photon_data(&mut nuclide_registry, is_root)?;
-
-        // Lift Arc deref out of the per-particle tally loop below.
-        let tallies: Vec<&Tally> = self.tallies.iter().map(Arc::as_ref).collect();
-        let base_seed = settings.seed;
-
-        // Resolve any parent-nuclide filters against the registry now that N1S target
-        // names have been interned. Filter names that aren't N1S targets still get ids
-        // (they simply won't match any particle).
-        for tally_arc in &self.tallies {
-            if let Some(pnf) = tally_arc.get_parent_nuclide_filter() {
-                pnf.resolve(&mut nuclide_registry);
+        // Under N1S, chain data replaces prompt photon yields with decay photon
+        // yields here, avoiding per-collision chain lookups during transport.
+        // The registry interns the nuclide names used on the hot path
+        // (Particle.parent_nuclide and ParentNuclideFilter).
+        let mut registry = yamc_nuclide::nuclide_registry::NuclideRegistry::new();
+        let decay_photons = self.prepare_decay_photon_data(&mut registry, is_root)?;
+        // Resolve any parent-nuclide filters now that N1S target names have been
+        // interned. Filter names that aren't N1S targets still get ids (they
+        // simply won't match any particle).
+        for tally in &self.tallies {
+            if let Some(filter) = tally.get_parent_nuclide_filter() {
+                filter.resolve(&mut registry);
             }
         }
         // An R2S source's photons carry their parents as this run's ids,
         // interned after the filters so a parent the filters name matches them.
-        let cell_source_ids: Vec<yamc_nuclide::nuclide_registry::NuclideId> = match cell_source {
-            Some(c) => c
-                .parents()
-                .iter()
-                .map(|n| nuclide_registry.intern(n))
-                .collect(),
-            None => Vec::new(),
-        };
-        // An R2S source's tallies, folded by emitter (its photons' class)
-        // onto one row: the dose and each emitter's share.
-        let cell_folds = match cell_source {
-            Some(c) => Some(
-                tallies
+        let cell_source_ids = run.cell_source.map_or_else(Vec::new, |c| {
+            c.parents().iter().map(|n| registry.intern(n)).collect()
+        });
+        // An R2S source's tallies, folded by emitter (its photons' class) onto
+        // one row: the dose and each emitter's share.
+        let cell_folds = run
+            .cell_source
+            .map(|c| {
+                self.tallies
                     .iter()
                     .map(|t| {
                         yamc_tallies::welford::ClassFold::new(t.num_bins(), 1, c.classes())
                             .map(Arc::new)
                     })
-                    .collect::<Result<Vec<_>, _>>()?,
-            ),
-            None => None,
-        };
-        // A shutdown dose run's classes, over every radionuclide the N1S
-        // data can stamp on a decay photon.
-        let dose = match (dose_plan, &dose_options) {
-            (Some(plan), Some(options)) if cfg!(feature = "activation") => Some(plan.setup(
-                &nuclide_registry,
-                &decay_photon_nuclide_data,
-                &tallies,
-                options,
-            )?),
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
+        // A shutdown dose run's classes, over every radionuclide the N1S data
+        // can stamp on a decay photon.
+        let dose = match (run.dose_plan, &run.dose_options) {
+            (Some(plan), Some(options)) if cfg!(feature = "activation") => {
+                let tallies: Vec<&Tally> = self.tallies.iter().map(Arc::as_ref).collect();
+                Some(plan.setup(&registry, &decay_photons, &tallies, options)?)
+            }
             _ => None,
         };
+        Ok(RunData {
+            load_secs,
+            replica,
+            decay_photons,
+            cell_source_ids,
+            cell_folds,
+            dose,
+        })
+    }
 
-        // Collect tracks from all batches
-        let all_tracks: Mutex<Vec<TrackStorage>> = Mutex::new(Vec::new());
-        // What the weight windows did, summed over this rank's batches.
-        let mut ww_counts = WeightWindowCounts::default();
-        // Which histories to capture (only consulted by RealTracker; the
-        // NoOpTracker ignores it). `None` means "no explicit selection" -- the
-        // tracker type alone decides whether anything is captured.
-        let selection = selection.unwrap_or(HistorySelection::All);
+    /// The nuclear-data draws, tabulated per material for the transport loop.
+    /// An R2S source's photons carry their replicas' activation from birth,
+    /// and photon data moves nothing, so its run needs no draws.
+    fn replica_context(
+        &self,
+        run: &RunRequest,
+    ) -> Result<Option<crate::transport::replica::ReplicaContext>, String> {
+        use crate::transport::replica::ReplicaContext;
+        let cell_replicas = run.cell_source.and_then(|c| c.replicas());
+        match (&run.settings.data_uncertainty, cell_replicas) {
+            (Some(data), _) if cfg!(feature = "activation") => ReplicaContext::new(
+                self.geometry.materials(),
+                // A transmutation's replicas are its own tally's; the model's
+                // tallies are scored at nominal alongside (see
+                // `validate_data_uncertainty`).
+                if run.transmutation.is_some() {
+                    &[]
+                } else {
+                    &self.tallies
+                },
+                run.transmutation.as_deref(),
+                data.replicas,
+                data.seed,
+            )
+            .map(Some),
+            (None, Some(r)) if cfg!(feature = "activation") => Ok(Some(ReplicaContext::photons(r))),
+            _ => Ok(None),
+        }
+    }
 
-        // Lost particle tracking (thread-safe)
-        let lost_particle_count = std::sync::atomic::AtomicUsize::new(0);
-        let lost_particles_collected: Mutex<Vec<crate::util::lost_particle::LostParticle>> =
-            Mutex::new(Vec::new());
-        let max_lost = self.max_lost_particles;
-
-        let transport_loop_start = crate::util::timer::Timer::start();
-
+    /// Transport the histories and fold their statistics, over the workers and
+    /// the MPI ranks, onto the tallies, or into `dose_out` for a staged run.
+    #[allow(clippy::too_many_arguments)]
+    fn transport_histories<T: Tracker + Clone>(
+        &self,
+        run: &RunRequest,
+        mpi_ctx: &MpiContext,
+        pool: Option<&rayon::ThreadPool>,
+        data: &RunData,
+        lost: &LostParticles,
+        selection: &HistorySelection,
+        dose_out: Option<&mut Option<crate::shutdown_dose::DoseRun>>,
+    ) -> Result<Transported, RunError> {
+        let timer = crate::util::timer::Timer::start();
         #[cfg(feature = "debug_diagnostics")]
         photon_diag::reset();
+        let mut setup = HistorySetup::new(self, run, data, lost, pool)?;
+        let window_coverage = self.window_coverage();
+        // Said once per transmutation, before its first transport.
+        let window_findings = if run.transmutation.is_none() {
+            self.checked_window_findings()
+        } else {
+            Vec::new()
+        };
+        if mpi_ctx.is_root() {
+            warn_of_windows(&window_findings);
+        }
+        let chunks = self.run_chunks::<T>(run, mpi_ctx, pool, &setup, selection, &timer)?;
 
-        // Per-tally sizing for the per-history Welford worker scratch.
-        // Every tally uses per-history Welford now.
-        let any_welford = !tallies.is_empty();
-        let welford_tally_num_bins: Vec<usize> = tallies.iter().map(|t| t.num_bins()).collect();
-        let welford_covariance: Vec<bool> = tallies.iter().map(|t| t.covariance).collect();
+        let (importance, score_origins) = if setup.tallies.is_empty() {
+            (None, None)
+        } else {
+            install_statistics(
+                mpi_ctx,
+                std::mem::take(&mut setup.workers),
+                &setup.tallies,
+                chunks.convergence_history,
+                dose_out,
+                |per_tally| match (&data.dose, run.cell_source, &data.cell_folds) {
+                    (Some(d), _, _) => Some(d.finish(std::mem::take(per_tally))),
+                    (None, Some(c), Some(f)) => Some(c.finish(std::mem::take(per_tally), f)),
+                    _ => None,
+                },
+            )
+        };
+        // Transmutation accumulators are rank-local while their normalisation
+        // denominator is global, so they must be summed across ranks before any
+        // rate is read; without this every inventory came out low
+        // by exactly 1/n_ranks. Runs before the barrier below since it is itself
+        // collective.
+        if let Some(tallies) = &run.transmutation {
+            tallies.reduce_across_ranks(mpi_ctx);
+        }
+        if mpi_ctx.size() > 1 {
+            mpi_ctx.barrier();
+        }
+
+        #[cfg(feature = "debug_timing")]
+        eprintln!(
+            "[TIMING] run_internal particle transport: {:.3}s",
+            timer.elapsed_secs()
+        );
+        Ok(Transported {
+            secs: timer.elapsed_secs(),
+            particles_run: chunks.particles_run,
+            stop_reason: chunks.stop_reason,
+            tracks: chunks.tracks,
+            importance,
+            score_origins,
+            ww_counts: chunks.ww_counts,
+            window_maps: setup.window_maps(),
+            window_coverage,
+            window_findings,
+        })
+    }
+
+    /// Each worker thread's empty statistics, refusing a run whose statistics
+    /// would not fit in memory rather than letting it fail allocating them.
+    fn statistics_workers(
+        &self,
+        run: &RunRequest,
+        data: &RunData,
+        tallies: &[&Tally],
+        traces_origins: bool,
+        n_threads: usize,
+    ) -> Result<Vec<WelfordSlot>, String> {
+        let num_bins: Vec<usize> = tallies.iter().map(|t| t.num_bins()).collect();
+        let covariance: Vec<bool> = tallies.iter().map(|t| t.covariance).collect();
         for (i, t) in tallies.iter().enumerate() {
             if t.covariance && t.num_bins() > yamc_tallies::tally::MAX_COVARIANCE_BINS {
                 return Err(format!(
@@ -373,1360 +537,151 @@ impl Model {
                 ));
             }
         }
-
-        // Per-history Welford worker state, hoisted out of the per-batch
-        // rayon fold so allocation happens once per simulation instead of
-        // once per batch. Slot per rayon thread; looked up inside the fold
-        // body via `rayon::current_thread_index()`. The mutex is never
-        // contended (each thread always locks its own slot); using
-        // `parking_lot::Mutex` over `std::sync::Mutex` cuts the
-        // uncontended lock+unlock from ~30 ns to ~5 ns.
-        let n_rayon_threads = local_pool
-            .as_ref()
-            .map(|p| p.current_num_threads())
-            .unwrap_or_else(rayon::current_num_threads);
-        // Histories begun, one counter per rayon thread for the heartbeat to
-        // sum. Each on its own cache line, as the Welford slots below are: one
-        // counter shared by every thread was written at every history, and on
-        // a processor of two core complexes that line crossed between them each
-        // time, which cost several percent of short (photon) histories.
-        let histories_begun: Arc<Vec<CachePadded<AtomicU64>>> = Arc::new(
-            (0..n_rayon_threads)
-                .map(|_| CachePadded::new(AtomicU64::new(0)))
-                .collect(),
-        );
-        // Replica sums cost `(2R + 2)` doubles per bin per worker, and with
-        // `K` modes `2K + 2R + 2` more. Refuse a run that would not fit rather
-        // than let it fail allocating mid-setup.
         // A transmutation's replica weights are carried for its own tally
         // alone, so the model's tallies keep no replica sums.
-        let replica_tallies = settings
+        let cell_replicas = run.cell_source.and_then(|c| c.replicas());
+        let replicas = run
+            .settings
             .data_uncertainty
-            .filter(|_| transmutation_tallies.is_none())
+            .filter(|_| run.transmutation.is_none())
             .or(cell_replicas.map(|replicas| TransportDataUncertainty { seed: 0, replicas }));
-        if let Some(data) = &settings.data_uncertainty {
+        // Replica sums cost `(2R + 2)` doubles per bin per worker, and with
+        // `K` modes `2K + 2R + 2` more.
+        if let Some(uncertainty) = &run.settings.data_uncertainty {
             check_replica_memory(
-                data,
-                if replica_tallies.is_some() {
-                    welford_tally_num_bins.iter().sum()
+                uncertainty,
+                if replicas.is_some() {
+                    num_bins.iter().sum()
                 } else {
                     0
                 },
-                replica_ctx.as_ref().map_or(0, |r| r.n_modes()),
-                transmutation_tallies.as_deref(),
-                n_rayon_threads,
+                data.replica.as_ref().map_or(0, |r| r.n_modes()),
+                run.transmutation.as_deref(),
+                n_threads,
             )?;
         }
-        // A run keeping weight-window maps also traces where its scores come
-        // from: the window bin in which each scoring track's weight was last
-        // raised by roulette (see `yamc_tallies::origins`). A pass estimating
-        // importances uses the particles' ledger entries for its own.
-        let traces_origins = settings.weight_window_maps
-            && self.importance_estimation.is_none()
-            && !self.weight_windows().is_empty();
-        let worker_plan = WorkerPlan {
-            num_bins: &welford_tally_num_bins,
-            covariance: &welford_covariance,
-            replicas: replica_tallies,
-            modes: replica_ctx.as_ref().and_then(|r| r.modes.clone()),
-            dose: dose.as_ref(),
-            cell_folds: cell_folds.as_deref(),
-            bin_tails: until_converged && settings.convergence.needs_tail(),
+        let plan = WorkerPlan {
+            num_bins: &num_bins,
+            covariance: &covariance,
+            replicas,
+            modes: data.replica.as_ref().and_then(|r| r.modes.clone()),
+            dose: data.dose.as_ref(),
+            cell_folds: data.cell_folds.as_deref(),
+            bin_tails: run.until_converged && run.settings.convergence.needs_tail(),
             importance: self.importance_estimation.as_ref(),
             origins: traces_origins,
         };
-        let welford_workers: Vec<WelfordSlot> = (0..n_rayon_threads)
-            .map(|_| worker_plan.slot())
+        let workers = (0..n_threads)
+            .map(|_| plan.slot())
             .collect::<Result<_, String>>()?;
-
         // The transmutation tally's per-history statistics, when on, keep a
         // scratch vector per rayon worker the same way; size it for this pool.
-        if let Some(dep_tallies) = &transmutation_tallies {
-            dep_tallies.prepare_workers(n_rayon_threads)?;
+        if let Some(tallies) = &run.transmutation {
+            tallies.prepare_workers(n_threads)?;
         }
+        Ok(workers)
+    }
 
-        // Per-tally convergence history (aggregate statistics versus number
-        // of histories), recorded at each batch checkpoint from the per-worker
-        // aggregate accumulators. Installed onto each tally after the loop.
-        let mut convergence_history: Vec<Vec<yamc_tallies::ConvergencePoint>> =
-            vec![Vec::new(); tallies.len()];
-
-        // Pure Woodcock requires a majorant that bounds Σ_t along the entire
-        // flight path (see `build_majorant`); the photon majorant covers the
-        // photon channel when photons can appear.
-        // With replica weights the neutron majorant also bounds every
-        // replica's total, so delta tracking's virtual-collision factors stay
-        // positive (`ReplicaContext::majorant`).
-        let majorant = match (self.build_majorant(), replica_ctx.as_ref()) {
-            (Some(m), Some(r)) => Some(r.majorant(m)),
-            (m, _) => m,
-        };
-        let photon_majorant = self.build_photon_majorant();
-
-        // Per-cell mean chord lengths for the Woodcock hybrid dispatch
-        // (cells-per-mean-free-path decision). Computed once from each
-        // cell's region bounding box; an unbounded cell yields infinity,
-        // which always surface-tracks it. Only the Hybrid mode consults
-        // these; pure Woodcock never falls back, so it leaves this empty.
-        let cell_mean_chords: Vec<f64> = if self.tracking_mode == TrackingMode::Hybrid {
-            self.geometry
-                .cells()
-                .iter()
-                .map(|c| cell_mean_chord(&c.region.bounding_box()))
-                .collect()
-        } else {
-            Vec::new()
-        };
-
-        // Particles actually processed. Equals `total_particles` on a normal
-        // run; an early stop (`max_runtime` or `convergence_targets`) finishes
-        // after fewer, and the post-loop summary / throughput report this real
-        // count rather than the full request. Set from the chunk cursor once
-        // the batch loop exits (whether by break or natural completion).
-        let particles_run: u64;
-        // Why the run stopped, set where the batch loop breaks.
-        let mut stop_reason = StopReason::TotalParticles;
-        // How much of the geometry each weight window covers, kept for the
-        // results once the run's borrow of the windows ends.
-        let window_coverage;
-        // What the checks before transport found about the windows; the run's
-        // own findings join them after transport.
-        let mut window_findings: Vec<crate::ww_diagnose::Finding> = Vec::new();
-        // Per-voxel counters of what each window does, when the run asked for
-        // them; read back into `last_weight_window_maps` after transport.
-        let ww_map_accumulators: Vec<crate::ww_maps::WeightWindowMapAccumulator> =
-            if settings.weight_window_maps {
-                let mut offset = 0u32;
-                self.weight_windows()
-                    .iter()
-                    .map(|w| {
-                        let acc = crate::ww_maps::WeightWindowMapAccumulator::new(w);
-                        let acc = if traces_origins {
-                            acc.with_origin_offset(offset)
-                        } else {
-                            acc
-                        };
-                        offset += (w.n_groups() * w.num_voxels()) as u32;
-                        acc
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-
-        {
-            // Progress reporting is in terms of total particles (not
-            // batches) so it remains coherent across whatever batch
-            // count tune-tallies / the user picked. Print every time
-            // we cross a 10%-of-total boundary (so the user sees
-            // ~10 progress lines regardless of M).
-            // 0 means "unknown total" (uncapped run): the progress renderers
-            // then show a running count with no percentage or ETA.
-            let total_particles_for_progress = settings.total_particles.unwrap_or(0);
-            let mut last_progress_bucket: i64 = -1;
-
-            // In-place "live" status panel: on a TTY we redraw a fixed set
-            // of lines (progress/ETA, plus per-tally stats when `tally` is
-            // on) using ANSI cursor-up, instead of appending a line per
-            // checkpoint. Non-TTY output (pipes, Jupyter, log files, CI)
-            // keeps the plain append path so it stays clean and grep-able.
-            // Choose the progress sink. A real terminal gets the multi-line
-            // ANSI panel; a Jupyter kernel (captured stdout, not a TTY, but
-            // renders `\r` in place -- detected via the JPY_PARENT_PID env
-            // var the kernel sets) gets a single carriage-return-updated
-            // line; everything else (pipes, files, CI) gets plain appended
-            // lines. Both panel modes run the heartbeat so progress/ETA stay
-            // live between chunk boundaries.
-            let is_tty = std::io::stdout().is_terminal();
-            let in_jupyter = !is_tty && std::env::var_os("JPY_PARENT_PID").is_some();
-            let wants_progress = self.verbose.shows_progress() || self.verbose.tally_stream;
-            let live_status = is_root && is_tty && wants_progress;
-            let jupyter_status = is_root && in_jupyter && wants_progress;
-            let panel_active = live_status || jupyter_status;
-
-            let live_panel = Arc::new(Mutex::new(LivePanel::default()));
-            let hb_guard = if panel_active {
-                start_heartbeat(
-                    &live_panel,
-                    &histories_begun,
-                    // 0 = uncapped (no total to scale against or cap to).
-                    settings.total_particles.unwrap_or(0) as u64,
-                    mpi_size.max(1) as u64,
-                    transport_loop_start.elapsed_secs(),
-                    &self.verbose,
-                    jupyter_status,
-                )
-            } else {
-                HeartbeatGuard::idle()
-            };
-
-            // Read-only inputs shared by every particle history across all
-            // batches: gathered once here and threaded into the transport
-            // entry points as a single `&TransportCtx` (see
-            // `transport::TransportCtx`).
-            // Survival-biasing parameters for the transport context: the
-            // scalar form the hot loop consumes. Defaults are placeholders
-            // when the technique is off (the bool gates all use).
-            let survival = self.survival_biasing().copied().unwrap_or_default();
-            // Per-tally eligibility for true track-length scoring along
-            // Woodcock flight segments; surface tracking
-            // never consults it, so it stays all-false there.
-            let woodcock_tl_mesh_eligible: Vec<bool> =
-                if self.tracking_mode == TrackingMode::Surface {
-                    vec![false; tallies.len()]
-                } else {
-                    tallies
-                        .iter()
-                        .map(|t| crate::transport::woodcock_mesh_track_length_eligible(t))
-                        .collect()
-                };
-            // Weight-window maps borrowed for the run (empty if none). Slice
-            // of references, mirroring `tallies`; consumed at collisions.
-            let weight_window_refs = self.weight_windows();
-            // A window mesh smaller than the geometry is legal and unbiased,
-            // but silent: particles outside it go analog and the only symptom
-            // is that the window did not help. Said once here, where the mesh
-            // and the geometry are both in hand, rather than counted per
-            // collision.
-            let coverage: Vec<_> = if weight_window_refs.is_empty() {
-                Vec::new()
-            } else {
-                let bounds = self.geometry.bounding_box();
-                weight_window_refs
-                    .iter()
-                    .map(|ww| ww.coverage_of(&bounds))
-                    .collect()
-            };
-            if self.verbose.summary {
-                for c in coverage.iter().filter(|c| !c.short_on.is_empty()) {
-                    println!(
-                        "Weight window for {:?} covers {:.1}% of the geometry bounding box \
-                         and stops short on {}; particles outside it run analog.",
-                        c.particle,
-                        c.fraction * 100.0,
-                        c.short_on.join(", ")
-                    );
-                }
-            }
-            window_coverage = coverage;
-            // Said once per transmutation, before its first transport.
-            if transmutation_tallies.is_none() {
-                window_findings = self.checked_window_findings();
-                if is_root {
-                    for f in window_findings
-                        .iter()
-                        .filter(|f| f.severity == crate::ww_diagnose::Severity::Warning)
-                    {
-                        yamc_nuclide::output::warn(f.printed());
-                    }
-                }
-            }
-            // Flattened per-(nuclide, MT) inelastic kinematics tables, built
-            // lazily on first use and shared across threads. Its
-            // keys are nuclide addresses, so it is deliberately scoped to this
-            // run: it is dropped here, well before the nuclide data it was
-            // filled from.
-            let inelastic_flat_cache = InelasticFlatCache::default();
-            let surface_scoring =
-                crate::transport::SurfaceScoring::build(&self.geometry, &tallies)?;
-            let [photon_aim, neutron_aim] = self.scatter_aims(
-                &tallies,
-                &weight_window_refs,
-                dose.as_ref(),
-                local_pool.as_ref(),
-            );
-            let transport_ctx = TransportCtx {
-                geometry: &self.geometry,
-                photon_cutoff_energy: self.photon_cutoff_energy,
-                transport_secondary_photons: self.transport_secondary_photons,
-                use_decay_photons: self.use_decay_photons,
-                free_gas_threshold: self.free_gas_threshold,
-                survival_biasing: self.survival_biasing().is_some(),
-                weight_cutoff: survival.weight_cutoff,
-                weight_survive: survival.weight_survive,
-                tallies: &tallies,
-                score_urr_xs: tallies.iter().any(|t| t.reads_urr_xs()),
-                woodcock_tl_mesh_eligible: &woodcock_tl_mesh_eligible,
-                weight_windows: &weight_window_refs,
-                ww_maps: (!ww_map_accumulators.is_empty()).then_some(&ww_map_accumulators[..]),
-                window_factor: 1.0,
-                transmutation_tallies: transmutation_tallies.as_deref(),
-                decay_photon_nuclide_data: &decay_photon_nuclide_data,
-                lost_particle_count: &lost_particle_count,
-                lost_particles_collected: &lost_particles_collected,
-                max_lost,
-                debug,
-                inelastic_flat_cache: &inelastic_flat_cache,
-                replica: replica_ctx.as_ref(),
-                surface_scoring: surface_scoring.as_ref(),
-                importance: importance_request.as_ref().map(|r| &r.bins),
-                photon_aim: photon_aim.as_deref(),
-                neutron_aim: neutron_aim.as_deref(),
-                photon_sight_from_neighbours: !self.generation_pass,
-            };
-            let transport_ctx = &transport_ctx;
-            // The photon window an R2S decay photon (a cell source's) meets
-            // where it is born.
-            let birth_window = cell_source.and_then(|_| {
-                weight_window_refs
-                    .iter()
-                    .copied()
-                    .find(|w| w.particle == yamc_particle::particle::ParticleType::Photon)
-            });
-            // The same without tallies, for the walks of a shutdown dose run
-            // that score nothing (its neutrons).
-            let quiet_ctx = TransportCtx {
-                tallies: &[],
-                score_urr_xs: false,
-                woodcock_tl_mesh_eligible: &[],
-                surface_scoring: None,
-                neutron_aim: None,
-                ..*transport_ctx
-            };
-            // A shutdown dose run with windows per configuration: per
-            // configuration, the contexts of its neutron walks (quiet, with
-            // the neutron window) and of its photon copies (the photon
-            // window).
-            let dose_walk_windows = dose.as_ref().map(|d| d.walk_windows()).unwrap_or_default();
-            let dose_ctxs: Vec<[TransportCtx; 2]> = dose_walk_windows
-                .iter()
-                .map(|[neutron, photon]| {
-                    [
-                        TransportCtx {
-                            weight_windows: neutron,
-                            ww_maps: None,
-                            ..quiet_ctx
-                        },
-                        TransportCtx {
-                            weight_windows: photon,
-                            ww_maps: None,
-                            ..*transport_ctx
-                        },
-                    ]
-                })
-                .collect();
-
-            // Global index of the first particle in the current chunk. Per-
-            // particle seeds are keyed purely to the global particle index
-            // (base_seed + global_index * PARTICLE_SEED_STRIDE), so they are
-            // independent of how particles are grouped into chunks -- chunk
-            // shape never affects results. Advances by each chunk's size
-            // (uniform for now; a non-uniform schedule advances by its size).
-            let mut particles_before_chunk: u64 = 0;
-            // When to print the next plain-mode line.
-            let mut next_status = 0.0_f64;
-            let mut until_converged_monitor = until_converged.then(|| {
-                UntilConverged::new(settings.convergence, &self.verbose, is_root, panel_active)
-            });
-            if until_converged && is_root && self.verbose.summary {
+    /// How much of the geometry each weight window covers.
+    ///
+    /// A window mesh smaller than the geometry is legal and unbiased, but
+    /// silent: particles outside it go analog and the only symptom is that the
+    /// window did not help. Said once here, where the mesh and the geometry are
+    /// both in hand, rather than counted per collision.
+    fn window_coverage(&self) -> Vec<crate::variance_reduction::WindowCoverage> {
+        let windows = self.weight_windows();
+        if windows.is_empty() {
+            return Vec::new();
+        }
+        let bounds = self.geometry.bounding_box();
+        let coverage: Vec<_> = windows.iter().map(|ww| ww.coverage_of(&bounds)).collect();
+        if self.verbose.summary {
+            for c in coverage.iter().filter(|c| !c.short_on.is_empty()) {
                 println!(
-                    "No stop condition set: running until every scored bin passes the {} \
-                     statistical checks ({}).",
-                    settings.convergence.name(),
-                    settings.convergence.n_checks()
+                    "Weight window for {:?} covers {:.1}% of the geometry bounding box \
+                     and stops short on {}; particles outside it run analog.",
+                    c.particle,
+                    c.fraction * 100.0,
+                    c.short_on.join(", ")
                 );
             }
-            // Capped runs iterate `num_chunks` chunks (sizes from
-            // `derive_chunk_size`) and stop when exhausted; uncapped runs
-            // (`total_particles == None`) draw sizes from `uncapped_chunk_size`
-            // and rely on the convergence / `max_runtime` early-stops below to
-            // break. `batch` is the running chunk index in both cases.
-            let mut batch = 0usize;
-            // Built once for the whole run: with a many-source model (a
-            // parametric plasma source is one ring source per mesh voxel per
-            // reaction) rebuilding the strength table per history would cost
-            // more than the transport.
-            let source_selector = SourceSelector::new(&self.sources);
-            loop {
-                let chunk_size = match settings.total_particles {
-                    Some(total) => {
-                        if batch >= num_chunks {
-                            break;
-                        }
-                        derive_chunk_size(total, num_chunks, batch)
-                    }
-                    None => {
-                        let size = uncapped_chunk_size(particles_before_chunk, until_converged);
-                        match settings.max_runtime {
-                            // Each rank reads its own clock, so the root
-                            // decides and every rank takes its size.
-                            Some(budget) => {
-                                let mut sized = [budgeted_chunk_size(
-                                    size,
-                                    particles_before_chunk,
-                                    transport_loop_start.elapsed_secs(),
-                                    budget,
-                                ) as u64];
-                                mpi_ctx.broadcast_u64(&mut sized, 0);
-                                sized[0] as usize
-                            }
-                            None => size,
-                        }
-                    }
-                };
-                // Per-chunk MPI decomposition, since chunk sizes vary.
-                let (local_particles, particle_offset) =
-                    mpi_decompose(chunk_size, mpi_rank, mpi_size);
-                let chunk_start_global = particles_before_chunk;
-                particles_before_chunk = particles_before_chunk.wrapping_add(chunk_size as u64);
-                #[cfg(feature = "debug_diagnostics")]
-                let batch_start = std::time::Instant::now();
-                #[cfg(feature = "debug_diagnostics")]
-                let batch_secondary_count = std::sync::atomic::AtomicU64::new(0);
-                // Zeroed per batch so the report below counts this batch alone.
-                // A static rather than a local because the transport loop
-                // increments it from outside this scope.
-                #[cfg(feature = "debug_diagnostics")]
-                crate::transport::debug::BATCH_COLLISIONS
-                    .store(0, std::sync::atomic::Ordering::Relaxed);
-                // In live mode the progress line is redrawn in place at
-                // end-of-batch, so skip the throttled start-of-batch print.
-                // An uncapped run has no total to show a fraction of; its
-                // checkpoint lines report the count instead.
-                if is_root && !panel_active && total_particles_for_progress > 0 {
-                    self.print_chunk_start(
-                        batch,
-                        chunk_start_global as usize,
-                        total_particles_for_progress,
-                        transport_loop_start.elapsed_secs(),
-                        &mut last_progress_bucket,
-                    );
-                }
-
-                // Parallel execution per batch using fold to collect tracker state.
-                // Welford worker state is looked up per-thread from the outer-scoped
-                // `welford_workers` pool so it persists across batches, which
-                // avoids reallocating ~28 MB/worker per batch.
-                let welford_workers_ref = &welford_workers;
-                let majorant_ref = majorant.as_deref();
-                let photon_majorant_ref = photon_majorant.as_deref();
-                let cell_mean_chords_ref = cell_mean_chords.as_slice();
-                let tracking_mode = self.tracking_mode;
-                let parallel_batch = || {
-                    (0..local_particles)
-                        .into_par_iter()
-                        .fold(
-                            || {
-                                // Each thread gets its own state
-                                let tracker = T::new_with_selection(selection.clone());
-                                let neighbor_lists = NeighborLists::new(self.geometry.num_cells());
-                                (
-                                    ParticleBank::with_capacity(64)
-                                        .with_split_limits(self.split_limits),
-                                    FastRng::new(0),
-                                    tracker,
-                                    neighbor_lists,
-                                    yamc_materials::PhotonXsCache::default(),
-                                )
-                            },
-                            |(
-                                mut particle_bank,
-                                mut thread_rng,
-                                mut thread_tracker,
-                                mut thread_neighbors,
-                                mut thread_photon_xs,
-                            ),
-                             local_particle_idx| {
-                                let rng = &mut thread_rng;
-                                let tracker = &mut thread_tracker;
-                                let neighbor_lists = &mut thread_neighbors;
-                                // Too many are lost: the run stops at the end
-                                // of this chunk, so the rest of it is skipped.
-                                if lost_particle_count.load(std::sync::atomic::Ordering::Relaxed)
-                                    > max_lost
-                                {
-                                    return (
-                                        particle_bank,
-                                        thread_rng,
-                                        thread_tracker,
-                                        thread_neighbors,
-                                        thread_photon_xs,
-                                    );
-                                }
-                                // Clear the bank for reuse (preserves capacity, avoids reallocation)
-                                particle_bank.clear();
-
-                                // Map local particle index to global particle index
-                                let particle_idx = particle_offset + local_particle_idx;
-
-                                // Each particle gets a unique, reproducible seed.
-                                // The stride is shared with the combine_results
-                                // stream-overlap validation so they cannot drift.
-                                const PARTICLE_STRIDE: u64 =
-                                    yamc_tallies::combine::PARTICLE_SEED_STRIDE;
-                                // Seed = base_seed + global_particle_index * STRIDE,
-                                // where global index = chunk start + index within
-                                // chunk. No batch term: the seed depends only on the
-                                // particle's global identity, not the chunk grouping.
-                                let global_particle_index =
-                                    chunk_start_global.wrapping_add(particle_idx as u64);
-                                let particle_seed = base_seed.wrapping_add(
-                                    global_particle_index.wrapping_mul(PARTICLE_STRIDE),
-                                );
-
-                                // Reseed FastRng for this particle (avoids struct allocation)
-                                rng.reseed(particle_seed);
-
-                                // Root of this history's collision-stream tree.
-                                // Built by the shared `history_seed` -- the single definition of
-                                // per-history seeding, also used to build the
-                                // GPU seed buffer -- so the CPU and GPU consume
-                                // the identical 64-bit stream and per-history
-                                // diffing is bit-exact. Keyed on the base
-                                // seed as well as the global index, so
-                                // re-running with a different `seed` gives an
-                                // independent collision realisation, not just a
-                                // re-sampled source. The source particle
-                                // transports on it; each banked secondary gets
-                                // its OWN seed derived from it, and the pop loop
-                                // below expands whichever seed it pops.
-                                let source_seed = yamc_rng::history_seed(
-                                    base_seed,
-                                    global_particle_index,
-                                );
-                                // Declared here, assigned at every pop below.
-                                let mut pcg_state: u64;
-
-                                // Start tracking this history, keyed by its
-                                // global index so the captured set is the same
-                                // regardless of chunking/thread scheduling.
-                                tracker.start_history(batch, global_particle_index as usize);
-                                // The transmutation tally's per-replica sums
-                                // keep even and odd histories apart, for the
-                                // Monte Carlo noise; a no-op without replicas.
-                                if let Some(dep_tallies) = transport_ctx.transmutation_tallies {
-                                    dep_tallies.begin_history(global_particle_index);
-                                }
-
-                                // This rayon thread's slot, in the Welford
-                                // pool and the heartbeat's counters.
-                                let thread_idx = rayon::current_thread_index().unwrap_or(0);
-                                // Count the history (progress heartbeat).
-                                histories_begun[thread_idx]
-                                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-
-                                // Start with the source particle: a shutdown
-                                // dose history's first irradiation stage's.
-                                {
-                                    let mut particle = match (cell_source, &dose) {
-                                        (Some(c), _) => c.sample(rng, &cell_source_ids),
-                                        (None, Some(d)) => d.source_particle(self, 0, rng),
-                                        (None, None) => {
-                                            self.sample_source_with(&source_selector, rng)
-                                        }
-                                    };
-                                    particle.alive = true;
-                                    // Every replica starts at the source with
-                                    // the nominal's weight, unless the source
-                                    // gave it the replicas' own.
-                                    if let Some(r) = replica_ctx.as_ref()
-                                        && particle.replica.is_none()
-                                    {
-                                        particle.replica = Some(r.source_state());
-                                    }
-                                    match birth_window {
-                                        // An R2S decay photon, emitted evenly over
-                                        // directions, is aimed where it is born and
-                                        // meets its window there, as a shutdown dose
-                                        // run's decay-photon copies are and do.
-                                        Some(ww) => {
-                                            let mut aim_rng = FastRng::new(yamc_rng::expand_seed(
-                                                yamc_rng::secondary_seed(
-                                                    source_seed,
-                                                    crate::shutdown_dose::BIRTH_AIM,
-                                                ),
-                                            ));
-                                            crate::transport::aim_even_emission(
-                                                transport_ctx,
-                                                &mut particle,
-                                                &mut aim_rng,
-                                            );
-                                            crate::shutdown_dose::check_at_birth(
-                                                ww,
-                                                particle,
-                                                1.0,
-                                                source_seed,
-                                                &mut particle_bank,
-                                            );
-                                        }
-                                        None => {
-                                            particle_bank.add_source_particle(particle, source_seed)
-                                        }
-                                    }
-                                }
-                                // The shutdown dose stage whose neutron the
-                                // bank holds.
-                                let mut stage = 0usize;
-
-                                // Tracked histories only: the (id, generation)
-                                // of the particle that banked each entry, kept
-                                // parallel to the bank. The source in the bank
-                                // now is generation 0.
-                                let mut lineage: Vec<Option<(u64, u32)>> = Vec::new();
-                                if tracker.should_track() {
-                                    lineage.resize(particle_bank.len(), None);
-                                }
-
-                                // Lock this thread's welford worker slot for the
-                                // duration of this source history. No contention --
-                                // each rayon thread always touches the same slot.
-                                let mut welford_worker = welford_workers_ref[thread_idx].lock();
-
-                                // Process all particles in the bank (primary + secondaries)
-                                let mut particles_processed: usize = 0;
-                                // Last-resort ceiling on the per-history population.
-                                // Weight-window splitting is bounded by a per-history
-                                // split budget (`Model::split_limits`),
-                                // which stops splitting while leaving particles intact
-                                // (weight conserved), so the bank drains well below this
-                                // ceiling. Reaching it means the history is not draining
-                                // at all, which in practice means a multiplying (near- or
-                                // supercritical) chain, so it ABORTS rather than breaking
-                                // out: truncating here would discard every
-                                // still-queued particle's weight and bias every tally low,
-                                // silently. The fission-progeny path has its own, earlier
-                                // and better-diagnosed ceiling
-                                // (FISSION_BANK_LIMIT_PER_HISTORY in transport::fission);
-                                // this one is the backstop for a chain that grows too
-                                // slowly to trip it.
-                                //
-                                // The allowance scales with the lineages:
-                                // MAX_PARTICLES_PER_LINEAGE particles that do not
-                                // start a lineage for the source, each weight-window
-                                // split copy and each shutdown dose stage neutron and
-                                // decay-photon copy, pooled over the history, so one
-                                // runaway lineage can use it all. A copy carries a
-                                // share of its parent's weight and starts a chain like
-                                // the source's, so a fixed ceiling refused subcritical
-                                // multiplying models under splitting windows as
-                                // critical, and shutdown dose histories with many
-                                // views as not draining. Without windows or a shutdown
-                                // dose run it is the fixed ceiling; with windows it is
-                                // at most MAX_PARTICLES_PER_LINEAGE x (1 + the split
-                                // budget), so under splitting windows the fission-bank
-                                // guard is what stops a supercritical chain promptly.
-
-                                loop {
-                                    let Some(mut particle) = particle_bank.pop_particle() else {
-                                        // A shutdown dose history is one source
-                                        // neutron per irradiation stage, each on
-                                        // a stream of its own, run one after
-                                        // another.
-                                        let Some(d) = &dose else { break };
-                                        stage += 1;
-                                        if stage >= d.n_stages() {
-                                            break;
-                                        }
-                                        let seed = yamc_rng::secondary_seed(
-                                            source_seed,
-                                            u32::MAX - stage as u32,
-                                        );
-                                        rng.reseed(yamc_rng::expand_seed(seed));
-                                        let mut particle = d.source_particle(self, stage, rng);
-                                        particle.alive = true;
-                                        if let Some(r) = replica_ctx.as_ref() {
-                                            particle.replica = Some(r.source_state());
-                                        }
-                                        particle_bank.add_source_particle(particle, seed);
-                                        particle_bank.record_extra_lineages(1);
-                                        if tracker.should_track() {
-                                            lineage.push(None);
-                                        }
-                                        continue;
-                                    };
-                                    // Start this walk on ITS OWN stream. The seed
-                                    // came from the particle's place in the
-                                    // history's emission tree, not from where the
-                                    // parent's state happened to be when the walk
-                                    // was scheduled, so the drain order does not
-                                    // select the physics and the GPU's in-thread
-                                    // FIFO reproduces this LIFO stack's results.
-                                    // For the source particle (always the first
-                                    // pop) this is `source_seed`.
-                                    pcg_state = yamc_rng::expand_seed(
-                                        particle_bank.walk_seed(),
-                                    );
-                                    particles_processed += 1;
-                                    #[cfg(feature = "debug_diagnostics")]
-                                    batch_secondary_count
-                                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                    if particle_bank.past_drain_ceiling(particles_processed) {
-                                        let copies = particle_bank.ww_splits();
-                                        let lineages = particle_bank.extra_lineages();
-                                        // The particle just popped is not transported.
-                                        let transported = particles_processed - 1;
-                                        let queued = particle_bank.len() + 1;
-                                        let progeny = particle_bank.fission_progeny();
-                                        // Name the cause only when fission actually
-                                        // accounts for the population. A trace-fissile
-                                        // model that fails to drain for some other reason
-                                        // gets the bare count instead of a wrong diagnosis.
-                                        let diagnosis = if progeny * 4 >= particles_processed {
-                                            format!(
-                                                " {progeny} fission neutrons were produced \
-                                                 along the way, so this geometry is at or \
-                                                 above critical; yamc does fixed-source \
-                                                 transport only and has no \
-                                                 criticality/eigenvalue mode."
-                                            )
-                                        } else if progeny > 0 {
-                                            format!(" {progeny} of them were fission neutrons.")
-                                        } else {
-                                            String::new()
-                                        };
-                                        let diagnosis = if copies > 0 {
-                                            format!(
-                                                "{diagnosis} The weight windows made {copies} \
-                                                 split copies in this history."
-                                            )
-                                        } else {
-                                            diagnosis
-                                        };
-                                        let diagnosis = if lineages > 0 {
-                                            format!(
-                                                "{diagnosis} The shutdown dose run started \
-                                                 {lineages} more lineages in this history \
-                                                 (a source neutron per later irradiation \
-                                                 stage, and a copy of each decay photon per \
-                                                 view it scores in)."
-                                            )
-                                        } else {
-                                            diagnosis
-                                        };
-                                        panic!(
-                                            "Source history {global_particle_index} did not \
-                                             drain: {transported} particles \
-                                             transported with {queued} still \
-                                             queued.{diagnosis} The run stops here rather \
-                                             than truncating the history, because dropping \
-                                             the queued particles would destroy their \
-                                             weight and bias every tally low without saying \
-                                             so."
-                                        );
-                                    }
-
-                                    // Tracked histories: who banked this particle.
-                                    let parent =
-                                        tracker.should_track().then(|| lineage.pop().flatten());
-
-                                    // A shutdown dose run transports a decay
-                                    // photon as its copies, one per view it
-                                    // scores in, each where its emitter decays
-                                    // there; other photons without a class are
-                                    // not transported, as they would score
-                                    // nothing (see `crate::shutdown_dose`).
-                                    let unclassed = particle.decay_class
-                                        == yamc_particle::NO_DECAY_CLASS;
-                                    if let Some(d) = &dose
-                                        && unclassed
-                                        && particle.particle_type
-                                            != yamc_particle::particle::ParticleType::Neutron
-                                    {
-                                        if let Some(parent_id) = particle.parent_nuclide {
-                                            // With windows, each copy is aimed where
-                                            // it is born as its view's photon walks
-                                            // aim an even emission.
-                                            let mut aim_at_birth =
-                                                |copy: &mut yamc_particle::particle::Particle,
-                                                 to: usize,
-                                                 rng: &mut FastRng| {
-                                                    crate::transport::aim_even_emission(
-                                                        &dose_ctxs[to][1],
-                                                        copy,
-                                                        rng,
-                                                    )
-                                                };
-                                            let aim: Option<
-                                                crate::shutdown_dose::AimAtBirth<'_>,
-                                            > = (!dose_ctxs.is_empty())
-                                                .then_some(&mut aim_at_birth);
-                                            d.emit_copies(
-                                                &self.geometry,
-                                                &particle,
-                                                parent_id,
-                                                stage,
-                                                particle_bank.walk_seed(),
-                                                &mut particle_bank,
-                                                welford_worker.importance.as_deref_mut(),
-                                                aim,
-                                            );
-                                            if let Some(p) = parent {
-                                                lineage.resize(particle_bank.len(), p);
-                                            }
-                                        }
-                                        continue;
-                                    }
-                                    // A class-folded tally scores under the
-                                    // walk's class; a shutdown dose run's
-                                    // neutrons score nothing at all.
-                                    welford_worker.class = particle.decay_class;
-                                    let base_ctx = match (&dose, unclassed) {
-                                        (None, _) => transport_ctx,
-                                        (Some(_), _) if !dose_ctxs.is_empty() => &dose_ctxs
-                                            [particle.configuration as usize]
-                                            [usize::from(!unclassed)],
-                                        (Some(_), true) => &quiet_ctx,
-                                        (Some(_), false) => transport_ctx,
-                                    };
-                                    // A copy's weight counts for its class's
-                                    // factor against the windows and on an
-                                    // importance pass's ledger.
-                                    let factor = match &dose {
-                                        Some(d) if !unclassed => d.factor(particle.decay_class),
-                                        _ => 1.0,
-                                    };
-                                    let factored_ctx;
-                                    let walk_ctx = if factor == 1.0 {
-                                        base_ctx
-                                    } else {
-                                        factored_ctx = TransportCtx {
-                                            window_factor: factor,
-                                            ..*base_ctx
-                                        };
-                                        &factored_ctx
-                                    };
-                                    // A decay photon's copy draws its flights
-                                    // from a stream of its own, as it does its
-                                    // collisions, so the copies of one photon in
-                                    // several views share every random number
-                                    // (common random numbers), and the history's
-                                    // stream is left as it was.
-                                    let mut copy_rng;
-                                    let walk_rng: &mut FastRng = if dose.is_some() && !unclassed {
-                                        copy_rng = FastRng::new(yamc_rng::expand_seed(
-                                            yamc_rng::secondary_seed(
-                                                particle_bank.walk_seed(),
-                                                u32::MAX,
-                                            ),
-                                        ));
-                                        &mut copy_rng
-                                    } else {
-                                        &mut *rng
-                                    };
-
-                                    // Every walk opens its own track.
-                                    let me = parent.map(|parent| {
-                                        let id = tracker.next_particle_id();
-                                        let generation = parent.map_or(0, |(_, g)| g + 1);
-                                        let p = &particle;
-                                        let cell = self
-                                            .geometry
-                                            .find_cell_index_along_in(
-                                                (p.position[0], p.position[1], p.position[2]),
-                                                p.direction,
-                                                p.configuration as usize,
-                                            )
-                                            .and_then(|i| self.geometry.cells()[i].cell_id);
-                                        tracker.record_birth(
-                                            id,
-                                            parent.map(|(pid, _)| pid),
-                                            generation,
-                                            p.particle_type,
-                                            p.position,
-                                            p.direction,
-                                            p.energy,
-                                            p.weight,
-                                            cell,
-                                            p.birth_mt,
-                                        );
-                                        (id, generation)
-                                    });
-
-                                    match tracking_mode {
-                                        TrackingMode::Surface => {
-                                            transport_particle(
-                                                walk_ctx,
-                                                &mut particle,
-                                                walk_rng,
-                                                &mut pcg_state,
-                                                tracker,
-                                                neighbor_lists,
-                                                &mut particle_bank,
-                                                particle_idx,
-                                                &mut welford_worker,
-                                                &mut thread_photon_xs,
-                                            );
-                                        }
-                                        TrackingMode::Woodcock | TrackingMode::Hybrid => {
-                                            // Validated at simulate_transport
-                                            // start: majorant is Some here.
-                                            // `photon_majorant_ref` is Some
-                                            // whenever transport_secondary_photons is on.
-                                            // `cell_mean_chords_ref` is only
-                                            // read when `hybrid` is true.
-                                            transport_particle_woodcock(
-                                                walk_ctx,
-                                                &mut particle,
-                                                majorant_ref.expect(
-                                                    "Woodcock majorant must be built for tracking_mode=Woodcock/Hybrid",
-                                                ),
-                                                photon_majorant_ref,
-                                                cell_mean_chords_ref,
-                                                tracking_mode == TrackingMode::Hybrid,
-                                                walk_rng,
-                                                &mut pcg_state,
-                                                tracker,
-                                                neighbor_lists,
-                                                &mut particle_bank,
-                                                particle_idx,
-                                                &mut welford_worker,
-                                                &mut thread_photon_xs,
-                                            );
-                                        }
-                                    }
-                                    // Whatever this walk banked descends from it.
-                                    if let Some(me) = me {
-                                        lineage.resize(particle_bank.len(), Some(me));
-                                    }
-                                } // end of particle queue processing while loop
-
-                                // Finish tracking this history
-                                tracker.finish_history();
-                                particle_bank.finish_history(particles_processed as u64);
-                                // No-op when no tally uses per-history Welford
-                                // (zero-sized scratch ⇒ touched_bins empty).
-                                welford_worker.finish_history();
-                                // Same boundary for the transmutation tally's
-                                // per-history statistics; a no-op when off.
-                                if let Some(dep_tallies) = transport_ctx.transmutation_tallies {
-                                    dep_tallies.finish_history();
-                                }
-                                // Lock automatically released at end of scope.
-
-                                // Return state for the next iteration
-                                (
-                                    particle_bank,
-                                    thread_rng,
-                                    thread_tracker,
-                                    thread_neighbors,
-                                    thread_photon_xs,
-                                )
-                            },
-                        )
-                        .map(|(bank, _, tracker, _, _)| (tracker.into_storage(), bank.ww_counts()))
-                        .reduce(
-                            || (TrackStorage::new(), WeightWindowCounts::default()),
-                            |(mut a, mut wa), (b, wb)| {
-                                a.tracks.extend(b.tracks);
-                                wa.merge(&wb);
-                                (a, wa)
-                            },
-                        )
-                };
-
-                // Execute the parallel batch either within the local pool (if provided) or default pool
-                let (batch_storage, batch_ww) = if let Some(pool) = &local_pool {
-                    pool.install(parallel_batch)
-                } else {
-                    parallel_batch()
-                };
-                // Every rank stops together, so none waits for one that has.
-                let lost = lost_particle_count.load(std::sync::atomic::Ordering::Relaxed);
-                if mpi_ctx.any_rank_true(lost > max_lost) {
-                    self.lost_particles = std::mem::take(
-                        &mut lost_particles_collected
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-                    );
-                    return Err(crate::transport::too_many_lost(lost as u64, max_lost));
-                }
-                ww_counts.merge(&batch_ww);
-
-                // Collect tracking results from this batch
-                all_tracks
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .push(batch_storage);
-
-                // Print per-batch diagnostics (only with debug_diagnostics feature)
-                #[cfg(feature = "debug_diagnostics")]
-                if is_root {
-                    let batch_secs = batch_start.elapsed().as_secs_f64();
-                    let n_secondary =
-                        batch_secondary_count.load(std::sync::atomic::Ordering::Relaxed);
-                    let n_collisions = crate::transport::debug::BATCH_COLLISIONS
-                        .load(std::sync::atomic::Ordering::Relaxed);
-                    let per_source = n_secondary as f64 / local_particles as f64;
-                    let decay_photons =
-                        photon_diag::DECAY_PHOTONS.load(std::sync::atomic::Ordering::Relaxed);
-                    let fluor =
-                        photon_diag::FLUORESCENCE_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
-                    let ttb = photon_diag::TTB_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
-                    let pe = photon_diag::PE_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
-                    println!(
-                        "  Batch {} done in {:.3}s | particles: {} ({:.1}/source) | collisions: {} | N1S: {} | fluor: {} | TTB: {} | PE: {}",
-                        batch + 1,
-                        batch_secs,
-                        n_secondary,
-                        per_source,
-                        n_collisions,
-                        decay_photons,
-                        fluor,
-                        ttb,
-                        pe
-                    );
-                }
-
-                if let Some(dep_tallies) = &transmutation_tallies {
-                    // Pass the real per-chunk source-particle count so the tally
-                    // normalizes by the true total, not the CPU chunk count,
-                    // and this rank's share, which its chunk sums are over.
-                    dep_tallies.accumulate_batch(chunk_size, local_particles);
-                }
-
-                // --- Convergence snapshot + precision targets ---
-                // Combine the per-worker aggregate moments / PDF (a handful of
-                // scalars + a small histogram each -- off the per-event hot
-                // path) into one point per tally, so users can watch
-                // convergence and optionally stop the run early. Workers are
-                // idle between batches, so these locks are uncontended.
-                // Per-tally stream lines for this batch, collected for the
-                // in-place live render below (printed directly in non-live mode).
-                let mut stream_lines: Vec<String> = Vec::new();
-                // How many times the histories so far the convergence targets
-                // need, for the plain-mode progress line (root only).
-                let mut targets_ratio: Option<f64> = None;
-                if any_welford {
-                    let elapsed = transport_loop_start.elapsed_secs();
-                    // Per-tally aggregate moments for THIS rank. Under MPI they are
-                    // reduced below before any convergence target is tested, so the
-                    // decision is made on the true global statistics rather than a
-                    // rank's own share.
-                    let (local_aggs, local_pdfs) = rank_aggregates(&welford_workers, tallies.len());
-                    // The run's history point is all the ranks' histories:
-                    // under MPI each rank's aggregate is its own share, so
-                    // every rank folds them (in rank order, on root, then
-                    // broadcast) and records the same point.
-                    let (run_aggs, tail_slopes) =
-                        fold_aggregates_across_ranks(&mpi_ctx, &local_aggs, &local_pdfs);
-                    let lines = record_checkpoint(
-                        &tallies,
-                        &run_aggs,
-                        &tail_slopes,
-                        elapsed,
-                        &mut convergence_history,
-                    );
-                    if is_root && self.verbose.tally_stream {
-                        if panel_active {
-                            stream_lines = lines;
-                        } else {
-                            for line in lines {
-                                println!("{line}");
-                            }
-                        }
-                    }
-
-                    let all_targets_met;
-                    (all_targets_met, targets_ratio) = self.check_convergence_targets(
-                        &mpi_ctx,
-                        &tallies,
-                        &welford_workers,
-                        &local_aggs,
-                    );
-                    if all_targets_met {
-                        if is_root && self.verbose.summary {
-                            let done = particles_before_chunk as usize;
-                            println!(
-                                "Convergence targets satisfied after {done} particles; \
-                                 stopping early."
-                            );
-                        }
-                        stop_reason = StopReason::ConvergenceTargets;
-                        break;
-                    }
-
-                    // --- No stop condition: run until the checks pass ---
-                    if let Some(monitor) = until_converged_monitor.as_mut()
-                        && monitor.checkpoint(&welford_workers, &tallies, elapsed, &mut next_status)
-                    {
-                        stop_reason = StopReason::StatisticalChecks;
-                        break;
-                    }
-                }
-
-                // --- Wall-time budget (max_runtime) early stop ---
-                // Stop at the first chunk checkpoint where elapsed wall time has
-                // reached the budget. The current chunk is already accumulated,
-                // so post-loop finalization yields valid statistics for the
-                // histories completed. Under MPI the decision is COLLECTIVE:
-                // every rank checks its own elapsed time, then `any_rank_true`
-                // OR-reduces across ranks (any rank over budget => all stop) and
-                // broadcasts the one stop bit, so ranks break at the SAME
-                // checkpoint and never desync the post-loop gather collectives.
-                // `any_rank_true` returns the local value for mpi_size == 1, so
-                // single-process behaviour is unchanged. Every rank must reach
-                // the collective in lockstep, so it runs at every checkpoint
-                // when a budget is set (and is skipped entirely when it isn't).
-                if settings.max_runtime.is_some() {
-                    let local_over = runtime_budget_exhausted(
-                        settings.max_runtime,
-                        transport_loop_start.elapsed_secs(),
-                    );
-                    if mpi_ctx.any_rank_true(local_over) {
-                        if is_root && self.verbose.summary {
-                            let done = particles_before_chunk as usize;
-                            let budget = settings.max_runtime.unwrap_or(0.0);
-                            println!(
-                                "Max runtime ({budget:.3}s) reached after {done} particles; \
-                                 stopping early."
-                            );
-                        }
-                        stop_reason = StopReason::MaxRuntime;
-                        break;
-                    }
-                }
-
-                // --- Plain-mode progress for an uncapped run with a stop condition ---
-                // A capped run prints a line per chunk and a run with no stop
-                // condition prints from its convergence checkpoints; a run that
-                // stops on max_runtime or convergence targets would otherwise
-                // print nothing until it ends when stdout is not a terminal (a
-                // log file, nohup, CI). Same doubling schedule as the
-                // until-converged line, with the time left of max_runtime and
-                // the targets' projection.
-                if is_root
-                    && !panel_active
-                    && self.verbose.eta
-                    && settings.total_particles.is_none()
-                    && !until_converged
-                {
-                    let elapsed = transport_loop_start.elapsed_secs();
-                    if elapsed >= next_status {
-                        println!(
-                            "Progress: {} particles  elapsed {}{}",
-                            particles_before_chunk,
-                            format_secs(elapsed),
-                            stop_condition_eta(settings.max_runtime, targets_ratio, elapsed)
-                        );
-                        let _ = std::io::stdout().flush();
-                        next_status = (elapsed * 2.0).max(elapsed + 1.0).min(elapsed + 60.0);
-                    }
-                }
-
-                // Live in-place render at this chunk boundary. Refresh the
-                // tally snapshot (the heartbeat shows its age) and redraw
-                // progress/ETA + tally under the panel lock, so the boundary
-                // render and the heartbeat never fight over the cursor.
-                // `done` comes from the global counter for consistency with
-                // the heartbeat's mid-chunk renders.
-                if panel_active {
-                    // 0 = uncapped: the renderer shows a count with no %/ETA.
-                    let total = settings.total_particles.unwrap_or(0) as u64;
-                    let elapsed = transport_loop_start.elapsed_secs();
-                    // Exact global particles done through this chunk (the
-                    // per-rank counter would undercount under MPI).
-                    let done = if total == 0 {
-                        particles_before_chunk
-                    } else {
-                        particles_before_chunk.min(total)
-                    };
-                    let mut p = live_panel.lock().unwrap_or_else(|e| e.into_inner());
-                    p.convergence = until_converged_monitor.as_ref().and_then(|m| m.state);
-                    if self.verbose.tally_stream {
-                        p.tally_values = std::mem::take(&mut stream_lines);
-                        p.checkpoint_elapsed_secs = elapsed;
-                    }
-                    render_live_panel(
-                        &mut p,
-                        done,
-                        total,
-                        elapsed,
-                        self.verbose.progress,
-                        self.verbose.eta,
-                        self.verbose.tally_stream,
-                        jupyter_status,
-                    );
-                } else if is_root && !self.verbose.is_silent() {
-                    // Plain non-TTY (pipe / CI / file): flush so the appended
-                    // progress + tally lines stream out progressively instead
-                    // of being block-buffered to the end of the run.
-                    let _ = std::io::stdout().flush();
-                }
-                batch += 1;
-            } // end of batch loop
-            drop(hb_guard); // stop + join the heartbeat before the summary
-
-            // The chunk cursor now holds the cumulative count through the last
-            // fully-accumulated chunk: equal to `total_particles` on a normal
-            // run, or the partial count when an early stop broke the loop.
-            particles_run = particles_before_chunk;
-
-            // Finalize the live panel: Jupyter's single `\r` line needs a
-            // trailing newline so the summary starts on its own line; the
-            // plain non-TTY path didn't print a completion line during the
-            // loop (its progress lines are start-of-chunk), so emit one here.
-            // Report the real count and percentage, which is below 100% after
-            // an early stop.
-            if jupyter_status {
-                println!();
-            } else if is_root && !panel_active && self.verbose.shows_progress() && num_chunks > 0 {
-                // `num_chunks > 0` only for a capped run, so the total is Some.
-                let total = settings.total_particles.unwrap_or(0);
-                let done = (particles_run as usize).min(total);
-                let pct = done.saturating_mul(100).checked_div(total).unwrap_or(100);
-                println!("Progress: {done}/{total} particles ({pct}%)");
-                let _ = std::io::stdout().flush();
-            }
         }
+        coverage
+    }
 
-        // Finalize the per-history Welford accumulator only if any tally
-        // actually requested WelfordPerHistory. Combine all per-thread
-        // worker states, run the lazy zero-fold, and install per-tally
-        // global stats onto each WelfordPerHistory tally so its
-        // `get_mean` / `get_standard_deviation` / `total_mean` / `total_std` route
-        // through the per-history Welford state. Tallies using BatchedSumSq
-        // or Welford are left alone -- their sum / sum_sq /
-        // mean / m2 have already been populated by accumulate_batch in
-        // the per-batch loop above.
-        // Where the run's scores came from, when it traced them.
-        let mut score_origins: Option<yamc_tallies::origins::OriginTally> = None;
-        if any_welford {
-            let finish_dose = |per_tally: &mut Vec<yamc_tallies::welford::WelfordTallyStats>| match (
-                &dose,
-                cell_source,
-                &cell_folds,
-            ) {
-                (Some(d), _, _) => Some(d.finish(std::mem::take(per_tally))),
-                (None, Some(c), Some(f)) => Some(c.finish(std::mem::take(per_tally), f)),
-                _ => None,
-            };
-            (self.last_importance, score_origins) = install_statistics(
-                &mpi_ctx,
-                welford_workers,
-                &tallies,
-                convergence_history,
-                dose_out.take(),
-                finish_dose,
-            );
-        }
-
-        // Transmutation accumulators are rank-local while their normalisation
-        // denominator is global, so they must be summed across ranks before any
-        // rate is read; without this every inventory came out low
-        // by exactly 1/n_ranks. Runs before the barrier below since it is itself
-        // collective.
-        if let Some(dep_tallies) = &transmutation_tallies {
-            dep_tallies.reduce_across_ranks(&mpi_ctx);
-        }
-
-        // Final MPI barrier to ensure all ranks finish
-        if mpi_size > 1 {
-            mpi_ctx.barrier();
-        }
-
-        #[cfg(feature = "debug_timing")]
-        eprintln!(
-            "[TIMING] run_internal particle transport: {:.3}s",
-            transport_loop_start.elapsed_secs()
-        );
-
-        let transport_secs = transport_loop_start.elapsed_secs();
-        let elapsed_secs = start_time.elapsed_secs();
-        // Particles actually processed (less than `settings.total_particles` when an
-        // early stop fired, and simply the whole count for an uncapped run).
-        // Reporting the real count keeps the summary total and the throughput /
-        // `last_particles_per_second` accurate, which the figure-of-merit
-        // comparison use case relies on.
-        let total_particles = settings
+    /// Keep what the run did on the model and print its summary; the run's
+    /// tracks.
+    fn finish_run(
+        &mut self,
+        run: &RunRequest,
+        mpi_ctx: &MpiContext,
+        done: Transported,
+        data_load_secs: f64,
+        elapsed_secs: f64,
+    ) -> TrackStorage {
+        // Particles actually processed: less than the request when an early
+        // stop fired, and simply the whole count for an uncapped run. The real
+        // count keeps the summary total and the throughput accurate, which the
+        // figure-of-merit comparison use case relies on.
+        let particles_run = done.particles_run as usize;
+        let total_particles = run
+            .settings
             .total_particles
-            .map_or(particles_run as usize, |cap| {
-                (particles_run as usize).min(cap)
-            });
+            .map_or(particles_run, |cap| particles_run.min(cap));
         let particles_per_second = (total_particles as f64 / elapsed_secs) as u64;
-
-        // Store timing results for programmatic access
         self.last_elapsed_secs = Some(elapsed_secs);
         self.last_particles_per_second = Some(particles_per_second);
         self.last_data_load_secs = Some(data_load_secs);
-        self.last_transport_secs = Some(transport_secs);
-        self.last_stop_reason = Some(stop_reason);
+        self.last_transport_secs = Some(done.secs);
+        self.last_stop_reason = Some(done.stop_reason);
         self.last_particles_run = total_particles;
+        self.last_importance = done.importance;
+
         // What the weight windows did, summed over ranks so every rank holds
         // the run's totals.
-        let mut ww_counts = sum_weight_window_counts(&mpi_ctx, &ww_counts);
+        let mut ww_counts = sum_weight_window_counts(mpi_ctx, &done.ww_counts);
         ww_counts.split_budget = self.split_limits.held as u64;
         // A shutdown dose run's own windows count as the model's would; a
         // generation's passes run under stand-ins, which are counted (what a
         // pass's history costs) but not checked.
-        let windowed = !self.weight_windows().is_empty()
-            || dose_options
-                .as_ref()
-                .is_some_and(|o| o.windows.is_some() && !o.generation);
-        let generation_pass = dose_options
-            .as_ref()
-            .is_some_and(|o| o.windows.is_some() && o.generation);
+        let dose_windows = run.dose_options.as_ref().filter(|o| o.windows.is_some());
+        let windowed =
+            !self.weight_windows().is_empty() || dose_windows.is_some_and(|o| !o.generation);
+        let generation_pass = dose_windows.is_some_and(|o| o.generation);
         self.last_weight_window_counts = (windowed || generation_pass).then_some(ww_counts);
-        self.last_weight_window_coverage = window_coverage;
-        let window_maps = sum_weight_window_maps(
-            &mpi_ctx,
-            ww_map_accumulators
-                .iter()
-                .zip(self.weight_windows())
-                .map(|(acc, w)| acc.snapshot(w))
-                .collect(),
-        );
-        self.last_weight_window_maps = window_maps;
-        let score_origins = score_origins.map(|o| sum_score_origins(&mpi_ctx, o));
+        self.last_weight_window_coverage = done.window_coverage;
+        self.last_weight_window_maps = sum_weight_window_maps(mpi_ctx, done.window_maps);
+        let score_origins = done.score_origins.map(|o| sum_score_origins(mpi_ctx, o));
         let run_findings = self.check_windows_after_run(
             &ww_counts,
             score_origins,
             windowed,
-            dose_options.is_some(),
+            run.dose_options.is_some(),
         );
 
         // Only root rank prints the summary (or all ranks if single process),
         // and only when the `summary` verbose flag is set.
-        if is_root && self.verbose.summary {
+        if mpi_ctx.is_root() && self.verbose.summary {
             // A shutdown dose run's statistics are folded per step and handed
             // back in its DoseResult; its tallies' own accumulators stay empty,
             // so their per-tally lines would read zero.
             self.print_run_summary(
                 elapsed_secs,
                 data_load_secs,
-                transport_secs,
+                done.secs,
                 total_particles,
                 particles_per_second,
-                dose_plan.is_none(),
+                run.dose_plan.is_none(),
             );
         }
-        if is_root && windowed {
+        if mpi_ctx.is_root() && windowed {
             self.report_weight_windows(&ww_counts, &run_findings);
         }
-        window_findings.extend(run_findings);
-        self.last_weight_window_findings = window_findings;
-
-        // Collect lost particles into the model
-        let total_lost = lost_particle_count.load(std::sync::atomic::Ordering::Relaxed);
-        self.lost_particles = lost_particles_collected.into_inner().unwrap();
-        if total_lost > 0 && is_root {
-            yamc_nuclide::output::warn(format!(
-                "{total_lost} lost particle(s) detected. Geometry may have gaps."
-            ));
-        }
-
-        // Merge all collected tracks from all batches
-        let all_storages = all_tracks.into_inner().unwrap();
-        let mut merged = TrackStorage::new();
-        for storage in all_storages {
-            merged.tracks.extend(storage.tracks);
-        }
-        merged.sort();
-
-        // Print tracking summary if enabled, with the "summary" verbosity, so
-        // verbose=[] keeps a run with capture_tracks silent.
-        if print_tracking_summary && is_root && self.verbose.summary && !merged.tracks.is_empty() {
-            println!(
-                "Tracked {} particles from {} histories with {} total events",
-                merged.tracks.len(),
-                merged
-                    .tracks
-                    .chunk_by(|a, b| a.history == b.history)
-                    .count(),
-                merged.total_events()
-            );
-        }
-
-        Ok(merged)
+        self.last_weight_window_findings = done.window_findings;
+        self.last_weight_window_findings.extend(run_findings);
+        let mut tracks = done.tracks;
+        tracks.sort();
+        tracks
     }
 
     /// Refuse what needs a particle to stop on surfaces under delta tracking,
@@ -2217,12 +1172,7 @@ impl Model {
                 c.max_particles_per_history,
             );
         }
-        for f in findings
-            .iter()
-            .filter(|f| f.severity == crate::ww_diagnose::Severity::Warning)
-        {
-            yamc_nuclide::output::warn(f.printed());
-        }
+        warn_of_windows(findings);
     }
 
     /// Print the end-of-run summary on the root rank: timing / throughput
