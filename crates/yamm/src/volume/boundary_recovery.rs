@@ -23,67 +23,27 @@ use super::delaunay3d::{self, Delaunay3D, Tet, INFINITE};
 use super::dethash::{HashMap, HashSet};
 use super::predicates3d::{in_sphere, orient_3d, orient_3d_sos};
 
-// ── Recovery instrumentation ──
-// Counts how often the O(#tets) crossing-scan FALLBACKS actually fire during
-// segment recovery (the primary path is `first_obstruction`, O(degree)). Reported
-// under YAMM_CARVE_DBG; the counter increments are unconditional but negligible.
-// On the casing the fallbacks fire ~0×, i.e. they are NOT the O(#tets) bottleneck
-// there.
-static FALLBACK_FSCP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-static FALLBACK_FSCP_INCL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-static FINDDIR_BOUNDARY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-/// High-water mark of marches consumed by a SINGLE top-level flip recovery.
-/// Diagnostic only - it is what `FLIP_RECOVER_BUDGET` is calibrated against, so
-/// the budget can be set from measurement rather than taste.
-static FLIP_BUDGET_HIGH_WATER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
 /// Check if a tet contains the INFINITE (hull) vertex.
 fn is_hull_tet(t: &Tet) -> bool {
     t.verts.contains(&INFINITE)
 }
 
-// ── Per-flip volume audit (YAMM_FLIPVOL) ──
-// Every flip replaces a set of tets with another set covering the SAME region,
-// so the summed FINITE tet volume must be unchanged. A nonzero Δ identifies the
-// primitive (and whether hull tets were involved) that leaks cover - the
-// segment-pass +0.44 overlap the volume gate rejects. Diagnostic, env-gated.
-fn flipvol_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("YAMM_FLIPVOL").is_ok())
-}
-/// (summed |finite volume|, any-hull-involved) over live tets in `idxs`.
-fn flipvol_of(tets: &Delaunay3D, idxs: &[usize]) -> (f64, bool) {
-    let mut s = 0.0;
-    let mut hull = false;
-    for &i in idxs {
-        if !tets.is_live(i) {
-            continue;
-        }
-        if is_hull_tet(&tets.tets[i]) {
-            hull = true;
-            continue;
-        }
-        let v = tets.tets[i].verts;
-        s += orient_3d(
-            tets.vertices[v[0]],
-            tets.vertices[v[1]],
-            tets.vertices[v[2]],
-            tets.vertices[v[3]],
-        )
-        .abs()
-            / 6.0;
-    }
-    (s, hull)
-}
-fn flipvol_report(prim: &str, old: (f64, bool), tets: &Delaunay3D, new_idxs: &[usize]) {
-    let new = flipvol_of(tets, new_idxs);
-    let d = new.0 - old.0;
-    if d.abs() > 1e-12 {
-        eprintln!(
-            "    [FLIPVOL] {prim} Δ={d:+.9} hull_old={} hull_new={}",
-            old.1, new.1
-        );
-    }
+/// Summed |finite volume| of the live tets in `idxs`. Hull tets are skipped.
+fn flipvol_of(tets: &Delaunay3D, idxs: &[usize]) -> f64 {
+    idxs.iter()
+        .filter(|&&i| tets.is_live(i) && !is_hull_tet(&tets.tets[i]))
+        .map(|&i| {
+            let v = tets.tets[i].verts;
+            orient_3d(
+                tets.vertices[v[0]],
+                tets.vertices[v[1]],
+                tets.vertices[v[2]],
+                tets.vertices[v[3]],
+            )
+            .abs()
+                / 6.0
+        })
+        .fold(0.0, |sum, v| sum + v)
 }
 
 /// Summed |finite volume| of CANDIDATE tets given as vertex quadruples
@@ -577,7 +537,6 @@ fn segment_intersects_triangle(
 /// (e.g. it already runs along existing edges/faces). The returned point lies
 /// strictly between `a` and `b` (parameter in (eps, 1-eps)).
 fn first_segment_crossing_point(tets: &Delaunay3D, a: usize, b: usize) -> Option<[f64; 3]> {
-    FALLBACK_FSCP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     first_segment_crossing_point_impl(tets, a, b, true, 1e-9)
 }
 
@@ -816,7 +775,6 @@ fn first_segment_crossing_point_incl_endpoints(
     a: usize,
     b: usize,
 ) -> Option<[f64; 3]> {
-    FALLBACK_FSCP_INCL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     first_segment_crossing_point_impl(tets, a, b, false, 1e-9)
 }
 
@@ -1010,18 +968,13 @@ pub fn flip_2_to_3(
     // TRANSACTIONAL VOLUME GUARD (see flip_volume_ok): the candidate tets must
     // tile the same finite volume as the tets they replace - reject otherwise.
     {
-        let (vo, _) = flipvol_of(tets, &[t1, t2]);
+        let vo = flipvol_of(tets, &[t1, t2]);
         let vn = flipvol_of_candidates(tets, &oriented);
         if !flip_volume_ok(vo, vn) {
             return None;
         }
     }
     // ── COMMIT PHASE (everything validated; now mutate) ──
-    let _fv = if flipvol_enabled() {
-        Some(flipvol_of(tets, &[t1, t2]))
-    } else {
-        None
-    };
     tets.free_tet(t1);
     tets.free_tet(t2);
 
@@ -1031,9 +984,6 @@ pub fn flip_2_to_3(
             verts: *v,
             adj: [usize::MAX; 4],
         });
-    }
-    if let Some(o) = _fv {
-        flipvol_report("flip_2_to_3", o, tets, &new_indices);
     }
 
     // Inter-new-tet adjacency: each pair shares a face (d, e, one face vertex).
@@ -1205,18 +1155,13 @@ pub fn flip_3_to_2(
     // TRANSACTIONAL VOLUME GUARD (see flip_volume_ok): the candidate tets must
     // tile the same finite volume as the tets they replace - reject otherwise.
     {
-        let (vo, _) = flipvol_of(tets, &tet_indices);
+        let vo = flipvol_of(tets, &tet_indices);
         let vn = flipvol_of_candidates(tets, &[v1, v2]);
         if !flip_volume_ok(vo, vn) {
             return None;
         }
     }
     // Delete old tets
-    let _fv = if flipvol_enabled() {
-        Some(flipvol_of(tets, &tet_indices))
-    } else {
-        None
-    };
     for &ti in &tet_indices {
         tets.free_tet(ti);
     }
@@ -1229,9 +1174,6 @@ pub fn flip_3_to_2(
         verts: v2,
         adj: [usize::MAX; 4],
     });
-    if let Some(o) = _fv {
-        flipvol_report("flip_3_to_2", o, tets, &[n1, n2]);
-    }
 
     // Link the two new tets to each other via face (a, b, c)
     if let Some((f1, f2)) = delaunay3d::shared_face_indices(&tets.tets[n1], &tets.tets[n2]) {
@@ -1395,18 +1337,13 @@ pub fn flip_2_to_2(
     // TRANSACTIONAL VOLUME GUARD (see flip_volume_ok): the candidate tets must
     // tile the same finite volume as the tets they replace - reject otherwise.
     {
-        let (vo, _) = flipvol_of(tets, &[t1, t2]);
+        let vo = flipvol_of(tets, &[t1, t2]);
         let vn = flipvol_of_candidates(tets, &oriented);
         if !flip_volume_ok(vo, vn) {
             return None;
         }
     }
     // ── COMMIT PHASE ──
-    let _fv = if flipvol_enabled() {
-        Some(flipvol_of(tets, &[t1, t2]))
-    } else {
-        None
-    };
     tets.free_tet(t1);
     tets.free_tet(t2);
 
@@ -1418,9 +1355,6 @@ pub fn flip_2_to_2(
         verts: oriented[1],
         adj: [usize::MAX; 4],
     });
-    if let Some(o) = _fv {
-        flipvol_report("flip_2_to_2", o, tets, &[n1, n2]);
-    }
 
     // Link the two new tets via their shared face (f_k, d, e).
     if let Some((s1, s2)) = delaunay3d::shared_face_indices(&tets.tets[n1], &tets.tets[n2]) {
@@ -1772,18 +1706,13 @@ fn flip_ring4(
     // TRANSACTIONAL VOLUME GUARD (see flip_volume_ok): the candidate tets must
     // tile the same finite volume as the tets they replace - reject otherwise.
     {
-        let (vo, _) = flipvol_of(tets, ring);
+        let vo = flipvol_of(tets, ring);
         let vn = flipvol_of_candidates(tets, &oriented);
         if !flip_volume_ok(vo, vn) {
             return None;
         }
     }
     // ── COMMIT PHASE ──
-    let _fv = if flipvol_enabled() {
-        Some(flipvol_of(tets, ring))
-    } else {
-        None
-    };
     for &ti in ring {
         tets.free_tet(ti);
     }
@@ -1793,9 +1722,6 @@ fn flip_ring4(
             verts: *v,
             adj: [usize::MAX; 4],
         }));
-    }
-    if let Some(o) = _fv {
-        flipvol_report("flip_ring4", o, tets, &new_indices);
     }
 
     // Inter-new-tet adjacency.
@@ -2178,18 +2104,13 @@ fn flip_ring_general(
     // TRANSACTIONAL VOLUME GUARD (see flip_volume_ok): the candidate tets must
     // tile the same finite volume as the tets they replace - reject otherwise.
     {
-        let (vo, _) = flipvol_of(tets, &ring);
+        let vo = flipvol_of(tets, &ring);
         let vn = flipvol_of_candidates(tets, &oriented);
         if !flip_volume_ok(vo, vn) {
             return false;
         }
     }
     // ── COMMIT PHASE (validated; now mutate) ──
-    let _fv = if flipvol_enabled() {
-        Some(flipvol_of(tets, &ring))
-    } else {
-        None
-    };
     for &ti in &ring {
         tets.free_tet(ti);
     }
@@ -2199,9 +2120,6 @@ fn flip_ring_general(
             verts: *v,
             adj: [usize::MAX; 4],
         }));
-    }
-    if let Some(o) = _fv {
-        flipvol_report("flip_ring_general", o, tets, &new_indices);
     }
     // Inter-new-tet adjacency.
     for i in 0..new_indices.len() {
@@ -2941,9 +2859,6 @@ fn edge_segment_crossing_point(
     ];
     let n2 = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
     if n2 < 1e-30 {
-        if std::env::var("YAMM_ESC_DBG").is_ok() {
-            eprintln!("    [esc DBG] ({a},{b})x({u},{w}): PARALLEL n2={n2:e}");
-        }
         return None; // parallel
     }
     // t = ((r × d2) · n) / n2
@@ -2954,26 +2869,6 @@ fn edge_segment_crossing_point(
     ];
     let t = (rxd2[0] * n[0] + rxd2[1] * n[1] + rxd2[2] * n[2]) / n2;
     if t <= 1e-9 || t >= 1.0 - 1e-9 {
-        if std::env::var("YAMM_ESC_DBG").is_ok() {
-            // How far is the segment endpoint (t~0 -> a, t~1 -> b) from the
-            // LINE (u,w)? Distinguishes "edge passes through the endpoint
-            // vertex" (true vertex-on-edge degeneracy) from a near-miss.
-            let pe = if t > 0.5 { pb } else { pa };
-            let l2 = d2[0] * d2[0] + d2[1] * d2[1] + d2[2] * d2[2];
-            let pu_pe = [pe[0] - pu[0], pe[1] - pu[1], pe[2] - pu[2]];
-            let s_on = (pu_pe[0] * d2[0] + pu_pe[1] * d2[1] + pu_pe[2] * d2[2]) / l2;
-            let proj = [
-                pu[0] + s_on * d2[0],
-                pu[1] + s_on * d2[1],
-                pu[2] + s_on * d2[2],
-            ];
-            let dist =
-                ((pe[0] - proj[0]).powi(2) + (pe[1] - proj[1]).powi(2) + (pe[2] - proj[2]).powi(2))
-                    .sqrt();
-            eprintln!(
-                "    [esc DBG] ({a},{b})x({u},{w}): T-RANGE t={t:e} endpoint_dist_to_line={dist:e} s_on_edge={s_on:.6}"
-            );
-        }
         return None;
     }
     Some([pa[0] + t * d1[0], pa[1] + t * d1[1], pa[2] + t * d1[2]])
@@ -3011,12 +2906,7 @@ pub fn recover_edge_by_flips_protected(
     pfaces: &HashSet<[usize; 3]>,
 ) -> bool {
     let mut budget = FLIP_RECOVER_BUDGET;
-    let r = recover_edge_by_flips_budgeted(tets, a, b, psegs, pfaces, &mut budget);
-    FLIP_BUDGET_HIGH_WATER.fetch_max(
-        FLIP_RECOVER_BUDGET - budget,
-        std::sync::atomic::Ordering::Relaxed,
-    );
-    r
+    recover_edge_by_flips_budgeted(tets, a, b, psegs, pfaces, &mut budget)
 }
 
 /// MARCH budget for ONE top-level flip recovery (see the per-iteration charge in
@@ -3035,9 +2925,8 @@ pub fn recover_edge_by_flips_protected(
 /// a march count, not a wall clock, so the same input behaves identically on a
 /// fast or a slow CPU.
 ///
-/// CALIBRATED against `flip_marches_max` (reported on the `[seg DBG] budget:`
-/// line) over every zoo solid whose carve succeeds - i.e. the 15 that fail with
-/// `YAMM_NO_CONFORMING=1`:
+/// CALIBRATED against the most marches one recovery takes in each zoo solid
+/// whose carve succeeds, i.e. the 15 that fail without the carve:
 ///
 ///   Circulartorus 5   Nestedtorus 5/7/7/7   Oktavian_2vol 6
 ///   SphereWithMultipleHoles 7   LShaped 8   EllipticCylinder 9   Ellipsoid 13
@@ -3943,19 +3832,8 @@ fn recover_face_by_cavity(
         }
     }
 
-    let cdbg = std::env::var("YAMM_CAVITY_DBG").is_ok();
     if cavity_set.is_empty() {
-        if cdbg {
-            eprintln!("    [CAVITY] ({a},{b},{c}) empty seed - bail");
-        }
         return false;
-    }
-    if cdbg {
-        eprintln!(
-            "    [CAVITY] ({a},{b},{c}) seed={} walls={}",
-            cavity_set.len(),
-            walls.len()
-        );
     }
 
     // Limit cavity size to prevent runaway enlargement on complex models
@@ -3964,9 +3842,6 @@ fn recover_face_by_cavity(
 
     for _enl in 0..max_enlargements {
         if cavity_set.len() > max_cavity_size {
-            if cdbg {
-                eprintln!("    [CAVITY] too big {} - bail", cavity_set.len());
-            }
             return false;
         }
 
@@ -4064,9 +3939,6 @@ fn recover_face_by_cavity(
                 // overshoot). Tolerance scales with the cavity volume.
                 let vtol = (old_vol * 1e-9).max(1e-14);
                 if old_vol > 1e-15 && (new_vol - old_vol).abs() > vtol {
-                    if cdbg {
-                        eprintln!("    [CAVITY] volume reject old={old_vol:.6} new={new_vol:.6}");
-                    }
                     return false;
                 }
 
@@ -4134,12 +4006,6 @@ fn recover_face_by_cavity(
                 let mut sorted_missing = missing;
                 sorted_missing.sort();
                 let missing_is_wall = is_wall(sorted_missing);
-                if cdbg {
-                    eprintln!(
-                        "    [CAVITY] enl={_enl} cav={} missing-required={sorted_missing:?} wall={missing_is_wall}",
-                        cavity_set.len(),
-                    );
-                }
 
                 // Absorbing tet `i` must never make a wall INTERNAL to the
                 // cavity (its other support already inside): the side
@@ -4276,13 +4142,6 @@ pub fn recover_faces(
                 !existing.contains(&s)
             })
             .count();
-        if std::env::var("YAMM_TIME_DBG").is_ok() {
-            eprintln!(
-                "    [time] legacy recover_faces: {} of {} boundary faces missing",
-                missing_count,
-                boundary_faces.len()
-            );
-        }
         if missing_count > 20 && missing_count > boundary_faces.len() / 10 {
             return (
                 0,
@@ -4799,69 +4658,6 @@ pub fn lawson_restore(
         }
     }
 
-    // Diagnostic: count link faces of new_vertex still non-Delaunay (a perfect
-    // restoration leaves zero). Helps distinguish "lawson incomplete" from
-    // "strategy can't make this segment Delaunay".
-    if std::env::var("YAMM_LAWSON_DBG").is_ok() {
-        let mut nd = 0usize;
-        for i in incident_candidates(tets, new_vertex) {
-            if !tets.is_live(i) || is_hull_tet(&tets.tets[i]) {
-                continue;
-            }
-            let v = tets.tets[i].verts;
-            if !v.contains(&new_vertex) {
-                continue;
-            }
-            let mut fi_link = usize::MAX;
-            for fi in 0..4 {
-                if v[fi] == new_vertex {
-                    fi_link = fi;
-                    break;
-                }
-            }
-            if fi_link == usize::MAX {
-                continue;
-            }
-            let n = tets.tets[i].adj[fi_link];
-            if n == usize::MAX || !tets.is_live(n) || is_hull_tet(&tets.tets[n]) {
-                continue;
-            }
-            let (_, fn_) = match delaunay3d::shared_face_indices(&tets.tets[i], &tets.tets[n]) {
-                Some(x) => x,
-                None => continue,
-            };
-            let p = tets.tets[n].verts[fn_];
-            if p == INFINITE {
-                continue;
-            }
-            let mut tv = v;
-            let o = orient_3d(
-                tets.vertices[tv[0]],
-                tets.vertices[tv[1]],
-                tets.vertices[tv[2]],
-                tets.vertices[tv[3]],
-            );
-            if o < 0.0 {
-                tv.swap(0, 1);
-            }
-            if in_sphere(
-                tets.vertices[tv[0]],
-                tets.vertices[tv[1]],
-                tets.vertices[tv[2]],
-                tets.vertices[tv[3]],
-                tets.vertices[p],
-            ) > 0.0
-            {
-                nd += 1;
-            }
-        }
-        if nd > 0 {
-            eprintln!(
-                "    [lawson DBG] m={new_vertex}: {nd} link faces still non-Delaunay after {flips} flips"
-            );
-        }
-    }
-
     flips
 }
 
@@ -5017,8 +4813,7 @@ fn recover_segment_coplanar_ring(
         // (orient_3d == 0) is exactly what a flat face satisfies: BlanketModule
         // with a target-sized boundary (48140 faces, 72210 segments) then spends
         // >15 minutes here and never returns to the segment loop, so none of that
-        // loop's caps can fire. With this path disabled (YAMM_NO_COPL_REGION=1)
-        // the same carve finishes in 15.4s.
+        // loop's caps can fire.
         let protect = ProtectedBoundary {
             active: Constraint::Edge(a, b),
             segments: psegs,
@@ -5064,109 +4859,6 @@ pub fn recover_segments_with_steiner(
     // on degenerate thin/reflex features: a healthy segment closes within a few
     // splits, whereas a sliver cascade blows past the cap and we bail to the
     // gate (fallback) rather than loop forever.
-    if std::env::var("YAMM_SEG_DBG").is_ok() {
-        let mut n_missing = 0usize;
-        let mut n_vertex_on = 0usize;
-        let mut n_face_cross = 0usize;
-        let mut n_edge_cross = 0usize;
-        let mut n_none = 0usize;
-        for &(a, b) in &seg_set {
-            if edge_exists_in_tets(tets, a, b) {
-                continue;
-            }
-            n_missing += 1;
-            // Classify by what `first_obstruction` (the recovery driver) actually
-            // sees - marching from `a`, and from `b` if `a` dead-ends. The
-            // columns map: vertex_on=HitsVertex, face_cross=CrossesFace,
-            // edge_cross=CrossesEdge, none=Boundary (unmarchable / hull).
-            let obs = match first_obstruction(tets, a, b) {
-                Obstruction::Boundary => first_obstruction(tets, b, a),
-                other => other,
-            };
-            match obs {
-                Obstruction::HitsVertex { .. } => n_vertex_on += 1,
-                Obstruction::CrossesFace { .. } => n_face_cross += 1,
-                Obstruction::CrossesEdge { .. } => n_edge_cross += 1,
-                // Recovered should be impossible (we filtered present edges) but
-                // bucket it as resolvable; Boundary is the unmarchable residue.
-                Obstruction::Recovered => {}
-                Obstruction::Boundary => n_none += 1,
-            }
-        }
-        eprintln!(
-            "    [seg DBG] segments={} missing={} | vertex_on={} face_cross={} edge_cross={} none={}",
-            seg_set.len(),
-            n_missing,
-            n_vertex_on,
-            n_face_cross,
-            n_edge_cross,
-            n_none
-        );
-        // INPUT QUALITY: length percentiles of all vs missing segments, and the
-        // minimum angle over the boundary triangles. A boundary triangulation
-        // carrying slivers / near-zero-length edges cannot be made recoverable by
-        // refinement - refinement inherits the degeneracy - so this separates "the
-        // recovery is weak" from "the input boundary is degenerate".
-        let seg_len = |a: usize, b: usize| -> f64 {
-            let (pa, pb) = (tets.vertices[a], tets.vertices[b]);
-            ((pb[0] - pa[0]).powi(2) + (pb[1] - pa[1]).powi(2) + (pb[2] - pa[2]).powi(2)).sqrt()
-        };
-        let mut all_l: Vec<f64> = Vec::new();
-        let mut miss_l: Vec<f64> = Vec::new();
-        for f in cur_faces.iter() {
-            for &(u, v) in &[(f[0], f[1]), (f[1], f[2]), (f[2], f[0])] {
-                let l = seg_len(u, v);
-                all_l.push(l);
-                if !edge_exists_in_tets(tets, u, v) {
-                    miss_l.push(l);
-                }
-            }
-        }
-        let pct = |v: &mut Vec<f64>| -> String {
-            if v.is_empty() {
-                return "n/a".to_string();
-            }
-            v.sort_by(|x, y| x.partial_cmp(y).unwrap());
-            let q = |f: f64| v[((v.len() - 1) as f64 * f) as usize];
-            format!(
-                "min={:.3e} p1={:.3e} p50={:.3e} max={:.3e}",
-                v[0],
-                q(0.01),
-                q(0.50),
-                v[v.len() - 1]
-            )
-        };
-        // Smallest angle of each boundary triangle (degrees).
-        let mut min_ang: Vec<f64> = Vec::new();
-        for f in cur_faces.iter() {
-            let (l0, l1, l2) = (
-                seg_len(f[1], f[2]),
-                seg_len(f[0], f[2]),
-                seg_len(f[0], f[1]),
-            );
-            // Law of cosines: angle opposite side `o`, between sides `x` and `y`.
-            let ang = |o: f64, x: f64, y: f64| -> f64 {
-                if x <= 0.0 || y <= 0.0 {
-                    return 0.0;
-                }
-                ((x * x + y * y - o * o) / (2.0 * x * y))
-                    .clamp(-1.0, 1.0)
-                    .acos()
-                    .to_degrees()
-            };
-            let a = ang(l0, l1, l2).min(ang(l1, l0, l2)).min(ang(l2, l0, l1));
-            min_ang.push(a);
-        }
-        eprintln!("    [seg DBG] input quality: all-seg {}", pct(&mut all_l));
-        eprintln!("    [seg DBG] input quality: missing  {}", pct(&mut miss_l));
-        eprintln!(
-            "    [seg DBG] input quality: tri min-angle(deg) {} | tris={} under-1deg={} under-5deg={}",
-            pct(&mut min_ang.clone()),
-            cur_faces.len(),
-            min_ang.iter().filter(|&&a| a < 1.0).count(),
-            min_ang.iter().filter(|&&a| a < 5.0).count()
-        );
-    }
     // DETERMINISM: HashSet iteration order is randomised per run (Rust's
     // RandomState), and the order segments are recovered in changes which flips
     // / Steiner insertions happen - i.e. it perturbs the final mesh, and made
@@ -5218,10 +4910,7 @@ pub fn recover_segments_with_steiner(
         .iter()
         .filter(|&&(a, b, _)| !edge_exists_in_tets(tets, a, b))
         .count();
-    let max_splits = std::env::var("YAMM_MAX_SPLITS")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(((n_seg0 / 8).max(4 * n_missing0)).clamp(256, 8192));
+    let max_splits = ((n_seg0 / 8).max(4 * n_missing0)).clamp(256, 8192);
     // No-progress bail (replaces a fragile, machine-/size-dependent wall clock).
     // A conformable boundary recovers almost entirely by FLIPS; the Steiner
     // "unproductive" events - where the segment crosses no usable face and we
@@ -5236,17 +4925,11 @@ pub fn recover_segments_with_steiner(
     // work. (A consecutive-streak test does NOT work here: the cascade
     // interleaves the occasional productive real-crossing split, resetting any
     // streak while never converging.)
-    let max_unproductive = std::env::var("YAMM_MAX_UNPRODUCTIVE")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or((n_seg0 / 256).clamp(32, 96));
-    let max_seg_depth: u32 = std::env::var("YAMM_MAX_DEPTH")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(16);
+    let max_unproductive = (n_seg0 / 256).clamp(32, 96);
+    let max_seg_depth: u32 = 16;
     // ── WORK BOUND ──
     // The two dominant costs of this pass are both O(#tets) PER OPERATION.
-    // Measured on AnnularSector (656 splits, 1.4s, YAMM_SEG_PROF):
+    // Measured on AnnularSector (656 splits, 1.4s):
     //
     //   insert=0.82s (52%)  fallback(O#tets)=0.61s (39%)
     //   flips=0.03  crossing=0.00  split_faces=0.00  protected=0.12  lawson=0.04
@@ -5260,7 +4943,7 @@ pub fn recover_segments_with_steiner(
     // which the legacy mesh is kept anyway. The entire grind is waste.
     //
     // Every carve that SUCCEEDS is cheap. Measured over 14 of the 15 zoo solids
-    // that DEPEND on the carve (they fail with YAMM_NO_CONFORMING=1): splits
+    // that DEPEND on the carve (they fail without it): splits
     // 0..377 and ZERO unproductive events in every single one. The worst product
     // is SphereWithMultipleHoles at 377 splits × 17065 tets ≈ 6.4e6 tet-visits;
     // next are Ellipsoid 3.4e6 and EllipticCylinder 4.0e6. The default budget
@@ -5281,153 +4964,21 @@ pub fn recover_segments_with_steiner(
     //
     // A 1e8 default bails on EllipticCylinder's healthy carve (fill error 1.7e-13 ->
     // 9.5e-5), which is what this headroom is for.
-    let max_work: u64 = std::env::var("YAMM_MAX_WORK")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(4_000_000_000);
+    let max_work: u64 = 4_000_000_000;
     let tet_scale = tets.tets.len().max(1) as u64;
     // Iterations that reach the expensive region (past flip/vertex-on-edge
     // recovery, which are O(degree) and cheap). Each one may run an O(#tets)
     // crossing sweep, so this is the probe count in the cost model above.
     let mut n_probe: u64 = 0;
-    let mut n_iter: u64 = 0;
-    let heartbeat: u64 = std::env::var("YAMM_HEARTBEAT")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .filter(|&n| n > 0)
-        .unwrap_or(5000);
-    // Divergence bail threshold (see the bail site in the loop below). Overridable
-    // so the "is this real divergence or transient sub-segment churn?" question is
-    // answerable by measurement instead of a rebuild.
-    let max_queue = std::env::var("YAMM_MAX_QUEUE")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or_else(|| n_seg0.max(512));
+    // Divergence bail threshold (see the bail site in the loop below).
+    let max_queue = n_seg0.max(512);
     let mut splits = 0usize;
-    let dbg = std::env::var("YAMM_CARVE_DBG").is_ok();
-    // Convergence-trace interval (splits between `[seg TRACE]` lines).
-    let trace_every = std::env::var("YAMM_TRACE_EVERY")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|&n| n > 0)
-        .unwrap_or(500);
-    let mut n_flip_ok = 0usize;
-    let mut n_already = 0usize;
     let mut n_midpoint = 0usize;
-    let mut n_grazed = 0usize;
     let mut n_no_cross = 0usize;
-    // No-crossing fallback accounting (which layer actually resolves the
-    // near-tangent class, and whether its insertion lands).
-    let mut n_ec_found = 0usize;
-    let mut n_ec_none = 0usize;
-    let mut n_ec_ins_ok = 0usize;
-    let mut n_rp_found = 0usize;
-    let mut n_rp_ins_ok = 0usize;
-    // Coplanar-region recovery: kill switch + failure memo (verts
+    // Coplanar-region recovery failure memo (verts
     // of regions whose analysis bailed, so later segments of the same broken
     // region skip the region BFS).
-    let no_copl = std::env::var("YAMM_NO_COPL_REGION").is_ok();
     let mut copl_failed: HashSet<usize> = HashSet::default();
-    let mut n_copl_ok = 0usize;
-    // ── Volume-invariant probe (YAMM_VOLCHECK): every operation in
-    // this pass must preserve the total finite tet volume (the mesh partitions
-    // the hull). A nonzero Δ after an op pinpoints an overlapping/gapping
-    // commit. Diagnostic only: O(#tets) per probe.
-    let volck = std::env::var("YAMM_VOLCHECK").is_ok();
-    let total_vol = |tets: &Delaunay3D| -> f64 {
-        let mut s = 0.0;
-        for i in 0..tets.tets.len() {
-            if !tets.is_live(i) || is_hull_tet(&tets.tets[i]) {
-                continue;
-            }
-            let v = tets.tets[i].verts;
-            s += orient_3d(
-                tets.vertices[v[0]],
-                tets.vertices[v[1]],
-                tets.vertices[v[2]],
-                tets.vertices[v[3]],
-            )
-            .abs()
-                / 6.0;
-        }
-        s
-    };
-    let mut v_prev = if volck { total_vol(tets) } else { 0.0 };
-    macro_rules! volprobe {
-        ($label:expr_2021, $a:expr_2021, $b:expr_2021) => {
-            if volck {
-                let v = total_vol(tets);
-                if (v - v_prev).abs() > 1e-9 {
-                    eprintln!(
-                        "    [VOLCHECK] Δ={:+.6} at {} seg({},{})",
-                        v - v_prev,
-                        $label,
-                        $a,
-                        $b
-                    );
-                }
-                v_prev = v;
-            }
-        };
-    }
-
-    // ── Per-phase timers (gated by YAMM_SEG_PROF) ──
-    // They split the cost of recovery into flips, crossing scans, inserts,
-    // protected-set rebuilds and the Lawson restore.
-    let prof = std::env::var("YAMM_SEG_PROF").is_ok();
-    let mut t_flips = 0.0f64;
-    let mut t_crossing = 0.0f64;
-    let mut t_fallback = 0.0f64;
-    let mut t_insert = 0.0f64;
-    let mut t_split_faces = 0.0f64;
-    let mut t_protected = 0.0f64;
-    let mut t_lawson = 0.0f64;
-    let mut t_children = 0.0f64;
-    macro_rules! timed {
-        ($acc:ident, $body:expr_2021) => {{
-            if prof {
-                let _t = std::time::Instant::now();
-                let r = $body;
-                $acc += _t.elapsed().as_secs_f64();
-                r
-            } else {
-                $body
-            }
-        }};
-    }
-    // Prints the per-phase profile + O(#tets) fallback-fire counts. Called at
-    // EVERY exit (incl. the early `return false` bails) so a max_splits/depth/
-    // no-progress bail still reports where the time went.
-    macro_rules! dump_prof {
-        () => {{
-            if dbg {
-                use std::sync::atomic::Ordering::Relaxed;
-                eprintln!(
-                    "    [seg DBG] O(#tets) fallback fires: first_seg_crossing={} incl_endpoints={} | finddir_boundary_in_steiner={} | coplanar_region_ok={}",
-                    FALLBACK_FSCP.load(Relaxed),
-                    FALLBACK_FSCP_INCL.load(Relaxed),
-                    FINDDIR_BOUNDARY.load(Relaxed),
-                    n_copl_ok,
-                );
-                eprintln!(
-                    "    [seg DBG] budget: splits={splits}/{max_splits} queue_cap={max_queue} unproductive={}/{max_unproductive} depth_cap={max_seg_depth} work={}/{max_work} (probes={n_probe} tets={tet_scale}) flip_marches_max={}/{FLIP_RECOVER_BUDGET} copl_region_max={}",
-                    n_midpoint + n_grazed + n_no_cross,
-                    (splits as u64 + n_probe) * tet_scale,
-                    FLIP_BUDGET_HIGH_WATER.load(std::sync::atomic::Ordering::Relaxed),
-                    super::coplanar::REGION_HIGH_WATER.load(std::sync::atomic::Ordering::Relaxed)
-                );
-                eprintln!(
-                    "    [seg DBG] no-cross fallbacks: inplane_edge found={n_ec_found} (insert ok={n_ec_ins_ok}) none={n_ec_none} | refpt found={n_rp_found} (insert ok={n_rp_ins_ok}) | midpoint={n_midpoint} flip_ok={n_flip_ok} already={n_already} grazed={n_grazed} no_cross={n_no_cross}"
-                );
-            }
-            if prof {
-                eprintln!(
-                    "    [seg PROF] splits={splits} flips={t_flips:.2}s crossing(finddir)={t_crossing:.2}s fallback(O#tets)={t_fallback:.2}s insert={t_insert:.2}s split_faces={t_split_faces:.2}s protected_sets={t_protected:.2}s lawson={t_lawson:.2}s children={t_children:.2}s"
-                );
-            }
-        }};
-    }
-
     // Protected boundary sets (all refined surface segments/faces). Threaded into
     // every flip-based recovery so recovering one segment cannot destroy an
     // already-recovered neighbour. Rebuilt only when `cur_faces`
@@ -5435,25 +4986,7 @@ pub fn recover_segments_with_steiner(
     let (mut psegs, mut pfaces, mut pinc) = protected_sets_from_faces(cur_faces);
 
     while let Some((a, b, depth)) = queue.pop_front() {
-        n_iter += 1;
-        // Progress heartbeat: distinguishes "looping fast but not converging"
-        // from "wedged inside one segment's recovery". The split-keyed
-        // [seg TRACE] cannot, because a pass making zero splits prints nothing.
-        if dbg && n_iter.is_multiple_of(heartbeat) {
-            eprintln!(
-                "    [seg BEAT] iter={n_iter} queue={} splits={splits} probes={n_probe} flip_ok={n_flip_ok} already={n_already} copl_ok={n_copl_ok} seg=({a},{b})",
-                queue.len()
-            );
-        }
-        if n_midpoint + n_grazed + n_no_cross > max_unproductive {
-            if dbg {
-                eprintln!(
-                    "    [seg DBG] no-progress bail: {} unproductive > cap {} (splits={splits})",
-                    n_midpoint + n_grazed + n_no_cross,
-                    max_unproductive
-                );
-            }
-            dump_prof!();
+        if n_midpoint + n_no_cross > max_unproductive {
             return false; // not converging - clean fallback (gate-validated)
         }
         // DIVERGENCE bail: a converging recovery's queue only
@@ -5464,46 +4997,20 @@ pub fn recover_segments_with_steiner(
         // where refinement provably cannot terminate. Bail early instead of
         // grinding to the split budget.
         if (splits as u64 + n_probe) * tet_scale > max_work {
-            if dbg {
-                eprintln!(
-                    "    [seg DBG] work bail: {} tet-visits > cap {max_work} (splits={splits} probes={n_probe} tets={tet_scale})",
-                    (splits as u64 + n_probe) * tet_scale
-                );
-            }
-            dump_prof!();
             return false; // grinding, and a grind here always ends in fallback
         }
         if queue.len() > max_queue {
-            if dbg {
-                eprintln!(
-                    "    [seg DBG] divergence bail: queue {} > cap {} (initial segments {}, splits={splits})",
-                    queue.len(),
-                    max_queue,
-                    n_seg0
-                );
-            }
-            dump_prof!();
             return false;
         }
         if edge_exists_in_tets(tets, a, b) {
-            n_already += 1;
             continue;
         }
         if depth >= max_seg_depth {
-            if dbg {
-                eprintln!("    [seg DBG] segment ({a},{b}) exceeded depth {max_seg_depth} - bail");
-            }
-            dump_prof!();
             return false; // sliver cascade - fall back rather than loop
         }
         // Try flip-based recovery first (cheap when it works).
-        let fr = timed!(
-            t_flips,
-            recover_edge_by_flips_protected(tets, a, b, &psegs, &pfaces)
-        );
-        volprobe!("flip-recover", a, b);
+        let fr = recover_edge_by_flips_protected(tets, a, b, &psegs, &pfaces);
         if fr {
-            n_flip_ok += 1;
             continue;
         }
         // COPLANAR FLAT-FACE recovery (LShaped reflex faces): the segment (a, b)
@@ -5522,13 +5029,8 @@ pub fn recover_segments_with_steiner(
         // (see recover_segment_coplanar_ring), so the bound has to see its real
         // cost or it cannot bound anything.
         n_probe += COPL_MAX_ITERS as u64;
-        let cr = timed!(
-            t_flips,
-            recover_segment_coplanar_ring(tets, a, b, &psegs, &pfaces)
-        );
-        volprobe!("coplanar", a, b);
+        let cr = recover_segment_coplanar_ring(tets, a, b, &psegs, &pfaces);
         if cr {
-            n_flip_ok += 1;
             continue;
         }
         // An existing vertex `v` may lie ON the open segment (a, b) (a T-junction
@@ -5567,7 +5069,6 @@ pub fn recover_segments_with_steiner(
                     queue.push_back((u.min(w), u.max(w), depth + 1));
                 }
             }
-            volprobe!("hits-vertex", a, b);
             continue;
         }
         // COPLANAR-REGION recovery (the endgame): a segment in the
@@ -5582,48 +5083,43 @@ pub fn recover_segments_with_steiner(
         // curved thin walls (Pipe/TWC) never enter. Runs BEFORE the Steiner
         // path, whose in-plane crossing points are the known-degenerate
         // midpoint cascade.
-        if !no_copl {
-            match super::coplanar::recover_segment_coplanar_region(
-                tets,
-                a,
-                b,
-                &pinc,
-                &psegs,
-                &mut copl_failed,
-            ) {
-                super::coplanar::CoplanarOutcome::Recovered => {
-                    n_copl_ok += 1;
-                    volprobe!("coplanar-region", a, b);
-                    continue;
-                }
-                super::coplanar::CoplanarOutcome::SplitSegment { seg: (u, v), at: w } => {
-                    // A region vertex lies exactly ON surface segment (u, v)
-                    // (often (a, b) itself): split it there - the in-plane
-                    // analogue of the HitsVertex resolution above - and
-                    // re-attempt (a, b) once the blocker is gone.
-                    let opp_w = split_incident_faces_on_edge(cur_faces, u, v, w);
-                    let (ns, nf, ni) = protected_sets_from_faces(cur_faces);
-                    psegs = ns;
-                    pfaces = nf;
-                    pinc = ni;
-                    for x in std::iter::once(u)
-                        .chain(std::iter::once(v))
-                        .chain(opp_w.iter().copied())
-                    {
-                        if !edge_exists_in_tets(tets, w, x)
-                            && !recover_edge_by_flips_protected(tets, w, x, &psegs, &pfaces)
-                        {
-                            queue.push_back((w.min(x), w.max(x), depth + 1));
-                        }
-                    }
-                    if (u.min(v), u.max(v)) != (a.min(b), a.max(b)) {
-                        queue.push_back((a.min(b), a.max(b), depth));
-                    }
-                    volprobe!("coplanar-split", a, b);
-                    continue;
-                }
-                super::coplanar::CoplanarOutcome::Failed => {}
+        match super::coplanar::recover_segment_coplanar_region(
+            tets,
+            a,
+            b,
+            &pinc,
+            &psegs,
+            &mut copl_failed,
+        ) {
+            super::coplanar::CoplanarOutcome::Recovered => {
+                continue;
             }
+            super::coplanar::CoplanarOutcome::SplitSegment { seg: (u, v), at: w } => {
+                // A region vertex lies exactly ON surface segment (u, v)
+                // (often (a, b) itself): split it there - the in-plane
+                // analogue of the HitsVertex resolution above - and
+                // re-attempt (a, b) once the blocker is gone.
+                let opp_w = split_incident_faces_on_edge(cur_faces, u, v, w);
+                let (ns, nf, ni) = protected_sets_from_faces(cur_faces);
+                psegs = ns;
+                pfaces = nf;
+                pinc = ni;
+                for x in std::iter::once(u)
+                    .chain(std::iter::once(v))
+                    .chain(opp_w.iter().copied())
+                {
+                    if !edge_exists_in_tets(tets, w, x)
+                        && !recover_edge_by_flips_protected(tets, w, x, &psegs, &pfaces)
+                    {
+                        queue.push_back((w.min(x), w.max(x), depth + 1));
+                    }
+                }
+                if (u.min(v), u.max(v)) != (a.min(b), a.max(b)) {
+                    queue.push_back((a.min(b), a.max(b), depth));
+                }
+                continue;
+            }
+            super::coplanar::CoplanarOutcome::Failed => {}
         }
         // Steiner: insert a point lying ON the missing segment, at the location
         // where the segment FIRST crosses a tet face (the entry crossing). That
@@ -5634,17 +5130,6 @@ pub fn recover_segments_with_steiner(
         // becomes recoverable after finitely many splits. A pure midpoint split does NOT
         // remove crossings and degenerates into endless halving.
         if splits >= max_splits {
-            if dbg {
-                let dx = tets.vertices[a][0] - tets.vertices[b][0];
-                let dy = tets.vertices[a][1] - tets.vertices[b][1];
-                let dz = tets.vertices[a][2] - tets.vertices[b][2];
-                let len = (dx * dx + dy * dy + dz * dz).sqrt();
-                eprintln!(
-                    "    [seg DBG] max_splits={max_splits} hit; seg ({a},{b}) len={len:.5} queue~{} flip_ok={n_flip_ok} already={n_already} midpoint={n_midpoint} grazed={n_grazed} no_cross={n_no_cross} splits={splits}",
-                    queue.len()
-                );
-            }
-            dump_prof!();
             return false; // perf bail - gate falls back to legacy
         }
         let pa = tets.vertices[a];
@@ -5656,9 +5141,8 @@ pub fn recover_segments_with_steiner(
         // `first_segment_crossing_point` (which skips endpoint tets) finds
         // nothing. Fall back to the legacy scan only if the march hits a
         // boundary/degenerate dead end.
-        let mut ff_obs = timed!(t_crossing, first_obstruction(tets, a, b));
+        let mut ff_obs = first_obstruction(tets, a, b);
         if matches!(ff_obs, Obstruction::Boundary) {
-            FINDDIR_BOUNDARY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             // The march from `a` exits the hull (reflex chord / hull-adjacent
             // start). The obstruction is still discoverable from the OTHER
             // end: re-march b -> a. The crossing point is a point on the
@@ -5692,9 +5176,6 @@ pub fn recover_segments_with_steiner(
             && let Obstruction::CrossesEdge { u, v } = ff_obs
         {
             let key = (u.min(v), u.max(v));
-            if dbg && psegs.contains(&key) {
-                eprintln!("    [voe DBG] ({a},{b}): obstruction edge ({u},{v}) is PROTECTED");
-            }
             if !psegs.contains(&key) {
                 let pu = tets.vertices[u];
                 let pv = tets.vertices[v];
@@ -5721,27 +5202,15 @@ pub fn recover_segments_with_steiner(
                         // edge's own scale.
                         if dist2 <= l2 * 1e-24 {
                             let ok = tets.split_edge_at_vertex(u, v, e);
-                            if dbg {
-                                eprintln!(
-                                        "    [voe DBG] ({a},{b}): endpoint {e} ON edge ({u},{v}) t={t_on:.4} -> split {}",
-                                        if ok { "OK" } else { "REJECTED" }
-                                    );
-                            }
                             if ok {
                                 done = true;
                                 break;
                             }
-                        } else if dbg && dist2 <= l2 * 1e-12 {
-                            eprintln!(
-                                    "    [voe DBG] ({a},{b}): endpoint {e} NEAR edge ({u},{v}) dist2={dist2:e} (tol {:e})",
-                                    l2 * 1e-24
-                                );
                         }
                     }
                 }
                 if done {
                     queue.push_back((a.min(b), a.max(b), depth));
-                    volprobe!("vertex-on-edge", a, b);
                     continue;
                 }
             }
@@ -5751,7 +5220,7 @@ pub fn recover_segments_with_steiner(
         n_probe += 1;
         let mut cp = ff_pt;
         if cp.is_none() {
-            cp = timed!(t_fallback, first_segment_crossing_point(tets, a, b));
+            cp = first_segment_crossing_point(tets, a, b);
         }
         if cp.is_none() {
             // Last resort (reflex chord exits the hull at an endpoint, so neither
@@ -5759,10 +5228,7 @@ pub fn recover_segments_with_steiner(
             // scan ALL finite faces, endpoint-incident tets included, for the
             // first interior crossing along the ray. Splitting there carves the
             // chord back into the meshed region.
-            cp = timed!(
-                t_fallback,
-                first_segment_crossing_point_incl_endpoints(tets, a, b)
-            );
+            cp = first_segment_crossing_point_incl_endpoints(tets, a, b);
         }
         let endpoint_clearance2 = |p: &[f64; 3], band: f64| -> bool {
             let da2 = (p[0] - pa[0]).powi(2) + (p[1] - pa[1]).powi(2) + (p[2] - pa[2]).powi(2);
@@ -5777,10 +5243,7 @@ pub fn recover_segments_with_steiner(
         if crossing_pt.is_none() {
             // The nearest crossing grazes an endpoint. If the chord crosses
             // more faces further along, take the first one PAST the band.
-            crossing_pt = timed!(
-                t_fallback,
-                first_segment_crossing_point_past_graze(tets, a, b)
-            );
+            crossing_pt = first_segment_crossing_point_past_graze(tets, a, b);
         }
         if crossing_pt.is_none() {
             // Every crossing grazes an endpoint - the near-tangent class: the
@@ -5801,16 +5264,10 @@ pub fn recover_segments_with_steiner(
             // the segment endpoints - the voe class, but invisible to the
             // march in the near-tangent neighbourhood. Resolve topologically
             // (no Steiner point, no budget) and re-attempt the segment.
-            if let Some((u, v, e)) = timed!(t_fallback, edge_through_endpoint(tets, a, b, &psegs))
+            if let Some((u, v, e)) = edge_through_endpoint(tets, a, b, &psegs)
                 && tets.split_edge_at_vertex(u, v, e)
             {
-                if dbg {
-                    eprintln!(
-                        "    [seg DBG] edge-through-endpoint: split ({u},{v}) at {e} for ({a},{b})"
-                    );
-                }
                 queue.push_back((a.min(b), a.max(b), depth));
-                volprobe!("edge-through-endpoint", a, b);
                 continue;
             }
         }
@@ -5823,225 +5280,10 @@ pub fn recover_segments_with_steiner(
         // divergence), so an exemption would only extend doomed grinds. The
         // cap stays unconditional.
         if crossing_pt.is_none() {
-            // Count UNCONDITIONALLY: this feeds the no-progress bail.
-            // Counting only under YAMM_CARVE_DBG would make production runs
-            // grind for minutes through doomed reference/midpoint cascades
-            // that a debug run cuts off in seconds. Only the grazed/no-cross
-            // CLASSIFICATION (an extra O(#tets) scan) stays dbg-only.
-            let grazed =
-                dbg && (ff_pt.is_some() || first_segment_crossing_point(tets, a, b).is_some());
-            if grazed {
-                n_grazed += 1;
-            } else {
-                n_no_cross += 1;
-            }
-            // Sample the first few unproductive segments (the hull-chord
-            // class): what does the march actually see?
-            if dbg && n_grazed + n_no_cross <= 8 {
-                let obs_ab = first_obstruction(tets, a, b);
-                let obs_ba = first_obstruction(tets, b, a);
-                eprintln!(
-                    "    [seg DBG] UNPRODUCTIVE ({a},{b}) len={:.4} grazed={grazed} depth={depth} obs(a->b)={obs_ab:?} obs(b->a)={obs_ba:?} pa={pa:?} pb={pb:?}",
-                    seg_len2.sqrt()
-                );
-                // Nearest off-segment vertices (the near-tangent blocker probe):
-                // distance to the OPEN segment, projection within the band.
-                let mut near: Vec<(f64, usize, f64)> = Vec::new();
-                let d = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
-                for (vi, pv) in tets.vertices.iter().enumerate() {
-                    if vi == a || vi == b {
-                        continue;
-                    }
-                    let ap = [pv[0] - pa[0], pv[1] - pa[1], pv[2] - pa[2]];
-                    let t = (ap[0] * d[0] + ap[1] * d[1] + ap[2] * d[2]) / seg_len2;
-                    if !(GRAZE_T_BAND..=1.0 - GRAZE_T_BAND).contains(&t) {
-                        continue;
-                    }
-                    let proj = [pa[0] + t * d[0], pa[1] + t * d[1], pa[2] + t * d[2]];
-                    let dist2 = (pv[0] - proj[0]).powi(2)
-                        + (pv[1] - proj[1]).powi(2)
-                        + (pv[2] - proj[2]).powi(2);
-                    near.push((dist2, vi, t));
-                }
-                near.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap());
-                near.truncate(3);
-                for (d2, vi, t) in near {
-                    eprintln!(
-                        "    [seg DBG]   near-vert {vi} dist={:.3e} t={t:.3} (rel {:.3e})",
-                        d2.sqrt(),
-                        d2.sqrt() / seg_len2.sqrt()
-                    );
-                }
-                // Nearest edge-crossing candidates regardless of the layer-4
-                // filters (to see WHY nearest_inplane_edge_crossing skipped).
-                {
-                    let d1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
-                    let l1 = seg_len2;
-                    let mut seen: HashSet<(usize, usize)> = HashSet::default();
-                    let mut cands: Vec<(f64, f64, f64, usize, usize, bool)> = Vec::new();
-                    for (i, tet) in tets.tets.iter().enumerate() {
-                        if !tets.is_live(i) || is_hull_tet(tet) {
-                            continue;
-                        }
-                        let v = tet.verts;
-                        for &[ei, ej] in &[[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]] {
-                            let (u, w) = (v[ei], v[ej]);
-                            if u == a || u == b || w == a || w == b {
-                                continue;
-                            }
-                            let key = (u.min(w), u.max(w));
-                            if !seen.insert(key) {
-                                continue;
-                            }
-                            let pu = tets.vertices[u];
-                            let pw = tets.vertices[w];
-                            let d2v = [pw[0] - pu[0], pw[1] - pu[1], pw[2] - pu[2]];
-                            let l2 = d2v[0] * d2v[0] + d2v[1] * d2v[1] + d2v[2] * d2v[2];
-                            if l2 <= 0.0 {
-                                continue;
-                            }
-                            let d12 = d1[0] * d2v[0] + d1[1] * d2v[1] + d1[2] * d2v[2];
-                            let denom = l1 * l2 - d12 * d12;
-                            if denom <= l1 * l2 * 1e-12 {
-                                continue;
-                            }
-                            let rr = [pu[0] - pa[0], pu[1] - pa[1], pu[2] - pa[2]];
-                            let rd1 = rr[0] * d1[0] + rr[1] * d1[1] + rr[2] * d1[2];
-                            let rd2 = rr[0] * d2v[0] + rr[1] * d2v[1] + rr[2] * d2v[2];
-                            let t = (rd1 * l2 - rd2 * d12) / denom;
-                            let s = (rd1 * d12 - rd2 * l1) / denom;
-                            if !(0.0..=1.0).contains(&t) || !(0.0..=1.0).contains(&s) {
-                                continue;
-                            }
-                            let p1 = [pa[0] + t * d1[0], pa[1] + t * d1[1], pa[2] + t * d1[2]];
-                            let p2 = [pu[0] + s * d2v[0], pu[1] + s * d2v[1], pu[2] + s * d2v[2]];
-                            let dist2 = (p1[0] - p2[0]).powi(2)
-                                + (p1[1] - p2[1]).powi(2)
-                                + (p1[2] - p2[2]).powi(2);
-                            cands.push((dist2, t, s, u, w, psegs.contains(&key)));
-                        }
-                    }
-                    cands.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap());
-                    cands.truncate(3);
-                    for (d2, t, s, u, w, prot) in cands {
-                        eprintln!(
-                            "    [seg DBG]   xedge ({u},{w}) dist2={d2:.3e} (thresh {:.3e}) t={t:.3} s={s:.3} protected={prot}",
-                            l1 * 1e-24
-                        );
-                    }
-                }
-                // Segment walk (layer 4): sample points along the
-                // open segment and report which tet contains each (full
-                // scan, exact orientations) - ground truth for what the
-                // marching/crossing machinery should have seen.
-                if std::env::var("YAMM_SEG_WALK").is_ok() {
-                    let nsamp = 16usize;
-                    let mut chain: Vec<String> = Vec::new();
-                    for k in 1..nsamp {
-                        let t = k as f64 / nsamp as f64;
-                        let p = lerp(pa, pb, t);
-                        let mut found = String::from("NONE");
-                        for ci in 0..tets.tets.len() {
-                            if !tets.is_live(ci) || is_hull_tet(&tets.tets[ci]) {
-                                continue;
-                            }
-                            let v = tets.tets[ci].verts;
-                            let (qa, qb, qc, qd) = (
-                                tets.vertices[v[0]],
-                                tets.vertices[v[1]],
-                                tets.vertices[v[2]],
-                                tets.vertices[v[3]],
-                            );
-                            let v6 = orient_3d(qa, qb, qc, qd);
-                            if v6 <= 0.0 {
-                                continue;
-                            }
-                            let oc = [
-                                orient_3d(p, qb, qc, qd),
-                                orient_3d(qa, p, qc, qd),
-                                orient_3d(qa, qb, p, qd),
-                                orient_3d(qa, qb, qc, p),
-                            ];
-                            if oc.iter().all(|&x| x >= 0.0) {
-                                let nz = oc.iter().filter(|&&x| x == 0.0).count();
-                                found = format!("{ci}(z{nz},v{v6:.1e})");
-                                break;
-                            }
-                        }
-                        chain.push(format!("t={:.2}:{found}", t));
-                    }
-                    eprintln!("    [seg WALK] ({a},{b}): {}", chain.join(" "));
-                }
-                // Obstructing-face anatomy (layer 4): geometry of
-                // the blocking face and its two supports.
-                for obs in [&obs_ab, &obs_ba] {
-                    let Obstruction::CrossesFace { ti, face } = obs else {
-                        continue;
-                    };
-                    let (p0, p1, p2) = (
-                        tets.vertices[face[0]],
-                        tets.vertices[face[1]],
-                        tets.vertices[face[2]],
-                    );
-                    let oa = orient_3d(p0, p1, p2, pa);
-                    let ob = orient_3d(p0, p1, p2, pb);
-                    let e01 = ((p1[0] - p0[0]).powi(2)
-                        + (p1[1] - p0[1]).powi(2)
-                        + (p1[2] - p0[2]).powi(2))
-                    .sqrt();
-                    let e12 = ((p2[0] - p1[0]).powi(2)
-                        + (p2[1] - p1[1]).powi(2)
-                        + (p2[2] - p1[2]).powi(2))
-                    .sqrt();
-                    let e20 = ((p0[0] - p2[0]).powi(2)
-                        + (p0[1] - p2[1]).powi(2)
-                        + (p0[2] - p2[2]).powi(2))
-                    .sqrt();
-                    let volt = {
-                        let v = tets.tets[*ti].verts;
-                        orient_3d(
-                            tets.vertices[v[0]],
-                            tets.vertices[v[1]],
-                            tets.vertices[v[2]],
-                            tets.vertices[v[3]],
-                        )
-                    };
-                    // The neighbour across the face.
-                    let mut voln = f64::NAN;
-                    let mut apexes = (usize::MAX, usize::MAX);
-                    for fi in 0..4 {
-                        if delaunay3d::faces_match(
-                            &delaunay3d::opposite_face(tets.tets[*ti].verts, fi),
-                            face,
-                        ) {
-                            apexes.0 = tets.tets[*ti].verts[fi];
-                            let nb = tets.tets[*ti].adj[fi];
-                            if nb != usize::MAX && tets.is_live(nb) {
-                                let v = tets.tets[nb].verts;
-                                if !v.contains(&INFINITE) {
-                                    voln = orient_3d(
-                                        tets.vertices[v[0]],
-                                        tets.vertices[v[1]],
-                                        tets.vertices[v[2]],
-                                        tets.vertices[v[3]],
-                                    );
-                                    apexes.1 = *v
-                                        .iter()
-                                        .find(|&&x| !face.contains(&x))
-                                        .unwrap_or(&usize::MAX);
-                                }
-                            }
-                            break;
-                        }
-                    }
-                    eprintln!(
-                        "    [seg DBG]   obs-face {face:?} edges=({e01:.3},{e12:.3},{e20:.3}) oa={oa:+.3e} ob={ob:+.3e} vol(ti)={volt:+.3e} vol(nb)={voln:+.3e} apexes={apexes:?}"
-                    );
-                }
-            }
+            n_no_cross += 1; // feeds the no-progress bail
         }
         let m_opt = match crossing_pt {
-            Some(p) => timed!(t_insert, tets.insert_steiner_local(p)),
+            Some(p) => tets.insert_steiner_local(p),
             None => {
                 // No usable interior crossing at all - the near-tangent class.
                 // Most specific first: a mesh edge crossing the
@@ -6050,48 +5292,22 @@ pub fn recover_segments_with_steiner(
                 // 2-D constrained-insertion move). Then the vertex
                 // reference point. Fixed fractions only as the last
                 // resort; the depth/unproductive caps still bound everything.
-                let ec = timed!(
-                    t_fallback,
-                    nearest_inplane_edge_crossing(tets, a, b, &psegs)
-                );
+                let ec = nearest_inplane_edge_crossing(tets, a, b, &psegs);
                 let mut got = match ec {
-                    Some(p) => timed!(t_insert, tets.insert_steiner_local(p)),
+                    Some(p) => tets.insert_steiner_local(p),
                     None => None,
                 };
-                if ec.is_some() {
-                    n_ec_found += 1;
-                    if got.is_some() {
-                        n_ec_ins_ok += 1;
-                    }
-                }
-                if dbg && n_ec_found + n_ec_none <= 8 {
-                    eprintln!(
-                        "    [seg DBG] no-cross fallback ({a},{b}): inplane_edge={} insert={got:?}",
-                        if ec.is_some() { "FOUND" } else { "none" }
-                    );
-                }
-                if ec.is_none() {
-                    n_ec_none += 1;
-                }
                 if got.is_none() {
-                    let rp = timed!(t_fallback, reference_point_on_segment(tets, a, b));
+                    let rp = reference_point_on_segment(tets, a, b);
                     got = match rp {
-                        Some(p) => timed!(t_insert, tets.insert_steiner_local(p)),
+                        Some(p) => tets.insert_steiner_local(p),
                         None => None,
                     };
-                    if rp.is_some() {
-                        n_rp_found += 1;
-                        if got.is_some() {
-                            n_rp_ins_ok += 1;
-                        }
-                    }
                 }
                 if got.is_none() {
                     n_midpoint += 1;
                     for &t in &FALLBACK_SPLITS {
-                        if let Some(m) =
-                            timed!(t_insert, tets.insert_steiner_local(lerp(pa, pb, t)))
-                        {
+                        if let Some(m) = tets.insert_steiner_local(lerp(pa, pb, t)) {
                             got = Some(m);
                             break;
                         }
@@ -6101,12 +5317,6 @@ pub fn recover_segments_with_steiner(
             }
         };
         let Some(m) = m_opt else {
-            if std::env::var("YAMM_CARVE_DBG").is_ok() {
-                eprintln!(
-                    "    [seg DBG] insert failed for segment ({a},{b}) after {splits} splits"
-                );
-            }
-            dump_prof!();
             return false;
         };
         if m == a || m == b {
@@ -6119,33 +5329,14 @@ pub fn recover_segments_with_steiner(
             continue;
         }
         splits += 1;
-        // Convergence trace: queue trend vs split count - a
-        // draining queue means the cascade converges and only needs budget; a
-        // growing one means refinement is breeding sub-segments faster than
-        // it closes them (the small-input-angle signature).
-        if dbg && splits.is_multiple_of(trace_every) {
-            let missing = queue
-                .iter()
-                .filter(|&&(u, w, _)| !edge_exists_in_tets(tets, u, w))
-                .count();
-            eprintln!(
-                "    [seg TRACE] splits={splits} queue={} missing-in-queue={missing} seg=({a},{b}) len={:.2e} depth={depth}",
-                queue.len(),
-                seg_len2.sqrt()
-            );
-        }
-        volprobe!("insert", a, b);
 
         // Refine cur_faces: every triangle carrying edge (a,b) is split by
         // connecting the new vertex m to the triangle's opposite vertex.
-        let opp_w = timed!(
-            t_split_faces,
-            split_incident_faces_on_edge(cur_faces, a, b, m)
-        );
+        let opp_w = split_incident_faces_on_edge(cur_faces, a, b, m);
         // cur_faces changed → refresh the protected sets (reused by both the
         // Lawson restoration below and the child recoveries that follow).
         {
-            let (ns, nf, ni) = timed!(t_protected, protected_sets_from_faces(cur_faces));
+            let (ns, nf, ni) = protected_sets_from_faces(cur_faces);
             psegs = ns;
             pfaces = nf;
             pinc = ni;
@@ -6171,9 +5362,8 @@ pub fn recover_segments_with_steiner(
                 segments: &psegs,
                 faces: &pfaces,
             };
-            timed!(t_lawson, lawson_restore(tets, m, &protect));
+            lawson_restore(tets, m, &protect);
         }
-        volprobe!("lawson", a, b);
 
         // Eagerly recover the two split halves (a, m)/(m, b) AND every new
         // cross-edge (m, w) created by subdividing the incident facets - all are
@@ -6188,15 +5378,11 @@ pub fn recover_segments_with_steiner(
         {
             let (u, w) = (m, w);
             if !edge_exists_in_tets(tets, u, w)
-                && !timed!(
-                    t_children,
-                    recover_edge_by_flips_protected(tets, u, w, &psegs, &pfaces)
-                )
+                && !recover_edge_by_flips_protected(tets, u, w, &psegs, &pfaces)
             {
                 queue.push_back((u.min(w), u.max(w), depth + 1));
             }
         }
-        volprobe!("children", a, b);
     }
 
     // Final check: every refined segment present.
@@ -6207,18 +5393,10 @@ pub fn recover_segments_with_steiner(
             check_set.insert((u.min(v), u.max(v)));
         }
     }
-    let mut n_missing = 0usize;
     for (a, b) in check_set {
         if !edge_exists_in_tets(tets, a, b) {
             ok = false;
-            n_missing += 1;
         }
-    }
-    dump_prof!();
-    if !ok && std::env::var("YAMM_CARVE_DBG").is_ok() {
-        eprintln!(
-            "    [seg DBG] after {splits} splits: {n_missing} refined segments still missing (max_splits={max_splits})"
-        );
     }
     ok
 }
@@ -6358,14 +5536,6 @@ pub fn recover_facets_with_steiner(tets: &mut Delaunay3D, cur_faces: &mut Vec<[u
             || !edge_exists_in_tets(tets, c, a)
             || splits >= max_splits
         {
-            if std::env::var("YAMM_CARVE_DBG").is_ok() {
-                eprintln!(
-                    "    [facet DBG] punt ({a},{b},{c}): edges=({},{},{}) splits={splits}/{max_splits}",
-                    edge_exists_in_tets(tets, a, b),
-                    edge_exists_in_tets(tets, b, c),
-                    edge_exists_in_tets(tets, c, a),
-                );
-            }
             final_faces.push(f);
             full_conform = false;
             continue;
@@ -6390,9 +5560,6 @@ pub fn recover_facets_with_steiner(tets: &mut Delaunay3D, cur_faces: &mut Vec<[u
         // face, or on an edge), so it does not require the facet to already be
         // there. The segment pass has always used it for the same reason.
         let Some(m) = tets.insert_steiner_local(bary) else {
-            if std::env::var("YAMM_CARVE_DBG").is_ok() {
-                eprintln!("    [facet DBG] punt ({a},{b},{c}): barycenter insert failed");
-            }
             final_faces.push(f);
             full_conform = false;
             continue;
@@ -6400,9 +5567,6 @@ pub fn recover_facets_with_steiner(tets: &mut Delaunay3D, cur_faces: &mut Vec<[u
         if m == a || m == b || m == c {
             // Resolved onto an existing corner: the children would be
             // degenerate and re-queueing them would not terminate.
-            if std::env::var("YAMM_CARVE_DBG").is_ok() {
-                eprintln!("    [facet DBG] punt ({a},{b},{c}): barycenter hit a corner");
-            }
             final_faces.push(f);
             full_conform = false;
             continue;

@@ -1102,18 +1102,6 @@ impl Delaunay3D {
                 kept.push(ti);
             }
         }
-        let sev_dbg = std::env::var("YAMM_SEV_DBG").is_ok();
-        macro_rules! sbail {
-            ($why:expr_2021) => {{
-                if sev_dbg {
-                    eprintln!(
-                        "    [sev DBG] split_edge_at_vertex({a},{b};{w}): bail - {}",
-                        $why
-                    );
-                }
-                return false;
-            }};
-        }
         if !deleted.is_empty() {
             // Deleting the slivers is volume-preserving up to the SAME dust
             // the split itself accepts: require w on the line of (a, b) within
@@ -1125,7 +1113,7 @@ impl Delaunay3D {
                 .iter()
                 .any(|&ti| self.tets[ti].verts.contains(&INFINITE))
             {
-                sbail!("hull tet contains w");
+                return false; // hull tet contains w
             }
             let (pa, pb, pw) = (self.vertices[a], self.vertices[b], self.vertices[w]);
             let d = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
@@ -1144,11 +1132,11 @@ impl Delaunay3D {
             let dist2 =
                 (pw[0] - proj[0]).powi(2) + (pw[1] - proj[1]).powi(2) + (pw[2] - proj[2]).powi(2);
             if !(t_on > 0.0 && t_on < 1.0) || dist2 > l2 * 1e-24 {
-                sbail!("w not on the open edge within tolerance");
+                return false; // w not on the open edge within tolerance
             }
         }
         if kept.is_empty() {
-            sbail!("entire ring is degenerate"); // nothing to realize the split with
+            return false; // entire ring is degenerate: nothing to realize the split with
         }
         // External faces of the deleted cluster: every face of a deleted tet
         // that does not carry the split edge (those are zero-area internal
@@ -1274,7 +1262,7 @@ impl Delaunay3D {
                         .filter(|c| key.iter().all(|z| c.verts.contains(z)))
                         .count();
                     if owners != 1 {
-                        sbail!(format!("patch face {key:?} owned by {owners} children"));
+                        return false; // a patch face not owned by exactly one child
                     }
                 }
                 2 => {
@@ -1282,10 +1270,10 @@ impl Delaunay3D {
                         .iter()
                         .any(|&n| n == usize::MAX || !self.is_live(n) || del_set.contains(&n))
                     {
-                        sbail!("paired patch with unusable neighbour");
+                        return false; // paired patch with unusable neighbour
                     }
                 }
-                _ => sbail!(format!("patch face {key:?} with {} neighbours", nbs.len())),
+                _ => return false, // a patch face with several neighbours
             }
         }
 
@@ -1585,17 +1573,8 @@ impl Delaunay3D {
     /// conflicting tets (which would drop on-boundary points); it performs the
     /// minimal conformal split for the point's exact location.
     pub(super) fn insert_steiner_local(&mut self, point: [f64; 3]) -> Option<usize> {
-        let idbg = std::env::var("YAMM_INS_DBG").is_ok();
-        macro_rules! ifail {
-            ($($arg:tt)*) => {
-                if idbg {
-                    eprintln!("    [ins DBG] {}", format!($($arg)*));
-                }
-            };
-        }
         let mut ti = self.find_containing_tet(point);
         if ti == usize::MAX || !self.is_live(ti) {
-            ifail!("find_containing_tet failed for {point:?}");
             return None;
         }
         // BOUNDARY-ON-HULL case: a Steiner point on a CONVEX part of the surface
@@ -1614,17 +1593,12 @@ impl Delaunay3D {
                 }
             }
             if fin == usize::MAX {
-                ifail!("hull tet without finite face");
                 return None;
             }
             let f = opposite_face(hv, fin);
             // Split the boundary face directly (handles both the hull and the
             // finite incident tet, conformally).
-            let r = self.split_face_on_constraint(f[0], f[1], f[2], point);
-            if r.is_none() {
-                ifail!("hull-redirect split_face_on_constraint({f:?}) failed at {point:?}");
-            }
-            return r;
+            return self.split_face_on_constraint(f[0], f[1], f[2], point);
         }
 
         let v = self.tets[ti].verts;
@@ -1686,11 +1660,7 @@ impl Delaunay3D {
                         ];
                         let tc = v6 * 1e-9;
                         if oc.iter().all(|&x| x >= -tc) {
-                            let r = self.classify_and_split(ci, &oc, tc, point);
-                            if r.is_none() {
-                                ifail!("degenerate-located: neighbour classify failed oc={oc:?}");
-                            }
-                            return r;
+                            return self.classify_and_split(ci, &oc, tc, point);
                         }
                     }
                 }
@@ -1738,70 +1708,7 @@ impl Delaunay3D {
                 }
             }
             if let Some((ci, oc, tc)) = found {
-                let r = self.classify_and_split(ci, &oc, tc, point);
-                if r.is_none() {
-                    ifail!("degenerate-trap full-scan: classify failed oc={oc:?}");
-                }
-                return r;
-            }
-            if idbg {
-                let mut n_hull = 0;
-                let mut n_degen = 0;
-                let mut n_fat = 0;
-                let mut best: f64 = f64::NEG_INFINITY;
-                for &ci in &seen {
-                    if !self.is_live(ci) {
-                        continue;
-                    }
-                    if self.tets[ci].is_hull() {
-                        n_hull += 1;
-                        continue;
-                    }
-                    let cv = self.tets[ci].verts;
-                    let v6 = orient_3d(
-                        self.vertices[cv[0]],
-                        self.vertices[cv[1]],
-                        self.vertices[cv[2]],
-                        self.vertices[cv[3]],
-                    )
-                    .abs();
-                    if v6 <= 0.0 {
-                        n_degen += 1;
-                    } else {
-                        n_fat += 1;
-                        let oc = [
-                            orient_3d(
-                                point,
-                                self.vertices[cv[1]],
-                                self.vertices[cv[2]],
-                                self.vertices[cv[3]],
-                            ),
-                            orient_3d(
-                                self.vertices[cv[0]],
-                                point,
-                                self.vertices[cv[2]],
-                                self.vertices[cv[3]],
-                            ),
-                            orient_3d(
-                                self.vertices[cv[0]],
-                                self.vertices[cv[1]],
-                                point,
-                                self.vertices[cv[3]],
-                            ),
-                            orient_3d(
-                                self.vertices[cv[0]],
-                                self.vertices[cv[1]],
-                                self.vertices[cv[2]],
-                                point,
-                            ),
-                        ];
-                        let worst = oc.iter().cloned().fold(f64::INFINITY, f64::min) / v6;
-                        best = best.max(worst);
-                    }
-                }
-                ifail!(
-                    "located tet degenerate (vol=0), no containing neighbour: patch hull={n_hull} degen={n_degen} fat={n_fat} best_rel={best:e} point={point:?}"
-                );
+                return self.classify_and_split(ci, &oc, tc, point);
             }
             return None;
         }
@@ -1858,23 +1765,13 @@ impl Delaunay3D {
                 .abs();
                 let tolb = vol6b * 1e-9;
                 if o2.iter().any(|&x| x < -tolb) {
-                    ifail!("retry neighbour still outside (o2={o2:?} tolb={tolb:e})");
                     return None;
                 }
-                let r = self.classify_and_split(ti, &o2, tolb, point);
-                if r.is_none() {
-                    ifail!("classify_and_split (retry) failed o2={o2:?} tolb={tolb:e}");
-                }
-                return r;
+                return self.classify_and_split(ti, &o2, tolb, point);
             }
-            ifail!("outside located tet, neighbour unusable (o={o:?} tol={tol:e})");
             return None;
         }
-        let r = self.classify_and_split(ti, &o, tol, point);
-        if r.is_none() {
-            ifail!("classify_and_split failed o={o:?} tol={tol:e}");
-        }
-        r
+        self.classify_and_split(ti, &o, tol, point)
     }
 
     /// Given the four face-orientation values `o` of point relative to finite

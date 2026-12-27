@@ -26,9 +26,8 @@
 
 /// Whether routine mesher progress is printed: the `[bcc]`, `[vol]` and
 /// `[improve]` lines with candidate counts, filter results, improvement passes
-/// and timings. Off unless the `YAMM_VERBOSE` environment variable is set,
-/// like the `YAMM_*_DBG` debug switches, so a script that meshes a model gets
-/// a clean output. Warnings about a degraded mesh (a conforming fallback,
+/// and timings. Off unless the `YAMM_VERBOSE` environment variable is set, so a
+/// script that meshes a model gets a clean output. Warnings about a degraded mesh (a conforming fallback,
 /// boundary triangles missing) print regardless.
 pub fn progress_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -45,6 +44,10 @@ macro_rules! progress {
         }
     };
 }
+
+// So that unit tests can use the integration tests' fixtures.
+#[cfg(test)]
+extern crate self as yamm;
 
 pub mod cdt;
 pub mod curves;

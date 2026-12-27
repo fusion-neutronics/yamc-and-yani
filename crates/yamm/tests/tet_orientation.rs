@@ -12,8 +12,8 @@
 //!
 //! This binary covers the default Delaunay-plus-centroid-filter pipeline and the
 //! boundary-only pipeline. The third emission path, the exact conforming carve,
-//! is selected by a process-global environment variable and so lives in its own
-//! test binary (`tet_orientation_conforming.rs`).
+//! only runs for a solid the filter gets wrong, so `src/volume/mod.rs` tests it
+//! directly.
 
 use crate::common;
 
