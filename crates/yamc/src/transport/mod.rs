@@ -180,6 +180,9 @@ pub(crate) struct TransportCtx<'a> {
     pub(crate) replica: Option<&'a replica::ReplicaContext>,
     /// The surfaces surface-current tallies score on, when any tally does.
     pub(crate) surface_scoring: Option<&'a SurfaceScoring>,
+    /// The surfaces a particle is stopped at and saved, by id: empty but on
+    /// a run that records a surface source.
+    pub(crate) record_surfaces: &'a [usize],
     /// The bins forward importances are estimated over, on a pass that
     /// estimates them (see [`yamc_tallies::importance`]).
     pub(crate) importance: Option<&'a crate::forward_importance::ImportanceBins>,

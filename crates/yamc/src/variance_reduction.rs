@@ -37,6 +37,28 @@ pub(crate) fn digesting_arrays<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Serializes a model's sources, a recorded one as the digest of its
+/// particles inside `digesting_arrays`.
+pub(crate) fn serialize_sources<S: serde::Serializer>(
+    sources: &[yamc_source::source::ParticleSource],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeSeq;
+    let digesting = DIGEST_ARRAYS.with(std::cell::Cell::get);
+    let mut seq = serializer.serialize_seq(Some(sources.len()))?;
+    for source in sources {
+        match source.recorded() {
+            Some(r) if digesting => seq.serialize_element(&serde_json::json!({
+                "recorded": digest_f64s(crate::surface_source::flatten(r)),
+                "source_particles": r.source_particles(),
+                "replays": r.replays(),
+            }))?,
+            _ => seq.serialize_element(source)?,
+        }
+    }
+    seq.end()
+}
+
 /// Skip observation-only data before building the fingerprint's JSON tree.
 pub(crate) fn skip_in_fingerprint<T>(_: &T) -> bool {
     DIGEST_ARRAYS.with(std::cell::Cell::get)
@@ -54,7 +76,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 /// The SHA-256 hex digest of `values` as little-endian bytes.
-fn digest_f64s(values: impl IntoIterator<Item = f64>) -> String {
+pub(crate) fn digest_f64s(values: impl IntoIterator<Item = f64>) -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 8192];

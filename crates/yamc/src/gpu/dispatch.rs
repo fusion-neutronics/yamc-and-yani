@@ -836,6 +836,11 @@ fn run_on_gpu_dispatch(
     if let Some(tally_index) = model.tallies.iter().position(|t| t.covariance) {
         return Err(GpuDispatchError::TallyCovarianceUnsupported { tally_index });
     }
+    if model.recorded_source().is_some() || !settings.record_surfaces.is_empty() {
+        return Err(GpuDispatchError::Translate(
+            super::error::GpuTranslateError::SurfaceSourceUnsupported,
+        ));
+    }
     // The GPU kernels always surface-track. Unlike variance_reduction (a
     // hard reject), a non-Surface tracking_mode still yields an unbiased
     // flux, so warn-and-proceed rather than refuse -- a reject would drop a
@@ -871,12 +876,7 @@ fn run_on_gpu_dispatch(
         .ensure_photon_data_for_gpu()
         .map_err(GpuDispatchError::PhotonDataPrep)?;
     // Route to the photon kernel when every source emits photons.
-    if !model.sources.is_empty()
-        && model
-            .sources
-            .iter()
-            .all(|s| s.particle_type() == ParticleType::Photon)
-    {
+    if !model.sources.is_empty() && model.sources.iter().all(|s| s.emits(ParticleType::Photon)) {
         return run_on_gpu_photon(model, device, settings);
     }
 
@@ -887,14 +887,8 @@ fn run_on_gpu_dispatch(
     // share, folded per source particle. A neutron-only or photon-only model
     // never reaches here (handled above / below).
     if !model.sources.is_empty() {
-        let has_neutron = model
-            .sources
-            .iter()
-            .any(|s| s.particle_type() == ParticleType::Neutron);
-        let has_photon = model
-            .sources
-            .iter()
-            .any(|s| s.particle_type() == ParticleType::Photon);
+        let has_neutron = model.sources.iter().any(|s| s.emits(ParticleType::Neutron));
+        let has_photon = model.sources.iter().any(|s| s.emits(ParticleType::Photon));
         if has_neutron && has_photon {
             return run_on_gpu_mixed(model, device, settings);
         }
@@ -4730,14 +4724,14 @@ fn run_on_gpu_mixed(
     neutron_model.sources = model
         .sources
         .iter()
-        .filter(|s| s.particle_type() == ParticleType::Neutron)
+        .filter(|s| s.emits(ParticleType::Neutron))
         .cloned()
         .collect();
     let mut photon_model = model.clone();
     photon_model.sources = model
         .sources
         .iter()
-        .filter(|s| s.particle_type() == ParticleType::Photon)
+        .filter(|s| s.emits(ParticleType::Photon))
         .cloned()
         .collect();
     let neutron_seed = settings.seed;

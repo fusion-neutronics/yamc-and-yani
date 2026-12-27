@@ -88,7 +88,7 @@ pub fn translate_for_gpu(
     if model
         .sources
         .iter()
-        .any(|s| s.particle_type() == yamc_particle::particle::ParticleType::Photon)
+        .any(|s| s.emits(yamc_particle::particle::ParticleType::Photon))
     {
         return Err(GpuTranslateError::PhotonSourceOnNeutronPath);
     }
@@ -96,14 +96,6 @@ pub fn translate_for_gpu(
     // the neutron kernel emits decay photons into the device bank (tagged by
     // parent radionuclide), the photon sub-pass transports them, and the
     // photon tally honours the `parent_nuclides` filter. No rejection here.
-    for ps in &model.sources {
-        let pt = ps.particle_type();
-        if pt != yamc_particle::particle::ParticleType::Neutron {
-            return Err(GpuTranslateError::NonNeutronSource {
-                particle_type: format!("{pt:?}"),
-            });
-        }
-    }
 
     #[cfg(feature = "mesh")]
     let geometry = match &model.geometry {
@@ -1626,15 +1618,8 @@ mod tests {
     fn rejects_photon_source() {
         let model = empty_model(vec![point_photon_source()]);
         let err = translate_for_gpu(&model, 1, 1).unwrap_err();
-        // A photon source is rejected on GPU. It enables photon transport, so
-        // the photon-source guard fires first (PhotonSourceOnNeutronPath);
-        // NonNeutronSource is also an acceptable rejection of the same intent.
         assert!(
-            matches!(
-                err,
-                GpuTranslateError::PhotonSourceOnNeutronPath
-                    | GpuTranslateError::NonNeutronSource { .. }
-            ),
+            matches!(err, GpuTranslateError::PhotonSourceOnNeutronPath),
             "expected a photon-source rejection, got {err:?}"
         );
     }

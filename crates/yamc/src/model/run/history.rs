@@ -9,7 +9,12 @@ use crate::transport::scatter_aim::ScatterAimSetup;
 use crate::variance_reduction::WeightWindowBounds;
 use std::sync::atomic::Ordering::Relaxed;
 use yamc_particle::particle::{Particle, ParticleType};
+use yamc_source::surface_source::{RecordedParticle, SurfaceSource};
 use yamc_tallies::welford::WelfordWorkerState;
+
+/// The branch of a history's seed tree a replayed recording's particles are
+/// on (see `Histories::replay`).
+const REPLAY_STREAM: u32 = u32::MAX - 0x5AFE;
 
 /// `staged` where the build can use it, and a constant `None` where it leaves
 /// the `activation` feature out, so that nothing it reaches is linked.
@@ -84,6 +89,8 @@ pub(super) struct HistorySetup<'a> {
     /// this setup, well before the nuclide data it was filled from.
     inelastic_flat_cache: InelasticFlatCache,
     surface_scoring: Option<crate::transport::SurfaceScoring>,
+    /// Whole recorded histories to replay, when that is the model's source.
+    replay: Option<Arc<SurfaceSource>>,
     photon_aim: Option<Arc<ScatterAimSetup>>,
     neutron_aim: Option<Arc<ScatterAimSetup>>,
     source_selector: SourceSelector,
@@ -164,6 +171,7 @@ impl<'a> HistorySetup<'a> {
             window_maps,
             inelastic_flat_cache: InelasticFlatCache::default(),
             surface_scoring,
+            replay: model.recorded_source().cloned(),
             photon_aim,
             neutron_aim,
             // Built once for the whole run: with a many-source model (a
@@ -253,7 +261,9 @@ impl<'a> HistorySetup<'a> {
             woodcock_tl_mesh_eligible: &self.woodcock_tl_mesh_eligible,
             weight_windows: &self.weight_windows,
             ww_maps: (!self.window_maps.is_empty()).then_some(&self.window_maps[..]),
-            window_factor: 1.0,
+            // A replayed particle's copies each carry a share of its weight,
+            // which counts against the windows as the whole.
+            window_factor: self.replay.as_ref().map_or(1.0, |r| f64::from(r.replays())),
             transmutation_tallies: if_activation(self.run.transmutation.as_deref()),
             decay_photon_nuclide_data: &self.data.decay_photons,
             lost_particle_count: &self.lost.count,
@@ -263,6 +273,7 @@ impl<'a> HistorySetup<'a> {
             inelastic_flat_cache: &self.inelastic_flat_cache,
             replica: self.data.replica.as_ref(),
             surface_scoring: self.surface_scoring.as_ref(),
+            record_surfaces: &self.run.settings.record_surfaces,
             importance: model.importance_estimation.as_ref().map(|r| &r.bins),
             photon_aim: self.photon_aim.as_deref(),
             neutron_aim: self.neutron_aim.as_deref(),
@@ -298,6 +309,8 @@ pub(super) struct HistoryWorker<T> {
     pub(super) bank: ParticleBank,
     rng: FastRng,
     pub(super) tracker: T,
+    /// The particles its histories stopped at the recorded surfaces.
+    pub(super) recorded: Vec<(u64, RecordedParticle)>,
     neighbors: NeighborLists,
     photon_xs: yamc_materials::PhotonXsCache,
 }
@@ -308,6 +321,7 @@ impl<T: Tracker> HistoryWorker<T> {
             bank: ParticleBank::with_capacity(64).with_split_limits(model.split_limits),
             rng: FastRng::new(0),
             tracker: T::new_with_selection(selection),
+            recorded: Vec::new(),
             neighbors: NeighborLists::new(model.geometry.num_cells()),
             photon_xs: yamc_materials::PhotonXsCache::default(),
         }
@@ -432,7 +446,10 @@ impl<'a> Histories<'a> {
             lineage: Vec::new(),
             popped: 0,
         };
-        self.bank_source(&mut history);
+        match &self.setup.replay {
+            Some(recording) => self.replay(&mut history, recording),
+            None => self.bank_source(&mut history),
+        }
         loop {
             while let Some(particle) = history.worker.bank.pop_particle() {
                 self.walk(&mut history, particle);
@@ -444,12 +461,46 @@ impl<'a> Histories<'a> {
 
         let popped = history.popped as u64;
         worker.tracker.finish_history();
+        worker.recorded.extend(
+            worker
+                .bank
+                .recorded()
+                .iter()
+                .map(|p| (id.global, RecordedParticle::of(p))),
+        );
         worker.bank.finish_history(popped);
         // No-op when no tally uses per-history Welford (zero-sized scratch ⇒
         // touched_bins empty).
         stats.finish_history();
         if let Some(tallies) = self.transmutation() {
             tallies.finish_history();
+        }
+    }
+
+    /// Transport every particle one recorded history sent through the surface,
+    /// each `replays` times, one after another. The streams are not those of
+    /// the recording run's history of the same number and seed, which the
+    /// particles' own past is made of.
+    fn replay<T: Tracker>(&self, h: &mut History<T>, recording: &SurfaceSource) {
+        let root = yamc_rng::secondary_seed(h.seed, REPLAY_STREAM);
+        // A window generation's passes may ask for more histories than were
+        // recorded, and go round again (see `Model::limited_to_recording`).
+        let particles = recording.history(h.id.global % recording.source_particles());
+        let copies = particles
+            .iter()
+            .flat_map(|p| std::iter::repeat_n(p, recording.replays() as usize));
+        for (i, recorded) in copies.enumerate() {
+            let mut particle = recorded.particle();
+            particle.weight /= f64::from(recording.replays());
+            h.worker
+                .bank
+                .add_next_source_particle(particle, yamc_rng::secondary_seed(root, i as u32));
+            if h.worker.tracker.should_track() {
+                h.lineage.push(None);
+            }
+            while let Some(particle) = h.worker.bank.pop_particle() {
+                self.walk(h, particle);
+            }
         }
     }
 
@@ -612,6 +663,7 @@ impl<'a> Histories<'a> {
             tracker,
             neighbors,
             photon_xs,
+            recorded: _,
         } = &mut *h.worker;
         let rng = copy_rng.as_mut().unwrap_or(rng);
         let walk = Walk {

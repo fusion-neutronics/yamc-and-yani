@@ -210,6 +210,9 @@ pub struct ParticleBank {
     /// Split copies the per-history budget refused during the current history.
     /// Reset by [`ParticleBank::clear`].
     ww_cut: usize,
+    /// Particles the current history stopped at a recorded surface, in the
+    /// order they reached it. Reset by [`ParticleBank::clear`].
+    recorded: Vec<Particle>,
     /// Weight-window counts of the finished histories this bank has run. Not
     /// reset by [`ParticleBank::clear`]: the bank is reused across a thread's
     /// histories, and these are read once, at the end of the batch.
@@ -242,6 +245,7 @@ impl ParticleBank {
             fission_progeny: 0,
             extra_lineages: 0,
             ww_cut: 0,
+            recorded: Vec::new(),
             ww_counts: WeightWindowCounts::default(),
         }
     }
@@ -382,6 +386,26 @@ impl ParticleBank {
         self.extra_lineages += n;
     }
 
+    /// Bank another particle of a source that starts several in one history (a
+    /// recorded surface source's), on the collision stream of `seed`. It is
+    /// a source particle like the first, so it has a split budget of its own.
+    pub fn add_next_source_particle(&mut self, particle: Particle, seed: u32) {
+        self.ww_budget_used = 0;
+        self.extra_lineages += 1;
+        self.add_source_particle(particle, seed);
+    }
+
+    /// Keep `particle`, which has reached a recorded surface.
+    #[inline]
+    pub fn record(&mut self, particle: Particle) {
+        self.recorded.push(particle);
+    }
+
+    /// The particles the current history stopped at a recorded surface.
+    pub fn recorded(&self) -> &[Particle] {
+        &self.recorded
+    }
+
     /// Lineages started so far this history beside its source and its split
     /// copies.
     pub fn extra_lineages(&self) -> usize {
@@ -515,6 +539,7 @@ impl ParticleBank {
         self.ww_splits = 0;
         self.ww_budget_used = 0;
         self.ww_cut = 0;
+        self.recorded.clear();
         self.fission_progeny = 0;
         self.extra_lineages = 0;
     }

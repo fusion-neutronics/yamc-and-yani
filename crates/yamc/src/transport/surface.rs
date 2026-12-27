@@ -270,6 +270,13 @@ impl<'w, T: Tracker> SurfaceWalk<'w, T> {
         );
         if turn != Turn::None {
             self.turned_back(turn, &hit, end_position);
+        } else if !ctx.record_surfaces.is_empty()
+            && hit
+                .surface_id
+                .is_some_and(|id| ctx.record_surfaces.contains(&id))
+        {
+            w.bank.record(w.particle.clone());
+            w.particle.alive = false;
         // A turned particle does not enter the bin beyond a window face on
         // the surface, so it is not checked as entering it.
         } else if let Some((window, check)) = check

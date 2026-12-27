@@ -67,7 +67,7 @@ mod tests {
         };
         assert_eq!(settings.total_particles, Some(particles * batches));
         assert_eq!(
-            model.sources[0].source().energy,
+            model.sources[0].source().unwrap().energy,
             yamc_source::source::SourceEnergyDistribution::Discrete(
                 yamc_source::distribution::energy::Discrete::new(vec![1e6], vec![1.0]).unwrap()
             )

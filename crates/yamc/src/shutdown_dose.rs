@@ -444,10 +444,7 @@ impl DosePlan {
                                     source, or the model one"
                             .into());
                     }
-                    if list
-                        .iter()
-                        .any(|s| s.particle_type() != ParticleType::Neutron)
-                    {
+                    if list.iter().any(|s| !s.emits_only(ParticleType::Neutron)) {
                         return Err("a pulse's sources must be neutron sources".into());
                     }
                     keys.push(key);

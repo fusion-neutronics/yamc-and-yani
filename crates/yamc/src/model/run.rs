@@ -84,6 +84,8 @@ struct RunData<'a> {
 struct Transported {
     secs: f64,
     particles_run: u64,
+    /// The particles stopped at the recorded surfaces, over every rank.
+    recorded: Vec<(u64, yamc_source::surface_source::RecordedParticle)>,
     stop_reason: StopReason,
     tracks: TrackStorage,
     importance: Option<yamc_tallies::importance::ImportanceTally>,
@@ -145,6 +147,7 @@ impl Model {
         staged: Option<crate::shutdown_dose::StagedRun<'_>>,
     ) -> Result<TrackStorage, String> {
         self.forget_last_run();
+        let settings = &*self.limited_to_recording(settings)?;
         let (run, dose_out) = RunRequest::new(self, settings, transmutation_tallies, staged)?;
         let start_time = crate::util::timer::Timer::start();
         let mpi_ctx = self.check_run(&run)?;
@@ -221,6 +224,7 @@ impl Model {
         self.last_weight_window_coverage.clear();
         self.last_weight_window_maps.clear();
         self.last_importance = None;
+        self.last_surface_source = None;
         self.last_weight_window_findings.clear();
         self.last_stop_reason = None;
         self.last_particles_run = 0;
@@ -238,10 +242,11 @@ impl Model {
         self.check_decay_photon_sources()?;
         self.validate_source_domains()?;
         self.check_surface_tracking_needs(settings)?;
+        self.check_surface_recording(settings, run.dose_plan.is_some())?;
         if self
             .sources
             .iter()
-            .any(|s| s.particle_type() == yamc_particle::particle::ParticleType::Photon)
+            .any(|s| s.emits(yamc_particle::particle::ParticleType::Photon))
         {
             self.transport_secondary_photons = true;
         }
@@ -501,6 +506,7 @@ impl Model {
         );
         Ok(Transported {
             secs: timer.elapsed_secs(),
+            recorded: crate::surface_source::gather(mpi_ctx, chunks.recorded),
             particles_run: chunks.particles_run,
             stop_reason: chunks.stop_reason,
             tracks: chunks.tracks,
@@ -636,6 +642,12 @@ impl Model {
         self.last_stop_reason = Some(done.stop_reason);
         self.last_particles_run = total_particles;
         self.last_importance = done.importance;
+        if !run.settings.record_surfaces.is_empty() {
+            self.last_surface_source = Some(
+                yamc_source::surface_source::SurfaceSource::new(done.recorded, done.particles_run)
+                    .expect("transported particles are well formed, from this run's histories"),
+            );
+        }
 
         // What the weight windows did, summed over ranks so every rank holds
         // the run's totals.
@@ -783,7 +795,7 @@ impl Model {
             let model_has_neutrons = self
                 .sources
                 .iter()
-                .any(|s| s.particle_type() == yamc_particle::particle::ParticleType::Neutron);
+                .any(|s| s.emits(yamc_particle::particle::ParticleType::Neutron));
             let model_has_photons = self.has_photons();
             for tally_arc in &self.tallies {
                 if !tally_arc.multiply_density {
@@ -1001,8 +1013,11 @@ impl Model {
             }
         }
         self.last_score_origins = score_origins;
-        // The tallies against the windows' generation's estimates of them.
-        if windowed && !doses && !self.generation_tally_estimates.is_empty() {
+        // The tallies against the windows' generation's estimates of them. A
+        // run that records a surface source or starts from one scores its part
+        // of the problem only.
+        let whole = self.last_surface_source.is_none() && self.recorded_source().is_none();
+        if windowed && !doses && whole && !self.generation_tally_estimates.is_empty() {
             let run: Vec<crate::ww_diagnose::TallyEstimate> = self
                 .tallies
                 .iter()

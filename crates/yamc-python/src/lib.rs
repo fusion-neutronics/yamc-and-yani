@@ -143,6 +143,7 @@ fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ui::PyInteractivePlot>()?;
     m.add_class::<ui::PyInteractiveTallyPlot>()?;
     m.add_class::<simulation::PyModel>()?;
+    m.add_class::<simulation::PySurfaceSource>()?;
     // The converters and readers come with `yani_python::register_classes`
     // above, as they do for the yani wheel, so both behave the same.
     m.add_function(wrap_pyfunction!(simulation::combine_results, m)?)?;

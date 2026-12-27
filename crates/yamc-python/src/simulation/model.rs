@@ -107,8 +107,11 @@ fn extract_one_source(item: &Bound<'_, PyAny>) -> PyResult<ParticleSource> {
     if let Ok(ps) = item.extract::<PyPhotonSource>() {
         return Ok(ps.inner);
     }
+    if let Ok(rs) = item.extract::<super::PySurfaceSource>() {
+        return Ok(ParticleSource::Recorded(rs.inner));
+    }
     Err(pyo3::exceptions::PyTypeError::new_err(
-        "source must be a NeutronSource, PhotonSource, or iterable of them",
+        "source must be a NeutronSource, PhotonSource, or iterable of them, or a SurfaceSource",
     ))
 }
 
@@ -140,7 +143,7 @@ fn extract_sources(source: &Bound<'_, PyAny>) -> PyResult<Vec<ParticleSource>> {
         return Ok(sources);
     }
     Err(pyo3::exceptions::PyTypeError::new_err(
-        "source must be a NeutronSource, PhotonSource, or iterable of them",
+        "source must be a NeutronSource, PhotonSource, or iterable of them, or a SurfaceSource",
     ))
 }
 
@@ -277,7 +280,7 @@ impl PyModel {
         #[gen_stub(override_type(type_repr = "Tally | typing.Sequence[Tally] | None"))]
         tallies: Option<&Bound<'_, pyo3::PyAny>>,
         #[gen_stub(override_type(
-            type_repr = "NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource] | None"
+            type_repr = "NeutronSource | PhotonSource | SurfaceSource | typing.Sequence[NeutronSource | PhotonSource] | None"
         ))]
         source: Option<&Bound<'_, pyo3::PyAny>>,
         transport_secondary_photons: bool,
@@ -414,6 +417,7 @@ impl PyModel {
             importance_estimation: None,
             last_importance: None,
             last_score_origins: None,
+            last_surface_source: None,
             last_weight_window_findings: Vec::new(),
             generation_tally_estimates: generation_tally_estimates.clone(),
             generation_pass: false,
@@ -716,7 +720,8 @@ impl PyModel {
     /// Source distribution(s) for particle sampling.
     ///
     /// Returns:
-    ///     list: List of NeutronSource / PhotonSource objects
+    ///     list: List of NeutronSource / PhotonSource objects, or the one
+    ///     SurfaceSource
     #[getter]
     pub fn source(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         self.inner
@@ -728,6 +733,9 @@ impl PyModel {
                 }
                 ParticleSource::Photon(_) => {
                     Ok(Py::new(py, PyPhotonSource { inner: s.clone() })?.into_any())
+                }
+                ParticleSource::Recorded(r) => {
+                    Ok(Py::new(py, super::PySurfaceSource { inner: r.clone() })?.into_any())
                 }
             })
             .collect()
@@ -1128,6 +1136,7 @@ impl PyModel {
                 data_uncertainty: None,
                 convergence: Default::default(),
                 weight_window_maps: false,
+                record_surfaces: Vec::new(),
             };
             // No generator: ``WeightWindowGeneratorDeGVR()``, which chooses
             // everything from the model (built through Python, so its defaults
@@ -1458,6 +1467,14 @@ impl PyModel {
     ///         without weight windows; CPU only.
     ///         ``model.data_uncertainty_coverage()`` lists what the evaluations
     ///         cover. Default ``None``.
+    ///     record_surfaces: A ``Surface``, or a list of them, to stop every
+    ///         particle at and save it, read back from
+    ///         ``results.surface_source`` as the source of a second run. The
+    ///         two runs' tallies add up to those of one run of the whole
+    ///         problem: this run scores what happens before a particle first
+    ///         reaches a surface, the second run everything after, including
+    ///         what comes back through it. CPU only, on CSG surfaces, with
+    ///         ``tracking_mode="surface"``.
     ///
     /// Returns:
     ///     ``TransportResults`` containing finalized ``TallyResult``s for
@@ -1484,7 +1501,7 @@ impl PyModel {
     ///     >>> results = model.simulate_transport(total_particles=1_000_000, compute=adapters[0])
     ///     >>> # no particle cap: run for about 5 minutes, take whatever converged:
     ///     >>> results = model.simulate_transport(max_runtime=(5, "min"))
-    #[pyo3(signature = (total_particles=None, seed=1, threads=None, capture_tracks=None, compute="cpu", max_runtime=None, data_uncertainty=None, convergence=None, weight_window_maps=false))]
+    #[pyo3(signature = (total_particles=None, seed=1, threads=None, capture_tracks=None, compute="cpu", max_runtime=None, data_uncertainty=None, convergence=None, weight_window_maps=false, record_surfaces=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn simulate_transport(
         &mut self,
@@ -1497,6 +1514,8 @@ impl PyModel {
         data_uncertainty: Option<yani_python::data_uncertainty::PyDataUncertainty>,
         convergence: Option<&str>,
         weight_window_maps: bool,
+        #[gen_stub(override_type(type_repr = "Surface | typing.Sequence[Surface] | None"))]
+        record_surfaces: Option<Bound<'_, PyAny>>,
         py: Python,
     ) -> PyResult<crate::simulation::PyTransportResults> {
         yani_python::warnings::warned(py, || {
@@ -1568,6 +1587,10 @@ impl PyModel {
                     .transpose()?,
                 convergence,
                 weight_window_maps,
+                record_surfaces: record_surfaces
+                    .map(|s| crate::tally::surface_ids(&s, "record_surfaces"))
+                    .transpose()?
+                    .unwrap_or_default(),
             };
             if weight_window_maps && compute != "cpu" {
                 return Err(pyo3::exceptions::PyValueError::new_err(
@@ -1867,8 +1890,8 @@ impl PyModel {
                 .inner
                 .sources
                 .iter()
-                .map(|ps| {
-                    let src = ps.source();
+                .filter_map(|ps| ps.source())
+                .map(|src| {
                     serde_json::json!({
                         "strength": src.strength,
                         "spatial": &src.space,
@@ -2275,6 +2298,7 @@ impl PyModel {
                 data_uncertainty: None,
                 convergence: Default::default(),
                 weight_window_maps: false,
+                record_surfaces: Vec::new(),
             };
             // Unpack the PulseSchedule into the (timesteps, source_rates) the core
             // transmutation driver expects. Done while the GIL is held, before

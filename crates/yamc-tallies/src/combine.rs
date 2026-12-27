@@ -324,6 +324,15 @@ fn validate_compatible(
             );
         }
     }
+    // The same model, so the same recording.
+    if reference.replays_recording {
+        return Err(
+            "cannot combine: the runs replay the same recorded surface source, so they share \
+             its histories and their errors are not independent. Replay it once with more \
+             `replays`, or record more source particles"
+                .into(),
+        );
+    }
     for run in &next.runs {
         if let Some(prev) = accumulated.iter().find(|r| seed_streams_overlap(r, run)) {
             if prev.seed == run.seed {
@@ -587,6 +596,7 @@ mod tests {
             cell_slots: BTreeMap::new(),
             surface_slots: BTreeMap::new(),
             weight_windows: BTreeMap::new(),
+            replays_recording: false,
             compute: "cpu".into(),
             yamc_version: "test".into(),
             mpi_size: 1,

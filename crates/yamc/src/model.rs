@@ -198,6 +198,10 @@ pub struct TransportSettings {
     /// [`crate::ww_maps`]), read back from [`Model::last_weight_window_maps`].
     /// Ignored without weight windows. Default: false.
     pub weight_window_maps: bool,
+    /// Ids of surfaces to stop particles at and save them, read back from
+    /// [`Model::last_surface_source`] (see [`crate::surface_source`]).
+    /// Default: none.
+    pub record_surfaces: Vec<usize>,
 }
 
 /// Nuclear-data uncertainty for one transport run.
@@ -224,6 +228,7 @@ impl Default for TransportSettings {
             data_uncertainty: None,
             convergence: Default::default(),
             weight_window_maps: false,
+            record_surfaces: Vec::new(),
         }
     }
 }
@@ -237,6 +242,7 @@ impl Default for TransportSettings {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Model {
     pub geometry: GeometryKind,
+    #[serde(serialize_with = "crate::variance_reduction::serialize_sources")]
     pub sources: Vec<ParticleSource>,
     /// Free-gas threshold multiplier for elastic scattering. Default: 400.0
     pub free_gas_threshold: f64,
@@ -355,6 +361,10 @@ pub struct Model {
     /// origins number the bins of the run's windows one after another.
     #[serde(skip)]
     pub last_score_origins: Option<yamc_tallies::origins::OriginTally>,
+    /// The particles the last run stopped at `record_surfaces`; `None` when it
+    /// recorded none of its surfaces.
+    #[serde(skip)]
+    pub last_surface_source: Option<yamc_source::surface_source::SurfaceSource>,
     /// What the checks of the weight windows found in the last run, before
     /// transport and after it (see [`crate::ww_diagnose`]); empty without
     /// windows.
@@ -409,7 +419,7 @@ impl Model {
     pub fn has_neutrons(&self) -> bool {
         self.sources
             .iter()
-            .any(|source| source.particle_type() == yamc_particle::particle::ParticleType::Neutron)
+            .any(|source| source.emits(yamc_particle::particle::ParticleType::Neutron))
     }
 
     /// True when photons will be in flight during the run -- either a
@@ -423,7 +433,7 @@ impl Model {
             || self
                 .sources
                 .iter()
-                .any(|s| s.particle_type() == yamc_particle::particle::ParticleType::Photon)
+                .any(|s| s.emits(yamc_particle::particle::ParticleType::Photon))
     }
 
     fn validate_particle_sources(
@@ -665,6 +675,7 @@ impl Model {
             importance_estimation: None,
             last_importance: None,
             last_score_origins: None,
+            last_surface_source: None,
             last_weight_window_findings: Vec::new(),
             generation_tally_estimates: Vec::new(),
             generation_pass: false,
@@ -924,7 +935,7 @@ impl Model {
         source: &ParticleSource,
         rng: &mut R,
     ) -> yamc_particle::particle::Particle {
-        let SourceSpatialDistribution::Mesh(mesh) = &source.source().space else {
+        let Some(SourceSpatialDistribution::Mesh(mesh)) = source.source().map(|s| &s.space) else {
             return source.sample(rng);
         };
         let Some(domain) = mesh.domain() else {
@@ -964,7 +975,8 @@ impl Model {
     pub(crate) fn validate_source_domains(&self) -> Result<(), String> {
         let cells = self.geometry.cells();
         for (n, source) in self.sources.iter().enumerate() {
-            let SourceSpatialDistribution::Mesh(mesh) = &source.source().space else {
+            let Some(SourceSpatialDistribution::Mesh(mesh)) = source.source().map(|s| &s.space)
+            else {
                 continue;
             };
             let Some(domain) = mesh.domain() else {
@@ -1623,12 +1635,16 @@ impl Model {
     fn check_source_energies(&self) -> Result<(), String> {
         self.sources
             .iter()
-            .try_for_each(|s| s.source().energy.check())?;
+            .filter_map(|s| s.source())
+            .try_for_each(|s| s.energy.check())?;
         let highest = self
             .sources
             .iter()
-            .filter(|s| s.particle_type() == yamc_particle::particle::ParticleType::Neutron)
-            .map(|s| s.source().energy.max_energy())
+            .filter(|s| s.emits(yamc_particle::particle::ParticleType::Neutron))
+            .map(|s| match s.recorded() {
+                Some(r) => crate::surface_source::highest_neutron_energy(r),
+                None => s.source().map_or(0.0, |s| s.energy.max_energy()),
+            })
             .fold(0.0, f64::max);
         let limit = self
             .geometry

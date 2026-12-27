@@ -4,6 +4,7 @@
 
 use super::history::{if_activation, Histories, HistoryId, HistorySetup, HistoryWorker};
 use super::*;
+use yamc_source::surface_source::RecordedParticle;
 
 /// Why a run failed.
 pub(super) enum RunError {
@@ -100,6 +101,9 @@ pub(super) struct ChunksDone {
     /// Histories run over every rank: the request on a normal run, fewer
     /// after an early stop.
     pub(super) particles_run: u64,
+    /// The particles this rank stopped at the recorded surfaces, each with
+    /// its history.
+    pub(super) recorded: Vec<(u64, RecordedParticle)>,
 }
 
 /// The run's progress on stdout.
@@ -308,6 +312,7 @@ impl Model {
         let histories = setup.histories();
         let mut tracks = TrackStorage::new();
         let mut ww_counts = WeightWindowCounts::default();
+        let mut recorded = Vec::new();
         let mut convergence_history = vec![Vec::new(); setup.tallies.len()];
         let mut stop_reason = StopReason::TotalParticles;
 
@@ -337,7 +342,7 @@ impl Model {
                     offset..offset + local_particles,
                 )
             };
-            let (chunk_tracks, chunk_counts) = match pool {
+            let (chunk_tracks, chunk_counts, chunk_recorded) = match pool {
                 Some(pool) => pool.install(run_chunk),
                 None => run_chunk(),
             };
@@ -346,6 +351,7 @@ impl Model {
                 return Err(RunError::TooManyLost(histories.lost_count() as u64));
             }
             ww_counts.merge(&chunk_counts);
+            recorded.extend(chunk_recorded);
             tracks.tracks.extend(chunk_tracks.tracks);
             #[cfg(feature = "debug_diagnostics")]
             if is_root {
@@ -400,6 +406,7 @@ impl Model {
             convergence_history,
             stop_reason,
             particles_run: schedule.done,
+            recorded,
         })
     }
 
@@ -412,7 +419,11 @@ impl Model {
         chunk: usize,
         first_history: u64,
         in_chunk: std::ops::Range<usize>,
-    ) -> (TrackStorage, WeightWindowCounts) {
+    ) -> (
+        TrackStorage,
+        WeightWindowCounts,
+        Vec<(u64, RecordedParticle)>,
+    ) {
         in_chunk
             .into_par_iter()
             .fold(
@@ -431,13 +442,26 @@ impl Model {
                     worker
                 },
             )
-            .map(|worker| (worker.tracker.into_storage(), worker.bank.ww_counts()))
+            .map(|worker| {
+                (
+                    worker.tracker.into_storage(),
+                    worker.bank.ww_counts(),
+                    worker.recorded,
+                )
+            })
             .reduce(
-                || (TrackStorage::new(), WeightWindowCounts::default()),
-                |(mut a, mut wa), (b, wb)| {
+                || {
+                    (
+                        TrackStorage::new(),
+                        WeightWindowCounts::default(),
+                        Vec::new(),
+                    )
+                },
+                |(mut a, mut wa, mut ra), (b, wb, rb)| {
                     a.tracks.extend(b.tracks);
                     wa.merge(&wb);
-                    (a, wa)
+                    ra.extend(rb);
+                    (a, wa, ra)
                 },
             )
     }
