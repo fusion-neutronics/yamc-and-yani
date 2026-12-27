@@ -6,11 +6,11 @@
 //! the resonance range's uncertainty is all there is. Each replica draws the
 //! parameters, and its flux and capture through the resonances, under the
 //! weights, must match a rerun of the same draw applied to the data
-//! ([`perturbed_material`] with the replica's [`ResonanceChange`]). Self-skips
+//! ([`rerun_material`]). Self-skips
 //! when the nuclear-data fixtures are missing.
 
+use crate::common::replicas::rerun_material;
 use crate::common::setup::{isotropic, loaded_material, quiet_model, sphere_geometry, tally_of};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,12 +21,7 @@ use yamc_source::source::{ParticleSource, SourceEnergyDistribution};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
-use yani_transmute::covariance_fold::transport_fields;
-use yani_transmute::covariance_sample::Sampler;
 use yani_transmute::resonance_rates::ResonanceMethod;
-use yani_transmute::xs_perturbation::{
-    perturbed_material, resonance_sampling, sampled_names, ResonanceChange,
-};
 
 const W186_ENDF: &[u8] = include_bytes!("../../endf/fixtures/n-074_W_186_mf2_mf32.endf.xz");
 const SEED: u64 = 31;
@@ -121,35 +116,6 @@ fn replica(t: &Arc<Tally>, k: usize) -> (f64, f64) {
     (mean, ((s2 - s1 * s1 / h) / (h - 1.0) / h).sqrt())
 }
 
-/// The material with replica `k`'s draw applied to its data: its MF=33 cells
-/// as the replica weights draw them, without the first-order MF=32 rows of a
-/// sampled nuclide, and its resonance parameters' change.
-fn rerun_material(m: &Material, k: u64) -> Material {
-    let sampling = resonance_sampling(m);
-    let (fields, _) = transport_fields(m, &sampled_names(&sampling));
-    let cells = fields
-        .iter()
-        .filter_map(|(n, t)| t.field.clone().map(|f| (n.clone(), f)))
-        .collect();
-    let draw = Sampler::new(&cells, &[]).draw(SEED, k);
-    let mut resonance = BTreeMap::new();
-    for (name, sampled) in &sampling {
-        let Ok(r) = sampled else { continue };
-        let grid = m.nuclide_data[name].energy.as_ref().expect("grid")["294"].as_slice();
-        let by_mt = r.changes(SEED, k, grid).expect("changes");
-        resonance.insert(
-            name.clone(),
-            ResonanceChange {
-                temperature: "294".to_string(),
-                by_mt,
-            },
-        );
-    }
-    perturbed_material(m, &fields, &draw, &resonance)
-        .expect("perturb")
-        .0
-}
-
 /// The coverage report names W186's parameters as sampled, and a folder
 /// without them as keeping the rows.
 #[test]
@@ -219,7 +185,14 @@ fn each_replica_matches_its_rerun_on_a_thin_target() {
         .fold(0.0_f64, f64::max);
     for k in 0..rerun {
         let (x, _) = replica(&weighted[1], k);
-        let y = run(rerun_material(&m, k as u64), geometry, 20_000, 7, None)[1].get_mean()[0];
+        let y = run(
+            rerun_material(&m, SEED, k as u64),
+            geometry,
+            20_000,
+            7,
+            None,
+        )[1]
+        .get_mean()[0];
         eprintln!("replica {k}: weighted capture {x:e}, rerun {y:e}, nominal {nominal:e}");
         assert!(
             (x / y - 1.0).abs() < 2e-3,
@@ -257,7 +230,7 @@ fn each_replica_matches_its_rerun_through_a_thick_sphere() {
     let mut failures = Vec::new();
     for k in 0..replicas {
         let rerun = run(
-            rerun_material(&m, k as u64),
+            rerun_material(&m, SEED, k as u64),
             geometry,
             particles,
             1000 + k as u64,

@@ -13,6 +13,7 @@
 //! total inelastic; self-skips where the fixture carries no covariance or
 //! the Fe photon data is missing.
 
+use crate::common::replicas::rerun_material;
 use crate::common::setup::{loaded_material, nuclide_material, point_neutrons, sphere_geometry};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -29,9 +30,6 @@ use yamc_tallies::mesh::RegularRectangularMesh;
 use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
 use yamc_tallies::Estimator;
-use yani_transmute::covariance_fold::transport_fields;
-use yani_transmute::covariance_sample::Sampler;
-use yani_transmute::xs_perturbation::perturbed_material;
 
 const SEED: u64 = 11;
 const REPLICAS: usize = 4;
@@ -276,12 +274,6 @@ fn collision_photon_flux_and_heating_match_replica_reruns() {
         eprintln!("skipping: Fe56 covariance or Fe photon fixture missing");
         return;
     };
-    let (fields, _) = transport_fields(&material, &Default::default());
-    let cells = fields
-        .iter()
-        .filter_map(|(name, field)| field.field.clone().map(|field| (name.clone(), field)))
-        .collect();
-    let sampler = Sampler::new(&cells, &[]);
     for mode in [Mode::Photons, Mode::WoodcockPhotons] {
         let weighted = run_estimator(
             Target::Iron,
@@ -324,10 +316,7 @@ fn collision_photon_flux_and_heating_match_replica_reruns() {
             );
         }
         for replica_index in 0..REPLICAS {
-            let draw = sampler.draw(SEED, replica_index as u64);
-            let changed = perturbed_material(&material, &fields, &draw, &Default::default())
-                .expect("perturb evaluated covariance")
-                .0;
+            let changed = rerun_material(&material, SEED, replica_index as u64);
             let rerun = run_estimator(
                 Target::Iron,
                 changed,
@@ -547,19 +536,6 @@ fn the_nominal_tallies_are_unchanged_by_the_replicas() {
     }
 }
 
-/// The material with replica `k`'s draw applied to its data.
-fn rerun_material(m: &Material, k: u64) -> Material {
-    let (fields, _) = transport_fields(m, &Default::default());
-    let cells = fields
-        .iter()
-        .filter_map(|(n, t)| t.field.clone().map(|f| (n.clone(), f)))
-        .collect();
-    let draw = Sampler::new(&cells, &[]).draw(SEED, k);
-    perturbed_material(m, &fields, &draw, &Default::default())
-        .expect("perturb")
-        .0
-}
-
 /// Photons carry their neutron's ratios times their own reaction's
 /// `σ'_mt / σ_mt`, and keep them through their flights and collisions:
 /// each replica's photon flux and photon heating match a rerun of the same
@@ -575,7 +551,7 @@ fn photons_match_their_reruns(mode: Mode) {
     for k in 0..REPLICAS {
         let rerun = run(
             Target::Iron,
-            rerun_material(&m, k as u64),
+            rerun_material(&m, SEED, k as u64),
             mode,
             particles,
             500 + k as u64,

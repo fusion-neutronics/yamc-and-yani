@@ -16,5 +16,6 @@ pub mod gpu_twin;
 pub mod mpi;
 #[cfg(all(feature = "gpu", not(target_os = "macos")))]
 pub mod relaunch;
+pub mod replicas;
 pub mod setup;
 pub mod transmutation;
