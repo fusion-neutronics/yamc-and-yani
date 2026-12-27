@@ -12,39 +12,40 @@ use yamc_nuclide::arrow::covariance_arrow::read_covariance;
 use yamc_nuclide::arrow::nuclide_arrow::read_nuclide_from_arrow;
 use yamc_nuclide::LoadScope;
 
-/// A cached Fe56, if this machine has the fixtures.
-fn fe56() -> Option<PathBuf> {
-    yamc_test_cache::nuclide("Fe56").map(PathBuf::from)
+/// A cached Fe57, if this machine has the fixtures: ENDF/B-VIII.1 publishes no
+/// covariance of any kind for it.
+fn fe57() -> Option<PathBuf> {
+    yamc_test_cache::nuclide("Fe57").map(PathBuf::from)
 }
 
 fn skip(what: &str) {
     eprintln!("skipping: {what} (nuclear-data fixtures missing)");
 }
 
-/// A published directory has no `covariance.arrow`, and must load unchanged.
+/// A published directory with no `covariance.arrow` must load unchanged.
 ///
 /// Two halves, and both matter. The read returns `None` rather than erroring,
 /// and a nuclide loaded WITH `covariance` set still loads: asking for something
 /// the data does not have is not a failure, it is an absent optional section.
 #[test]
 fn a_directory_without_covariance_still_loads() {
-    let Some(dir) = fe56() else {
+    let Some(dir) = fe57() else {
         return skip("a_directory_without_covariance_still_loads");
     };
     assert!(
         !dir.join("covariance.arrow").exists(),
-        "this test is about the published data, which carries no covariance"
+        "this test needs a nuclide published without covariance"
     );
 
     assert!(
-        read_covariance(&dir, "Fe56")
+        read_covariance(&dir, "Fe57")
             .expect("absence is not an error")
             .is_none(),
         "a missing file reads as no covariance"
     );
 
     let scope = LoadScope::activation(HashSet::from([102])).with_covariance(true);
-    let nuclide = read_nuclide_from_arrow(&dir, &scope).expect("Fe56 loads");
+    let nuclide = read_nuclide_from_arrow(&dir, &scope).expect("Fe57 loads");
     assert!(
         nuclide.covariance.is_none(),
         "asked for, not present, so None -- not an error and not an empty vector"
@@ -60,13 +61,13 @@ fn a_directory_without_covariance_still_loads() {
 /// load it always was.
 #[test]
 fn not_asking_for_covariance_reads_nothing() {
-    let Some(dir) = fe56() else {
+    let Some(dir) = fe57() else {
         return skip("not_asking_for_covariance_reads_nothing");
     };
     let scope = LoadScope::activation(HashSet::from([102]));
     assert!(!scope.covariance, "off by default");
 
-    let nuclide = read_nuclide_from_arrow(&dir, &scope).expect("Fe56 loads");
+    let nuclide = read_nuclide_from_arrow(&dir, &scope).expect("Fe57 loads");
     assert!(nuclide.covariance.is_none());
     assert!(!nuclide.load_scope.covariance);
 }
@@ -94,12 +95,12 @@ fn a_load_without_covariance_does_not_cover_one_with_it() {
 /// with none when asked, and a load without it does not cover one with it.
 #[test]
 fn a_directory_without_angular_covariance_still_loads() {
-    let Some(dir) = fe56() else {
+    let Some(dir) = fe57() else {
         return skip("a_directory_without_angular_covariance_still_loads");
     };
     assert!(!dir.join("angular_covariance.arrow").exists());
     let scope = LoadScope::activation(HashSet::from([102])).with_angular_covariance(true);
-    let nuclide = read_nuclide_from_arrow(&dir, &scope).expect("Fe56 loads");
+    let nuclide = read_nuclide_from_arrow(&dir, &scope).expect("Fe57 loads");
     assert!(nuclide.angular_covariance.is_none());
     assert!(nuclide.load_scope.angular_covariance);
     assert!(
@@ -113,13 +114,13 @@ fn a_directory_without_angular_covariance_still_loads() {
 /// without them does not cover one with them.
 #[test]
 fn a_directory_without_fission_covariance_still_loads() {
-    let Some(dir) = fe56() else {
+    let Some(dir) = fe57() else {
         return skip("a_directory_without_fission_covariance_still_loads");
     };
     assert!(!dir.join("nubar_covariance.arrow").exists());
     assert!(!dir.join("spectrum_covariance.arrow").exists());
     let scope = LoadScope::activation(HashSet::from([102])).with_fission_covariance(true);
-    let nuclide = read_nuclide_from_arrow(&dir, &scope).expect("Fe56 loads");
+    let nuclide = read_nuclide_from_arrow(&dir, &scope).expect("Fe57 loads");
     assert!(nuclide.nubar_covariance.is_none());
     assert!(nuclide.spectrum_covariance.is_none());
     assert!(nuclide.load_scope.fission_covariance);
@@ -134,12 +135,12 @@ fn a_directory_without_fission_covariance_still_loads() {
 /// without them does not cover one with them.
 #[test]
 fn a_directory_without_resonance_parameters_still_loads() {
-    let Some(dir) = fe56() else {
+    let Some(dir) = fe57() else {
         return skip("a_directory_without_resonance_parameters_still_loads");
     };
     assert!(!dir.join("resonance_parameters.arrow").exists());
     let scope = LoadScope::activation(HashSet::from([102])).with_resonance_parameters(true);
-    let nuclide = read_nuclide_from_arrow(&dir, &scope).expect("Fe56 loads");
+    let nuclide = read_nuclide_from_arrow(&dir, &scope).expect("Fe57 loads");
     assert!(nuclide.resonance_parameters.is_none());
     assert!(nuclide.load_scope.resonance_parameters);
     assert!(

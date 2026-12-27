@@ -109,6 +109,23 @@ NEUTRON_SECTIONS = [
     ("total_nu.arrow", False),
     ("fission_photon.arrow", False),
 ]
+# The covariance sections fetched for a few nuclides, on top of
+# NEUTRON_SECTIONS, for the nuclear-data uncertainty tests, which self-skip
+# without them. 3.8 MB in all. Each is required, so a release that stops
+# publishing one fails here instead of turning those tests back into skips.
+# The other nuclides go without: Fe57 is the tests' example of a nuclide that
+# has no covariance.
+COVARIANCE_SECTIONS = {
+    "Fe56": [("covariance.arrow", True)],
+    "Li6": [("covariance.arrow", True)],
+    # The resonance parameters are what a replica draws W184's resolved range
+    # from, and the rerun it is checked against reads the angular covariance.
+    "W184": [
+        ("covariance.arrow", True),
+        ("angular_covariance.arrow", True),
+        ("resonance_parameters.arrow", True),
+    ],
+}
 PHOTON_SECTIONS = [
     ("version.json", True),
     ("element.arrow", True),
@@ -608,7 +625,11 @@ def main() -> int:
     # (name, cache directory, [(release path prefix, subdirectory, sections)])
     # per fixture. The chain fixture is one directory per subsection.
     plan = [
-        (n, cache / f"{LIBRARY}-{n}.arrow", [(f"neutron/{n}.arrow", "", NEUTRON_SECTIONS)])
+        (
+            n,
+            cache / f"{LIBRARY}-{n}.arrow",
+            [(f"neutron/{n}.arrow", "", NEUTRON_SECTIONS + COVARIANCE_SECTIONS.get(n, []))],
+        )
         for n in NUCLIDES
     ]
     plan += [
