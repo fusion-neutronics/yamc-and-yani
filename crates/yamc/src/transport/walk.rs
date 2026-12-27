@@ -303,6 +303,62 @@ impl<'w, T: Tracker> Walk<'w, T> {
         }
     }
 
+    /// Collide a photon: score the collision estimators, run the physics, its
+    /// scatter aimed where the run aims them, hand its secondaries the photon's
+    /// replica ratios and score origin, then score the heating, record the
+    /// track and play the photon's window.
+    pub(super) fn photon_collision(
+        &mut self,
+        here: &Place,
+        material: &Material,
+        macro_xs: &MacroPhotonXS,
+        density_factor: f64,
+    ) {
+        // Photons have no URR.
+        self.score_collision(here, material, None, Some(macro_xs), density_factor);
+        let ctx = self.ctx;
+        let incoming_energy = self.particle.energy;
+        let incoming_weight = self.particle.weight;
+        let banked = self.bank.len();
+        let aim = ctx.photon_aim.and_then(|a| {
+            a.for_collision(
+                ctx.weight_windows,
+                ctx.geometry,
+                self.particle,
+                ctx.photon_sight_from_neighbours,
+            )
+        });
+        let outcome = handle_photon_collision(
+            self.particle,
+            material,
+            macro_xs,
+            self.photon_xs,
+            self.bank,
+            ctx.photon_cutoff_energy,
+            aim.as_ref(),
+            self.rng,
+        );
+        // Set after the collision's secondaries are banked, so they do not
+        // inherit it.
+        self.particle.streaming = outcome.streams;
+        if outcome.mt == photon::PAIR_PRODUCTION_MT {
+            aim_annihilation(ctx, self.bank, banked, self.rng);
+        }
+        replica::inherit_replicas(self.particle, self.bank, banked);
+        // Before the window below, whose roulette can move the origin.
+        self.inherit_importance(self.particle.importance_entry, banked);
+        // The outcome's scores take an aimed scatter's factor.
+        let weight = incoming_weight * outcome.weight_factor;
+        self.score_photon_heat(here, material, incoming_energy, weight, &outcome);
+        self.record_collision(
+            here.cell,
+            incoming_energy,
+            outcome.mt,
+            element_name(outcome.atomic_number),
+        );
+        self.check_window(here.cell);
+    }
+
     /// Give what was banked from `banked` on the importance entry `parent` its
     /// parent collided with, which a window played at the collision may move.
     #[inline]

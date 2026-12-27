@@ -630,44 +630,6 @@ impl<'w, T: Tracker> Walk<'w, T> {
             self.neutron_collision(here.cell, material, sampling.collision_data);
         }
     }
-
-    /// A real photon collision under delta or hybrid tracking: the
-    /// collision-estimator scores, the physics, analog heating and the track.
-    /// (Surface tracking's own also aims scatters.)
-    fn photon_collision(
-        &mut self,
-        here: &Place,
-        material: &Material,
-        macro_xs: &MacroPhotonXS,
-        density_factor: f64,
-    ) {
-        // Photons have no URR.
-        self.score_collision(here, material, None, Some(macro_xs), density_factor);
-        let incoming_energy = self.particle.energy;
-        let incoming_weight = self.particle.weight;
-        let banked = self.bank.len();
-        let entry = self.particle.importance_entry;
-        let outcome = handle_photon_collision(
-            self.particle,
-            material,
-            macro_xs,
-            self.photon_xs,
-            self.bank,
-            self.ctx.photon_cutoff_energy,
-            None,
-            self.rng,
-        );
-        replica::inherit_replicas(self.particle, self.bank, banked);
-        self.score_photon_heat(here, material, incoming_energy, incoming_weight, &outcome);
-        self.record_collision(
-            here.cell,
-            incoming_energy,
-            outcome.mt,
-            element_name(outcome.atomic_number),
-        );
-        self.check_window(here.cell);
-        self.inherit_importance(entry, banked);
-    }
 }
 
 #[cfg(test)]
