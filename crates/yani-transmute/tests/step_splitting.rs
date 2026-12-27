@@ -17,9 +17,9 @@
 //! stepper approximates, and the `method="coupled"` path is where the
 //! distinction actually bites.
 
+use crate::common::{branch, chain, cooling_step, irradiation_step, nuclide_material};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
 
 use yamc_materials::Material;
 use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
@@ -28,37 +28,8 @@ const GROUPS: [f64; 4] = [1.0e-5, 0.625, 1.0e5, 2.0e7];
 const FLUX: [f64; 3] = [1.0e12, 5.0e12, 1.0e14];
 const YEAR: f64 = 365.0 * 24.0 * 3600.0;
 
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
-
 fn iron(data: &Path) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Fe56 material");
+    let mut m = nuclide_material("Fe56");
     m.density = Some(7.87);
     m.set_temperature("294");
     m.read_nuclear_data(
@@ -84,10 +55,7 @@ fn spectra() -> Vec<MultigroupSpectrum> {
 fn steps(n: usize) -> Vec<TransmuteStep> {
     let rate: f64 = FLUX.iter().sum();
     (0..n)
-        .map(|_| TransmuteStep {
-            dt: YEAR / n as f64,
-            irradiation: Some((0, rate)),
-        })
+        .map(|_| irradiation_step(YEAR / n as f64, rate))
         .collect()
 }
 
@@ -172,14 +140,8 @@ fn splitting_a_cooling_step_does_not_change_the_answer() {
     let rate: f64 = FLUX.iter().sum();
 
     let mut run = |cooling_steps: usize| {
-        let mut s = vec![TransmuteStep {
-            dt: YEAR,
-            irradiation: Some((0, rate)),
-        }];
-        s.extend((0..cooling_steps).map(|_| TransmuteStep {
-            dt: YEAR / cooling_steps as f64,
-            irradiation: None,
-        }));
+        let mut s = vec![irradiation_step(YEAR, rate)];
+        s.extend((0..cooling_steps).map(|_| cooling_step(YEAR / cooling_steps as f64)));
         let results = transmute_material(
             &mut material,
             &spectra(),

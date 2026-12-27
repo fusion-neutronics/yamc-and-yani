@@ -21,6 +21,7 @@
 //! density of a 1 cm cube.
 #![cfg(feature = "mesh")]
 
+use crate::common::setup::{nuclide_material, read_data};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -46,20 +47,10 @@ fn iron(id: u32, density: f64, path: &str) -> Arc<Material> {
 }
 
 fn iron_at(id: u32, density: f64, path: &str, temperature: &str) -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density),
-    )
-    .unwrap();
+    let mut m = nuclide_material("Fe56", density);
     m.set_material_id(id);
     m.set_temperature(temperature);
-    m.read_nuclear_data(
-        &HashMap::from([("Fe56".to_string(), path.to_string())]),
-        None,
-    )
-    .unwrap();
+    read_data(&mut m, &[("Fe56", path)], &[]);
     Arc::new(m)
 }
 

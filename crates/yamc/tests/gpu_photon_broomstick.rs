@@ -19,7 +19,7 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::setup::{nuclide_material, point_photons, read_coupled_data};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, Surface, SurfaceKind};
@@ -27,13 +27,6 @@ use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
@@ -100,33 +93,19 @@ fn build() -> (Model, Arc<Tally>, TransportSettings) {
         .intersection(&Region::new_from_halfspace(HalfspaceType::Above(z_bot)))
         .intersection(&Region::new_from_halfspace(HalfspaceType::Below(z_top)));
 
-    let mut material = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(2.0),
-    )
-    .unwrap();
+    let mut material = nuclide_material("Fe56", 2.0);
     material.set_material_id(1);
     material.set_temperature("294");
-    let nm = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-    material
-        .read_nuclear_data(&nm, Some(&photon_paths))
-        .unwrap();
-    material.init_photon_data(&photon_paths).unwrap();
+    read_coupled_data(
+        &mut material,
+        &[("Fe56", "tests/Fe56.arrow")],
+        &[("Fe", "tests/Fe.arrow")],
+    );
 
     let cell = Cell::new(Some(1), region, Some("broomstick".into()), Some(0));
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
 
-    let source = ParticleSource::Photon(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![SOURCE_E], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_photons(SOURCE_E);
 
     let mut t = Tally::new();
     t.filters.push(Filter::Cell(CellFilter::from_id(1)));

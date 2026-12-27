@@ -22,20 +22,12 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::setup::{point_neutrons, sphere_geometry};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
@@ -64,18 +56,6 @@ fn build(
     paths: &HashMap<String, String>,
     source_energy: f64,
 ) -> (Model, Arc<Tally>, TransportSettings) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 2.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
     let mut material = Material::new(
         HashMap::from([("Fe58".to_string(), 0.5), ("Be9".to_string(), 0.5)]),
         "atom",
@@ -86,17 +66,9 @@ fn build(
     material.set_material_id(1);
     material.set_temperature("294");
     material.read_nuclear_data(paths, None).unwrap();
-    let cell = Cell::new(Some(1), region, Some("m".into()), Some(0));
-    let cell_id = cell.cell_id.unwrap();
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![source_energy], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let cell_id = 1u32;
+    let geometry = sphere_geometry(2.0, material);
+    let source = point_neutrons(source_energy);
     let mut tally = Tally::new();
     tally
         .filters

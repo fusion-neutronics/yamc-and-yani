@@ -31,6 +31,7 @@
 //! twin with the same z criterion.
 #![cfg(feature = "mesh")]
 
+use crate::common::setup::{nuclide_material, read_data};
 use std::collections::HashMap;
 use std::sync::Arc;
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
@@ -67,21 +68,11 @@ const N: usize = 1_000_000;
 const Z_MAX: f64 = 4.0;
 
 fn material(name: &str, id: u32, nuclide: &str, density: f64) -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([(nuclide.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density),
-    )
-    .unwrap();
+    let mut m = nuclide_material(nuclide, density);
     m.set_material_id(id);
     m.set_name(name);
     m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([(nuclide.to_string(), format!("tests/{nuclide}.arrow"))]),
-        None,
-    )
-    .unwrap();
+    read_data(&mut m, &[(nuclide, &format!("tests/{nuclide}.arrow"))], &[]);
     Arc::new(m)
 }
 

@@ -27,20 +27,12 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::setup::{point_neutrons, read_data, sphere_geometry};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
@@ -83,18 +75,6 @@ fn tally(cell_id: u32, score: &str, edges: Option<Vec<f64>>) -> Arc<Tally> {
 
 /// 50 / 50 atom U235 / U238 sphere, 14.06 MeV point source, fission bank on.
 fn build_model(paths: &(String, String)) -> (Model, [Arc<Tally>; 3], TransportSettings) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
     let mut material = Material::new(
         HashMap::from([("U235".to_string(), 0.5), ("U238".to_string(), 0.5)]),
         "atom",
@@ -104,26 +84,14 @@ fn build_model(paths: &(String, String)) -> (Model, [Arc<Tally>; 3], TransportSe
     .unwrap();
     material.set_material_id(1);
     material.set_temperature("294");
-    material
-        .read_nuclear_data(
-            &HashMap::from([
-                ("U235".to_string(), paths.0.clone()),
-                ("U238".to_string(), paths.1.clone()),
-            ]),
-            None,
-        )
-        .unwrap();
-    let cell = Cell::new(Some(1), region, Some("u".into()), Some(0));
-    let cell_id = cell.cell_id.unwrap();
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![SOURCE_E], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    read_data(
+        &mut material,
+        &[("U235", &paths.0), ("U238", &paths.1)],
+        &[],
+    );
+    let cell_id = 1u32;
+    let geometry = sphere_geometry(RADIUS, material);
+    let source = point_neutrons(SOURCE_E);
     let flux = tally(cell_id, "flux", None);
     let fission = tally(cell_id, "fission", None);
     let spectrum = tally(cell_id, "flux", Some(spectrum_edges()));

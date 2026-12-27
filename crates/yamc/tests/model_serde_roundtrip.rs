@@ -7,21 +7,14 @@
 //! Any time a new field is added to a `*Serde` shape (or a runtime cache moves
 //! between "rebuilt" and "skip"), this test will catch it.
 
-use std::collections::HashMap;
+use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, Surface};
 use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::Model;
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::mt::Mt;
@@ -29,43 +22,16 @@ use yamc_tallies::score::{ReactionRateScore, Score};
 use yamc_tallies::tally::Tally;
 
 fn build_li6_sphere_model() -> Model {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
+    let sphere = vacuum_sphere(1, 10.0);
     let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
 
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.46),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nuclide_map = HashMap::from([("Li6".to_string(), "tests/Li6.arrow".to_string())]);
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Li6", 0.46, "tests/Li6.arrow");
 
     let cell = Cell::new(Some(1), region, Some("sphere".to_string()), Some(0));
     let cell_id = cell.cell_id.unwrap();
     let geometry = Geometry::new(vec![cell.clone()], vec![Arc::new(material)]).unwrap();
 
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.06e6);
 
     let mut tally = Tally::new();
     tally
@@ -158,17 +124,14 @@ fn deep_model_fields_survive_round_trip() {
 }
 
 fn sphere(surface_id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: Some(surface_id),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary,
-        name: None,
-    })
+    Arc::new(Surface::sphere(
+        0.0,
+        0.0,
+        0.0,
+        radius,
+        Some(surface_id),
+        Some(boundary),
+    ))
 }
 
 fn intersection(a: HalfspaceType, b: HalfspaceType) -> Region {

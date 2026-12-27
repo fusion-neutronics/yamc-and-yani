@@ -17,20 +17,10 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::setup::{loaded_material, point_neutrons, sphere_geometry};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::{FluxScore, Score};
@@ -51,39 +41,10 @@ fn gpu_h2_two_million_histories_does_not_lose_device() {
     // A thick deuterium sphere: low absorption + large elastic xs => many
     // collisions per history => the long-running kernel that loses the device
     // once a single dispatch holds ~200k particles.
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 15.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let mut material = Material::new(
-        HashMap::from([("H2".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(1.0),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    material
-        .read_nuclear_data(&HashMap::from([("H2".to_string(), h2)]), None)
-        .unwrap();
+    let material = loaded_material("H2", 1.0, &h2);
 
-    let cell = Cell::new(Some(1), region, Some("c".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![14.0e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let geometry = sphere_geometry(15.0, material);
+    let source = point_neutrons(14.0e6);
     let mut tally = Tally::new();
     tally.filters.push(Filter::Cell(CellFilter::from_id(1)));
     tally.scores = vec![Score::Flux(FluxScore)];

@@ -10,6 +10,7 @@
 //! the vacuum boundary, shows up as a flux in the wrong place.
 #![cfg(feature = "mesh")]
 
+use crate::common::setup::{nuclide_material, point_neutrons, read_data};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,20 +30,10 @@ use yamc_tallies::MaterialFilter;
 const HISTORIES: usize = 40_000;
 
 fn material(nuclide: &str, density: f64, id: u32) -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([(nuclide.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density),
-    )
-    .unwrap();
+    let mut m = nuclide_material(nuclide, density);
     m.set_material_id(id);
     m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([(nuclide.to_string(), format!("tests/{nuclide}.arrow"))]),
-        None,
-    )
-    .unwrap();
+    read_data(&mut m, &[(nuclide, &format!("tests/{nuclide}.arrow"))], &[]);
     Arc::new(m)
 }
 
@@ -72,14 +63,7 @@ fn fluxes(
             Arc::new(t)
         })
         .collect();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.06e6);
     let mut model = Model::new_with_mesh(mesh, vec![source], tallies.clone());
     model.verbose = Verbose::silent();
     model.tracking_mode = mode;

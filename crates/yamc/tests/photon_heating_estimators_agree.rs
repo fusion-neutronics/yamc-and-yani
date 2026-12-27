@@ -11,20 +11,10 @@
 //! in beryllium, is the Doppler broadening the coefficient does not carry.
 //! Needs the Fe and Be fixtures, and skips without them.
 
-use std::collections::HashMap;
+use crate::common::setup::{nuclide_material, point_photons, read_coupled_data, sphere_geometry};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{ElectronTreatment, Model, TransportSettings, Verbose};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
 use yamc_tallies::Estimator;
@@ -47,36 +37,15 @@ fn ratio(
     if !n.is_dir() || !p.is_dir() {
         return None;
     }
-    let mut m = Material::new(
-        HashMap::from([(nuclide.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density),
-    )
-    .unwrap();
+    let mut m = nuclide_material(nuclide, density);
     m.set_material_id(1);
     m.set_temperature("294");
-    let photon = HashMap::from([(element.to_string(), p.to_string_lossy().into_owned())]);
-    m.read_nuclear_data(
-        &HashMap::from([(nuclide.to_string(), n.to_string_lossy().into_owned())]),
-        Some(&photon),
-    )
-    .unwrap();
-    m.init_photon_data(&photon).unwrap();
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("s".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(m)]).unwrap();
+    read_coupled_data(
+        &mut m,
+        &[(nuclide, &n.to_string_lossy())],
+        &[(element, &p.to_string_lossy())],
+    );
+    let geometry = sphere_geometry(radius, m);
     let tally = |estimator| {
         let mut t = Tally::new();
         t.scores = vec!["heating".parse::<Score>().unwrap()];
@@ -84,12 +53,7 @@ fn ratio(
         Arc::new(t)
     };
     let tallies = [tally(Estimator::TrackLength), tally(Estimator::Collision)];
-    let source = ParticleSource::Photon(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![energy], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_photons(energy);
     let mut model = Model::new(
         geometry,
         vec![source],

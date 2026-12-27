@@ -15,21 +15,16 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::setup::{point_photons, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
@@ -53,17 +48,7 @@ fn build() -> Option<(Model, Arc<Tally>, TransportSettings)> {
         eprintln!("skipping: the endf-b8.1 tungsten fixtures are not cached");
         return None;
     }
-    let sphere = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 2.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let sphere = Arc::new(vacuum_sphere(1, 2.0));
     let region = Region::new_from_halfspace(HalfspaceType::Below(sphere));
     let mut material = Material::new(
         HashMap::from([
@@ -91,12 +76,7 @@ fn build() -> Option<(Model, Arc<Tally>, TransportSettings)> {
     let cell = Cell::new(Some(1), region, Some("w".into()), Some(0));
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
 
-    let source = ParticleSource::Photon(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![90.0e3], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_photons(90.0e3);
 
     let mut t = Tally::new();
     t.filters.push(Filter::Cell(CellFilter::from_id(1)));

@@ -5,20 +5,12 @@
 //! Water circulates between a sphere of 14 MeV neutrons and a pool outside
 //! the geometry. Self-skips when the H1, O16 or chain fixtures are missing.
 
+use crate::common::setup::{point_neutrons, read_data, sphere_geometry};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yani_transmute::{Processing, ProcessingRun, Rate, Schedule, ScheduleStep};
 
 const RADIUS: f64 = 10.0;
@@ -48,34 +40,9 @@ fn core_volume() -> f64 {
 fn model(h1: &str, o16: &str) -> Model {
     let mut core = water(CORE, core_volume());
     core.transmutable = true;
-    core.read_nuclear_data(
-        &HashMap::from([
-            ("H1".to_string(), h1.to_string()),
-            ("O16".to_string(), o16.to_string()),
-        ]),
-        None,
-    )
-    .unwrap();
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("core".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(core)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![14.1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    read_data(&mut core, &[("H1", h1), ("O16", o16)], &[]);
+    let geometry = sphere_geometry(RADIUS, core);
+    let source = point_neutrons(14.1e6);
     let mut model = Model::new(geometry, vec![source], vec![]);
     model.verbose = Verbose::silent();
     model

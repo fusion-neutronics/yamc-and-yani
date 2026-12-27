@@ -18,21 +18,13 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::setup::{coupled_iron, point_neutrons, sphere_geometry};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
-use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
@@ -50,48 +42,13 @@ fn data_present() -> bool {
 /// The shared Fe56 sphere geometry + 14 MeV isotropic neutron point source.
 /// Returns `(geometry, source, cell_id)`.
 fn fe_sphere_geo_source(radius: f64) -> (Geometry, ParticleSource, u32) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
+    let material = coupled_iron();
 
-    let mut material = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nm = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-    material
-        .read_nuclear_data(&nm, Some(&photon_paths))
-        .unwrap();
-    material.init_photon_data(&photon_paths).unwrap();
-
-    let cell = Cell::new(Some(1), region, Some("fe".into()), Some(0));
-    let cell_id = cell.cell_id.unwrap();
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
+    let cell_id = 1u32;
+    let geometry = sphere_geometry(radius, material);
 
     // 14 MeV neutron point source at the centre.
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14_000_000.0], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14_000_000.0);
     (geometry, source, cell_id)
 }
 

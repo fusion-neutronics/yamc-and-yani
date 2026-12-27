@@ -1,15 +1,10 @@
 // Test mesh tally functionality
-use std::collections::HashMap;
+use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
 use std::sync::Arc;
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::source::{ParticleSource, Source, SourceEnergyDistribution};
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::mesh::MeshFilter;
 use yamc_tallies::filter::Filter;
@@ -29,17 +24,7 @@ fn mesh_settings() -> TransportSettings {
 #[test]
 fn test_mesh_tally_bin_count_matches_dimensions() {
     // Create a simple sphere geometry
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 10.0));
 
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
@@ -48,18 +33,7 @@ fn test_mesh_tally_bin_count_matches_dimensions() {
     };
 
     // Create material with Li6
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.46),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Li6", 0.46, "tests/Li6.arrow");
 
     let mat_arc = Arc::new(material);
 
@@ -68,16 +42,7 @@ fn test_mesh_tally_bin_count_matches_dimensions() {
     let geometry = Geometry::new(vec![cell.clone()], vec![mat_arc]).unwrap();
 
     // Create source: point source at origin
-    let source = ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.06e6);
 
     // Create mesh with specific dimensions: 3 x 4 x 5 = 60 voxels
     let mesh = RegularRectangularMesh::new([-5.0, -5.0, -5.0], [5.0, 5.0, 5.0], [3, 4, 5]);
@@ -146,17 +111,7 @@ fn test_mesh_tally_bin_count_matches_dimensions() {
 #[test]
 fn test_mesh_tally_with_energy_filter() {
     // Create a simple sphere geometry
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 10.0));
 
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
@@ -165,18 +120,7 @@ fn test_mesh_tally_with_energy_filter() {
     };
 
     // Create material
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.46),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Li6", 0.46, "tests/Li6.arrow");
 
     let mat_arc = Arc::new(material);
 
@@ -185,16 +129,7 @@ fn test_mesh_tally_with_energy_filter() {
     let geometry = Geometry::new(vec![cell.clone()], vec![mat_arc]).unwrap();
 
     // Create source
-    let source = ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.06e6);
 
     // Create mesh: 2x2x2 = 8 voxels
     let mesh = RegularRectangularMesh::new([-5.0, -5.0, -5.0], [5.0, 5.0, 5.0], [2, 2, 2]);
@@ -254,17 +189,7 @@ fn test_mesh_tally_with_energy_filter() {
 #[test]
 fn test_mesh_tally_multiple_scores() {
     // Create a simple sphere geometry
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 10.0));
 
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
@@ -273,18 +198,7 @@ fn test_mesh_tally_multiple_scores() {
     };
 
     // Create material
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.46),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Li6", 0.46, "tests/Li6.arrow");
 
     let mat_arc = Arc::new(material);
 
@@ -293,16 +207,7 @@ fn test_mesh_tally_multiple_scores() {
     let geometry = Geometry::new(vec![cell.clone()], vec![mat_arc]).unwrap();
 
     // Create source
-    let source = ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.06e6);
 
     // Create mesh: 2x2x2 = 8 voxels
     let mesh = RegularRectangularMesh::new([-5.0, -5.0, -5.0], [5.0, 5.0, 5.0], [2, 2, 2]);
@@ -349,17 +254,7 @@ fn test_mesh_tally_multiple_scores() {
 #[test]
 fn test_mesh_tally_non_cubic_dimensions() {
     // Test with non-cubic mesh dimensions (common source of indexing bugs)
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 10.0));
 
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
@@ -367,34 +262,14 @@ fn test_mesh_tally_non_cubic_dimensions() {
         )))),
     };
 
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.46),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Li6", 0.46, "tests/Li6.arrow");
 
     let mat_arc = Arc::new(material);
 
     let cell = Cell::new(Some(1), region, Some("test_cell".to_string()), Some(0));
     let geometry = Geometry::new(vec![cell.clone()], vec![mat_arc]).unwrap();
 
-    let source = ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.06e6);
 
     // Create mesh with DIFFERENT dimensions in each direction: 2 x 3 x 7 = 42 voxels
     // This is a good test for proper indexing (Z-major ordering)

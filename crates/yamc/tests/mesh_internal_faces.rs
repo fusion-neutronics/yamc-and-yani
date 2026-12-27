@@ -13,10 +13,11 @@
 //! too. The transport tests self-skip if the endf-b8.1 Fe56 fixture is absent.
 #![cfg(feature = "mesh")]
 
+use crate::common::setup::loaded_material;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::body::{BodyGeometry, BodySpec};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::conversion::mesh_geometry_to_geo_mesh;
@@ -45,17 +46,7 @@ fn data_present() -> bool {
 }
 
 fn iron() -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([(NUCLIDE.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    m.set_material_id(1);
-    m.set_temperature("294");
-    let nm = HashMap::from([(NUCLIDE.to_string(), yamc_test_cache::nuclide_path(NUCLIDE))]);
-    m.read_nuclear_data(&nm, None).unwrap();
+    let m = loaded_material(NUCLIDE, 7.874, &yamc_test_cache::nuclide_path(NUCLIDE));
     Arc::new(m)
 }
 
@@ -390,17 +381,14 @@ fn a_mesh_with_internal_faces_fills_a_csg_cell_as_one_without_them() {
     // must not make the solid read as not watertight.
     let fe = iron();
     let fluxes = [true, false].map(|cut| {
-        let sphere = Arc::new(Surface {
-            surface_id: None,
-            kind: SurfaceKind::Sphere {
-                x0: 15.0,
-                y0: 15.0,
-                z0: 15.0,
-                radius: 40.0,
-            },
-            boundary: BoundaryType::Vacuum,
-            name: None,
-        });
+        let sphere = Arc::new(Surface::sphere(
+            15.0,
+            15.0,
+            15.0,
+            40.0,
+            None,
+            Some(BoundaryType::Vacuum),
+        ));
         let host = Cell::new(
             Some(1),
             Region::new_from_halfspace(HalfspaceType::Below(sphere)),

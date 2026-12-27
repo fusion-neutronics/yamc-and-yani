@@ -20,21 +20,17 @@
 //!       --test integration gpu_photon_nested_cells:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::gpu::gpu_available;
+use crate::common::setup::{nuclide_material, point_photons, read_coupled_data};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
@@ -46,39 +42,20 @@ fn data_present() -> bool {
         .all(|n| std::path::Path::new(&format!("tests/{n}.arrow")).is_dir())
 }
 
-fn gpu_available() -> bool {
-    yamc_gpu::GpuContext::new().is_ok()
-}
-
 fn material(nuclide: &str, elem: &str, density: f64, id: u32) -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([(nuclide.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density),
-    )
-    .unwrap();
+    let mut m = nuclide_material(nuclide, density);
     m.set_material_id(id);
     m.set_temperature("294");
-    let nm = HashMap::from([(nuclide.to_string(), format!("tests/{nuclide}.arrow"))]);
-    let pp = HashMap::from([(elem.to_string(), format!("tests/{elem}.arrow"))]);
-    m.read_nuclear_data(&nm, Some(&pp)).unwrap();
-    m.init_photon_data(&pp).unwrap();
+    read_coupled_data(
+        &mut m,
+        &[(nuclide, &format!("tests/{nuclide}.arrow"))],
+        &[(elem, &format!("tests/{elem}.arrow"))],
+    );
     Arc::new(m)
 }
 
 fn sphere(id: usize, r: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: Some(id),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: r,
-        },
-        boundary,
-        name: None,
-    })
+    Arc::new(Surface::sphere(0.0, 0.0, 0.0, r, Some(id), Some(boundary)))
 }
 
 /// Concentric geometry: steel core (r<15), void gap, Be detector shell
@@ -130,12 +107,7 @@ fn nested_geometry() -> (Geometry, u32) {
 }
 
 fn photon_source() -> ParticleSource {
-    ParticleSource::Photon(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![2.0e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    })
+    point_photons(2.0e6)
 }
 
 fn build(det_id: u32) -> (Model, Arc<Tally>, TransportSettings) {

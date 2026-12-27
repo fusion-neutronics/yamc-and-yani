@@ -6,8 +6,8 @@
 
 mod common;
 
+use crate::common::{branch, chain, cooling_step, irradiation_step, nuclide_material};
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use yamc_materials::Material;
 use yani_transmute::damage::MT_DAMAGE_ENERGY;
@@ -15,43 +15,13 @@ use yani_transmute::flux_uncertainty::FluxError;
 use yani_transmute::uncertainty::{DataUncertainty, Source, DEFAULT_CONVERGENCE};
 use yani_transmute::{
     transmute_materials, DamageRequest, MultigroupSpectrum, TransmutationResults, TransmuteCase,
-    TransmuteStep,
 };
 
 const BOUNDARIES: [f64; 3] = [1.0e5, 1.0e6, 1.4e7];
 const MASSES: [f64; 2] = [0.3, 0.7];
 
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
-
 fn iron() -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Fe56 material");
+    let mut m = nuclide_material("Fe56");
     m.nuclides.insert("Fe56".to_string(), 8.5e-2);
     m.volume = Some(1.0);
     m.set_temperature("294");
@@ -70,16 +40,7 @@ fn run(sources: Vec<Source>, flux_error: Option<Vec<f64>>) -> TransmutationResul
                 masses: MASSES.to_vec(),
                 flux_error: flux_error.map(FluxError::RelativeStandardDeviation),
             }],
-            steps: vec![
-                TransmuteStep {
-                    dt: 300.0,
-                    irradiation: Some((0, 1.0e10)),
-                },
-                TransmuteStep {
-                    dt: 3600.0,
-                    irradiation: None,
-                },
-            ],
+            steps: vec![irradiation_step(300.0, 1.0e10), cooling_step(3600.0)],
             shielding: None,
             product_threshold: yani_transmute::DEFAULT_PRODUCT_THRESHOLD,
         }],

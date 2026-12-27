@@ -12,21 +12,18 @@
 //!       --test integration gpu_photon_cutoff:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::gpu::gpu_available;
+use crate::common::setup::{nuclide_material, point_photons, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
+use yamc_test_cache::nuclide_path;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
@@ -37,46 +34,22 @@ const SEED: u64 = 17;
 const SOURCE_E: f64 = 2.0e6;
 const TOTAL: usize = 40_000;
 
-fn cache_dir(name: &str) -> String {
-    yamc_test_cache::nuclide_path(name)
-}
-
 fn data_present() -> bool {
-    std::path::Path::new(&cache_dir("Fe56")).is_dir()
-        && std::path::Path::new(&cache_dir("Fe")).is_dir()
-}
-
-fn gpu_available() -> bool {
-    yamc_gpu::GpuContext::new().is_ok()
+    std::path::Path::new(&nuclide_path("Fe56")).is_dir()
+        && std::path::Path::new(&nuclide_path("Fe")).is_dir()
 }
 
 fn iron_sphere() -> Geometry {
-    let outer = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 15.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let outer = Arc::new(vacuum_sphere(1, 15.0));
     let region = Region::new_from_halfspace(HalfspaceType::Below(outer));
 
-    let mut material = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
+    let mut material = nuclide_material("Fe56", 7.874);
     material.set_material_id(1);
     material.set_temperature("294");
     material
         .read_nuclear_data(
-            &HashMap::from([("Fe56".to_string(), cache_dir("Fe56"))]),
-            Some(&HashMap::from([("Fe".to_string(), cache_dir("Fe"))])),
+            &HashMap::from([("Fe56".to_string(), nuclide_path("Fe56"))]),
+            Some(&HashMap::from([("Fe".to_string(), nuclide_path("Fe"))])),
         )
         .unwrap();
 
@@ -85,14 +58,7 @@ fn iron_sphere() -> Geometry {
 }
 
 fn photon_source() -> ParticleSource {
-    ParticleSource::Photon(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![SOURCE_E], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_photons(SOURCE_E)
 }
 
 fn photon_flux_tally() -> Arc<Tally> {

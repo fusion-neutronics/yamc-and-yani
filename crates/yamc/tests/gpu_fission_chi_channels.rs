@@ -23,20 +23,11 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::gpu::run_gpu_retry;
+use crate::common::setup::{loaded_material, point_neutrons, sphere_geometry};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
@@ -68,44 +59,10 @@ fn spectrum_tally(cell_id: u32) -> Arc<Tally> {
 }
 
 fn build_model() -> (Model, Arc<Tally>, TransportSettings) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let mut material = Material::new(
-        HashMap::from([("U240".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(DENSITY),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    material
-        .read_nuclear_data(
-            &HashMap::from([("U240".to_string(), "tests/U240.arrow".to_string())]),
-            None,
-        )
-        .unwrap();
-    let cell = Cell::new(Some(1), region, Some("u".into()), Some(0));
-    let cell_id = cell.cell_id.unwrap();
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![SOURCE_E], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let material = loaded_material("U240", DENSITY, "tests/U240.arrow");
+    let cell_id = 1u32;
+    let geometry = sphere_geometry(RADIUS, material);
+    let source = point_neutrons(SOURCE_E);
     let t = spectrum_tally(cell_id);
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&t)]);
     model.verbose = Verbose::silent();
@@ -118,24 +75,6 @@ fn build_model() -> (Model, Arc<Tally>, TransportSettings) {
         ..Default::default()
     };
     (model, t, settings)
-}
-
-fn run_gpu_retry(model: &mut Model, settings: &TransportSettings) -> Result<(), String> {
-    let mut last = String::new();
-    for attempt in 0..5 {
-        match yamc::gpu::run_on_gpu(model, settings) {
-            Ok(_) => return Ok(()),
-            Err(e) => {
-                last = e.to_string();
-                let transient = last.contains("BufferAsync") || last.contains("buffer async");
-                if !transient {
-                    return Err(last);
-                }
-                eprintln!("GPU transient error (attempt {attempt}): {last}; retrying");
-            }
-        }
-    }
-    Err(last)
 }
 
 #[test]

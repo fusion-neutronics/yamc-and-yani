@@ -13,34 +13,12 @@
 //! Needs a multi-temperature nuclide, and no such fixture is committed, so this
 //! self-skips.
 
+use crate::common::{branch, chain, irradiation_step, nuclide_material};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
-
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
+use yani_transmute::{transmute_material, MultigroupSpectrum};
 
 fn fe56_cache() -> Option<String> {
     yamc_test_cache::nuclide("Fe56")
@@ -49,13 +27,7 @@ fn fe56_cache() -> Option<String> {
 /// Fe56 loaded at 294 K, then relabelled, i.e. the state that activates
 /// nothing unless the new temperature is loaded.
 fn fe56(cache: &str, relabel: Option<&str>) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Fe56 material");
+    let mut m = nuclide_material("Fe56");
     m.density = Some(7.87);
     m.set_temperature("294");
     m.read_nuclear_data(
@@ -79,10 +51,7 @@ fn fraction_remaining(m: &Material, chain: Arc<HashMap<String, yani::ChainNuclid
         masses: vec![1.0],
         flux_error: None,
     }];
-    let steps = [TransmuteStep {
-        dt: 365.0 * 24.0 * 3600.0,
-        irradiation: Some((0, 1.0e15)),
-    }];
+    let steps = [irradiation_step(365.0 * 24.0 * 3600.0, 1.0e15)];
     let branch = branch().clone();
     let out = transmute_material(
         &mut m.clone(),

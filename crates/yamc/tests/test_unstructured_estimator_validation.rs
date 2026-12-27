@@ -9,62 +9,31 @@
 //! statistics.
 #![cfg(feature = "mesh")]
 
-use std::collections::HashMap;
+use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
 use std::sync::Arc;
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::source::{ParticleSource, Source, SourceEnergyDistribution};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{FluxScore, Score, Tally};
 use yamc_tallies::UnstructuredMeshFilter;
 
 fn build_li6_sphere() -> Geometry {
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 10.0));
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
             surf.clone(),
         )))),
     };
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.534),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nuclide_map = HashMap::from([("Li6".to_string(), "tests/Li6.arrow".to_string())]);
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Li6", 0.534, "tests/Li6.arrow");
     let cell = Cell::new(Some(1), region, Some("sphere".to_string()), Some(0));
     Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap()
 }
 
 fn make_source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    })
+    point_neutrons(1e6)
 }
 
 fn make_unstructured_tally(estimator: yamc_tallies::Estimator) -> Tally {

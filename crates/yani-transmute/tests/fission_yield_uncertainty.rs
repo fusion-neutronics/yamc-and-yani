@@ -12,65 +12,19 @@
 //!
 //! Self-skips when the Th232 fixture is missing.
 
+use crate::common::{branch, chain_without_uncertainties, irradiation_step, nuclide_material};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
 use yani_transmute::uncertainty::{DataUncertainty, Source};
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
+use yani_transmute::{transmute_material, MultigroupSpectrum};
 
 const DY: f64 = 0.05;
 
 /// The fixture chain with Th232's yields given a DY of `DY` on every product.
-/// Clear every uncertainty the published chain states, so a test sees only
-/// the sigmas it sets itself. The data are otherwise the chain's own.
-fn clear_stated_uncertainties(chain: &mut HashMap<String, yani::ChainNuclide>) {
-    for nuc in chain.values_mut() {
-        nuc.half_life_uncertainty = None;
-        nuc.decay_energy_uncertainty = None;
-        for part in nuc.decay_energy_components.iter_mut().flatten() {
-            part.uncertainty = None;
-        }
-        for mode in nuc.decays.iter_mut() {
-            mode.branching_uncertainty = None;
-        }
-        for rx in Arc::make_mut(&mut nuc.reactions).iter_mut() {
-            rx.branching_uncertainty = None;
-        }
-        for source in Arc::make_mut(&mut nuc.sources).iter_mut() {
-            source.uncertainty = None;
-        }
-        if let Some(set) = nuc.fission_yields.as_mut() {
-            for y in Arc::make_mut(set).yields.iter_mut() {
-                for evaluated in [y.independent.as_mut(), y.cumulative.as_mut()]
-                    .into_iter()
-                    .flatten()
-                {
-                    evaluated.uncertainties.iter_mut().for_each(|u| *u = None);
-                }
-            }
-        }
-    }
-}
-
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (mut chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        clear_stated_uncertainties(&mut chain);
-        (Arc::new(chain), branch)
-    })
-}
-
-/// The fixture chain with Th232's yields given a DY of `DY` on every product.
 fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    let mut chain = (*loaded().0).clone();
+    let mut chain = chain_without_uncertainties();
     let th232 = chain.get_mut("Th232").expect("Th232");
     let nominal = th232.fission_yields.as_ref().expect("Th232 yields");
     let yields = nominal
@@ -91,20 +45,9 @@ fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
     Arc::new(chain)
 }
 
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
-
 fn thorium() -> Option<Material> {
     let path = yamc_test_cache::nuclide("Th232")?;
-    let mut m = Material::new(
-        HashMap::from([("Th232".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Th232 material");
+    let mut m = nuclide_material("Th232");
     m.nuclides.insert("Th232".to_string(), 3.0e-2);
     m.volume = Some(1.0);
     m.set_temperature("294");
@@ -137,10 +80,7 @@ fn the_fission_product_total_moves_by_the_yields_in_quadrature() {
         masses: vec![1.0],
         flux_error: None,
     };
-    let steps = vec![TransmuteStep {
-        dt: 86400.0,
-        irradiation: Some((0, 1.0e14)),
-    }];
+    let steps = vec![irradiation_step(86400.0, 1.0e14)];
     let request = DataUncertainty {
         seed: 3,
         samples: Some(2048),
@@ -234,10 +174,7 @@ fn only_parents_that_fission_are_drawn_or_counted() {
             masses: vec![1.0],
             flux_error: None,
         }],
-        &[TransmuteStep {
-            dt: 86400.0,
-            irradiation: Some((0, 1.0e14)),
-        }],
+        &[irradiation_step(86400.0, 1.0e14)],
         Arc::clone(&chain),
         branch(),
         Default::default(),

@@ -12,13 +12,14 @@
 //!
 //! Self-skips when the Fe56 fixture is missing.
 
+use crate::common::{branch, cooling_step, irradiation_step, nuclide_material};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
 use yani_transmute::flux_uncertainty::FluxError;
 use yani_transmute::uncertainty::{DataUncertainty, Source};
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
+use yani_transmute::{transmute_material, MultigroupSpectrum};
 
 const HOUR: f64 = 3600.0;
 
@@ -36,13 +37,7 @@ fn chain(relative_sigma: f64) -> Arc<HashMap<String, yani::ChainNuclide>> {
 
 fn iron() -> Option<Material> {
     let path = yamc_test_cache::nuclide("Fe56")?;
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Fe56 material");
+    let mut m = nuclide_material("Fe56");
     m.nuclides.insert("Fe56".to_string(), 8.5e-2);
     m.volume = Some(1.0);
     m.set_temperature("294");
@@ -71,14 +66,8 @@ fn run_with(
         flux_error: Some(FluxError::RelativeStandardDeviation(vec![0.10, 0.10])),
     };
     let steps = vec![
-        TransmuteStep {
-            dt: 2.0 * HOUR,
-            irradiation: Some((0, 1.0e14)),
-        },
-        TransmuteStep {
-            dt: 5.0 * HOUR,
-            irradiation: None,
-        },
+        irradiation_step(2.0 * HOUR, 1.0e14),
+        cooling_step(5.0 * HOUR),
     ];
     let request = DataUncertainty {
         seed: 4,
@@ -99,18 +88,6 @@ fn run_with(
         )
         .expect("transmute"),
     )
-}
-
-/// The chain fixture's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    static BRANCH: std::sync::OnceLock<yani::BranchTable> = std::sync::OnceLock::new();
-    BRANCH.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        yani::parse_chain_dir(&dir)
-            .expect("parse the chain fixture")
-            .1
-    })
 }
 
 #[test]

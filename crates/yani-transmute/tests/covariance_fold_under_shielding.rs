@@ -16,6 +16,7 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
+use crate::common::{branch, chain, irradiation_step, nuclide_material};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -31,7 +32,7 @@ use yani_transmute::multigroup::{
     compute_multigroup_reaction_rates_shielded, per_group_reaction_rates,
 };
 use yani_transmute::uncertainty::{DataUncertainty, Source};
-use yani_transmute::{transmute_material_shielded, MultigroupSpectrum, Shielding, TransmuteStep};
+use yani_transmute::{transmute_material_shielded, MultigroupSpectrum, Shielding};
 
 /// Three groups: thermal, epithermal, fast.
 const GROUPS: [f64; 4] = [1.0e-5, 0.625, 1.0e5, 2.0e7];
@@ -45,42 +46,13 @@ const CHANNELS: [(i32, &str); 4] = [
     (107, "(n,a)"),
 ];
 
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
-
 fn masses() -> Vec<f64> {
     let total: f64 = FLUX.iter().sum();
     FLUX.iter().map(|f| f / total).collect()
 }
 
 fn fe56(data: &str) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Fe56 material");
+    let mut m = nuclide_material("Fe56");
     m.set_temperature("294");
     m.read_nuclear_data(
         &HashMap::from([("Fe56".to_string(), data.to_string())]),
@@ -349,10 +321,7 @@ fn the_covered_share_is_of_the_shielded_rate() {
             masses: masses(),
             flux_error: None,
         }],
-        &[TransmuteStep {
-            dt: 86400.0,
-            irradiation: Some((0, total)),
-        }],
+        &[irradiation_step(86400.0, total)],
         chain(),
         branch(),
         Default::default(),
@@ -523,10 +492,7 @@ fn a_zero_covariance_gives_zero_spread_under_shielding() {
             masses: masses(),
             flux_error: None,
         }],
-        &[TransmuteStep {
-            dt: 86400.0,
-            irradiation: Some((0, total)),
-        }],
+        &[irradiation_step(86400.0, total)],
         chain(),
         branch(),
         Default::default(),

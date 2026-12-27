@@ -7,20 +7,15 @@
 //! Each run has one tally per bin on the same histories, so the sums agree to
 //! rounding rather than statistically: the tallies do not touch the stream.
 
+use crate::common::setup::{point_neutrons, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{NuclideBin, Tally};
@@ -31,17 +26,7 @@ const IN_BAND: f64 = 1.0e6;
 const BINS: [Option<&str>; 3] = [None, Some("Fe58"), Some("Be9")];
 
 fn build(paths: &HashMap<String, String>, estimator: Estimator) -> (Model, Vec<Arc<Tally>>) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 5.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
+    let sphere = vacuum_sphere(1, 5.0);
     let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
     let mut material = Material::new(
         HashMap::from([("Fe58".to_string(), 0.5), ("Be9".to_string(), 0.5)]),
@@ -55,14 +40,7 @@ fn build(paths: &HashMap<String, String>, estimator: Estimator) -> (Model, Vec<A
     material.read_nuclear_data(paths, None).unwrap();
     let cell = Cell::new(Some(1), region, Some("m".into()), Some(0));
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![IN_BAND], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(IN_BAND);
     let tallies: Vec<Arc<Tally>> = BINS
         .iter()
         .map(|bin| {

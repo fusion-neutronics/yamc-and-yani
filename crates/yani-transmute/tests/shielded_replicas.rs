@@ -20,6 +20,7 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
+use crate::common::{irradiation_step, loaded, nuclide_material};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -33,7 +34,7 @@ use yani_transmute::resonance_rates::{ThinnedGrid, TransportResonance, THINNED_S
 use yani_transmute::uncertainty::{DataUncertainty, Source};
 use yani_transmute::xs_perturbation::{on_full_grid, perturbed_reactions, ResonanceChange, Rows};
 use yani_transmute::{
-    transmute_material_shielded, MultigroupSpectrum, Shielding, TransmutationResults, TransmuteStep,
+    transmute_material_shielded, MultigroupSpectrum, Shielding, TransmutationResults,
 };
 
 const TH232_ENDF: &[u8] = include_bytes!("../../endf/fixtures/n-090_Th_232_mf2_mf32.endf.xz");
@@ -100,13 +101,7 @@ impl Fixture {
     }
 
     fn material(&self, data: &Path) -> Material {
-        let mut m = Material::new(
-            HashMap::from([(self.name.to_string(), 1.0)]),
-            "atom",
-            "sum",
-            None,
-        )
-        .expect("material");
+        let mut m = nuclide_material(self.name);
         m.density = Some(self.density);
         m.set_temperature("294");
         m.read_nuclear_data(
@@ -136,20 +131,6 @@ fn relative_sigma(values: &[f64]) -> f64 {
     var.sqrt() / mean
 }
 
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
 /// A `1/E` flux on 80 logarithmic groups over the resolved range, from 1 eV
 /// to 10 keV.
 fn spectrum() -> MultigroupSpectrum {
@@ -173,10 +154,7 @@ fn run(
     transmute_material_shielded(
         material,
         &[spectrum()],
-        &[TransmuteStep {
-            dt: 1.0,
-            irradiation: Some((0, 1.0e10)),
-        }],
+        &[irradiation_step(1.0, 1.0e10)],
         Arc::clone(&loaded().0),
         &loaded().1,
         Default::default(),
@@ -238,13 +216,7 @@ fn skip(what: &str) {
 /// correlated at a relative sigma of 10% over the resolved range, the case
 /// where a capture resonance's feedback on its own dip is clearest.
 fn thorium_with_correlated_capture(data: &str) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Th232".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("material");
+    let mut m = nuclide_material("Th232");
     m.density = Some(TH232.density);
     m.set_temperature("294");
     m.read_nuclear_data(

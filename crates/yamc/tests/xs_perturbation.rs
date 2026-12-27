@@ -7,21 +7,14 @@
 //! and the change must reach a transport run. Self-skips where the fixture
 //! carries no covariance.
 
-use std::collections::HashMap;
+use crate::common::setup::{
+    loaded_material, nuclide_material, point_neutrons, read_data, sphere_geometry,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::Score;
@@ -37,20 +30,7 @@ fn fixture() -> Option<PathBuf> {
 }
 
 fn iron(dir: &std::path::Path) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.87),
-    )
-    .expect("material");
-    m.set_material_id(1);
-    m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([("Fe56".to_string(), dir.to_string_lossy().into_owned())]),
-        None,
-    )
-    .expect("read Fe56");
+    let mut m = loaded_material("Fe56", 7.87, &dir.to_string_lossy());
     m.ensure_covariance_loaded().expect("read covariance");
     m
 }
@@ -187,32 +167,14 @@ fn raising_capture_moves_capture_and_its_sums_by_exactly_that() {
 
 /// A capture rate scored on a small iron sphere, nominal and with a material.
 fn capture_rate(material: Material) -> f64 {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 0.2,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("c".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).expect("geometry");
+    let geometry = sphere_geometry(0.2, material);
     let mut tally = Tally::new();
     tally.filters.push(Filter::Cell(CellFilter::from_id(1)));
     tally.scores = vec!["(n,gamma)".parse::<Score>().expect("score")];
     tally.estimator = Estimator::TrackLength;
     tally.reset_accumulation();
     let tally = Arc::new(tally);
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![0.0253], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(0.0253);
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
     model.verbose = Verbose::silent();
     model.tracking_mode = TrackingMode::Surface;
@@ -308,19 +270,9 @@ fn raising_lithium_6_n_t_moves_tritium_production_by_exactly_that() {
         eprintln!("skipping: Li6 fixture carries no covariance");
         return;
     }
-    let mut m = Material::new(
-        HashMap::from([("Li6".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.5),
-    )
-    .expect("material");
+    let mut m = nuclide_material("Li6", 0.5);
     m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([("Li6".to_string(), dir.to_string_lossy().into_owned())]),
-        None,
-    )
-    .expect("read Li6");
+    read_data(&mut m, &[("Li6", &dir.to_string_lossy())], &[]);
     m.ensure_covariance_loaded().expect("covariance");
     let (fields, _) = transport_fields(&m, &Default::default());
     let field = fields.get("Li6").cloned().expect("Li6 has covariance");

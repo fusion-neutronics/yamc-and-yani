@@ -8,24 +8,16 @@
 //! nominal run's histories weighted by `p'(c) / p(c)` at every elastic
 //! collision.
 
-use std::collections::{BTreeMap, HashMap};
+use crate::common::setup::{loaded_material, point_neutrons, sphere_geometry};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use endf::mf::covariance::NiSubsection;
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportDataUncertainty, TransportSettings, Verbose};
 use yamc_materials::Material;
 use yamc_nuclide::covariance::AngularCovarianceBlock;
 use yamc_nuclide::reaction_product::ElasticAngleFlat;
 use yamc_nuclide::LoadScope;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::Score;
@@ -81,17 +73,7 @@ fn block() -> AngularCovarianceBlock {
 /// Fe56 scattering by `table(a1)`, with the MF=34 block where `covariance`.
 fn iron(a1: f64, covariance: bool) -> Option<Material> {
     let path = yamc_test_cache::nuclide("Fe56")?;
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.87),
-    )
-    .expect("material");
-    m.set_material_id(1);
-    m.set_temperature("294");
-    m.read_nuclear_data(&HashMap::from([("Fe56".to_string(), path)]), None)
-        .expect("read Fe56");
+    let mut m = loaded_material("Fe56", 7.87, &path);
     let mut nuclide = (*m.nuclide_data["Fe56"]).clone();
     nuclide.elastic_flat_cache = table(a1).into();
     nuclide.angular_covariance = covariance.then(|| Arc::new(vec![block()]));
@@ -107,32 +89,14 @@ fn iron(a1: f64, covariance: bool) -> Option<Material> {
 
 /// The flux in a 4 cm sphere of `material` about a 1 MeV point source.
 fn run(material: Material, particles: usize, seed: u64, replicas: bool) -> Arc<Tally> {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 4.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("c".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).expect("geometry");
+    let geometry = sphere_geometry(4.0, material);
     let mut t = Tally::new();
     t.filters.push(Filter::Cell(CellFilter::from_id(1)));
     t.scores = vec!["flux".parse::<Score>().expect("score")];
     t.estimator = Estimator::TrackLength;
     t.reset_accumulation();
     let tally = Arc::new(t);
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1.0e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(1.0e6);
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
     model.verbose = Verbose::silent();
     model

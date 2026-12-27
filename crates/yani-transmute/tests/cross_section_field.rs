@@ -11,6 +11,7 @@
 //! evaluation's MF=33. The cached libraries add `lb = 8`, absolute and
 //! cross-reaction blocks, and are skipped where absent.
 
+use crate::common::{branch, cooling_step, loaded, nuclide_material};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,37 +26,12 @@ use yani_transmute::covariance_sample::Sampler;
 use yani_transmute::uncertainty::{DataUncertainty, Source};
 use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
 
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
 fn chain() -> HashMap<String, yani::ChainNuclide> {
     (*loaded().0).clone()
 }
 
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
-
 fn material(nuclide: &str, data: &Path) -> Material {
-    let mut m = Material::new(
-        HashMap::from([(nuclide.to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("material");
+    let mut m = nuclide_material(nuclide);
     m.density = Some(8.0);
     m.set_temperature("294");
     m.read_nuclear_data(
@@ -314,10 +290,7 @@ fn schedule_on(spectra: [usize; 2], flux: f64) -> Vec<TransmuteStep> {
             dt: 3600.0,
             irradiation: Some((spectra[1], flux)),
         },
-        TransmuteStep {
-            dt: 3600.0,
-            irradiation: None,
-        },
+        cooling_step(3600.0),
     ]
 }
 

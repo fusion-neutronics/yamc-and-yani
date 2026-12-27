@@ -70,11 +70,9 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::setup::{loaded_material, sphere_geometry};
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::gpu::translate_for_gpu;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
@@ -84,7 +82,6 @@ use yamc_gpu::neutron::transport::{
     run_multi_cell_transport_cpu, CollisionRecord, FissionBankInputs, PendDrain,
     VarianceReductionInputs, PEND_SLOTS,
 };
-use yamc_materials::Material;
 use yamc_rng::history_seed;
 use yamc_source::distribution::angular::AngularDistribution;
 use yamc_source::distribution::energy::Discrete;
@@ -143,33 +140,9 @@ fn data_present(case: &SphereCase) -> bool {
 /// Single-nuclide sphere (vacuum boundary), neutron data only. `Below(sphere)`
 /// keeps it a single bounded cell, matching `gpu_cpu_comparison_matrix`.
 fn sphere(case: &SphereCase) -> Geometry {
-    let surface = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: case.radius,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(surface)));
+    let material = loaded_material(case.nuclide, case.density_g_cm3, case.data);
 
-    let mut material = Material::new(
-        HashMap::from([(case.nuclide.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(case.density_g_cm3),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nm = HashMap::from([(case.nuclide.to_string(), case.data.to_string())]);
-    material.read_nuclear_data(&nm, None).unwrap();
-
-    let cell = Cell::new(Some(1), region, Some("c".into()), Some(0));
-    Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap()
+    sphere_geometry(case.radius, material)
 }
 
 /// Monodirectional (+z) point source at the origin, single discrete energy.

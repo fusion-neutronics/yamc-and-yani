@@ -18,10 +18,10 @@
 //!       --test integration gpu_vacuum_surface_outside_its_cell:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::setup::{above, below, nuclide_material, read_coupled_data};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
@@ -46,44 +46,26 @@ const X_PLANE: f64 = 5.0;
 /// Be9 at 1e-6 g/cm3: close to a void, so the inner cell's flux is nearly
 /// the uncollided track length `R_INNER`.
 fn thin_beryllium(id: u32, nuclide_dir: &str, element_dir: &str) -> Material {
-    let mut material = Material::new(
-        HashMap::from([("Be9".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(1e-6),
-    )
-    .unwrap();
+    let mut material = nuclide_material("Be9", 1e-6);
     material.set_material_id(id);
     material.set_temperature("294");
-    let nuclides = HashMap::from([("Be9".to_string(), nuclide_dir.to_string())]);
-    let elements = HashMap::from([("Be".to_string(), element_dir.to_string())]);
-    material
-        .read_nuclear_data(&nuclides, Some(&elements))
-        .unwrap();
-    material.init_photon_data(&elements).unwrap();
+    read_coupled_data(
+        &mut material,
+        &[("Be9", nuclide_dir)],
+        &[("Be", element_dir)],
+    );
     material
 }
 
 fn sphere(id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: Some(id),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary,
-        name: None,
-    })
-}
-
-fn above(s: &Arc<Surface>) -> Region {
-    Region::new_from_halfspace(HalfspaceType::Above(s.clone()))
-}
-
-fn below(s: &Arc<Surface>) -> Region {
-    Region::new_from_halfspace(HalfspaceType::Below(s.clone()))
+    Arc::new(Surface::sphere(
+        0.0,
+        0.0,
+        0.0,
+        radius,
+        Some(id),
+        Some(boundary),
+    ))
 }
 
 /// Inner sphere (cell 1), and the shell around it split by the vacuum plane

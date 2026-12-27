@@ -10,6 +10,7 @@
 //! the case the weight affects. Self-skips when the nuclear-data fixtures are
 //! missing.
 
+use crate::common::{irradiation_step, nuclide_material};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -17,10 +18,9 @@ use std::sync::Arc;
 mod common;
 use common::fe56_with_covariance;
 
-use yamc_materials::Material;
 use yani_transmute::multigroup::{set_within_group_weight, within_group_weight, Weighting};
 use yani_transmute::uncertainty::{DataUncertainty, Source};
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
+use yani_transmute::{transmute_material, MultigroupSpectrum};
 
 const GROUPS: [f64; 4] = [1.0e-5, 0.625, 1.0e5, 2.0e7];
 const FLUX: [f64; 3] = [1.0e12, 5.0e12, 1.0e14];
@@ -44,13 +44,7 @@ impl Drop for WeightGuard {
 }
 
 fn fold_info(data: &Path) -> yani_transmute::uncertainty::Info {
-    let mut material = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Fe56 material");
+    let mut material = nuclide_material("Fe56");
     material.density = Some(7.87);
     material.set_temperature("294");
     material
@@ -72,10 +66,7 @@ fn fold_info(data: &Path) -> yani_transmute::uncertainty::Info {
             masses: FLUX.iter().map(|f| f / total).collect(),
             flux_error: None,
         }],
-        &[TransmuteStep {
-            dt: 3600.0,
-            irradiation: Some((0, total)),
-        }],
+        &[irradiation_step(3600.0, total)],
         Arc::new(chain),
         &branch,
         Default::default(),

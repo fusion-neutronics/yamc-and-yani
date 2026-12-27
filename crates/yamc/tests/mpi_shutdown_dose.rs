@@ -13,24 +13,16 @@
 //! fixtures.
 #![cfg(feature = "mpi")]
 
-use std::collections::HashMap;
+mod common;
+
+use crate::common::setup::{nuclide_material, point_neutrons, read_coupled_data, sphere_geometry};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
 use yamc::shutdown_dose::{simulate_decay_photons, Layout, ShutdownDose, Step};
-use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
@@ -64,47 +56,18 @@ fn model() -> Model {
         cfg.transmutation_reactions = yamc_nuclide::config::SubsectionSource::Set(chain.clone());
         cfg.transmutation_fission_yields = yamc_nuclide::config::SubsectionSource::Set(chain);
     }
-    let radius = 10.0;
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let mut material = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
+    let radius: f64 = 10.0;
+    let mut material = nuclide_material("Fe56", 7.874);
     material.set_material_id(1);
     material.set_temperature("294");
     material.volume = Some(4.0 / 3.0 * std::f64::consts::PI * radius.powi(3));
-    let photon = HashMap::from([("Fe".to_string(), fixture("Fe.arrow"))]);
-    material
-        .read_nuclear_data(
-            &HashMap::from([("Fe56".to_string(), fixture("Fe56.arrow"))]),
-            Some(&photon),
-        )
-        .unwrap();
-    material.init_photon_data(&photon).unwrap();
-    let cell = Cell::new(Some(1), region, Some("fe".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    read_coupled_data(
+        &mut material,
+        &[("Fe56", &fixture("Fe56.arrow"))],
+        &[("Fe", &fixture("Fe.arrow"))],
+    );
+    let geometry = sphere_geometry(radius, material);
+    let source = point_neutrons(14.06e6);
     let mut model = Model::new(geometry, vec![source], vec![]);
     model.verbose = Verbose::silent();
     model

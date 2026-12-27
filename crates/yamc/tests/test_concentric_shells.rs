@@ -8,49 +8,37 @@
 //! all three tracking modes; completion (no lost-particle abort) is the
 //! assertion. Weight-window isosurfaces depend on it.
 
-use std::collections::HashMap;
+use crate::common::setup::{nuclide_material, point_neutrons, read_data};
 use std::sync::Arc;
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, Surface};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::source::{ParticleSource, Source, SourceEnergyDistribution};
+use yamc_source::source::ParticleSource;
 
 fn li6_material(id: u32) -> Arc<Material> {
-    let mut mat = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.46),
-    )
-    .unwrap();
+    let mut mat = nuclide_material("Li6", 0.46);
     mat.set_material_id(id);
     mat.set_temperature("294");
-    let map = HashMap::from([("Li6".to_string(), "tests/Li6.arrow".to_string())]);
-    mat.read_nuclear_data(&map, None).unwrap();
+    read_data(&mut mat, &[("Li6", "tests/Li6.arrow")], &[]);
     Arc::new(mat)
 }
 
 fn sphere(id: usize, radius: f64, vacuum: bool) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: Some(id),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary: if vacuum {
+    Arc::new(Surface::sphere(
+        0.0,
+        0.0,
+        0.0,
+        radius,
+        Some(id),
+        Some(if vacuum {
             BoundaryType::Vacuum
         } else {
             BoundaryType::Transmission
-        },
-        name: None,
-    })
+        }),
+    ))
 }
 
 /// N concentric Li6 shells out to r=50, all material (the lost-particle
@@ -95,16 +83,7 @@ fn nested_shells_geometry(n_shells: usize) -> Geometry {
 }
 
 fn make_source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_neutrons(14.06e6)
 }
 
 #[test]

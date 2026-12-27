@@ -16,7 +16,7 @@
 
 #![cfg(feature = "gpu")]
 
-use std::collections::HashMap;
+use crate::common::setup::loaded_material;
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, Surface, SurfaceKind};
@@ -70,17 +70,7 @@ fn box_region(parts: &[(Arc<Surface>, bool)]) -> Region {
 }
 
 fn fe56_material() -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(5.0),
-    )
-    .unwrap();
-    m.set_material_id(1);
-    m.set_temperature("294");
-    let nuclide_map = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    m.read_nuclear_data(&nuclide_map, None).unwrap();
+    let m = loaded_material("Fe56", 5.0, "tests/Fe56.arrow");
     Arc::new(m)
 }
 

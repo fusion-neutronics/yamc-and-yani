@@ -36,22 +36,23 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+mod common;
+
+use crate::common::gpu::gpu_available;
+#[cfg(feature = "mesh")]
+use crate::common::setup::loaded_material;
+use crate::common::setup::{coupled_iron, point_neutrons, point_photons, read_data, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc::variance_reduction::{SurvivalBiasing, VarianceReduction};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
@@ -82,41 +83,13 @@ fn data_present() -> bool {
         && std::path::Path::new("tests/Fe.arrow").exists()
 }
 
-fn gpu_available() -> bool {
-    yamc_gpu::GpuContext::new().is_ok()
-}
-
 /// Fe56 sphere (r=RADIUS, `Below` -> GPU-boundable) with neutron + photon data.
 /// Returns `(geometry, cell_id)`.
 fn fe_sphere(cell_id: u32) -> (Geometry, u32) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
+    let sphere = vacuum_sphere(1, RADIUS);
     let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
 
-    let mut material = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nm = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-    material
-        .read_nuclear_data(&nm, Some(&photon_paths))
-        .unwrap();
-    material.init_photon_data(&photon_paths).unwrap();
+    let material = coupled_iron();
 
     let cell = Cell::new(Some(cell_id), region, Some("fe".into()), Some(0));
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
@@ -124,23 +97,11 @@ fn fe_sphere(cell_id: u32) -> (Geometry, u32) {
 }
 
 fn neutron_source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14_000_000.0], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_neutrons(14_000_000.0)
 }
 
 fn photon_source() -> ParticleSource {
-    ParticleSource::Photon(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1.25e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    })
+    point_photons(1.25e6)
 }
 
 /// One tally: a CellFilter, an optional ParticleType filter, one score, one
@@ -397,17 +358,7 @@ fn u235_sphere(cell_id: u32) -> Option<(Geometry, u32)> {
     if !std::path::Path::new(&local_u235_neutron()).exists() {
         return None;
     }
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
+    let sphere = vacuum_sphere(1, RADIUS);
     let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
 
     let mut material = Material::new(
@@ -624,17 +575,7 @@ fn multinuclide_table() {
     }
 
     let build = |cell_id: u32| -> (Geometry, u32) {
-        let sphere = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: RADIUS,
-            },
-            boundary: BoundaryType::Vacuum,
-            name: None,
-        };
+        let sphere = vacuum_sphere(1, RADIUS);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
         let mut material = Material::new(
             HashMap::from([("H2".into(), 2.0), ("C12".into(), 1.0)]),
@@ -645,11 +586,11 @@ fn multinuclide_table() {
         .unwrap();
         material.set_material_id(1);
         material.set_temperature("294");
-        let nm = HashMap::from([
-            ("H2".to_string(), "tests/H2.arrow".to_string()),
-            ("C12".to_string(), "tests/C12.arrow".to_string()),
-        ]);
-        material.read_nuclear_data(&nm, None).unwrap();
+        read_data(
+            &mut material,
+            &[("H2", "tests/H2.arrow"), ("C12", "tests/C12.arrow")],
+            &[],
+        );
         let cell = Cell::new(Some(cell_id), region, Some("ch2".into()), Some(0));
         let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
         (geometry, cell_id)
@@ -1175,20 +1116,7 @@ fn mesh_row() {
         return;
     }
     // Build a simple Fe-only material map for the two named mesh regions.
-    let mut fe = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    fe.set_material_id(1);
-    fe.set_temperature("294");
-    fe.read_nuclear_data(
-        &HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]),
-        None,
-    )
-    .unwrap();
+    let fe = loaded_material("Fe56", 7.874, "tests/Fe56.arrow");
     let fe = Arc::new(fe);
     let materials: HashMap<String, Arc<Material>> = HashMap::from([
         ("fuel".to_string(), Arc::clone(&fe)),

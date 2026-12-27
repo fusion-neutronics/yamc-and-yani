@@ -11,6 +11,7 @@
 //! converter from the committed MF=2 and MF=32 evaluation, which has no MF=33.
 //! Self-skips when the nuclear-data fixtures are missing.
 
+use crate::common::{branch, chain, irradiation_step, nuclide_material};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,7 +19,7 @@ use std::sync::Arc;
 use yamc_materials::Material;
 use yani_transmute::resonance_rates::{ResonanceMethod, TransportResonance};
 use yani_transmute::uncertainty::{DataUncertainty, Source};
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
+use yani_transmute::{transmute_material, MultigroupSpectrum};
 
 const W186_ENDF: &[u8] = include_bytes!("../../endf/fixtures/n-074_W_186_mf2_mf32.endf.xz");
 const SEED: u64 = 4242;
@@ -53,37 +54,8 @@ fn w186(tmp: &Path) -> Option<PathBuf> {
     Some(dir)
 }
 
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
-
 fn tungsten(data: &Path) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("W186".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("W186 material");
+    let mut m = nuclide_material("W186");
     m.density = Some(19.3);
     m.set_material_id(3);
     m.set_temperature("294");
@@ -174,10 +146,7 @@ fn the_tabulated_change_is_the_folded_one() {
     let results = transmute_material(
         &mut run_material,
         std::slice::from_ref(&spectrum),
-        &[TransmuteStep {
-            dt: 1.0,
-            irradiation: Some((0, FLUX)),
-        }],
+        &[irradiation_step(1.0, FLUX)],
         Arc::clone(&chain),
         branch(),
         Default::default(),

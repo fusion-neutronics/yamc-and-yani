@@ -13,11 +13,9 @@
 //! self-skips. It needs no GPU: the assertion is on the material state the GPU
 //! extractor reads, via the same `get_temp_idx` the extractor calls.
 
+use crate::common::setup::{read_data, sphere_geometry};
 use std::collections::HashMap;
 use std::sync::Arc;
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::Model;
 use yamc_materials::Material;
 use yamc_source::source::{ParticleSource, Source};
@@ -40,11 +38,7 @@ fn relabelled(cache: &str) -> Material {
     .expect("H1 material");
     m.density = Some(1.0);
     m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([("H1".to_string(), cache.to_string())]),
-        None,
-    )
-    .expect("read H1");
+    read_data(&mut m, &[("H1", cache)], &[]);
     m.set_temperature("900");
     m
 }
@@ -74,20 +68,7 @@ fn the_gpu_extractor_finds_the_relabelled_temperature() {
 
     let mut material = material;
     material.set_material_id(1);
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("h".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
+    let geometry = sphere_geometry(10.0, material);
     // A neutron source: the widening only runs for models that transport
     // neutrons, and a source-less model cannot reach the GPU at all.
     let mut model = Model::new(

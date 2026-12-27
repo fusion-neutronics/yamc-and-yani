@@ -8,10 +8,11 @@
 //! exact pure-CSG twin of the same model.
 #![cfg(feature = "mesh")]
 
+use crate::common::setup::{nuclide_material, read_data};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::body::{BodyGeometry, BodySpec};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::mesh::MeshGeometry;
@@ -34,13 +35,7 @@ const CUBE: &str = "../yamt/tests/data/cube.arrow";
 
 /// Material with no nuclear data: fine for geometry-only tests.
 fn dummy_material(name: &str, id: u32) -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([("H1".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(1.0),
-    )
-    .unwrap();
+    let mut m = nuclide_material("H1", 1.0);
     m.set_name(name);
     m.set_material_id(id);
     Arc::new(m)
@@ -56,17 +51,14 @@ fn two_region_mesh(fuel: Arc<Material>, moderator: Arc<Material>) -> MeshGeometr
 }
 
 fn sphere_region(radius: f64, centre: [f64; 3], boundary: BoundaryType) -> Region {
-    let sphere = Arc::new(Surface {
-        surface_id: None,
-        kind: SurfaceKind::Sphere {
-            x0: centre[0],
-            y0: centre[1],
-            z0: centre[2],
-            radius,
-        },
-        boundary,
-        name: None,
-    });
+    let sphere = Arc::new(Surface::sphere(
+        centre[0],
+        centre[1],
+        centre[2],
+        radius,
+        None,
+        Some(boundary),
+    ));
     Region::new_from_halfspace(HalfspaceType::Below(sphere))
 }
 
@@ -584,21 +576,11 @@ fn geometry_with_fills_fingerprints_but_does_not_deserialize() {
 // --------------------------- Transport ---------------------------
 
 fn data_material(name: &str, id: u32, nuclide: &str, density: f64) -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([(nuclide.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density),
-    )
-    .unwrap();
+    let mut m = nuclide_material(nuclide, density);
     m.set_name(name);
     m.set_material_id(id);
     m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([(nuclide.to_string(), format!("tests/{nuclide}.arrow"))]),
-        None,
-    )
-    .unwrap();
+    read_data(&mut m, &[(nuclide, &format!("tests/{nuclide}.arrow"))], &[]);
     Arc::new(m)
 }
 

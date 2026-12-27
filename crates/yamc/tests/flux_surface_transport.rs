@@ -13,11 +13,11 @@
 //! nearest crossing. The transport tests self-skip if the endf-b8.1 Fe56
 //! fixture is absent.
 
-use std::collections::HashMap;
+use crate::common::setup::{above, below, loaded_material};
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, Surface, SurfaceKind};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::flux::{flux_surface, PlasmaShape};
 use yamc::geometry::Geometry;
@@ -43,17 +43,7 @@ fn data_present() -> bool {
 }
 
 fn iron() -> Arc<Material> {
-    let mut material = Material::new(
-        HashMap::from([(NUCLIDE.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.8),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nm = HashMap::from([(NUCLIDE.to_string(), yamc_test_cache::nuclide_path(NUCLIDE))]);
-    material.read_nuclear_data(&nm, None).unwrap();
+    let material = loaded_material(NUCLIDE, 7.8, &yamc_test_cache::nuclide_path(NUCLIDE));
     Arc::new(material)
 }
 
@@ -74,14 +64,6 @@ fn shape() -> StellaratorShape {
 /// Shafranov shift.
 fn d_shape() -> TokamakShape {
     TokamakShape::new(600.0, 150.0, 1.7, 0.45, 20.0).unwrap()
-}
-
-fn below(s: &Arc<Surface>) -> Region {
-    Region::new_from_halfspace(HalfspaceType::Below(s.clone()))
-}
-
-fn above(s: &Arc<Surface>) -> Region {
-    Region::new_from_halfspace(HalfspaceType::Above(s.clone()))
 }
 
 /// Plasma and scrape-off layer (void), 5 cm iron first wall, 40 cm iron

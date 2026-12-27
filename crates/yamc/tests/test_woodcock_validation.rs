@@ -21,52 +21,33 @@
 //! separately (URR via Co58; photons/decay via Fe) rather than as one
 //! model.
 
+use crate::common::setup::{
+    coupled_iron, loaded_material, nuclide_material, point_neutrons, point_photons, read_data,
+    vacuum_sphere,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, Surface};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::source::{ParticleSource, Source, SourceEnergyDistribution};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{FluxScore, Mt, ReactionRateScore, Score, Tally};
 use yamc_tallies::CellFilter;
 
 fn build_li6_geometry() -> (Geometry, Arc<Cell>) {
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 200.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 200.0));
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
             surf.clone(),
         )))),
     };
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.534),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Li6", 0.534, "tests/Li6.arrow");
     let mat_arc = Arc::new(material);
     let cell = Cell::new(Some(1), region, Some("test_cell".to_string()), Some(0));
     let cell_arc = Arc::new(cell.clone());
@@ -75,14 +56,7 @@ fn build_li6_geometry() -> (Geometry, Arc<Cell>) {
 }
 
 fn make_source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    })
+    point_neutrons(1e6)
 }
 
 fn make_collision_rxrate_tally(cell_id: u32) -> Tally {
@@ -150,29 +124,9 @@ fn build_li6_be9_two_material_geometry() -> (Geometry, Arc<Cell>) {
     // Inner Li6 sphere, r=5 -- larger than the 1.0/2.0 shell used by
     // the absorption_leakage_filters test, to give numerical lost-
     // particle handling more headroom.
-    let inner = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 5.0,
-        },
-        boundary: BoundaryType::Transmission,
-        name: None,
-    });
+    let inner = Arc::new(Surface::sphere(0.0, 0.0, 0.0, 5.0, Some(1), None));
     // Outer vacuum boundary, r=10
-    let outer = Arc::new(Surface {
-        surface_id: Some(2),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let outer = Arc::new(vacuum_sphere(2, 10.0));
 
     let inner_region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
@@ -191,26 +145,14 @@ fn build_li6_be9_two_material_geometry() -> (Geometry, Arc<Cell>) {
     // Realistic densities (Li6 = 0.534 g/cm³, Be9 = 1.85 g/cm³). The
     // two-material contrast is what exercises LocalMajorant; absolute
     // density doesn't matter for correctness.
-    let mut mat_li6 = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.534),
-    )
-    .unwrap();
+    let mut mat_li6 = nuclide_material("Li6", 0.534);
     mat_li6.set_material_id(1);
     mat_li6.set_temperature("294");
     let mut nuclide_map = HashMap::new();
     nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
     mat_li6.read_nuclear_data(&nuclide_map, None).unwrap();
 
-    let mut mat_be9 = Material::new(
-        HashMap::from([("Be9".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(1.85),
-    )
-    .unwrap();
+    let mut mat_be9 = nuclide_material("Be9", 1.85);
     mat_be9.set_material_id(2);
     mat_be9.set_temperature("294");
     let mut nuclide_map = HashMap::new();
@@ -442,34 +384,13 @@ fn build_u235_geometry() -> Option<(Geometry, Arc<Cell>)> {
         eprintln!("Skipping: {u235_path} not found");
         return None;
     }
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 5.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 5.0));
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
             surf.clone(),
         )))),
     };
-    let mut material = Material::new(
-        HashMap::from([("U235".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(18.7),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("U235".to_string(), u235_path.clone());
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("U235", 18.7, &u235_path);
     let mat_arc = Arc::new(material);
     let cell = Cell::new(Some(1), region, Some("u235_cell".to_string()), Some(0));
     let cell_arc = Arc::new(cell.clone());
@@ -571,33 +492,13 @@ fn urr_aware_majorant_bounds_urr_samples() {
 /// data, so the URR + Woodcock self-shielding behaviour can be tested
 /// in-tree (unlike the skip-if-absent U235 rig above).
 fn build_co58_geometry() -> (Geometry, Arc<Cell>) {
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 30.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 30.0));
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
             surf.clone(),
         )))),
     };
-    let mut material = Material::new(
-        HashMap::from([("Co58".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(8.9),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nuclide_map = HashMap::from([("Co58".to_string(), "tests/Co58.arrow".to_string())]);
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Co58", 8.9, "tests/Co58.arrow");
     let cell = Cell::new(Some(1), region, Some("co58".to_string()), Some(0));
     let cell_arc = Arc::new(cell.clone());
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
@@ -621,16 +522,7 @@ fn woodcock_urr_matches_surface() {
         tally.scores = vec![Score::Flux(FluxScore)];
         tally.name = Some("urr_flux".to_string());
         // 50 keV source -- inside Co58's unresolved resonance range.
-        let source = ParticleSource::Neutron(Source {
-            space: yamc_source::source::SourceSpatialDistribution::Point(
-                yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-            ),
-            angle: AngularDistribution::Isotropic,
-            energy: SourceEnergyDistribution::Discrete(
-                Discrete::new(vec![5.0e4], vec![1.0]).unwrap(),
-            ),
-            strength: 1.0,
-        });
+        let source = point_neutrons(5.0e4);
         let mut model = Model::new(geometry, vec![source], vec![Arc::new(tally)]);
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = mode;
@@ -676,21 +568,18 @@ fn woodcock_concentric_shells_no_lost_particles() {
     let n_shells = 3_usize;
     let surfaces: Vec<Arc<Surface>> = (1..=n_shells)
         .map(|i| {
-            Arc::new(Surface {
-                surface_id: Some(i),
-                kind: SurfaceKind::Sphere {
-                    x0: 0.0,
-                    y0: 0.0,
-                    z0: 0.0,
-                    radius: r_max * (i as f64) / (n_shells as f64),
-                },
-                boundary: if i == n_shells {
+            Arc::new(Surface::sphere(
+                0.0,
+                0.0,
+                0.0,
+                r_max * (i as f64) / (n_shells as f64),
+                Some(i),
+                Some(if i == n_shells {
                     BoundaryType::Vacuum
                 } else {
                     BoundaryType::Transmission
-                },
-                name: None,
-            })
+                }),
+            ))
         })
         .collect();
     let mut cells = Vec::with_capacity(n_shells);
@@ -719,30 +608,10 @@ fn woodcock_concentric_shells_no_lost_particles() {
             Some(0),
         ));
     }
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.46),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Li6", 0.46, "tests/Li6.arrow");
     let geometry = Geometry::new(cells, vec![Arc::new(material)]).unwrap();
 
-    let source = ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.06e6);
 
     let mut model = Model::new(geometry, vec![source], vec![]);
     model.verbose = yamc::model::Verbose::silent();
@@ -776,21 +645,18 @@ fn surface_concentric_shells_no_lost_particles() {
     let n_shells = 3_usize;
     let surfaces: Vec<Arc<Surface>> = (1..=n_shells)
         .map(|i| {
-            Arc::new(Surface {
-                surface_id: Some(i),
-                kind: SurfaceKind::Sphere {
-                    x0: 0.0,
-                    y0: 0.0,
-                    z0: 0.0,
-                    radius: r_max * (i as f64) / (n_shells as f64),
-                },
-                boundary: if i == n_shells {
+            Arc::new(Surface::sphere(
+                0.0,
+                0.0,
+                0.0,
+                r_max * (i as f64) / (n_shells as f64),
+                Some(i),
+                Some(if i == n_shells {
                     BoundaryType::Vacuum
                 } else {
                     BoundaryType::Transmission
-                },
-                name: None,
-            })
+                }),
+            ))
         })
         .collect();
     let mut cells = Vec::with_capacity(n_shells);
@@ -819,30 +685,10 @@ fn surface_concentric_shells_no_lost_particles() {
             Some(0),
         ));
     }
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.46),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Li6", 0.46, "tests/Li6.arrow");
     let geometry = Geometry::new(cells, vec![Arc::new(material)]).unwrap();
 
-    let source = ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.06e6);
 
     let mut model = Model::new(geometry, vec![source], vec![]);
     model.verbose = yamc::model::Verbose::silent();
@@ -904,37 +750,13 @@ fn tracking_mode_round_trips_through_string() {
 /// Iron sphere with both neutron (Fe56) and photon (Fe) data loaded.
 /// Vacuum outer boundary. Single cell so track-length scoring is exact.
 fn build_fe_photon_geometry(radius: f64) -> (Geometry, Arc<Cell>) {
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, radius));
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
             surf.clone(),
         )))),
     };
-    let mut material = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nuclide_map = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-    material
-        .read_nuclear_data(&nuclide_map, Some(&photon_paths))
-        .unwrap();
-    material.init_photon_data(&photon_paths).unwrap();
+    let material = coupled_iron();
     let cell = Cell::new(Some(1), region, Some("fe".to_string()), Some(0));
     let cell_arc = Arc::new(cell.clone());
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
@@ -942,29 +764,11 @@ fn build_fe_photon_geometry(radius: f64) -> (Geometry, Arc<Cell>) {
 }
 
 fn make_photon_source(energy_ev: f64) -> ParticleSource {
-    ParticleSource::Photon(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![energy_ev], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_photons(energy_ev)
 }
 
 fn make_neutron_source_14mev() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_neutrons(14.06e6)
 }
 
 /// Cell-filtered photon flux tally. When `photon_only` is set, a
@@ -1184,13 +988,7 @@ fn photon_majorant_bounds_photon_xs() {
     // it bounds calculate_photon_xs(E).total across the spectrum.
     use yamc_materials::{GlobalPhotonMajorant, Majorant};
 
-    let mut material = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
+    let mut material = nuclide_material("Fe56", 7.874);
     material.set_material_id(1);
     material.set_temperature("294");
     let nuclide_map = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
@@ -1237,28 +1035,8 @@ fn photon_majorant_bounds_photon_xs() {
 #[test]
 fn hybrid_void_flux_matches_surface() {
     let r_void = 200.0_f64;
-    let inner = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: r_void,
-        },
-        boundary: BoundaryType::Transmission,
-        name: None,
-    });
-    let outer = Arc::new(Surface {
-        surface_id: Some(2),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: r_void + 40.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let inner = Arc::new(Surface::sphere(0.0, 0.0, 0.0, r_void, Some(1), None));
+    let outer = Arc::new(vacuum_sphere(2, r_void + 40.0));
 
     let run = |mode: TrackingMode| -> (f64, f64) {
         // Cavity: inside inner sphere, no material (void).
@@ -1273,20 +1051,7 @@ fn hybrid_void_flux_matches_surface() {
             None,
         );
         // Shell: Pb208 between the spheres.
-        let mut pb = Material::new(
-            HashMap::from([("Pb208".into(), 1.0)]),
-            "atom",
-            "g/cm3",
-            Some(11.34),
-        )
-        .unwrap();
-        pb.set_material_id(1);
-        pb.set_temperature("294");
-        pb.read_nuclear_data(
-            &HashMap::from([("Pb208".to_string(), "tests/Pb208.arrow".to_string())]),
-            None,
-        )
-        .unwrap();
+        let pb = loaded_material("Pb208", 11.34, "tests/Pb208.arrow");
         let shell = Cell::new(
             Some(2),
             Region {
@@ -1355,28 +1120,8 @@ fn hybrid_void_flux_matches_surface() {
 #[test]
 fn woodcock_pure_void_flux_matches_surface() {
     let r_void = 20.0_f64;
-    let inner = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: r_void,
-        },
-        boundary: BoundaryType::Transmission,
-        name: None,
-    });
-    let outer = Arc::new(Surface {
-        surface_id: Some(2),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: r_void + 40.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let inner = Arc::new(Surface::sphere(0.0, 0.0, 0.0, r_void, Some(1), None));
+    let outer = Arc::new(vacuum_sphere(2, r_void + 40.0));
 
     let run = |mode: TrackingMode| -> (f64, f64) {
         let cavity = Cell::new(
@@ -1389,20 +1134,7 @@ fn woodcock_pure_void_flux_matches_surface() {
             Some("cavity".to_string()),
             None,
         );
-        let mut pb = Material::new(
-            HashMap::from([("Pb208".into(), 1.0)]),
-            "atom",
-            "g/cm3",
-            Some(11.34),
-        )
-        .unwrap();
-        pb.set_material_id(1);
-        pb.set_temperature("294");
-        pb.read_nuclear_data(
-            &HashMap::from([("Pb208".to_string(), "tests/Pb208.arrow".to_string())]),
-            None,
-        )
-        .unwrap();
+        let pb = loaded_material("Pb208", 11.34, "tests/Pb208.arrow");
         let shell = Cell::new(
             Some(2),
             Region {
@@ -1471,61 +1203,18 @@ fn woodcock_pure_void_flux_matches_surface() {
 /// surface stepping.
 #[test]
 fn hybrid_low_density_material_matches_surface() {
-    let inner = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 100.0,
-        },
-        boundary: BoundaryType::Transmission,
-        name: None,
-    });
-    let outer = Arc::new(Surface {
-        surface_id: Some(2),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 140.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let inner = Arc::new(Surface::sphere(0.0, 0.0, 0.0, 100.0, Some(1), None));
+    let outer = Arc::new(vacuum_sphere(2, 140.0));
 
     let run = |mode: TrackingMode| -> (f64, f64) {
         // Inner ball: low-density Li6 (0.2 g/cc) -- Σ_t well below the
         // Pb208 majorant, so the hybrid surface-tracks it.
-        let mut li6 = Material::new(
-            HashMap::from([("Li6".into(), 1.0)]),
-            "atom",
-            "g/cm3",
-            Some(0.2),
-        )
-        .unwrap();
-        li6.set_material_id(1);
-        li6.set_temperature("294");
-        li6.read_nuclear_data(
-            &HashMap::from([("Li6".to_string(), "tests/Li6.arrow".to_string())]),
-            None,
-        )
-        .unwrap();
+        let li6 = loaded_material("Li6", 0.2, "tests/Li6.arrow");
         // Dense Pb208 shell sets the global majorant.
-        let mut pb = Material::new(
-            HashMap::from([("Pb208".into(), 1.0)]),
-            "atom",
-            "g/cm3",
-            Some(11.34),
-        )
-        .unwrap();
+        let mut pb = nuclide_material("Pb208", 11.34);
         pb.set_material_id(2);
         pb.set_temperature("294");
-        pb.read_nuclear_data(
-            &HashMap::from([("Pb208".to_string(), "tests/Pb208.arrow".to_string())]),
-            None,
-        )
-        .unwrap();
+        read_data(&mut pb, &[("Pb208", "tests/Pb208.arrow")], &[]);
 
         let ball = Cell::new(
             Some(1),
@@ -1604,43 +1293,18 @@ fn hybrid_low_density_material_matches_surface() {
 /// cavity must match surface tracking within 3σ.
 #[test]
 fn hybrid_photon_low_density_matches_surface() {
-    let inner = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 50.0,
-        },
-        boundary: BoundaryType::Transmission,
-        name: None,
-    });
-    let outer = Arc::new(Surface {
-        surface_id: Some(2),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 70.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let inner = Arc::new(Surface::sphere(0.0, 0.0, 0.0, 50.0, Some(1), None));
+    let outer = Arc::new(vacuum_sphere(2, 70.0));
 
     let fe = |density: f64, id: u32| -> Material {
-        let mut m = Material::new(
-            HashMap::from([("Fe56".into(), 1.0)]),
-            "atom",
-            "g/cm3",
-            Some(density),
-        )
-        .unwrap();
+        let mut m = nuclide_material("Fe56", density);
         m.set_material_id(id);
         m.set_temperature("294");
-        let nuclide_map = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-        let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-        m.read_nuclear_data(&nuclide_map, Some(&photon_paths))
-            .unwrap();
+        read_data(
+            &mut m,
+            &[("Fe56", "tests/Fe56.arrow")],
+            &[("Fe", "tests/Fe.arrow")],
+        );
         m
     };
 

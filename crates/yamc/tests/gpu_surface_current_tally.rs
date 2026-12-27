@@ -19,6 +19,7 @@
 
 #![cfg(feature = "gpu")]
 
+use crate::common::setup::{nuclide_material, point_neutrons};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -28,12 +29,7 @@ use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
@@ -76,13 +72,7 @@ fn sphere(id: usize, r: f64, boundary: BoundaryType) -> Arc<Surface> {
 }
 
 fn iron(density_g_cm3: f64, with_photons: bool) -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density_g_cm3),
-    )
-    .unwrap();
+    let mut m = nuclide_material("Fe56", density_g_cm3);
     m.set_temperature("294");
     let nuclides = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
     if with_photons {
@@ -124,14 +114,7 @@ fn shells(with_photons: bool) -> Geometry {
 }
 
 fn neutron_source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_neutrons(14.06e6)
 }
 
 fn current(score: &str, particle: Option<ParticleType>) -> Arc<Tally> {

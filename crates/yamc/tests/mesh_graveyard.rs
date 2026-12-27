@@ -12,10 +12,11 @@
 //! transport tests self-skip if the Fe56 fixture is absent.
 #![cfg(feature = "mesh")]
 
+use crate::common::setup::{nuclide_material, read_data};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::body::{BodyGeometry, BodySpec};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::mesh::{MeshGeometry, DEFAULT_GRAVEYARD_OFFSET};
@@ -43,18 +44,15 @@ fn data_present() -> bool {
 
 /// Iron with nuclear data, or without it for tests that never transport.
 fn iron(id: u32, with_data: bool) -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([(NUCLIDE.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
+    let mut m = nuclide_material(NUCLIDE, 7.874);
     m.set_material_id(id);
     m.set_temperature("294");
     if with_data {
-        let nm = HashMap::from([(NUCLIDE.to_string(), yamc_test_cache::nuclide_path(NUCLIDE))]);
-        m.read_nuclear_data(&nm, None).unwrap();
+        read_data(
+            &mut m,
+            &[(NUCLIDE, &yamc_test_cache::nuclide_path(NUCLIDE))],
+            &[],
+        );
     }
     Arc::new(m)
 }
@@ -237,17 +235,14 @@ fn mesh_fill_gets_no_graveyard() {
         return;
     }
     let host_radius = 4.0 * DEFAULT_GRAVEYARD_OFFSET;
-    let sphere = Arc::new(Surface {
-        surface_id: None,
-        kind: SurfaceKind::Sphere {
-            x0: 0.5,
-            y0: 0.5,
-            z0: 0.5,
-            radius: host_radius,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let sphere = Arc::new(Surface::sphere(
+        0.5,
+        0.5,
+        0.5,
+        host_radius,
+        None,
+        Some(BoundaryType::Vacuum),
+    ));
     let host = Cell::new(
         Some(1),
         Region::new_from_halfspace(HalfspaceType::Below(sphere)),

@@ -21,24 +21,19 @@
 #![cfg(all(feature = "gpu", feature = "download", not(target_os = "macos")))]
 
 use crate::common;
+use crate::common::setup::{point_neutrons, vacuum_sphere};
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use common::gpu_twin::run_twin;
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_gpu::common::tallies::TalliesPack;
 use yamc_gpu::neutron::transport::PendDrain;
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
@@ -91,17 +86,7 @@ fn material(
 }
 
 fn model(material: Material) -> (Model, Arc<Tally>) {
-    let sphere = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let sphere = Arc::new(vacuum_sphere(1, RADIUS));
     let cell = Cell::new(
         Some(1),
         Region::new_from_halfspace(HalfspaceType::Below(sphere)),
@@ -109,12 +94,7 @@ fn model(material: Material) -> (Model, Arc<Tally>) {
         Some(0),
     );
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1.0], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(1.0);
     let mut tally = Tally::new();
     tally.filters.push(Filter::Cell(CellFilter::from_id(1)));
     tally

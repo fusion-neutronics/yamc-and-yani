@@ -6,35 +6,21 @@
 //! property behind pass-through semantics, and the lossless Arrow round
 //! trip. Statistics-level unit tests live in yamc-tallies::combine.
 
-use std::collections::HashMap;
+use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
 use std::sync::Arc;
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::source::{ParticleSource, Source, SourceEnergyDistribution};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{FluxScore, Mt, ReactionRateScore, Score, Tally};
 use yamc_tallies::transport_results::{RunProvenance, TransportResults};
 use yamc_tallies::CellFilter;
 
 fn li6_material(density: f64) -> Arc<Material> {
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Li6", density, "tests/Li6.arrow");
     Arc::new(material)
 }
 
@@ -46,17 +32,7 @@ fn build_model(
     seed: u64,
     with_absorption: bool,
 ) -> (Model, TransportSettings) {
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 10.0));
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
             surf.clone(),
@@ -65,14 +41,7 @@ fn build_model(
     let cell = Cell::new(Some(1), region, Some("sphere".to_string()), Some(0));
     let geometry = Geometry::new(vec![cell.clone()], vec![li6_material(density)]).unwrap();
 
-    let source = ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1.0e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(1.0e6);
 
     let cell_filter = Filter::Cell(CellFilter::from_id(cell.cell_id.unwrap()));
     let mut flux = Tally::new();

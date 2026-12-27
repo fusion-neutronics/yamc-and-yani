@@ -16,22 +16,16 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::gpu::gpu_available;
+use crate::common::setup::{loaded_material, point_neutrons};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc::variance_reduction::{VarianceReduction, WeightWindowBounds, WindowChecks};
-use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::mesh::RegularRectangularMesh;
@@ -50,22 +44,15 @@ const COLLISIONS_AND_ENTRIES: WindowChecks = WindowChecks {
     exit: false,
 };
 
-fn gpu_available() -> bool {
-    yamc_gpu::GpuContext::new().is_ok()
-}
-
 fn sphere(id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: Some(id),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary,
-        name: None,
-    })
+    Arc::new(Surface::sphere(
+        0.0,
+        0.0,
+        0.0,
+        radius,
+        Some(id),
+        Some(boundary),
+    ))
 }
 
 /// An iron core (r < 20 cm) inside an iron shell (20 < r < 30 cm).
@@ -75,17 +62,7 @@ fn geometry() -> Geometry {
     let core = Region::new_from_halfspace(HalfspaceType::Below(Arc::clone(&s1)));
     let shell = Region::new_from_halfspace(HalfspaceType::Above(Arc::clone(&s1)))
         .intersection(&Region::new_from_halfspace(HalfspaceType::Below(s2)));
-    let mut iron = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    iron.set_material_id(1);
-    iron.set_temperature("294");
-    let paths = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    iron.read_nuclear_data(&paths, None).unwrap();
+    let iron = loaded_material("Fe56", 7.874, "tests/Fe56.arrow");
     Geometry::new(
         vec![
             Cell::new(Some(1), core, Some("core".into()), Some(0)),
@@ -142,12 +119,7 @@ fn shell_flux() -> Arc<Tally> {
 }
 
 fn build(checks: Option<WindowChecks>) -> (Model, TransportSettings) {
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![14.0e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.0e6);
     let mut model = Model::new(geometry(), vec![source], vec![shell_flux()]);
     model.verbose = Verbose::silent();
     model.gpu_max_steps_per_particle = MAX_STEPS;

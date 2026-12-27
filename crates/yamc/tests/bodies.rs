@@ -1,10 +1,10 @@
 //! Bodies: CSG universes placed in a host cell, with a placement per
 //! configuration. Geometry-level checks (no transport, no nuclear data).
 
-use std::collections::HashMap;
+use crate::common::setup::{above, below, nuclide_material};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
+use yamc::geo::{BoundaryType, Region, Surface};
 use yamc::geometry::body::{BodyGeometry, BodySpec, Placement};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
@@ -12,24 +12,10 @@ use yamc_materials::Material;
 
 /// Material with no nuclear data: fine for geometry-only tests.
 fn material(name: &str, id: u32) -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([("H1".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(1.0),
-    )
-    .unwrap();
+    let mut m = nuclide_material("H1", 1.0);
     m.set_name(name);
     m.set_material_id(id);
     Arc::new(m)
-}
-
-fn below(s: &Arc<Surface>) -> Region {
-    Region::new_from_halfspace(HalfspaceType::Below(s.clone()))
-}
-
-fn above(s: &Arc<Surface>) -> Region {
-    Region::new_from_halfspace(HalfspaceType::Above(s.clone()))
 }
 
 /// A box `[-half, half]^3` with vacuum faces.

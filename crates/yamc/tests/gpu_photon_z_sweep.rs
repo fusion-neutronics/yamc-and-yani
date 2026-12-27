@@ -28,20 +28,14 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use std::collections::HashMap;
+use crate::common::gpu::run_gpu_retry;
+use crate::common::setup::{nuclide_material, point_photons, read_coupled_data, vacuum_sphere};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
@@ -107,46 +101,19 @@ fn photon_path(element: &str) -> Option<String> {
 }
 
 fn build_model(case: &Case, photon_path: &str) -> (Model, Arc<Tally>, TransportSettings) {
-    let sphere = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: case.radius,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let sphere = Arc::new(vacuum_sphere(1, case.radius));
     let region = Region::new_from_halfspace(HalfspaceType::Below(sphere));
-    let mut material = Material::new(
-        HashMap::from([(case.nuclide.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(case.density),
-    )
-    .unwrap();
+    let mut material = nuclide_material(case.nuclide, case.density);
     material.set_material_id(1);
     material.set_temperature("294");
-    let nm = HashMap::from([(
-        case.nuclide.to_string(),
-        format!("tests/{}.arrow", case.nuclide),
-    )]);
-    let photon_paths = HashMap::from([(case.element.to_string(), photon_path.to_string())]);
-    material
-        .read_nuclear_data(&nm, Some(&photon_paths))
-        .unwrap();
-    material.init_photon_data(&photon_paths).unwrap();
+    read_coupled_data(
+        &mut material,
+        &[(case.nuclide, &format!("tests/{}.arrow", case.nuclide))],
+        &[(case.element, photon_path)],
+    );
     let cell = Cell::new(Some(1), region, Some(case.element.into()), Some(0));
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Photon(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![SOURCE_E], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_photons(SOURCE_E);
     let mut t = Tally::new();
     t.filters.push(Filter::Cell(CellFilter::from_id(1)));
     t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
@@ -167,24 +134,6 @@ fn build_model(case: &Case, photon_path: &str) -> (Model, Arc<Tally>, TransportS
         ..Default::default()
     };
     (model, t, settings)
-}
-
-fn run_gpu_retry(model: &mut Model, settings: &TransportSettings) -> Result<(), String> {
-    let mut last = String::new();
-    for attempt in 0..5 {
-        match yamc::gpu::run_on_gpu(model, settings) {
-            Ok(_) => return Ok(()),
-            Err(e) => {
-                last = e.to_string();
-                let transient = last.contains("BufferAsync") || last.contains("buffer async");
-                if !transient {
-                    return Err(last);
-                }
-                eprintln!("GPU transient error (attempt {attempt}): {last}; retrying");
-            }
-        }
-    }
-    Err(last)
 }
 
 #[test]

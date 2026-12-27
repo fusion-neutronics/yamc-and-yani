@@ -18,12 +18,11 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::setup::{data_present, point_neutrons, sphere_geometry};
 use std::collections::HashMap;
 use std::sync::Arc;
+use yamc_test_cache::nuclide_path;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::gpu::translate_for_gpu;
 use yamc::model::{Model, TrackingMode, Verbose};
 use yamc_gpu::common::tallies::{TalliesPack, TallyVarianceMode};
@@ -32,39 +31,13 @@ use yamc_gpu::neutron::transport::{
     FissionBankInputs, PendDrain, VarianceReductionInputs,
 };
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 
 const SEED: u64 = 4242;
 const MAX_STEPS: u32 = 20_000;
 const FREE_GAS_THRESHOLD: f64 = 400.0;
 
-fn cache_dir(nuclide: &str) -> String {
-    yamc_test_cache::nuclide_path(nuclide)
-}
-
-fn data_present(nuclide: &str) -> bool {
-    std::path::Path::new(&cache_dir(nuclide)).is_dir()
-}
-
 /// Single-nuclide sphere, `Below(sphere)` so the GPU AABB pass bounds it.
 fn sphere_model(composition: &[(&str, f64)], density: f64, radius: f64, energy_ev: f64) -> Model {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
     let mut material = Material::new(
         composition
             .iter()
@@ -81,21 +54,13 @@ fn sphere_model(composition: &[(&str, f64)], density: f64, radius: f64, energy_e
         .read_nuclear_data(
             &composition
                 .iter()
-                .map(|(nuc, _)| (nuc.to_string(), cache_dir(nuc)))
+                .map(|(nuc, _)| (nuc.to_string(), nuclide_path(nuc)))
                 .collect::<HashMap<String, String>>(),
             None,
         )
         .unwrap();
-    let cell = Cell::new(Some(1), region, Some("mat".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![energy_ev], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let geometry = sphere_geometry(radius, material);
+    let source = point_neutrons(energy_ev);
     let mut model = Model::new(geometry, vec![source], vec![]);
     model.verbose = Verbose::silent();
     model.gpu_max_steps_per_particle = MAX_STEPS;

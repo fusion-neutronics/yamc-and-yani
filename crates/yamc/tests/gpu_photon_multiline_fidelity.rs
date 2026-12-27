@@ -16,10 +16,11 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::setup::vacuum_sphere;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
@@ -65,17 +66,7 @@ fn bins() -> Vec<f64> {
 /// Build a Pb sphere with a multi-line photon source. Returns `None`
 /// (skip) when the AR-less fendl-3.2d Pb photon data can't be resolved.
 fn build(lines: &[(f64, f64)]) -> Option<(Model, Arc<Tally>, TransportSettings)> {
-    let sphere = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 1.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let sphere = Arc::new(vacuum_sphere(1, 1.0));
     let region = Region::new_from_halfspace(HalfspaceType::Below(sphere));
     let mut material = Material::new(
         HashMap::from([("Pb208".into(), 1.0)]),

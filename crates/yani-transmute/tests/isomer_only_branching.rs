@@ -18,13 +18,14 @@
 //! facts saying each list gives its isomer alone: the published subsection
 //! predates those facts, and the rule refuses a list without them.
 
+use crate::common::{irradiation_step, isomer_only, stable_nuclide};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
 use yamc_nuclide::nuclide::Nuclide;
 use yamc_nuclide::reaction::Reaction;
-use yani::{BranchCurve, BranchQuantity, BranchState, BranchTable, ChainNuclide, ChainReaction};
+use yani::{BranchCurve, BranchQuantity, BranchTable, ChainNuclide, ChainReaction};
 use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
 
 fn reaction(mt: i32, threshold_idx: usize, energy: Vec<f64>, cross_section: Vec<f64>) -> Reaction {
@@ -103,24 +104,6 @@ fn indium() -> Material {
     m
 }
 
-fn nuclide(name: &str, reactions: Vec<ChainReaction>) -> ChainNuclide {
-    ChainNuclide {
-        name: name.to_string(),
-        half_life: None,
-        half_life_uncertainty: None,
-        decay_energy: 0.0,
-        decay_energy_uncertainty: None,
-        decay_evaluated: true,
-        excitation_energy: None,
-        level_index: None,
-        decay_energy_components: Default::default(),
-        reactions: reactions.into(),
-        decays: vec![],
-        fission_yields: None,
-        sources: Default::default(),
-    }
-}
-
 /// The chain as the ENDF/B-VIII.1 overlay leaves it: grounds at 1.0 from the
 /// base, isomers grafted at 0.0. The products are stable so the inventory
 /// holds the split exactly.
@@ -137,7 +120,7 @@ fn chain() -> Arc<HashMap<String, ChainNuclide>> {
     let mut map = HashMap::new();
     map.insert(
         "In115".to_string(),
-        nuclide(
+        stable_nuclide(
             "In115",
             vec![
                 edge("(n,gamma)", "In116", 1.0),
@@ -148,25 +131,9 @@ fn chain() -> Arc<HashMap<String, ChainNuclide>> {
         ),
     );
     for name in ["In116", "In116_m1", "In114", "In114_m1"] {
-        map.insert(name.to_string(), nuclide(name, vec![]));
+        map.insert(name.to_string(), stable_nuclide(name, vec![]));
     }
     Arc::new(map)
-}
-
-/// The converter's facts for an isomer its list gives alone.
-fn isomer_only(mt: i32) -> Arc<[BranchState]> {
-    Arc::from(vec![BranchState {
-        mt,
-        lfs: 1,
-        lmf: Some(10),
-        list_complete: false,
-        level_route: "energy".to_string(),
-        level_energy: 0.0,
-        level_energy_difference: Some(0.0),
-        match_energy: None,
-        match_half_life: None,
-        mf3_cross_section: None,
-    }])
 }
 
 /// Only the isomers, as ENDF/B-VIII.1 lists them: a flat 0.79 capture yield,
@@ -220,10 +187,7 @@ fn split_of(split: &[(String, f64)], target: &str) -> f64 {
 #[test]
 fn an_isomer_only_list_splits_off_the_ground_state() {
     let mut material = indium();
-    let steps = [TransmuteStep {
-        dt: 3600.0,
-        irradiation: Some((0, 1.0e12)),
-    }];
+    let steps = [irradiation_step(3600.0, 1.0e12)];
     let results = transmute_material(
         &mut material,
         &[spectrum()],
