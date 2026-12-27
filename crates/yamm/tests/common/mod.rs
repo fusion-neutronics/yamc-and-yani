@@ -3,7 +3,7 @@
 //! Compiled into every integration-test binary that declares `mod common`, so
 //! each binary uses only part of it.
 
-use yamm::volume::{mesh_volume, VolumeInput};
+use yamm::volume::{mesh_volume, VolumeInput, VolumeOutput};
 
 /// Signed tet volume, `det([v1-v0, v2-v0, v3-v0]) / 6`, in PLAIN f64.
 ///
@@ -213,9 +213,18 @@ pub fn assert_positively_oriented(
         target_edge_length,
     };
     let out = mesh_volume(&input).unwrap_or_else(|e| panic!("{case}: mesh_volume failed: {e}"));
+    assert_output_positively_oriented(case, &input.boundary_vertices, &out);
+}
+
+/// Assert every tet of a mesh of `boundary_vertices` is positively oriented.
+pub fn assert_output_positively_oriented(
+    case: &str,
+    boundary_vertices: &[[f64; 3]],
+    out: &VolumeOutput,
+) {
     assert!(!out.tetrahedra.is_empty(), "{case}: no tets emitted");
 
-    let all = out.all_vertices(&input.boundary_vertices);
+    let all = out.all_vertices(boundary_vertices);
     let mut negative = 0usize;
     let mut zero = 0usize;
     let mut worst = f64::INFINITY;
@@ -239,8 +248,7 @@ pub fn assert_positively_oriented(
 
     // The public guard must agree with the independent plain-f64 verdict.
     assert!(
-        out.first_non_positive_tet(&input.boundary_vertices)
-            .is_none(),
+        out.first_non_positive_tet(boundary_vertices).is_none(),
         "{case}: first_non_positive_tet disagrees with the plain-f64 sign test"
     );
 

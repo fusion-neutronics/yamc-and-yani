@@ -30,12 +30,8 @@
 
 use super::predicates3d::{orient_3d, tet_volume};
 
-/// Vertices snapped onto a cut plane. Diagnostic for clip sliver cells.
-pub(super) static SNAPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 /// Snap tolerance as a fraction of the cell's own diagonal: a vertex within this
-/// distance of a cut plane is treated as lying on it. Overridable with
-/// YAMM_CLIP_SNAP (0 disables).
+/// distance of a cut plane is treated as lying on it.
 ///
 /// CALIBRATED by sweep, not chosen by taste - the same discipline that catches
 /// a bad work bound or a cap that can never bind:
@@ -58,15 +54,7 @@ pub(super) static SNAPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::A
 /// It does nothing for BlanketModule, whose result is unchanged at every value -
 /// none of its 45086 crossings lands near a vertex (closest 6.632e-3 of an edge),
 /// so its thin cells come from cuts near a tet EDGE and are a separate matter.
-fn snap_rel() -> f64 {
-    static V: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *V.get_or_init(|| {
-        std::env::var("YAMM_CLIP_SNAP")
-            .ok()
-            .and_then(|s| s.parse::<f64>().ok())
-            .unwrap_or(1e-9)
-    })
-}
+const SNAP_REL: f64 = 1e-9;
 
 /// Smallest dihedral angle of a tet, in radians. Used to pick a fan apex, so only
 /// the ordering matters, but a real angle keeps the score interpretable against
@@ -108,21 +96,6 @@ fn min_dihedral(a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]) -> f64 {
     }
     worst
 }
-
-/// Smallest `min(t, 1-t)` seen over all edge crossings, scaled by 1e9 and stored
-/// as an integer so it can live in an atomic. Diagnostic: a crossing that lands
-/// close to an endpoint is what produces a sliver cell, so this distribution is
-/// what a snap tolerance has to be chosen against.
-pub(super) static CROSSING_MIN_T_E9: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(u64::MAX);
-/// Crossings whose `min(t, 1-t)` fell below 1e-3, 1e-6 and 1e-9 respectively.
-pub(super) static CROSSING_NEAR: [std::sync::atomic::AtomicUsize; 3] = [
-    std::sync::atomic::AtomicUsize::new(0),
-    std::sync::atomic::AtomicUsize::new(0),
-    std::sync::atomic::AtomicUsize::new(0),
-];
-pub(super) static CROSSING_TOTAL: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
 
 /// A convex polyhedron: vertices plus faces as ordered index loops.
 ///
@@ -320,14 +293,13 @@ impl ConvexCell {
             ];
             (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt()
         };
-        let snap = snap_rel() * two_area * self.diagonal();
+        let snap = SNAP_REL * two_area * self.diagonal();
         let o: Vec<f64> = self
             .verts
             .iter()
             .map(|v| {
                 let x = orient_3d(tri[0], tri[1], tri[2], *v);
                 if snap > 0.0 && x.abs() <= snap {
-                    SNAPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     0.0
                 } else {
                     x
@@ -405,17 +377,6 @@ impl ConvexCell {
                         x
                     } else {
                         let t = o[i] / (o[i] - o[j]);
-                        {
-                            use std::sync::atomic::Ordering::Relaxed;
-                            let m = t.min(1.0 - t).max(0.0);
-                            CROSSING_TOTAL.fetch_add(1, Relaxed);
-                            CROSSING_MIN_T_E9.fetch_min((m * 1e9) as u64, Relaxed);
-                            for (k, thr) in [1e-3, 1e-6, 1e-9].iter().enumerate() {
-                                if m < *thr {
-                                    CROSSING_NEAR[k].fetch_add(1, Relaxed);
-                                }
-                            }
-                        }
                         let (a, b) = (self.verts[i], self.verts[j]);
                         let p = [
                             a[0] + t * (b[0] - a[0]),

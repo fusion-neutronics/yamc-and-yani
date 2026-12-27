@@ -21,8 +21,6 @@ pub fn generate_bcc_interior_points(
 ) -> Vec<[f64; 3]> {
     let h = target_edge_length * 2.0 / 3.0_f64.sqrt();
     let (min_bb, max_bb) = bounding_box(boundary_vertices);
-    let tdbg = std::env::var("YAMM_TIME_DBG").is_ok();
-    let mut tp = std::time::Instant::now();
 
     // Build BVH for fast inside/outside tests and nearest-surface queries
     let tri_data: Vec<([f64; 3], [f64; 3], [f64; 3])> = boundary_triangles
@@ -37,10 +35,6 @@ pub fn generate_bcc_interior_points(
         .collect();
     let bvh = TriangleBvh::new(&tri_data);
     drop(tri_data);
-    if tdbg {
-        eprintln!("    [bcc] bvh build={:.2}s", tp.elapsed().as_secs_f64());
-        tp = std::time::Instant::now();
-    }
 
     let margin = target_edge_length * 0.5;
     let margin_sq = (clearance * target_edge_length).powi(2);
@@ -93,16 +87,6 @@ pub fn generate_bcc_interior_points(
         }
     }
 
-    if tdbg {
-        eprintln!(
-            "    [bcc] occupancy mark={:.2}s (grid {}x{}x{})",
-            tp.elapsed().as_secs_f64(),
-            nx,
-            ny,
-            nz
-        );
-        tp = std::time::Instant::now();
-    }
     let is_occupied = |p: &[f64; 3]| -> bool {
         let ix = ((p[0] - min_bb[0]) / voxel_size) as usize;
         let iy = ((p[1] - min_bb[1]) / voxel_size) as usize;
@@ -153,12 +137,6 @@ pub fn generate_bcc_interior_points(
         x += h;
     }
 
-    if tdbg {
-        eprintln!(
-            "    [bcc] lattice collect={:.2}s",
-            tp.elapsed().as_secs_f64()
-        );
-    }
     // Filter candidates: must be inside boundary and far enough from surface.
     // Use BVH nearest_point_on_surface (O(log n)) instead of O(n) vertex scan.
     // Parallelize with rayon for large candidate sets.

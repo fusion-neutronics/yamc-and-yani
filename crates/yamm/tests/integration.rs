@@ -22,8 +22,6 @@ mod fine_face_with_hole;
 mod tet_fill_exactness;
 #[path = "tet_orientation.rs"]
 mod tet_orientation;
-#[path = "tet_orientation_conforming.rs"]
-mod tet_orientation_conforming;
 #[path = "thin_plate_refinement.rs"]
 mod thin_plate_refinement;
 

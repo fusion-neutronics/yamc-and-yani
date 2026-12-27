@@ -79,27 +79,10 @@ enum SideKind {
 /// that this path is entered once per segment, that becomes the dominant cost
 /// of the conforming carve on such models.
 ///
-/// CALIBRATED against `copl_region_max` (reported on the `[seg DBG] budget:`
-/// line) over every zoo solid whose carve succeeds. The cap only needs to admit
-/// the flat-cap class this module exists for; anything bigger is by definition
-/// not that class. Overridable with `YAMM_COPL_REGION_CAP` so the calibration
-/// above can be re-run (measure with a deliberately huge cap, read the
-/// high-water, set the default) without a rebuild. Read once - this is on a
-/// per-segment path.
-fn region_cap() -> usize {
-    static CAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *CAP.get_or_init(|| {
-        std::env::var("YAMM_COPL_REGION_CAP")
-            .ok()
-            .and_then(|s| s.parse::<usize>().ok())
-            .unwrap_or(4096)
-    })
-}
-
-/// High-water mark of coplanar-region size (faces) actually reached, over all
-/// attempts. Diagnostic only - it is what the cap is calibrated against.
-pub(super) static REGION_HIGH_WATER: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+/// CALIBRATED against the largest region of every zoo solid whose carve
+/// succeeds. The cap only needs to admit the flat-cap class this module exists
+/// for; anything bigger is by definition not that class.
+const REGION_CAP: usize = 4096;
 
 /// Outcome of a coplanar-region recovery attempt. Anything but `Recovered`
 /// is a strict no-op on the 3-D mesh.
@@ -136,7 +119,6 @@ pub(super) fn recover_segment_coplanar_region(
     if failed_verts.contains(&a) || failed_verts.contains(&b) {
         return Failed;
     }
-    let dbg = std::env::var("YAMM_COPL_DBG").is_ok();
 
     // ── 1. The plane: from the surface faces incident to (a, b). Fire only
     // when ALL incident surface faces are exactly coplanar - a segment in the
@@ -214,11 +196,7 @@ pub(super) fn recover_segment_coplanar_region(
         }
     }
     while let Some((u, w)) = queue.pop_front() {
-        REGION_HIGH_WATER.fetch_max(faces.len(), std::sync::atomic::Ordering::Relaxed);
-        if faces.len() > region_cap() {
-            if dbg {
-                eprintln!("    [copl DBG] ({a},{b}): region exceeds cap - bail");
-            }
+        if faces.len() > REGION_CAP {
             failed_verts.extend(faces.keys().flat_map(|k| k.iter().copied()));
             return Failed;
         }
@@ -239,22 +217,13 @@ pub(super) fn recover_segment_coplanar_region(
     vset.sort_unstable();
     vset.dedup();
     macro_rules! bail {
-        ($why:expr_2021) => {{
-            if dbg {
-                eprintln!(
-                    "    [copl DBG] ({a},{b}): bail - {} (region: {} faces, {} flat, {} verts)",
-                    $why,
-                    faces.len(),
-                    flat.len(),
-                    vset.len()
-                );
-            }
+        () => {{
             failed_verts.extend(vset.iter().copied());
             return Failed;
         }};
     }
     if !vset.contains(&a) || !vset.contains(&b) {
-        bail!("segment endpoints not in region");
+        bail!(); // segment endpoints not in region
     }
 
     // ── 3. Sheets: classify each region face's two sides; the up-side
@@ -293,13 +262,13 @@ pub(super) fn recover_segment_coplanar_region(
         if kinds.contains(&SideKind::Hull) {
             if kinds.contains(&SideKind::Down) {
                 if hull_up == Some(false) {
-                    bail!("hull on both sides of the plane");
+                    bail!(); // hull on both sides of the plane
                 }
                 hull_up = Some(true);
             }
             if kinds.contains(&SideKind::Up) {
                 if hull_up == Some(true) {
-                    bail!("hull on both sides of the plane");
+                    bail!(); // hull on both sides of the plane
                 }
                 hull_up = Some(false);
             }
@@ -314,13 +283,13 @@ pub(super) fn recover_segment_coplanar_region(
             .any(|&(ti, fi)| side_of(ti, fi) == k)
     };
     if hull_up == Some(true) && any_kind(SideKind::Up) {
-        bail!("finite tet above a hull-supporting plane");
+        bail!(); // finite tet above a hull-supporting plane
     }
     if hull_up == Some(false) && any_kind(SideKind::Down) {
-        bail!("finite tet below a hull-supporting plane");
+        bail!(); // finite tet below a hull-supporting plane
     }
     if hull_up.is_none() && any_kind(SideKind::Hull) {
-        bail!("hull side undetermined");
+        bail!(); // hull side undetermined
     }
     for (key, owners) in &faces {
         let nf: Vec<(usize, usize)> = owners
@@ -358,13 +327,13 @@ pub(super) fn recover_segment_coplanar_region(
                     SideKind::Flat => unreachable!(),
                 };
                 if up1 == up2 {
-                    bail!("same-side non-flat owners");
+                    bail!(); // same-side non-flat owners
                 }
                 let (up, down) = if up1 { (nf[0], nf[1]) } else { (nf[1], nf[0]) };
                 s_top.insert(*key, up);
                 s_bot.insert(*key, down);
             }
-            _ => bail!("more than two non-flat owners"),
+            _ => bail!(), // more than two non-flat owners
         }
     }
     // Both sheets must triangulate the same region: same vertex set and same
@@ -395,10 +364,10 @@ pub(super) fn recover_segment_coplanar_region(
     let (top_vs, top_rim) = sheet_check(&s_top);
     let (bot_vs, bot_rim) = sheet_check(&s_bot);
     if top_vs != bot_vs || top_rim != bot_rim || s_top.len() != s_bot.len() {
-        bail!("sheets do not triangulate the same region");
+        bail!(); // sheets do not triangulate the same region
     }
     if top_vs != vset {
-        bail!("sheet vertices != region vertices");
+        bail!(); // sheet vertices != region vertices
     }
 
     // ── 4. Exact 2-D projection: drop the dominant axis of the plane normal
@@ -417,7 +386,7 @@ pub(super) fn recover_segment_coplanar_region(
         .max_by(|&i, &j| n[i].abs().partial_cmp(&n[j].abs()).unwrap())
         .unwrap();
     if n[drop_k] == 0.0 {
-        bail!("degenerate anchor face");
+        bail!(); // degenerate anchor face
     }
     let proj = |v: usize| -> [f64; 2] {
         let p = tets.vertices[v];
@@ -445,10 +414,10 @@ pub(super) fn recover_segment_coplanar_region(
     let bot_tris = to_local_tris(&s_bot);
     let top_tris = to_local_tris(&s_top);
     let Some(mut mesh) = Mesh::from_triangulation(&pts2d, &bot_tris) else {
-        bail!("S_bot is not a valid 2-D triangulation");
+        bail!(); // S_bot is not a valid 2-D triangulation
     };
     let Some(top_mesh) = Mesh::from_triangulation(&pts2d, &top_tris) else {
-        bail!("S_top is not a valid 2-D triangulation");
+        bail!(); // S_top is not a valid 2-D triangulation
     };
     let top_set = top_mesh.triangles_sorted();
 
@@ -523,11 +492,6 @@ pub(super) fn recover_segment_coplanar_region(
     // through the coincident vertex. Required → report; optional → skip.
     for &((lu, lw), (gu, gw)) in &required {
         if let Some(z) = on_segment_vertex(lu, lw) {
-            if dbg {
-                eprintln!(
-                    "    [copl DBG] ({a},{b}): vertex {z} ON required segment ({gu},{gw}) - split"
-                );
-            }
             return SplitSegment {
                 seg: (gu, gw),
                 at: z,
@@ -564,27 +528,11 @@ pub(super) fn recover_segment_coplanar_region(
             break;
         }
     }
-    if let Some(&((lu, lw), (gu, gw))) = required
-        .iter()
-        .find(|&&((lu, lw), _)| !mesh.has_edge(lu, lw))
-    {
+    if required.iter().any(|&((lu, lw), _)| !mesh.has_edge(lu, lw)) {
         // Constraint-level failure: no memo (other segments of this region
         // may still succeed).
-        if dbg {
-            eprintln!(
-                "    [copl DBG] ({a},{b}): required constraint ({gu},{gw}) not recoverable in 2-D - bail"
-            );
-            if std::env::var("YAMM_COPL_DUMP").is_ok() {
-                eprintln!("    [copl DUMP] seg=({lu},{lw})");
-                eprintln!("    [copl DUMP] pts={pts2d:?}");
-                let mut tris: Vec<[u32; 3]> = mesh.triangles_sorted().into_iter().collect();
-                tris.sort_unstable();
-                eprintln!("    [copl DUMP] tris={tris:?}");
-            }
-        }
         return Failed;
     }
-    let n_l1 = log.len();
 
     // ── 6. Path 2: transform T_c into S_top by recovering every S_top edge
     // (none can cross another, so one pass lands exactly on S_top).
@@ -599,9 +547,8 @@ pub(super) fn recover_segment_coplanar_region(
         .collect();
     top_edges.sort_unstable();
     top_edges.dedup();
-    let mut p2_failed: Vec<(u32, u32)> = Vec::new();
     for _round in 0..8 {
-        p2_failed.clear();
+        let mut all_ok = true;
         let mut progress = false;
         for &(u, w) in &top_edges {
             if mesh.has_edge(u, w) {
@@ -610,25 +557,15 @@ pub(super) fn recover_segment_coplanar_region(
             if recover_edge_logged(&mut mesh, u, w, &mut log) {
                 progress = true;
             } else {
-                p2_failed.push((u, w));
+                all_ok = false;
             }
         }
-        if p2_failed.is_empty() || !progress {
+        if all_ok || !progress {
             break;
         }
     }
     if mesh.triangles_sorted() != top_set {
-        if dbg && std::env::var("YAMM_COPL_DUMP").is_ok() {
-            eprintln!("    [copl DUMP] path2 failed edges={p2_failed:?}");
-            eprintln!("    [copl DUMP] pts={pts2d:?}");
-            let mut cur: Vec<[u32; 3]> = mesh.triangles_sorted().into_iter().collect();
-            cur.sort_unstable();
-            eprintln!("    [copl DUMP] cur_tris={cur:?}");
-            let mut top: Vec<[usize; 3]> = top_tris.clone();
-            top.sort_unstable();
-            eprintln!("    [copl DUMP] top_tris={top:?}");
-        }
-        bail!("path 2 did not reach S_top");
+        bail!(); // path 2 did not reach S_top
     }
 
     // ── 7. Wiring simulation (pure, pre-commit): replay the log on the
@@ -645,25 +582,12 @@ pub(super) fn recover_segment_coplanar_region(
             || !sim.insert(fkey(x, y, s1))
             || !sim.insert(fkey(x, y, s2))
         {
-            bail!("wiring simulation failed");
+            bail!(); // wiring simulation failed
         }
     }
     let top_keys: HashSet<[usize; 3]> = s_top.keys().copied().collect();
     if sim != top_keys {
-        bail!("wiring simulation does not end at S_top");
-    }
-
-    if dbg {
-        eprintln!(
-            "    [copl DBG] ({a},{b}): COMMIT - region {} faces / {} flat / {} verts; req={} opt={} |L1|={} |L2|={}",
-            faces.len(),
-            flat.len(),
-            vset.len(),
-            required.len(),
-            optional.len(),
-            n_l1,
-            log.len() - n_l1
-        );
+        bail!(); // wiring simulation does not end at S_top
     }
 
     // ── 8. Commit: delete the sandwich, build the stack bottom-up, glue.

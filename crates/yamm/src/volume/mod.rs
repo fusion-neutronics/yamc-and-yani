@@ -22,9 +22,12 @@ pub use types::{BoundaryRecoveryStats, VolumeInput, VolumeInputRef, VolumeOutput
 use crate::error::{MesherError, Result};
 use delaunay3d::Delaunay3D;
 
+/// The most interior points one solid may imply: about 120M tets, already an
+/// enormous mesh.
+const MAX_INTERIOR_POINTS: f64 = 20e6;
+
 /// Relative mismatch between the legacy/boundary-only tet-sum and the
-/// boundary-enclosed volume at which a conforming carve is attempted
-/// (override with YAMM_CONFORMING_TRIGGER).
+/// boundary-enclosed volume at which a conforming carve is attempted.
 ///
 /// Both use sites take the absolute difference, so this fires on overshoot
 /// as well as undershoot. Undershoot is unfilled space; overshoot is tets
@@ -49,7 +52,7 @@ use delaunay3d::Delaunay3D;
 /// correctness risk in either direction: the carve self-validates against
 /// the boundary-enclosed volume and falls back to the legacy mesh, so a
 /// solid never ends up worse than the legacy mesh.
-const CONFORMING_TRIGGER_DEFAULT: f64 = 1e-8;
+const CONFORMING_TRIGGER: f64 = 1e-8;
 
 /// Reuse a combined `boundary ++ interior` allocation for the returned
 /// interior-only vertex list, releasing boundary-sized spare capacity.
@@ -136,31 +139,24 @@ pub fn mesh_volume_ref(input: VolumeInputRef<'_>) -> Result<VolumeOutput> {
     // infeasible mesh - e.g. SimpleTokamak (scale ~1200) at target 1.5 implies
     // ~141 MILLION interior points (~850M tets), which would GRIND SILENTLY
     // for >1.5h. Estimating the count costs milliseconds (divergence-theorem
-    // volume), so refuse loudly and instantly instead. The cap (default 20M
-    // points ≈ 120M tets - already an enormous mesh) is overridable via
-    // YAMM_MAX_INTERIOR_PTS for users who mean it.
+    // volume), so refuse loudly and instantly instead.
     {
         let h = input.target_edge_length * 2.0 / 3.0_f64.sqrt();
         let enclosed = boundary_enclosed_volume(input.boundary_vertices, input.boundary_triangles);
         let est_pts = 2.0 * enclosed / (h * h * h);
-        let cap: f64 = std::env::var("YAMM_MAX_INTERIOR_PTS")
-            .ok()
-            .and_then(|s| s.parse::<f64>().ok())
-            .unwrap_or(20_000_000.0);
-        if est_pts > cap {
-            // Suggest the finest target that lands at ~1M interior points.
-            let h_ok = (2.0 * enclosed / 1_000_000.0).cbrt();
-            let tel_ok = h_ok * 3.0_f64.sqrt() / 2.0;
+        if est_pts > MAX_INTERIOR_POINTS {
+            // The target edge length that implies `n` interior points.
+            let target = |n: f64| (2.0 * enclosed / n).cbrt() * 3.0_f64.sqrt() / 2.0;
             return Err(MesherError::InvalidInput(format!(
                 "target_edge_length {} implies ~{:.1}M interior points for this solid \
-                 (enclosed volume {:.3e}) - beyond the {:.0}M-point cap; the mesh would \
-                 be infeasible to build. Use a coarser target (>= ~{:.1} for ~1M points) \
-                 or raise YAMM_MAX_INTERIOR_PTS to override.",
+                 (enclosed volume {enclosed:.3e}), and the mesher stops at {:.0}M. Use at \
+                 least {:.3e}, or about {:.3e} for 1M points.",
                 input.target_edge_length,
                 est_pts / 1e6,
-                enclosed,
-                cap / 1e6,
-                tel_ok
+                MAX_INTERIOR_POINTS / 1e6,
+                // Rounded up, so that the length printed is accepted.
+                target(MAX_INTERIOR_POINTS) * 1.001,
+                target(1e6),
             )));
         }
     }
@@ -217,7 +213,7 @@ pub fn mesh_volume_ref(input: VolumeInputRef<'_>) -> Result<VolumeOutput> {
         &output.tetrahedra,
         &refined_triangles,
     );
-    if off > 0 && std::env::var("YAMM_NO_RETRY").is_err() {
+    if off > 0 {
         let enclosed = boundary_enclosed_volume(input.boundary_vertices, input.boundary_triangles);
         for (coarse, clearance) in RETRIES {
             let Ok((retry, retry_triangles, _)) = attempt((coarse, clearance)) else {
@@ -548,13 +544,11 @@ fn carve_interior(dt: &Delaunay3D, boundary_faces: &[[usize; 3]]) -> Vec<[usize;
     // (inside an odd number of nested surfaces); the cavity (two crossings in)
     // is parity EVEN and excluded. Single-shell solids come out as they would
     // under the binary flood. Since the recovered surface is a closed
-    // separating complex, parity is path-independent; a parity CONFLICT
-    // therefore directly detects a non-separating defect (reported under
-    // YAMM_CARVE_DBG).
+    // separating complex, parity is path-independent; the volume gate rejects a
+    // surface that is not.
     let n = dt.tets.len();
     const UNSEEN: u8 = u8::MAX;
     let mut parity: Vec<u8> = vec![UNSEEN; n];
-    let mut conflicts = 0usize;
     let mut q: VecDeque<usize> = VecDeque::new();
     for i in 0..n {
         if dt.is_live(i) && dt.tets[i].is_hull() {
@@ -575,105 +569,25 @@ fn carve_interior(dt: &Delaunay3D, boundary_faces: &[[usize; 3]]) -> Vec<[usize;
             if parity[nb] == UNSEEN {
                 parity[nb] = p_new;
                 q.push_back(nb);
-            } else if parity[nb] != p_new {
-                conflicts += 1; // non-separating surface defect
             }
         }
     }
-    // Unvisited finite tets (adjacency-isolated pockets) are read as material
-    // ("unreached ⇒ material"), but are counted as a defect signal.
-    let mut unvisited = 0usize;
-
     let mut out = Vec::new();
     let mut seen = HashSet::default();
     for i in 0..n {
         if !dt.is_live(i) || dt.tets[i].is_hull() {
             continue;
         }
-        if parity[i] == UNSEEN {
-            unvisited += 1;
-        } else if parity[i] == 0 {
-            continue; // even crossings: outside or a sealed cavity - not material
+        // Even crossings: outside or a sealed cavity, not material. A tet the
+        // flood did not reach (an adjacency-isolated pocket) is kept.
+        if parity[i] == 0 {
+            continue;
         }
         let mut k = dt.tets[i].verts;
         k.sort();
         if seen.insert(k) {
             out.push(dt.tets[i].verts);
         }
-    }
-    if (conflicts > 0 || unvisited > 0) && std::env::var("YAMM_CARVE_DBG").is_ok() {
-        eprintln!(
-            "    [carve DBG] parity conflicts={conflicts} unvisited={unvisited} (surface separation defects)"
-        );
-    }
-    if std::env::var("YAMM_CARVE_DBG").is_ok() {
-        let mut n_live_real = 0usize;
-        let mut n_hull = 0usize;
-        let mut n_outside = 0usize;
-        for i in 0..n {
-            if !dt.is_live(i) {
-                continue;
-            }
-            if dt.tets[i].is_hull() {
-                n_hull += 1;
-            } else {
-                n_live_real += 1;
-                if parity[i] != 1 {
-                    n_outside += 1;
-                }
-            }
-        }
-        // How many boundary faces are actually present as a face of a live tet,
-        // and how many sit between two LIVE NON-HULL tets (interior interface =
-        // a flood-blocker that should separate, not a hull boundary).
-        let mut present = 0usize;
-        let mut between_two_real = 0usize;
-        let mut between_real_and_hull = 0usize;
-        for bf in &bset {
-            let mut found = false;
-            // O(degree) via the incidence index (a full per-face O(#tets) scan
-            // here made this DEBUG block cost ~200s on the casing).
-            for &iu in dt.incident_tets(bf[0]) {
-                let i = iu as usize;
-                if !dt.is_live(i) || dt.tets[i].is_hull() {
-                    continue;
-                }
-                let v = dt.tets[i].verts;
-                if v.contains(&bf[0]) && v.contains(&bf[1]) && v.contains(&bf[2]) {
-                    found = true;
-                    // find the face index and its neighbor
-                    for fi in 0..4 {
-                        let mut f = delaunay3d::opposite_face(v, fi);
-                        f.sort();
-                        if &f == bf {
-                            let nb = dt.tets[i].adj[fi];
-                            if nb != usize::MAX && dt.is_live(nb) {
-                                if dt.tets[nb].is_hull() {
-                                    between_real_and_hull += 1;
-                                } else {
-                                    between_two_real += 1;
-                                }
-                            }
-                        }
-                    }
-                    break;
-                }
-            }
-            if found {
-                present += 1;
-            }
-        }
-        eprintln!(
-            "    [carve DBG] live_real={} hull={} outside={} inside={} | bset={} present={} (real|real={} real|hull={})",
-            n_live_real,
-            n_hull,
-            n_outside,
-            out.len(),
-            bset.len(),
-            present,
-            between_two_real,
-            between_real_and_hull
-        );
     }
     out
 }
@@ -771,8 +685,6 @@ fn mesh_volume_conforming(
         return None;
     }
     let t0 = Instant::now();
-    let tdbg = std::env::var("YAMM_TIME_DBG").is_ok();
-    let mut tp = Instant::now();
     let mut dt = Delaunay3D::new(all_points);
     // Activate the vertex→incident-tet index now that base construction is done.
     // Boundary recovery's edge/face/ring existence queries then run in
@@ -780,45 +692,6 @@ fn mesh_volume_conforming(
     // too slow on fine meshes. The index is maintained incrementally
     // through the recovery flips/Steiner splits from here on.
     dt.build_vert_tets();
-    if tdbg {
-        eprintln!(
-            "    [time] delaunay({} pts)={:.2}s",
-            all_points.len(),
-            tp.elapsed().as_secs_f64()
-        );
-        tp = Instant::now();
-    }
-
-    // ── Volume-invariant probe (YAMM_VOLCHECK) ──
-    // The Delaunay partitions its convex hull exactly, and every recovery
-    // operation must preserve that partition: the SUM of finite live tet
-    // volumes is invariant. A growth between stages pinpoints where an
-    // overlapping re-mesh was committed; a shrink pinpoints a gap.
-    let volcheck = std::env::var("YAMM_VOLCHECK").is_ok();
-    let total_finite_vol = |dt: &delaunay3d::Delaunay3D| -> f64 {
-        let mut s = 0.0;
-        for i in 0..dt.tets.len() {
-            if !dt.is_live(i) {
-                continue;
-            }
-            let v = dt.tets[i].verts;
-            if v.contains(&delaunay3d::INFINITE) {
-                continue;
-            }
-            s += predicates3d::tet_volume(
-                dt.vertices[v[0]],
-                dt.vertices[v[1]],
-                dt.vertices[v[2]],
-                dt.vertices[v[3]],
-            )
-            .abs();
-        }
-        s
-    };
-    let vol0 = if volcheck { total_finite_vol(&dt) } else { 0.0 };
-    if volcheck {
-        eprintln!("    [VOLCHECK] post-build  total={vol0:.6}");
-    }
 
     // The evolving REFINED boundary-triangle set. Conforming Delaunay
     // refinement may add Steiner points ON boundary segments / facets, which
@@ -827,48 +700,6 @@ fn mesh_volume_conforming(
     // blocked by the faces actually present in the mesh. The volume gate below
     // still references the ORIGINAL input triangles (the true target volume).
     let mut cur_faces: Vec<[usize; 3]> = input.boundary_triangles.to_vec();
-
-    // ── Separation audit (YAMM_SEP_AUDIT) ──
-    // The carve's flood partition is only valid if the surface SEPARATES, which
-    // requires a closed 2-manifold: every undirected edge incident to exactly 2
-    // triangles. Per-element recovery (each facet present as a tet face) does
-    // NOT imply separation if the INPUT surface has T-junctions / non-manifold
-    // edges (e.g. face-junction misalignment) - the flood then leaks
-    // through the defect and the gate rejects. Reports defect edge counts.
-    let sep_audit = |label: &str, faces: &[[usize; 3]]| {
-        if std::env::var("YAMM_SEP_AUDIT").is_err() {
-            return;
-        }
-        let mut inc: HashMap<(usize, usize), u32> = HashMap::default();
-        for f in faces {
-            for &(u, v) in &[(f[0], f[1]), (f[1], f[2]), (f[2], f[0])] {
-                *inc.entry((u.min(v), u.max(v))).or_insert(0) += 1;
-            }
-        }
-        let mut n1 = 0usize; // border edges (holes)
-        let mut n3 = 0usize; // non-manifold (3+)
-        let mut sample = String::new();
-        for (&(u, v), &c) in &inc {
-            if c == 2 {
-                continue;
-            }
-            if c == 1 {
-                n1 += 1;
-            } else {
-                n3 += 1;
-            }
-            if sample.len() < 120 {
-                sample.push_str(&format!("({u},{v})×{c} "));
-            }
-        }
-        eprintln!(
-            "    [SEP] {label}: faces={} edges={} | border(×1)={n1} nonmanifold(×3+)={n3} {}",
-            faces.len(),
-            inc.len(),
-            if n1 + n3 == 0 { "CLOSED ✓" } else { &sample }
-        );
-    };
-    sep_audit("input    ", &cur_faces);
 
     // (i) Recover ALL boundary segments: flip recovery, then Steiner refinement
     //     until every (refined) segment is present. Splitting a segment also
@@ -879,21 +710,6 @@ fn mesh_volume_conforming(
     //     mesh that cannot conform. The volume gate would reject it regardless,
     //     so this is a pure perf short-circuit, not a correctness change.
     let seg_ok = boundary_recovery::recover_segments_with_steiner(&mut dt, &mut cur_faces);
-    if volcheck {
-        let v = total_finite_vol(&dt);
-        eprintln!(
-            "    [VOLCHECK] post-segs   total={v:.6} (Δ={:+.6})",
-            v - vol0
-        );
-    }
-    if tdbg {
-        eprintln!(
-            "    [time] recover_segments={:.2}s (ok={})",
-            tp.elapsed().as_secs_f64(),
-            seg_ok
-        );
-        tp = Instant::now();
-    }
     if !seg_ok {
         let missing = describe_missing_segments(&dt, &cur_faces);
         crate::progress!(
@@ -908,22 +724,6 @@ fn mesh_volume_conforming(
     //      stubborn facet at its barycenter) until every triangle in cur_faces
     //      is present.
     let facet_ok = boundary_recovery::recover_facets_with_steiner(&mut dt, &mut cur_faces);
-    sep_audit("post-recov", &cur_faces);
-    if volcheck {
-        let v = total_finite_vol(&dt);
-        eprintln!(
-            "    [VOLCHECK] post-facets total={v:.6} (Δ={:+.6})",
-            v - vol0
-        );
-    }
-    if tdbg {
-        eprintln!(
-            "    [time] recover_facets={:.2}s (ok={})",
-            tp.elapsed().as_secs_f64(),
-            facet_ok
-        );
-        tp = Instant::now();
-    }
     let recovered = cur_faces.len();
     if !facet_ok {
         let missing = cur_faces
@@ -941,13 +741,6 @@ fn mesh_volume_conforming(
 
     // (iii) Carve the interior, blocked by the REFINED present faces.
     let mut tets = carve_interior(&dt, &cur_faces);
-    if tdbg {
-        eprintln!(
-            "    [time] carve={:.2}s -> {} tets",
-            tp.elapsed().as_secs_f64(),
-            tets.len()
-        );
-    }
     if tets.is_empty() {
         crate::progress!("    [vol] conforming: carve produced no tets - fallback");
         *note = Some("the carve kept no tets".into());
@@ -1031,8 +824,8 @@ fn mesh_volume_conforming(
 
 /// Uniform grid over boundary-triangle AABBs, so asking "which boundary
 /// triangles could touch this tet?" costs O(cells spanned) instead of
-/// O(#boundary triangles). Shared by the exactness count below and the
-/// `YAMM_CLIP_AUDIT` breakdown; a clipper would want the same lookup.
+/// O(#boundary triangles). Shared by the clip filter and the exactness
+/// count.
 struct BoundaryTriGrid {
     origin: [f64; 3],
     cell: f64,
@@ -1213,21 +1006,6 @@ fn mesh_volume_delaunay(
     all_points.extend_from_slice(input.boundary_vertices);
     all_points.extend(interior_pts);
 
-    // FORCED conforming path (YAMM_CONFORMING): attempt the conforming carve
-    // unconditionally, before the legacy pipeline. The DEFAULT flow instead
-    // triggers the attempt only when the legacy filter's volume is wrong
-    // (Step 6b below) - that confines the conforming build+recovery
-    // cost to the solids that need the fix, so the common case (filter already
-    // exact, e.g. fine meshes where a discarded duplicate Delaunay build alone
-    // costs ~60s at 184k pts) pays nothing. This env forces the attempt
-    // everywhere (testing / debugging); YAMM_NO_CONFORMING disables both.
-    if std::env::var("YAMM_CONFORMING").is_ok()
-        && std::env::var("YAMM_NO_CONFORMING").is_err()
-        && let Some(out) = mesh_volume_conforming(input, &all_points, n_boundary, carve_note)
-    {
-        return Ok(out);
-    }
-
     if !has_interior_points {
         let (out, missing) = mesh_boundary_only(input);
         // Undershoot-trigger parity: without it this early return would skip
@@ -1238,10 +1016,7 @@ fn mesh_volume_delaunay(
         // disagrees with the boundary-enclosed volume, attempt the exact
         // conforming carve (self-validating; falls back to the boundary-only
         // mesh on any failure).
-        if !out.tetrahedra.is_empty()
-            && std::env::var("YAMM_NO_CONFORMING").is_err()
-            && std::env::var("YAMM_CONFORMING").is_err()
-        {
+        if !out.tetrahedra.is_empty() {
             let mut pts: Vec<[f64; 3]> = input.boundary_vertices.to_vec();
             pts.extend_from_slice(&out.interior_vertices);
             let bo_vol: f64 = out
@@ -1250,11 +1025,7 @@ fn mesh_volume_delaunay(
                 .map(|t| predicates3d::tet_volume(pts[t[0]], pts[t[1]], pts[t[2]], pts[t[3]]).abs())
                 .sum();
             let bvol = boundary_enclosed_volume(input.boundary_vertices, input.boundary_triangles);
-            let trig: f64 = std::env::var("YAMM_CONFORMING_TRIGGER")
-                .ok()
-                .and_then(|s| s.parse::<f64>().ok())
-                .unwrap_or(CONFORMING_TRIGGER_DEFAULT);
-            if bvol > 0.0 && ((bo_vol - bvol).abs() > bvol * trig || missing > 0) {
+            if bvol > 0.0 && ((bo_vol - bvol).abs() > bvol * CONFORMING_TRIGGER || missing > 0) {
                 crate::progress!(
                     "  [vol] boundary-only tet-sum {:.4} vs boundary {:.4} ({:+.2}%), {missing} boundary triangles not tet faces - attempting conforming carve",
                     bo_vol,
@@ -1284,13 +1055,6 @@ fn mesh_volume_delaunay(
     dt.build_vert_tets();
 
     let t2 = t_step.elapsed();
-    if std::env::var("YAMM_TIME_DBG").is_ok() {
-        eprintln!(
-            "    [time] legacy delaunay({} pts)={:.2}s",
-            all_points.len(),
-            t2.as_secs_f64()
-        );
-    }
     let t_step = Instant::now();
     let (faces_recovered, faces_failed, failed_faces) =
         boundary_recovery::recover_faces(&mut dt, input.boundary_triangles);
@@ -1335,7 +1099,7 @@ fn mesh_volume_delaunay(
     // Vertices the clip creates ON the boundary surface, handed to mesh_improve so
     // a swap cannot dismantle a clipped boundary face (see the pinning note in
     // mesh_improve::TetMesh).
-    let mut clip_pinned: Option<Vec<bool>> = None;
+    let clip_pinned: Vec<bool>;
     let inside_test = |t: &&[usize; 4]| -> bool {
         let centroid = [
             (all_points[t[0]][0] + all_points[t[1]][0] + all_points[t[2]][0] + all_points[t[3]][0])
@@ -1363,419 +1127,6 @@ fn mesh_volume_delaunay(
         tets.len(),
         t_filter_centroid.as_secs_f64()
     );
-
-    // ── CLIP AUDIT (YAMM_CLIP_AUDIT) ──
-    // De-risks the clipping route before any of it is built.
-    //
-    // The Delaunay tetrahedralises the CONVEX HULL of all points, and the
-    // boundary lies inside that hull, so every interior point lies in exactly
-    // one extracted tet. Therefore
-    //
-    //     enclosed volume  ==  Σ over ALL tets of vol(tet ∩ interior)
-    //
-    // exactly, by construction - a clipping filter cannot be wrong about the
-    // volume the way the centroid filter is. What is NOT known in advance is the
-    // COST: how many tets actually straddle the boundary (each needing a clip and
-    // a local re-tetrahedralisation), and how much volume rides on them.
-    //
-    // This audit answers that without implementing the clip. It classifies each
-    // tet by the insideness of its four vertices and reports the bracket
-    //
-    //     [ fully-inside volume , fully-inside + straddling volume ]
-    //
-    // The enclosed volume must lie inside that bracket for clipping to be able to
-    // reach it, so the bracket is also a correctness check on the whole idea.
-    if std::env::var("YAMM_CLIP_AUDIT").is_ok() {
-        let t_audit = Instant::now();
-        let tet_vol = |t: &[usize; 4]| -> f64 {
-            predicates3d::tet_volume(
-                all_points[t[0]],
-                all_points[t[1]],
-                all_points[t[2]],
-                all_points[t[3]],
-            )
-            .abs()
-        };
-        // A tet is CUT if the boundary passes through it, which is what a clip
-        // would have to handle. Vertex insideness alone does NOT tell us that: a
-        // conformal boundary vertex lies exactly ON the surface, so a tet that
-        // merely TOUCHES the boundary reports vertices as not-strictly-inside and
-        // looks straddling while being wholly interior. Measured: Cuboid and
-        // Sphere both report an interior share of exactly 1.0000 under the vertex
-        // test - they touch, they are not cut. So test the six edges for an actual
-        // crossing, and fall back to the centroid for the uncut ones.
-        // Uniform grid over boundary-triangle AABBs, so the per-tet candidate
-        // lookup is O(cells touched) rather than O(#boundary triangles). The
-        // clipper needs exactly this lookup too, so it is not throwaway.
-        let (mut gmin, mut gmax) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        for (a, b, c) in &tri_data {
-            for p in [a, b, c] {
-                for k in 0..3 {
-                    gmin[k] = gmin[k].min(p[k]);
-                    gmax[k] = gmax[k].max(p[k]);
-                }
-            }
-        }
-        let diag = ((gmax[0] - gmin[0]).powi(2)
-            + (gmax[1] - gmin[1]).powi(2)
-            + (gmax[2] - gmin[2]).powi(2))
-        .sqrt();
-        let cell = (diag / 64.0).max(1e-12);
-        let cell_of = |p: &[f64; 3]| -> [i64; 3] {
-            [
-                ((p[0] - gmin[0]) / cell).floor() as i64,
-                ((p[1] - gmin[1]) / cell).floor() as i64,
-                ((p[2] - gmin[2]) / cell).floor() as i64,
-            ]
-        };
-        let mut grid: HashMap<[i64; 3], Vec<u32>> = HashMap::default();
-        for (ti, (a, b, c)) in tri_data.iter().enumerate() {
-            let lo = [
-                a[0].min(b[0]).min(c[0]),
-                a[1].min(b[1]).min(c[1]),
-                a[2].min(b[2]).min(c[2]),
-            ];
-            let hi = [
-                a[0].max(b[0]).max(c[0]),
-                a[1].max(b[1]).max(c[1]),
-                a[2].max(b[2]).max(c[2]),
-            ];
-            let (l, h) = (cell_of(&lo), cell_of(&hi));
-            for x in l[0]..=h[0] {
-                for y in l[1]..=h[1] {
-                    for z in l[2]..=h[2] {
-                        grid.entry([x, y, z]).or_default().push(ti as u32);
-                    }
-                }
-            }
-        }
-
-        let classify = |t: &&[usize; 4]| -> (u8, f64) {
-            // GENUINELY CUT: some boundary triangle's interior overlaps this
-            // tet's interior. Contact does not count - a tet sharing a face with
-            // a conformal boundary needs no cut, and that is the distinction the
-            // cheap BVH predicates cannot make (they report every
-            // boundary-adjacent tet, which for Cuboid and Sphere is every
-            // boundary tet despite all of them being wholly interior).
-            let tp = [
-                all_points[t[0]],
-                all_points[t[1]],
-                all_points[t[2]],
-                all_points[t[3]],
-            ];
-            let lo = [
-                tp.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
-                tp.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min),
-                tp.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min),
-            ];
-            let hi = [
-                tp.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max),
-                tp.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max),
-                tp.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max),
-            ];
-            let (l, h) = (cell_of(&lo), cell_of(&hi));
-            let mut cand: Vec<u32> = Vec::new();
-            for x in l[0]..=h[0] {
-                for y in l[1]..=h[1] {
-                    for z in l[2]..=h[2] {
-                        if let Some(v) = grid.get(&[x, y, z]) {
-                            cand.extend_from_slice(v);
-                        }
-                    }
-                }
-            }
-            cand.sort_unstable();
-            cand.dedup();
-            let cut = cand.iter().any(|&ti| {
-                let (a, b, c) = tri_data[ti as usize];
-                predicates3d::tri_tet_interiors_overlap(&[a, b, c], &tp)
-            });
-            if cut {
-                return (2, tet_vol(t));
-            }
-            let c = [
-                (all_points[t[0]][0]
-                    + all_points[t[1]][0]
-                    + all_points[t[2]][0]
-                    + all_points[t[3]][0])
-                    / 4.0,
-                (all_points[t[0]][1]
-                    + all_points[t[1]][1]
-                    + all_points[t[2]][1]
-                    + all_points[t[3]][1])
-                    / 4.0,
-                (all_points[t[0]][2]
-                    + all_points[t[1]][2]
-                    + all_points[t[2]][2]
-                    + all_points[t[3]][2])
-                    / 4.0,
-            ];
-            if bvh.is_point_inside(&c) {
-                (4, tet_vol(t)) // 4 = wholly inside
-            } else {
-                (0, tet_vol(t)) // 0 = wholly outside
-            }
-        };
-        let rows: Vec<(u8, f64)> = if all_extracted.len() > 1_000 {
-            all_extracted.par_iter().map(|t| classify(&t)).collect()
-        } else {
-            all_extracted.iter().map(|t| classify(&t)).collect()
-        };
-        let mut n_in = 0usize;
-        let mut n_out = 0usize;
-        let mut n_straddle = 0usize;
-        let mut v_in = 0.0f64;
-        let mut v_out = 0.0f64;
-        let mut v_straddle = 0.0f64;
-        for (k, v) in &rows {
-            match k {
-                4 => {
-                    n_in += 1;
-                    v_in += v;
-                }
-                0 => {
-                    n_out += 1;
-                    v_out += v;
-                }
-                _ => {
-                    n_straddle += 1;
-                    v_straddle += v;
-                }
-            }
-        }
-        // n_straddle / v_straddle mean CUT tets specifically. PLANE COUNT per cut
-        // tet. The clip must cut a tet by the supporting plane of every boundary
-        // triangle overlapping it, and k distinct planes yield up to 2^k cells -
-        // so this distribution is what decides whether the clip is cheap or
-        // explosive.
-        //
-        // Planes are grouped by EXACT coplanarity (orient_3d == 0 against a
-        // reference triangle), not by comparing normals with a tolerance: two
-        // triangles of one flat CAD face are exactly coplanar here, and that is
-        // the case that keeps k small.
-        {
-            let tgrid = BoundaryTriGrid::new(&tri_data);
-            let coplanar =
-                |r: &([f64; 3], [f64; 3], [f64; 3]), t: &([f64; 3], [f64; 3], [f64; 3])| -> bool {
-                    predicates3d::orient_3d(r.0, r.1, r.2, t.0) == 0.0
-                        && predicates3d::orient_3d(r.0, r.1, r.2, t.1) == 0.0
-                        && predicates3d::orient_3d(r.0, r.1, r.2, t.2) == 0.0
-                };
-            let degenerate = |t: &([f64; 3], [f64; 3], [f64; 3])| -> bool {
-                let u = [t.1[0] - t.0[0], t.1[1] - t.0[1], t.1[2] - t.0[2]];
-                let v = [t.2[0] - t.0[0], t.2[1] - t.0[1], t.2[2] - t.0[2]];
-                let n = [
-                    u[1] * v[2] - u[2] * v[1],
-                    u[2] * v[0] - u[0] * v[2],
-                    u[0] * v[1] - u[1] * v[0],
-                ];
-                n[0] == 0.0 && n[1] == 0.0 && n[2] == 0.0
-            };
-            // Also SPLITS each cut tet for real, so the measurement is the actual
-            // cell count rather than the crude 2^k bound, and so the splitter's
-            // volume-conservation invariant is checked against real geometry
-            // instead of only the unit tests.
-            let planes_of = |t: &&[usize; 4]| -> (usize, usize, usize, usize, f64, usize) {
-                let tp = [
-                    all_points[t[0]],
-                    all_points[t[1]],
-                    all_points[t[2]],
-                    all_points[t[3]],
-                ];
-                let ov = tgrid.overlapping(&tri_data, &tp);
-                if ov.is_empty() {
-                    return (0, 0, 0, 0, 0.0, 0);
-                }
-                let mut reps: Vec<u32> = Vec::new();
-                for &ti in &ov {
-                    let t = tri_data[ti as usize];
-                    if degenerate(&t) {
-                        continue; // no plane to cut by; counted over the input below
-                    }
-                    if !reps.iter().any(|&r| coplanar(&tri_data[r as usize], &t)) {
-                        reps.push(ti);
-                    }
-                }
-                // Sequential split by each distinct plane. A plane only splits the
-                // cells it actually meets, which is why this lands far below 2^k.
-                let mut cells = vec![clip::ConvexCell::from_tet(&tp)];
-                let v_tet = tet_vol(t);
-                let mut n_rejected = 0usize;
-                for &pi in &reps {
-                    let tr = tri_data[pi as usize];
-                    let plane = [tr.0, tr.1, tr.2];
-                    let mut next = Vec::with_capacity(cells.len() * 2);
-                    for c in &cells {
-                        let (parts, rejected) = clip::split_conserving(c, &plane, 1e-9);
-                        if rejected {
-                            n_rejected += 1;
-                        }
-                        next.extend(parts);
-                    }
-                    cells = next;
-                    if cells.len() > 4096 {
-                        break; // measurement guard; reported via the max column
-                    }
-                }
-                // Classify and tetrahedralise the INSIDE cells, which is what the
-                // filter will actually emit - so the cost reported below is the
-                // real tet-count growth, not a proxy.
-                let mut emitted = 0usize;
-                let mut v_inside = 0.0f64;
-                for c in &cells {
-                    if bvh.is_point_inside(&c.centroid()) {
-                        let mut scratch: Vec<[usize; 4]> = Vec::new();
-                        c.tetrahedralise(0, &mut scratch);
-                        emitted += scratch.len();
-                        v_inside += c.volume();
-                    }
-                }
-                let _ = v_inside;
-                let v_cells: f64 = cells.iter().map(|c| c.volume()).sum();
-                let v_err = if v_tet > 0.0 {
-                    ((v_cells - v_tet) / v_tet).abs()
-                } else {
-                    0.0
-                };
-                (
-                    reps.len(),
-                    ov.len(),
-                    n_rejected,
-                    cells.len(),
-                    v_err,
-                    emitted,
-                )
-            };
-            let rows: Vec<(usize, usize, usize, usize, f64, usize)> = if all_extracted.len() > 1_000
-            {
-                all_extracted.par_iter().map(|t| planes_of(&t)).collect()
-            } else {
-                all_extracted.iter().map(|t| planes_of(&t)).collect()
-            };
-            let mut hist: std::collections::BTreeMap<usize, usize> =
-                std::collections::BTreeMap::new();
-            let mut max_tris = 0usize;
-            let mut n_rejections = 0usize;
-            let mut max_cells = 0usize;
-            let mut tot_emitted = 0usize;
-            let mut tot_cells = 0usize;
-            let mut worst_vol_err = 0.0f64;
-            for (k, m, rej, cells, verr, emit) in &rows {
-                if *m == 0 {
-                    continue; // not a cut tet
-                }
-                *hist.entry(*k).or_insert(0) += 1;
-                max_tris = max_tris.max(*m);
-                n_rejections += rej;
-                max_cells = max_cells.max(*cells);
-                tot_cells += cells;
-                tot_emitted += emit;
-                worst_vol_err = worst_vol_err.max(*verr);
-            }
-            let n_cut_here: usize = hist.values().sum();
-            let worst = hist.keys().last().copied().unwrap_or(0);
-            let cells_worst = if worst < 32 { 1u64 << worst } else { u64::MAX };
-            let summary: Vec<String> = hist.iter().map(|(k, n)| format!("k={k}:{n}")).collect();
-            let n_degen_input = tri_data.iter().filter(|t| degenerate(t)).count();
-            eprintln!(
-                "    [clip] planes per cut tet: {} | cut={n_cut_here} max-overlapping-tris={max_tris} split-rejections={n_rejections} degenerate-boundary-tris={n_degen_input}",
-                if summary.is_empty() {
-                    "none".to_string()
-                } else {
-                    summary.join(" ")
-                }
-            );
-            eprintln!("    [clip] worst k={worst} => crude 2^k bound {cells_worst} cells");
-            {
-                use std::sync::atomic::Ordering::Relaxed;
-                let tot = clip::CROSSING_TOTAL.load(Relaxed);
-                let mt = clip::CROSSING_MIN_T_E9.load(Relaxed);
-                eprintln!(
-                    "    [clip] crossings: {tot} | min(t,1-t): smallest={:.3e} under-1e-3={} under-1e-6={} under-1e-9={}",
-                    if mt == u64::MAX {
-                        f64::NAN
-                    } else {
-                        mt as f64 / 1e9
-                    },
-                    clip::CROSSING_NEAR[0].load(Relaxed),
-                    clip::CROSSING_NEAR[1].load(Relaxed),
-                    clip::CROSSING_NEAR[2].load(Relaxed),
-                );
-            }
-            eprintln!(
-                "    [clip] ACTUAL cells: max={max_cells} total={tot_cells} mean={:.1} per cut tet | inside cells -> {tot_emitted} tets (replacing {n_cut_here}) | worst split volume error={worst_vol_err:.3e}",
-                if n_cut_here > 0 {
-                    tot_cells as f64 / n_cut_here as f64
-                } else {
-                    0.0
-                }
-            );
-        }
-        let bvol = boundary_enclosed_volume(input.boundary_vertices, input.boundary_triangles);
-        let kept: f64 = tets.iter().map(tet_vol).sum();
-        let lo = v_in;
-        let hi = v_in + v_straddle;
-        eprintln!(
-            "    [clip] tets: {} total = {n_in} inside + {n_out} outside + {n_straddle} genuinely cut ({:.1}% need a clip) in {:.1}s",
-            all_extracted.len(),
-            100.0 * n_straddle as f64 / all_extracted.len().max(1) as f64,
-            t_audit.elapsed().as_secs_f64()
-        );
-        eprintln!("    [clip] volume: inside={v_in:.6} cut={v_straddle:.6} outside={v_out:.6}");
-        eprintln!(
-            "    [clip] boundary={bvol:.6} centroid-filter kept={kept:.6} (err {:+.3e})",
-            kept / bvol - 1.0
-        );
-        eprintln!(
-            "    [clip] clip bracket=[{lo:.6}, {hi:.6}] contains boundary: {} | interior share of cut = {:.4}",
-            bvol >= lo * (1.0 - 1e-9) && bvol <= hi * (1.0 + 1e-9),
-            if v_straddle > 0.0 {
-                (bvol - lo) / v_straddle
-            } else {
-                f64::NAN
-            }
-        );
-    }
-    // Zero-volume audit: count exactly/near-degenerate
-    // tets after each pipeline stage to localize WHO commits them.
-    let zv_audit = std::env::var("YAMM_ZEROVOL_AUDIT").is_ok();
-    let zv_count = |pts: &[[f64; 3]], ts: &[[usize; 4]], label: &str| {
-        if !zv_audit {
-            return;
-        }
-        let mut zero = 0usize;
-        let mut tiny = 0usize;
-        for t in ts {
-            let v = predicates3d::tet_volume(pts[t[0]], pts[t[1]], pts[t[2]], pts[t[3]]).abs();
-            if v == 0.0 {
-                zero += 1;
-            } else if v < 1e-12 {
-                tiny += 1;
-            }
-        }
-        // Coincident-vertex audit: count vertices whose exact
-        // coordinates duplicate an earlier vertex - combinatorially distinct
-        // points at identical positions break any index-based face matching
-        // downstream.
-        let mut seen: HashMap<[u64; 3], usize> = HashMap::default();
-        let mut dups = 0usize;
-        for p in pts {
-            let key = [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
-            *seen.entry(key).or_insert(0) += 1;
-        }
-        for n in seen.values() {
-            if *n > 1 {
-                dups += n - 1;
-            }
-        }
-        eprintln!(
-            "    [zv] {label}: {} tets, zero-vol={zero}, sub-1e-12={tiny}, dup-verts={dups}/{}",
-            ts.len(),
-            pts.len()
-        );
-    };
-    zv_count(&all_points, &all_extracted, "post-extract (raw)");
-    zv_count(&all_points, &tets, "post-filter");
 
     // Step 4a: Recover boundary-adjacent tets for hollow geometries.
     // Detect if geometry is hollow: check if any extracted tet has all vertices
@@ -1880,7 +1231,6 @@ fn mesh_volume_delaunay(
 
             let n_recovered = recovered_tets.len();
             tets.extend_from_slice(&recovered_tets);
-            zv_count(&all_points, &tets, "post-hollow-recovery");
             crate::progress!(
                 "    [vol] boundary recovery: +{} tets in {:.1}s (parallel)",
                 n_recovered,
@@ -1904,7 +1254,6 @@ fn mesh_volume_delaunay(
 
     if recovery_stats.faces_recovered > 0 {
         remove_overlapping_tets(&all_points, &mut tets);
-        zv_count(&all_points, &tets, "post-overlap");
     }
 
     // Step 6: Fix any inverted tets by swapping vertices
@@ -1926,7 +1275,7 @@ fn mesh_volume_delaunay(
     // The legacy centroid filter drops tets straddling thin/curved boundaries
     // (the Pipe / ThinWalledCylinder under-fill) and cannot represent exact
     // interiors. Compare its tet-sum volume to the (nesting-aware) boundary-
-    // enclosed volume; if they disagree beyond `CONFORMING_TRIGGER_DEFAULT`, or a
+    // enclosed volume; if they disagree beyond `CONFORMING_TRIGGER`, or a
     // boundary triangle is not a tet face, the filter is wrong HERE, so
     // attempt the exact conforming carve. The carve self-validates (carved
     // volume == boundary volume) and falls back to this legacy mesh on any
@@ -1937,10 +1286,8 @@ fn mesh_volume_delaunay(
     // the recovery (e.g. fine curved CAD, where conforming succeeds). The
     // threshold is a TRIGGER, not a tolerance: below it we keep the legacy
     // mesh (status quo - the volume tests assert 3%); above it we try to do
-    // better. Escape hatch: YAMM_NO_CONFORMING. (YAMM_CONFORMING forces the
-    // attempt unconditionally up front; if that already failed, do not burn a
-    // second identical attempt here.)
-    if std::env::var("YAMM_NO_CONFORMING").is_err() && std::env::var("YAMM_CONFORMING").is_err() {
+    // better.
+    {
         let legacy_vol: f64 = tets
             .iter()
             .map(|t| {
@@ -1954,12 +1301,8 @@ fn mesh_volume_delaunay(
             })
             .sum();
         let bvol = boundary_enclosed_volume(input.boundary_vertices, input.boundary_triangles);
-        let trig: f64 = std::env::var("YAMM_CONFORMING_TRIGGER")
-            .ok()
-            .and_then(|s| s.parse::<f64>().ok())
-            .unwrap_or(CONFORMING_TRIGGER_DEFAULT);
         let missing = boundary_faces_missing(&tets, input.boundary_triangles);
-        if bvol > 0.0 && ((legacy_vol - bvol).abs() > bvol * trig || missing > 0) {
+        if bvol > 0.0 && ((legacy_vol - bvol).abs() > bvol * CONFORMING_TRIGGER || missing > 0) {
             crate::progress!(
                 "  [vol] legacy tet-sum {:.4} vs boundary {:.4} ({:+.2}%), {missing} boundary triangles not tet faces - attempting conforming carve",
                 legacy_vol,
@@ -1973,7 +1316,7 @@ fn mesh_volume_delaunay(
         }
     }
 
-    // ── CLIP FILTER (DEFAULT ON, escape hatch YAMM_NO_CLIP_FILTER) ──
+    // ── CLIP FILTER ──
     // Runs only AFTER the conforming carve has declined, i.e. it is the FALLBACK
     // rather than the mechanism.
     //
@@ -1997,17 +1340,13 @@ fn mesh_volume_delaunay(
     // centroid is inside, and tetrahedralise those. The boundary inside the tet
     // is a subset of those planes, so each resulting cell is wholly inside or
     // wholly outside and one centroid test settles it (see volume/clip.rs).
-    // Default ON. Without it the mesher ships meshes that do not fill their own
+    // Without it the mesher ships meshes that do not fill their own
     // boundary - BlanketModule's solid 1 is missing 5.4% of itself, silently, so
     // anything normalised over that mesh is out by the same amount. Trading that
     // for a worse quality tail (the smallest tets get smaller; the sliver
     // POPULATION is unchanged) is the right way round: the fill error is a
     // physics error, slivers are a robustness risk.
-    //
-    // YAMM_NO_CLIP_FILTER reverts to the wholesale keep/drop decision, matching
-    // YAMM_NO_CONFORMING and YAMM_NO_COPL_REGION, so a user hitting sliver trouble
-    // has a way out without a rebuild.
-    if std::env::var("YAMM_NO_CLIP_FILTER").is_err() {
+    {
         let t_clip = Instant::now();
         let grid = BoundaryTriGrid::new(&tri_data);
         let coplanar =
@@ -2173,7 +1512,7 @@ fn mesh_volume_delaunay(
         for p in pin.iter_mut().skip(n_boundary + n_interior_before_clip) {
             *p = true;
         }
-        clip_pinned = Some(pin);
+        clip_pinned = pin;
         tets = new_tets;
     }
 
@@ -2184,7 +1523,6 @@ fn mesh_volume_delaunay(
 
     let t_step = Instant::now();
     // Step 7: Local mesh improvement
-    zv_count(&all_points, &tets, "pre-improve");
     mesh_improve::improve_mesh(
         &mut all_points,
         &mut tets,
@@ -2193,9 +1531,8 @@ fn mesh_volume_delaunay(
         input.boundary_triangles,
         input.target_edge_length,
         10,
-        clip_pinned.as_deref(),
+        Some(&clip_pinned),
     );
-    zv_count(&all_points, &tets, "post-improve");
     drop_degenerate_tets(&all_points, &mut tets, "delaunay");
 
     let t6 = t_step.elapsed();
@@ -2491,8 +1828,72 @@ fn point_in_tet(p: &[f64; 3], tet: &[usize; 4], vertices: &[[f64; 3]]) -> bool {
 // ----------------------------- Tests -----------------------------
 
 #[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../tests/common/mod.rs"]
+mod common;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The conforming carve emits positively oriented tets (see
+    /// `tests/tet_orientation.rs` for why that matters). `mesh_volume` only
+    /// carves the solids its filter gets wrong, so the carve is called here.
+    #[test]
+    fn conforming_carve_tets_are_positively_oriented() {
+        let (cube, sphere, cylinder) = (
+            common::cube(5.0),
+            common::icosphere(5.0, 2),
+            common::cylinder(1.0, 4.0, 24),
+        );
+        for (case, (v, t), target) in [
+            ("conforming cube s=5 tel=1.5", cube, 1.5),
+            ("conforming sphere r=5 tel=1.5", sphere, 1.5),
+            ("conforming cylinder r=1 h=4 tel=0.5", cylinder, 0.5),
+        ] {
+            let mut points = v.clone();
+            points.extend(bcc::generate_bcc_interior_points(
+                &v,
+                &t,
+                target,
+                BCC_CLEARANCE,
+            ));
+            let input = VolumeInputRef {
+                boundary_vertices: &v,
+                boundary_triangles: &t,
+                target_edge_length: target,
+            };
+            let mut note = None;
+            let out = mesh_volume_conforming(&input, &points, v.len(), &mut note)
+                .unwrap_or_else(|| panic!("{case}: {note:?}"));
+            common::assert_output_positively_oriented(case, &v, &out);
+        }
+    }
+
+    /// A target length far too fine for the solid is refused at once, and the
+    /// shortest length the error names is one the limit accepts.
+    #[test]
+    fn an_infeasible_target_is_refused_with_one_that_is_accepted() {
+        let (boundary_vertices, boundary_triangles) = common::cube(1000.0);
+        let input = VolumeInput {
+            boundary_vertices,
+            boundary_triangles,
+            target_edge_length: 0.1,
+        };
+        let error = mesh_volume(&input).unwrap_err().to_string();
+        let least: f64 = error
+            .split("at least ")
+            .nth(1)
+            .and_then(|s| s.split(',').next())
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_else(|| panic!("{error}"));
+        let h = least * 2.0 / 3.0_f64.sqrt();
+        let points = 2.0 * 1000.0_f64.powi(3) / h.powi(3);
+        assert!(
+            (0.99..=1.0).contains(&(points / MAX_INTERIOR_POINTS)),
+            "{error}"
+        );
+    }
 
     #[test]
     fn interior_extraction_preserves_suffix_and_bounds_capacity() {
