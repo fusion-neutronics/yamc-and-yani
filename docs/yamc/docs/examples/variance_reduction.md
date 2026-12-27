@@ -8,7 +8,7 @@ absorbing material, and weight windows, which split particles as they go deeper
 and roulette them where they are not needed.
 
 Every section below is a complete problem, run once without variance reduction
-and once with it, for the same wall-clock time. The timings are from 2 CPU
+and once with it, for the same wall-clock time. The timings are from 4 CPU
 cores. A machine with more cores finishes each run sooner, but the comparison
 between the two runs comes out the same.
 
@@ -68,12 +68,12 @@ for name, blanket_model in [("analog", analog_blanket), ("survival biasing", bia
 Each run stops as soon as the TBR is known to 0.05%:
 
 ```text
-analog: TBR 0.8970 +/- 0.0004 after 5,003,260 neutrons in 40 s
-survival biasing: TBR 0.8968 +/- 0.0004 after 2,103,260 neutrons in 23 s
+analog: TBR 0.8970 +/- 0.0004 after 5,003,260 neutrons in 16 s
+survival biasing: TBR 0.8968 +/- 0.0004 after 2,103,260 neutrons in 8 s
 ```
 
 The biased run gets to the same precision with less than half the neutrons,
-in 23 seconds rather than 40: each history takes longer, as it no longer ends
+in 8 seconds rather than 16: each history takes longer, as it no longer ends
 at the first absorption, but scores more. The two TBRs agree within their
 errors. ``SurvivalBiasing()`` needs no arguments; its roulette settings are the
 usual defaults.
@@ -134,11 +134,14 @@ wall is about six voxels thick.
 ``generate_weight_windows`` makes the windows on the tally's mesh. It runs
 two short passes with every density reduced, and each pass stops once the flux
 it scores has converged, so there is no particle count to choose. The
-reduction is chosen from the shield's optical depth.
+reduction is chosen from the shield's optical depth. ``energy_bins=None`` asks
+for one energy group, enough for a map of the total flux: it took 14 minutes to
+generate here, against 74 for the default, which chooses its own groups and
+adds a pass at full density.
 
 ```python
 start = time.perf_counter()
-windows = model.generate_weight_windows(yamc.WeightWindowGeneratorDeGVR(mesh=mesh))
+windows = model.generate_weight_windows(yamc.WeightWindowGeneratorDeGVR(mesh=mesh, energy_bins=None))
 generation_time = time.perf_counter() - start
 ```
 
@@ -147,17 +150,17 @@ DeGVR auto density_reduction: N = 5.00 (estimated optical depth tau = 33.38)
 ```
 
 The shield is 33 mean free paths thick for a 14 MeV neutron, so the passes ran
-with every density divided by 5 and then by 2.5. They took 27 minutes:
-7 minutes for 9.5 million histories in the first pass and 20 for 2.1 million in
-the second, which already runs with windows and follows each neutron's split
-copies through the concrete. ``windows.generation`` gives these numbers, and
+with every density divided by 5 and then by 2.5. The first took
+3 minutes for 9.5 million histories and the second 9 minutes for 1.8 million, as
+it already runs with windows and follows each neutron's split copies through the
+concrete; short trial runs took the rest. ``windows.generation`` gives these numbers, and
 both passes stopped on ``convergence_targets``, which means the windows were
 built from a converged flux.
 
 ### Running with the windows, and without
 
 The production run gets the windows and 15 minutes. The analog run gets the
-same 15 minutes plus the 27 the windows took to make, so both cost the same
+same 15 minutes plus the 14 the windows took to make, so both cost the same
 time:
 
 ```python
@@ -168,9 +171,9 @@ ww = ww_model.simulate_transport(max_runtime=(15, "min"))
 analog = model.simulate_transport(max_runtime=generation_time + ww.elapsed)
 ```
 
-In its 42 minutes the analog run follows 64 million neutrons. The run with
-windows follows 0.8 million source neutrons in its 15 minutes, which split into
-59 million particles on their way through the wall.
+In its 29 minutes the analog run follows 103 million neutrons. The run with
+windows follows 1.7 million source neutrons in its 15 minutes, which split into
+154 million particles on their way through the wall.
 
 ### Results
 
@@ -218,7 +221,8 @@ plot_slice(runs, geometry, "neutron flux [cm per source neutron]", "bioshield_fl
 ![Neutron flux and its relative error, analog and with weight windows](variance_reduction/bioshield_flux_maps.png)
 
 The analog run gets most of the way into the wall, but its outer part is
-reached only a few times, with errors near 100%, and almost nothing gets out. With the windows every voxel scores, through the wall and in the air
+reached only a few times, with errors near 100%, and almost nothing
+gets out. With the windows every voxel scores, through the wall and in the air
 outside it. The same along a line through the wall, just above the midplane:
 
 ```python
@@ -247,7 +251,7 @@ fig.savefig("bioshield_flux_profile.png", dpi=100)
 ![Neutron flux along a line through the wall](variance_reduction/bioshield_flux_profile.png)
 
 The flux falls by seven orders of magnitude across the 2 m of concrete. In the
-air outside it the windows put about 20% error on each voxel. To count it over
+air outside it the windows put about 10% error on each voxel. To count it over
 every voxel beyond the shield:
 
 ```python
@@ -265,8 +269,8 @@ for title, result in runs.items():
 ```
 
 ```text
-Analog: 2% of the voxels beyond the shield scored, median relative error 1.00
-Weight windows: 100% of the voxels beyond the shield scored, median relative error 0.19
+Analog: 3% of the voxels beyond the shield scored, median relative error 1.00
+Weight windows: 100% of the voxels beyond the shield scored, median relative error 0.10
 ```
 
 Windows change how many particles go where, not the answer. Where both runs
@@ -279,7 +283,7 @@ print(f"{both.sum()} voxels, median ratio {np.median(w[both] / a[both]):.4f}")
 ```
 
 ```text
-10784 voxels, median ratio 0.9999
+13402 voxels, median ratio 0.9996
 ```
 
 ### What the windows did
@@ -289,18 +293,20 @@ print(ww.weight_window_stats)
 ```
 
 ```text
-{'histories': 798613, 'particles': 58833548, 'max_particles_per_history': 10006,
- 'checks': 1801817301, 'no_window': 0, 'split_events': 22775378,
- 'split_copies': 58007786, 'max_split_copies_per_history': 10000,
- 'splits_capped_at_max_split': 473712, 'split_budget': 10000,
- 'histories_at_split_budget': 263, 'splits_cut_short': 1632660,
- 'roulette_kills': 32447747, 'roulette_survivals': 7294919,
- 'weight_floor_roulettes': 0, 'weight_floor_kills': 0}
+{'histories': 1692931, 'particles': 154364363, 'max_particles_per_history': 69550,
+ 'checks': 3145722601, 'crossing_checks': 41755644, 'no_window': 0,
+ 'split_events': 53810383, 'split_copies': 152570612,
+ 'max_split_copies_per_history': 69549, 'splits_capped_at_max_split': 2281604,
+ 'split_copies_into_void': 0, 'split_budget': 10000,
+ 'histories_at_split_budget': 464, 'splits_cut_short': 1069432,
+ 'roulette_kills': 48223555, 'roulette_survivals': 11107586,
+ 'weight_floor_roulettes': 0, 'weight_floor_kills': 0,
+ 'coverage': {'neutron': {'fraction': 1.0, 'short_on': []}}}
 ```
 
-Every collision found a window (``no_window`` is 0), and 263 of 0.8 million
+Every check found a window (``no_window`` is 0), and 464 of 1.7 million
 histories, 0.03%, reached the split budget, well below the 5% at which the run
-warns. About 2% of splits wanted more than ``max_split`` copies: neighbouring
+warns. About 4% of splits wanted more than ``max_split`` copies: neighbouring
 voxels whose windows differ by more than a factor of 10, as the flux does across
 35 cm of concrete. A finer mesh would bring that down, at the cost of a longer
 generation. [Judging windows](../weight_windows.md#judging-windows) goes
@@ -348,8 +354,8 @@ flask = yamc.Model(geometry=flask_geometry, source=co60, tallies=[photon_flux])
 ```
 
 The flask wall is 22 mean free paths thick for these photons. The windows are
-for photons, so the generator is told so, and each pass is capped at 30
-minutes:
+for photons, so the generator is told so, and the whole generation is capped at
+30 minutes. This one keeps the default energy groups:
 
 ```python
 start = time.perf_counter()
@@ -372,32 +378,13 @@ plot_slice(
 
 ![Photon flux around the flask and its relative error, analog and with weight windows](variance_reduction/flask_flux_maps.png)
 
-The analog run gets through the lead only a few times in 50 minutes and
-reaches 3% of the room. With the windows every voxel of the room scores, but
-with a median relative error of 0.59, and the error map shows straight streaks
-running out from the flask.
+The generation took 25 minutes, so the analog run got 35. In that time it
+follows 680 million photons and still reaches only 16% of the room's voxels, most
+of them once. After 10 minutes with the windows every voxel of the room scores,
+with a median relative error of 0.03.
 
-The generation shows why. Uncapped, on the same flask in a larger room with
-10 cm voxels, the second pass had not converged after 1 h 45 min. Here it stopped at a ``bin_relative_error`` of
-0.59 against the 0.1 it aims for, after 1.1 million histories that made 436
-million particles:
-
-```python
-g = photon_windows.generation
-print(g["asymptotic"]["stop_reason"], g["asymptotic"]["bin_relative_error"])
-s = g["asymptotic"]["weight_window_stats"]
-print(s["particles"], s["checks"], s["splits_capped_at_max_split"] / s["split_events"])
-```
-
-```text
-max_runtime 0.594
-435563589 134907463 0.14
-```
-
-A window acts only where a particle collides. In lead the windows fall by more
-than ``max_split`` from one 4 cm voxel to the next, so 14% of splits are cut
-short and photons leave the lead heavier than the windows outside it. Outside
-is air, where a photon almost never collides, so nothing splits it: each
-heavy photon crosses the room as one track, and those tracks are the streaks.
-The neutrons in the bioshield had the same air outside but left the concrete
-much closer to their windows, after many collisions per voxel.
+A photon almost never collides in the air around the flask, so windows that acted
+only at collisions would let each heavy photon that leaves it cross the room as
+one track. The windows are also checked as a photon enters a new voxel, which
+splits it on the way
+([Where windows are checked](../weight_windows.md#where-windows-are-checked)).
