@@ -14,12 +14,13 @@
 use super::dispatch::sample_inelastic_angle;
 use super::urr_perturb;
 use super::{
-    accumulate_collision_tallies, accumulate_surface_tallies, accumulate_tallies, BOUNDARY_VACUUM,
-    CHI_SLAB_CHANNEL_XS_BASE, CHI_SLAB_DELAYED_ROW, CHI_SLAB_META_COLS, CHI_SLAB_N_CHANNELS,
-    CHI_SLAB_PROMPT_ROW, COARSE_META_COLS, COL_COARSE_GRID_OFFSET, COL_COARSE_MT_BASE,
-    COL_COARSE_N, COL_FINE_GRID_OFFSET, COL_FINE_N, COL_FINE_NUC_BASE, COL_PERMT_I_START,
-    COL_PERMT_N_STORED, COL_PERMT_VALUE_OFFSET, FINE_META_COLS, FISSION_WEIGHT_CAP, NUC_YIELD_BETA,
-    NUC_YIELD_COLS, NUC_YIELD_NU_BAR, PERMT_META_COLS, REGION_CROSS_EPS,
+    accumulate_collision_tallies, accumulate_surface_tallies, accumulate_tallies, TransportInputs,
+    BOUNDARY_VACUUM, CHI_SLAB_CHANNEL_XS_BASE, CHI_SLAB_DELAYED_ROW, CHI_SLAB_META_COLS,
+    CHI_SLAB_N_CHANNELS, CHI_SLAB_PROMPT_ROW, COARSE_META_COLS, COL_COARSE_GRID_OFFSET,
+    COL_COARSE_MT_BASE, COL_COARSE_N, COL_FINE_GRID_OFFSET, COL_FINE_N, COL_FINE_NUC_BASE,
+    COL_PERMT_I_START, COL_PERMT_N_STORED, COL_PERMT_VALUE_OFFSET, FINE_META_COLS,
+    FISSION_WEIGHT_CAP, NUC_PARTIAL_COLS, NUC_YIELD_BETA, NUC_YIELD_COLS, NUC_YIELD_NU_BAR,
+    PERMT_META_COLS, REGION_CROSS_EPS,
 };
 use crate::common::geometry::bvh_cell_finding::bvh_find_cell_at_point;
 use crate::common::geometry::bvh_cell_finding::CELL_NOT_FOUND;
@@ -30,10 +31,11 @@ use crate::common::pcg32::pcg_out;
 use crate::common::rng::{expand_seed, secondary_seed, PCG_INCR, PCG_MULT};
 use crate::common::tallies::TalliesPack;
 use crate::neutron::variance_reduction::{
-    next_window_stop, window_action, WindowAction, WindowCheck, VR_WW_ON,
+    next_window_stop, window_action, VarianceReductionInputs, WindowAction, WindowCheck, VR_WW_ON,
 };
 use crate::neutron::xs::{
     EOUT_KIND_CONTINUOUS_TABULAR, EOUT_KIND_EVAPORATION, EOUT_KIND_MAXWELL, MT_INELASTIC_COUNT,
+    URR_META_COLS, URR_XS_COLS,
 };
 use yamc_geo::birth::birth_step;
 
@@ -106,409 +108,86 @@ pub const PEND_SLOTS: usize = 4;
 /// [`PEND_SLOTS`] as the `u32` the kernel's counter is typed as.
 pub const PEND_SLOTS_U32: u32 = PEND_SLOTS as u32;
 
-/// All immutable buffers and scalars the per-particle transport
-/// function reads. Built once per launch by the driver and passed
-/// by reference into [`transport_one_particle`]. The fields mirror
-/// the slice arguments of the public `run_multi_cell_transport_cpu`
-/// function one-for-one -- see those docs for the meaning of each
-/// buffer.
-#[allow(missing_docs)]
-pub(super) struct TransportInputs<'a> {
-    /// Drain order of the in-thread (n,xn) queue. `Fifo` on every production
-    /// path (the kernel's order); see [`PendDrain`].
-    pub pend_drain: PendDrain,
-    // Particle inputs
-    pub seeds: &'a [u32],
-    pub energies: &'a [f64],
-    pub positions: &'a [f64],
-    pub directions: &'a [f64],
-    /// Per-particle starting weight.
-    pub weights: &'a [f64],
-    // CSG geometry
-    pub cell_aabbs: &'a [f64],
-    pub cell_to_material: &'a [u32],
-    pub surface_types: &'a [u32],
-    pub surface_params: &'a [f64],
-    pub surface_boundaries: &'a [u32],
-    // Flat per-cell CSG region program (point-in-region cell finding).
-    pub region_program: &'a [u32],
-    // Pre-built BVH (built once outside the per-particle loop)
+/// What one run of the twin adds to its [`TransportInputs`].
+pub(super) struct TwinRun<'a> {
+    pub inputs: &'a TransportInputs,
     pub bvh_aabbs: &'a [f64],
     pub bvh_meta: &'a [u32],
     pub bvh_prims: &'a [u32],
     pub bvh_unb: &'a [u32],
-    // Energy grid + macro XS
-    pub log_energy_grid: &'a [f64],
-    /// Concatenated per-material COARSE grids backing the per-MT inelastic
-    /// buffers: each material owns its coarse grid, described by
-    /// `coarse_meta`. Bit-twin of the kernel.
-    pub coarse_log_energy_grid: &'a [f64],
-    /// Packed `[n_materials × COARSE_META_COLS]` per-material coarse-grid
-    /// descriptor: base into `coarse_log_energy_grid`, coarse
-    /// length, and per-MT-buffer first-slab base. Bit-twin of the kernel's
-    /// `coarse_meta` binding.
-    pub coarse_meta: &'a [u32],
-    /// Concatenated per-material FINE grids backing the resonance-critical
-    /// aggregate macro XS + the nuc buffers; each material owns its
-    /// fine grid, described by `fine_meta`. Distinct from the GLOBAL
-    /// `log_energy_grid` (retained for the score lookup). Bit-twin of the kernel.
-    pub fine_log_energy_grid: &'a [f64],
-    /// Packed `[n_materials × FINE_META_COLS]` per-material fine-grid descriptor:
-    /// base into `fine_log_energy_grid` (== aggregate-XS row base),
-    /// fine length, and first-slab element base into `nuc_macro_total`. Bit-twin
-    /// of the kernel's `fine_meta` binding.
-    pub fine_meta: &'a [u32],
-    pub xs_elastic_per_material: &'a [f64],
-    pub xs_absorption_per_material: &'a [f64],
-    pub xs_inelastic_per_material: &'a [f64],
-    pub xs_fission_per_material: &'a [f64],
-    pub nu_bar_per_material: &'a [f64],
-    /// Delayed-neutron fraction `beta(E) = nu_d(E) / nu_t(E)`, same flat
-    /// `[n_materials x fine_n]` shape and indexing as `nu_bar_per_material`.
-    /// Bit-twin of the kernel's `beta_delayed_per_material`.
-    pub beta_delayed_per_material: &'a [f64],
-    pub target_mass_per_material: &'a [f64],
-    pub temperature_k_per_material: &'a [f64],
-    // Per-collision nuclide selection. See `NuclideSelectInputs`.
-    pub nuc_macro_total: &'a [f64],
-    pub nuc_awr: &'a [f64],
-    pub mat_nuclide_meta: &'a [u32],
-    // Per-(slab, energy) reaction partials, density-weighted, packed
-    // `[n_slab x n_grid x NUC_PARTIAL_COLS]`. See
-    // `NuclideSelectInputs::nuc_partial_xs`.
-    pub nuc_partial_xs: &'a [f64],
-    /// Each slab's thermal scattering table, flat; see
-    /// `crate::neutron::thermal_inputs`.
-    pub sab_u32: &'a [u32],
-    pub sab_f64: &'a [f64],
-    pub sab_mu: &'a [f32],
-    // Per-slab fission chi row table and per-channel fission cross sections.
-    // See `NuclideSelectInputs::chi_slab_meta`
-    // and `NuclideSelectInputs::fission_channel_xs`.
-    pub chi_slab_meta: &'a [u32],
-    pub fission_channel_xs: &'a [f64],
-    // Per-(slab, fine energy) fission yield pairs.
-    // See `NuclideSelectInputs::nuc_fission_yield`.
-    pub nuc_fission_yield: &'a [f64],
-    // Fission outgoing energy
-    pub fission_a_per_material: &'a [f64],
-    pub fission_b_per_material: &'a [f64],
-    // Fission chi ROWS: one prompt row per (nuclide slab, fission channel) plus
-    // one delayed row per slab, laid out by `chi_slab_meta`. Every buffer below
-    // is indexed by chi row, not by material.
-    pub fission_eout_kind_per_material: &'a [u32],
-    pub fission_eout_n_energies_per_material: &'a [u32],
-    // Tight CSR: `fission_eout_ae_offset` is the per-chi-row
-    // global ae-row base; `fission_eout_x_offset` the per-ae-row global
-    // (x, cdf)-point base.
-    pub fission_eout_ae_offset: &'a [u32],
-    pub fission_eout_energy_grid_per_material: &'a [f64],
-    pub fission_eout_n_x_per_material: &'a [u32],
-    pub fission_eout_x_offset: &'a [u32],
-    pub fission_eout_x_per_material: &'a [f64],
-    pub fission_eout_cdf_per_material: &'a [f64],
-    // PDF alongside the CDF (same shape as `fission_eout_x`) plus the
-    // per-ae-row interpolation code (0 histogram, 1 lin-lin) for the
-    // interp-aware fission E_out inversion.
-    pub fission_eout_p_per_material: &'a [f64],
-    pub fission_eout_interp_per_material: &'a [u32],
-    // Per-MT inelastic (SPARSE). `permt_meta` is `[n_slab ×
-    // MT_INELASTIC_COUNT × PERMT_META_COLS]`; the two value buffers hold each
-    // (slab, MT slot)'s nonzero coarse-grid range tight, sharing the meta row.
-    pub xs_inelastic_per_mt_sparse: &'a [f64],
-    pub q_inelastic_per_mt: &'a [f64],
-    pub yield_per_mt_sparse: &'a [f64],
-    pub permt_meta: &'a [u32],
-    pub scatter_in_cm_per_mt: &'a [u32],
-    // Inelastic angle distribution (per (mat, MT slot))
-    pub angle_n_energies: &'a [u32],
-    pub angle_ae_offset: &'a [u32],
-    pub angle_energy_grid: &'a [f64],
-    pub angle_n_mu: &'a [u32],
-    pub angle_mu_offset: &'a [u32],
-    pub angle_mu: &'a [f64],
-    pub angle_cdf: &'a [f64],
-    pub angle_pdf: &'a [f64],
-    pub angle_interp: &'a [u32],
-    // Outgoing-energy (uncorrelated tabular). Tight CSR:
-    // `eout_ae_offset` is the per-(slab,MT) global ae-row base;
-    // `eout_x_offset` the per-ae-row global x-point base.
-    pub eout_kind: &'a [u32],
-    pub eout_n_energies: &'a [u32],
-    pub eout_ae_offset: &'a [u32],
-    pub eout_energy_grid: &'a [f64],
-    pub eout_n_x: &'a [u32],
-    pub eout_x_offset: &'a [u32],
-    pub eout_x: &'a [f64],
-    pub eout_cdf: &'a [f64],
-    pub eout_histogram_interp: &'a [u32],
-    pub eout_p: &'a [f64],
-    pub eout_interp: &'a [u32],
-    pub eout_n_discrete: &'a [u32],
-    // Correlated angle-energy
-    // Correlated angle-energy (tight CSR): `corr_ae_offset` is the
-    // per-(slab,MT) global ae-row base; `corr_x_offset` the per-ae-row global
-    // x-point base; `corr_mu_offset` the per-x-point global mu-point base.
-    pub corr_n_energies: &'a [u32],
-    /// Per-MT count of equally-weighted correlated components.
-    /// `>= 2` triggers a per-collision component pick in dispatch.
-    pub corr_n_components: &'a [u32],
-    pub corr_ae_offset: &'a [u32],
-    pub corr_energy_grid: &'a [f64],
-    pub corr_n_x: &'a [u32],
-    pub corr_x_offset: &'a [u32],
-    pub corr_x: &'a [f64],
-    pub corr_cdf: &'a [f64],
-    pub corr_p: &'a [f64],
-    pub corr_interp: &'a [u32],
-    pub corr_n_discrete: &'a [u32],
-    pub corr_n_mu: &'a [u32],
-    pub corr_mu_offset: &'a [u32],
-    pub corr_mu: &'a [f64],
-    pub corr_mu_cdf: &'a [f64],
-    pub corr_mu_pdf: &'a [f64],
-    pub corr_mu_interp: &'a [u32],
-    // Elastic angle distribution
-    pub elastic_angle_n_energies: &'a [u32],
-    pub elastic_angle_ae_offset: &'a [u32],
-    pub elastic_angle_energy_grid: &'a [f64],
-    pub elastic_angle_n_mu: &'a [u32],
-    pub elastic_angle_mu_offset: &'a [u32],
-    pub elastic_angle_mu: &'a [f64],
-    pub elastic_angle_cdf: &'a [f64],
-    pub elastic_angle_pdf: &'a [f64],
-    pub elastic_angle_interp: &'a [u32],
-    // Kalbach-Mann
-    pub km_n_energies: &'a [u32],
-    /// Tight CSR: `km_ae_offset` is the per-(slab,MT) global
-    /// ae-row base; `km_x_offset` the per-ae-row global x-point base.
-    pub km_ae_offset: &'a [u32],
-    pub km_energy_grid: &'a [f64],
-    pub km_interp: &'a [u32],
-    pub km_n_discrete: &'a [u32],
-    pub km_n_x: &'a [u32],
-    pub km_x_offset: &'a [u32],
-    pub km_x: &'a [f64],
-    pub km_p: &'a [f64],
-    pub km_c: &'a [f64],
-    pub km_r: &'a [f64],
-    pub km_a: &'a [f64],
-    // Evaporation
-    pub evap_n_energies: &'a [u32],
-    pub evap_n_components: &'a [u32],
-    /// Tight CSR: `evap_ae_offset` is the per-(slab,MT) global
-    /// E_in-row base into `evap_energy_grid` / `evap_u`; `evap_theta_offset`
-    /// the per-(slab,MT) base into the component-major `evap_theta`.
-    pub evap_ae_offset: &'a [u32],
-    pub evap_theta_offset: &'a [u32],
-    pub evap_energy_grid: &'a [f64],
-    pub evap_theta: &'a [f64],
-    pub evap_u: &'a [f64],
-    // N-body phase-space
-    pub nbps_n_bodies: &'a [u32],
-    pub nbps_total_mass: &'a [f64],
-    // Maxwell
-    pub maxwell_n_energies: &'a [u32],
-    /// Tight CSR: per-(slab,MT) global E_in-row base into
-    /// `maxwell_energy_grid` / `maxwell_theta`.
-    pub maxwell_ae_offset: &'a [u32],
-    pub maxwell_energy_grid: &'a [f64],
-    pub maxwell_theta: &'a [f64],
-    pub maxwell_u: &'a [f64],
-    // Watt
-    pub watt_n_energies: &'a [u32],
-    /// Tight CSR: per-(slab,MT) global E_in-row base into
-    /// `watt_energy_grid` / `watt_a` / `watt_b`.
-    pub watt_ae_offset: &'a [u32],
-    pub watt_energy_grid: &'a [f64],
-    pub watt_a: &'a [f64],
-    pub watt_b: &'a [f64],
-    pub watt_u: &'a [f64],
-    // Tallies
+    /// Per-cell surface lists (see `cell_surfaces`): the boundary step
+    /// solves only the current cell's surfaces, as the kernel does.
+    pub cell_surfaces: &'a [u32],
+    pub n_cells: usize,
+    pub n_grid: usize,
+    pub n_score_mts: usize,
     pub tallies: &'a TalliesPack,
     /// Padded SCORE_PER_MT lookup buffer -- the driver pads to a
     /// single zero slot when `xs_score_per_mt` was empty so the
     /// indexing math here stays valid.
     pub xs_score_per_mt_slice: &'a [f64],
-    pub n_score_mts: usize,
-    // Pre-cached derived sizes (computed once in the driver)
-    pub n_cells: usize,
-    /// Per-cell surface lists (see `cell_surfaces`): the boundary step
-    /// solves only the current cell's surfaces, as the kernel does.
-    pub cell_surfaces: &'a [u32],
-    pub n_grid: usize,
     pub max_steps: u32,
-    /// Survival biasing (implicit capture + weight-cutoff roulette) enable
-    /// flag, mirroring the kernel's `vr_params[0] != 0.0` gate. When
-    /// `false` the reaction-selection block is byte-identical to the analog
-    /// twin and no roulette draw fires.
-    pub survival_enabled: bool,
-    /// Weight-cutoff roulette trigger (kernel `vr_params[1]`). Only
-    /// read when `survival_enabled`.
-    pub weight_cutoff: f64,
-    /// Roulette survivor weight (kernel `vr_params[2]`). Only read
-    /// when `survival_enabled`.
-    pub weight_survive: f64,
-    /// The kernel's whole `vr_params` buffer, for the weight windows it
-    /// carries after `[3]` (see `neutron::variance_reduction`).
-    pub vr_params: &'a [f64],
+    /// Drain order of the in-thread (n,xn) queue; `Lifo` is the kernel's.
+    pub pend_drain: PendDrain,
+    /// Survival biasing and weight windows, as the kernel's `vr_params` buffer.
+    pub vr: &'a VarianceReductionInputs,
     /// Device-fission-bank gate, mirroring the kernel's
-    /// `fission_bank_enabled[0] == 1`. When `false` the fission branch keeps
-    /// the legacy `weight *= nu_bar` + `FISSION_WEIGHT_CAP` terminator; when
-    /// `true` it stochastically rounds nu_bar to N, continues progeny 0 in the
-    /// current walk, and advances the RNG for the N-1 progeny the kernel banks.
-    /// The CPU mirror tracks one particle (it has no bank), so it advances the
-    /// same RNG stream for the continuing walk but does not retain the banked
-    /// secondaries.
+    /// `fission_bank_enabled[0] == 1`. The twin holds no bank: it advances the
+    /// same RNG stream and transports the progeny in-thread.
     pub fission_bank_enabled: bool,
-    /// Free-gas resonance/thermal cutoff multiplier (the model option of the
-    /// same name, default `400.0`). The elastic branch treats the target as a
-    /// free Maxwell-Boltzmann gas below `free_gas_threshold * kT` and as a cold
-    /// target at or above it. Mirrors the kernel's `free_gas_threshold` buffer;
-    /// both backends pass the same value.
-    pub free_gas_threshold: f64,
-    /// Per-(material, nuclide) URR probability tables, bound exactly as the
-    /// kernel binds them. The mirror perturbs the macroscopic partials with
-    /// these the same way the kernel does, so the twin-vs-kernel
-    /// equivalence tests cover URR materials.
-    pub urr_meta: &'a [u32],
-    pub urr_ae_offset: &'a [u32],
-    pub urr_cdf_offset: &'a [u32],
-    pub urr_energy_grid: &'a [f64],
-    pub urr_cdf: &'a [f64],
-    pub urr_xs: &'a [f64],
-    pub urr_atom_density: &'a [f64],
 }
 
-/// Validate every buffer-length invariant the per-particle loop
-/// assumes. Pulled out of the drivers so neither has to repeat the
-/// assertion block. Panics on the first violation.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn validate_transport_inputs(
-    tallies: &TalliesPack,
-    surface_types: &[u32],
-    surface_boundaries: &[u32],
-    cell_to_material: &[u32],
-    n_cells: usize,
-    n_materials: usize,
-    // Per-(material, nuclide) slab count. Per-MT inelastic
-    // pools are keyed by slab, not material; single-nuclide materials give
-    // `n_slab == n_materials`.
-    n_slab: usize,
-    // Per-material coarse-grid descriptor, packed
-    // `[n_materials × COARSE_META_COLS]`, plus the per-material nuclide-selection
-    // meta (stride 2) so the tight-CSR per-MT length can be summed over slabs.
-    coarse_meta: &[u32],
-    // Per-material FINE-grid descriptor, packed
-    // `[n_materials × FINE_META_COLS]`, so the tight-CSR aggregate-XS length can
-    // be summed over materials (`sum_m fine_n[m]`).
-    fine_meta: &[u32],
-    mat_nuclide_meta: &[u32],
-    // Per-slab fission chi row table and per-channel fission cross sections.
-    chi_slab_meta: &[u32],
-    fission_channel_xs: &[f64],
-    nuc_fission_yield: &[f64],
-    xs_elastic_per_material: &[f64],
-    xs_absorption_per_material: &[f64],
-    xs_inelastic_per_material: &[f64],
-    xs_fission_per_material: &[f64],
-    nu_bar_per_material: &[f64],
-    beta_delayed_per_material: &[f64],
-    fission_a_per_material: &[f64],
-    fission_b_per_material: &[f64],
-    fission_eout_kind_per_material: &[u32],
-    fission_eout_n_energies_per_material: &[u32],
-    fission_eout_ae_offset: &[u32],
-    fission_eout_energy_grid_per_material: &[f64],
-    fission_eout_n_x_per_material: &[u32],
-    fission_eout_x_offset: &[u32],
-    fission_eout_x_per_material: &[f64],
-    fission_eout_cdf_per_material: &[f64],
-    fission_eout_p_per_material: &[f64],
-    fission_eout_interp_per_material: &[u32],
-    xs_inelastic_per_mt_sparse: &[f64],
-    q_inelastic_per_mt: &[f64],
-    yield_per_mt_sparse: &[f64],
-    permt_meta: &[u32],
-    angle_n_energies: &[u32],
-    angle_ae_offset: &[u32],
-    angle_energy_grid: &[f64],
-    angle_n_mu: &[u32],
-    angle_mu_offset: &[u32],
-    angle_mu: &[f64],
-    angle_cdf: &[f64],
-    scatter_in_cm_per_mt: &[u32],
-    eout_kind: &[u32],
-    eout_n_energies: &[u32],
-    eout_ae_offset: &[u32],
-    eout_energy_grid: &[f64],
-    eout_n_x: &[u32],
-    eout_x_offset: &[u32],
-    eout_x: &[f64],
-    eout_cdf: &[f64],
-    eout_histogram_interp: &[u32],
-    eout_p: &[f64],
-    eout_interp: &[u32],
-    eout_n_discrete: &[u32],
-    corr_n_energies: &[u32],
-    corr_n_components: &[u32],
-    corr_ae_offset: &[u32],
-    corr_energy_grid: &[f64],
-    corr_n_x: &[u32],
-    corr_x_offset: &[u32],
-    corr_x: &[f64],
-    corr_cdf: &[f64],
-    corr_p: &[f64],
-    corr_interp: &[u32],
-    corr_n_discrete: &[u32],
-    corr_n_mu: &[u32],
-    corr_mu_offset: &[u32],
-    corr_mu: &[f64],
-    corr_mu_cdf: &[f64],
-    corr_mu_pdf: &[f64],
-    corr_mu_interp: &[u32],
-) {
-    let n_tallies = tallies.n_tallies() as usize;
-    assert!(n_tallies > 0, "tallies pack must have at least one tally");
-    assert_eq!(cell_to_material.len(), n_cells);
-    assert_eq!(
-        surface_boundaries.len(),
-        surface_types.len(),
-        "surface_boundaries must match surface_types length"
+/// Check that every buffer in `inputs` and `tallies` has the length the others
+/// imply. The kernel launcher and the CPU twin index them without looking, so
+/// both call this first.
+pub(super) fn validate_transport_inputs(inputs: &TransportInputs, tallies: &TalliesPack) {
+    let nuc = &inputs.nuclide_select;
+    let n_cells = inputs.cell_aabbs.len() / 6;
+    let n_materials = inputs.target_mass_per_material.len();
+    // Distributions are keyed per (material, nuclide) slab, and within it per
+    // inelastic MT slot.
+    let n_slab = nuc.nuc_awr.len();
+    let n_slot = n_slab * MT_INELASTIC_COUNT;
+    /// `lens!(a, b => n)`: `inputs.a` and `inputs.b` both hold `n` elements.
+    macro_rules! lens {
+        ($($field:ident),+ => $n:expr) => {{
+            let n = $n;
+            $(assert_eq!(inputs.$field.len(), n, concat!("length of ", stringify!($field)));)+
+        }};
+    }
+    lens!(weights => inputs.seeds.len());
+    lens!(cell_to_material => n_cells);
+    lens!(surface_boundaries => inputs.surface_types.len());
+
+    lens!(coarse_meta => n_materials * COARSE_META_COLS as usize);
+    lens!(fine_meta => n_materials * FINE_META_COLS as usize);
+    lens!(fission_a_per_material, fission_b_per_material, temperature_k_per_material => n_materials);
+    // The material totals ride the per-material fine grids, one after another.
+    lens!(
+        xs_elastic_per_material, xs_absorption_per_material, xs_inelastic_per_material,
+        xs_fission_per_material, nu_bar_per_material, beta_delayed_per_material
+        => inputs.fine_log_energy_grid.len()
     );
-    // Aggregate macro XS ride the per-material FINE grid, tight CSR
-    // `[sum_m fine_n[m]]`. `n_grid` (global) does not size them.
-    assert_eq!(fine_meta.len(), n_materials * FINE_META_COLS as usize);
-    let expected_fine_agg: usize = (0..n_materials)
-        .map(|m| fine_meta[m * FINE_META_COLS as usize + COL_FINE_N as usize] as usize)
+    let fine_n = |m: usize| inputs.fine_meta[m * FINE_META_COLS as usize + COL_FINE_N as usize];
+    let expected_fine: u32 = (0..n_materials).map(fine_n).sum();
+    lens!(fine_log_energy_grid => expected_fine as usize);
+
+    assert_eq!(nuc.mat_nuclide_meta.len(), n_materials * 2);
+    let nuc_count = |m: usize| nuc.mat_nuclide_meta[m * 2 + 1] as usize;
+    assert_eq!((0..n_materials).map(nuc_count).sum::<usize>(), n_slab);
+    let expected_nuc: usize = (0..n_materials)
+        .map(|m| nuc_count(m) * fine_n(m) as usize)
         .sum();
-    assert_eq!(xs_elastic_per_material.len(), expected_fine_agg);
-    assert_eq!(xs_absorption_per_material.len(), expected_fine_agg);
-    assert_eq!(xs_inelastic_per_material.len(), expected_fine_agg);
-    assert_eq!(xs_fission_per_material.len(), expected_fine_agg);
-    assert_eq!(nu_bar_per_material.len(), expected_fine_agg);
-    assert_eq!(
-        beta_delayed_per_material.len(),
-        expected_fine_agg,
-        "beta_delayed_per_material must ride the per-material fine grid, like nu_bar"
-    );
-    assert_eq!(fission_a_per_material.len(), n_materials);
-    assert_eq!(fission_b_per_material.len(), n_materials);
-    // Variable-length tight layout: per-material counts/bases are
-    // [n_materials]; incident-energy rows are [total ae-rows]; (x, cdf) points
-    // are [total x-points]. No fixed per-axis stride.
-    let n_fission_eout_ae_rows = fission_eout_n_x_per_material.len();
-    // Chi rows are laid out per (slab, channel) by `chi_slab_meta`; every row
-    // the table points at must exist.
-    let n_chi_rows = fission_eout_kind_per_material.len();
-    assert_eq!(fission_eout_n_energies_per_material.len(), n_chi_rows);
-    assert_eq!(fission_eout_ae_offset.len(), n_chi_rows);
-    assert_eq!(
-        chi_slab_meta.len(),
-        n_slab * CHI_SLAB_META_COLS,
-        "chi_slab_meta must be [n_slab x CHI_SLAB_META_COLS]"
-    );
-    for row in chi_slab_meta.as_chunks::<CHI_SLAB_META_COLS>().0 {
+    assert_eq!(nuc.nuc_macro_total.len(), expected_nuc);
+    assert_eq!(nuc.nuc_partial_xs.len(), expected_nuc * NUC_PARTIAL_COLS);
+    assert_eq!(nuc.nuc_fission_yield.len(), expected_nuc * NUC_YIELD_COLS);
+
+    // Chi rows are laid out per (slab, fission channel) plus one delayed row
+    // per slab; every row the table points at must exist.
+    let n_chi_rows = inputs.fission_eout_kind_per_material.len();
+    lens!(fission_eout_n_energies_per_material, fission_eout_ae_offset => n_chi_rows);
+    assert_eq!(nuc.chi_slab_meta.len(), n_slab * CHI_SLAB_META_COLS);
+    for row in nuc.chi_slab_meta.as_chunks::<CHI_SLAB_META_COLS>().0 {
         let prompt = row[CHI_SLAB_PROMPT_ROW] as usize;
         let n_ch = row[CHI_SLAB_N_CHANNELS] as usize;
         assert!(n_ch >= 1, "every slab has at least one fission channel row");
@@ -521,119 +200,79 @@ pub(super) fn validate_transport_inputs(
             "chi_slab_meta delayed row out of range"
         );
     }
-    assert!(!fission_channel_xs.is_empty());
-    let expected_nuc: usize = (0..n_materials)
-        .map(|m| {
-            let nuc_count = mat_nuclide_meta[m * 2 + 1] as usize;
-            let fine_n = fine_meta[m * FINE_META_COLS as usize + COL_FINE_N as usize] as usize;
-            nuc_count * fine_n
-        })
-        .sum();
-    assert_eq!(
-        nuc_fission_yield.len(),
-        expected_nuc * NUC_YIELD_COLS,
-        "nuc_fission_yield must be tight CSR: sum_m nuc_count[m] x fine_n[m] x NUC_YIELD_COLS"
+    assert!(!nuc.fission_channel_xs.is_empty());
+    lens!(
+        fission_eout_energy_grid_per_material, fission_eout_x_offset,
+        fission_eout_interp_per_material => inputs.fission_eout_n_x_per_material.len()
     );
-    assert_eq!(
-        fission_eout_energy_grid_per_material.len(),
-        n_fission_eout_ae_rows
+    lens!(
+        fission_eout_cdf_per_material, fission_eout_p_per_material
+        => inputs.fission_eout_x_per_material.len()
     );
-    assert_eq!(fission_eout_x_offset.len(), n_fission_eout_ae_rows);
-    assert_eq!(
-        fission_eout_cdf_per_material.len(),
-        fission_eout_x_per_material.len()
+
+    // Each (slab, MT) slot stores only its nonzero range, and the cross
+    // section and the yield share it.
+    lens!(permt_meta => n_slot * PERMT_META_COLS as usize);
+    let permt_rows = inputs.permt_meta.chunks(PERMT_META_COLS as usize);
+    let n_stored: u32 = permt_rows.map(|r| r[COL_PERMT_N_STORED as usize]).sum();
+    lens!(xs_inelastic_per_mt_sparse, yield_per_mt_sparse => n_stored as usize);
+
+    // Per slot.
+    lens!(
+        q_inelastic_per_mt, scatter_in_cm_per_mt, angle_n_energies, angle_ae_offset, eout_kind,
+        eout_n_energies, eout_ae_offset, eout_histogram_interp, corr_n_energies,
+        corr_n_components, corr_ae_offset, km_n_energies, km_ae_offset, evap_n_energies,
+        evap_n_components, evap_ae_offset, evap_theta_offset, nbps_n_bodies, nbps_total_mass,
+        maxwell_n_energies, maxwell_ae_offset, maxwell_u, watt_n_energies, watt_ae_offset, watt_u
+        => n_slot
     );
-    assert_eq!(
-        fission_eout_p_per_material.len(),
-        fission_eout_x_per_material.len()
+    // Per incident energy, then per tabulated point.
+    lens!(angle_energy_grid, angle_mu_offset, angle_interp => inputs.angle_n_mu.len());
+    lens!(angle_cdf, angle_pdf => inputs.angle_mu.len());
+    lens!(
+        eout_energy_grid, eout_x_offset, eout_interp, eout_n_discrete => inputs.eout_n_x.len()
     );
-    assert_eq!(
-        fission_eout_interp_per_material.len(),
-        n_fission_eout_ae_rows
+    lens!(eout_cdf, eout_p => inputs.eout_x.len());
+    lens!(
+        corr_energy_grid, corr_x_offset, corr_interp, corr_n_discrete => inputs.corr_n_x.len()
     );
-    assert_eq!(coarse_meta.len(), n_materials * COARSE_META_COLS as usize);
-    // `mat_nuclide_meta` is [n_materials × 2] ([nuc_off, nuc_count]); the per-
-    // material nuclide counts must sum to n_slab (the total slab count the per-
-    // slab buffers below are keyed on).
-    assert_eq!(mat_nuclide_meta.len(), n_materials * 2);
-    let total_slabs: usize = (0..n_materials)
-        .map(|m| mat_nuclide_meta[m * 2 + 1] as usize)
-        .sum();
-    assert_eq!(total_slabs, n_slab);
-    // SPARSE per-MT storage: `permt_meta` is `[n_slab ×
-    // MT_INELASTIC_COUNT × PERMT_META_COLS]`; the two value buffers are the tight
-    // concatenation of every (slab, MT slot)'s stored range (equal length, xs and
-    // yield share the range).
-    assert_eq!(
-        permt_meta.len(),
-        n_slab * MT_INELASTIC_COUNT * PERMT_META_COLS as usize
+    lens!(
+        corr_x, corr_cdf, corr_p, corr_mu_offset, corr_mu_interp => inputs.corr_n_mu.len()
     );
-    let expected_sparse: usize = (0..permt_meta.len() / PERMT_META_COLS as usize)
-        .map(|r| permt_meta[r * PERMT_META_COLS as usize + COL_PERMT_N_STORED as usize] as usize)
-        .sum();
-    assert_eq!(xs_inelastic_per_mt_sparse.len(), expected_sparse);
-    assert_eq!(yield_per_mt_sparse.len(), expected_sparse);
-    assert_eq!(q_inelastic_per_mt.len(), n_slab * MT_INELASTIC_COUNT);
-    // Variable-length tight layout: per-(slab,MT) counts/bases are
-    // [n_slab × MT_INELASTIC_COUNT]; incident-energy rows are [total ae-rows];
-    // (mu,cdf) points are [total mu-points]. No fixed per-axis stride.
-    let n_inel_ae_rows = angle_n_mu.len();
-    assert_eq!(angle_n_energies.len(), n_slab * MT_INELASTIC_COUNT);
-    assert_eq!(angle_ae_offset.len(), n_slab * MT_INELASTIC_COUNT);
-    assert_eq!(angle_energy_grid.len(), n_inel_ae_rows);
-    assert_eq!(angle_mu_offset.len(), n_inel_ae_rows);
-    assert_eq!(angle_cdf.len(), angle_mu.len());
-    assert_eq!(scatter_in_cm_per_mt.len(), n_slab * MT_INELASTIC_COUNT);
-    // Variable-length tight layout: per-(slab,MT) scalars/bases are
-    // [n_slab × MT_INELASTIC_COUNT]; incident-energy rows are [total ae-rows];
-    // (x,cdf,p) points are [total x-points]. No fixed per-axis stride.
-    let n_eout_ae_rows = eout_n_x.len();
-    assert_eq!(eout_kind.len(), n_slab * MT_INELASTIC_COUNT);
-    assert_eq!(eout_n_energies.len(), n_slab * MT_INELASTIC_COUNT);
-    assert_eq!(eout_ae_offset.len(), n_slab * MT_INELASTIC_COUNT);
-    assert_eq!(eout_energy_grid.len(), n_eout_ae_rows);
-    assert_eq!(eout_x_offset.len(), n_eout_ae_rows);
-    assert_eq!(eout_cdf.len(), eout_x.len());
-    assert_eq!(eout_p.len(), eout_x.len());
-    assert_eq!(eout_histogram_interp.len(), n_slab * MT_INELASTIC_COUNT);
-    assert_eq!(eout_interp.len(), n_eout_ae_rows);
-    assert_eq!(eout_n_discrete.len(), n_eout_ae_rows);
-    // Variable-length tight layout, three nesting levels: per
-    // (slab,MT) counts/bases are [n_slab × MT_INELASTIC_COUNT]; ae-rows are
-    // [total ae-rows]; E_out x-points are [total x-points]; mu points are
-    // [total mu-points]. No fixed per-axis stride.
-    let n_corr_ae_rows = corr_n_x.len();
-    let n_corr_x_points = corr_n_mu.len();
-    assert_eq!(corr_n_energies.len(), n_slab * MT_INELASTIC_COUNT);
-    assert_eq!(corr_n_components.len(), n_slab * MT_INELASTIC_COUNT);
-    assert_eq!(corr_ae_offset.len(), n_slab * MT_INELASTIC_COUNT);
-    assert_eq!(corr_energy_grid.len(), n_corr_ae_rows);
-    assert_eq!(corr_x_offset.len(), n_corr_ae_rows);
-    assert_eq!(corr_x.len(), n_corr_x_points);
-    assert_eq!(corr_cdf.len(), corr_x.len());
-    assert_eq!(corr_p.len(), corr_x.len());
-    assert_eq!(corr_interp.len(), n_corr_ae_rows);
-    assert_eq!(corr_n_discrete.len(), n_corr_ae_rows);
-    assert_eq!(corr_mu_offset.len(), n_corr_x_points);
-    assert_eq!(corr_mu_cdf.len(), corr_mu.len());
-    assert_eq!(corr_mu_pdf.len(), corr_mu.len());
-    assert_eq!(corr_mu_interp.len(), n_corr_x_points);
+    lens!(corr_mu_cdf, corr_mu_pdf => inputs.corr_mu.len());
+    lens!(km_energy_grid, km_interp, km_n_discrete, km_x_offset => inputs.km_n_x.len());
+    lens!(km_p, km_c, km_r, km_a => inputs.km_x.len());
+    lens!(evap_u => inputs.evap_energy_grid.len());
+    lens!(maxwell_theta => inputs.maxwell_energy_grid.len());
+    lens!(watt_a, watt_b => inputs.watt_energy_grid.len());
+
+    lens!(
+        elastic_angle_n_energies, elastic_angle_ae_offset, urr_ae_offset, urr_cdf_offset,
+        urr_atom_density => n_slab
+    );
+    lens!(
+        elastic_angle_energy_grid, elastic_angle_mu_offset, elastic_angle_interp
+        => inputs.elastic_angle_n_mu.len()
+    );
+    lens!(elastic_angle_cdf, elastic_angle_pdf => inputs.elastic_angle_mu.len());
+    lens!(urr_meta => n_slab * URR_META_COLS);
+    lens!(urr_xs => inputs.urr_cdf.len() * URR_XS_COLS);
+
+    let n_tallies = tallies.n_tallies() as usize;
+    assert!(n_tallies > 0, "tallies pack must have at least one tally");
     assert_eq!(tallies.cell_to_bin.len(), n_tallies * n_cells);
     assert_eq!(tallies.n_cells_per_tally.len(), n_tallies);
     assert_eq!(tallies.edges_offsets.len(), n_tallies);
     assert_eq!(tallies.n_bins_per_tally.len(), n_tallies);
     assert_eq!(tallies.out_offsets.len(), n_tallies + 1);
-    for t in 0..n_tallies {
-        let n_bins = tallies.n_bins_per_tally[t];
+    for (t, &n_bins) in tallies.n_bins_per_tally.iter().enumerate() {
         assert!(n_bins >= 1, "tally {t} must have at least one energy bin");
         let off = tallies.edges_offsets[t] as usize;
-        let end = off + n_bins as usize + 1;
-        for (i, w) in tallies.log_edges[off..end].windows(2).enumerate() {
-            assert!(
-                w[1] > w[0],
-                "tally {t} log_edges must be strictly increasing (bin {i})"
-            );
-        }
+        let edges = &tallies.log_edges[off..=off + n_bins as usize];
+        assert!(
+            edges.windows(2).all(|w| w[1] > w[0]),
+            "tally {t} log_edges must be strictly increasing"
+        );
     }
 }
 
@@ -701,7 +340,7 @@ pub struct CollisionRecord {
 /// the incident energy. ONE uniform, drawn only when `beta > 0.0`, so a material
 /// with no delayed data keeps the previous draw schedule exactly.
 fn fission_progeny_energy_cpu(
-    inputs: &TransportInputs<'_>,
+    inputs: &TransportInputs,
     mat_idx: usize,
     prompt_row: usize,
     delayed_row: usize,
@@ -728,7 +367,7 @@ fn fission_progeny_energy_cpu(
 /// material's fine grid, the same first-pass total / `accum >= target` /
 /// last-channel fallback as CPU `FastXSGrid::sample_fission_reaction`.
 fn select_fission_chi_rows_cpu(
-    inputs: &TransportInputs<'_>,
+    inputs: &TransportInputs,
     slab: usize,
     fine_n: usize,
     idx_lo_f: usize,
@@ -736,7 +375,8 @@ fn select_fission_chi_rows_cpu(
     frac_f: f64,
     state: &mut u64,
 ) -> (usize, usize) {
-    let meta = &inputs.chi_slab_meta[slab * CHI_SLAB_META_COLS..(slab + 1) * CHI_SLAB_META_COLS];
+    let meta = &inputs.nuclide_select.chi_slab_meta
+        [slab * CHI_SLAB_META_COLS..(slab + 1) * CHI_SLAB_META_COLS];
     let prompt_base = meta[CHI_SLAB_PROMPT_ROW] as usize;
     let n_ch = meta[CHI_SLAB_N_CHANNELS] as usize;
     let delayed_row = meta[CHI_SLAB_DELAYED_ROW] as usize;
@@ -748,8 +388,8 @@ fn select_fission_chi_rows_cpu(
     *state = st;
     let channel_xs = |c: usize| {
         let row = xs_base + c * fine_n;
-        let v_lo = inputs.fission_channel_xs[row + idx_lo_f];
-        let v_hi = inputs.fission_channel_xs[row + idx_hi_f];
+        let v_lo = inputs.nuclide_select.fission_channel_xs[row + idx_lo_f];
+        let v_hi = inputs.nuclide_select.fission_channel_xs[row + idx_hi_f];
         v_lo + (v_hi - v_lo) * frac_f
     };
     let total: f64 = (0..n_ch).map(channel_xs).filter(|&xs| xs > 0.0).sum();
@@ -784,7 +424,7 @@ fn select_fission_chi_rows_cpu(
 /// so the two draw the same schedule.
 #[allow(clippy::too_many_arguments)]
 fn push_fission_progeny(
-    inputs: &TransportInputs<'_>,
+    inputs: &TransportInputs,
     n_to_bank: u32,
     weight: f64,
     e_incident: f64,
@@ -876,7 +516,7 @@ fn push_fission_progeny(
 /// Callers go through [`select_fission_chi_rows_cpu`] and
 /// [`fission_progeny_energy_cpu`], which pick the row.
 fn fission_chi_cpu(
-    inputs: &TransportInputs<'_>,
+    inputs: &TransportInputs,
     chi_row: usize,
     mat_idx: usize,
     e_in: f64,
@@ -894,9 +534,9 @@ fn fission_chi_cpu(
                 e_in,
                 &inputs.fission_eout_energy_grid_per_material[eg_off..eg_off + n_e],
                 &inputs.fission_eout_n_x_per_material[eg_off..eg_off + n_e],
-                inputs.fission_eout_x_per_material,
-                inputs.fission_eout_cdf_per_material,
-                inputs.fission_eout_p_per_material,
+                &inputs.fission_eout_x_per_material,
+                &inputs.fission_eout_cdf_per_material,
+                &inputs.fission_eout_p_per_material,
                 &inputs.fission_eout_x_offset[eg_off..eg_off + n_e],
                 &inputs.fission_eout_interp_per_material[eg_off..eg_off + n_e],
                 state,
@@ -988,7 +628,7 @@ fn fission_chi_cpu(
 /// `cpu_gpu_equivalence_*` tests stay green.
 #[inline]
 pub(super) fn transport_one_particle(
-    inputs: &TransportInputs<'_>,
+    run: &TwinRun<'_>,
     i: usize,
     tally_acc: &mut [u64],
     // Verification trace sink. `None` on the production / kernel paths (zero
@@ -996,6 +636,7 @@ pub(super) fn transport_one_particle(
     // which records one `CollisionRecord` per collision.
     mut trace: Option<&mut Vec<CollisionRecord>>,
 ) -> ParticleOutcome {
+    let inputs = run.inputs;
     let i3 = i * 3;
     let mut energy = inputs.energies[i];
     let mut px = inputs.positions[i3];
@@ -1049,8 +690,8 @@ pub(super) fn transport_one_particle(
     let mut max_pend_depth = 0u32;
     let mut peak_pend_depth = 0u32;
 
-    let n_grid = inputs.n_grid;
-    let n_cells = inputs.n_cells;
+    let n_grid = run.n_grid;
+    let n_cells = run.n_cells;
     // Cell of the previous step, for the lost-particle record.
     let mut last_cell: Option<usize> = None;
     let mut lost: Option<crate::common::lost_particles::LostParticleRecord> = None;
@@ -1063,8 +704,8 @@ pub(super) fn transport_one_particle(
     // Surface the particle has just crossed (and sits REGION_CROSS_EPS
     // past), `u32::MAX` for none: the kernel's `on_surface` register.
     let mut on_surface = u32::MAX;
-    while (alive == 1 && step < inputs.max_steps) || !pend.is_empty() {
-        if alive == 1 && step >= inputs.max_steps {
+    while (alive == 1 && step < run.max_steps) || !pend.is_empty() {
+        if alive == 1 && step >= run.max_steps {
             truncated = true;
         }
         // Current particle finished but secondaries are queued: pop the next one
@@ -1072,8 +713,8 @@ pub(super) fn transport_one_particle(
         // of the kernel's top-of-loop pop -- plus the re-seed of the thread PCG
         // from the popped secondary's own stream, which is what
         // makes the choice below immaterial.
-        if alive == 0 || step >= inputs.max_steps {
-            let e = match inputs.pend_drain {
+        if alive == 0 || step >= run.max_steps {
+            let e = match run.pend_drain {
                 PendDrain::Fifo => pend.remove(0),
                 PendDrain::Lifo => pend
                     .pop()
@@ -1111,14 +752,14 @@ pub(super) fn transport_one_particle(
                 x,
                 y,
                 z,
-                inputs.bvh_aabbs,
-                inputs.bvh_meta,
-                inputs.bvh_prims,
-                inputs.bvh_unb,
-                inputs.cell_aabbs,
-                inputs.region_program,
-                inputs.surface_types,
-                inputs.surface_params,
+                run.bvh_aabbs,
+                run.bvh_meta,
+                run.bvh_prims,
+                run.bvh_unb,
+                &inputs.cell_aabbs,
+                &inputs.region_program,
+                &inputs.surface_types,
+                &inputs.surface_params,
             )
         };
         let mut cell = CELL_NOT_FOUND;
@@ -1153,9 +794,9 @@ pub(super) fn transport_one_particle(
                 },
                 WindowCheck::Surface { .. } => WindowCheck::Surface { split: material },
             };
-            if inputs.vr_params[VR_WW_ON] != 0.0 {
+            if run.vr.params[VR_WW_ON] != 0.0 {
                 match window_action(
-                    inputs.vr_params,
+                    &run.vr.params,
                     check,
                     [px, py, pz],
                     [dx, dy, dz],
@@ -1315,16 +956,16 @@ pub(super) fn transport_one_particle(
             // only when this walk has no band or holds one for another energy;
             // a void or non-URR step leaves a held band intact.
             let urr_tables = urr_perturb::UrrTables {
-                meta: inputs.urr_meta,
-                ae_offset: inputs.urr_ae_offset,
-                cdf_offset: inputs.urr_cdf_offset,
-                energy_grid: inputs.urr_energy_grid,
-                cdf: inputs.urr_cdf,
-                xs: inputs.urr_xs,
-                atom_density: inputs.urr_atom_density,
+                meta: &inputs.urr_meta,
+                ae_offset: &inputs.urr_ae_offset,
+                cdf_offset: &inputs.urr_cdf_offset,
+                energy_grid: &inputs.urr_energy_grid,
+                cdf: &inputs.urr_cdf,
+                xs: &inputs.urr_xs,
+                atom_density: &inputs.urr_atom_density,
             };
-            let urr_nuc_off = inputs.mat_nuclide_meta[mat_idx * 2] as usize;
-            let urr_nuc_count = inputs.mat_nuclide_meta[mat_idx * 2 + 1] as usize;
+            let urr_nuc_off = inputs.nuclide_select.mat_nuclide_meta[mat_idx * 2] as usize;
+            let urr_nuc_count = inputs.nuclide_select.mat_nuclide_meta[mat_idx * 2 + 1] as usize;
             let mut urr_fired = false;
             let mut urr_capture_delta = 0.0;
             let mut urr_slab_deltas = Vec::new();
@@ -1350,7 +991,7 @@ pub(super) fn transport_one_particle(
                         inelastic: sigma_i,
                         fission: sigma_f,
                     },
-                    inputs.nuc_partial_xs,
+                    &inputs.nuclide_select.nuc_partial_xs,
                     |within| {
                         (
                             (fine_nuc_base + within * fine_n + idx_lo_f) * 4,
@@ -1393,7 +1034,7 @@ pub(super) fn transport_one_particle(
             let mut d_boundary = 1e30_f64;
             let mut winner_surface = 0usize;
             for &s in crate::common::geometry::cell_surfaces::cell_surfaces(
-                inputs.cell_surfaces,
+                run.cell_surfaces,
                 n_cells,
                 cell as usize,
             ) {
@@ -1547,9 +1188,9 @@ pub(super) fn transport_one_particle(
             let collide_first = d_xs < d_boundary;
             let mut d = if collide_first { d_xs } else { d_boundary };
             let mut window_stop = false;
-            if inputs.vr_params[VR_WW_ON] != 0.0 {
+            if run.vr.params[VR_WW_ON] != 0.0 {
                 let stop = next_window_stop(
-                    inputs.vr_params,
+                    &run.vr.params,
                     [px, py, pz],
                     [dx, dy, dz],
                     energy,
@@ -1577,7 +1218,7 @@ pub(super) fn transport_one_particle(
             // score's xs factor and `weight`, and accumulate
             // into the slot.
             accumulate_tallies(
-                inputs.tallies,
+                run.tallies,
                 cell as usize,
                 n_cells,
                 log_e,
@@ -1592,8 +1233,8 @@ pub(super) fn transport_one_particle(
                 idx_lo,
                 idx_hi,
                 frac,
-                inputs.xs_score_per_mt_slice,
-                inputs.n_score_mts,
+                run.xs_score_per_mt_slice,
+                run.n_score_mts,
                 urr_score,
                 // Mesh-tally segment: start (pre-move), end, unit direction.
                 [px, py, pz],
@@ -1621,7 +1262,7 @@ pub(super) fn transport_one_particle(
                 // `is_collision[t] == 1` tallies; track-length tallies are
                 // scored per step above.
                 accumulate_collision_tallies(
-                    inputs.tallies,
+                    run.tallies,
                     cell as usize,
                     n_cells,
                     log_e,
@@ -1635,8 +1276,8 @@ pub(super) fn transport_one_particle(
                     idx_lo,
                     idx_hi,
                     frac,
-                    inputs.xs_score_per_mt_slice,
-                    inputs.n_score_mts,
+                    run.xs_score_per_mt_slice,
+                    run.n_score_mts,
                     urr_score,
                     // Collision point (position already advanced by `d` above).
                     [px, py, pz],
@@ -1649,8 +1290,8 @@ pub(super) fn transport_one_particle(
                 // energy and override `target_mass` with that nuclide's AWR.
                 // Gated on `count > 1` so single-nuclide materials draw NO random
                 // and stay byte-identical to a no-selection stream.
-                let nuc_off = inputs.mat_nuclide_meta[mat_idx * 2] as usize;
-                let nuc_count = inputs.mat_nuclide_meta[mat_idx * 2 + 1] as usize;
+                let nuc_off = inputs.nuclide_select.mat_nuclide_meta[mat_idx * 2] as usize;
+                let nuc_count = inputs.nuclide_select.mat_nuclide_meta[mat_idx * 2 + 1] as usize;
                 // Global slab of the struck nuclide (see kernel twin): defaults
                 // to the material's first nuclide; the selection below picks
                 // another when `count > 1`. Single-nuclide => `slab == nuc_off`.
@@ -1676,8 +1317,8 @@ pub(super) fn transport_one_particle(
                     // selection and split all ride one sample.
                     let urr_weight = |j: usize| -> f64 {
                         let row = fine_nuc_base + j * fine_n;
-                        let smooth_lo = inputs.nuc_macro_total[row + idx_lo_f];
-                        let smooth_hi = inputs.nuc_macro_total[row + idx_hi_f];
+                        let smooth_lo = inputs.nuclide_select.nuc_macro_total[row + idx_lo_f];
+                        let smooth_hi = inputs.nuclide_select.nuc_macro_total[row + idx_hi_f];
                         let smooth_total = smooth_lo + (smooth_hi - smooth_lo) * frac_f;
                         // Only a band held at THIS energy applies. Belt and
                         // braces: a band held from an earlier energy survives
@@ -1696,8 +1337,12 @@ pub(super) fn transport_one_particle(
                         };
                         let p_lo = (fine_nuc_base + j * fine_n + idx_lo_f) * 4;
                         let p_hi = (fine_nuc_base + j * fine_n + idx_hi_f) * 4;
-                        let base =
-                            urr_perturb::slab_baseline(inputs.nuc_partial_xs, p_lo, p_hi, frac_f);
+                        let base = urr_perturb::slab_baseline(
+                            &inputs.nuclide_select.nuc_partial_xs,
+                            p_lo,
+                            p_hi,
+                            frac_f,
+                        );
                         match urr_perturb::perturb_slab(
                             &urr_tables,
                             nuc_off + j,
@@ -1729,7 +1374,7 @@ pub(super) fn transport_one_particle(
                         chosen = nuc_count - 1;
                     }
                     slab = nuc_off + chosen;
-                    target_mass = inputs.nuc_awr[slab];
+                    target_mass = inputs.nuclide_select.nuc_awr[slab];
 
                     // Selected nuclide's density-weighted partials, per-material
                     // FINE grid tight CSR `[sum_m nuc_count_m * fine_n_m x 4]`
@@ -1738,8 +1383,12 @@ pub(super) fn transport_one_particle(
                     // Interpolated in the FINE bracket. Twin of the kernel block.
                     let p_lo = (fine_nuc_base + (slab - nuc_off) * fine_n + idx_lo_f) * 4;
                     let p_hi = (fine_nuc_base + (slab - nuc_off) * fine_n + idx_hi_f) * 4;
-                    let base =
-                        urr_perturb::slab_baseline(inputs.nuc_partial_xs, p_lo, p_hi, frac_f);
+                    let base = urr_perturb::slab_baseline(
+                        &inputs.nuclide_select.nuc_partial_xs,
+                        p_lo,
+                        p_hi,
+                        frac_f,
+                    );
                     // Split the struck nuclide on the SAME band its selection
                     // and the flight used; smooth partials here
                     // would mis-weight capture against scatter, since the URR
@@ -1760,11 +1409,11 @@ pub(super) fn transport_one_particle(
                         (fine_nuc_base + (slab - nuc_off) * fine_n + idx_lo_f) * NUC_YIELD_COLS;
                     let y_hi =
                         (fine_nuc_base + (slab - nuc_off) * fine_n + idx_hi_f) * NUC_YIELD_COLS;
-                    let nu_lo_s = inputs.nuc_fission_yield[y_lo + NUC_YIELD_NU_BAR];
-                    let nu_hi_s = inputs.nuc_fission_yield[y_hi + NUC_YIELD_NU_BAR];
+                    let nu_lo_s = inputs.nuclide_select.nuc_fission_yield[y_lo + NUC_YIELD_NU_BAR];
+                    let nu_hi_s = inputs.nuclide_select.nuc_fission_yield[y_hi + NUC_YIELD_NU_BAR];
                     nu_bar = nu_lo_s + (nu_hi_s - nu_lo_s) * frac_f;
-                    let b_lo_s = inputs.nuc_fission_yield[y_lo + NUC_YIELD_BETA];
-                    let b_hi_s = inputs.nuc_fission_yield[y_hi + NUC_YIELD_BETA];
+                    let b_lo_s = inputs.nuclide_select.nuc_fission_yield[y_lo + NUC_YIELD_BETA];
+                    let b_hi_s = inputs.nuclide_select.nuc_fission_yield[y_hi + NUC_YIELD_BETA];
                     beta_delayed = b_lo_s + (b_hi_s - b_lo_s) * frac_f;
                 }
 
@@ -1782,8 +1431,8 @@ pub(super) fn transport_one_particle(
                 // reaction split runs against the SELECTED nuclide's partials;
                 // single-nuclide => `*_rx == sigma_*`, `sigma_t_rx == sigma_t`,
                 // byte-identical.
-                let survival_on = inputs.survival_enabled;
-                let bank_on = inputs.fission_bank_enabled;
+                let survival_on = run.vr.survival_enabled();
+                let bank_on = run.fission_bank_enabled;
                 let sigma_t_rx = sigma_e_rx + sigma_a_rx + sigma_i_rx + sigma_f_rx;
                 let sigma_scatter_rx = sigma_e_rx + sigma_i_rx;
                 let mut sigma_sf = sigma_scatter_rx + sigma_f_rx;
@@ -1846,9 +1495,9 @@ pub(super) fn transport_one_particle(
                     // by the table, twin of the kernel's `sample_bound` call.
                     let bound = if xi2 < p_elastic {
                         crate::neutron::thermal_inputs::sample_bound_cpu(
-                            inputs.sab_u32,
-                            inputs.sab_f64,
-                            inputs.sab_mu,
+                            &inputs.nuclide_select.thermal.sab_u32,
+                            &inputs.nuclide_select.thermal.sab_f64,
+                            &inputs.nuclide_select.thermal.sab_mu,
                             slab,
                             energy,
                             sigma_e_rx,
@@ -1880,9 +1529,9 @@ pub(super) fn transport_one_particle(
                             &inputs.elastic_angle_energy_grid[eg_off..eg_off + n_ae],
                             &inputs.elastic_angle_n_mu[eg_off..eg_off + n_ae],
                             &inputs.elastic_angle_interp[eg_off..eg_off + n_ae],
-                            inputs.elastic_angle_mu,
-                            inputs.elastic_angle_cdf,
-                            inputs.elastic_angle_pdf,
+                            &inputs.elastic_angle_mu,
+                            &inputs.elastic_angle_cdf,
+                            &inputs.elastic_angle_pdf,
                             &inputs.elastic_angle_mu_offset[eg_off..eg_off + n_ae],
                             &mut state,
                         );
@@ -2059,77 +1708,77 @@ pub(super) fn transport_one_particle(
                                 slab,
                                 selected_slot,
                                 &mut state,
-                                inputs.angle_n_energies,
-                                inputs.angle_ae_offset,
-                                inputs.angle_energy_grid,
-                                inputs.angle_n_mu,
-                                inputs.angle_mu_offset,
-                                inputs.angle_mu,
-                                inputs.angle_cdf,
-                                inputs.angle_pdf,
-                                inputs.angle_interp,
-                                inputs.eout_kind,
-                                inputs.eout_n_energies,
-                                inputs.eout_ae_offset,
-                                inputs.eout_energy_grid,
-                                inputs.eout_n_x,
-                                inputs.eout_x_offset,
-                                inputs.eout_x,
-                                inputs.eout_cdf,
-                                inputs.eout_histogram_interp,
-                                inputs.eout_p,
-                                inputs.eout_interp,
-                                inputs.eout_n_discrete,
-                                inputs.corr_n_energies,
-                                inputs.corr_n_components,
-                                inputs.corr_ae_offset,
-                                inputs.corr_energy_grid,
-                                inputs.corr_n_x,
-                                inputs.corr_x_offset,
-                                inputs.corr_x,
-                                inputs.corr_cdf,
-                                inputs.corr_p,
-                                inputs.corr_interp,
-                                inputs.corr_n_discrete,
-                                inputs.corr_n_mu,
-                                inputs.corr_mu_offset,
-                                inputs.corr_mu,
-                                inputs.corr_mu_cdf,
-                                inputs.corr_mu_pdf,
-                                inputs.corr_mu_interp,
-                                inputs.scatter_in_cm_per_mt,
-                                inputs.km_n_energies,
-                                inputs.km_ae_offset,
-                                inputs.km_energy_grid,
-                                inputs.km_interp,
-                                inputs.km_n_discrete,
-                                inputs.km_n_x,
-                                inputs.km_x_offset,
-                                inputs.km_x,
-                                inputs.km_p,
-                                inputs.km_c,
-                                inputs.km_r,
-                                inputs.km_a,
-                                inputs.evap_n_energies,
-                                inputs.evap_n_components,
-                                inputs.evap_ae_offset,
-                                inputs.evap_theta_offset,
-                                inputs.evap_energy_grid,
-                                inputs.evap_theta,
-                                inputs.evap_u,
-                                inputs.nbps_n_bodies,
-                                inputs.nbps_total_mass,
-                                inputs.maxwell_n_energies,
-                                inputs.maxwell_ae_offset,
-                                inputs.maxwell_energy_grid,
-                                inputs.maxwell_theta,
-                                inputs.maxwell_u,
-                                inputs.watt_n_energies,
-                                inputs.watt_ae_offset,
-                                inputs.watt_energy_grid,
-                                inputs.watt_a,
-                                inputs.watt_b,
-                                inputs.watt_u,
+                                &inputs.angle_n_energies,
+                                &inputs.angle_ae_offset,
+                                &inputs.angle_energy_grid,
+                                &inputs.angle_n_mu,
+                                &inputs.angle_mu_offset,
+                                &inputs.angle_mu,
+                                &inputs.angle_cdf,
+                                &inputs.angle_pdf,
+                                &inputs.angle_interp,
+                                &inputs.eout_kind,
+                                &inputs.eout_n_energies,
+                                &inputs.eout_ae_offset,
+                                &inputs.eout_energy_grid,
+                                &inputs.eout_n_x,
+                                &inputs.eout_x_offset,
+                                &inputs.eout_x,
+                                &inputs.eout_cdf,
+                                &inputs.eout_histogram_interp,
+                                &inputs.eout_p,
+                                &inputs.eout_interp,
+                                &inputs.eout_n_discrete,
+                                &inputs.corr_n_energies,
+                                &inputs.corr_n_components,
+                                &inputs.corr_ae_offset,
+                                &inputs.corr_energy_grid,
+                                &inputs.corr_n_x,
+                                &inputs.corr_x_offset,
+                                &inputs.corr_x,
+                                &inputs.corr_cdf,
+                                &inputs.corr_p,
+                                &inputs.corr_interp,
+                                &inputs.corr_n_discrete,
+                                &inputs.corr_n_mu,
+                                &inputs.corr_mu_offset,
+                                &inputs.corr_mu,
+                                &inputs.corr_mu_cdf,
+                                &inputs.corr_mu_pdf,
+                                &inputs.corr_mu_interp,
+                                &inputs.scatter_in_cm_per_mt,
+                                &inputs.km_n_energies,
+                                &inputs.km_ae_offset,
+                                &inputs.km_energy_grid,
+                                &inputs.km_interp,
+                                &inputs.km_n_discrete,
+                                &inputs.km_n_x,
+                                &inputs.km_x_offset,
+                                &inputs.km_x,
+                                &inputs.km_p,
+                                &inputs.km_c,
+                                &inputs.km_r,
+                                &inputs.km_a,
+                                &inputs.evap_n_energies,
+                                &inputs.evap_n_components,
+                                &inputs.evap_ae_offset,
+                                &inputs.evap_theta_offset,
+                                &inputs.evap_energy_grid,
+                                &inputs.evap_theta,
+                                &inputs.evap_u,
+                                &inputs.nbps_n_bodies,
+                                &inputs.nbps_total_mass,
+                                &inputs.maxwell_n_energies,
+                                &inputs.maxwell_ae_offset,
+                                &inputs.maxwell_energy_grid,
+                                &inputs.maxwell_theta,
+                                &inputs.maxwell_u,
+                                &inputs.watt_n_energies,
+                                &inputs.watt_ae_offset,
+                                &inputs.watt_energy_grid,
+                                &inputs.watt_a,
+                                &inputs.watt_b,
+                                &inputs.watt_u,
                                 inputs.q_inelastic_per_mt[mat_mt_off + selected_slot],
                             );
                             if k_out == 0 {
@@ -2253,7 +1902,7 @@ pub(super) fn transport_one_particle(
                         );
                         mu_lab = 1.0 - 2.0 * xi3;
 
-                        if !inputs.fission_bank_enabled {
+                        if !run.fission_bank_enabled {
                             weight *= nu_bar;
                             if weight > FISSION_WEIGHT_CAP {
                                 alive = 0;
@@ -2358,12 +2007,12 @@ pub(super) fn transport_one_particle(
                 // `weight_survive`) or die. One draw, only below the cutoff,
                 // so an above-cutoff history draws nothing extra and a
                 // survival-OFF run never enters this block (byte-identical).
-                if survival_on && alive == 1 && weight < inputs.weight_cutoff {
+                if survival_on && alive == 1 && weight < run.vr.weight_cutoff() {
                     let (xi, new_state) = crate::common::pcg32::draw_uniform_cpu(state);
                     state = new_state;
                     weight = super::roulette::weight_cutoff_roulette_cpu(
                         weight,
-                        inputs.weight_survive,
+                        run.vr.weight_survive(),
                         xi,
                     );
                     if weight == 0.0 {
@@ -2391,9 +2040,9 @@ pub(super) fn transport_one_particle(
                 // ON the surface, with the flight's energy, weight and
                 // direction (mirrors the kernel's crossing block).
                 accumulate_surface_tallies(
-                    inputs.tallies,
-                    inputs.surface_types,
-                    inputs.surface_params,
+                    run.tallies,
+                    &inputs.surface_types,
+                    &inputs.surface_params,
                     winner_surface,
                     [px, py, pz],
                     [dx, dy, dz],

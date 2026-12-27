@@ -33,7 +33,6 @@ use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
 use yamc_gpu::common::tallies::TalliesPack;
-use yamc_gpu::neutron::transport::PendDrain;
 use yamc_materials::Material;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
@@ -96,7 +95,7 @@ fn cpu_and_twin_flux(temperature: &str) -> Option<(f64, f64)> {
         .expect("translate");
     let edges = vec![(1.0e-5_f64).ln(), (20.0e6_f64).ln()];
     let pack = TalliesPack::flux_abs_pack((inputs.cell_aabbs.len() / 6) as u32, &edges);
-    let (result, _trace) = run_twin(&inputs, &pack, MAX_STEPS, 400.0, false, PendDrain::Fifo);
+    let result = run_twin(&inputs, &pack, MAX_STEPS);
     let twin = result.tally_outputs[0][0] / HISTORIES as f64;
     Some((cpu, twin))
 }
