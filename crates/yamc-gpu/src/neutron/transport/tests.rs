@@ -83,49 +83,6 @@ fn kernel_storage_buffer_count_matches_signature() {
     );
 }
 
-/// Build a `coarse_meta` for the single-nuclide, single-shared-
-/// coarse-grid test layout: every material uses the same coarse grid at base 0
-/// (`grid_offset = 0`, `coarse_n = coarse_len`), and since each material has one
-/// nuclide its first-slab base into `permt_meta` ROWS is `m * MT_INELASTIC_COUNT`
-/// (the sparse per-MT storage). This reproduces the global
-/// `slab * MT_INELASTIC_COUNT + slot` per-MT indexing exactly.
-fn single_nuclide_coarse_meta(target_mass_per_material: &[f64], coarse_len: usize) -> Vec<u32> {
-    let mut meta = Vec::with_capacity(target_mass_per_material.len() * 3);
-    for m in 0..target_mass_per_material.len() {
-        meta.push(0u32); // COL_COARSE_GRID_OFFSET
-        meta.push(coarse_len as u32); // COL_COARSE_N
-        meta.push((m * MT_INELASTIC_COUNT) as u32); // COL_COARSE_MT_BASE (permt row base)
-    }
-    meta
-}
-
-/// Build a `fine_log_energy_grid` for the single-nuclide,
-/// shared-grid test layout: every material's fine grid IS `log_grid`, so the
-/// per-material concatenation is `log_grid` repeated `n_mat` times. Material
-/// `m`'s row then starts at `m * log_grid.len()`, matching the `[n_mat × n_grid]`
-/// aggregate-XS buffers the fixtures build.
-fn single_nuclide_fine_grid(log_grid: &[f64], n_mat: usize) -> Vec<f64> {
-    let mut g = Vec::with_capacity(log_grid.len() * n_mat.max(1));
-    for _ in 0..n_mat.max(1) {
-        g.extend_from_slice(log_grid);
-    }
-    g
-}
-
-/// Build a `fine_meta` matching [`single_nuclide_fine_grid`]: material `m` has
-/// grid/aggregate-XS base `m * n_grid`, fine length `n_grid`, and (single nuclide
-/// per material) nuc first-slab base `m * n_grid`. Reproduces shared-grid
-/// indexing exactly.
-fn single_nuclide_fine_meta(target_mass_per_material: &[f64], n_grid: usize) -> Vec<u32> {
-    let mut meta = Vec::with_capacity(target_mass_per_material.len() * 3);
-    for m in 0..target_mass_per_material.len() {
-        meta.push((m * n_grid) as u32); // COL_FINE_GRID_OFFSET
-        meta.push(n_grid as u32); // COL_FINE_N
-        meta.push((m * n_grid) as u32); // COL_FINE_NUC_BASE (count 1 per material)
-    }
-    meta
-}
-
 fn constant_xs_grid(sigma_e: f64, sigma_a: f64) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let n_grid = 100usize;
     let log_e_min = (1e-3_f64).ln();
@@ -136,168 +93,6 @@ fn constant_xs_grid(sigma_e: f64, sigma_a: f64) -> (Vec<f64>, Vec<f64>, Vec<f64>
     let xs_e: Vec<f64> = vec![sigma_e; n_grid];
     let xs_a: Vec<f64> = vec![sigma_a; n_grid];
     (log_grid, xs_e, xs_a)
-}
-
-/// All-zero per-MT angular distribution buffers padded to the
-/// kernel's flat shape `[n_materials × MT_INELASTIC_COUNT × ...]`.
-/// `angle_n_energies` stays zero, so the kernel's per-MT angular-table
-/// branch is skipped entirely and the inelastic mu falls back to
-/// isotropic-in-CM. Lets every test that doesn't care about angular
-/// kinematics keep its existing semantics.
-pub(super) struct DefaultAngleBuffers {
-    pub n_energies: Vec<u32>,
-    pub energy_grid: Vec<f64>,
-    pub n_mu: Vec<u32>,
-    pub mu: Vec<f64>,
-    pub cdf: Vec<f64>,
-    pub pdf: Vec<f64>,
-    pub interp: Vec<u32>,
-    // Outgoing-energy (eout) buffers, all zero-padded so every MT slot
-    // defaults to LevelInelastic + closed-form energy.
-    pub eout_kind: Vec<u32>,
-    pub eout_n_energies: Vec<u32>,
-    pub eout_ae_offset: Vec<u32>,
-    pub eout_histogram_interp: Vec<u32>,
-    pub eout_energy_grid: Vec<f64>,
-    pub eout_n_x: Vec<u32>,
-    pub eout_x_offset: Vec<u32>,
-    pub eout_x: Vec<f64>,
-    pub eout_p: Vec<f64>,
-    pub eout_cdf: Vec<f64>,
-    pub eout_interp: Vec<u32>,
-    pub eout_n_discrete: Vec<u32>,
-    // Correlated angle-energy buffers, all zero-padded.
-    pub corr_n_energies: Vec<u32>,
-    pub corr_n_components: Vec<u32>,
-    pub corr_ae_offset: Vec<u32>,
-    pub corr_energy_grid: Vec<f64>,
-    pub corr_n_x: Vec<u32>,
-    pub corr_x_offset: Vec<u32>,
-    pub corr_x: Vec<f64>,
-    pub corr_cdf: Vec<f64>,
-    pub corr_p: Vec<f64>,
-    pub corr_interp: Vec<u32>,
-    pub corr_n_discrete: Vec<u32>,
-    pub corr_n_mu: Vec<u32>,
-    pub corr_mu_offset: Vec<u32>,
-    pub corr_mu: Vec<f64>,
-    pub corr_mu_cdf: Vec<f64>,
-    pub corr_mu_pdf: Vec<f64>,
-    pub corr_mu_interp: Vec<u32>,
-    pub scatter_in_cm: Vec<u32>,
-    // Kalbach-Mann buffers, all zero-padded.
-    pub km_n_energies: Vec<u32>,
-    pub km_ae_offset: Vec<u32>,
-    pub km_energy_grid: Vec<f64>,
-    pub km_interp: Vec<u32>,
-    pub km_n_discrete: Vec<u32>,
-    pub km_n_x: Vec<u32>,
-    pub km_x_offset: Vec<u32>,
-    pub km_x: Vec<f64>,
-    pub km_p: Vec<f64>,
-    pub km_c: Vec<f64>,
-    pub km_r: Vec<f64>,
-    pub km_a: Vec<f64>,
-    pub evap_n_energies: Vec<u32>,
-    pub evap_n_components: Vec<u32>,
-    pub evap_ae_offset: Vec<u32>,
-    pub evap_theta_offset: Vec<u32>,
-    pub evap_energy_grid: Vec<f64>,
-    pub evap_theta: Vec<f64>,
-    pub evap_u: Vec<f64>,
-    pub nbps_n_bodies: Vec<u32>,
-    pub nbps_total_mass: Vec<f64>,
-    pub maxwell_n_energies: Vec<u32>,
-    pub maxwell_ae_offset: Vec<u32>,
-    pub maxwell_energy_grid: Vec<f64>,
-    pub maxwell_theta: Vec<f64>,
-    pub maxwell_u: Vec<f64>,
-    pub watt_n_energies: Vec<u32>,
-    pub watt_ae_offset: Vec<u32>,
-    pub watt_energy_grid: Vec<f64>,
-    pub watt_a: Vec<f64>,
-    pub watt_b: Vec<f64>,
-    pub watt_u: Vec<f64>,
-}
-
-pub(super) fn default_angle_buffers(n_materials: usize) -> DefaultAngleBuffers {
-    // Tight CSR: a no-distribution fixture has zero ae-rows and
-    // zero points across every per-MT family, so the per-(material,MT) count /
-    // CSR-offset arrays stay `[n_materials * MT_INELASTIC_COUNT]` (all zero)
-    // and every per-row / per-point data array is empty. Mirrors
-    // `GpuNuclideXs::void` and the `build_per_mt_*` tight builders.
-    let n_slots = n_materials * MT_INELASTIC_COUNT;
-    DefaultAngleBuffers {
-        n_energies: vec![0u32; n_slots],
-        energy_grid: Vec::new(),
-        n_mu: Vec::new(),
-        mu: Vec::new(),
-        cdf: Vec::new(),
-        pdf: Vec::new(),
-        interp: Vec::new(),
-        eout_kind: vec![0u32; n_slots],
-        eout_n_energies: vec![0u32; n_slots],
-        eout_ae_offset: vec![0u32; n_slots],
-        eout_histogram_interp: vec![0u32; n_slots],
-        eout_energy_grid: Vec::new(),
-        eout_n_x: Vec::new(),
-        eout_x_offset: Vec::new(),
-        eout_x: Vec::new(),
-        eout_p: Vec::new(),
-        eout_cdf: Vec::new(),
-        eout_interp: Vec::new(),
-        eout_n_discrete: Vec::new(),
-        corr_n_energies: vec![0u32; n_slots],
-        corr_n_components: vec![0u32; n_slots],
-        corr_ae_offset: vec![0u32; n_slots],
-        corr_energy_grid: Vec::new(),
-        corr_n_x: Vec::new(),
-        corr_x_offset: Vec::new(),
-        corr_x: Vec::new(),
-        corr_cdf: Vec::new(),
-        corr_p: Vec::new(),
-        corr_interp: Vec::new(),
-        corr_n_discrete: Vec::new(),
-        corr_n_mu: Vec::new(),
-        corr_mu_offset: Vec::new(),
-        corr_mu: Vec::new(),
-        corr_mu_cdf: Vec::new(),
-        corr_mu_pdf: Vec::new(),
-        corr_mu_interp: Vec::new(),
-        scatter_in_cm: vec![0u32; n_slots],
-        km_n_energies: vec![0u32; n_slots],
-        km_ae_offset: vec![0u32; n_slots],
-        km_energy_grid: Vec::new(),
-        km_interp: Vec::new(),
-        km_n_discrete: Vec::new(),
-        km_n_x: Vec::new(),
-        km_x_offset: Vec::new(),
-        km_x: Vec::new(),
-        km_p: Vec::new(),
-        km_c: Vec::new(),
-        km_r: Vec::new(),
-        km_a: Vec::new(),
-        evap_n_energies: vec![0u32; n_slots],
-        evap_n_components: vec![0u32; n_slots],
-        evap_ae_offset: vec![0u32; n_slots],
-        evap_theta_offset: vec![0u32; n_slots],
-        evap_energy_grid: Vec::new(),
-        evap_theta: Vec::new(),
-        evap_u: Vec::new(),
-        nbps_n_bodies: vec![0u32; n_slots],
-        nbps_total_mass: vec![0.0_f64; n_slots],
-        maxwell_n_energies: vec![0u32; n_slots],
-        maxwell_ae_offset: vec![0u32; n_slots],
-        maxwell_energy_grid: Vec::new(),
-        maxwell_theta: Vec::new(),
-        maxwell_u: vec![0.0_f64; n_slots],
-        watt_n_energies: vec![0u32; n_slots],
-        watt_ae_offset: vec![0u32; n_slots],
-        watt_energy_grid: Vec::new(),
-        watt_a: Vec::new(),
-        watt_b: Vec::new(),
-        watt_u: vec![0.0_f64; n_slots],
-    }
 }
 
 /// Build a log-uniform `tally_log_edges` array from a `(log_e_min,
@@ -511,151 +306,36 @@ fn two_cube_geometry_runs_cleanly() {
     // single XS curve in the per-material array.
     let cell_to_material: Vec<u32> = vec![0, 0];
     let target_mass_per_material: Vec<f64> = vec![12.0];
+    let inputs = TransportInputs {
+        weights: vec![1.0; seeds.len()],
+        surface_params: pad_surface_params(&surface_params),
+        surface_boundaries: vec![0u32; surface_types.len()],
+        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
+        xs_elastic_per_material: xs_e,
+        xs_absorption_per_material: xs_a,
+        seeds,
+        energies,
+        positions,
+        directions,
+        cell_aabbs,
+        cell_to_material,
+        surface_types,
+        ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+    };
     let r = run_multi_cell_transport(
         &ctx,
-        &seeds,
-        &energies,
-        &positions,
-        &directions,
-        &vec![1.0; seeds.len()],
-        &cell_aabbs,
-        &cell_to_material,
-        &surface_types,
-        &pad_surface_params(&surface_params),
-        &vec![0u32; surface_types.len()],
-        &vec![0u32; (cell_aabbs.len() / 6) + 1], // region_program: zero header = identity region (AABB-only fixture)
-        &log_grid,
-        &log_grid,
-        &single_nuclide_coarse_meta(&target_mass_per_material, log_grid.len()),
-        &single_nuclide_fine_grid(&log_grid, target_mass_per_material.len()),
-        &single_nuclide_fine_meta(&target_mass_per_material, log_grid.len()),
-        &xs_e,
-        &xs_a,
-        &vec![0.0_f64; xs_a.len()],
-        &vec![0.0_f64; xs_a.len()], // xs_fission_per_material (no fission)
-        &vec![0.0_f64; xs_a.len()], // nu_bar_per_material
-        &vec![0.0_f64; xs_a.len()], // beta_delayed_per_material
-        &vec![0.988e6_f64; target_mass_per_material.len()], // fission_a (Watt default)
-        &vec![2.249e-6_f64; target_mass_per_material.len()], // fission_b (Watt default)
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_kind
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_n_energies
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_ae_offset (tight CSR)
-        &[],                        // fission_eout_energy_grid (no fission -> empty tight)
-        &[],                        // fission_eout_n_x
-        &[],                        // fission_eout_x_offset
-        &[],                        // fission_eout_x
-        &[],                        // fission_eout_cdf
-        &[],                        // fission_eout_p
-        &[],                        // fission_eout_interp
-        &[],                        // xs_inelastic_per_mt_sparse (no inelastic)
-        &target_mass_per_material,
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &[], // yield_per_mt_sparse (no inelastic)
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT * PERMT_META_COLS as usize], // permt_meta
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        // Tight CSR: no inelastic distributions -> zero ae-rows /
-        // points, so the per-row / per-point data arrays are empty and only the
-        // per-(material,MT) count / offset arrays carry length.
-        &[], // angle_energy_grid
-        &[], // angle_n_mu
-        &[], // angle_mu_offset
-        &[], // angle_mu
-        &[], // angle_cdf
-        &[], // angle_pdf
-        &[], // angle_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_ae_offset
-        &[],                                                              // eout_energy_grid
-        &[],                                                              // eout_n_x
-        &[],                                                              // eout_x_offset
-        &[],                                                              // eout_x
-        &[],                                                              // eout_cdf
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_histogram_interp
-        &[],                                                              // eout_p
-        &[],                                                              // eout_interp
-        &[],                                                              // eout_n_discrete
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_n_components
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_ae_offset
-        &[],                                                              // corr_energy_grid
-        &[],                                                              // corr_n_x
-        &[],                                                              // corr_x_offset
-        &[],                                                              // corr_x
-        &[],                                                              // corr_cdf
-        &[],                                                              // corr_p
-        &[],                                                              // corr_interp
-        &[],                                                              // corr_n_discrete
-        &[],                                                              // corr_n_mu
-        &[],                                                              // corr_mu_offset
-        &[],                                                              // corr_mu
-        &[],                                                              // corr_mu_cdf
-        &[],                                                              // corr_mu_pdf
-        &[],                                                              // corr_mu_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len()], // elastic_angle_ae_offset
-        &[],                                         // elastic_angle_energy_grid
-        &[],                                         // elastic_angle_n_mu
-        &[],                                         // elastic_angle_mu_offset
-        &[],                                         // elastic_angle_mu
-        &[],                                         // elastic_angle_cdf
-        &[],                                         // elastic_angle_pdf
-        &[],                                         // elastic_angle_interp
-        &vec![0.0_f64; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // km_ae_offset
-        &[],                                                              // km_energy_grid
-        &[],                                                              // km_interp
-        &[],                                                              // km_n_discrete
-        &[],                                                              // km_n_x
-        &[],                                                              // km_x_offset
-        &[],                                                              // km_x
-        &[],                                                              // km_p
-        &[],                                                              // km_c
-        &[],                                                              // km_r
-        &[],                                                              // km_a
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_ae_offset
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_theta_offset
-        &[],                                                              // evap_energy_grid
-        &[],                                                              // evap_theta
-        &[],                                                              // evap_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_ae_offset
-        &[],                                                              // maxwell_energy_grid
-        &[],                                                              // maxwell_theta
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_ae_offset
-        &[],                                                              // watt_energy_grid
-        &[],                                                              // watt_a
-        &[],                                                              // watt_b
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_u
-        &vec![0u32; target_mass_per_material.len() * URR_META_COLS],
-        &vec![0u32; target_mass_per_material.len()], // urr_ae_offset
-        &vec![0u32; target_mass_per_material.len()], // urr_cdf_offset
-        &Vec::<f64>::new(),                          // urr_energy_grid (tight, no URR present)
-        &Vec::<f64>::new(),                          // urr_cdf
-        &Vec::<f64>::new(),                          // urr_xs
-        &vec![0.0_f64; target_mass_per_material.len()],
+        &inputs,
         &flux_abs_pack_for(
-            &cell_aabbs,
+            &inputs.cell_aabbs,
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
         &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
-        &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
         &FissionBankInputs::off(),
         1,
         200,
-        400.0,
         TallyVarianceMode::PerStep,
     );
 
@@ -764,151 +444,36 @@ fn two_distinct_materials() {
         directions.extend_from_slice(&[1.0, 0.0, 0.0]);
     }
 
+    let inputs = TransportInputs {
+        weights: vec![1.0; seeds.len()],
+        surface_params: pad_surface_params(&surface_params),
+        surface_boundaries: vec![0u32; surface_types.len()],
+        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
+        xs_elastic_per_material: xs_e_per_mat,
+        xs_absorption_per_material: xs_a_per_mat,
+        seeds,
+        energies,
+        positions,
+        directions,
+        cell_aabbs,
+        cell_to_material,
+        surface_types,
+        ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+    };
     let r = run_multi_cell_transport(
         &ctx,
-        &seeds,
-        &energies,
-        &positions,
-        &directions,
-        &vec![1.0; seeds.len()],
-        &cell_aabbs,
-        &cell_to_material,
-        &surface_types,
-        &pad_surface_params(&surface_params),
-        &vec![0u32; surface_types.len()],
-        &vec![0u32; (cell_aabbs.len() / 6) + 1], // region_program: zero header = identity region (AABB-only fixture)
-        &log_grid,
-        &log_grid,
-        &single_nuclide_coarse_meta(&target_mass_per_material, log_grid.len()),
-        &single_nuclide_fine_grid(&log_grid, target_mass_per_material.len()),
-        &single_nuclide_fine_meta(&target_mass_per_material, log_grid.len()),
-        &xs_e_per_mat,
-        &xs_a_per_mat,
-        &vec![0.0_f64; xs_a_per_mat.len()],
-        &vec![0.0_f64; xs_a_per_mat.len()], // xs_fission_per_material (no fission)
-        &vec![0.0_f64; xs_a_per_mat.len()], // nu_bar_per_material
-        &vec![0.0_f64; xs_a_per_mat.len()], // beta_delayed_per_material
-        &vec![0.988e6_f64; target_mass_per_material.len()], // fission_a (Watt default)
-        &vec![2.249e-6_f64; target_mass_per_material.len()], // fission_b (Watt default)
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_kind
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_n_energies
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_ae_offset (tight CSR)
-        &[],                                // fission_eout_energy_grid (no fission -> empty tight)
-        &[],                                // fission_eout_n_x
-        &[],                                // fission_eout_x_offset
-        &[],                                // fission_eout_x
-        &[],                                // fission_eout_cdf
-        &[],                                // fission_eout_p
-        &[],                                // fission_eout_interp
-        &[],                                // xs_inelastic_per_mt_sparse (no inelastic)
-        &target_mass_per_material,
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &[], // yield_per_mt_sparse (no inelastic)
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT * PERMT_META_COLS as usize], // permt_meta
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        // Tight CSR: no inelastic distributions -> zero ae-rows /
-        // points, so the per-row / per-point data arrays are empty and only the
-        // per-(material,MT) count / offset arrays carry length.
-        &[], // angle_energy_grid
-        &[], // angle_n_mu
-        &[], // angle_mu_offset
-        &[], // angle_mu
-        &[], // angle_cdf
-        &[], // angle_pdf
-        &[], // angle_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_ae_offset
-        &[],                                                              // eout_energy_grid
-        &[],                                                              // eout_n_x
-        &[],                                                              // eout_x_offset
-        &[],                                                              // eout_x
-        &[],                                                              // eout_cdf
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_histogram_interp
-        &[],                                                              // eout_p
-        &[],                                                              // eout_interp
-        &[],                                                              // eout_n_discrete
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_n_components
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_ae_offset
-        &[],                                                              // corr_energy_grid
-        &[],                                                              // corr_n_x
-        &[],                                                              // corr_x_offset
-        &[],                                                              // corr_x
-        &[],                                                              // corr_cdf
-        &[],                                                              // corr_p
-        &[],                                                              // corr_interp
-        &[],                                                              // corr_n_discrete
-        &[],                                                              // corr_n_mu
-        &[],                                                              // corr_mu_offset
-        &[],                                                              // corr_mu
-        &[],                                                              // corr_mu_cdf
-        &[],                                                              // corr_mu_pdf
-        &[],                                                              // corr_mu_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len()], // elastic_angle_ae_offset
-        &[],                                         // elastic_angle_energy_grid
-        &[],                                         // elastic_angle_n_mu
-        &[],                                         // elastic_angle_mu_offset
-        &[],                                         // elastic_angle_mu
-        &[],                                         // elastic_angle_cdf
-        &[],                                         // elastic_angle_pdf
-        &[],                                         // elastic_angle_interp
-        &vec![0.0_f64; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // km_ae_offset
-        &[],                                                              // km_energy_grid
-        &[],                                                              // km_interp
-        &[],                                                              // km_n_discrete
-        &[],                                                              // km_n_x
-        &[],                                                              // km_x_offset
-        &[],                                                              // km_x
-        &[],                                                              // km_p
-        &[],                                                              // km_c
-        &[],                                                              // km_r
-        &[],                                                              // km_a
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_ae_offset
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_theta_offset
-        &[],                                                              // evap_energy_grid
-        &[],                                                              // evap_theta
-        &[],                                                              // evap_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_ae_offset
-        &[],                                                              // maxwell_energy_grid
-        &[],                                                              // maxwell_theta
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_ae_offset
-        &[],                                                              // watt_energy_grid
-        &[],                                                              // watt_a
-        &[],                                                              // watt_b
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_u
-        &vec![0u32; target_mass_per_material.len() * URR_META_COLS],
-        &vec![0u32; target_mass_per_material.len()], // urr_ae_offset
-        &vec![0u32; target_mass_per_material.len()], // urr_cdf_offset
-        &Vec::<f64>::new(),                          // urr_energy_grid (tight, no URR present)
-        &Vec::<f64>::new(),                          // urr_cdf
-        &Vec::<f64>::new(),                          // urr_xs
-        &vec![0.0_f64; target_mass_per_material.len()],
+        &inputs,
         &flux_abs_pack_for(
-            &cell_aabbs,
+            &inputs.cell_aabbs,
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
         &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
-        &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
         &FissionBankInputs::off(),
         1,
         500,
-        400.0,
         TallyVarianceMode::PerStep,
     );
 
@@ -967,364 +532,56 @@ fn two_distinct_materials() {
 /// can reassociate expressions like `mu_lab * dx + ...` and
 /// because boundary scans accumulate rounding differently across
 /// many steps.
-/// Run identical inputs through the GPU kernel and the sequential CPU
-/// mirror, returning both results. Shared by the CPU/GPU equivalence
-/// tests. `surface_params` must already be at `SURFACE_PARAM_STRIDE`.
-#[allow(clippy::too_many_arguments)]
+/// Run identical inputs through the GPU kernel and its CPU twin, returning
+/// both results.
 fn run_equiv(
     ctx: &GpuContext,
-    seeds: Vec<u32>,
-    energies: Vec<f64>,
-    positions: Vec<f64>,
-    directions: Vec<f64>,
-    cell_aabbs: Vec<f64>,
-    cell_to_material: Vec<u32>,
-    surface_types: Vec<u32>,
-    surface_params: Vec<f64>,
-    surface_boundaries: Vec<u32>,
-    region_program: Vec<u32>,
-    log_grid: Vec<f64>,
-    xs_e_per_mat: Vec<f64>,
-    xs_a_per_mat: Vec<f64>,
-    target_mass_per_material: Vec<f64>,
+    inputs: &TransportInputs,
     n_energy_bins: usize,
     max_steps: u32,
     survival: &VarianceReductionInputs,
 ) -> (MultiCellResult, MultiCellResult) {
-    let pack = flux_abs_pack_for(
-        &cell_aabbs,
-        &log_uniform_edges(log_grid[0], *log_grid.last().unwrap(), n_energy_bins),
+    let (lo, hi) = (
+        inputs.log_energy_grid[0],
+        *inputs.log_energy_grid.last().unwrap(),
     );
-    run_equiv_with_pack(
-        ctx,
-        seeds,
-        energies,
-        positions,
-        directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
-        surface_params,
-        surface_boundaries,
-        region_program,
-        log_grid,
-        xs_e_per_mat,
-        xs_a_per_mat,
-        target_mass_per_material,
-        &pack,
-        max_steps,
-        survival,
-    )
+    let pack = flux_abs_pack_for(
+        &inputs.cell_aabbs,
+        &log_uniform_edges(lo, hi, n_energy_bins),
+    );
+    run_equiv_with_pack(ctx, inputs, &pack, max_steps, survival)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_equiv_with_pack(
     ctx: &GpuContext,
-    seeds: Vec<u32>,
-    energies: Vec<f64>,
-    positions: Vec<f64>,
-    directions: Vec<f64>,
-    cell_aabbs: Vec<f64>,
-    cell_to_material: Vec<u32>,
-    surface_types: Vec<u32>,
-    surface_params: Vec<f64>,
-    surface_boundaries: Vec<u32>,
-    region_program: Vec<u32>,
-    log_grid: Vec<f64>,
-    xs_e_per_mat: Vec<f64>,
-    xs_a_per_mat: Vec<f64>,
-    target_mass_per_material: Vec<f64>,
+    inputs: &TransportInputs,
     pack: &TalliesPack,
     max_steps: u32,
     survival: &VarianceReductionInputs,
 ) -> (MultiCellResult, MultiCellResult) {
     let gpu = run_multi_cell_transport(
         ctx,
-        &seeds,
-        &energies,
-        &positions,
-        &directions,
-        &vec![1.0; seeds.len()],
-        &cell_aabbs,
-        &cell_to_material,
-        &surface_types,
-        &surface_params,
-        &surface_boundaries,
-        &region_program,
-        &log_grid,
-        &log_grid,
-        &single_nuclide_coarse_meta(&target_mass_per_material, log_grid.len()),
-        &single_nuclide_fine_grid(&log_grid, target_mass_per_material.len()),
-        &single_nuclide_fine_meta(&target_mass_per_material, log_grid.len()),
-        &xs_e_per_mat,
-        &xs_a_per_mat,
-        &vec![0.0_f64; xs_a_per_mat.len()],
-        &vec![0.0_f64; xs_a_per_mat.len()], // xs_fission_per_material (no fission)
-        &vec![0.0_f64; xs_a_per_mat.len()], // nu_bar_per_material
-        &vec![0.0_f64; xs_a_per_mat.len()], // beta_delayed_per_material
-        &vec![0.988e6_f64; target_mass_per_material.len()], // fission_a (Watt default)
-        &vec![2.249e-6_f64; target_mass_per_material.len()], // fission_b (Watt default)
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_kind
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_n_energies
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_ae_offset (tight CSR)
-        &[],                                // fission_eout_energy_grid (no fission -> empty tight)
-        &[],                                // fission_eout_n_x
-        &[],                                // fission_eout_x_offset
-        &[],                                // fission_eout_x
-        &[],                                // fission_eout_cdf
-        &[],                                // fission_eout_p
-        &[],                                // fission_eout_interp
-        &[],                                // xs_inelastic_per_mt_sparse (no inelastic)
-        &target_mass_per_material,
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &[], // yield_per_mt_sparse (no inelastic)
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT * PERMT_META_COLS as usize], // permt_meta
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        // Tight CSR: no inelastic distributions -> zero ae-rows /
-        // points, so the per-row / per-point data arrays are empty and only the
-        // per-(material,MT) count / offset arrays carry length.
-        &[], // angle_energy_grid
-        &[], // angle_n_mu
-        &[], // angle_mu_offset
-        &[], // angle_mu
-        &[], // angle_cdf
-        &[], // angle_pdf
-        &[], // angle_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_ae_offset
-        &[],                                                              // eout_energy_grid
-        &[],                                                              // eout_n_x
-        &[],                                                              // eout_x_offset
-        &[],                                                              // eout_x
-        &[],                                                              // eout_cdf
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_histogram_interp
-        &[],                                                              // eout_p
-        &[],                                                              // eout_interp
-        &[],                                                              // eout_n_discrete
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_n_components
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_ae_offset
-        &[],                                                              // corr_energy_grid
-        &[],                                                              // corr_n_x
-        &[],                                                              // corr_x_offset
-        &[],                                                              // corr_x
-        &[],                                                              // corr_cdf
-        &[],                                                              // corr_p
-        &[],                                                              // corr_interp
-        &[],                                                              // corr_n_discrete
-        &[],                                                              // corr_n_mu
-        &[],                                                              // corr_mu_offset
-        &[],                                                              // corr_mu
-        &[],                                                              // corr_mu_cdf
-        &[],                                                              // corr_mu_pdf
-        &[],                                                              // corr_mu_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len()], // elastic_angle_ae_offset
-        &[],                                         // elastic_angle_energy_grid
-        &[],                                         // elastic_angle_n_mu
-        &[],                                         // elastic_angle_mu_offset
-        &[],                                         // elastic_angle_mu
-        &[],                                         // elastic_angle_cdf
-        &[],                                         // elastic_angle_pdf
-        &[],                                         // elastic_angle_interp
-        &vec![0.0_f64; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // km_ae_offset
-        &[],                                                              // km_energy_grid
-        &[],                                                              // km_interp
-        &[],                                                              // km_n_discrete
-        &[],                                                              // km_n_x
-        &[],                                                              // km_x_offset
-        &[],                                                              // km_x
-        &[],                                                              // km_p
-        &[],                                                              // km_c
-        &[],                                                              // km_r
-        &[],                                                              // km_a
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_ae_offset
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_theta_offset
-        &[],                                                              // evap_energy_grid
-        &[],                                                              // evap_theta
-        &[],                                                              // evap_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_ae_offset
-        &[],                                                              // maxwell_energy_grid
-        &[],                                                              // maxwell_theta
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_ae_offset
-        &[],                                                              // watt_energy_grid
-        &[],                                                              // watt_a
-        &[],                                                              // watt_b
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_u
-        &vec![0u32; target_mass_per_material.len() * URR_META_COLS],
-        &vec![0u32; target_mass_per_material.len()], // urr_ae_offset
-        &vec![0u32; target_mass_per_material.len()], // urr_cdf_offset
-        &Vec::<f64>::new(),                          // urr_energy_grid (tight, no URR present)
-        &Vec::<f64>::new(),                          // urr_cdf
-        &Vec::<f64>::new(),                          // urr_xs
-        &vec![0.0_f64; target_mass_per_material.len()],
+        inputs,
         pack,
         &[],
         survival,
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
-        &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
         &FissionBankInputs::off(),
         1,
         max_steps,
-        400.0,
         TallyVarianceMode::PerStep,
     );
-    let (cpu, _cpu_trace) = run_multi_cell_transport_cpu(
-        &seeds,
-        &energies,
-        &positions,
-        &directions,
-        &vec![1.0; seeds.len()],
-        &cell_aabbs,
-        &cell_to_material,
-        &surface_types,
-        &surface_params,
-        &surface_boundaries,
-        &region_program,
-        &log_grid,
-        // Coarse grid: equal to the fine grid for this single-material fixture.
-        &log_grid,
-        &single_nuclide_coarse_meta(&target_mass_per_material, log_grid.len()),
-        &single_nuclide_fine_grid(&log_grid, target_mass_per_material.len()),
-        &single_nuclide_fine_meta(&target_mass_per_material, log_grid.len()),
-        &xs_e_per_mat,
-        &xs_a_per_mat,
-        &vec![0.0_f64; xs_a_per_mat.len()],
-        &vec![0.0_f64; xs_a_per_mat.len()], // xs_fission_per_material (no fission)
-        &vec![0.0_f64; xs_a_per_mat.len()], // nu_bar_per_material
-        &vec![0.0_f64; xs_a_per_mat.len()], // beta_delayed_per_material
-        &vec![0.988e6_f64; target_mass_per_material.len()], // fission_a (Watt default)
-        &vec![2.249e-6_f64; target_mass_per_material.len()], // fission_b (Watt default)
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_kind
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_n_energies
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_ae_offset (tight CSR)
-        &[],                                // fission_eout_energy_grid (no fission -> empty tight)
-        &[],                                // fission_eout_n_x
-        &[],                                // fission_eout_x_offset
-        &[],                                // fission_eout_x
-        &[],                                // fission_eout_cdf
-        &[],                                // fission_eout_p
-        &[],                                // fission_eout_interp
-        &[],                                // xs_inelastic_per_mt_sparse (no inelastic)
-        &target_mass_per_material,
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &[], // yield_per_mt_sparse (no inelastic)
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT * PERMT_META_COLS as usize], // permt_meta
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        // Tight CSR: no inelastic distributions -> zero ae-rows /
-        // points, so the per-row / per-point data arrays are empty and only the
-        // per-(material,MT) count / offset arrays carry length.
-        &[], // angle_energy_grid
-        &[], // angle_n_mu
-        &[], // angle_mu_offset
-        &[], // angle_mu
-        &[], // angle_cdf
-        &[], // angle_pdf
-        &[], // angle_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_ae_offset
-        &[],                                                              // eout_energy_grid
-        &[],                                                              // eout_n_x
-        &[],                                                              // eout_x_offset
-        &[],                                                              // eout_x
-        &[],                                                              // eout_cdf
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_histogram_interp
-        &[],                                                              // eout_p
-        &[],                                                              // eout_interp
-        &[],                                                              // eout_n_discrete
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_n_components
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_ae_offset
-        &[],                                                              // corr_energy_grid
-        &[],                                                              // corr_n_x
-        &[],                                                              // corr_x_offset
-        &[],                                                              // corr_x
-        &[],                                                              // corr_cdf
-        &[],                                                              // corr_p
-        &[],                                                              // corr_interp
-        &[],                                                              // corr_n_discrete
-        &[],                                                              // corr_n_mu
-        &[],                                                              // corr_mu_offset
-        &[],                                                              // corr_mu
-        &[],                                                              // corr_mu_cdf
-        &[],                                                              // corr_mu_pdf
-        &[],                                                              // corr_mu_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len()], // elastic_angle_ae_offset
-        &[],                                         // elastic_angle_energy_grid
-        &[],                                         // elastic_angle_n_mu
-        &[],                                         // elastic_angle_mu_offset
-        &[],                                         // elastic_angle_mu
-        &[],                                         // elastic_angle_cdf
-        &[],                                         // elastic_angle_pdf
-        &[],                                         // elastic_angle_interp
-        &vec![0.0_f64; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // km_ae_offset
-        &[],                                                              // km_energy_grid
-        &[],                                                              // km_interp
-        &[],                                                              // km_n_discrete
-        &[],                                                              // km_n_x
-        &[],                                                              // km_x_offset
-        &[],                                                              // km_x
-        &[],                                                              // km_p
-        &[],                                                              // km_c
-        &[],                                                              // km_r
-        &[],                                                              // km_a
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_ae_offset
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_theta_offset
-        &[],                                                              // evap_energy_grid
-        &[],                                                              // evap_theta
-        &[],                                                              // evap_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_ae_offset
-        &[],                                                              // maxwell_energy_grid
-        &[],                                                              // maxwell_theta
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_ae_offset
-        &[],                                                              // watt_energy_grid
-        &[],                                                              // watt_a
-        &[],                                                              // watt_b
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_u
-        &vec![0u32; target_mass_per_material.len() * URR_META_COLS],
-        &vec![0u32; target_mass_per_material.len()], // urr_ae_offset
-        &vec![0u32; target_mass_per_material.len()], // urr_cdf_offset
-        &Vec::<f64>::new(),                          // urr_energy_grid (tight, no URR present)
-        &Vec::<f64>::new(),                          // urr_cdf
-        &Vec::<f64>::new(),                          // urr_xs
-        &vec![0.0_f64; target_mass_per_material.len()],
+    let (cpu, _trace) = run_multi_cell_transport_cpu(
+        inputs,
         pack,
         &[],
         survival,
-        &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
         &FissionBankInputs::off(),
         max_steps,
-        400.0,
         false,
         PendDrain::Lifo,
     );
-
     (gpu, cpu)
 }
 
@@ -1476,20 +733,22 @@ fn cpu_gpu_equivalence_two_materials() {
     let n_cell = cell_aabbs.len() / 6;
     let (gpu, cpu) = run_equiv(
         &ctx,
-        seeds,
-        energies,
-        positions,
-        directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
-        pad_surface_params(&surface_params),
-        vec![0u32; n_surf],     // all transmission boundaries
-        vec![0u32; n_cell + 1], // identity region (AABB-only fixture)
-        log_grid,
-        xs_e_per_mat,
-        xs_a_per_mat,
-        target_mass_per_material,
+        &TransportInputs {
+            surface_params: pad_surface_params(&surface_params),
+            surface_boundaries: vec![0u32; n_surf],
+            region_program: vec![0u32; n_cell + 1],
+            xs_elastic_per_material: xs_e_per_mat,
+            xs_absorption_per_material: xs_a_per_mat,
+            weights: vec![1.0; n],
+            seeds,
+            energies,
+            positions,
+            directions,
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+        },
         n_energy_bins,
         max_steps,
         &VarianceReductionInputs::off(),
@@ -1569,20 +828,22 @@ fn cpu_gpu_equivalence_survival_roulette() {
     let survival = VarianceReductionInputs::survival(0.25, 1.0);
     let (gpu, cpu) = run_equiv(
         &ctx,
-        seeds.clone(),
-        energies.clone(),
-        positions.clone(),
-        directions.clone(),
-        cell_aabbs.clone(),
-        cell_to_material.clone(),
-        surface_types.clone(),
-        pad_surface_params(&surface_params),
-        vec![0u32; n_surf],     // transmission boundaries; escape via complement
-        vec![0u32; n_cell + 1], // identity region (AABB-only fixture)
-        log_grid.clone(),
-        xs_e_per_mat.clone(),
-        xs_a_per_mat.clone(),
-        target_mass_per_material.clone(),
+        &TransportInputs {
+            seeds: seeds.clone(),
+            energies: energies.clone(),
+            positions: positions.clone(),
+            directions: directions.clone(),
+            cell_aabbs: cell_aabbs.clone(),
+            cell_to_material: cell_to_material.clone(),
+            surface_types: surface_types.clone(),
+            surface_params: pad_surface_params(&surface_params),
+            surface_boundaries: vec![0u32; n_surf],
+            region_program: vec![0u32; n_cell + 1],
+            xs_elastic_per_material: xs_e_per_mat.clone(),
+            xs_absorption_per_material: xs_a_per_mat.clone(),
+            weights: vec![1.0; n],
+            ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+        },
         n_energy_bins,
         max_steps,
         &survival,
@@ -1599,20 +860,22 @@ fn cpu_gpu_equivalence_survival_roulette() {
     // conflate the roulette with the implicit-capture branch change.)
     let (gpu_norr, _cpu_norr) = run_equiv(
         &ctx,
-        seeds,
-        energies,
-        positions,
-        directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
-        pad_surface_params(&surface_params),
-        vec![0u32; n_surf],
-        vec![0u32; n_cell + 1],
-        log_grid,
-        xs_e_per_mat,
-        xs_a_per_mat,
-        target_mass_per_material,
+        &TransportInputs {
+            surface_params: pad_surface_params(&surface_params),
+            surface_boundaries: vec![0u32; n_surf],
+            region_program: vec![0u32; n_cell + 1],
+            xs_elastic_per_material: xs_e_per_mat,
+            xs_absorption_per_material: xs_a_per_mat,
+            weights: vec![1.0; n],
+            seeds,
+            energies,
+            positions,
+            directions,
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+        },
         n_energy_bins,
         max_steps,
         &VarianceReductionInputs::survival(1e-300, 1.0),
@@ -1710,20 +973,22 @@ fn cpu_gpu_equivalence_weight_windows() {
     let run = |vr: &VarianceReductionInputs, xs_a: &[f64]| {
         run_equiv(
             &ctx,
-            seeds.clone(),
-            vec![1.0; n],
-            positions.clone(),
-            directions.clone(),
-            cell_aabbs.clone(),
-            vec![0],
-            surface_types.clone(),
-            pad_surface_params(&surface_params),
-            vec![0u32; n_surf],
-            vec![0u32; n_cell + 1],
-            log_grid.clone(),
-            xs_e_per_mat.clone(),
-            xs_a.to_vec(),
-            vec![12.0],
+            &TransportInputs {
+                seeds: seeds.clone(),
+                energies: vec![1.0; n],
+                positions: positions.clone(),
+                directions: directions.clone(),
+                cell_aabbs: cell_aabbs.clone(),
+                cell_to_material: vec![0],
+                surface_types: surface_types.clone(),
+                surface_params: pad_surface_params(&surface_params),
+                surface_boundaries: vec![0u32; n_surf],
+                region_program: vec![0u32; n_cell + 1],
+                xs_elastic_per_material: xs_e_per_mat.clone(),
+                xs_absorption_per_material: xs_a.to_vec(),
+                weights: vec![1.0; n],
+                ..TransportInputs::single_nuclide(&log_grid, &[12.0])
+            },
             4,
             500,
             vr,
@@ -1869,20 +1134,22 @@ fn cpu_gpu_equivalence_curved_surfaces() {
     let n_cell = cell_aabbs.len() / 6;
     let (gpu, cpu) = run_equiv(
         &ctx,
-        seeds,
-        energies,
-        positions,
-        directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
-        surface_params,
-        vec![0u32; n_surf],     // all transmission boundaries
-        vec![0u32; n_cell + 1], // identity region (AABB-only fixture)
-        log_grid,
-        xs_e_per_mat,
-        xs_a_per_mat,
-        target_mass_per_material,
+        &TransportInputs {
+            surface_boundaries: vec![0u32; n_surf],
+            region_program: vec![0u32; n_cell + 1],
+            xs_elastic_per_material: xs_e_per_mat,
+            xs_absorption_per_material: xs_a_per_mat,
+            weights: vec![1.0; n],
+            seeds,
+            energies,
+            positions,
+            directions,
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            surface_params,
+            ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+        },
         4,
         200,
         &VarianceReductionInputs::off(),
@@ -2004,20 +1271,22 @@ fn run_concentric_shells(
     let max_steps: u32 = 400;
     let (gpu, cpu) = run_equiv_with_pack(
         ctx,
-        seeds,
-        energies,
-        positions,
-        directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
-        surface_params,
-        surface_boundaries,
-        region_program,
-        log_grid,
-        xs_e_per_mat,
-        xs_a_per_mat,
-        target_mass_per_material,
+        &TransportInputs {
+            xs_elastic_per_material: xs_e_per_mat,
+            xs_absorption_per_material: xs_a_per_mat,
+            weights: vec![1.0; n],
+            seeds,
+            energies,
+            positions,
+            directions,
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            surface_params,
+            surface_boundaries,
+            region_program,
+            ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+        },
         &pack,
         max_steps,
         &VarianceReductionInputs::off(),
@@ -2238,148 +1507,36 @@ fn energy_bin_assignment_is_correct() {
         directions.extend_from_slice(&[1.0, 0.0, 0.0]);
     }
 
+    let inputs = TransportInputs {
+        weights: vec![1.0; seeds.len()],
+        surface_params: pad_surface_params(&surface_params),
+        surface_boundaries: vec![0u32; surface_types.len()],
+        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
+        xs_elastic_per_material: xs_e,
+        xs_absorption_per_material: xs_a,
+        seeds,
+        energies,
+        positions,
+        directions,
+        cell_aabbs,
+        cell_to_material,
+        surface_types,
+        ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+    };
     let r = run_multi_cell_transport(
         &ctx,
-        &seeds,
-        &energies,
-        &positions,
-        &directions,
-        &vec![1.0; seeds.len()],
-        &cell_aabbs,
-        &cell_to_material,
-        &surface_types,
-        &pad_surface_params(&surface_params),
-        &vec![0u32; surface_types.len()],
-        &vec![0u32; (cell_aabbs.len() / 6) + 1], // region_program: zero header = identity region (AABB-only fixture)
-        &log_grid,
-        &log_grid,
-        &single_nuclide_coarse_meta(&target_mass_per_material, log_grid.len()),
-        &single_nuclide_fine_grid(&log_grid, target_mass_per_material.len()),
-        &single_nuclide_fine_meta(&target_mass_per_material, log_grid.len()),
-        &xs_e,
-        &xs_a,
-        &vec![0.0_f64; xs_a.len()],
-        &vec![0.0_f64; xs_a.len()], // xs_fission_per_material (no fission)
-        &vec![0.0_f64; xs_a.len()], // nu_bar_per_material
-        &vec![0.0_f64; xs_a.len()], // beta_delayed_per_material
-        &vec![0.988e6_f64; target_mass_per_material.len()], // fission_a (Watt default)
-        &vec![2.249e-6_f64; target_mass_per_material.len()], // fission_b (Watt default)
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_kind
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_n_energies
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_ae_offset (tight CSR)
-        &[],                        // fission_eout_energy_grid (no fission -> empty tight)
-        &[],                        // fission_eout_n_x
-        &[],                        // fission_eout_x_offset
-        &[],                        // fission_eout_x
-        &[],                        // fission_eout_cdf
-        &[],                        // fission_eout_p
-        &[],                        // fission_eout_interp
-        &[],                        // xs_inelastic_per_mt_sparse (no inelastic)
-        &target_mass_per_material,
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &[], // yield_per_mt_sparse (no inelastic)
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT * PERMT_META_COLS as usize], // permt_meta
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        // Tight CSR: no inelastic distributions -> zero ae-rows /
-        // points, so the per-row / per-point data arrays are empty and only the
-        // per-(material,MT) count / offset arrays carry length.
-        &[], // angle_energy_grid
-        &[], // angle_n_mu
-        &[], // angle_mu_offset
-        &[], // angle_mu
-        &[], // angle_cdf
-        &[], // angle_pdf
-        &[], // angle_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_ae_offset
-        &[],                                                              // eout_energy_grid
-        &[],                                                              // eout_n_x
-        &[],                                                              // eout_x_offset
-        &[],                                                              // eout_x
-        &[],                                                              // eout_cdf
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_histogram_interp
-        &[],                                                              // eout_p
-        &[],                                                              // eout_interp
-        &[],                                                              // eout_n_discrete
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_n_components
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_ae_offset
-        &[],                                                              // corr_energy_grid
-        &[],                                                              // corr_n_x
-        &[],                                                              // corr_x_offset
-        &[],                                                              // corr_x
-        &[],                                                              // corr_cdf
-        &[],                                                              // corr_p
-        &[],                                                              // corr_interp
-        &[],                                                              // corr_n_discrete
-        &[],                                                              // corr_n_mu
-        &[],                                                              // corr_mu_offset
-        &[],                                                              // corr_mu
-        &[],                                                              // corr_mu_cdf
-        &[],                                                              // corr_mu_pdf
-        &[],                                                              // corr_mu_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len()], // elastic_angle_ae_offset
-        &[],                                         // elastic_angle_energy_grid
-        &[],                                         // elastic_angle_n_mu
-        &[],                                         // elastic_angle_mu_offset
-        &[],                                         // elastic_angle_mu
-        &[],                                         // elastic_angle_cdf
-        &[],                                         // elastic_angle_pdf
-        &[],                                         // elastic_angle_interp
-        &vec![0.0_f64; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // km_ae_offset
-        &[],                                                              // km_energy_grid
-        &[],                                                              // km_interp
-        &[],                                                              // km_n_discrete
-        &[],                                                              // km_n_x
-        &[],                                                              // km_x_offset
-        &[],                                                              // km_x
-        &[],                                                              // km_p
-        &[],                                                              // km_c
-        &[],                                                              // km_r
-        &[],                                                              // km_a
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_ae_offset
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_theta_offset
-        &[],                                                              // evap_energy_grid
-        &[],                                                              // evap_theta
-        &[],                                                              // evap_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_ae_offset
-        &[],                                                              // maxwell_energy_grid
-        &[],                                                              // maxwell_theta
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_ae_offset
-        &[],                                                              // watt_energy_grid
-        &[],                                                              // watt_a
-        &[],                                                              // watt_b
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_u
-        &vec![0u32; target_mass_per_material.len() * URR_META_COLS],
-        &vec![0u32; target_mass_per_material.len()], // urr_ae_offset
-        &vec![0u32; target_mass_per_material.len()], // urr_cdf_offset
-        &Vec::<f64>::new(),                          // urr_energy_grid (tight, no URR present)
-        &Vec::<f64>::new(),                          // urr_cdf
-        &Vec::<f64>::new(),                          // urr_xs
-        &vec![0.0_f64; target_mass_per_material.len()],
-        &flux_abs_pack_for(&cell_aabbs, &log_uniform_edges(log_min, log_max, n_bins)),
+        &inputs,
+        &flux_abs_pack_for(
+            &inputs.cell_aabbs,
+            &log_uniform_edges(log_min, log_max, n_bins),
+        ),
         &[],
         &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
-        &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
         &FissionBankInputs::off(),
         1,
         50,
-        400.0,
         TallyVarianceMode::PerStep,
     );
 
@@ -2434,151 +1591,36 @@ fn flux_times_sigma_a_matches_absorption() {
         directions.extend_from_slice(&[1.0, 0.0, 0.0]);
     }
 
+    let inputs = TransportInputs {
+        weights: vec![1.0; seeds.len()],
+        surface_params: pad_surface_params(&surface_params),
+        surface_boundaries: vec![0u32; surface_types.len()],
+        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
+        xs_elastic_per_material: xs_e,
+        xs_absorption_per_material: xs_a,
+        seeds,
+        energies,
+        positions,
+        directions,
+        cell_aabbs,
+        cell_to_material,
+        surface_types,
+        ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+    };
     let r = run_multi_cell_transport(
         &ctx,
-        &seeds,
-        &energies,
-        &positions,
-        &directions,
-        &vec![1.0; seeds.len()],
-        &cell_aabbs,
-        &cell_to_material,
-        &surface_types,
-        &pad_surface_params(&surface_params),
-        &vec![0u32; surface_types.len()],
-        &vec![0u32; (cell_aabbs.len() / 6) + 1], // region_program: zero header = identity region (AABB-only fixture)
-        &log_grid,
-        &log_grid,
-        &single_nuclide_coarse_meta(&target_mass_per_material, log_grid.len()),
-        &single_nuclide_fine_grid(&log_grid, target_mass_per_material.len()),
-        &single_nuclide_fine_meta(&target_mass_per_material, log_grid.len()),
-        &xs_e,
-        &xs_a,
-        &vec![0.0_f64; xs_a.len()],
-        &vec![0.0_f64; xs_a.len()], // xs_fission_per_material (no fission)
-        &vec![0.0_f64; xs_a.len()], // nu_bar_per_material
-        &vec![0.0_f64; xs_a.len()], // beta_delayed_per_material
-        &vec![0.988e6_f64; target_mass_per_material.len()], // fission_a (Watt default)
-        &vec![2.249e-6_f64; target_mass_per_material.len()], // fission_b (Watt default)
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_kind
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_n_energies
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_ae_offset (tight CSR)
-        &[],                        // fission_eout_energy_grid (no fission -> empty tight)
-        &[],                        // fission_eout_n_x
-        &[],                        // fission_eout_x_offset
-        &[],                        // fission_eout_x
-        &[],                        // fission_eout_cdf
-        &[],                        // fission_eout_p
-        &[],                        // fission_eout_interp
-        &[],                        // xs_inelastic_per_mt_sparse (no inelastic)
-        &target_mass_per_material,
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &[], // yield_per_mt_sparse (no inelastic)
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT * PERMT_META_COLS as usize], // permt_meta
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        // Tight CSR: no inelastic distributions -> zero ae-rows /
-        // points, so the per-row / per-point data arrays are empty and only the
-        // per-(material,MT) count / offset arrays carry length.
-        &[], // angle_energy_grid
-        &[], // angle_n_mu
-        &[], // angle_mu_offset
-        &[], // angle_mu
-        &[], // angle_cdf
-        &[], // angle_pdf
-        &[], // angle_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_ae_offset
-        &[],                                                              // eout_energy_grid
-        &[],                                                              // eout_n_x
-        &[],                                                              // eout_x_offset
-        &[],                                                              // eout_x
-        &[],                                                              // eout_cdf
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_histogram_interp
-        &[],                                                              // eout_p
-        &[],                                                              // eout_interp
-        &[],                                                              // eout_n_discrete
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_n_components
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_ae_offset
-        &[],                                                              // corr_energy_grid
-        &[],                                                              // corr_n_x
-        &[],                                                              // corr_x_offset
-        &[],                                                              // corr_x
-        &[],                                                              // corr_cdf
-        &[],                                                              // corr_p
-        &[],                                                              // corr_interp
-        &[],                                                              // corr_n_discrete
-        &[],                                                              // corr_n_mu
-        &[],                                                              // corr_mu_offset
-        &[],                                                              // corr_mu
-        &[],                                                              // corr_mu_cdf
-        &[],                                                              // corr_mu_pdf
-        &[],                                                              // corr_mu_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len()], // elastic_angle_ae_offset
-        &[],                                         // elastic_angle_energy_grid
-        &[],                                         // elastic_angle_n_mu
-        &[],                                         // elastic_angle_mu_offset
-        &[],                                         // elastic_angle_mu
-        &[],                                         // elastic_angle_cdf
-        &[],                                         // elastic_angle_pdf
-        &[],                                         // elastic_angle_interp
-        &vec![0.0_f64; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // km_ae_offset
-        &[],                                                              // km_energy_grid
-        &[],                                                              // km_interp
-        &[],                                                              // km_n_discrete
-        &[],                                                              // km_n_x
-        &[],                                                              // km_x_offset
-        &[],                                                              // km_x
-        &[],                                                              // km_p
-        &[],                                                              // km_c
-        &[],                                                              // km_r
-        &[],                                                              // km_a
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_ae_offset
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_theta_offset
-        &[],                                                              // evap_energy_grid
-        &[],                                                              // evap_theta
-        &[],                                                              // evap_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_ae_offset
-        &[],                                                              // maxwell_energy_grid
-        &[],                                                              // maxwell_theta
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_ae_offset
-        &[],                                                              // watt_energy_grid
-        &[],                                                              // watt_a
-        &[],                                                              // watt_b
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_u
-        &vec![0u32; target_mass_per_material.len() * URR_META_COLS],
-        &vec![0u32; target_mass_per_material.len()], // urr_ae_offset
-        &vec![0u32; target_mass_per_material.len()], // urr_cdf_offset
-        &Vec::<f64>::new(),                          // urr_energy_grid (tight, no URR present)
-        &Vec::<f64>::new(),                          // urr_cdf
-        &Vec::<f64>::new(),                          // urr_xs
-        &vec![0.0_f64; target_mass_per_material.len()],
+        &inputs,
         &flux_abs_pack_for(
-            &cell_aabbs,
+            &inputs.cell_aabbs,
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
         &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
-        &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
         &FissionBankInputs::off(),
         1,
         200,
-        400.0,
         TallyVarianceMode::PerStep,
     );
     let abs = r.absorption_per_cell();
@@ -2629,143 +1671,36 @@ fn the_cpu_twin_sums_its_chunks_exactly() {
         directions.extend_from_slice(&[1.0, 0.0, 0.0]);
     }
 
+    let base = TransportInputs {
+        surface_params: pad_surface_params(&surface_params),
+        surface_boundaries: vec![0u32; surface_types.len()],
+        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
+        xs_elastic_per_material: xs_e_per_mat,
+        xs_absorption_per_material: xs_a_per_mat,
+        cell_aabbs,
+        cell_to_material,
+        surface_types,
+        ..TransportInputs::single_nuclide(&log_grid, &target_mass)
+    };
     let run = |r: std::ops::Range<usize>| {
+        let inputs = TransportInputs {
+            weights: vec![1.0; r.len()],
+            seeds: seeds[r.clone()].to_vec(),
+            energies: energies[r.clone()].to_vec(),
+            positions: positions[3 * r.start..3 * r.end].to_vec(),
+            directions: directions[3 * r.start..3 * r.end].to_vec(),
+            ..base.clone()
+        };
         run_multi_cell_transport_cpu(
-            &seeds[r.clone()],
-            &energies[r.clone()],
-            &positions[3 * r.start..3 * r.end],
-            &directions[3 * r.start..3 * r.end],
-            &vec![1.0; r.len()],
-            &cell_aabbs,
-            &cell_to_material,
-            &surface_types,
-            &pad_surface_params(&surface_params),
-            &vec![0u32; surface_types.len()],
-            &vec![0u32; (cell_aabbs.len() / 6) + 1], // region_program: zero header = identity region (AABB-only fixture)
-            &log_grid,
-            // Coarse grid: equal to the fine grid for this single-material fixture.
-            &log_grid,
-            &single_nuclide_coarse_meta(&target_mass, log_grid.len()),
-            &single_nuclide_fine_grid(&log_grid, target_mass.len()),
-            &single_nuclide_fine_meta(&target_mass, log_grid.len()),
-            &xs_e_per_mat,
-            &xs_a_per_mat,
-            &vec![0.0_f64; xs_a_per_mat.len()],
-            &vec![0.0_f64; xs_a_per_mat.len()], // xs_fission_per_material (no fission)
-            &vec![0.0_f64; xs_a_per_mat.len()], // nu_bar_per_material
-            &vec![0.0_f64; xs_a_per_mat.len()], // beta_delayed_per_material
-            &vec![0.988e6_f64; target_mass.len()], // fission_a (Watt default)
-            &vec![2.249e-6_f64; target_mass.len()], // fission_b (Watt default)
-            &vec![0u32; 2 * target_mass.len()], // fission_eout_kind
-            &vec![0u32; 2 * target_mass.len()], // fission_eout_n_energies
-            &vec![0u32; 2 * target_mass.len()], // fission_eout_ae_offset (tight CSR)
-            &[], // fission_eout_energy_grid (no fission -> empty tight)
-            &[], // fission_eout_n_x
-            &[], // fission_eout_x_offset
-            &[], // fission_eout_x
-            &[], // fission_eout_cdf
-            &[], // fission_eout_p
-            &[], // fission_eout_interp
-            &[], // xs_inelastic_per_mt_sparse (no inelastic)
-            &target_mass,
-            &vec![0.0_f64; target_mass.len() * MT_INELASTIC_COUNT],
-            &[], // yield_per_mt_sparse (no inelastic)
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT * PERMT_META_COLS as usize], // permt_meta
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT], // eout_ae_offset
-            &[],
-            &[],
-            &[], // eout_x_offset
-            &[],
-            &[],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT], // eout_histogram_interp
-            &[],                                                 // eout_p
-            &[],                                                 // eout_interp
-            &[],                                                 // eout_n_discrete
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT], // corr_n_components
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT], // corr_ae_offset
-            &[],
-            &[],
-            &[], // corr_x_offset
-            &[],
-            &[],
-            &[], // corr_p
-            &[], // corr_interp
-            &[], // corr_n_discrete
-            &[],
-            &[], // corr_mu_offset
-            &[],
-            &[],
-            &[],
-            &[],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass.len()],
-            &vec![0u32; target_mass.len()],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &vec![0.0_f64; target_mass.len()],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT], // km_ae_offset
-            &[],
-            &[],
-            &[],
-            &[],
-            &[], // km_x_offset
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &[],
-            &[],
-            &[],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0.0_f64; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &[],
-            &[],
-            &vec![0.0_f64; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass.len() * MT_INELASTIC_COUNT],
-            &[],
-            &[],
-            &[],
-            &vec![0.0_f64; target_mass.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass.len() * URR_META_COLS],
-            &vec![0u32; target_mass.len()], // urr_ae_offset
-            &vec![0u32; target_mass.len()], // urr_cdf_offset
-            &Vec::<f64>::new(),             // urr_energy_grid (tight, no URR present)
-            &Vec::<f64>::new(),             // urr_cdf
-            &Vec::<f64>::new(),             // urr_xs
-            &vec![0.0_f64; target_mass.len()],
-            &flux_abs_pack_for(&cell_aabbs, &log_uniform_edges(log_e_min, log_e_max, 8)),
+            &inputs,
+            &flux_abs_pack_for(
+                &inputs.cell_aabbs,
+                &log_uniform_edges(log_e_min, log_e_max, 8),
+            ),
             &[],
             &VarianceReductionInputs::off(),
-            &NuclideSelectInputs::single_nuclide(&target_mass, log_grid.len()),
             &FissionBankInputs::off(),
             200,
-            400.0,
             false,
             PendDrain::Lifo,
         )
@@ -2828,151 +1763,36 @@ fn ztorus_in_multi_cell_geometry() {
         directions.extend_from_slice(&[1.0, 0.0, 0.0]);
     }
 
+    let inputs = TransportInputs {
+        weights: vec![1.0; seeds.len()],
+        surface_params: pad_surface_params(&surface_params),
+        surface_boundaries: vec![0u32; surface_types.len()],
+        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
+        xs_elastic_per_material: xs_e,
+        xs_absorption_per_material: xs_a,
+        seeds,
+        energies,
+        positions,
+        directions,
+        cell_aabbs,
+        cell_to_material,
+        surface_types,
+        ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+    };
     let r = run_multi_cell_transport(
         &ctx,
-        &seeds,
-        &energies,
-        &positions,
-        &directions,
-        &vec![1.0; seeds.len()],
-        &cell_aabbs,
-        &cell_to_material,
-        &surface_types,
-        &pad_surface_params(&surface_params),
-        &vec![0u32; surface_types.len()],
-        &vec![0u32; (cell_aabbs.len() / 6) + 1], // region_program: zero header = identity region (AABB-only fixture)
-        &log_grid,
-        &log_grid,
-        &single_nuclide_coarse_meta(&target_mass_per_material, log_grid.len()),
-        &single_nuclide_fine_grid(&log_grid, target_mass_per_material.len()),
-        &single_nuclide_fine_meta(&target_mass_per_material, log_grid.len()),
-        &xs_e,
-        &xs_a,
-        &vec![0.0_f64; xs_a.len()],
-        &vec![0.0_f64; xs_a.len()], // xs_fission_per_material (no fission)
-        &vec![0.0_f64; xs_a.len()], // nu_bar_per_material
-        &vec![0.0_f64; xs_a.len()], // beta_delayed_per_material
-        &vec![0.988e6_f64; target_mass_per_material.len()], // fission_a (Watt default)
-        &vec![2.249e-6_f64; target_mass_per_material.len()], // fission_b (Watt default)
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_kind
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_n_energies
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_ae_offset (tight CSR)
-        &[],                        // fission_eout_energy_grid (no fission -> empty tight)
-        &[],                        // fission_eout_n_x
-        &[],                        // fission_eout_x_offset
-        &[],                        // fission_eout_x
-        &[],                        // fission_eout_cdf
-        &[],                        // fission_eout_p
-        &[],                        // fission_eout_interp
-        &[],                        // xs_inelastic_per_mt_sparse (no inelastic)
-        &target_mass_per_material,
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &[], // yield_per_mt_sparse (no inelastic)
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT * PERMT_META_COLS as usize], // permt_meta
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        // Tight CSR: no inelastic distributions -> zero ae-rows /
-        // points, so the per-row / per-point data arrays are empty and only the
-        // per-(material,MT) count / offset arrays carry length.
-        &[], // angle_energy_grid
-        &[], // angle_n_mu
-        &[], // angle_mu_offset
-        &[], // angle_mu
-        &[], // angle_cdf
-        &[], // angle_pdf
-        &[], // angle_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_ae_offset
-        &[],                                                              // eout_energy_grid
-        &[],                                                              // eout_n_x
-        &[],                                                              // eout_x_offset
-        &[],                                                              // eout_x
-        &[],                                                              // eout_cdf
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_histogram_interp
-        &[],                                                              // eout_p
-        &[],                                                              // eout_interp
-        &[],                                                              // eout_n_discrete
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_n_components
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_ae_offset
-        &[],                                                              // corr_energy_grid
-        &[],                                                              // corr_n_x
-        &[],                                                              // corr_x_offset
-        &[],                                                              // corr_x
-        &[],                                                              // corr_cdf
-        &[],                                                              // corr_p
-        &[],                                                              // corr_interp
-        &[],                                                              // corr_n_discrete
-        &[],                                                              // corr_n_mu
-        &[],                                                              // corr_mu_offset
-        &[],                                                              // corr_mu
-        &[],                                                              // corr_mu_cdf
-        &[],                                                              // corr_mu_pdf
-        &[],                                                              // corr_mu_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len()], // elastic_angle_ae_offset
-        &[],                                         // elastic_angle_energy_grid
-        &[],                                         // elastic_angle_n_mu
-        &[],                                         // elastic_angle_mu_offset
-        &[],                                         // elastic_angle_mu
-        &[],                                         // elastic_angle_cdf
-        &[],                                         // elastic_angle_pdf
-        &[],                                         // elastic_angle_interp
-        &vec![0.0_f64; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // km_ae_offset
-        &[],                                                              // km_energy_grid
-        &[],                                                              // km_interp
-        &[],                                                              // km_n_discrete
-        &[],                                                              // km_n_x
-        &[],                                                              // km_x_offset
-        &[],                                                              // km_x
-        &[],                                                              // km_p
-        &[],                                                              // km_c
-        &[],                                                              // km_r
-        &[],                                                              // km_a
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_ae_offset
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_theta_offset
-        &[],                                                              // evap_energy_grid
-        &[],                                                              // evap_theta
-        &[],                                                              // evap_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_ae_offset
-        &[],                                                              // maxwell_energy_grid
-        &[],                                                              // maxwell_theta
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_ae_offset
-        &[],                                                              // watt_energy_grid
-        &[],                                                              // watt_a
-        &[],                                                              // watt_b
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_u
-        &vec![0u32; target_mass_per_material.len() * URR_META_COLS],
-        &vec![0u32; target_mass_per_material.len()], // urr_ae_offset
-        &vec![0u32; target_mass_per_material.len()], // urr_cdf_offset
-        &Vec::<f64>::new(),                          // urr_energy_grid (tight, no URR present)
-        &Vec::<f64>::new(),                          // urr_cdf
-        &Vec::<f64>::new(),                          // urr_xs
-        &vec![0.0_f64; target_mass_per_material.len()],
+        &inputs,
         &flux_abs_pack_for(
-            &cell_aabbs,
+            &inputs.cell_aabbs,
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
         &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
-        &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
         &FissionBankInputs::off(),
         1,
         200,
-        400.0,
         TallyVarianceMode::PerStep,
     );
     let abs_per_cell = r.absorption_per_cell();
@@ -3030,151 +1850,36 @@ fn cylinder_in_multi_cell_geometry() {
         directions.extend_from_slice(&[1.0, 0.0, 0.0]);
     }
 
+    let inputs = TransportInputs {
+        weights: vec![1.0; seeds.len()],
+        surface_params: pad_surface_params(&surface_params),
+        surface_boundaries: vec![0u32; surface_types.len()],
+        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
+        xs_elastic_per_material: xs_e,
+        xs_absorption_per_material: xs_a,
+        seeds,
+        energies,
+        positions,
+        directions,
+        cell_aabbs,
+        cell_to_material,
+        surface_types,
+        ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+    };
     let r = run_multi_cell_transport(
         &ctx,
-        &seeds,
-        &energies,
-        &positions,
-        &directions,
-        &vec![1.0; seeds.len()],
-        &cell_aabbs,
-        &cell_to_material,
-        &surface_types,
-        &pad_surface_params(&surface_params),
-        &vec![0u32; surface_types.len()],
-        &vec![0u32; (cell_aabbs.len() / 6) + 1], // region_program: zero header = identity region (AABB-only fixture)
-        &log_grid,
-        &log_grid,
-        &single_nuclide_coarse_meta(&target_mass_per_material, log_grid.len()),
-        &single_nuclide_fine_grid(&log_grid, target_mass_per_material.len()),
-        &single_nuclide_fine_meta(&target_mass_per_material, log_grid.len()),
-        &xs_e,
-        &xs_a,
-        &vec![0.0_f64; xs_a.len()],
-        &vec![0.0_f64; xs_a.len()], // xs_fission_per_material (no fission)
-        &vec![0.0_f64; xs_a.len()], // nu_bar_per_material
-        &vec![0.0_f64; xs_a.len()], // beta_delayed_per_material
-        &vec![0.988e6_f64; target_mass_per_material.len()], // fission_a (Watt default)
-        &vec![2.249e-6_f64; target_mass_per_material.len()], // fission_b (Watt default)
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_kind
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_n_energies
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_ae_offset (tight CSR)
-        &[],                        // fission_eout_energy_grid (no fission -> empty tight)
-        &[],                        // fission_eout_n_x
-        &[],                        // fission_eout_x_offset
-        &[],                        // fission_eout_x
-        &[],                        // fission_eout_cdf
-        &[],                        // fission_eout_p
-        &[],                        // fission_eout_interp
-        &[],                        // xs_inelastic_per_mt_sparse (no inelastic)
-        &target_mass_per_material,
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &[], // yield_per_mt_sparse (no inelastic)
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT * PERMT_META_COLS as usize], // permt_meta
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        // Tight CSR: no inelastic distributions -> zero ae-rows /
-        // points, so the per-row / per-point data arrays are empty and only the
-        // per-(material,MT) count / offset arrays carry length.
-        &[], // angle_energy_grid
-        &[], // angle_n_mu
-        &[], // angle_mu_offset
-        &[], // angle_mu
-        &[], // angle_cdf
-        &[], // angle_pdf
-        &[], // angle_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_ae_offset
-        &[],                                                              // eout_energy_grid
-        &[],                                                              // eout_n_x
-        &[],                                                              // eout_x_offset
-        &[],                                                              // eout_x
-        &[],                                                              // eout_cdf
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_histogram_interp
-        &[],                                                              // eout_p
-        &[],                                                              // eout_interp
-        &[],                                                              // eout_n_discrete
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_n_components
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_ae_offset
-        &[],                                                              // corr_energy_grid
-        &[],                                                              // corr_n_x
-        &[],                                                              // corr_x_offset
-        &[],                                                              // corr_x
-        &[],                                                              // corr_cdf
-        &[],                                                              // corr_p
-        &[],                                                              // corr_interp
-        &[],                                                              // corr_n_discrete
-        &[],                                                              // corr_n_mu
-        &[],                                                              // corr_mu_offset
-        &[],                                                              // corr_mu
-        &[],                                                              // corr_mu_cdf
-        &[],                                                              // corr_mu_pdf
-        &[],                                                              // corr_mu_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len()], // elastic_angle_ae_offset
-        &[],                                         // elastic_angle_energy_grid
-        &[],                                         // elastic_angle_n_mu
-        &[],                                         // elastic_angle_mu_offset
-        &[],                                         // elastic_angle_mu
-        &[],                                         // elastic_angle_cdf
-        &[],                                         // elastic_angle_pdf
-        &[],                                         // elastic_angle_interp
-        &vec![0.0_f64; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // km_ae_offset
-        &[],                                                              // km_energy_grid
-        &[],                                                              // km_interp
-        &[],                                                              // km_n_discrete
-        &[],                                                              // km_n_x
-        &[],                                                              // km_x_offset
-        &[],                                                              // km_x
-        &[],                                                              // km_p
-        &[],                                                              // km_c
-        &[],                                                              // km_r
-        &[],                                                              // km_a
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_ae_offset
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_theta_offset
-        &[],                                                              // evap_energy_grid
-        &[],                                                              // evap_theta
-        &[],                                                              // evap_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_ae_offset
-        &[],                                                              // maxwell_energy_grid
-        &[],                                                              // maxwell_theta
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_ae_offset
-        &[],                                                              // watt_energy_grid
-        &[],                                                              // watt_a
-        &[],                                                              // watt_b
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_u
-        &vec![0u32; target_mass_per_material.len() * URR_META_COLS],
-        &vec![0u32; target_mass_per_material.len()], // urr_ae_offset
-        &vec![0u32; target_mass_per_material.len()], // urr_cdf_offset
-        &Vec::<f64>::new(),                          // urr_energy_grid (tight, no URR present)
-        &Vec::<f64>::new(),                          // urr_cdf
-        &Vec::<f64>::new(),                          // urr_xs
-        &vec![0.0_f64; target_mass_per_material.len()],
+        &inputs,
         &flux_abs_pack_for(
-            &cell_aabbs,
+            &inputs.cell_aabbs,
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
         &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
-        &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
         &FissionBankInputs::off(),
         1,
         200,
-        400.0,
         TallyVarianceMode::PerStep,
     );
 
@@ -3324,151 +2029,36 @@ fn real_endf_two_material_geometry() {
     // Bracket the ENDF energy range so all bins are populated.
     let tally_log_min = *log_grid.first().expect("empty grid");
     let tally_log_max = *log_grid.last().expect("empty grid");
+    let inputs = TransportInputs {
+        weights: vec![1.0; seeds.len()],
+        surface_params: pad_surface_params(&surface_params),
+        surface_boundaries: vec![0u32; surface_types.len()],
+        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
+        xs_elastic_per_material: xs_e_per_mat,
+        xs_absorption_per_material: xs_a_per_mat,
+        seeds,
+        energies,
+        positions,
+        directions,
+        cell_aabbs,
+        cell_to_material,
+        surface_types,
+        ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+    };
     let r = run_multi_cell_transport(
         &ctx,
-        &seeds,
-        &energies,
-        &positions,
-        &directions,
-        &vec![1.0; seeds.len()],
-        &cell_aabbs,
-        &cell_to_material,
-        &surface_types,
-        &pad_surface_params(&surface_params),
-        &vec![0u32; surface_types.len()],
-        &vec![0u32; (cell_aabbs.len() / 6) + 1], // region_program: zero header = identity region (AABB-only fixture)
-        &log_grid,
-        &log_grid,
-        &single_nuclide_coarse_meta(&target_mass_per_material, log_grid.len()),
-        &single_nuclide_fine_grid(&log_grid, target_mass_per_material.len()),
-        &single_nuclide_fine_meta(&target_mass_per_material, log_grid.len()),
-        &xs_e_per_mat,
-        &xs_a_per_mat,
-        &vec![0.0_f64; xs_a_per_mat.len()],
-        &vec![0.0_f64; xs_a_per_mat.len()], // xs_fission_per_material (no fission)
-        &vec![0.0_f64; xs_a_per_mat.len()], // nu_bar_per_material
-        &vec![0.0_f64; xs_a_per_mat.len()], // beta_delayed_per_material
-        &vec![0.988e6_f64; target_mass_per_material.len()], // fission_a (Watt default)
-        &vec![2.249e-6_f64; target_mass_per_material.len()], // fission_b (Watt default)
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_kind
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_n_energies
-        &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_ae_offset (tight CSR)
-        &[],                                // fission_eout_energy_grid (no fission -> empty tight)
-        &[],                                // fission_eout_n_x
-        &[],                                // fission_eout_x_offset
-        &[],                                // fission_eout_x
-        &[],                                // fission_eout_cdf
-        &[],                                // fission_eout_p
-        &[],                                // fission_eout_interp
-        &[],                                // xs_inelastic_per_mt_sparse (no inelastic)
-        &target_mass_per_material,
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &[], // yield_per_mt_sparse (no inelastic)
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT * PERMT_META_COLS as usize], // permt_meta
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        // Tight CSR: no inelastic distributions -> zero ae-rows /
-        // points, so the per-row / per-point data arrays are empty and only the
-        // per-(material,MT) count / offset arrays carry length.
-        &[], // angle_energy_grid
-        &[], // angle_n_mu
-        &[], // angle_mu_offset
-        &[], // angle_mu
-        &[], // angle_cdf
-        &[], // angle_pdf
-        &[], // angle_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_ae_offset
-        &[],                                                              // eout_energy_grid
-        &[],                                                              // eout_n_x
-        &[],                                                              // eout_x_offset
-        &[],                                                              // eout_x
-        &[],                                                              // eout_cdf
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_histogram_interp
-        &[],                                                              // eout_p
-        &[],                                                              // eout_interp
-        &[],                                                              // eout_n_discrete
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_n_components
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_ae_offset
-        &[],                                                              // corr_energy_grid
-        &[],                                                              // corr_n_x
-        &[],                                                              // corr_x_offset
-        &[],                                                              // corr_x
-        &[],                                                              // corr_cdf
-        &[],                                                              // corr_p
-        &[],                                                              // corr_interp
-        &[],                                                              // corr_n_discrete
-        &[],                                                              // corr_n_mu
-        &[],                                                              // corr_mu_offset
-        &[],                                                              // corr_mu
-        &[],                                                              // corr_mu_cdf
-        &[],                                                              // corr_mu_pdf
-        &[],                                                              // corr_mu_interp
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len()], // elastic_angle_ae_offset
-        &[],                                         // elastic_angle_energy_grid
-        &[],                                         // elastic_angle_n_mu
-        &[],                                         // elastic_angle_mu_offset
-        &[],                                         // elastic_angle_mu
-        &[],                                         // elastic_angle_cdf
-        &[],                                         // elastic_angle_pdf
-        &[],                                         // elastic_angle_interp
-        &vec![0.0_f64; target_mass_per_material.len()],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // km_ae_offset
-        &[],                                                              // km_energy_grid
-        &[],                                                              // km_interp
-        &[],                                                              // km_n_discrete
-        &[],                                                              // km_n_x
-        &[],                                                              // km_x_offset
-        &[],                                                              // km_x
-        &[],                                                              // km_p
-        &[],                                                              // km_c
-        &[],                                                              // km_r
-        &[],                                                              // km_a
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_ae_offset
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // evap_theta_offset
-        &[],                                                              // evap_energy_grid
-        &[],                                                              // evap_theta
-        &[],                                                              // evap_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_ae_offset
-        &[],                                                              // maxwell_energy_grid
-        &[],                                                              // maxwell_theta
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // maxwell_u
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-        &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_ae_offset
-        &[],                                                              // watt_energy_grid
-        &[],                                                              // watt_a
-        &[],                                                              // watt_b
-        &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT], // watt_u
-        &vec![0u32; target_mass_per_material.len() * URR_META_COLS],
-        &vec![0u32; target_mass_per_material.len()], // urr_ae_offset
-        &vec![0u32; target_mass_per_material.len()], // urr_cdf_offset
-        &Vec::<f64>::new(),                          // urr_energy_grid (tight, no URR present)
-        &Vec::<f64>::new(),                          // urr_cdf
-        &Vec::<f64>::new(),                          // urr_xs
-        &vec![0.0_f64; target_mass_per_material.len()],
+        &inputs,
         &flux_abs_pack_for(
-            &cell_aabbs,
+            &inputs.cell_aabbs,
             &log_uniform_edges(tally_log_min, tally_log_max, 8),
         ),
         &[],
         &VarianceReductionInputs::off(),
         &CoupledPhotonInputs::coupled_off(1, 1),
         &DecayPhotonInputs::decay_off(1, 1),
-        &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
         &FissionBankInputs::off(),
         1,
         500,
-        400.0,
         TallyVarianceMode::PerStep,
     );
 
@@ -3519,6 +2109,99 @@ fn real_endf_two_material_geometry() {
     );
 }
 
+/// The inelastic sampler on `inputs`' only slab, with a zero Q-value.
+fn sample_angle(
+    inputs: &TransportInputs,
+    e_in: f64,
+    target_mass: f64,
+    e_cm_closed_form: f64,
+    xi3: f64,
+    slot: usize,
+    state: &mut u64,
+) -> (f64, f64, bool) {
+    super::dispatch::sample_inelastic_angle(
+        e_in,
+        target_mass,
+        e_cm_closed_form,
+        xi3,
+        0,
+        slot,
+        state,
+        &inputs.angle_n_energies,
+        &inputs.angle_ae_offset,
+        &inputs.angle_energy_grid,
+        &inputs.angle_n_mu,
+        &inputs.angle_mu_offset,
+        &inputs.angle_mu,
+        &inputs.angle_cdf,
+        &inputs.angle_pdf,
+        &inputs.angle_interp,
+        &inputs.eout_kind,
+        &inputs.eout_n_energies,
+        &inputs.eout_ae_offset,
+        &inputs.eout_energy_grid,
+        &inputs.eout_n_x,
+        &inputs.eout_x_offset,
+        &inputs.eout_x,
+        &inputs.eout_cdf,
+        &inputs.eout_histogram_interp,
+        &inputs.eout_p,
+        &inputs.eout_interp,
+        &inputs.eout_n_discrete,
+        &inputs.corr_n_energies,
+        &inputs.corr_n_components,
+        &inputs.corr_ae_offset,
+        &inputs.corr_energy_grid,
+        &inputs.corr_n_x,
+        &inputs.corr_x_offset,
+        &inputs.corr_x,
+        &inputs.corr_cdf,
+        &inputs.corr_p,
+        &inputs.corr_interp,
+        &inputs.corr_n_discrete,
+        &inputs.corr_n_mu,
+        &inputs.corr_mu_offset,
+        &inputs.corr_mu,
+        &inputs.corr_mu_cdf,
+        &inputs.corr_mu_pdf,
+        &inputs.corr_mu_interp,
+        &inputs.scatter_in_cm_per_mt,
+        &inputs.km_n_energies,
+        &inputs.km_ae_offset,
+        &inputs.km_energy_grid,
+        &inputs.km_interp,
+        &inputs.km_n_discrete,
+        &inputs.km_n_x,
+        &inputs.km_x_offset,
+        &inputs.km_x,
+        &inputs.km_p,
+        &inputs.km_c,
+        &inputs.km_r,
+        &inputs.km_a,
+        &inputs.evap_n_energies,
+        &inputs.evap_n_components,
+        &inputs.evap_ae_offset,
+        &inputs.evap_theta_offset,
+        &inputs.evap_energy_grid,
+        &inputs.evap_theta,
+        &inputs.evap_u,
+        &inputs.nbps_n_bodies,
+        &inputs.nbps_total_mass,
+        &inputs.maxwell_n_energies,
+        &inputs.maxwell_ae_offset,
+        &inputs.maxwell_energy_grid,
+        &inputs.maxwell_theta,
+        &inputs.maxwell_u,
+        &inputs.watt_n_energies,
+        &inputs.watt_ae_offset,
+        &inputs.watt_energy_grid,
+        &inputs.watt_a,
+        &inputs.watt_b,
+        &inputs.watt_u,
+        0.0,
+    )
+}
+
 /// Sanity-check the angle helper's `n_energies == 0` fallback --
 /// when no tabulated data is loaded for an MT slot, the helper
 /// must fall back to isotropic-in-`xi3`. The returned mu is `1 − 2·xi3` and
@@ -3526,91 +2209,11 @@ fn real_endf_two_material_geometry() {
 /// keeps the lab interpretation of the closed-form energy).
 #[test]
 fn angle_helper_falls_back_to_isotropic_when_no_data() {
-    let bufs = default_angle_buffers(1);
+    let bufs = TransportInputs::single_nuclide(&[], &[1.0]);
     let mut state = crate::common::rng::expand_seed(12345u32);
     let state_before = state;
     let xi3 = 0.25;
-    let (mu, e_out, alive) = super::dispatch::sample_inelastic_angle(
-        10e6,
-        56.0,
-        5.0e6,
-        xi3,
-        0,
-        10,
-        &mut state,
-        &bufs.n_energies,
-        &vec![0u32; bufs.n_energies.len()],
-        &bufs.energy_grid,
-        &bufs.n_mu,
-        &vec![0u32; bufs.n_mu.len()],
-        &bufs.mu,
-        &bufs.cdf,
-        &bufs.pdf,
-        &bufs.interp,
-        &bufs.eout_kind,
-        &bufs.eout_n_energies,
-        &bufs.eout_ae_offset,
-        &bufs.eout_energy_grid,
-        &bufs.eout_n_x,
-        &bufs.eout_x_offset,
-        &bufs.eout_x,
-        &bufs.eout_cdf,
-        &bufs.eout_histogram_interp,
-        &bufs.eout_p,
-        &bufs.eout_interp,
-        &bufs.eout_n_discrete,
-        &bufs.corr_n_energies,
-        &bufs.corr_n_components,
-        &bufs.corr_ae_offset,
-        &bufs.corr_energy_grid,
-        &bufs.corr_n_x,
-        &bufs.corr_x_offset,
-        &bufs.corr_x,
-        &bufs.corr_cdf,
-        &bufs.corr_p,
-        &bufs.corr_interp,
-        &bufs.corr_n_discrete,
-        &bufs.corr_n_mu,
-        &bufs.corr_mu_offset,
-        &bufs.corr_mu,
-        &bufs.corr_mu_cdf,
-        &bufs.corr_mu_pdf,
-        &bufs.corr_mu_interp,
-        &bufs.scatter_in_cm,
-        &bufs.km_n_energies,
-        &bufs.km_ae_offset,
-        &bufs.km_energy_grid,
-        &bufs.km_interp,
-        &bufs.km_n_discrete,
-        &bufs.km_n_x,
-        &bufs.km_x_offset,
-        &bufs.km_x,
-        &bufs.km_p,
-        &bufs.km_c,
-        &bufs.km_r,
-        &bufs.km_a,
-        &bufs.evap_n_energies,
-        &bufs.evap_n_components,
-        &bufs.evap_ae_offset,
-        &bufs.evap_theta_offset,
-        &bufs.evap_energy_grid,
-        &bufs.evap_theta,
-        &bufs.evap_u,
-        &bufs.nbps_n_bodies,
-        &bufs.nbps_total_mass,
-        &bufs.maxwell_n_energies,
-        &bufs.maxwell_ae_offset,
-        &bufs.maxwell_energy_grid,
-        &bufs.maxwell_theta,
-        &bufs.maxwell_u,
-        &bufs.watt_n_energies,
-        &bufs.watt_ae_offset,
-        &bufs.watt_energy_grid,
-        &bufs.watt_a,
-        &bufs.watt_b,
-        &bufs.watt_u,
-        0.0_f64,
-    );
+    let (mu, e_out, alive) = sample_angle(&bufs, 10e6, 56.0, 5.0e6, xi3, 10, &mut state);
     assert!(alive);
     assert_eq!(state, state_before, "state must not advance when n_ae==0");
     assert!((mu - (1.0 - 2.0 * xi3)).abs() < 1e-12);
@@ -3625,18 +2228,19 @@ fn angle_helper_falls_back_to_isotropic_when_no_data() {
 /// verify the mean lab cosine is well above zero.
 #[test]
 fn angle_helper_recovers_forward_peak_from_cdf() {
-    let mut bufs = default_angle_buffers(1);
+    let mut bufs = TransportInputs::single_nuclide(&[], &[1.0]);
     let slot: usize = 0;
     let mat_slot = slot; // single material × slot 0
-    bufs.n_energies[mat_slot] = 1; // one incident-energy slice
-                                   // Tight CSR: slot 0 -> ae-row 0 -> mu-points 0,1.
-    bufs.energy_grid = vec![1.0]; // 1 ae-row: dummy E_in
-    bufs.n_mu = vec![2]; // 1 ae-row
-    bufs.interp = vec![ANGLE_INTERP_HISTOGRAM]; // 1 ae-row
-    bufs.mu = vec![0.94, 0.96]; // 2 mu-points
-    bufs.cdf = vec![0.0, 1.0];
-    bufs.pdf = vec![0.0, 0.0];
-    bufs.scatter_in_cm[mat_slot] = 0; // keep mu in lab
+    bufs.angle_n_energies[mat_slot] = 1; // one incident-energy slice
+                                         // Tight CSR: slot 0 -> ae-row 0 -> mu-points 0,1.
+    bufs.angle_energy_grid = vec![1.0]; // 1 ae-row: dummy E_in
+    bufs.angle_n_mu = vec![2]; // 1 ae-row
+    bufs.angle_mu_offset = vec![0];
+    bufs.angle_interp = vec![ANGLE_INTERP_HISTOGRAM]; // 1 ae-row
+    bufs.angle_mu = vec![0.94, 0.96]; // 2 mu-points
+    bufs.angle_cdf = vec![0.0, 1.0];
+    bufs.angle_pdf = vec![0.0, 0.0];
+    bufs.scatter_in_cm_per_mt[mat_slot] = 0; // keep mu in lab
 
     let n = 5000usize;
     let mut sum = 0.0f64;
@@ -3644,87 +2248,7 @@ fn angle_helper_recovers_forward_peak_from_cdf() {
         let mut state =
             crate::common::rng::expand_seed((i as u32).wrapping_mul(2_654_435_761) ^ 0xdead_beef);
         let xi3 = 0.0; // would map to mu=+1.0 if we hit isotropic -- trying to tease out the difference
-        let (mu, _e, alive) = super::dispatch::sample_inelastic_angle(
-            10e6,
-            56.0,
-            5.0e6,
-            xi3,
-            0,
-            slot,
-            &mut state,
-            &bufs.n_energies,
-            &vec![0u32; bufs.n_energies.len()],
-            &bufs.energy_grid,
-            &bufs.n_mu,
-            &vec![0u32; bufs.n_mu.len()],
-            &bufs.mu,
-            &bufs.cdf,
-            &bufs.pdf,
-            &bufs.interp,
-            &bufs.eout_kind,
-            &bufs.eout_n_energies,
-            &bufs.eout_ae_offset,
-            &bufs.eout_energy_grid,
-            &bufs.eout_n_x,
-            &bufs.eout_x_offset,
-            &bufs.eout_x,
-            &bufs.eout_cdf,
-            &bufs.eout_histogram_interp,
-            &bufs.eout_p,
-            &bufs.eout_interp,
-            &bufs.eout_n_discrete,
-            &bufs.corr_n_energies,
-            &bufs.corr_n_components,
-            &bufs.corr_ae_offset,
-            &bufs.corr_energy_grid,
-            &bufs.corr_n_x,
-            &bufs.corr_x_offset,
-            &bufs.corr_x,
-            &bufs.corr_cdf,
-            &bufs.corr_p,
-            &bufs.corr_interp,
-            &bufs.corr_n_discrete,
-            &bufs.corr_n_mu,
-            &bufs.corr_mu_offset,
-            &bufs.corr_mu,
-            &bufs.corr_mu_cdf,
-            &bufs.corr_mu_pdf,
-            &bufs.corr_mu_interp,
-            &bufs.scatter_in_cm,
-            &bufs.km_n_energies,
-            &bufs.km_ae_offset,
-            &bufs.km_energy_grid,
-            &bufs.km_interp,
-            &bufs.km_n_discrete,
-            &bufs.km_n_x,
-            &bufs.km_x_offset,
-            &bufs.km_x,
-            &bufs.km_p,
-            &bufs.km_c,
-            &bufs.km_r,
-            &bufs.km_a,
-            &bufs.evap_n_energies,
-            &bufs.evap_n_components,
-            &bufs.evap_ae_offset,
-            &bufs.evap_theta_offset,
-            &bufs.evap_energy_grid,
-            &bufs.evap_theta,
-            &bufs.evap_u,
-            &bufs.nbps_n_bodies,
-            &bufs.nbps_total_mass,
-            &bufs.maxwell_n_energies,
-            &bufs.maxwell_ae_offset,
-            &bufs.maxwell_energy_grid,
-            &bufs.maxwell_theta,
-            &bufs.maxwell_u,
-            &bufs.watt_n_energies,
-            &bufs.watt_ae_offset,
-            &bufs.watt_energy_grid,
-            &bufs.watt_a,
-            &bufs.watt_b,
-            &bufs.watt_u,
-            0.0_f64,
-        );
+        let (mu, _e, alive) = sample_angle(&bufs, 10e6, 56.0, 5.0e6, xi3, slot, &mut state);
         assert!(alive);
         sum += mu;
     }
@@ -3743,103 +2267,25 @@ fn angle_helper_recovers_forward_peak_from_cdf() {
 /// `(E_in + 2·μ·(A+1)·sqrt(E_in·E_cm)) / (A+1)²` correction.
 #[test]
 fn angle_helper_cm_to_lab_forward_peak() {
-    let mut bufs = default_angle_buffers(1);
+    let mut bufs = TransportInputs::single_nuclide(&[], &[1.0]);
     let slot: usize = 0;
-    bufs.n_energies[slot] = 1;
+    bufs.angle_n_energies[slot] = 1;
     // Tight CSR: slot 0 -> ae-row 0 -> mu-points 0,1.
-    bufs.energy_grid = vec![1.0];
-    bufs.n_mu = vec![2];
-    bufs.interp = vec![ANGLE_INTERP_HISTOGRAM];
-    bufs.mu = vec![0.99, 1.0];
-    bufs.cdf = vec![0.0, 1.0];
-    bufs.pdf = vec![0.0, 0.0];
-    bufs.scatter_in_cm[slot] = 1;
+    bufs.angle_energy_grid = vec![1.0];
+    bufs.angle_n_mu = vec![2];
+    bufs.angle_mu_offset = vec![0];
+    bufs.angle_interp = vec![ANGLE_INTERP_HISTOGRAM];
+    bufs.angle_mu = vec![0.99, 1.0];
+    bufs.angle_cdf = vec![0.0, 1.0];
+    bufs.angle_pdf = vec![0.0, 0.0];
+    bufs.scatter_in_cm_per_mt[slot] = 1;
 
     let mut state = crate::common::rng::expand_seed(7u32);
     let e_in = 14.0e6;
     let e_cm = 5.0e6;
     let target_mass = 56.0;
-    let (mu_lab, e_lab, alive) = super::dispatch::sample_inelastic_angle(
-        e_in,
-        target_mass,
-        e_cm,
-        0.5, // xi3 fallback unused (n_ae > 0)
-        0,
-        slot,
-        &mut state,
-        &bufs.n_energies,
-        &vec![0u32; bufs.n_energies.len()],
-        &bufs.energy_grid,
-        &bufs.n_mu,
-        &vec![0u32; bufs.n_mu.len()],
-        &bufs.mu,
-        &bufs.cdf,
-        &bufs.pdf,
-        &bufs.interp,
-        &bufs.eout_kind,
-        &bufs.eout_n_energies,
-        &bufs.eout_ae_offset,
-        &bufs.eout_energy_grid,
-        &bufs.eout_n_x,
-        &bufs.eout_x_offset,
-        &bufs.eout_x,
-        &bufs.eout_cdf,
-        &bufs.eout_histogram_interp,
-        &bufs.eout_p,
-        &bufs.eout_interp,
-        &bufs.eout_n_discrete,
-        &bufs.corr_n_energies,
-        &bufs.corr_n_components,
-        &bufs.corr_ae_offset,
-        &bufs.corr_energy_grid,
-        &bufs.corr_n_x,
-        &bufs.corr_x_offset,
-        &bufs.corr_x,
-        &bufs.corr_cdf,
-        &bufs.corr_p,
-        &bufs.corr_interp,
-        &bufs.corr_n_discrete,
-        &bufs.corr_n_mu,
-        &bufs.corr_mu_offset,
-        &bufs.corr_mu,
-        &bufs.corr_mu_cdf,
-        &bufs.corr_mu_pdf,
-        &bufs.corr_mu_interp,
-        &bufs.scatter_in_cm,
-        &bufs.km_n_energies,
-        &bufs.km_ae_offset,
-        &bufs.km_energy_grid,
-        &bufs.km_interp,
-        &bufs.km_n_discrete,
-        &bufs.km_n_x,
-        &bufs.km_x_offset,
-        &bufs.km_x,
-        &bufs.km_p,
-        &bufs.km_c,
-        &bufs.km_r,
-        &bufs.km_a,
-        &bufs.evap_n_energies,
-        &bufs.evap_n_components,
-        &bufs.evap_ae_offset,
-        &bufs.evap_theta_offset,
-        &bufs.evap_energy_grid,
-        &bufs.evap_theta,
-        &bufs.evap_u,
-        &bufs.nbps_n_bodies,
-        &bufs.nbps_total_mass,
-        &bufs.maxwell_n_energies,
-        &bufs.maxwell_ae_offset,
-        &bufs.maxwell_energy_grid,
-        &bufs.maxwell_theta,
-        &bufs.maxwell_u,
-        &bufs.watt_n_energies,
-        &bufs.watt_ae_offset,
-        &bufs.watt_energy_grid,
-        &bufs.watt_a,
-        &bufs.watt_b,
-        &bufs.watt_u,
-        0.0_f64,
-    );
+    let (mu_lab, e_lab, alive) =
+        sample_angle(&bufs, e_in, target_mass, e_cm, 0.5, slot, &mut state);
     assert!(alive);
     // Forward CM → forward lab.
     assert!(mu_lab > 0.99, "expected mu_lab close to 1, got {mu_lab}");
@@ -3859,7 +2305,7 @@ fn angle_helper_cm_to_lab_forward_peak() {
 /// produce.
 #[test]
 fn eout_helper_recovers_tabulated_e_out() {
-    let mut bufs = default_angle_buffers(1);
+    let mut bufs = TransportInputs::single_nuclide(&[], &[1.0]);
     let slot: usize = 0;
     // Configure slot 0 for ContinuousTabular sampling at one
     // incident-energy slice with a 2-point CDF that maps any ξ
@@ -3875,7 +2321,7 @@ fn eout_helper_recovers_tabulated_e_out() {
     bufs.eout_x = vec![6.9e6, 7.1e6]; // 2 x-points
     bufs.eout_cdf = vec![0.0, 1.0];
     bufs.eout_p = vec![0.0, 0.0];
-    bufs.scatter_in_cm[slot] = 0; // E_out is lab -- no CM boost
+    bufs.scatter_in_cm_per_mt[slot] = 0; // E_out is lab -- no CM boost
 
     let n = 5000usize;
     let mut sum = 0.0f64;
@@ -3885,87 +2331,7 @@ fn eout_helper_recovers_tabulated_e_out() {
         // Closed-form would yield 14 MeV * 0.85 ≈ 11.9 MeV -- way
         // off the tabulated peak -- so any non-zero CDF effect
         // pulls the mean down.
-        let (_mu, e_out, alive) = super::dispatch::sample_inelastic_angle(
-            14e6,
-            56.0,
-            11.9e6,
-            0.5,
-            0,
-            slot,
-            &mut state,
-            &bufs.n_energies,
-            &vec![0u32; bufs.n_energies.len()],
-            &bufs.energy_grid,
-            &bufs.n_mu,
-            &vec![0u32; bufs.n_mu.len()],
-            &bufs.mu,
-            &bufs.cdf,
-            &bufs.pdf,
-            &bufs.interp,
-            &bufs.eout_kind,
-            &bufs.eout_n_energies,
-            &bufs.eout_ae_offset,
-            &bufs.eout_energy_grid,
-            &bufs.eout_n_x,
-            &bufs.eout_x_offset,
-            &bufs.eout_x,
-            &bufs.eout_cdf,
-            &bufs.eout_histogram_interp,
-            &bufs.eout_p,
-            &bufs.eout_interp,
-            &bufs.eout_n_discrete,
-            &bufs.corr_n_energies,
-            &bufs.corr_n_components,
-            &bufs.corr_ae_offset,
-            &bufs.corr_energy_grid,
-            &bufs.corr_n_x,
-            &bufs.corr_x_offset,
-            &bufs.corr_x,
-            &bufs.corr_cdf,
-            &bufs.corr_p,
-            &bufs.corr_interp,
-            &bufs.corr_n_discrete,
-            &bufs.corr_n_mu,
-            &bufs.corr_mu_offset,
-            &bufs.corr_mu,
-            &bufs.corr_mu_cdf,
-            &bufs.corr_mu_pdf,
-            &bufs.corr_mu_interp,
-            &bufs.scatter_in_cm,
-            &bufs.km_n_energies,
-            &bufs.km_ae_offset,
-            &bufs.km_energy_grid,
-            &bufs.km_interp,
-            &bufs.km_n_discrete,
-            &bufs.km_n_x,
-            &bufs.km_x_offset,
-            &bufs.km_x,
-            &bufs.km_p,
-            &bufs.km_c,
-            &bufs.km_r,
-            &bufs.km_a,
-            &bufs.evap_n_energies,
-            &bufs.evap_n_components,
-            &bufs.evap_ae_offset,
-            &bufs.evap_theta_offset,
-            &bufs.evap_energy_grid,
-            &bufs.evap_theta,
-            &bufs.evap_u,
-            &bufs.nbps_n_bodies,
-            &bufs.nbps_total_mass,
-            &bufs.maxwell_n_energies,
-            &bufs.maxwell_ae_offset,
-            &bufs.maxwell_energy_grid,
-            &bufs.maxwell_theta,
-            &bufs.maxwell_u,
-            &bufs.watt_n_energies,
-            &bufs.watt_ae_offset,
-            &bufs.watt_energy_grid,
-            &bufs.watt_a,
-            &bufs.watt_b,
-            &bufs.watt_u,
-            0.0_f64,
-        );
+        let (_mu, e_out, alive) = sample_angle(&bufs, 14e6, 56.0, 11.9e6, 0.5, slot, &mut state);
         assert!(alive);
         sum += e_out;
     }
@@ -3983,90 +2349,10 @@ fn eout_helper_recovers_tabulated_e_out() {
 /// run with empty eout buffers depend on it.
 #[test]
 fn eout_helper_falls_back_to_closed_form_for_level_inelastic() {
-    let bufs = default_angle_buffers(1);
+    let bufs = TransportInputs::single_nuclide(&[], &[1.0]);
     let mut state = crate::common::rng::expand_seed(7u32);
     let state_before = state;
-    let (_mu, e_out, alive) = super::dispatch::sample_inelastic_angle(
-        14e6,
-        56.0,
-        11.9e6,
-        0.25,
-        0,
-        0,
-        &mut state,
-        &bufs.n_energies,
-        &vec![0u32; bufs.n_energies.len()],
-        &bufs.energy_grid,
-        &bufs.n_mu,
-        &vec![0u32; bufs.n_mu.len()],
-        &bufs.mu,
-        &bufs.cdf,
-        &bufs.pdf,
-        &bufs.interp,
-        &bufs.eout_kind,
-        &bufs.eout_n_energies,
-        &bufs.eout_ae_offset,
-        &bufs.eout_energy_grid,
-        &bufs.eout_n_x,
-        &bufs.eout_x_offset,
-        &bufs.eout_x,
-        &bufs.eout_cdf,
-        &bufs.eout_histogram_interp,
-        &bufs.eout_p,
-        &bufs.eout_interp,
-        &bufs.eout_n_discrete,
-        &bufs.corr_n_energies,
-        &bufs.corr_n_components,
-        &bufs.corr_ae_offset,
-        &bufs.corr_energy_grid,
-        &bufs.corr_n_x,
-        &bufs.corr_x_offset,
-        &bufs.corr_x,
-        &bufs.corr_cdf,
-        &bufs.corr_p,
-        &bufs.corr_interp,
-        &bufs.corr_n_discrete,
-        &bufs.corr_n_mu,
-        &bufs.corr_mu_offset,
-        &bufs.corr_mu,
-        &bufs.corr_mu_cdf,
-        &bufs.corr_mu_pdf,
-        &bufs.corr_mu_interp,
-        &bufs.scatter_in_cm,
-        &bufs.km_n_energies,
-        &bufs.km_ae_offset,
-        &bufs.km_energy_grid,
-        &bufs.km_interp,
-        &bufs.km_n_discrete,
-        &bufs.km_n_x,
-        &bufs.km_x_offset,
-        &bufs.km_x,
-        &bufs.km_p,
-        &bufs.km_c,
-        &bufs.km_r,
-        &bufs.km_a,
-        &bufs.evap_n_energies,
-        &bufs.evap_n_components,
-        &bufs.evap_ae_offset,
-        &bufs.evap_theta_offset,
-        &bufs.evap_energy_grid,
-        &bufs.evap_theta,
-        &bufs.evap_u,
-        &bufs.nbps_n_bodies,
-        &bufs.nbps_total_mass,
-        &bufs.maxwell_n_energies,
-        &bufs.maxwell_ae_offset,
-        &bufs.maxwell_energy_grid,
-        &bufs.maxwell_theta,
-        &bufs.maxwell_u,
-        &bufs.watt_n_energies,
-        &bufs.watt_ae_offset,
-        &bufs.watt_energy_grid,
-        &bufs.watt_a,
-        &bufs.watt_b,
-        &bufs.watt_u,
-        0.0_f64,
-    );
+    let (_mu, e_out, alive) = sample_angle(&bufs, 14e6, 56.0, 11.9e6, 0.25, 0, &mut state);
     assert!(alive);
     // No CDF data → kernel uses the supplied closed-form e_cm.
     // No state advance for the eout draws either.
@@ -4082,7 +2368,7 @@ fn eout_helper_falls_back_to_closed_form_for_level_inelastic() {
 /// encoded peaks.
 #[test]
 fn corr_helper_recovers_tabulated_e_out_and_mu() {
-    let mut bufs = default_angle_buffers(1);
+    let mut bufs = TransportInputs::single_nuclide(&[], &[1.0]);
     let slot: usize = 0;
     // Mark slot 0 as correlated; populate corr_* with a single
     // incident-energy slice and a 2-point E_out CDF concentrated
@@ -4109,7 +2395,7 @@ fn corr_helper_recovers_tabulated_e_out_and_mu() {
     bufs.corr_mu = vec![0.45, 0.55]; // 2 mu-points
     bufs.corr_mu_cdf = vec![0.0, 1.0];
     bufs.corr_mu_pdf = vec![0.0, 0.0];
-    bufs.scatter_in_cm[slot] = 0; // both E_out and mu in lab frame
+    bufs.scatter_in_cm_per_mt[slot] = 0; // both E_out and mu in lab frame
 
     let n = 5000usize;
     let mut sum_e = 0.0f64;
@@ -4117,87 +2403,7 @@ fn corr_helper_recovers_tabulated_e_out_and_mu() {
     for i in 0..n {
         let mut state =
             crate::common::rng::expand_seed((i as u32).wrapping_mul(2_654_435_761) ^ 0xfeed_face);
-        let (mu, e_out, alive) = super::dispatch::sample_inelastic_angle(
-            14e6,
-            56.0,
-            11.9e6, // closed-form fallback the helper should ignore
-            0.5,
-            0,
-            slot,
-            &mut state,
-            &bufs.n_energies,
-            &vec![0u32; bufs.n_energies.len()],
-            &bufs.energy_grid,
-            &bufs.n_mu,
-            &vec![0u32; bufs.n_mu.len()],
-            &bufs.mu,
-            &bufs.cdf,
-            &bufs.pdf,
-            &bufs.interp,
-            &bufs.eout_kind,
-            &bufs.eout_n_energies,
-            &bufs.eout_ae_offset,
-            &bufs.eout_energy_grid,
-            &bufs.eout_n_x,
-            &bufs.eout_x_offset,
-            &bufs.eout_x,
-            &bufs.eout_cdf,
-            &bufs.eout_histogram_interp,
-            &bufs.eout_p,
-            &bufs.eout_interp,
-            &bufs.eout_n_discrete,
-            &bufs.corr_n_energies,
-            &bufs.corr_n_components,
-            &bufs.corr_ae_offset,
-            &bufs.corr_energy_grid,
-            &bufs.corr_n_x,
-            &bufs.corr_x_offset,
-            &bufs.corr_x,
-            &bufs.corr_cdf,
-            &bufs.corr_p,
-            &bufs.corr_interp,
-            &bufs.corr_n_discrete,
-            &bufs.corr_n_mu,
-            &bufs.corr_mu_offset,
-            &bufs.corr_mu,
-            &bufs.corr_mu_cdf,
-            &bufs.corr_mu_pdf,
-            &bufs.corr_mu_interp,
-            &bufs.scatter_in_cm,
-            &bufs.km_n_energies,
-            &bufs.km_ae_offset,
-            &bufs.km_energy_grid,
-            &bufs.km_interp,
-            &bufs.km_n_discrete,
-            &bufs.km_n_x,
-            &bufs.km_x_offset,
-            &bufs.km_x,
-            &bufs.km_p,
-            &bufs.km_c,
-            &bufs.km_r,
-            &bufs.km_a,
-            &bufs.evap_n_energies,
-            &bufs.evap_n_components,
-            &bufs.evap_ae_offset,
-            &bufs.evap_theta_offset,
-            &bufs.evap_energy_grid,
-            &bufs.evap_theta,
-            &bufs.evap_u,
-            &bufs.nbps_n_bodies,
-            &bufs.nbps_total_mass,
-            &bufs.maxwell_n_energies,
-            &bufs.maxwell_ae_offset,
-            &bufs.maxwell_energy_grid,
-            &bufs.maxwell_theta,
-            &bufs.maxwell_u,
-            &bufs.watt_n_energies,
-            &bufs.watt_ae_offset,
-            &bufs.watt_energy_grid,
-            &bufs.watt_a,
-            &bufs.watt_b,
-            &bufs.watt_u,
-            0.0_f64,
-        );
+        let (mu, e_out, alive) = sample_angle(&bufs, 14e6, 56.0, 11.9e6, 0.5, slot, &mut state);
         assert!(alive);
         sum_e += e_out;
         sum_mu += mu;
@@ -4440,142 +2646,28 @@ fn coupled_photon_emission_fe56() {
     let tally_log_max = *log_grid.last().expect("empty grid");
     let max_steps = 400u32;
 
+    let inputs = TransportInputs {
+        weights: vec![1.0; seeds.len()],
+        surface_params: pad_surface_params(&surface_params),
+        surface_boundaries: vec![0u32; surface_types.len()],
+        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
+        xs_elastic_per_material: xs_e,
+        xs_absorption_per_material: xs_a,
+        seeds,
+        energies,
+        positions,
+        directions,
+        cell_aabbs: cell_aabbs.clone(),
+        cell_to_material,
+        surface_types,
+        ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+    };
     // Closure threading the (largely zero) neutron buffers; only the coupled
     // inputs + bank capacity vary between the OFF and ON runs.
     let run = |coupled: &CoupledPhotonInputs, cap: usize| -> MultiCellResult {
         run_multi_cell_transport(
             &ctx,
-            &seeds,
-            &energies,
-            &positions,
-            &directions,
-            &vec![1.0; seeds.len()],
-            &cell_aabbs,
-            &cell_to_material,
-            &surface_types,
-            &pad_surface_params(&surface_params),
-            &vec![0u32; surface_types.len()],
-            &vec![0u32; (cell_aabbs.len() / 6) + 1], // region_program: zero header = identity region (AABB-only fixture)
-            &log_grid,
-            &log_grid,
-            &single_nuclide_coarse_meta(&target_mass_per_material, log_grid.len()),
-            &single_nuclide_fine_grid(&log_grid, target_mass_per_material.len()),
-            &single_nuclide_fine_meta(&target_mass_per_material, log_grid.len()),
-            &xs_e,
-            &xs_a,
-            &vec![0.0_f64; xs_a.len()],
-            &vec![0.0_f64; xs_a.len()],
-            &vec![0.0_f64; xs_a.len()],
-            &vec![0.0_f64; xs_a.len()], // beta_delayed_per_material
-            &vec![0.988e6_f64; target_mass_per_material.len()],
-            &vec![2.249e-6_f64; target_mass_per_material.len()],
-            // Two chi rows per material: prompt then delayed.
-            &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_kind
-            &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_n_energies
-            &vec![0u32; 2 * target_mass_per_material.len()], // fission_eout_ae_offset (tight CSR)
-            &[], // fission_eout_energy_grid (no fission -> empty tight)
-            &[], // fission_eout_n_x
-            &[], // fission_eout_x_offset
-            &[], // fission_eout_x
-            &[], // fission_eout_cdf
-            &[], // fission_eout_p
-            &[], // fission_eout_interp
-            &[], // xs_inelastic_per_mt_sparse (no inelastic)
-            &target_mass_per_material,
-            &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &[], // yield_per_mt_sparse (no inelastic)
-            &vec![
-                0u32;
-                target_mass_per_material.len() * MT_INELASTIC_COUNT * PERMT_META_COLS as usize
-            ], // permt_meta
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // eout_ae_offset
-            &[],
-            &[],
-            &[], // eout_x_offset
-            &[],
-            &[],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &[],
-            &[],
-            &[],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_n_components
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // corr_ae_offset
-            &[],
-            &[],
-            &[], // corr_x_offset
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[], // corr_mu_offset
-            &[],
-            &[],
-            &[],
-            &[],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass_per_material.len()],
-            &vec![0u32; target_mass_per_material.len()],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &vec![0.0_f64; target_mass_per_material.len()],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT], // km_ae_offset
-            &[],
-            &[],
-            &[],
-            &[],
-            &[], // km_x_offset
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &[],
-            &[],
-            &[],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &[],
-            &[],
-            &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &[],
-            &[],
-            &[],
-            &vec![0.0_f64; target_mass_per_material.len() * MT_INELASTIC_COUNT],
-            &vec![0u32; target_mass_per_material.len() * URR_META_COLS],
-            &vec![0u32; target_mass_per_material.len()], // urr_ae_offset
-            &vec![0u32; target_mass_per_material.len()], // urr_cdf_offset
-            &Vec::<f64>::new(),                          // urr_energy_grid (tight, no URR present)
-            &Vec::<f64>::new(),                          // urr_cdf
-            &Vec::<f64>::new(),                          // urr_xs
-            &vec![0.0_f64; target_mass_per_material.len()],
+            &inputs,
             &flux_abs_pack_for(
                 &cell_aabbs,
                 &log_uniform_edges(tally_log_min, tally_log_max, 8),
@@ -4583,13 +2675,10 @@ fn coupled_photon_emission_fe56() {
             &[],
             &VarianceReductionInputs::off(),
             coupled,
-            // This test exercises prompt coupling only -- decay stays off.
             &DecayPhotonInputs::decay_off(1, n_grid),
-            &NuclideSelectInputs::single_nuclide(&target_mass_per_material, log_grid.len()),
             &FissionBankInputs::off(),
             cap,
             max_steps,
-            400.0,
             TallyVarianceMode::PerStep,
         )
     };
@@ -4872,299 +2961,43 @@ fn run_inelastic_eout_equiv(
     let n_energy_bins = 8;
     let n_surf = surface_types.len();
     let n_cell = cell_aabbs.len() / 6;
-    let log_min = log_grid[0];
-    let log_max = *log_grid.last().unwrap();
     let survival = VarianceReductionInputs::off();
 
-    let gpu = run_multi_cell_transport(
-        ctx,
-        &seeds,
-        &energies,
-        &positions,
-        &directions,
-        &vec![1.0; seeds.len()],
-        &cell_aabbs,
-        &cell_to_material,
-        &surface_types,
-        &pad_surface_params(&surface_params),
-        &vec![0u32; n_surf],
-        &vec![0u32; n_cell + 1], // identity region (AABB-only fixture)
-        &log_grid,
-        &log_grid,
-        &single_nuclide_coarse_meta(&target_mass_per_material, log_grid.len()),
-        &single_nuclide_fine_grid(&log_grid, target_mass_per_material.len()),
-        &single_nuclide_fine_meta(&target_mass_per_material, log_grid.len()),
-        &xs_e_per_mat,
-        &xs_a_per_mat,
-        &xs_inelastic_per_mat,
-        &vec![0.0_f64; n_grid], // xs_fission_per_material (no fission)
-        &vec![0.0_f64; n_grid], // nu_bar_per_material
-        &vec![0.0_f64; n_grid], // beta_delayed_per_material
-        &vec![0.988e6_f64; n_mat],
-        &vec![2.249e-6_f64; n_mat],
-        &vec![0u32; 2 * n_mat], // fission_eout_kind
-        &vec![0u32; 2 * n_mat], // fission_eout_n_energies
-        &vec![0u32; 2 * n_mat], // fission_eout_ae_offset (tight CSR)
-        &[],                    // fission_eout_energy_grid (no fission -> empty tight)
-        &[],                    // fission_eout_n_x
-        &[],                    // fission_eout_x_offset
-        &[],                    // fission_eout_x
-        &[],                    // fission_eout_cdf
-        &[],                    // fission_eout_p
-        &[],                    // fission_eout_interp
-        &xs_i_mt_sparse,
-        &target_mass_per_material,
-        &q_inelastic_per_mt,
-        &yield_mt_sparse,
-        &permt_meta,
-        &vec![0u32; n_mat * mt],
-        &vec![0u32; n_mat * mt],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &cfg.eout_kind,
-        &vec![0u32; n_mat * mt], // eout_n_energies
-        &vec![0u32; n_mat * mt], // eout_ae_offset
-        &[],
-        &[],
-        &[], // eout_x_offset
-        &[],
-        &[],
-        &vec![0u32; n_mat * mt], // eout_histogram_interp
-        &[],                     // eout_p
-        &[],                     // eout_interp
-        &[],                     // eout_n_discrete
-        &vec![0u32; n_mat * mt],
-        &vec![0u32; n_mat * mt], // corr_n_components
-        &vec![0u32; n_mat * mt], // corr_ae_offset
-        &[],
-        &[],
-        &[], // corr_x_offset
-        &[],
-        &[],
-        &[], // corr_p
-        &[], // corr_interp
-        &[], // corr_n_discrete
-        &[],
-        &[], // corr_mu_offset
-        &[],
-        &[],
-        &[],
-        &[],
-        &scatter_in_cm_per_mt,
-        &vec![0u32; n_mat],
-        &vec![0u32; n_mat],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &vec![0.0_f64; n_mat],
-        &vec![0u32; n_mat * mt],
-        &vec![0u32; n_mat * mt], // km_ae_offset
-        &[],
-        &[],
-        &[],
-        &[],
-        &[], // km_x_offset
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &vec![0u32; n_mat * mt],
-        &vec![0u32; n_mat * mt],
-        &vec![0u32; n_mat * mt],
-        &vec![0u32; n_mat * mt],
-        &[],
-        &[],
-        &[],
-        &vec![0u32; n_mat * mt],
-        &vec![0.0_f64; n_mat * mt],
-        &cfg.maxwell_n_energies,
-        &maxwell_ae_offset,
-        &cfg.maxwell_energy_grid,
-        &cfg.maxwell_theta,
-        &cfg.maxwell_u,
-        &cfg.watt_n_energies,
-        &watt_ae_offset,
-        &cfg.watt_energy_grid,
-        &cfg.watt_a,
-        &cfg.watt_b,
-        &cfg.watt_u,
-        &vec![0u32; n_mat * URR_META_COLS],
-        &vec![0u32; n_mat], // urr_ae_offset
-        &vec![0u32; n_mat], // urr_cdf_offset
-        &Vec::<f64>::new(), // urr_energy_grid (tight, no URR present)
-        &Vec::<f64>::new(), // urr_cdf
-        &Vec::<f64>::new(), // urr_xs
-        &vec![0.0_f64; n_mat],
-        &flux_abs_pack_for(
-            &cell_aabbs,
-            &log_uniform_edges(log_min, log_max, n_energy_bins),
-        ),
-        &[],
-        &survival,
-        &CoupledPhotonInputs::coupled_off(1, 1),
-        &DecayPhotonInputs::decay_off(1, 1),
-        &NuclideSelectInputs::single_nuclide(&target_mass_per_material, n_grid),
-        &FissionBankInputs::off(),
-        1,
-        max_steps,
-        400.0,
-        TallyVarianceMode::PerStep,
-    );
-
-    let (cpu, _cpu_trace) = run_multi_cell_transport_cpu(
-        &seeds,
-        &energies,
-        &positions,
-        &directions,
-        &vec![1.0; seeds.len()],
-        &cell_aabbs,
-        &cell_to_material,
-        &surface_types,
-        &pad_surface_params(&surface_params),
-        &vec![0u32; n_surf],
-        &vec![0u32; n_cell + 1],
-        &log_grid,
-        &log_grid,
-        &single_nuclide_coarse_meta(&target_mass_per_material, log_grid.len()),
-        &single_nuclide_fine_grid(&log_grid, target_mass_per_material.len()),
-        &single_nuclide_fine_meta(&target_mass_per_material, log_grid.len()),
-        &xs_e_per_mat,
-        &xs_a_per_mat,
-        &xs_inelastic_per_mat,
-        &vec![0.0_f64; n_grid],
-        &vec![0.0_f64; n_grid],
-        &vec![0.0_f64; n_grid], // beta_delayed_per_material
-        &vec![0.988e6_f64; n_mat],
-        &vec![2.249e-6_f64; n_mat],
-        // Two chi rows per material: prompt then delayed.
-        &vec![0u32; 2 * n_mat], // fission_eout_kind
-        &vec![0u32; 2 * n_mat], // fission_eout_n_energies
-        &vec![0u32; 2 * n_mat], // fission_eout_ae_offset (tight CSR)
-        &[],                    // fission_eout_energy_grid (no fission -> empty tight)
-        &[],                    // fission_eout_n_x
-        &[],                    // fission_eout_x_offset
-        &[],                    // fission_eout_x
-        &[],                    // fission_eout_cdf
-        &[],                    // fission_eout_p
-        &[],                    // fission_eout_interp
-        &xs_i_mt_sparse,
-        &target_mass_per_material,
-        &q_inelastic_per_mt,
-        &yield_mt_sparse,
-        &permt_meta,
-        &vec![0u32; n_mat * mt],
-        &vec![0u32; n_mat * mt],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &cfg.eout_kind,
-        &vec![0u32; n_mat * mt],
-        &vec![0u32; n_mat * mt],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &vec![0u32; n_mat * mt],
-        &[],
-        &[],
-        &[],
-        &vec![0u32; n_mat * mt],
-        &vec![0u32; n_mat * mt], // corr_n_components
-        &vec![0u32; n_mat * mt],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &scatter_in_cm_per_mt,
-        &vec![0u32; n_mat],
-        &vec![0u32; n_mat],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &vec![0.0_f64; n_mat],
-        &vec![0u32; n_mat * mt],
-        &vec![0u32; n_mat * mt],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &vec![0u32; n_mat * mt],
-        &vec![0u32; n_mat * mt],
-        &vec![0u32; n_mat * mt],
-        &vec![0u32; n_mat * mt],
-        &[],
-        &[],
-        &[],
-        &vec![0u32; n_mat * mt],
-        &vec![0.0_f64; n_mat * mt],
-        &cfg.maxwell_n_energies,
-        &maxwell_ae_offset,
-        &cfg.maxwell_energy_grid,
-        &cfg.maxwell_theta,
-        &cfg.maxwell_u,
-        &cfg.watt_n_energies,
-        &watt_ae_offset,
-        &cfg.watt_energy_grid,
-        &cfg.watt_a,
-        &cfg.watt_b,
-        &cfg.watt_u,
-        &vec![0u32; n_mat * URR_META_COLS],
-        &vec![0u32; n_mat], // urr_ae_offset
-        &vec![0u32; n_mat], // urr_cdf_offset
-        &Vec::<f64>::new(), // urr_energy_grid (tight, no URR present)
-        &Vec::<f64>::new(), // urr_cdf
-        &Vec::<f64>::new(), // urr_xs
-        &vec![0.0_f64; n_mat],
-        &flux_abs_pack_for(
-            &cell_aabbs,
-            &log_uniform_edges(log_min, log_max, n_energy_bins),
-        ),
-        &[],
-        &survival,
-        &NuclideSelectInputs::single_nuclide(&target_mass_per_material, n_grid),
-        &FissionBankInputs::off(),
-        max_steps,
-        400.0,
-        false,
-        PendDrain::Lifo,
-    );
-
-    (gpu, cpu)
+    let inputs = TransportInputs {
+        weights: vec![1.0; seeds.len()],
+        surface_params: pad_surface_params(&surface_params),
+        surface_boundaries: vec![0u32; n_surf],
+        region_program: vec![0u32; n_cell + 1],
+        xs_elastic_per_material: xs_e_per_mat,
+        xs_absorption_per_material: xs_a_per_mat,
+        xs_inelastic_per_material: xs_inelastic_per_mat,
+        xs_inelastic_per_mt_sparse: xs_i_mt_sparse,
+        yield_per_mt_sparse: yield_mt_sparse,
+        eout_kind: cfg.eout_kind.clone(),
+        maxwell_n_energies: cfg.maxwell_n_energies.clone(),
+        maxwell_energy_grid: cfg.maxwell_energy_grid.clone(),
+        maxwell_theta: cfg.maxwell_theta.clone(),
+        maxwell_u: cfg.maxwell_u.clone(),
+        watt_n_energies: cfg.watt_n_energies.clone(),
+        watt_energy_grid: cfg.watt_energy_grid.clone(),
+        watt_a: cfg.watt_a.clone(),
+        watt_b: cfg.watt_b.clone(),
+        watt_u: cfg.watt_u.clone(),
+        seeds,
+        energies,
+        positions,
+        directions,
+        cell_aabbs,
+        cell_to_material,
+        surface_types,
+        q_inelastic_per_mt,
+        permt_meta,
+        scatter_in_cm_per_mt,
+        maxwell_ae_offset,
+        watt_ae_offset,
+        ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+    };
+    run_equiv(ctx, &inputs, n_energy_bins, max_steps, &survival)
 }
 
 /// Belt-and-braces check of the inelastic Maxwell / Watt tight CSR layout. No

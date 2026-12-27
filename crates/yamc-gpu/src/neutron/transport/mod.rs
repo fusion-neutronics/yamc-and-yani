@@ -46,7 +46,7 @@
 //!   indexing change.
 
 use crate::common::tallies::TalliesPack;
-use crate::neutron::xs::{MT_INELASTIC_COUNT, URR_META_COLS, URR_XS_COLS};
+use crate::neutron::xs::MT_INELASTIC_COUNT;
 use crate::GpuContext;
 
 mod cpu;
@@ -107,6 +107,7 @@ pub use crate::neutron::nuclide_select_inputs::{
     NUC_PARTIAL_ELASTIC, NUC_PARTIAL_FISSION, NUC_PARTIAL_INELASTIC, NUC_YIELD_BETA,
     NUC_YIELD_COLS, NUC_YIELD_NU_BAR,
 };
+pub use crate::neutron::transport_inputs::TransportInputs;
 pub use crate::neutron::variance_reduction::VarianceReductionInputs;
 // The `permt_meta` layout constants live in the always-built
 // `neutron::xs::constants` so the yamc translate layer can use them on the

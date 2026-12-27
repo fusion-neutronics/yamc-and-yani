@@ -35,7 +35,7 @@ use crate::geometry::backend::GeometryKind;
 use crate::model::Model;
 use yamc_materials::material::Material;
 
-/// Photon-side companion to `GpuTransportInputs`. Most of the
+/// Photon-side companion to `TransportInputs`. Most of the
 /// geometry / source-particle buffers are identical to the neutron
 /// path's; only the XS slate is photon-specific.
 ///

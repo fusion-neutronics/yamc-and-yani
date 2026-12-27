@@ -63,6 +63,7 @@ use yamc_gpu::common::tallies::{
     KERMA_FIXED_POINT_SCALE, MESH_CYLINDRICAL, MESH_NONE, MESH_RECT_ROWMAJOR, NOT_IN_TALLY,
     SCORE_CURRENT, SCORE_FLUX, SCORE_PER_MT, SCORE_TOTAL,
 };
+use yamc_gpu::neutron::transport_inputs::TransportInputs;
 #[cfg(not(target_os = "macos"))]
 use yamc_gpu::photon::from_bank::{drain_bank_to_photon_source, PhotonSource};
 use yamc_gpu::{GpuContext, GpuDriverError, GpuInitError, GpuSelectError};
@@ -677,12 +678,12 @@ const NXN_SPILL_SLOTS_PER_SOURCE_WINDOWED: usize = 16;
 /// `bank_source_idx`, so the next generation launch keeps folding into the
 /// right per-source variance sample.
 fn fission_source_inputs(
-    base: &super::translate::GpuTransportInputs,
+    base: &TransportInputs,
     bank_f64: &[f64],
     bank_u32: &[u32],
     bank_source_idx: &[u32],
     count: usize,
-) -> (super::translate::GpuTransportInputs, Vec<u32>) {
+) -> (TransportInputs, Vec<u32>) {
     let mut out = base.clone();
     let mut seeds = Vec::with_capacity(count);
     let mut energies = Vec::with_capacity(count);
@@ -2777,7 +2778,7 @@ fn run_neutron_per_history(
     model: &Model,
     settings: &crate::model::TransportSettings,
     validated: &[ValidatedTally<'_>],
-    inputs: &mut super::translate::GpuTransportInputs,
+    inputs: &mut TransportInputs,
     pack: &TalliesPack,
     xs_score_per_mt: &[f64],
     vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
@@ -3195,7 +3196,7 @@ fn run_neutron_per_history_fissile(
     model: &Model,
     settings: &crate::model::TransportSettings,
     validated: &[ValidatedTally<'_>],
-    inputs: &mut super::translate::GpuTransportInputs,
+    inputs: &mut TransportInputs,
     pack: &TalliesPack,
     xs_score_per_mt: &[f64],
     vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
@@ -3484,7 +3485,7 @@ struct BankedNeutrons {
 fn drain_banked_neutrons(
     ctx: &GpuContext,
     model: &Model,
-    inputs: &super::translate::GpuTransportInputs,
+    inputs: &TransportInputs,
     pack: &TalliesPack,
     xs_score_per_mt: &[f64],
     vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
@@ -3648,7 +3649,7 @@ fn neutron_records(bank: &BankedNeutrons) -> BankedNeutrons {
 fn drain_banked_neutrons_coupled(
     ctx: &GpuContext,
     model: &Model,
-    inputs: &super::translate::GpuTransportInputs,
+    inputs: &TransportInputs,
     pack: &TalliesPack,
     xs_score_per_mt: &[f64],
     vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
@@ -3853,7 +3854,7 @@ fn run_neutron_per_history(
     _model: &Model,
     _settings: &crate::model::TransportSettings,
     _validated: &[ValidatedTally<'_>],
-    _inputs: &mut super::translate::GpuTransportInputs,
+    _inputs: &mut TransportInputs,
     _pack: &TalliesPack,
     _xs_score_per_mt: &[f64],
     _vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
@@ -3872,7 +3873,7 @@ fn run_neutron_per_history_fissile(
     _model: &Model,
     _settings: &crate::model::TransportSettings,
     _validated: &[ValidatedTally<'_>],
-    _inputs: &mut super::translate::GpuTransportInputs,
+    _inputs: &mut TransportInputs,
     _pack: &TalliesPack,
     _xs_score_per_mt: &[f64],
     _vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
@@ -5712,7 +5713,7 @@ struct KernelOutput {
 #[allow(clippy::too_many_arguments)]
 fn run_coupled_kernel_path(
     ctx: &GpuContext,
-    inputs: &super::translate::GpuTransportInputs,
+    inputs: &TransportInputs,
     pack: &TalliesPack,
     xs_score_per_mt: &[f64],
     vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
@@ -5747,7 +5748,7 @@ fn run_coupled_kernel_path(
 #[allow(clippy::too_many_arguments)]
 fn run_kernel_path(
     ctx: &GpuContext,
-    inputs: &super::translate::GpuTransportInputs,
+    inputs: &TransportInputs,
     _n_particles: usize,
     pack: &TalliesPack,
     xs_score_per_mt: &[f64],
@@ -5791,13 +5792,13 @@ fn run_kernel_path(
 /// Shared neutron-kernel launch. The single `coupled` + `photon_bank_capacity`
 /// pair selects coupled-off (neutron-only) or
 /// coupled-on (secondary photon emission). Both callers route through here so
-/// the ~100-argument `run_multi_cell_transport` call lives in exactly one
+/// the `run_multi_cell_transport` call lives in exactly one
 /// place.
 #[cfg(not(target_os = "macos"))]
 #[allow(clippy::too_many_arguments)]
 fn run_kernel_path_impl(
     ctx: &GpuContext,
-    inputs: &super::translate::GpuTransportInputs,
+    inputs: &TransportInputs,
     pack: &TalliesPack,
     xs_score_per_mt: &[f64],
     vr: &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs,
@@ -5815,133 +5816,7 @@ fn run_kernel_path_impl(
 
     let result = run_multi_cell_transport(
         ctx,
-        &inputs.seeds,
-        &inputs.energies,
-        &inputs.positions,
-        &inputs.directions,
-        &inputs.weights,
-        &inputs.cell_aabbs,
-        &inputs.cell_to_material,
-        &inputs.surface_types,
-        &inputs.surface_params,
-        &inputs.surface_boundaries,
-        &inputs.region_program,
-        &inputs.log_energy_grid,
-        &inputs.coarse_log_energy_grid,
-        &inputs.coarse_meta,
-        &inputs.fine_log_energy_grid,
-        &inputs.fine_meta,
-        &inputs.xs_elastic_per_material,
-        &inputs.xs_absorption_per_material,
-        &inputs.xs_inelastic_per_material,
-        &inputs.xs_fission_per_material,
-        &inputs.nu_bar_per_material,
-        &inputs.beta_delayed_per_material,
-        &inputs.fission_a_per_material,
-        &inputs.fission_b_per_material,
-        &inputs.fission_eout_kind_per_material,
-        &inputs.fission_eout_n_energies_per_material,
-        &inputs.fission_eout_ae_offset,
-        &inputs.fission_eout_energy_grid_per_material,
-        &inputs.fission_eout_n_x_per_material,
-        &inputs.fission_eout_x_offset,
-        &inputs.fission_eout_x_per_material,
-        &inputs.fission_eout_cdf_per_material,
-        &inputs.fission_eout_p_per_material,
-        &inputs.fission_eout_interp_per_material,
-        &inputs.xs_inelastic_per_mt_sparse,
-        &inputs.target_mass_per_material,
-        &inputs.q_inelastic_per_mt,
-        &inputs.yield_per_mt_sparse,
-        &inputs.permt_meta,
-        &inputs.angle_n_energies,
-        &inputs.angle_ae_offset,
-        &inputs.angle_energy_grid,
-        &inputs.angle_n_mu,
-        &inputs.angle_mu_offset,
-        &inputs.angle_mu,
-        &inputs.angle_cdf,
-        &inputs.angle_pdf,
-        &inputs.angle_interp,
-        &inputs.eout_kind,
-        &inputs.eout_n_energies,
-        &inputs.eout_ae_offset,
-        &inputs.eout_energy_grid,
-        &inputs.eout_n_x,
-        &inputs.eout_x_offset,
-        &inputs.eout_x,
-        &inputs.eout_cdf,
-        &inputs.eout_histogram_interp,
-        &inputs.eout_p,
-        &inputs.eout_interp,
-        &inputs.eout_n_discrete,
-        &inputs.corr_n_energies,
-        &inputs.corr_n_components,
-        &inputs.corr_ae_offset,
-        &inputs.corr_energy_grid,
-        &inputs.corr_n_x,
-        &inputs.corr_x_offset,
-        &inputs.corr_x,
-        &inputs.corr_cdf,
-        &inputs.corr_p,
-        &inputs.corr_interp,
-        &inputs.corr_n_discrete,
-        &inputs.corr_n_mu,
-        &inputs.corr_mu_offset,
-        &inputs.corr_mu,
-        &inputs.corr_mu_cdf,
-        &inputs.corr_mu_pdf,
-        &inputs.corr_mu_interp,
-        &inputs.scatter_in_cm_per_mt,
-        &inputs.elastic_angle_n_energies,
-        &inputs.elastic_angle_ae_offset,
-        &inputs.elastic_angle_energy_grid,
-        &inputs.elastic_angle_n_mu,
-        &inputs.elastic_angle_mu_offset,
-        &inputs.elastic_angle_mu,
-        &inputs.elastic_angle_cdf,
-        &inputs.elastic_angle_pdf,
-        &inputs.elastic_angle_interp,
-        &inputs.temperature_k_per_material,
-        &inputs.km_n_energies,
-        &inputs.km_ae_offset,
-        &inputs.km_energy_grid,
-        &inputs.km_interp,
-        &inputs.km_n_discrete,
-        &inputs.km_n_x,
-        &inputs.km_x_offset,
-        &inputs.km_x,
-        &inputs.km_p,
-        &inputs.km_c,
-        &inputs.km_r,
-        &inputs.km_a,
-        &inputs.evap_n_energies,
-        &inputs.evap_n_components,
-        &inputs.evap_ae_offset,
-        &inputs.evap_theta_offset,
-        &inputs.evap_energy_grid,
-        &inputs.evap_theta,
-        &inputs.evap_u,
-        &inputs.nbps_n_bodies,
-        &inputs.nbps_total_mass,
-        &inputs.maxwell_n_energies,
-        &inputs.maxwell_ae_offset,
-        &inputs.maxwell_energy_grid,
-        &inputs.maxwell_theta,
-        &inputs.maxwell_u,
-        &inputs.watt_n_energies,
-        &inputs.watt_ae_offset,
-        &inputs.watt_energy_grid,
-        &inputs.watt_a,
-        &inputs.watt_b,
-        &inputs.watt_u,
-        &inputs.urr_meta,
-        &inputs.urr_ae_offset,
-        &inputs.urr_cdf_offset,
-        &inputs.urr_energy_grid,
-        &inputs.urr_cdf,
-        &inputs.urr_xs,
-        &inputs.urr_atom_density,
+        inputs,
         pack,
         xs_score_per_mt,
         // Survival biasing (implicit capture). `off()` (gate flag 0.0) keeps
@@ -5957,17 +5832,12 @@ fn run_kernel_path_impl(
         // transport byte-identical; the N1S path passes `from_materials(..)`
         // (gate 1). Mutually exclusive with `coupled`.
         decay,
-        // Per-collision nuclide selection: per-(material, nuclide)
-        // macroscopic totals + AWRs so multi-nuclide materials pick the struck
-        // nuclide and use its exact elastic AWR (single-nuclide = no-op).
-        &inputs.nuclide_select,
         // Device fission bank. `off()` keeps the `weight *= nu_bar`
         // + cap terminator; the fission-bank path passes
         // `on()` to branch the fission chain into the device bank.
         fission_bank,
         photon_bank_capacity,
         max_steps,
-        inputs.free_gas_threshold,
         variance,
     );
 
@@ -6117,7 +5987,7 @@ fn run_photon_subpass(
 #[allow(clippy::too_many_arguments)]
 fn run_kernel_path(
     _ctx: &GpuContext,
-    _inputs: &super::translate::GpuTransportInputs,
+    _inputs: &TransportInputs,
     _n_particles: usize,
     _pack: &TalliesPack,
     _xs_score_per_mt: &[f64],

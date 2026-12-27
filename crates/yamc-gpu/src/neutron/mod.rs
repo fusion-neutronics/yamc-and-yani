@@ -12,6 +12,7 @@ pub mod xs;
 pub mod fission_bank_inputs;
 pub mod nuclide_select_inputs;
 pub mod thermal_inputs;
+pub mod transport_inputs;
 pub mod variance_reduction;
 
 /// The kernel's bound thermal scattering sampler.

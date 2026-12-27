@@ -53,5 +53,5 @@ pub mod translate_photon;
 
 pub use dispatch::{run_on_gpu, run_on_gpu_with_device, GpuDispatchError, GpuRunResult};
 pub use error::GpuTranslateError;
-pub use translate::{translate_for_gpu, GpuTransportInputs};
+pub use translate::translate_for_gpu;
 pub use translate_photon::{translate_photon_for_gpu, GpuPhotonTransportInputs};

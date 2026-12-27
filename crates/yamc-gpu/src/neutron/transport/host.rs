@@ -14,161 +14,18 @@ use cubecl::prelude::*;
 // explicit list would be ~40 imports; the glob matches the close
 // coupling between the host driver and the kernel it launches.
 use super::kernel::{BANK_SLOTS_PER_STEP, PAUSE_F64S, PAUSE_U32S};
+use super::shared::validate_transport_inputs;
 use super::*;
 use crate::common::geometry::bvh_cell_finding::build_and_flatten_bvh;
 use crate::common::tallies::TallyVarianceMode;
 
-/// Run the multi-cell multi-step transport kernel with per-cell
-/// materials.
-///
-/// `cell_to_material[i]` is the material index for cell `i`.
-/// `xs_elastic_per_material` and `xs_absorption_per_material` are
-/// flat buffers of length `n_materials × log_energy_grid.len()`,
-/// laid out material-major. `target_mass_per_material` has one entry
-/// per material.
+/// Run the multi-cell multi-step transport kernel over `inputs`, scoring into
+/// `tallies`. The struct is unpacked here, once: the kernel binds every array as
+/// its own storage buffer.
 #[allow(clippy::too_many_arguments)]
 pub fn run_multi_cell_transport(
     ctx: &GpuContext,
-    seeds: &[u32],
-    energies: &[f64],
-    positions: &[f64],
-    directions: &[f64],
-    // Per-particle starting weight (1.0 for a source neutron), one per seed.
-    weights: &[f64],
-    cell_aabbs: &[f64],
-    cell_to_material: &[u32],
-    surface_types: &[u32],
-    surface_params: &[f64],
-    surface_boundaries: &[u32],
-    region_program: &[u32],
-    log_energy_grid: &[f64],
-    coarse_log_energy_grid: &[f64],
-    // Packed `[n_materials × COARSE_META_COLS]` per-material coarse-grid
-    // descriptor: base into `coarse_log_energy_grid`, coarse
-    // length, and per-MT-buffer first-slab base for each material. Drives the
-    // kernel's per-material coarse bracket + per-MT stride.
-    coarse_meta: &[u32],
-    // Concatenated per-material FINE grids backing the resonance-critical
-    // aggregate macro XS + the nuc buffers; each material owns its
-    // fine grid, described by `fine_meta`. Distinct from the GLOBAL
-    // `log_energy_grid` (retained for score / photon / decay).
-    fine_log_energy_grid: &[f64],
-    // Packed `[n_materials × FINE_META_COLS]` per-material fine-grid descriptor:
-    // base into `fine_log_energy_grid` (== aggregate-XS row base),
-    // fine length, and first-slab element base into `nuc_macro_total`. Drives the
-    // kernel's per-material fine bracket + aggregate-XS / nuc-buffer strides.
-    fine_meta: &[u32],
-    xs_elastic_per_material: &[f64],
-    xs_absorption_per_material: &[f64],
-    xs_inelastic_per_material: &[f64],
-    xs_fission_per_material: &[f64],
-    nu_bar_per_material: &[f64],
-    beta_delayed_per_material: &[f64],
-    fission_a_per_material: &[f64],
-    fission_b_per_material: &[f64],
-    fission_eout_kind_per_material: &[u32],
-    fission_eout_n_energies_per_material: &[u32],
-    fission_eout_ae_offset: &[u32],
-    fission_eout_energy_grid_per_material: &[f64],
-    fission_eout_n_x_per_material: &[u32],
-    fission_eout_x_offset: &[u32],
-    fission_eout_x_per_material: &[f64],
-    fission_eout_cdf_per_material: &[f64],
-    fission_eout_p_per_material: &[f64],
-    fission_eout_interp_per_material: &[u32],
-    xs_inelastic_per_mt_sparse: &[f64],
-    target_mass_per_material: &[f64],
-    q_inelastic_per_mt: &[f64],
-    yield_per_mt_sparse: &[f64],
-    permt_meta: &[u32],
-    angle_n_energies: &[u32],
-    angle_ae_offset: &[u32],
-    angle_energy_grid: &[f64],
-    angle_n_mu: &[u32],
-    angle_mu_offset: &[u32],
-    angle_mu: &[f64],
-    angle_cdf: &[f64],
-    angle_pdf: &[f64],
-    angle_interp: &[u32],
-    eout_kind: &[u32],
-    eout_n_energies: &[u32],
-    eout_ae_offset: &[u32],
-    eout_energy_grid: &[f64],
-    eout_n_x: &[u32],
-    eout_x_offset: &[u32],
-    eout_x: &[f64],
-    eout_cdf: &[f64],
-    eout_histogram_interp: &[u32],
-    eout_p: &[f64],
-    eout_interp: &[u32],
-    eout_n_discrete: &[u32],
-    corr_n_energies: &[u32],
-    corr_n_components: &[u32],
-    corr_ae_offset: &[u32],
-    corr_energy_grid: &[f64],
-    corr_n_x: &[u32],
-    corr_x_offset: &[u32],
-    corr_x: &[f64],
-    corr_cdf: &[f64],
-    corr_p: &[f64],
-    corr_interp: &[u32],
-    corr_n_discrete: &[u32],
-    corr_n_mu: &[u32],
-    corr_mu_offset: &[u32],
-    corr_mu: &[f64],
-    corr_mu_cdf: &[f64],
-    corr_mu_pdf: &[f64],
-    corr_mu_interp: &[u32],
-    scatter_in_cm_per_mt: &[u32],
-    elastic_angle_n_energies: &[u32],
-    elastic_angle_ae_offset: &[u32],
-    elastic_angle_energy_grid: &[f64],
-    elastic_angle_n_mu: &[u32],
-    elastic_angle_mu_offset: &[u32],
-    elastic_angle_mu: &[f64],
-    elastic_angle_cdf: &[f64],
-    elastic_angle_pdf: &[f64],
-    elastic_angle_interp: &[u32],
-    temperature_k_per_material: &[f64],
-    km_n_energies: &[u32],
-    km_ae_offset: &[u32],
-    km_energy_grid: &[f64],
-    km_interp: &[u32],
-    km_n_discrete: &[u32],
-    km_n_x: &[u32],
-    km_x_offset: &[u32],
-    km_x: &[f64],
-    km_p: &[f64],
-    km_c: &[f64],
-    km_r: &[f64],
-    km_a: &[f64],
-    evap_n_energies: &[u32],
-    evap_n_components: &[u32],
-    evap_ae_offset: &[u32],
-    evap_theta_offset: &[u32],
-    evap_energy_grid: &[f64],
-    evap_theta: &[f64],
-    evap_u: &[f64],
-    nbps_n_bodies: &[u32],
-    nbps_total_mass: &[f64],
-    maxwell_n_energies: &[u32],
-    maxwell_ae_offset: &[u32],
-    maxwell_energy_grid: &[f64],
-    maxwell_theta: &[f64],
-    maxwell_u: &[f64],
-    watt_n_energies: &[u32],
-    watt_ae_offset: &[u32],
-    watt_energy_grid: &[f64],
-    watt_a: &[f64],
-    watt_b: &[f64],
-    watt_u: &[f64],
-    urr_meta: &[u32],
-    urr_ae_offset: &[u32],
-    urr_cdf_offset: &[u32],
-    urr_energy_grid: &[f64],
-    urr_cdf: &[f64],
-    urr_xs: &[f64],
-    urr_atom_density: &[f64],
+    inputs: &TransportInputs,
     tallies: &TalliesPack,
     xs_score_per_mt: &[f64],
     // Survival biasing and weight windows. Pass `VarianceReductionInputs::off()`
@@ -191,13 +48,6 @@ pub fn run_multi_cell_transport(
     // into the device bank. Mutually exclusive with `coupled` (at most one gate
     // is 1).
     decay: &DecayPhotonInputs,
-    // Per-collision nuclide selection. Pass
-    // `NuclideSelectInputs::single_nuclide(target_mass_per_material, n_grid)` to
-    // keep the kernel byte-identical to a no-selection kernel (every material has
-    // one nuclide, no selection draw); pass `NuclideSelectInputs::from_materials`
-    // to enable per-collision selection + per-nuclide elastic AWR for
-    // multi-nuclide materials.
-    nuclide_select: &NuclideSelectInputs,
     // Device fission bank. Pass `FissionBankInputs::off()` (gate 0)
     // to keep the fission branch on the `weight *= nu_bar` + cap
     // terminator; pass
@@ -207,13 +57,6 @@ pub fn run_multi_cell_transport(
     fission_bank: &FissionBankInputs,
     photon_bank_capacity: usize,
     max_steps: u32,
-    // Free-gas resonance/thermal cutoff multiplier (model option, default
-    // 400.0); the regime boundary is `free_gas_threshold * kT`. Uploaded as a
-    // 1-element f64 buffer (the `vr_params` pattern) and read by the
-    // kernel as `free_gas_threshold[0]`; the CPU twin reads the same value from
-    // `TransportInputs`. At the default 400.0 both paths are byte-identical to
-    // the previous hardcode.
-    free_gas_threshold: f64,
     // Tally variance accumulation mode. `PerStep` is the mean-only path;
     // `PerHistory` (non-fissile) flushes per-history sum + sum_sq into a
     // tripled `tally_out` (sum, then sum_sq in two words); `PerSource` (fissile) flushes per-history sums into
@@ -235,19 +78,9 @@ pub fn run_multi_cell_transport(
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     };
 
-    let n = seeds.len();
-    assert_eq!(weights.len(), n, "weights must have one entry per seed");
-    let n_cells = cell_aabbs.len() / 6;
-    assert_eq!(
-        cell_to_material.len(),
-        n_cells,
-        "cell_to_material must have one entry per cell"
-    );
-    assert_eq!(
-        surface_boundaries.len(),
-        surface_types.len(),
-        "surface_boundaries must have one entry per surface (matches surface_types length)"
-    );
+    validate_transport_inputs(inputs, tallies);
+    let n = inputs.seeds.len();
+    let n_cells = inputs.cell_aabbs.len() / 6;
     // GPU descriptor-budget guard. The kernel binds
     // `KERNEL_STORAGE_BUFFER_COUNT` storage buffers in a single
     // descriptor set; if the host's adapter limit is below that,
@@ -266,576 +99,9 @@ pub fn run_multi_cell_transport(
         KERNEL_STORAGE_BUFFER_COUNT,
         ctx.adapter_info(),
     );
-    let n_materials = target_mass_per_material.len();
-    // Per-material COARSE grids: each material owns its coarse grid
-    // (its finest single per-nuclide grid), concatenated tight into
-    // `coarse_log_energy_grid` and described per material by `coarse_meta`
-    // (stride COARSE_META_COLS). The per-MT inelastic buffers ride each
-    // material's own coarse grid, so their total length is the sum over slabs of
-    // `MT_INELASTIC_COUNT × coarse_n[material]`. Single-material problems have
-    // `coarse_meta == [0, coarse_len, 0]` and one coarse grid, so this reduces to
-    // `n_slab × MT_INELASTIC_COUNT × coarse_len`.
-    assert_eq!(
-        coarse_meta.len(),
-        n_materials * COARSE_META_COLS as usize,
-        "coarse_meta must be flat [n_materials × COARSE_META_COLS]"
-    );
-    // Per-material FINE grids: each material owns its fine grid (its
-    // union grid), concatenated tight into `fine_log_energy_grid` and described
-    // per material by `fine_meta` (stride FINE_META_COLS). The aggregate macro XS
-    // are tight CSR keyed per material (total `sum_m fine_n[m]` ==
-    // `fine_log_energy_grid.len()`), and the nuc buffers per slab (total
-    // `sum_m nuc_count[m] × fine_n[m]`). Single-material problems have
-    // `fine_meta == [0, fine_len, 0]`, reducing to `n_materials × n_grid` /
-    // `n_slab × n_grid` (bit-identical).
-    assert_eq!(
-        fine_meta.len(),
-        n_materials * FINE_META_COLS as usize,
-        "fine_meta must be flat [n_materials × FINE_META_COLS]"
-    );
-    let expected_fine_agg: usize = fine_log_energy_grid.len();
-    let expected_nuc: usize = (0..n_materials)
-        .map(|m| {
-            let nuc_count = nuclide_select.mat_nuclide_meta[m * 2 + 1] as usize;
-            let fine_n = fine_meta[m * FINE_META_COLS as usize + COL_FINE_N as usize] as usize;
-            nuc_count * fine_n
-        })
-        .sum();
-    // Per-MT inelastic pools + the elastic-angle pool are keyed per-(material,
-    // nuclide) SLAB, so their leading dimension is `n_slab` (=
-    // `nuc_awr.len()`), not `n_materials`. Single-nuclide materials give one
-    // slab each, so for those `n_slab == n_materials`.
-    let n_slab = nuclide_select.nuc_awr.len();
-    assert_eq!(
-        nuclide_select.nuc_partial_xs.len(),
-        expected_nuc * NUC_PARTIAL_COLS,
-        "nuc_partial_xs must be tight CSR: sum_m nuc_count[m] × fine_n[m] × NUC_PARTIAL_COLS"
-    );
-    assert_eq!(
-        nuclide_select.nuc_macro_total.len(),
-        expected_nuc,
-        "nuc_macro_total must be tight CSR: sum_m nuc_count[m] × fine_n[m]"
-    );
-    assert_eq!(xs_elastic_per_material.len(), expected_fine_agg);
-    assert_eq!(xs_absorption_per_material.len(), expected_fine_agg);
-    assert_eq!(xs_inelastic_per_material.len(), expected_fine_agg);
-    assert_eq!(xs_fission_per_material.len(), expected_fine_agg);
-    assert_eq!(nu_bar_per_material.len(), expected_fine_agg);
-    assert_eq!(
-        beta_delayed_per_material.len(),
-        expected_fine_agg,
-        "beta_delayed_per_material must ride the per-material fine grid, like nu_bar"
-    );
-    assert_eq!(fission_a_per_material.len(), n_materials);
-    assert_eq!(fission_b_per_material.len(), n_materials);
-    // Variable-length tight layout: chi rows are laid out per (nuclide slab,
-    // fission channel) plus one delayed row per slab by `chi_slab_meta`;
-    // incident-energy rows are [total ae-rows]; (x, cdf) points are [total
-    // x-points]. No fixed per-axis stride.
-    let n_fission_eout_ae_rows = fission_eout_n_x_per_material.len();
-    let n_chi_rows = fission_eout_kind_per_material.len();
-    assert_eq!(
-        nuclide_select.chi_slab_meta.len(),
-        n_slab * CHI_SLAB_META_COLS,
-        "chi_slab_meta must be [n_slab x CHI_SLAB_META_COLS]"
-    );
-    for row in nuclide_select
-        .chi_slab_meta
-        .as_chunks::<CHI_SLAB_META_COLS>()
-        .0
-    {
-        let prompt = row[CHI_SLAB_PROMPT_ROW] as usize;
-        let n_ch = row[CHI_SLAB_N_CHANNELS] as usize;
-        assert!(n_ch >= 1, "every slab has at least one fission channel row");
-        assert!(
-            prompt + n_ch <= n_chi_rows,
-            "chi_slab_meta prompt rows out of range"
-        );
-        assert!(
-            (row[CHI_SLAB_DELAYED_ROW] as usize) < n_chi_rows,
-            "chi_slab_meta delayed row out of range"
-        );
-    }
-    assert!(
-        !nuclide_select.fission_channel_xs.is_empty(),
-        "fission_channel_xs must hold at least one element"
-    );
-    assert_eq!(
-        nuclide_select.nuc_fission_yield.len(),
-        expected_nuc * NUC_YIELD_COLS,
-        "nuc_fission_yield must be tight CSR: sum_m nuc_count[m] x fine_n[m] x NUC_YIELD_COLS"
-    );
-    assert_eq!(fission_eout_n_energies_per_material.len(), n_chi_rows);
-    assert_eq!(
-        fission_eout_ae_offset.len(),
-        n_chi_rows,
-        "fission_eout_ae_offset must hold one base per chi row"
-    );
-    assert_eq!(
-        fission_eout_energy_grid_per_material.len(),
-        n_fission_eout_ae_rows,
-        "fission_eout_energy_grid must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        fission_eout_x_offset.len(),
-        n_fission_eout_ae_rows,
-        "fission_eout_x_offset must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        fission_eout_cdf_per_material.len(),
-        fission_eout_x_per_material.len(),
-        "fission_eout_cdf must match fission_eout_x [total x-points]"
-    );
-    assert_eq!(
-        fission_eout_p_per_material.len(),
-        fission_eout_x_per_material.len(),
-        "fission_eout_p must match fission_eout_x [total x-points]"
-    );
-    assert_eq!(
-        fission_eout_interp_per_material.len(),
-        n_fission_eout_ae_rows,
-        "fission_eout_interp must be flat [total ae-rows]"
-    );
-    // SPARSE per-MT storage. `permt_meta` is flat `[n_slab ×
-    // MT_INELASTIC_COUNT × PERMT_META_COLS]`; the two value buffers are the tight
-    // concatenation of every (slab, MT slot)'s stored range, so their length is
-    // the sum of `n_stored` over all permt rows, and they must be equal (xs and
-    // yield share the same range). `q_inelastic_per_mt` stays the flat per-(slab,
-    // MT slot) scalar.
-    assert_eq!(
-        permt_meta.len(),
-        n_slab * MT_INELASTIC_COUNT * PERMT_META_COLS as usize,
-        "permt_meta must be flat [n_slab × MT_INELASTIC_COUNT × PERMT_META_COLS]"
-    );
-    let expected_sparse: usize = (0..permt_meta.len() / PERMT_META_COLS as usize)
-        .map(|r| permt_meta[r * PERMT_META_COLS as usize + COL_PERMT_N_STORED as usize] as usize)
-        .sum();
-    assert_eq!(
-        xs_inelastic_per_mt_sparse.len(),
-        expected_sparse,
-        "xs_inelastic_per_mt_sparse must be tight CSR: sum over permt rows of n_stored"
-    );
-    assert_eq!(
-        yield_per_mt_sparse.len(),
-        expected_sparse,
-        "yield_per_mt_sparse must match xs_inelastic_per_mt_sparse (shared per-slot range)"
-    );
-    assert_eq!(
-        q_inelastic_per_mt.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "q_inelastic_per_mt must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    let n_tallies = tallies.n_tallies() as usize;
-    assert!(n_tallies > 0, "tallies pack must have at least one tally");
-    assert_eq!(tallies.cell_to_bin.len(), n_tallies * n_cells);
-    assert_eq!(tallies.n_cells_per_tally.len(), n_tallies);
-    assert_eq!(tallies.edges_offsets.len(), n_tallies);
-    assert_eq!(tallies.n_bins_per_tally.len(), n_tallies);
-    assert_eq!(tallies.out_offsets.len(), n_tallies + 1);
-    // Variable-length tight layout: per-(slab,MT) counts/bases are
-    // [n_slab × MT_INELASTIC_COUNT]; incident-energy rows are [total ae-rows];
-    // (mu,cdf,pdf) points are [total mu-points]. No fixed per-axis stride.
-    let n_inel_ae_rows = angle_n_mu.len();
-    assert_eq!(
-        angle_n_energies.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "angle_n_energies must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        angle_ae_offset.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "angle_ae_offset must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        angle_energy_grid.len(),
-        n_inel_ae_rows,
-        "angle_energy_grid must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        angle_mu_offset.len(),
-        n_inel_ae_rows,
-        "angle_mu_offset must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        angle_mu.len(),
-        angle_cdf.len(),
-        "angle_cdf must match angle_mu [total mu-points]"
-    );
-    assert_eq!(
-        angle_pdf.len(),
-        angle_mu.len(),
-        "angle_pdf must match angle_mu [total mu-points]"
-    );
-    assert_eq!(
-        angle_interp.len(),
-        n_inel_ae_rows,
-        "angle_interp must be flat [total ae-rows]"
-    );
-    // Variable-length tight layout: per-(slab,MT) scalars/bases are
-    // [n_slab × MT_INELASTIC_COUNT]; incident-energy rows are [total ae-rows];
-    // (x,cdf,p) points are [total x-points]. No fixed per-axis stride.
-    let n_eout_ae_rows = eout_n_x.len();
-    assert_eq!(
-        eout_kind.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "eout_kind must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        eout_n_energies.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "eout_n_energies must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        eout_ae_offset.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "eout_ae_offset must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        eout_energy_grid.len(),
-        n_eout_ae_rows,
-        "eout_energy_grid must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        eout_x_offset.len(),
-        n_eout_ae_rows,
-        "eout_x_offset must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        eout_cdf.len(),
-        eout_x.len(),
-        "eout_cdf must match eout_x [total x-points]"
-    );
-    assert_eq!(
-        eout_histogram_interp.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "eout_histogram_interp must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        eout_p.len(),
-        eout_x.len(),
-        "eout_p must match eout_x [total x-points]"
-    );
-    assert_eq!(
-        eout_interp.len(),
-        n_eout_ae_rows,
-        "eout_interp must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        eout_n_discrete.len(),
-        n_eout_ae_rows,
-        "eout_n_discrete must be flat [total ae-rows]"
-    );
-    // Variable-length tight layout, three nesting levels: per
-    // (slab,MT) slot counts/bases are [n_slab × MT_INELASTIC_COUNT]; the
-    // incident-energy ae-rows are [total ae-rows]; the E_out x-points are
-    // [total x-points]; the mu points are [total mu-points]. No fixed
-    // per-axis stride.
-    let n_corr_ae_rows = corr_n_x.len();
-    let n_corr_x_points = corr_n_mu.len();
-    assert_eq!(
-        corr_n_energies.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "corr_n_energies must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        corr_n_components.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "corr_n_components must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        corr_ae_offset.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "corr_ae_offset must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        corr_energy_grid.len(),
-        n_corr_ae_rows,
-        "corr_energy_grid must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        corr_x_offset.len(),
-        n_corr_ae_rows,
-        "corr_x_offset must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        corr_x.len(),
-        n_corr_x_points,
-        "corr_x must be flat [total x-points]"
-    );
-    assert_eq!(
-        corr_cdf.len(),
-        corr_x.len(),
-        "corr_cdf must match corr_x [total x-points]"
-    );
-    assert_eq!(
-        corr_p.len(),
-        corr_x.len(),
-        "corr_p must match corr_x [total x-points]"
-    );
-    assert_eq!(
-        corr_interp.len(),
-        n_corr_ae_rows,
-        "corr_interp must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        corr_n_discrete.len(),
-        n_corr_ae_rows,
-        "corr_n_discrete must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        corr_mu_offset.len(),
-        n_corr_x_points,
-        "corr_mu_offset must be flat [total x-points]"
-    );
-    assert_eq!(
-        corr_mu_cdf.len(),
-        corr_mu.len(),
-        "corr_mu_cdf must match corr_mu [total mu-points]"
-    );
-    assert_eq!(
-        corr_mu_pdf.len(),
-        corr_mu.len(),
-        "corr_mu_pdf must match corr_mu [total mu-points]"
-    );
-    assert_eq!(
-        corr_mu_interp.len(),
-        n_corr_x_points,
-        "corr_mu_interp must be flat [total x-points]"
-    );
-    assert_eq!(
-        scatter_in_cm_per_mt.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "scatter_in_cm_per_mt must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    // Elastic angular tables are keyed per-(material, nuclide) slab, same
-    // `n_slab` leading dimension as the per-MT inelastic pools. Variable-length
-    // tight layout: per-slab counts/bases are `[n_slab]`; the incident-energy
-    // rows (`energy_grid`/`n_mu`/`interp`/`mu_offset`) are `[total ae-rows]`;
-    // the (mu,cdf,pdf) points are `[total mu-points]`. No fixed MAX_* stride.
-    let n_ae_rows = elastic_angle_n_mu.len();
-    assert_eq!(
-        elastic_angle_n_energies.len(),
-        n_slab,
-        "elastic_angle_n_energies must be flat [n_slab]"
-    );
-    assert_eq!(
-        elastic_angle_ae_offset.len(),
-        n_slab,
-        "elastic_angle_ae_offset must be flat [n_slab]"
-    );
-    assert_eq!(
-        elastic_angle_energy_grid.len(),
-        n_ae_rows,
-        "elastic_angle_energy_grid must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        elastic_angle_interp.len(),
-        n_ae_rows,
-        "elastic_angle_interp must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        elastic_angle_mu_offset.len(),
-        n_ae_rows,
-        "elastic_angle_mu_offset must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        elastic_angle_cdf.len(),
-        elastic_angle_mu.len(),
-        "elastic_angle_cdf must match elastic_angle_mu [total mu-points]"
-    );
-    assert_eq!(
-        elastic_angle_pdf.len(),
-        elastic_angle_mu.len(),
-        "elastic_angle_pdf must match elastic_angle_mu [total mu-points]"
-    );
-    assert_eq!(
-        temperature_k_per_material.len(),
-        n_materials,
-        "temperature_k_per_material must be flat [n_materials]"
-    );
-    // Variable-length tight layout: per-(slab,MT) scalars/bases
-    // are [n_slab × MT_INELASTIC_COUNT]; incident-energy rows are [total
-    // ae-rows]; (x,p,c,r,a) points are [total x-points]. No fixed per-axis
-    // stride.
-    let n_km_ae_rows = km_n_x.len();
-    assert_eq!(
-        km_n_energies.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "km_n_energies must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        km_ae_offset.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "km_ae_offset must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        km_energy_grid.len(),
-        n_km_ae_rows,
-        "km_energy_grid must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        km_interp.len(),
-        n_km_ae_rows,
-        "km_interp must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        km_n_discrete.len(),
-        n_km_ae_rows,
-        "km_n_discrete must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        km_x_offset.len(),
-        n_km_ae_rows,
-        "km_x_offset must be flat [total ae-rows]"
-    );
-    assert_eq!(
-        km_p.len(),
-        km_x.len(),
-        "km_p must match km_x [total x-points]"
-    );
-    assert_eq!(
-        km_c.len(),
-        km_x.len(),
-        "km_c must match km_x [total x-points]"
-    );
-    assert_eq!(
-        km_r.len(),
-        km_x.len(),
-        "km_r must match km_x [total x-points]"
-    );
-    assert_eq!(
-        km_a.len(),
-        km_x.len(),
-        "km_a must match km_x [total x-points]"
-    );
-    // Tight variable-length layout: per (slab,MT) slot
-    // counts/bases are [n_slab × MT_INELASTIC_COUNT]; the E_in rows are
-    // [total rows] (no fixed per-axis stride). `evap_theta` is
-    // component-major: [total component-rows].
-    assert_eq!(
-        evap_n_energies.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "evap_n_energies must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        evap_n_components.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "evap_n_components must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        evap_ae_offset.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "evap_ae_offset must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        evap_theta_offset.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "evap_theta_offset must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        evap_u.len(),
-        evap_energy_grid.len(),
-        "evap_u must match evap_energy_grid [total E_in rows]"
-    );
-    assert_eq!(
-        nbps_n_bodies.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "nbps_n_bodies must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        nbps_total_mass.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "nbps_total_mass must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        maxwell_n_energies.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "maxwell_n_energies must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        maxwell_ae_offset.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "maxwell_ae_offset must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        maxwell_theta.len(),
-        maxwell_energy_grid.len(),
-        "maxwell_theta must match maxwell_energy_grid [total E_in rows]"
-    );
-    assert_eq!(
-        maxwell_u.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "maxwell_u must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        watt_n_energies.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "watt_n_energies must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        watt_ae_offset.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "watt_ae_offset must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    assert_eq!(
-        watt_a.len(),
-        watt_energy_grid.len(),
-        "watt_a must match watt_energy_grid [total E_in rows]"
-    );
-    assert_eq!(
-        watt_b.len(),
-        watt_energy_grid.len(),
-        "watt_b must match watt_energy_grid [total E_in rows]"
-    );
-    assert_eq!(
-        watt_u.len(),
-        n_slab * MT_INELASTIC_COUNT,
-        "watt_u must be flat [n_slab × MT_INELASTIC_COUNT]"
-    );
-    // URR is keyed per-(material, nuclide) SLAB: one `urr_meta`
-    // row and one `urr_atom_density` / CSR-base entry per global slab.
-    assert_eq!(
-        urr_meta.len(),
-        n_slab * URR_META_COLS,
-        "urr_meta must be flat [n_slab × URR_META_COLS]"
-    );
-    // Tight CSR: `urr_ae_offset` / `urr_cdf_offset` carry one
-    // per-slab base each; `urr_energy_grid` / `urr_cdf` / `urr_xs` are
-    // concatenated tight (no MAX_URR_* padding). `urr_xs` is the cdf grid ×
-    // URR_XS_COLS, so its length is exactly `urr_cdf.len() * URR_XS_COLS`.
-    assert_eq!(
-        urr_ae_offset.len(),
-        n_slab,
-        "urr_ae_offset must have one entry per slab"
-    );
-    assert_eq!(
-        urr_cdf_offset.len(),
-        n_slab,
-        "urr_cdf_offset must have one entry per slab"
-    );
-    assert_eq!(
-        urr_xs.len(),
-        urr_cdf.len() * URR_XS_COLS,
-        "urr_xs must be flat [urr_cdf cells × URR_XS_COLS]"
-    );
-    assert_eq!(
-        urr_atom_density.len(),
-        n_slab,
-        "urr_atom_density must have one entry per slab"
-    );
-    for (t, &n_bins) in tallies.n_bins_per_tally.iter().enumerate() {
-        assert!(n_bins >= 1, "tally {t} must have at least one energy bin");
-        let off = tallies.edges_offsets[t] as usize;
-        let end = off + n_bins as usize + 1;
-        for (i, w) in tallies.log_edges[off..end].windows(2).enumerate() {
-            assert!(
-                w[1] > w[0],
-                "tally {t} log_edges must be strictly increasing (bin {i})"
-            );
-        }
-    }
 
-    let (bvh_aabbs, bvh_meta, bvh_prim_indices, bvh_unbounded) = build_and_flatten_bvh(cell_aabbs);
+    let (bvh_aabbs, bvh_meta, bvh_prim_indices, bvh_unbounded) =
+        build_and_flatten_bvh(&inputs.cell_aabbs);
 
     let client = ctx.client();
     // EXPERIMENT: start each launch from a fully-idle, cleaned client. The
@@ -844,13 +110,13 @@ pub fn run_multi_cell_transport(
     // otherwise accumulate state that intermittently corrupts results.
     let _ = pollster::block_on(client.sync());
     let _ = client.memory_cleanup();
-    let seeds_h = client.create_from_slice(bytemuck::cast_slice(seeds));
-    let energies_h = client.create_from_slice(bytemuck::cast_slice(energies));
-    let positions_h = client.create_from_slice(bytemuck::cast_slice(positions));
-    let dirs_h = client.create_from_slice(bytemuck::cast_slice(directions));
-    let weights_h = client.create_from_slice(bytemuck::cast_slice(weights));
-    let aabbs_h = client.create_from_slice(bytemuck::cast_slice(cell_aabbs));
-    let cell_mat_h = client.create_from_slice(bytemuck::cast_slice(cell_to_material));
+    let seeds_h = client.create_from_slice(bytemuck::cast_slice(&inputs.seeds));
+    let energies_h = client.create_from_slice(bytemuck::cast_slice(&inputs.energies));
+    let positions_h = client.create_from_slice(bytemuck::cast_slice(&inputs.positions));
+    let dirs_h = client.create_from_slice(bytemuck::cast_slice(&inputs.directions));
+    let weights_h = client.create_from_slice(bytemuck::cast_slice(&inputs.weights));
+    let aabbs_h = client.create_from_slice(bytemuck::cast_slice(&inputs.cell_aabbs));
+    let cell_mat_h = client.create_from_slice(bytemuck::cast_slice(&inputs.cell_to_material));
     // cubecl rejects zero-sized buffers; fall back to single-slot
     // padding when there are no nodes / unbounded prims. Kernel
     // guards on `n_bvh_nodes > 0` and `n_bvh_unbounded > 0` so the
@@ -879,96 +145,100 @@ pub fn run_multi_cell_transport(
     let bvh_meta_h = client.create_from_slice(bytemuck::cast_slice(bvh_meta_data));
     let bvh_prim_h = client.create_from_slice(bytemuck::cast_slice(bvh_prim_data));
     let bvh_unb_h = client.create_from_slice(bytemuck::cast_slice(bvh_unb_data));
-    let stypes_h = client.create_from_slice(bytemuck::cast_slice(surface_types));
-    let sparams_h = client.create_from_slice(bytemuck::cast_slice(surface_params));
-    let sboundaries_h = client.create_from_slice(bytemuck::cast_slice(surface_boundaries));
+    let stypes_h = client.create_from_slice(bytemuck::cast_slice(&inputs.surface_types));
+    let sparams_h = client.create_from_slice(bytemuck::cast_slice(&inputs.surface_params));
+    let sboundaries_h = client.create_from_slice(bytemuck::cast_slice(&inputs.surface_boundaries));
     // cubecl rejects zero-sized buffers; a geometry with no cells has an
     // empty program. Pad a single sentinel u32 -- the kernel only reads
     // the program when `n_cells > 0`, so the padding is never touched.
-    let region_program_data: &[u32] = if region_program.is_empty() {
+    let region_program_data: &[u32] = if inputs.region_program.is_empty() {
         &[0u32]
     } else {
-        region_program
+        &inputs.region_program
     };
     let region_program_h = client.create_from_slice(bytemuck::cast_slice(region_program_data));
     let cell_surfaces = crate::common::geometry::cell_surfaces::cell_surface_lists(
         region_program_data,
-        cell_aabbs.len() / 6,
-        surface_types.len(),
+        inputs.cell_aabbs.len() / 6,
+        inputs.surface_types.len(),
     );
     let cell_surfaces_h = client.create_from_slice(bytemuck::cast_slice(&cell_surfaces));
-    let log_grid_h = client.create_from_slice(bytemuck::cast_slice(log_energy_grid));
-    let coarse_log_grid_h = client.create_from_slice(bytemuck::cast_slice(coarse_log_energy_grid));
-    let coarse_meta_h = client.create_from_slice(bytemuck::cast_slice(coarse_meta));
-    let fine_log_grid_h = client.create_from_slice(bytemuck::cast_slice(fine_log_energy_grid));
-    let fine_meta_h = client.create_from_slice(bytemuck::cast_slice(fine_meta));
-    let xs_e_h = client.create_from_slice(bytemuck::cast_slice(xs_elastic_per_material));
-    let xs_a_h = client.create_from_slice(bytemuck::cast_slice(xs_absorption_per_material));
-    let xs_i_h = client.create_from_slice(bytemuck::cast_slice(xs_inelastic_per_material));
-    let xs_i_mt_h = client.create_from_slice(bytemuck::cast_slice(xs_inelastic_per_mt_sparse));
-    let permt_meta_h = client.create_from_slice(bytemuck::cast_slice(permt_meta));
-    let xs_f_h = client.create_from_slice(bytemuck::cast_slice(xs_fission_per_material));
-    let nu_h = client.create_from_slice(bytemuck::cast_slice(nu_bar_per_material));
-    let beta_h = client.create_from_slice(bytemuck::cast_slice(beta_delayed_per_material));
+    let log_grid_h = client.create_from_slice(bytemuck::cast_slice(&inputs.log_energy_grid));
+    let coarse_log_grid_h =
+        client.create_from_slice(bytemuck::cast_slice(&inputs.coarse_log_energy_grid));
+    let coarse_meta_h = client.create_from_slice(bytemuck::cast_slice(&inputs.coarse_meta));
+    let fine_log_grid_h =
+        client.create_from_slice(bytemuck::cast_slice(&inputs.fine_log_energy_grid));
+    let fine_meta_h = client.create_from_slice(bytemuck::cast_slice(&inputs.fine_meta));
+    let xs_e_h = client.create_from_slice(bytemuck::cast_slice(&inputs.xs_elastic_per_material));
+    let xs_a_h = client.create_from_slice(bytemuck::cast_slice(&inputs.xs_absorption_per_material));
+    let xs_i_h = client.create_from_slice(bytemuck::cast_slice(&inputs.xs_inelastic_per_material));
+    let xs_i_mt_h =
+        client.create_from_slice(bytemuck::cast_slice(&inputs.xs_inelastic_per_mt_sparse));
+    let permt_meta_h = client.create_from_slice(bytemuck::cast_slice(&inputs.permt_meta));
+    let xs_f_h = client.create_from_slice(bytemuck::cast_slice(&inputs.xs_fission_per_material));
+    let nu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.nu_bar_per_material));
+    let beta_h = client.create_from_slice(bytemuck::cast_slice(&inputs.beta_delayed_per_material));
     let fission_eout_kind_h =
-        client.create_from_slice(bytemuck::cast_slice(fission_eout_kind_per_material));
-    let fission_eout_nae_h =
-        client.create_from_slice(bytemuck::cast_slice(fission_eout_n_energies_per_material));
+        client.create_from_slice(bytemuck::cast_slice(&inputs.fission_eout_kind_per_material));
+    let fission_eout_nae_h = client.create_from_slice(bytemuck::cast_slice(
+        &inputs.fission_eout_n_energies_per_material,
+    ));
     let fission_eout_ae_off_h =
-        client.create_from_slice(bytemuck::cast_slice(fission_eout_ae_offset));
+        client.create_from_slice(bytemuck::cast_slice(&inputs.fission_eout_ae_offset));
     // Tight CSR: for a model with no fissile material every
     // fission-eout data array is empty (zero ae-rows, zero points). wgpu
     // cannot allocate a zero-length storage buffer, so pad a single sentinel
     // element -- the kernel only reads these when
     // `fission_eout_n_energies > 0`, so the padding is never touched.
     let fission_eout_eg_pad: Vec<f64>;
-    let fission_eout_eg_slice: &[f64] = if fission_eout_energy_grid_per_material.is_empty() {
+    let fission_eout_eg_slice: &[f64] = if inputs.fission_eout_energy_grid_per_material.is_empty() {
         fission_eout_eg_pad = vec![0.0];
         &fission_eout_eg_pad
     } else {
-        fission_eout_energy_grid_per_material
+        &inputs.fission_eout_energy_grid_per_material
     };
     let fission_eout_n_x_pad: Vec<u32>;
-    let fission_eout_n_x_slice: &[u32] = if fission_eout_n_x_per_material.is_empty() {
+    let fission_eout_n_x_slice: &[u32] = if inputs.fission_eout_n_x_per_material.is_empty() {
         fission_eout_n_x_pad = vec![0u32];
         &fission_eout_n_x_pad
     } else {
-        fission_eout_n_x_per_material
+        &inputs.fission_eout_n_x_per_material
     };
     let fission_eout_x_off_pad: Vec<u32>;
-    let fission_eout_x_off_slice: &[u32] = if fission_eout_x_offset.is_empty() {
+    let fission_eout_x_off_slice: &[u32] = if inputs.fission_eout_x_offset.is_empty() {
         fission_eout_x_off_pad = vec![0u32];
         &fission_eout_x_off_pad
     } else {
-        fission_eout_x_offset
+        &inputs.fission_eout_x_offset
     };
     let fission_eout_x_pad: Vec<f64>;
-    let fission_eout_x_slice: &[f64] = if fission_eout_x_per_material.is_empty() {
+    let fission_eout_x_slice: &[f64] = if inputs.fission_eout_x_per_material.is_empty() {
         fission_eout_x_pad = vec![0.0];
         &fission_eout_x_pad
     } else {
-        fission_eout_x_per_material
+        &inputs.fission_eout_x_per_material
     };
     let fission_eout_cdf_pad: Vec<f64>;
-    let fission_eout_cdf_slice: &[f64] = if fission_eout_cdf_per_material.is_empty() {
+    let fission_eout_cdf_slice: &[f64] = if inputs.fission_eout_cdf_per_material.is_empty() {
         fission_eout_cdf_pad = vec![0.0];
         &fission_eout_cdf_pad
     } else {
-        fission_eout_cdf_per_material
+        &inputs.fission_eout_cdf_per_material
     };
     let fission_eout_p_pad: Vec<f64>;
-    let fission_eout_p_slice: &[f64] = if fission_eout_p_per_material.is_empty() {
+    let fission_eout_p_slice: &[f64] = if inputs.fission_eout_p_per_material.is_empty() {
         fission_eout_p_pad = vec![0.0];
         &fission_eout_p_pad
     } else {
-        fission_eout_p_per_material
+        &inputs.fission_eout_p_per_material
     };
     let fission_eout_interp_pad: Vec<u32>;
-    let fission_eout_interp_slice: &[u32] = if fission_eout_interp_per_material.is_empty() {
+    let fission_eout_interp_slice: &[u32] = if inputs.fission_eout_interp_per_material.is_empty() {
         fission_eout_interp_pad = vec![0u32];
         &fission_eout_interp_pad
     } else {
-        fission_eout_interp_per_material
+        &inputs.fission_eout_interp_per_material
     };
     let fission_eout_eg_h = client.create_from_slice(bytemuck::cast_slice(fission_eout_eg_slice));
     let fission_eout_n_x_h = client.create_from_slice(bytemuck::cast_slice(fission_eout_n_x_slice));
@@ -988,23 +258,23 @@ pub fn run_multi_cell_transport(
     // `mat_f64_meta.len() / 5` material count and the other columns' offsets
     // are untouched.
     let mat_f64_meta = pack_mat_f64_meta(
-        target_mass_per_material,
-        temperature_k_per_material,
-        fission_a_per_material,
-        fission_b_per_material,
+        &inputs.target_mass_per_material,
+        &inputs.temperature_k_per_material,
+        &inputs.fission_a_per_material,
+        &inputs.fission_b_per_material,
     );
     let mat_f64_meta_h = client.create_from_slice(bytemuck::cast_slice(&mat_f64_meta));
-    let q_inel_mt_h = client.create_from_slice(bytemuck::cast_slice(q_inelastic_per_mt));
-    let yield_mt_h = client.create_from_slice(bytemuck::cast_slice(yield_per_mt_sparse));
-    let ang_n_e_h = client.create_from_slice(bytemuck::cast_slice(angle_n_energies));
-    let ang_ae_off_h = client.create_from_slice(bytemuck::cast_slice(angle_ae_offset));
-    let ang_eg_h = client.create_from_slice(bytemuck::cast_slice(angle_energy_grid));
-    let ang_n_mu_h = client.create_from_slice(bytemuck::cast_slice(angle_n_mu));
-    let ang_mu_off_h = client.create_from_slice(bytemuck::cast_slice(angle_mu_offset));
-    let ang_mu_h = client.create_from_slice(bytemuck::cast_slice(angle_mu));
-    let ang_cdf_h = client.create_from_slice(bytemuck::cast_slice(angle_cdf));
-    let ang_pdf_h = client.create_from_slice(bytemuck::cast_slice(angle_pdf));
-    let ang_interp_h = client.create_from_slice(bytemuck::cast_slice(angle_interp));
+    let q_inel_mt_h = client.create_from_slice(bytemuck::cast_slice(&inputs.q_inelastic_per_mt));
+    let yield_mt_h = client.create_from_slice(bytemuck::cast_slice(&inputs.yield_per_mt_sparse));
+    let ang_n_e_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_n_energies));
+    let ang_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_ae_offset));
+    let ang_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_energy_grid));
+    let ang_n_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_n_mu));
+    let ang_mu_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_mu_offset));
+    let ang_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_mu));
+    let ang_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_cdf));
+    let ang_pdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_pdf));
+    let ang_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_interp));
     // Pack the 7 per-MT-slot u32 metadata buffers (eout_kind,
     // eout_n_energies, corr_n_energies, scatter_in_cm_per_mt,
     // km_n_energies, evap_n_energies, nbps_n_bodies) into a single
@@ -1015,74 +285,78 @@ pub fn run_multi_cell_transport(
     // (Watt-inelastic, Tabulated, URR) without tripping the
     // per-stage descriptor budget.
     let mt_slot_u32_meta = pack_mt_slot_u32_meta(
-        eout_kind,
-        eout_n_energies,
-        corr_n_energies,
-        corr_n_components,
-        scatter_in_cm_per_mt,
-        km_n_energies,
-        evap_n_energies,
-        evap_n_components,
-        nbps_n_bodies,
-        maxwell_n_energies,
-        watt_n_energies,
+        &inputs.eout_kind,
+        &inputs.eout_n_energies,
+        &inputs.corr_n_energies,
+        &inputs.corr_n_components,
+        &inputs.scatter_in_cm_per_mt,
+        &inputs.km_n_energies,
+        &inputs.evap_n_energies,
+        &inputs.evap_n_components,
+        &inputs.nbps_n_bodies,
+        &inputs.maxwell_n_energies,
+        &inputs.watt_n_energies,
     );
     let mt_slot_meta_h = client.create_from_slice(bytemuck::cast_slice(&mt_slot_u32_meta));
-    let eout_ae_off_h = client.create_from_slice(bytemuck::cast_slice(eout_ae_offset));
-    let eout_eg_h = client.create_from_slice(bytemuck::cast_slice(eout_energy_grid));
-    let eout_n_x_h = client.create_from_slice(bytemuck::cast_slice(eout_n_x));
-    let eout_x_off_h = client.create_from_slice(bytemuck::cast_slice(eout_x_offset));
-    let eout_x_h = client.create_from_slice(bytemuck::cast_slice(eout_x));
-    let eout_cdf_h = client.create_from_slice(bytemuck::cast_slice(eout_cdf));
-    let eout_hist_h = client.create_from_slice(bytemuck::cast_slice(eout_histogram_interp));
-    let eout_p_h = client.create_from_slice(bytemuck::cast_slice(eout_p));
-    let eout_interp_h = client.create_from_slice(bytemuck::cast_slice(eout_interp));
-    let eout_n_discrete_h = client.create_from_slice(bytemuck::cast_slice(eout_n_discrete));
-    let corr_ae_off_h = client.create_from_slice(bytemuck::cast_slice(corr_ae_offset));
-    let corr_eg_h = client.create_from_slice(bytemuck::cast_slice(corr_energy_grid));
-    let corr_n_x_h = client.create_from_slice(bytemuck::cast_slice(corr_n_x));
-    let corr_x_off_h = client.create_from_slice(bytemuck::cast_slice(corr_x_offset));
-    let corr_x_h = client.create_from_slice(bytemuck::cast_slice(corr_x));
-    let corr_cdf_h = client.create_from_slice(bytemuck::cast_slice(corr_cdf));
-    let corr_p_h = client.create_from_slice(bytemuck::cast_slice(corr_p));
-    let corr_interp_h = client.create_from_slice(bytemuck::cast_slice(corr_interp));
-    let corr_n_discrete_h = client.create_from_slice(bytemuck::cast_slice(corr_n_discrete));
-    let corr_n_mu_h = client.create_from_slice(bytemuck::cast_slice(corr_n_mu));
-    let corr_mu_off_h = client.create_from_slice(bytemuck::cast_slice(corr_mu_offset));
-    let corr_mu_h = client.create_from_slice(bytemuck::cast_slice(corr_mu));
-    let corr_mu_cdf_h = client.create_from_slice(bytemuck::cast_slice(corr_mu_cdf));
-    let corr_mu_pdf_h = client.create_from_slice(bytemuck::cast_slice(corr_mu_pdf));
-    let corr_mu_interp_h = client.create_from_slice(bytemuck::cast_slice(corr_mu_interp));
-    let el_ae_h = client.create_from_slice(bytemuck::cast_slice(elastic_angle_n_energies));
-    let el_ae_off_h = client.create_from_slice(bytemuck::cast_slice(elastic_angle_ae_offset));
-    let el_eg_h = client.create_from_slice(bytemuck::cast_slice(elastic_angle_energy_grid));
-    let el_n_mu_h = client.create_from_slice(bytemuck::cast_slice(elastic_angle_n_mu));
-    let el_mu_off_h = client.create_from_slice(bytemuck::cast_slice(elastic_angle_mu_offset));
-    let el_mu_h = client.create_from_slice(bytemuck::cast_slice(elastic_angle_mu));
-    let el_cdf_h = client.create_from_slice(bytemuck::cast_slice(elastic_angle_cdf));
-    let el_pdf_h = client.create_from_slice(bytemuck::cast_slice(elastic_angle_pdf));
-    let el_interp_h = client.create_from_slice(bytemuck::cast_slice(elastic_angle_interp));
-    let km_ae_off_h = client.create_from_slice(bytemuck::cast_slice(km_ae_offset));
-    let km_eg_h = client.create_from_slice(bytemuck::cast_slice(km_energy_grid));
-    let km_interp_h = client.create_from_slice(bytemuck::cast_slice(km_interp));
-    let km_n_disc_h = client.create_from_slice(bytemuck::cast_slice(km_n_discrete));
-    let km_n_x_h = client.create_from_slice(bytemuck::cast_slice(km_n_x));
-    let km_x_off_h = client.create_from_slice(bytemuck::cast_slice(km_x_offset));
-    let km_x_h = client.create_from_slice(bytemuck::cast_slice(km_x));
-    let km_p_h = client.create_from_slice(bytemuck::cast_slice(km_p));
-    let km_c_h = client.create_from_slice(bytemuck::cast_slice(km_c));
-    let km_r_h = client.create_from_slice(bytemuck::cast_slice(km_r));
-    let km_a_h = client.create_from_slice(bytemuck::cast_slice(km_a));
-    let evap_ae_off_h = client.create_from_slice(bytemuck::cast_slice(evap_ae_offset));
-    let evap_theta_off_h = client.create_from_slice(bytemuck::cast_slice(evap_theta_offset));
-    let evap_eg_h = client.create_from_slice(bytemuck::cast_slice(evap_energy_grid));
-    let evap_theta_h = client.create_from_slice(bytemuck::cast_slice(evap_theta));
-    let evap_u_h = client.create_from_slice(bytemuck::cast_slice(evap_u));
-    let maxwell_ae_off_h = client.create_from_slice(bytemuck::cast_slice(maxwell_ae_offset));
-    let maxwell_eg_h = client.create_from_slice(bytemuck::cast_slice(maxwell_energy_grid));
-    let maxwell_theta_h = client.create_from_slice(bytemuck::cast_slice(maxwell_theta));
-    let watt_ae_off_h = client.create_from_slice(bytemuck::cast_slice(watt_ae_offset));
-    let watt_eg_h = client.create_from_slice(bytemuck::cast_slice(watt_energy_grid));
+    let eout_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_ae_offset));
+    let eout_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_energy_grid));
+    let eout_n_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_n_x));
+    let eout_x_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_x_offset));
+    let eout_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_x));
+    let eout_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_cdf));
+    let eout_hist_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_histogram_interp));
+    let eout_p_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_p));
+    let eout_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_interp));
+    let eout_n_discrete_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_n_discrete));
+    let corr_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_ae_offset));
+    let corr_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_energy_grid));
+    let corr_n_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_n_x));
+    let corr_x_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_x_offset));
+    let corr_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_x));
+    let corr_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_cdf));
+    let corr_p_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_p));
+    let corr_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_interp));
+    let corr_n_discrete_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_n_discrete));
+    let corr_n_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_n_mu));
+    let corr_mu_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_mu_offset));
+    let corr_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_mu));
+    let corr_mu_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_mu_cdf));
+    let corr_mu_pdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_mu_pdf));
+    let corr_mu_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_mu_interp));
+    let el_ae_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_n_energies));
+    let el_ae_off_h =
+        client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_ae_offset));
+    let el_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_energy_grid));
+    let el_n_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_n_mu));
+    let el_mu_off_h =
+        client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_mu_offset));
+    let el_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_mu));
+    let el_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_cdf));
+    let el_pdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_pdf));
+    let el_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_interp));
+    let km_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_ae_offset));
+    let km_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_energy_grid));
+    let km_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_interp));
+    let km_n_disc_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_n_discrete));
+    let km_n_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_n_x));
+    let km_x_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_x_offset));
+    let km_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_x));
+    let km_p_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_p));
+    let km_c_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_c));
+    let km_r_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_r));
+    let km_a_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_a));
+    let evap_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.evap_ae_offset));
+    let evap_theta_off_h =
+        client.create_from_slice(bytemuck::cast_slice(&inputs.evap_theta_offset));
+    let evap_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.evap_energy_grid));
+    let evap_theta_h = client.create_from_slice(bytemuck::cast_slice(&inputs.evap_theta));
+    let evap_u_h = client.create_from_slice(bytemuck::cast_slice(&inputs.evap_u));
+    let maxwell_ae_off_h =
+        client.create_from_slice(bytemuck::cast_slice(&inputs.maxwell_ae_offset));
+    let maxwell_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.maxwell_energy_grid));
+    let maxwell_theta_h = client.create_from_slice(bytemuck::cast_slice(&inputs.maxwell_theta));
+    let watt_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.watt_ae_offset));
+    let watt_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.watt_energy_grid));
     // Pack the 3 per-MT-slot f64 scalars (maxwell_u, watt_u,
     // nbps_total_mass) into a single packed buffer of
     // stride MT_SLOT_F64_COLS. (evap_u is incident-energy dependent
@@ -1092,22 +366,24 @@ pub fn run_multi_cell_transport(
     // per-stage descriptor budget on some drivers (silent aliasing
     // past the limit corrupts adjacent buffers; caught by the
     // free-gas thermal regression test).
-    let mt_slot_f64_meta = pack_mt_slot_f64_meta(maxwell_u, watt_u, nbps_total_mass);
+    let mt_slot_f64_meta =
+        pack_mt_slot_f64_meta(&inputs.maxwell_u, &inputs.watt_u, &inputs.nbps_total_mass);
     let mt_slot_f64_h = client.create_from_slice(bytemuck::cast_slice(&mt_slot_f64_meta));
     // Interleave Watt's `a` and `b` parameters into a single stride-2 buffer to
     // keep one fewer storage-buffer descriptor binding. Element-parallel to the
     // tight `watt_energy_grid`:
     // `watt_ab[(watt_ae_offset[mat_slot] + i) * 2 + 0]` is a, `+ 1` is b. Same
     // ordering otherwise.
-    let watt_ab = pack_watt_ab_interleaved(watt_a, watt_b);
+    let watt_ab = pack_watt_ab_interleaved(&inputs.watt_a, &inputs.watt_b);
     let watt_ab_h = client.create_from_slice(bytemuck::cast_slice(&watt_ab));
-    let urr_meta_h = client.create_from_slice(bytemuck::cast_slice(urr_meta));
-    let urr_ae_off_h = client.create_from_slice(bytemuck::cast_slice(urr_ae_offset));
-    let urr_cdf_off_h = client.create_from_slice(bytemuck::cast_slice(urr_cdf_offset));
-    let urr_energy_grid_h = client.create_from_slice(bytemuck::cast_slice(urr_energy_grid));
-    let urr_cdf_h = client.create_from_slice(bytemuck::cast_slice(urr_cdf));
-    let urr_xs_h = client.create_from_slice(bytemuck::cast_slice(urr_xs));
-    let urr_atom_density_h = client.create_from_slice(bytemuck::cast_slice(urr_atom_density));
+    let urr_meta_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr_meta));
+    let urr_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr_ae_offset));
+    let urr_cdf_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr_cdf_offset));
+    let urr_energy_grid_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr_energy_grid));
+    let urr_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr_cdf));
+    let urr_xs_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr_xs));
+    let urr_atom_density_h =
+        client.create_from_slice(bytemuck::cast_slice(&inputs.urr_atom_density));
     let tally_score_kinds_h = client.create_from_slice(bytemuck::cast_slice(&tallies.score_kinds));
     let tally_cell_to_bin_h = client.create_from_slice(bytemuck::cast_slice(&tallies.cell_to_bin));
     let tally_n_cells_h =
@@ -1158,7 +434,7 @@ pub fn run_multi_cell_transport(
     if surface_tallies {
         assert_eq!(
             tallies.surface_to_bin.len(),
-            n_tallies * surface_types.len(),
+            tallies.n_tallies() as usize * inputs.surface_types.len(),
             "surface_to_bin must be flat [n_tallies × n_surfaces]"
         );
     }
@@ -1172,8 +448,8 @@ pub fn run_multi_cell_transport(
     // Pad an all-zero slot when the model has no per-MT score tallies
     // -- cubecl rejects zero-length buffers and the kernel only reads
     // this when SCORE_PER_MT fires.
-    let n_materials_count = target_mass_per_material.len();
-    let n_grid_count = log_energy_grid.len();
+    let n_materials_count = inputs.target_mass_per_material.len();
+    let n_grid_count = inputs.log_energy_grid.len();
     let xs_score_pad: Vec<f64>;
     let xs_score_slice: &[f64] = if xs_score_per_mt.is_empty() {
         xs_score_pad = vec![0.0; n_materials_count.max(1) * n_grid_count.max(1)];
@@ -1193,7 +469,7 @@ pub fn run_multi_cell_transport(
     // `free_gas_threshold[0]` for its free-gas regime boundary. A buffer (not a
     // comptime arg) because cubecl comptime values must be `Hash` and `f64` is
     // not. The default is 400.0.
-    let free_gas_threshold_slice = [free_gas_threshold];
+    let free_gas_threshold_slice = [inputs.free_gas_threshold];
     let free_gas_threshold_h =
         client.create_from_slice(bytemuck::cast_slice(&free_gas_threshold_slice));
 
@@ -1332,23 +608,26 @@ pub fn run_multi_cell_transport(
     let decay_meta_h = client.create_from_slice(bytemuck::cast_slice(&decay.meta));
     // Per-collision nuclide-selection buffers.
     let nuc_macro_h =
-        client.create_from_slice(bytemuck::cast_slice(&nuclide_select.nuc_macro_total));
-    let nuc_awr_h = client.create_from_slice(bytemuck::cast_slice(&nuclide_select.nuc_awr));
-    let nuc_meta_h =
-        client.create_from_slice(bytemuck::cast_slice(&nuclide_select.mat_nuclide_meta));
+        client.create_from_slice(bytemuck::cast_slice(&inputs.nuclide_select.nuc_macro_total));
+    let nuc_awr_h = client.create_from_slice(bytemuck::cast_slice(&inputs.nuclide_select.nuc_awr));
+    let nuc_meta_h = client.create_from_slice(bytemuck::cast_slice(
+        &inputs.nuclide_select.mat_nuclide_meta,
+    ));
     let nuc_partial_h =
-        client.create_from_slice(bytemuck::cast_slice(&nuclide_select.nuc_partial_xs));
-    let sab = &nuclide_select.thermal;
+        client.create_from_slice(bytemuck::cast_slice(&inputs.nuclide_select.nuc_partial_xs));
+    let sab = &inputs.nuclide_select.thermal;
     let sab_u32_h = client.create_from_slice(bytemuck::cast_slice(&sab.sab_u32));
     let sab_f64_h = client.create_from_slice(bytemuck::cast_slice(&sab.sab_f64));
     let sab_mu_h = client.create_from_slice(bytemuck::cast_slice(&sab.sab_mu));
     // Per-slab fission chi row table and per-channel fission cross sections.
     let chi_slab_meta_h =
-        client.create_from_slice(bytemuck::cast_slice(&nuclide_select.chi_slab_meta));
-    let fission_channel_xs_h =
-        client.create_from_slice(bytemuck::cast_slice(&nuclide_select.fission_channel_xs));
-    let nuc_fission_yield_h =
-        client.create_from_slice(bytemuck::cast_slice(&nuclide_select.nuc_fission_yield));
+        client.create_from_slice(bytemuck::cast_slice(&inputs.nuclide_select.chi_slab_meta));
+    let fission_channel_xs_h = client.create_from_slice(bytemuck::cast_slice(
+        &inputs.nuclide_select.fission_channel_xs,
+    ));
+    let nuc_fission_yield_h = client.create_from_slice(bytemuck::cast_slice(
+        &inputs.nuclide_select.nuc_fission_yield,
+    ));
     let bank_f64_z = vec![0.0_f64; bank_capacity * crate::common::particle_bank::BANK_F64_STRIDE];
     let bank_u32_z = vec![0u32; bank_capacity * crate::common::particle_bank::BANK_U32_STRIDE];
     let bank_f64_h = client.create_from_slice(bytemuck::cast_slice(&bank_f64_z));
@@ -1371,9 +650,9 @@ pub fn run_multi_cell_transport(
     ];
     let lost_f64_h = client.create_from_slice(bytemuck::cast_slice(&lost_records_z));
 
-    let out_alive_h = client.empty(std::mem::size_of_val(seeds));
-    let out_steps_h = client.empty(std::mem::size_of_val(seeds));
-    let out_e_h = client.empty(std::mem::size_of_val(energies));
+    let out_alive_h = client.empty(n * std::mem::size_of::<u32>());
+    let out_steps_h = client.empty(n * std::mem::size_of::<u32>());
+    let out_e_h = client.empty(n * std::mem::size_of::<f64>());
     let total_out_len = tallies.total_out_len() as usize;
     // Tally-variance buffers. `PerHistory` doubles `tally_out` (2nd half =
     // sum_sq); `PerSource` writes the per-source `src_acc` instead, so
@@ -1517,40 +796,46 @@ pub fn run_multi_cell_transport(
             BufferArg::from_raw_parts(seeds_h.clone(), n),
             BufferArg::from_raw_parts(range_h, range.len()),
             BufferArg::from_raw_parts(energies_h.clone(), n),
-            BufferArg::from_raw_parts(positions_h.clone(), positions.len()),
-            BufferArg::from_raw_parts(dirs_h.clone(), directions.len()),
+            BufferArg::from_raw_parts(positions_h.clone(), inputs.positions.len()),
+            BufferArg::from_raw_parts(dirs_h.clone(), inputs.directions.len()),
             BufferArg::from_raw_parts(weights_h.clone(), n),
-            BufferArg::from_raw_parts(aabbs_h.clone(), cell_aabbs.len()),
-            BufferArg::from_raw_parts(cell_mat_h.clone(), cell_to_material.len()),
+            BufferArg::from_raw_parts(aabbs_h.clone(), inputs.cell_aabbs.len()),
+            BufferArg::from_raw_parts(cell_mat_h.clone(), inputs.cell_to_material.len()),
             BufferArg::from_raw_parts(bvh_aabbs_h.clone(), bvh_aabbs_data.len()),
             BufferArg::from_raw_parts(bvh_meta_h.clone(), bvh_meta_data.len()),
             BufferArg::from_raw_parts(bvh_prim_h.clone(), bvh_prim_data.len()),
             BufferArg::from_raw_parts(bvh_unb_h.clone(), bvh_unb_data.len()),
-            BufferArg::from_raw_parts(stypes_h.clone(), surface_types.len()),
-            BufferArg::from_raw_parts(sparams_h.clone(), surface_params.len()),
-            BufferArg::from_raw_parts(sboundaries_h.clone(), surface_boundaries.len()),
+            BufferArg::from_raw_parts(stypes_h.clone(), inputs.surface_types.len()),
+            BufferArg::from_raw_parts(sparams_h.clone(), inputs.surface_params.len()),
+            BufferArg::from_raw_parts(sboundaries_h.clone(), inputs.surface_boundaries.len()),
             BufferArg::from_raw_parts(region_program_h.clone(), region_program_data.len()),
             BufferArg::from_raw_parts(cell_surfaces_h.clone(), cell_surfaces.len()),
-            BufferArg::from_raw_parts(log_grid_h.clone(), log_energy_grid.len()),
-            BufferArg::from_raw_parts(coarse_log_grid_h.clone(), coarse_log_energy_grid.len()),
-            BufferArg::from_raw_parts(coarse_meta_h.clone(), coarse_meta.len()),
-            BufferArg::from_raw_parts(fine_log_grid_h.clone(), fine_log_energy_grid.len()),
-            BufferArg::from_raw_parts(fine_meta_h.clone(), fine_meta.len()),
-            BufferArg::from_raw_parts(xs_e_h.clone(), xs_elastic_per_material.len()),
-            BufferArg::from_raw_parts(xs_a_h.clone(), xs_absorption_per_material.len()),
-            BufferArg::from_raw_parts(xs_i_h.clone(), xs_inelastic_per_material.len()),
-            BufferArg::from_raw_parts(xs_f_h.clone(), xs_fission_per_material.len()),
-            BufferArg::from_raw_parts(nu_h.clone(), nu_bar_per_material.len()),
-            BufferArg::from_raw_parts(beta_h.clone(), beta_delayed_per_material.len()),
+            BufferArg::from_raw_parts(log_grid_h.clone(), inputs.log_energy_grid.len()),
+            BufferArg::from_raw_parts(
+                coarse_log_grid_h.clone(),
+                inputs.coarse_log_energy_grid.len()
+            ),
+            BufferArg::from_raw_parts(coarse_meta_h.clone(), inputs.coarse_meta.len()),
+            BufferArg::from_raw_parts(fine_log_grid_h.clone(), inputs.fine_log_energy_grid.len()),
+            BufferArg::from_raw_parts(fine_meta_h.clone(), inputs.fine_meta.len()),
+            BufferArg::from_raw_parts(xs_e_h.clone(), inputs.xs_elastic_per_material.len()),
+            BufferArg::from_raw_parts(xs_a_h.clone(), inputs.xs_absorption_per_material.len()),
+            BufferArg::from_raw_parts(xs_i_h.clone(), inputs.xs_inelastic_per_material.len()),
+            BufferArg::from_raw_parts(xs_f_h.clone(), inputs.xs_fission_per_material.len()),
+            BufferArg::from_raw_parts(nu_h.clone(), inputs.nu_bar_per_material.len()),
+            BufferArg::from_raw_parts(beta_h.clone(), inputs.beta_delayed_per_material.len()),
             BufferArg::from_raw_parts(
                 fission_eout_kind_h.clone(),
-                fission_eout_kind_per_material.len(),
+                inputs.fission_eout_kind_per_material.len(),
             ),
             BufferArg::from_raw_parts(
                 fission_eout_nae_h.clone(),
-                fission_eout_n_energies_per_material.len(),
+                inputs.fission_eout_n_energies_per_material.len(),
             ),
-            BufferArg::from_raw_parts(fission_eout_ae_off_h.clone(), fission_eout_ae_offset.len(),),
+            BufferArg::from_raw_parts(
+                fission_eout_ae_off_h.clone(),
+                inputs.fission_eout_ae_offset.len(),
+            ),
             // Lengths reflect the padded slices (>= 1) so they match the
             // allocated buffers when the tight arrays are empty.
             BufferArg::from_raw_parts(fission_eout_eg_h.clone(), fission_eout_eg_slice.len()),
@@ -1564,84 +849,84 @@ pub fn run_multi_cell_transport(
                 fission_eout_interp_slice.len(),
             ),
             BufferArg::from_raw_parts(mat_f64_meta_h.clone(), mat_f64_meta.len()),
-            BufferArg::from_raw_parts(xs_i_mt_h.clone(), xs_inelastic_per_mt_sparse.len()),
-            BufferArg::from_raw_parts(q_inel_mt_h.clone(), q_inelastic_per_mt.len()),
-            BufferArg::from_raw_parts(yield_mt_h.clone(), yield_per_mt_sparse.len()),
-            BufferArg::from_raw_parts(permt_meta_h.clone(), permt_meta.len()),
-            BufferArg::from_raw_parts(ang_n_e_h.clone(), angle_n_energies.len()),
-            BufferArg::from_raw_parts(ang_ae_off_h.clone(), angle_ae_offset.len()),
-            BufferArg::from_raw_parts(ang_eg_h.clone(), angle_energy_grid.len()),
-            BufferArg::from_raw_parts(ang_n_mu_h.clone(), angle_n_mu.len()),
-            BufferArg::from_raw_parts(ang_mu_off_h.clone(), angle_mu_offset.len()),
-            BufferArg::from_raw_parts(ang_mu_h.clone(), angle_mu.len()),
-            BufferArg::from_raw_parts(ang_cdf_h.clone(), angle_cdf.len()),
-            BufferArg::from_raw_parts(ang_pdf_h.clone(), angle_pdf.len()),
-            BufferArg::from_raw_parts(ang_interp_h.clone(), angle_interp.len()),
+            BufferArg::from_raw_parts(xs_i_mt_h.clone(), inputs.xs_inelastic_per_mt_sparse.len()),
+            BufferArg::from_raw_parts(q_inel_mt_h.clone(), inputs.q_inelastic_per_mt.len()),
+            BufferArg::from_raw_parts(yield_mt_h.clone(), inputs.yield_per_mt_sparse.len()),
+            BufferArg::from_raw_parts(permt_meta_h.clone(), inputs.permt_meta.len()),
+            BufferArg::from_raw_parts(ang_n_e_h.clone(), inputs.angle_n_energies.len()),
+            BufferArg::from_raw_parts(ang_ae_off_h.clone(), inputs.angle_ae_offset.len()),
+            BufferArg::from_raw_parts(ang_eg_h.clone(), inputs.angle_energy_grid.len()),
+            BufferArg::from_raw_parts(ang_n_mu_h.clone(), inputs.angle_n_mu.len()),
+            BufferArg::from_raw_parts(ang_mu_off_h.clone(), inputs.angle_mu_offset.len()),
+            BufferArg::from_raw_parts(ang_mu_h.clone(), inputs.angle_mu.len()),
+            BufferArg::from_raw_parts(ang_cdf_h.clone(), inputs.angle_cdf.len()),
+            BufferArg::from_raw_parts(ang_pdf_h.clone(), inputs.angle_pdf.len()),
+            BufferArg::from_raw_parts(ang_interp_h.clone(), inputs.angle_interp.len()),
             BufferArg::from_raw_parts(mt_slot_meta_h.clone(), mt_slot_u32_meta.len()),
-            BufferArg::from_raw_parts(eout_ae_off_h.clone(), eout_ae_offset.len()),
-            BufferArg::from_raw_parts(eout_eg_h.clone(), eout_energy_grid.len()),
-            BufferArg::from_raw_parts(eout_n_x_h.clone(), eout_n_x.len()),
-            BufferArg::from_raw_parts(eout_x_off_h.clone(), eout_x_offset.len()),
-            BufferArg::from_raw_parts(eout_x_h.clone(), eout_x.len()),
-            BufferArg::from_raw_parts(eout_cdf_h.clone(), eout_cdf.len()),
-            BufferArg::from_raw_parts(eout_hist_h.clone(), eout_histogram_interp.len()),
-            BufferArg::from_raw_parts(eout_p_h.clone(), eout_p.len()),
-            BufferArg::from_raw_parts(eout_interp_h.clone(), eout_interp.len()),
-            BufferArg::from_raw_parts(eout_n_discrete_h.clone(), eout_n_discrete.len()),
-            BufferArg::from_raw_parts(corr_ae_off_h.clone(), corr_ae_offset.len()),
-            BufferArg::from_raw_parts(corr_eg_h.clone(), corr_energy_grid.len()),
-            BufferArg::from_raw_parts(corr_n_x_h.clone(), corr_n_x.len()),
-            BufferArg::from_raw_parts(corr_x_off_h.clone(), corr_x_offset.len()),
-            BufferArg::from_raw_parts(corr_x_h.clone(), corr_x.len()),
-            BufferArg::from_raw_parts(corr_cdf_h.clone(), corr_cdf.len()),
-            BufferArg::from_raw_parts(corr_p_h.clone(), corr_p.len()),
-            BufferArg::from_raw_parts(corr_interp_h.clone(), corr_interp.len()),
-            BufferArg::from_raw_parts(corr_n_discrete_h.clone(), corr_n_discrete.len()),
-            BufferArg::from_raw_parts(corr_n_mu_h.clone(), corr_n_mu.len()),
-            BufferArg::from_raw_parts(corr_mu_off_h.clone(), corr_mu_offset.len()),
-            BufferArg::from_raw_parts(corr_mu_h.clone(), corr_mu.len()),
-            BufferArg::from_raw_parts(corr_mu_cdf_h.clone(), corr_mu_cdf.len()),
-            BufferArg::from_raw_parts(corr_mu_pdf_h.clone(), corr_mu_pdf.len()),
-            BufferArg::from_raw_parts(corr_mu_interp_h.clone(), corr_mu_interp.len()),
-            BufferArg::from_raw_parts(el_ae_h.clone(), elastic_angle_n_energies.len()),
-            BufferArg::from_raw_parts(el_ae_off_h.clone(), elastic_angle_ae_offset.len()),
-            BufferArg::from_raw_parts(el_eg_h.clone(), elastic_angle_energy_grid.len()),
-            BufferArg::from_raw_parts(el_n_mu_h.clone(), elastic_angle_n_mu.len()),
-            BufferArg::from_raw_parts(el_mu_off_h.clone(), elastic_angle_mu_offset.len()),
-            BufferArg::from_raw_parts(el_mu_h.clone(), elastic_angle_mu.len()),
-            BufferArg::from_raw_parts(el_cdf_h.clone(), elastic_angle_cdf.len()),
-            BufferArg::from_raw_parts(el_pdf_h.clone(), elastic_angle_pdf.len()),
-            BufferArg::from_raw_parts(el_interp_h.clone(), elastic_angle_interp.len()),
-            BufferArg::from_raw_parts(km_ae_off_h.clone(), km_ae_offset.len()),
-            BufferArg::from_raw_parts(km_eg_h.clone(), km_energy_grid.len()),
-            BufferArg::from_raw_parts(km_interp_h.clone(), km_interp.len()),
-            BufferArg::from_raw_parts(km_n_disc_h.clone(), km_n_discrete.len()),
-            BufferArg::from_raw_parts(km_n_x_h.clone(), km_n_x.len()),
-            BufferArg::from_raw_parts(km_x_off_h.clone(), km_x_offset.len()),
-            BufferArg::from_raw_parts(km_x_h.clone(), km_x.len()),
-            BufferArg::from_raw_parts(km_p_h.clone(), km_p.len()),
-            BufferArg::from_raw_parts(km_c_h.clone(), km_c.len()),
-            BufferArg::from_raw_parts(km_r_h.clone(), km_r.len()),
-            BufferArg::from_raw_parts(km_a_h.clone(), km_a.len()),
-            BufferArg::from_raw_parts(evap_ae_off_h.clone(), evap_ae_offset.len()),
-            BufferArg::from_raw_parts(evap_theta_off_h.clone(), evap_theta_offset.len()),
-            BufferArg::from_raw_parts(evap_eg_h.clone(), evap_energy_grid.len()),
-            BufferArg::from_raw_parts(evap_theta_h.clone(), evap_theta.len()),
-            BufferArg::from_raw_parts(evap_u_h.clone(), evap_u.len()),
-            BufferArg::from_raw_parts(maxwell_ae_off_h.clone(), maxwell_ae_offset.len()),
-            BufferArg::from_raw_parts(maxwell_eg_h.clone(), maxwell_energy_grid.len()),
-            BufferArg::from_raw_parts(maxwell_theta_h.clone(), maxwell_theta.len()),
-            BufferArg::from_raw_parts(watt_ae_off_h.clone(), watt_ae_offset.len()),
-            BufferArg::from_raw_parts(watt_eg_h.clone(), watt_energy_grid.len()),
+            BufferArg::from_raw_parts(eout_ae_off_h.clone(), inputs.eout_ae_offset.len()),
+            BufferArg::from_raw_parts(eout_eg_h.clone(), inputs.eout_energy_grid.len()),
+            BufferArg::from_raw_parts(eout_n_x_h.clone(), inputs.eout_n_x.len()),
+            BufferArg::from_raw_parts(eout_x_off_h.clone(), inputs.eout_x_offset.len()),
+            BufferArg::from_raw_parts(eout_x_h.clone(), inputs.eout_x.len()),
+            BufferArg::from_raw_parts(eout_cdf_h.clone(), inputs.eout_cdf.len()),
+            BufferArg::from_raw_parts(eout_hist_h.clone(), inputs.eout_histogram_interp.len()),
+            BufferArg::from_raw_parts(eout_p_h.clone(), inputs.eout_p.len()),
+            BufferArg::from_raw_parts(eout_interp_h.clone(), inputs.eout_interp.len()),
+            BufferArg::from_raw_parts(eout_n_discrete_h.clone(), inputs.eout_n_discrete.len()),
+            BufferArg::from_raw_parts(corr_ae_off_h.clone(), inputs.corr_ae_offset.len()),
+            BufferArg::from_raw_parts(corr_eg_h.clone(), inputs.corr_energy_grid.len()),
+            BufferArg::from_raw_parts(corr_n_x_h.clone(), inputs.corr_n_x.len()),
+            BufferArg::from_raw_parts(corr_x_off_h.clone(), inputs.corr_x_offset.len()),
+            BufferArg::from_raw_parts(corr_x_h.clone(), inputs.corr_x.len()),
+            BufferArg::from_raw_parts(corr_cdf_h.clone(), inputs.corr_cdf.len()),
+            BufferArg::from_raw_parts(corr_p_h.clone(), inputs.corr_p.len()),
+            BufferArg::from_raw_parts(corr_interp_h.clone(), inputs.corr_interp.len()),
+            BufferArg::from_raw_parts(corr_n_discrete_h.clone(), inputs.corr_n_discrete.len()),
+            BufferArg::from_raw_parts(corr_n_mu_h.clone(), inputs.corr_n_mu.len()),
+            BufferArg::from_raw_parts(corr_mu_off_h.clone(), inputs.corr_mu_offset.len()),
+            BufferArg::from_raw_parts(corr_mu_h.clone(), inputs.corr_mu.len()),
+            BufferArg::from_raw_parts(corr_mu_cdf_h.clone(), inputs.corr_mu_cdf.len()),
+            BufferArg::from_raw_parts(corr_mu_pdf_h.clone(), inputs.corr_mu_pdf.len()),
+            BufferArg::from_raw_parts(corr_mu_interp_h.clone(), inputs.corr_mu_interp.len()),
+            BufferArg::from_raw_parts(el_ae_h.clone(), inputs.elastic_angle_n_energies.len()),
+            BufferArg::from_raw_parts(el_ae_off_h.clone(), inputs.elastic_angle_ae_offset.len()),
+            BufferArg::from_raw_parts(el_eg_h.clone(), inputs.elastic_angle_energy_grid.len()),
+            BufferArg::from_raw_parts(el_n_mu_h.clone(), inputs.elastic_angle_n_mu.len()),
+            BufferArg::from_raw_parts(el_mu_off_h.clone(), inputs.elastic_angle_mu_offset.len()),
+            BufferArg::from_raw_parts(el_mu_h.clone(), inputs.elastic_angle_mu.len()),
+            BufferArg::from_raw_parts(el_cdf_h.clone(), inputs.elastic_angle_cdf.len()),
+            BufferArg::from_raw_parts(el_pdf_h.clone(), inputs.elastic_angle_pdf.len()),
+            BufferArg::from_raw_parts(el_interp_h.clone(), inputs.elastic_angle_interp.len()),
+            BufferArg::from_raw_parts(km_ae_off_h.clone(), inputs.km_ae_offset.len()),
+            BufferArg::from_raw_parts(km_eg_h.clone(), inputs.km_energy_grid.len()),
+            BufferArg::from_raw_parts(km_interp_h.clone(), inputs.km_interp.len()),
+            BufferArg::from_raw_parts(km_n_disc_h.clone(), inputs.km_n_discrete.len()),
+            BufferArg::from_raw_parts(km_n_x_h.clone(), inputs.km_n_x.len()),
+            BufferArg::from_raw_parts(km_x_off_h.clone(), inputs.km_x_offset.len()),
+            BufferArg::from_raw_parts(km_x_h.clone(), inputs.km_x.len()),
+            BufferArg::from_raw_parts(km_p_h.clone(), inputs.km_p.len()),
+            BufferArg::from_raw_parts(km_c_h.clone(), inputs.km_c.len()),
+            BufferArg::from_raw_parts(km_r_h.clone(), inputs.km_r.len()),
+            BufferArg::from_raw_parts(km_a_h.clone(), inputs.km_a.len()),
+            BufferArg::from_raw_parts(evap_ae_off_h.clone(), inputs.evap_ae_offset.len()),
+            BufferArg::from_raw_parts(evap_theta_off_h.clone(), inputs.evap_theta_offset.len()),
+            BufferArg::from_raw_parts(evap_eg_h.clone(), inputs.evap_energy_grid.len()),
+            BufferArg::from_raw_parts(evap_theta_h.clone(), inputs.evap_theta.len()),
+            BufferArg::from_raw_parts(evap_u_h.clone(), inputs.evap_u.len()),
+            BufferArg::from_raw_parts(maxwell_ae_off_h.clone(), inputs.maxwell_ae_offset.len()),
+            BufferArg::from_raw_parts(maxwell_eg_h.clone(), inputs.maxwell_energy_grid.len()),
+            BufferArg::from_raw_parts(maxwell_theta_h.clone(), inputs.maxwell_theta.len()),
+            BufferArg::from_raw_parts(watt_ae_off_h.clone(), inputs.watt_ae_offset.len()),
+            BufferArg::from_raw_parts(watt_eg_h.clone(), inputs.watt_energy_grid.len()),
             BufferArg::from_raw_parts(watt_ab_h.clone(), watt_ab.len()),
             BufferArg::from_raw_parts(mt_slot_f64_h.clone(), mt_slot_f64_meta.len()),
-            BufferArg::from_raw_parts(urr_meta_h.clone(), urr_meta.len()),
-            BufferArg::from_raw_parts(urr_ae_off_h.clone(), urr_ae_offset.len()),
-            BufferArg::from_raw_parts(urr_cdf_off_h.clone(), urr_cdf_offset.len()),
-            BufferArg::from_raw_parts(urr_energy_grid_h.clone(), urr_energy_grid.len()),
-            BufferArg::from_raw_parts(urr_cdf_h.clone(), urr_cdf.len()),
-            BufferArg::from_raw_parts(urr_xs_h.clone(), urr_xs.len()),
-            BufferArg::from_raw_parts(urr_atom_density_h.clone(), urr_atom_density.len()),
+            BufferArg::from_raw_parts(urr_meta_h.clone(), inputs.urr_meta.len()),
+            BufferArg::from_raw_parts(urr_ae_off_h.clone(), inputs.urr_ae_offset.len()),
+            BufferArg::from_raw_parts(urr_cdf_off_h.clone(), inputs.urr_cdf_offset.len()),
+            BufferArg::from_raw_parts(urr_energy_grid_h.clone(), inputs.urr_energy_grid.len()),
+            BufferArg::from_raw_parts(urr_cdf_h.clone(), inputs.urr_cdf.len()),
+            BufferArg::from_raw_parts(urr_xs_h.clone(), inputs.urr_xs.len()),
+            BufferArg::from_raw_parts(urr_atom_density_h.clone(), inputs.urr_atom_density.len()),
             BufferArg::from_raw_parts(tally_score_kinds_h.clone(), tallies.score_kinds.len()),
             BufferArg::from_raw_parts(tally_cell_to_bin_h.clone(), tallies.cell_to_bin.len()),
             BufferArg::from_raw_parts(tally_n_cells_h.clone(), tallies.n_cells_per_tally.len()),
@@ -1722,21 +1007,33 @@ pub fn run_multi_cell_transport(
             BufferArg::from_raw_parts(decay_ch_e_h.clone(), decay.ch_energies.len()),
             BufferArg::from_raw_parts(decay_ch_cdf_h.clone(), decay.ch_intensity_cdf.len()),
             BufferArg::from_raw_parts(decay_meta_h.clone(), decay.meta.len()),
-            BufferArg::from_raw_parts(nuc_macro_h.clone(), nuclide_select.nuc_macro_total.len(),),
-            BufferArg::from_raw_parts(nuc_awr_h.clone(), nuclide_select.nuc_awr.len()),
-            BufferArg::from_raw_parts(nuc_meta_h.clone(), nuclide_select.mat_nuclide_meta.len(),),
-            BufferArg::from_raw_parts(nuc_partial_h.clone(), nuclide_select.nuc_partial_xs.len(),),
+            BufferArg::from_raw_parts(
+                nuc_macro_h.clone(),
+                inputs.nuclide_select.nuc_macro_total.len(),
+            ),
+            BufferArg::from_raw_parts(nuc_awr_h.clone(), inputs.nuclide_select.nuc_awr.len()),
+            BufferArg::from_raw_parts(
+                nuc_meta_h.clone(),
+                inputs.nuclide_select.mat_nuclide_meta.len(),
+            ),
+            BufferArg::from_raw_parts(
+                nuc_partial_h.clone(),
+                inputs.nuclide_select.nuc_partial_xs.len(),
+            ),
             BufferArg::from_raw_parts(sab_u32_h.clone(), sab.sab_u32.len()),
             BufferArg::from_raw_parts(sab_f64_h.clone(), sab.sab_f64.len()),
             BufferArg::from_raw_parts(sab_mu_h.clone(), sab.sab_mu.len()),
-            BufferArg::from_raw_parts(chi_slab_meta_h.clone(), nuclide_select.chi_slab_meta.len(),),
+            BufferArg::from_raw_parts(
+                chi_slab_meta_h.clone(),
+                inputs.nuclide_select.chi_slab_meta.len(),
+            ),
             BufferArg::from_raw_parts(
                 fission_channel_xs_h.clone(),
-                nuclide_select.fission_channel_xs.len(),
+                inputs.nuclide_select.fission_channel_xs.len(),
             ),
             BufferArg::from_raw_parts(
                 nuc_fission_yield_h.clone(),
-                nuclide_select.nuc_fission_yield.len(),
+                inputs.nuclide_select.nuc_fission_yield.len(),
             ),
             BufferArg::from_raw_parts(fission_bank_enabled_h.clone(), fission_bank.enabled.len(),),
             BufferArg::from_raw_parts(

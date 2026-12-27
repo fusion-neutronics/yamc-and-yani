@@ -32,7 +32,6 @@ use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
 use yamc_gpu::common::tallies::TalliesPack;
-use yamc_gpu::neutron::transport::PendDrain;
 use yamc_materials::Material;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
@@ -128,7 +127,7 @@ fn spectra(make: &dyn Fn() -> Material) -> ([f64; 4], [f64; 4], [f64; 4], [f64; 
         yamc::gpu::translate::translate_for_gpu(&twin_model, HISTORIES, SEED).expect("translate");
     let edges: Vec<f64> = BINS.iter().map(|e| e.ln()).collect();
     let pack = TalliesPack::flux_abs_pack((inputs.cell_aabbs.len() / 6) as u32, &edges);
-    let (result, _) = run_twin(&inputs, &pack, MAX_STEPS, 400.0, false, PendDrain::Fifo);
+    let result = run_twin(&inputs, &pack, MAX_STEPS);
     let twin: [f64; 4] = std::array::from_fn(|b| result.tally_outputs[0][b] / HISTORIES as f64);
     (cpu, sd, gpu, twin)
 }
