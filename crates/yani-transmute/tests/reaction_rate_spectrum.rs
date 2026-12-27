@@ -10,8 +10,8 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
+use crate::common::{loaded, nuclide_material};
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use yamc_materials::Material;
 use yani_transmute::multigroup::compute_multigroup_reaction_rates_shielded;
@@ -20,32 +20,12 @@ use yani_transmute::{reaction_rate_spectrum, Shielding};
 /// Total flux magnitude, so the rates are not all at unit flux.
 const SOURCE_RATE: f64 = 3.0e13;
 
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
 fn chain() -> HashMap<String, yani::ChainNuclide> {
     (*loaded().0).clone()
 }
 
 fn iron(data: &str) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Fe56 material");
+    let mut m = nuclide_material("Fe56");
     m.density = Some(7.87);
     m.set_temperature("294");
     m.read_nuclear_data(

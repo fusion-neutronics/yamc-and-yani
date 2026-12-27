@@ -12,43 +12,13 @@
 //!
 //! Needs no nuclear data: every case is refused before a cross section is read.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use crate::common::{branch, chain, irradiation_step, nuclide_material};
 
 use yamc_materials::Material;
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
-
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
+use yani_transmute::{transmute_material, MultigroupSpectrum};
 
 fn iron() -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Fe56 material");
+    let mut m = nuclide_material("Fe56");
     m.density = Some(7.87);
     m.set_temperature("294");
     m
@@ -59,10 +29,7 @@ fn run(spectrum: MultigroupSpectrum) -> Result<(), String> {
 }
 
 fn run_at_rate(spectrum: MultigroupSpectrum, rate: f64) -> Result<(), String> {
-    let steps = vec![TransmuteStep {
-        dt: 3600.0,
-        irradiation: Some((0, rate)),
-    }];
+    let steps = vec![irradiation_step(3600.0, rate)];
     transmute_material(
         &mut iron(),
         &[spectrum],

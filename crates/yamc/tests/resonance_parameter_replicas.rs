@@ -9,13 +9,11 @@
 //! ([`perturbed_material`] with the replica's [`ResonanceChange`]). Self-skips
 //! when the nuclear-data fixtures are missing.
 
-use std::collections::{BTreeMap, HashMap};
+use crate::common::setup::{loaded_material, sphere_geometry};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportDataUncertainty, TransportSettings, Verbose};
 use yamc_materials::Material;
 use yamc_source::distribution::angular::AngularDistribution;
@@ -69,20 +67,7 @@ fn w186(tmp: &Path, parameters: bool) -> Option<PathBuf> {
 }
 
 fn tungsten(dir: &Path) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("W186".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(19.3),
-    )
-    .expect("material");
-    m.set_material_id(1);
-    m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([("W186".to_string(), dir.to_string_lossy().into_owned())]),
-        None,
-    )
-    .expect("read W186");
+    let mut m = loaded_material("W186", 19.3, &dir.to_string_lossy());
     m.ensure_covariance_loaded().expect("covariance");
     m.ensure_resonance_parameters_loaded()
         .expect("resonance parameters");
@@ -101,20 +86,7 @@ fn tally(score: &str) -> Arc<Tally> {
 /// A sphere of `material` of `radius` cm with a point source at its centre,
 /// emitting `lines` (eV) with equal probability.
 fn model(material: Material, radius: f64, lines: &[f64]) -> (Model, Vec<Arc<Tally>>) {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("c".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).expect("geometry");
+    let geometry = sphere_geometry(radius, material);
     let tallies: Vec<Arc<Tally>> = SCORES.iter().map(|s| tally(s)).collect();
     let source = ParticleSource::Neutron(Source {
         space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),

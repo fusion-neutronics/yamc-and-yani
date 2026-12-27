@@ -12,13 +12,11 @@
 //! The covariance is converted from committed MF=33 tapes onto the fetched
 //! fixtures, so these run wherever the fixtures do.
 
+use crate::common::setup::{loaded_material, sphere_geometry};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::Model;
 use yamc_materials::Material;
 use yamc_nuclide::reaction::Reaction;
@@ -53,20 +51,7 @@ fn with_covariance(nuclide: &str, tape: &[u8], tmp: &Path) -> Option<PathBuf> {
 }
 
 fn material(nuclide: &str, dir: &Path) -> Material {
-    let mut m = Material::new(
-        HashMap::from([(nuclide.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(8.0),
-    )
-    .expect("material");
-    m.set_material_id(1);
-    m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([(nuclide.to_string(), dir.to_string_lossy().into_owned())]),
-        None,
-    )
-    .expect("read nuclear data");
+    let mut m = loaded_material(nuclide, 8.0, &dir.to_string_lossy());
     m.ensure_covariance_loaded().expect("read covariance");
     m
 }
@@ -317,20 +302,7 @@ fn be9_activation_and_transport_move_the_same_rates_by_the_same_amount() {
 
 /// A one-cell model of `m`, for the coverage report.
 fn model_of(m: Material) -> Model {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("c".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(m)]).expect("geometry");
+    let geometry = sphere_geometry(10.0, m);
     Model::new(geometry, vec![], vec![])
 }
 

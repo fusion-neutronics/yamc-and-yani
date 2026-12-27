@@ -7,24 +7,15 @@
 //! a serial generation it runs in-process.
 #![cfg(feature = "mpi")]
 
-use std::collections::HashMap;
+mod common;
+
+use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
 use yamc::variance_reduction::WeightWindowGeneratorDeGVR;
-use yamc_materials::Material;
 use yamc_particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::RegularRectangularMesh;
 
 const TEST_NAME: &str = "weight_windows_are_identical_on_every_rank";
@@ -34,43 +25,15 @@ const RANKS: usize = 2;
 /// A 14 MeV point source at the centre of a 30 cm iron sphere, with the
 /// window mesh inside the sphere.
 fn iron_sphere_model() -> Model {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 30.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-
-    let mut material = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.87),
-    )
-    .unwrap();
+    let mut material = nuclide_material("Fe56", 7.87);
     material.set_material_id(1);
     material.set_temperature("294");
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/Fe56.arrow");
-    let nuclide_map = HashMap::from([("Fe56".to_string(), data.to_string_lossy().into_owned())]);
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    read_data(&mut material, &[("Fe56", &data.to_string_lossy())], &[]);
 
-    let cell = Cell::new(Some(1), region, Some("iron".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
+    let geometry = sphere_geometry(30.0, material);
 
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.06e6);
 
     Model::new(geometry, vec![source], Vec::new())
 }

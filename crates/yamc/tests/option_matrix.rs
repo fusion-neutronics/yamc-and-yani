@@ -34,22 +34,19 @@
 //! Here we add the CPU neutron full-score cross, the GPU neutron and primary-
 //! photon full-score crosses (GPU-vs-CPU), and the GPU per-mode rejections.
 
+#[cfg(feature = "mesh")]
+use crate::common::setup::nuclide_material;
+use crate::common::setup::{point_neutrons, read_data, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc::variance_reduction::{SurvivalBiasing, VarianceReduction};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::Score;
@@ -86,27 +83,17 @@ fn li6_fe56_material() -> Arc<Material> {
     .unwrap();
     m.set_material_id(1);
     m.set_temperature("294");
-    let nuclide_map = HashMap::from([
-        ("Li6".to_string(), "tests/Li6.arrow".to_string()),
-        ("Fe56".to_string(), "tests/Fe56.arrow".to_string()),
-    ]);
-    m.read_nuclear_data(&nuclide_map, None).unwrap();
+    read_data(
+        &mut m,
+        &[("Li6", "tests/Li6.arrow"), ("Fe56", "tests/Fe56.arrow")],
+        &[],
+    );
     Arc::new(m)
 }
 
 /// Li6+Fe56 sphere (r=10), vacuum beyond. One cell, id 1.
 fn build_csg() -> Geometry {
-    let sphere = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let sphere = Arc::new(vacuum_sphere(1, 10.0));
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
             sphere,
@@ -117,14 +104,7 @@ fn build_csg() -> Geometry {
 }
 
 fn neutron_source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_neutrons(14.06e6)
 }
 
 fn make_tally(score: &str, estimator: Estimator, cell_id: u32) -> Arc<Tally> {
@@ -258,20 +238,10 @@ fn cpu_neutron_mesh_geometry_runs_all_modes() {
     use yamc::geometry::mesh::MeshGeometry;
 
     let li6 = li6_fe56_material();
-    let mut fe = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.8),
-    )
-    .unwrap();
+    let mut fe = nuclide_material("Fe56", 7.8);
     fe.set_material_id(2);
     fe.set_temperature("294");
-    fe.read_nuclear_data(
-        &HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]),
-        None,
-    )
-    .unwrap();
+    read_data(&mut fe, &[("Fe56", "tests/Fe56.arrow")], &[]);
 
     let materials: HashMap<String, Arc<Material>> = HashMap::from([
         ("fuel".to_string(), li6),
@@ -323,6 +293,9 @@ fn cpu_neutron_mesh_geometry_runs_all_modes() {
 #[cfg(feature = "gpu")]
 mod gpu_guards {
     use super::*;
+    use crate::common::setup::{coupled_iron, point_photons};
+    #[cfg(feature = "mesh")]
+    use yamc::geo::{BoundaryType, Surface};
 
     fn neutron_csg_model() -> Model {
         let t = make_tally("flux", Estimator::TrackLength, 1);
@@ -338,17 +311,7 @@ mod gpu_guards {
     /// CPU accepts either; we run CPU and GPU on THIS geometry so the
     /// comparison is apples-to-apples.
     fn build_csg_gpu() -> Geometry {
-        let sphere = Arc::new(Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 10.0,
-            },
-            boundary: BoundaryType::Vacuum,
-            name: None,
-        });
+        let sphere = Arc::new(vacuum_sphere(1, 10.0));
         let region = Region::new_from_halfspace(HalfspaceType::Below(sphere));
         let cell = Cell::new(Some(1), region, Some("ball".to_string()), Some(0));
         Geometry::new(vec![cell], vec![li6_fe56_material()]).unwrap()
@@ -459,17 +422,14 @@ mod gpu_guards {
             &materials,
         )
         .unwrap();
-        let sphere = Arc::new(Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.5,
-                y0: 0.5,
-                z0: 0.5,
-                radius: 10.0,
-            },
-            boundary: BoundaryType::Vacuum,
-            name: None,
-        });
+        let sphere = Arc::new(Surface::sphere(
+            0.5,
+            0.5,
+            0.5,
+            10.0,
+            Some(1),
+            Some(BoundaryType::Vacuum),
+        ));
         let host = Cell::new(
             Some(1),
             Region::new_from_halfspace(HalfspaceType::Below(sphere)),
@@ -740,43 +700,12 @@ mod gpu_guards {
         // Fe sphere (r=1, Below -> GPU-boundable), Co60-mean photon point
         // source, full photon score set. Built fresh for the CPU and GPU runs.
         let build = || -> (Model, Vec<Arc<Tally>>) {
-            let sphere = Arc::new(Surface {
-                surface_id: Some(1),
-                kind: SurfaceKind::Sphere {
-                    x0: 0.0,
-                    y0: 0.0,
-                    z0: 0.0,
-                    radius: 1.0,
-                },
-                boundary: BoundaryType::Vacuum,
-                name: None,
-            });
+            let sphere = Arc::new(vacuum_sphere(1, 1.0));
             let region = Region::new_from_halfspace(HalfspaceType::Below(sphere));
-            let mut material = Material::new(
-                HashMap::from([("Fe56".into(), 1.0)]),
-                "atom",
-                "g/cm3",
-                Some(7.874),
-            )
-            .unwrap();
-            material.set_material_id(1);
-            material.set_temperature("294");
-            let nm = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-            let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-            material
-                .read_nuclear_data(&nm, Some(&photon_paths))
-                .unwrap();
-            material.init_photon_data(&photon_paths).unwrap();
+            let material = coupled_iron();
             let cell = Cell::new(Some(1), region, Some("fe".into()), Some(0));
             let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-            let source = ParticleSource::Photon(Source {
-                space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-                angle: AngularDistribution::Isotropic,
-                energy: SourceEnergyDistribution::Discrete(
-                    Discrete::new(vec![1.25e6], vec![1.0]).unwrap(),
-                ),
-                strength: 1.0,
-            });
+            let source = point_photons(1.25e6);
             let mk = |score: Score| {
                 let mut t = Tally::new();
                 t.filters.push(Filter::Cell(CellFilter::from_id(1)));
@@ -999,43 +928,12 @@ mod gpu_guards {
         ];
 
         let build = || -> (Model, Vec<Arc<Tally>>) {
-            let sphere = Arc::new(Surface {
-                surface_id: Some(1),
-                kind: SurfaceKind::Sphere {
-                    x0: 0.0,
-                    y0: 0.0,
-                    z0: 0.0,
-                    radius: 1.0,
-                },
-                boundary: BoundaryType::Vacuum,
-                name: None,
-            });
+            let sphere = Arc::new(vacuum_sphere(1, 1.0));
             let region = Region::new_from_halfspace(HalfspaceType::Below(sphere));
-            let mut material = Material::new(
-                HashMap::from([("Fe56".into(), 1.0)]),
-                "atom",
-                "g/cm3",
-                Some(7.874),
-            )
-            .unwrap();
-            material.set_material_id(1);
-            material.set_temperature("294");
-            let nm = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-            let photon_paths = HashMap::from([("Fe".to_string(), "tests/Fe.arrow".to_string())]);
-            material
-                .read_nuclear_data(&nm, Some(&photon_paths))
-                .unwrap();
-            material.init_photon_data(&photon_paths).unwrap();
+            let material = coupled_iron();
             let cell = Cell::new(Some(1), region, Some("fe".into()), Some(0));
             let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-            let source = ParticleSource::Photon(Source {
-                space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-                angle: AngularDistribution::Isotropic,
-                energy: SourceEnergyDistribution::Discrete(
-                    Discrete::new(vec![1.25e6], vec![1.0]).unwrap(),
-                ),
-                strength: 1.0,
-            });
+            let source = point_photons(1.25e6);
             let mk = |score: Score| {
                 let mut t = Tally::new();
                 t.filters.push(Filter::Cell(CellFilter::from_id(1)));

@@ -29,23 +29,20 @@
 //! shifts over replicas (the nuclear-data sigma) from each method, the
 //! reruns' with their noise deconvolved.
 
+mod common;
+
+use crate::common::setup::point_neutrons;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportDataUncertainty, TransportSettings, Verbose};
 use yamc::variance_reduction::{SurvivalBiasing, VarianceReduction, WeightWindowBounds};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy_function::{
     EnergyFunctionFilter, Interpolation as EnergyInterpolation,
@@ -346,21 +343,18 @@ fn run(
     let mut slot = 0;
     for (i, (radius, m)) in setup.shells.iter().enumerate() {
         let last = i + 1 == setup.shells.len();
-        let surface = Arc::new(Surface {
-            surface_id: Some(i + 1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: *radius,
-            },
-            boundary: if last {
+        let surface = Arc::new(Surface::sphere(
+            0.0,
+            0.0,
+            0.0,
+            *radius,
+            Some(i + 1),
+            Some(if last {
                 BoundaryType::Vacuum
             } else {
                 BoundaryType::Transmission
-            },
-            name: None,
-        });
+            }),
+        ));
         let mut region = Region::new_from_halfspace(HalfspaceType::Below(Arc::clone(&surface)));
         if let Some(s) = &inner {
             region = region.intersection(&Region::new_from_halfspace(HalfspaceType::Above(
@@ -413,12 +407,7 @@ fn run(
             Arc::new(t)
         })
         .collect();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![14.1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.1e6);
     let mut model = Model::new(geometry, vec![source], tallies.clone());
     model.verbose = Verbose::silent();
     model.tracking_mode = match mode {

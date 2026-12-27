@@ -9,8 +9,9 @@
 //!
 //! Self-skips when the Fe56 fixture is missing.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+mod common;
+
+use crate::common::{branch, chain, cooling_step, irradiation_step, nuclide_material};
 
 use yamc_element::displacement::DisplacementEnergySource;
 use yamc_materials::Material;
@@ -25,29 +26,6 @@ const MASSES: [f64; 2] = [0.3, 0.7];
 const FLUX: f64 = 1.0e10;
 const IRRADIATION: f64 = 300.0;
 
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
-
 /// Iron with CONFIG pointed at the fixture, so the driver's own activation
 /// load (the narrow one) reads it.
 fn iron() -> Option<Material> {
@@ -58,13 +36,7 @@ fn iron() -> Option<Material> {
             .unwrap_or_else(|p| p.into_inner());
         cfg.set_cross_section("Fe56", Some(&path));
     }
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Fe56 material");
+    let mut m = nuclide_material("Fe56");
     m.nuclides.insert("Fe56".to_string(), 8.5e-2);
     m.volume = Some(1.0);
     m.set_temperature("294");
@@ -81,16 +53,7 @@ fn spectrum() -> MultigroupSpectrum {
 
 /// Five minutes of irradiation, then an hour of cooling.
 fn steps() -> Vec<TransmuteStep> {
-    vec![
-        TransmuteStep {
-            dt: IRRADIATION,
-            irradiation: Some((0, FLUX)),
-        },
-        TransmuteStep {
-            dt: 3600.0,
-            irradiation: None,
-        },
-    ]
+    vec![irradiation_step(IRRADIATION, FLUX), cooling_step(3600.0)]
 }
 
 fn run(material: &mut Material, damage: Option<&DamageRequest>) -> TransmutationResults {

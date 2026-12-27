@@ -13,34 +13,12 @@
 //! Data: endf-b8.1 Fe56 in the fixture cache, which carries 250, 294, 600,
 //! 900, 1200 and 2500 K. Self-skips when absent.
 
+use crate::common::{branch, chain, irradiation_step};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
-
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
+use yani_transmute::{transmute_material, MultigroupSpectrum};
 
 /// Fe56 with its data read from `cache`, at `temperature` when given. With
 /// none the load keeps every temperature the file carries, as it does for an
@@ -84,10 +62,7 @@ fn irradiate(
         masses: masses.iter().map(|m| m / total).collect(),
         flux_error: None,
     }];
-    let steps = [TransmuteStep {
-        dt: 86_400.0,
-        irradiation: Some((0, 1.0e14)),
-    }];
+    let steps = [irradiation_step(86_400.0, 1.0e14)];
     transmute_material(
         m,
         &spectra,

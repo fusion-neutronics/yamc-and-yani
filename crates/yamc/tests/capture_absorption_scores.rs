@@ -19,20 +19,12 @@
 //! The convention is `absorption = capture + fission`, so MT 27 includes
 //! fission and MT 102 is the library's own radiative-capture column.
 
+use crate::common::setup::{nuclide_material, point_neutrons, sphere_geometry};
 use std::collections::HashMap;
 use std::sync::Arc;
+use yamc_test_cache::nuclide_path;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
@@ -41,10 +33,6 @@ use yamc_tallies::tally::Tally;
 use yamc_tallies::Estimator;
 
 const N: usize = 40_000;
-
-fn cache(n: &str) -> String {
-    yamc_test_cache::nuclide_path(n)
-}
 
 fn tally(score: &str, bins: Option<Vec<f64>>) -> Arc<Tally> {
     let mut t = Tally::new();
@@ -60,28 +48,10 @@ fn tally(score: &str, bins: Option<Vec<f64>>) -> Arc<Tally> {
 
 /// `(summed tally means, in the order given)` for one sphere run.
 fn run(nuclide: &str, density: f64, energy_ev: f64, tallies: Vec<Arc<Tally>>) -> Option<Vec<f64>> {
-    if !std::path::Path::new(&cache(nuclide)).exists() {
+    if !std::path::Path::new(&nuclide_path(nuclide)).exists() {
         return None;
     }
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 5.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let mut m = Material::new(
-        HashMap::from([(nuclide.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density),
-    )
-    .unwrap();
+    let mut m = nuclide_material(nuclide, density);
     m.set_material_id(1);
     m.set_temperature("294");
     // A skip, not a panic, like the absence check above. A cache
@@ -91,7 +61,7 @@ fn run(nuclide: &str, density: f64, energy_ev: f64, tallies: Vec<Arc<Tally>>) ->
     // outright; without this, any developer machine that has run a
     // transmutation fails it instead.
     if m.read_nuclear_data(
-        &HashMap::from([(nuclide.to_string(), cache(nuclide))]),
+        &HashMap::from([(nuclide.to_string(), nuclide_path(nuclide))]),
         None,
     )
     .is_err()
@@ -99,16 +69,8 @@ fn run(nuclide: &str, density: f64, energy_ev: f64, tallies: Vec<Arc<Tally>>) ->
         eprintln!("skipping {nuclide} -- cached at a narrower scope than full");
         return None;
     }
-    let cell = Cell::new(Some(1), region, Some("c".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(m)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![energy_ev], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let geometry = sphere_geometry(5.0, m);
+    let source = point_neutrons(energy_ev);
     let mut model = Model::new(
         geometry,
         vec![source],

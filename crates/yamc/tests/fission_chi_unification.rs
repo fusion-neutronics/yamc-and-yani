@@ -13,60 +13,31 @@
 // reads more clearly than zipped iterators here.
 #![allow(clippy::needless_range_loop)]
 
+use crate::common::setup::{point_neutrons, sphere_geometry};
 use std::collections::HashMap;
 use std::sync::Arc;
+use yamc_test_cache::nuclide_path;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
 
-fn cache(n: &str) -> String {
-    yamc_test_cache::nuclide_path(n)
-}
-
 fn build(nuclide: &str, density: f64) -> Option<(Model, Arc<Tally>, TransportSettings)> {
-    if !std::path::Path::new(&cache(nuclide)).exists() {
+    if !std::path::Path::new(&nuclide_path(nuclide)).exists() {
         return None;
     }
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 5.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
     let composition = HashMap::from([(nuclide.to_string(), 1.0)]);
-    let data = HashMap::from([(nuclide.to_string(), cache(nuclide))]);
+    let data = HashMap::from([(nuclide.to_string(), nuclide_path(nuclide))]);
     let mut material = Material::new(composition, "atom", "g/cm3", Some(density)).ok()?;
     material.set_material_id(1);
     material.set_temperature("294");
     material.read_nuclear_data(&data, None).ok()?;
-    let cell = Cell::new(Some(1), region, Some("c".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1.0e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let geometry = sphere_geometry(5.0, material);
+    let source = point_neutrons(1.0e6);
     let mut edges = vec![1.0e-5];
     let mut e = 1.0e-1;
     while e < 2.0e7 {

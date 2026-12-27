@@ -7,37 +7,17 @@
 //!
 //! Data: endf-b8.1 Fe56 in the fixture cache. Self-skips when absent.
 
-use std::collections::HashMap;
+use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::tally::{FluxScore, Score, Tally};
 
 /// Fe56 at 7.8 g/cm3 with no temperature set, its data read from `path`.
 fn unlabelled_fe56(path: &str) -> Material {
-    let mut material = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.8),
-    )
-    .unwrap();
-    material
-        .read_nuclear_data(
-            &HashMap::from([("Fe56".to_string(), path.to_string())]),
-            None,
-        )
-        .unwrap();
+    let mut material = nuclide_material("Fe56", 7.8);
+    read_data(&mut material, &[("Fe56", path)], &[]);
     assert!(
         material.temperature().is_empty(),
         "the material must start unlabelled for this test to mean anything"
@@ -48,29 +28,9 @@ fn unlabelled_fe56(path: &str) -> Material {
 /// A 10 cm vacuum-bounded sphere of `material`, a
 /// 14.06 MeV point source at the centre and a flux tally.
 fn sphere_model(material: Material) -> Model {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 10.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("fe".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
+    let geometry = sphere_geometry(10.0, material);
 
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.06e6);
 
     let mut tally = Tally::new();
     tally.scores = vec![Score::Flux(FluxScore)];

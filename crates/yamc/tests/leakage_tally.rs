@@ -6,20 +6,14 @@
 //! bin by bin to rounding. Delta tracking leaks through the same boundaries,
 //! so it agrees with surface tracking within statistics, cell by cell.
 
-use std::collections::HashMap;
+use crate::common::setup::{above, below, loaded_material, point_neutrons};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
+use yamc::geo::{BoundaryType, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{Score, Tally};
 use yamc_tallies::{
@@ -29,26 +23,8 @@ use yamc_tallies::{
 const PARTICLES: usize = 20_000;
 const EDGES: [f64; 5] = [1e-5, 1e4, 1e6, 1e7, 2e7];
 
-fn below(s: &Arc<Surface>) -> Region {
-    Region::new_from_halfspace(HalfspaceType::Below(s.clone()))
-}
-
-fn above(s: &Arc<Surface>) -> Region {
-    Region::new_from_halfspace(HalfspaceType::Above(s.clone()))
-}
-
 fn iron() -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .unwrap();
-    m.set_material_id(1);
-    m.set_temperature("294");
-    let paths = HashMap::from([("Fe56".to_string(), "tests/Fe56.arrow".to_string())]);
-    m.read_nuclear_data(&paths, None).unwrap();
+    let m = loaded_material("Fe56", 7.874, "tests/Fe56.arrow");
     Arc::new(m)
 }
 
@@ -119,12 +95,7 @@ fn current(score: CurrentScore, surface: usize) -> Arc<Tally> {
 }
 
 fn run(geometry: Geometry, tallies: Vec<Arc<Tally>>, mode: TrackingMode) -> Model {
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![14.1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.1e6);
     let mut model = Model::new(geometry, vec![source], tallies);
     model.verbose = Verbose::silent();
     model.tracking_mode = mode;

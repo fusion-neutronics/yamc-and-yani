@@ -5,53 +5,34 @@
 //!
 //! Data: endf-b8.1 Fe56 in the fixture cache. Self-skips when absent.
 
-use std::collections::HashMap;
+use crate::common::setup::{nuclide_material, point_neutrons, read_data};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{FluxScore, Score, Tally};
 
 fn fe56(path: &str, temperature: &str, density: f64) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(density),
-    )
-    .unwrap();
+    let mut m = nuclide_material("Fe56", density);
     m.set_temperature(temperature);
-    m.read_nuclear_data(
-        &HashMap::from([("Fe56".to_string(), path.to_string())]),
-        None,
-    )
-    .unwrap();
+    read_data(&mut m, &[("Fe56", path)], &[]);
     m
 }
 
 fn sphere(id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: Some(id),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary,
-        name: None,
-    })
+    Arc::new(Surface::sphere(
+        0.0,
+        0.0,
+        0.0,
+        radius,
+        Some(id),
+        Some(boundary),
+    ))
 }
 
 /// Two concentric iron shells (inner r < 5, outer 5 < r < 10, each its own
@@ -68,14 +49,7 @@ fn shells(inner: Material, outer: Material) -> Model {
     ];
     let geometry = Geometry::new(cells, vec![Arc::new(inner), Arc::new(outer)]).unwrap();
 
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.06e6);
     let mut tally = Tally::new();
     tally.scores = vec![Score::Flux(FluxScore)];
     tally.filters = vec![Filter::Cell(CellFilter::from_ids(vec![1, 2]))];

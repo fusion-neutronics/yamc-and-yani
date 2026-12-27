@@ -1,62 +1,29 @@
 // Integration test for reproducibility - verifies that simulations with the same seed produce identical results
 
-use std::collections::HashMap;
+use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
 use std::sync::Arc;
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::source::{ParticleSource, Source, SourceEnergyDistribution};
 use yamc_tallies::tally::{Mt, ReactionRateScore, Score, Tally};
 
 #[test]
 fn test_separate_vs_multi_score_tallies_equivalence() {
     // Setup: geometry, material, source, settings
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 2.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 2.0));
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
             surf.clone(),
         )))),
     };
 
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(10.0),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let mut nuclide_map = std::collections::HashMap::new();
-    nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Li6", 10.0, "tests/Li6.arrow");
     let mat_arc = Arc::new(material);
     let cell = Cell::new(Some(1), region, Some("test_cell".to_string()), Some(0));
     let geometry = Geometry::new(vec![cell.clone()], vec![mat_arc]).unwrap();
 
-    let source = ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(1e6);
     let particles = 100;
     let batches = 10;
     let settings = TransportSettings {
@@ -186,17 +153,7 @@ fn test_separate_vs_multi_score_tallies_equivalence() {
 #[test]
 fn test_reproducibility_with_same_seed() {
     // Create geometry
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 2.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 2.0));
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
             surf.clone(),
@@ -204,32 +161,14 @@ fn test_reproducibility_with_same_seed() {
     };
 
     // Create material
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(10.0),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Li6", 10.0, "tests/Li6.arrow");
 
     let mat_arc = Arc::new(material);
     let cell = Cell::new(Some(1), region, Some("test_cell".to_string()), Some(0));
     let geometry = Geometry::new(vec![cell.clone()], vec![mat_arc]).unwrap();
 
     // Source
-    let source = ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(1e6);
 
     let particles = 100;
     let batches = 10;
@@ -343,17 +282,7 @@ fn test_reproducibility_with_same_seed() {
 #[test]
 fn test_different_seeds_produce_different_results() {
     // Create geometry
-    let surf = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 2.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let surf = Arc::new(vacuum_sphere(1, 2.0));
     let region = Region {
         expr: RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
             surf.clone(),
@@ -361,32 +290,14 @@ fn test_different_seeds_produce_different_results() {
     };
 
     // Create material
-    let mut material = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(10.0),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
+    let material = loaded_material("Li6", 10.0, "tests/Li6.arrow");
 
     let mat_arc = Arc::new(material);
     let cell = Cell::new(Some(1), region, Some("test_cell".to_string()), Some(0));
     let geometry = Geometry::new(vec![cell.clone()], vec![mat_arc]).unwrap();
 
     // Source
-    let source = ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(1e6);
 
     let particles = 100;
     let batches = 10;

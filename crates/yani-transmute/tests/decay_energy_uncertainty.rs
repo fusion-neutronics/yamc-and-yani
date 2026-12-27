@@ -9,64 +9,19 @@
 //! Self-skips when the Fe56 fixture (used only to load the material's data
 //! path) is missing.
 
+use crate::common::{branch, chain_without_uncertainties, cooling_step, nuclide_material};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
+use yani_transmute::transmute_material;
 use yani_transmute::uncertainty::{DataUncertainty, Source};
-use yani_transmute::{transmute_material, TransmuteStep};
 
 const BETA: (f64, f64) = (0.096e6, 0.096e6 * 0.10);
 const GAMMA: (f64, f64) = (2.503e6, 2.503e6 * 0.05);
 
-/// Clear every uncertainty the published chain states, so a test sees only
-/// the sigmas it sets itself. The data are otherwise the chain's own.
-fn clear_stated_uncertainties(chain: &mut HashMap<String, yani::ChainNuclide>) {
-    for nuc in chain.values_mut() {
-        nuc.half_life_uncertainty = None;
-        nuc.decay_energy_uncertainty = None;
-        for part in nuc.decay_energy_components.iter_mut().flatten() {
-            part.uncertainty = None;
-        }
-        for mode in nuc.decays.iter_mut() {
-            mode.branching_uncertainty = None;
-        }
-        for rx in Arc::make_mut(&mut nuc.reactions).iter_mut() {
-            rx.branching_uncertainty = None;
-        }
-        for source in Arc::make_mut(&mut nuc.sources).iter_mut() {
-            source.uncertainty = None;
-        }
-        if let Some(set) = nuc.fission_yields.as_mut() {
-            for y in Arc::make_mut(set).yields.iter_mut() {
-                for evaluated in [y.independent.as_mut(), y.cumulative.as_mut()]
-                    .into_iter()
-                    .flatten()
-                {
-                    evaluated.uncertainties.iter_mut().for_each(|u| *u = None);
-                }
-            }
-        }
-    }
-}
-
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (mut chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        clear_stated_uncertainties(&mut chain);
-        (Arc::new(chain), branch)
-    })
-}
-
 fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    let mut chain = (*loaded().0).clone();
+    let mut chain = chain_without_uncertainties();
     let co60 = chain.get_mut("Co60").expect("Co60");
     co60.decay_energy = BETA.0 + GAMMA.0;
     co60.decay_energy_components = [
@@ -86,19 +41,8 @@ fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
     Arc::new(chain)
 }
 
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
-
 fn cobalt() -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Co60".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Co60 material");
+    let mut m = nuclide_material("Co60");
     m.nuclides.insert("Co60".to_string(), 1.0e-6);
     m.volume = Some(1.0);
     m
@@ -108,10 +52,7 @@ fn cobalt() -> Material {
 fn decay_energy_moves_the_heat_and_nothing_else() {
     let chain = chain();
     let mut material = cobalt();
-    let steps = vec![TransmuteStep {
-        dt: 86400.0,
-        irradiation: None,
-    }];
+    let steps = vec![cooling_step(86400.0)];
     let request = DataUncertainty {
         seed: 6,
         samples: Some(4096),
@@ -171,10 +112,7 @@ fn a_sigma_no_draw_can_carry_is_reported_as_a_gap() {
     ];
     let chain = Arc::new(chain);
     let mut material = cobalt();
-    let steps = vec![TransmuteStep {
-        dt: 86400.0,
-        irradiation: None,
-    }];
+    let steps = vec![cooling_step(86400.0)];
     let request = DataUncertainty {
         seed: 6,
         samples: Some(8),

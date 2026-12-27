@@ -21,21 +21,15 @@
 //! (heating-local) stays positive, so its result is unchanged by the
 //! fix and acts as a control here.
 
-use std::collections::HashMap;
+use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
 use std::path::Path;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
@@ -45,48 +39,20 @@ use yamc_tallies::tally::Tally;
 const O16_PATH: &str = "tests/O16.arrow";
 
 fn o16_material() -> Material {
-    let mut material = Material::new(
-        HashMap::from([("O16".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(1.141),
-    )
-    .unwrap();
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let nuclide_map = HashMap::from([("O16".to_string(), O16_PATH.to_string())]);
-    material.read_nuclear_data(&nuclide_map, None).unwrap();
-    material
+    loaded_material("O16", 1.141, O16_PATH)
 }
 
 fn o16_sphere_model(seed: u64) -> (Model, Vec<Arc<Tally>>, TransportSettings) {
     // Small sphere: the flux stays dominated by high-energy neutrons in
     // the negative-MT-301 window, so dropping those negatives shows up
     // clearly in the heating tally.
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 2.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
+    let sphere = vacuum_sphere(1, 2.0);
     let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
     let cell = Cell::new(Some(1), region, Some("o16_sphere".to_string()), Some(0));
     let geometry = Geometry::new(vec![cell.clone()], vec![Arc::new(o16_material())]).unwrap();
 
     // 14.06 MeV monoenergetic point source (D-T fusion neutron).
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.06e6);
 
     let n_particles = 80_000;
     let make_tally = |score: Score, name: &str, energy_filter: Option<EnergyFilter>| {

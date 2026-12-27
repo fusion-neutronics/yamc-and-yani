@@ -13,23 +13,15 @@
 //! total inelastic; self-skips where the fixture carries no covariance or
 //! the Fe photon data is missing.
 
+use crate::common::setup::{loaded_material, nuclide_material, point_neutrons, sphere_geometry};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportDataUncertainty, TransportSettings, Verbose};
 use yamc::variance_reduction::{SurvivalBiasing, VarianceReduction, WeightWindowBounds};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
@@ -92,20 +84,7 @@ fn tungsten(tmp: &std::path::Path) -> Option<Material> {
         yamc_convert::resonance_parameters::write_resonance_parameters(&evaluation, &dir)
             .expect("resonance parameters")
     );
-    let mut m = Material::new(
-        HashMap::from([("W186".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(19.3),
-    )
-    .expect("material");
-    m.set_material_id(1);
-    m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([("W186".to_string(), dir.to_string_lossy().into_owned())]),
-        None,
-    )
-    .expect("read W186");
+    let mut m = loaded_material("W186", 19.3, &dir.to_string_lossy());
     m.ensure_covariance_loaded().expect("read covariance");
     Some(m)
 }
@@ -121,13 +100,7 @@ fn iron(photons: bool) -> Option<Material> {
     if !fe56.join("covariance.arrow").is_file() || (photons && !fe.is_dir()) {
         return None;
     }
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.87),
-    )
-    .expect("material");
+    let mut m = nuclide_material("Fe56", 7.87);
     m.set_material_id(1);
     m.set_temperature("294");
     let neutron = HashMap::from([("Fe56".to_string(), fe56.to_string_lossy().into_owned())]);
@@ -240,20 +213,7 @@ fn run_estimator(
     data: Option<TransportDataUncertainty>,
     estimator: Estimator,
 ) -> Vec<Arc<Tally>> {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: target.radius(),
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("c".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).expect("geometry");
+    let geometry = sphere_geometry(target.radius(), material);
     let mut tallies = vec![tally(&["flux", "(n,gamma)"], ParticleType::Neutron)];
     if mode.photons() {
         tallies.push(tally(&["flux", "heating"], ParticleType::Photon));
@@ -263,14 +223,7 @@ fn run_estimator(
             .expect("new tally has one owner")
             .estimator = estimator;
     }
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![target.energy()], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(target.energy());
     let mut model = Model::new(
         geometry,
         vec![source],

@@ -21,24 +21,20 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common;
+use crate::common::setup::point_neutrons;
+use yamc_test_cache::nuclide_path;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use common::gpu_twin::run_twin;
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_gpu::common::tallies::TalliesPack;
 use yamc_gpu::neutron::transport::PendDrain;
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::{FluxScore, Score};
@@ -62,10 +58,6 @@ const RADIUS: f64 = 30.0;
 const HISTORIES: usize = 50_000;
 const MAX_STEPS: u32 = 20_000;
 const SEED: u64 = 4242;
-
-fn cache(n: &str) -> String {
-    yamc_test_cache::nuclide_path(n)
-}
 
 /// One solid W184 sphere cut into `n_mats` concentric shells, each its own
 /// `Material`. Flux is tallied in the outermost shell.
@@ -97,7 +89,7 @@ fn build(comp: &[(&str, f64)], n_mats: usize) -> Option<(Model, Arc<Tally>, Tran
             comp.iter().map(|(n, f)| (n.to_string(), *f)).collect();
         let data: HashMap<String, String> = comp
             .iter()
-            .map(|(n, _)| (n.to_string(), cache(n)))
+            .map(|(n, _)| (n.to_string(), nuclide_path(n)))
             .collect();
         let mut m = Material::new(composition, "atom", "g/cm3", Some(DENSITY))
             .expect("the composition is a literal in this file");
@@ -112,21 +104,18 @@ fn build(comp: &[(&str, f64)], n_mats: usize) -> Option<(Model, Arc<Tally>, Tran
     let mut cells = Vec::new();
     let mut prev: Option<Arc<Surface>> = None;
     for i in 0..n_mats {
-        let surface = Arc::new(Surface {
-            surface_id: Some(i + 1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: RADIUS * (i as f64 + 1.0) / n_mats as f64,
-            },
-            boundary: if i + 1 == n_mats {
+        let surface = Arc::new(Surface::sphere(
+            0.0,
+            0.0,
+            0.0,
+            RADIUS * (i as f64 + 1.0) / n_mats as f64,
+            Some(i + 1),
+            Some(if i + 1 == n_mats {
                 BoundaryType::Vacuum
             } else {
                 BoundaryType::Transmission
-            },
-            name: None,
-        });
+            }),
+        ));
         let inside = Region::new_from_halfspace(HalfspaceType::Below(Arc::clone(&surface)));
         let region = match prev {
             None => inside,
@@ -143,14 +132,7 @@ fn build(comp: &[(&str, f64)], n_mats: usize) -> Option<(Model, Arc<Tally>, Tran
     }
     let geometry = Geometry::new(cells, mats).unwrap();
 
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![SOURCE_ENERGY], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = point_neutrons(SOURCE_ENERGY);
 
     let mut tally = Tally::new();
     tally

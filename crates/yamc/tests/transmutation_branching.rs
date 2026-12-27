@@ -8,10 +8,13 @@
 //! the metastable share must be exactly 1/4 whatever the flux looks like, so
 //! the assertion is tight rather than statistical.
 
+mod common;
+
+use crate::common::setup::{read_data, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
@@ -38,17 +41,7 @@ fn facts(target: &str, complete: bool) -> Arc<[BranchState]> {
 }
 
 fn li6_model() -> Model {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 5.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
+    let sphere = vacuum_sphere(1, 5.0);
     let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
 
     let mut material = Material::new(
@@ -62,9 +55,7 @@ fn li6_model() -> Model {
     material.set_material_id(1);
     material.transmutable = true;
     material.volume = Some(4.0 / 3.0 * std::f64::consts::PI * 125.0);
-    let mut nuclide_paths = HashMap::new();
-    nuclide_paths.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    material.read_nuclear_data(&nuclide_paths, None).unwrap();
+    read_data(&mut material, &[("Li6", "tests/Li6.arrow")], &[]);
     material.calculate_macroscopic_xs(&vec![1], true);
 
     let cell = Cell::new(Some(1), region, Some("sphere".to_string()), Some(0));
@@ -470,11 +461,7 @@ fn fifth_of_the_capture(top: f64) -> BranchCurve {
     )
     .unwrap();
     li6.set_temperature("294");
-    li6.read_nuclear_data(
-        &HashMap::from([("Li6".to_string(), "tests/Li6.arrow".to_string())]),
-        None,
-    )
-    .unwrap();
+    read_data(&mut li6, &[("Li6", "tests/Li6.arrow")], &[]);
     let capture = &li6.nuclide_data["Li6"]
         .reactions_for_temp("294")
         .expect("Li6 at 294 K")[&102];

@@ -5,15 +5,14 @@
 //! count alone can run for minutes past the budget. Self-skips when the Fe56
 //! fixture is absent.
 
-use std::collections::HashMap;
+use crate::common::setup::{loaded_material, vacuum_sphere};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
 use yamc::variance_reduction::{VarianceReduction, WeightWindowBounds};
-use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
 use yamc_source::distribution::angular::AngularDistribution;
 use yamc_source::distribution::energy::Discrete;
@@ -33,28 +32,8 @@ const RADIUS: f64 = 50.0;
 /// lower bound falls tenfold per shell outward, so particles split at every
 /// shell they reach.
 fn model(path: &str) -> Model {
-    let sphere = Arc::new(Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
-    let mut iron = Material::new(
-        HashMap::from([("Fe56".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.87),
-    )
-    .unwrap();
-    iron.set_material_id(1);
-    iron.set_temperature("294");
-    iron.read_nuclear_data(&HashMap::from([("Fe56".into(), path.into())]), None)
-        .unwrap();
+    let sphere = Arc::new(vacuum_sphere(1, RADIUS));
+    let iron = loaded_material("Fe56", 7.87, path);
     let cell = Cell::new(
         Some(1),
         Region::new_from_halfspace(HalfspaceType::Below(sphere)),

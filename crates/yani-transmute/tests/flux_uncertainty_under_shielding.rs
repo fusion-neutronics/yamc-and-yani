@@ -13,8 +13,8 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
+use crate::common::{branch, chain, irradiation_step, nuclide_material};
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use yamc_materials::Material;
 use yani_transmute::multigroup::{
@@ -22,7 +22,7 @@ use yani_transmute::multigroup::{
 };
 use yani_transmute::uncertainty::{DataUncertainty, Source};
 use yani_transmute::{
-    transmute_material_shielded, MultigroupSpectrum, Shielding, TransmutationResults, TransmuteStep,
+    transmute_material_shielded, MultigroupSpectrum, Shielding, TransmutationResults,
 };
 
 /// Three groups: thermal, epithermal, fast.
@@ -38,37 +38,8 @@ const REPLICAS: usize = 64;
 /// The product of Fe56 capture, so the nuclide the shielding moves.
 const PRODUCT: &str = "Fe57";
 
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
-
 fn iron(data: &str) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Fe56".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("Fe56 material");
+    let mut m = nuclide_material("Fe56");
     m.density = Some(7.87);
     m.set_temperature("294");
     m.read_nuclear_data(
@@ -91,10 +62,7 @@ fn run(data: &str, shielding: Option<&Shielding>, with_sigma: bool) -> Transmuta
             ])
         }),
     }];
-    let steps = vec![TransmuteStep {
-        dt: 86400.0,
-        irradiation: Some((0, total)),
-    }];
+    let steps = vec![irradiation_step(86400.0, total)];
     let request = DataUncertainty {
         seed: 1,
         samples: Some(REPLICAS),
@@ -251,10 +219,7 @@ fn an_unperturbed_shielded_replica_is_the_nominal_run() {
             ]),
         ),
     }];
-    let steps = vec![TransmuteStep {
-        dt: 86400.0,
-        irradiation: Some((0, total)),
-    }];
+    let steps = vec![irradiation_step(86400.0, total)];
     let request = DataUncertainty {
         seed: 1,
         samples: Some(2),

@@ -4,34 +4,29 @@
 //! produces the same per-bin means as two independent single-cell tallies (same RNG,
 //! same geometry, deterministic scoring path).
 
-use std::collections::HashMap;
+use crate::common::setup::{nuclide_material, point_neutrons, read_data};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, Surface};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::source::{ParticleSource, Source, SourceEnergyDistribution};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{FluxScore, Score, Tally};
 use yamc_tallies::{CellFilter, MaterialFilter};
 
 fn sphere(id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: Some(id),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary,
-        name: None,
-    })
+    Arc::new(Surface::sphere(
+        0.0,
+        0.0,
+        0.0,
+        radius,
+        Some(id),
+        Some(boundary),
+    ))
 }
 
 fn inside(surf: &Arc<Surface>) -> RegionExpr {
@@ -45,30 +40,15 @@ fn outside(surf: &Arc<Surface>) -> RegionExpr {
 }
 
 fn make_material(id: u32) -> Arc<Material> {
-    let mut m = Material::new(
-        HashMap::from([("Li6".into(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(0.46),
-    )
-    .unwrap();
+    let mut m = nuclide_material("Li6", 0.46);
     m.set_material_id(id);
     m.set_temperature("294");
-    let mut nuclide_map = HashMap::new();
-    nuclide_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-    m.read_nuclear_data(&nuclide_map, None).unwrap();
+    read_data(&mut m, &[("Li6", "tests/Li6.arrow")], &[]);
     Arc::new(m)
 }
 
 fn make_source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: yamc_source::source::SourceSpatialDistribution::Point(
-            yamc_source::distribution::spatial::Point::new([0.0, 0.0, 0.0]),
-        ),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![14.1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    })
+    point_neutrons(14.1e6)
 }
 
 /// Two nested spherical shells sharing one material. Returns (geometry, cell_id_1, cell_id_2).

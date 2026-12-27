@@ -7,12 +7,15 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
+mod common;
+
+use crate::common::{irradiation_step, loaded};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
 use yani_transmute::{
-    transmute_material_shielded, MultigroupSpectrum, Shielding, TransmutationResults, TransmuteStep,
+    transmute_material_shielded, MultigroupSpectrum, Shielding, TransmutationResults,
 };
 
 /// Thermal, a group holding the 18.8 eV resonance, the rest of the epithermal
@@ -21,19 +24,6 @@ const GROUPS: [f64; 5] = [1.0e-5, 0.625, 1.0e2, 1.0e5, 2.0e7];
 const MASSES: [f64; 4] = [0.1, 0.3, 0.3, 0.3];
 const ABSORBER: &str = "W186";
 const CAPTURE: &str = "(n,gamma)";
-
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
 
 /// Tungsten with CONFIG pointed at the fixture, so the driver's own activation
 /// load (the narrow one) is what reads it.
@@ -59,10 +49,7 @@ fn run(material: &mut Material, shielding: Option<&Shielding>) -> TransmutationR
         masses: MASSES.to_vec(),
         flux_error: None,
     };
-    let step = TransmuteStep {
-        dt: 86400.0,
-        irradiation: Some((0, 1.0e14)),
-    };
+    let step = irradiation_step(86400.0, 1.0e14);
     let (chain, branch) = loaded();
     transmute_material_shielded(
         material,

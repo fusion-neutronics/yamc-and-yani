@@ -19,23 +19,16 @@
 //!
 //! Run: `cargo test --release --test supercritical_detection`
 
-use std::collections::HashMap;
-use std::sync::Arc;
+mod common;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
+use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
+
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
 use yamc::variance_reduction::{VarianceReduction, WeightWindowBounds};
-use yamc_materials::Material;
 use yamc_particle::ParticleType;
 use yamc_physics::util::bank::WeightWindowCounts;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::mesh::RegularRectangularMesh;
 
 /// Bare U235 metal at 19.1 g/cm3, 14.06 MeV point source at the centre, vacuum
@@ -49,46 +42,17 @@ fn u235_path() -> String {
 
 /// Bare U235 sphere of radius `r` cm, vacuum boundary.
 fn bare_sphere(r: f64) -> Geometry {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: r,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-
-    let mut material = Material::new(
-        HashMap::from([("U235".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(DENSITY),
-    )
-    .unwrap();
+    let mut material = nuclide_material("U235", DENSITY);
     material.set_material_id(1);
     material.set_name("bare u235".to_string());
     material.set_temperature("294");
-    material
-        .read_nuclear_data(&HashMap::from([("U235".to_string(), u235_path())]), None)
-        .unwrap();
+    read_data(&mut material, &[("U235", &u235_path())], &[]);
 
-    let cell = Cell::new(Some(1), region, Some("fissile".into()), Some(0));
-    Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap()
+    sphere_geometry(r, material)
 }
 
 fn source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![E_SOURCE], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    point_neutrons(E_SOURCE)
 }
 
 /// Transport `n` histories through a bare sphere of radius `r`, returning the

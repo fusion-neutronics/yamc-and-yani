@@ -8,20 +8,12 @@
 //! half over the run, which holding the start-of-step rate gets wrong at
 //! first order. Self-skips when the W186 fixture is missing.
 
+use crate::common::setup::{point_neutrons, read_data, sphere_geometry};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yani::{BranchTable, ChainNuclide, ChainReaction};
 use yani_transmute::{Schedule, ScheduleStep, TransmutationResults};
 
@@ -82,32 +74,9 @@ fn model(path: &str, density: f64) -> Model {
     material.set_material_id(1);
     material.transmutable = true;
     material.volume = Some(4.0 / 3.0 * std::f64::consts::PI * RADIUS.powi(3));
-    material
-        .read_nuclear_data(
-            &HashMap::from([("W186".to_string(), path.to_string())]),
-            None,
-        )
-        .unwrap();
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("w".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![14.1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    read_data(&mut material, &[("W186", path)], &[]);
+    let geometry = sphere_geometry(RADIUS, material);
+    let source = point_neutrons(14.1e6);
     let mut model = Model::new(geometry, vec![source], vec![]);
     model.verbose = Verbose::silent();
     model

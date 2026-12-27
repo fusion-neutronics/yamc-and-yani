@@ -10,8 +10,8 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
+use crate::common::{branch, chain, irradiation_step};
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use yamc_materials::Material;
 use yani_transmute::uncertainty::{DataUncertainty, Source};
@@ -30,29 +30,6 @@ const CHORD_CM: f64 = 2.0;
 const IRRADIATION_S: f64 = 2.0 * 365.25 * 86400.0;
 const ABSORBER: &str = "W186";
 const CAPTURE: &str = "(n,gamma)";
-
-/// The published chain fixture and its branching table, parsed once.
-fn loaded() -> &'static (Arc<HashMap<String, yani::ChainNuclide>>, yani::BranchTable) {
-    static LOADED: std::sync::OnceLock<(
-        Arc<HashMap<String, yani::ChainNuclide>>,
-        yani::BranchTable,
-    )> = std::sync::OnceLock::new();
-    LOADED.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        let (chain, branch) = yani::parse_chain_dir(&dir).expect("parse the chain fixture");
-        (Arc::new(chain), branch)
-    })
-}
-
-fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
-    Arc::clone(&loaded().0)
-}
-
-/// The chain's branching table, which carries its (n,X) multiplicities.
-fn branch() -> &'static yani::BranchTable {
-    &loaded().1
-}
 
 fn tungsten(data: &str) -> Material {
     let mut m = Material::new(
@@ -89,10 +66,7 @@ fn spectra(sigma: Option<f64>) -> Vec<MultigroupSpectrum> {
 fn steps(n: usize) -> Vec<TransmuteStep> {
     let total: f64 = FLUX.iter().sum();
     (0..n)
-        .map(|_| TransmuteStep {
-            dt: IRRADIATION_S / n as f64,
-            irradiation: Some((0, total)),
-        })
+        .map(|_| irradiation_step(IRRADIATION_S / n as f64, total))
         .collect()
 }
 

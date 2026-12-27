@@ -13,22 +13,15 @@
 //! source. Self-skips without the fixtures.
 #![cfg(feature = "mpi")]
 
+mod common;
+
+use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-use yamc::geometry::cell::Cell;
-use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportDataUncertainty, TransportSettings, Verbose};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::Score;
@@ -91,42 +84,14 @@ fn chain() -> Option<Arc<HashMap<String, yani::ChainNuclide>>> {
 /// A tungsten sphere around a 1 keV point source, transmutable, with
 /// `tallies`.
 fn model(dir: &Path, tallies: Vec<Arc<Tally>>) -> Model {
-    let mut m = Material::new(
-        HashMap::from([("W186".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(19.3),
-    )
-    .expect("material");
+    let mut m = nuclide_material("W186", 19.3);
     m.set_material_id(1);
     m.set_temperature("294");
     m.volume = Some(4.0 / 3.0 * std::f64::consts::PI * RADIUS.powi(3));
     m.transmutable = true;
-    m.read_nuclear_data(
-        &HashMap::from([("W186".to_string(), dir.to_string_lossy().into_owned())]),
-        None,
-    )
-    .expect("read W186");
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
-    let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-    let cell = Cell::new(Some(1), region, Some("c".into()), Some(0));
-    let geometry = Geometry::new(vec![cell], vec![Arc::new(m)]).expect("geometry");
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![1.0e3], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    read_data(&mut m, &[("W186", &dir.to_string_lossy())], &[]);
+    let geometry = sphere_geometry(RADIUS, m);
+    let source = point_neutrons(1.0e3);
     let mut model = Model::new(geometry, vec![source], tallies);
     model.verbose = Verbose::silent();
     model

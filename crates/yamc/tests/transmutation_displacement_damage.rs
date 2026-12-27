@@ -7,20 +7,14 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
+use crate::common::setup::{nuclide_material, point_neutrons, read_data, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::score::{DamageEnergyScore, Score};
 use yamc_tallies::tally::Tally;
 use yamc_tallies::Estimator;
@@ -74,45 +68,19 @@ fn run(
     method: &str,
     uncertainty: Option<&DataUncertainty>,
 ) -> (TransmutationResults, f64, f64) {
-    let mut material = Material::new(
-        HashMap::from([("W186".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(19.3),
-    )
-    .unwrap();
+    let mut material = nuclide_material("W186", 19.3);
     material.set_temperature("294");
     material.set_material_id(1);
     material.transmutable = true;
     let volume = 4.0 / 3.0 * std::f64::consts::PI * RADIUS.powi(3);
     material.volume = Some(volume);
-    material
-        .read_nuclear_data(
-            &HashMap::from([("W186".to_string(), path.to_string())]),
-            None,
-        )
-        .unwrap();
+    read_data(&mut material, &[("W186", path)], &[]);
     let atoms = material.get_atoms_per_barn_cm().unwrap()["W186"] * 1.0e24 * volume;
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: RADIUS,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
+    let sphere = vacuum_sphere(1, RADIUS);
     let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
     let cell = Cell::new(Some(1), region, Some("w".into()), Some(0));
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![14.1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(14.1e6);
     let mut damage = Tally::new();
     damage.set_scores_mixed(vec![Score::DamageEnergy(DamageEnergyScore)]);
     damage.estimator = Estimator::TrackLength;

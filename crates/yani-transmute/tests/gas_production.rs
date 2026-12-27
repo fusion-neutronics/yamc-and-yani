@@ -10,10 +10,13 @@
 //! The data is read from the download cache and the test skips when it is
 //! absent, as the other real-data tests here do.
 
+mod common;
+
+use crate::common::{cooling_step, irradiation_step};
 use std::collections::HashMap;
 
 use yamc_materials::Material;
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep, GAS_NUCLIDES};
+use yani_transmute::{transmute_material, MultigroupSpectrum, GAS_NUCLIDES};
 
 const IRON: [&str; 4] = ["Fe54", "Fe56", "Fe57", "Fe58"];
 
@@ -76,14 +79,8 @@ fn iron_gas_matches_the_hand_calculation() {
         flux_error: None,
     }];
     let steps = [
-        TransmuteStep {
-            dt: 365.0 * 86400.0,
-            irradiation: Some((0, 1.0e14)),
-        },
-        TransmuteStep {
-            dt: 86400.0,
-            irradiation: None,
-        },
+        irradiation_step(365.0 * 86400.0, 1.0e14),
+        cooling_step(86400.0),
     ];
     let results = transmute_material(
         &mut iron,

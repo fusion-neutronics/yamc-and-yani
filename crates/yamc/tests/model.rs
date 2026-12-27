@@ -1,11 +1,11 @@
 mod tests {
+    use crate::common::setup::{read_data, sphere_geometry, vacuum_sphere};
     use std::collections::HashMap;
     use std::sync::Arc;
     use yamc::geometry::cell::Cell;
     use yamc::geometry::Geometry;
     use yamc::model::*;
 
-    use yamc::geo::{BoundaryType, Surface, SurfaceKind};
     use yamc::geo::{HalfspaceType, Region};
     use yamc_materials::Material;
     use yamc_source::source::{ParticleSource, Source};
@@ -13,17 +13,7 @@ mod tests {
     #[test]
     fn test_model_construction() {
         // Sphere surface with vacuum boundary
-        let sphere = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 2.0,
-            },
-            boundary: BoundaryType::Vacuum,
-            name: None,
-        };
+        let sphere = vacuum_sphere(1, 2.0);
         let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
         // Material with Li6 nuclide
         let mut material = Material::new(
@@ -34,9 +24,7 @@ mod tests {
         )
         .unwrap();
         material.set_temperature("294");
-        let mut nuclide_json_map = std::collections::HashMap::new();
-        nuclide_json_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-        material.read_nuclear_data(&nuclide_json_map, None).unwrap();
+        read_data(&mut material, &[("Li6", "tests/Li6.arrow")], &[]);
         // Prepare material cross sections before creating the Arc (include MT 301 for heating)
         material.calculate_macroscopic_xs(&vec![1, 301], true);
         let material_arc = Arc::new(material.clone());
@@ -124,18 +112,6 @@ mod tests {
         // flaky. Performance numbers are printed for eyeballing only.
 
         // Create a sphere with vacuum boundary
-        let sphere = Surface {
-            surface_id: Some(1),
-            kind: SurfaceKind::Sphere {
-                x0: 0.0,
-                y0: 0.0,
-                z0: 0.0,
-                radius: 5.0,
-            },
-            boundary: BoundaryType::Vacuum,
-            name: None,
-        };
-        let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
 
         // Material with multiple nuclides to make computation heavier
         let mut material = Material::new(
@@ -146,15 +122,15 @@ mod tests {
         )
         .unwrap();
         material.set_temperature("294");
-        let mut nuclide_json_map = std::collections::HashMap::new();
-        nuclide_json_map.insert("Li6".to_string(), "tests/Li6.arrow".to_string());
-        nuclide_json_map.insert("Li7".to_string(), "tests/Li7.arrow".to_string());
-        material.read_nuclear_data(&nuclide_json_map, None).unwrap();
+        read_data(
+            &mut material,
+            &[("Li6", "tests/Li6.arrow"), ("Li7", "tests/Li7.arrow")],
+            &[],
+        );
         material.calculate_macroscopic_xs(&vec![1, 301], true);
         let material_arc = Arc::new(material);
 
-        let cell = Cell::new(Some(1), region, Some("sphere_cell".to_string()), Some(0));
-        let geometry = Geometry::new(vec![cell], vec![material_arc]).unwrap();
+        let geometry = sphere_geometry(5.0, material_arc);
 
         // Use a larger number of particles to make timing difference apparent
         let source = ParticleSource::Neutron(Source {

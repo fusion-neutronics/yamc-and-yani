@@ -15,6 +15,7 @@
 //!
 //! Needs no nuclear data: nothing is irradiated.
 
+use crate::common::{cooling_step, nuclide_material};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -23,7 +24,7 @@ use yani_transmute::n1s_uncertainty::{
     time_correction_factor_ensemble, N1S_LINES_NOT_PERTURBED, N1S_PHOTONS_NOT_PERTURBED,
 };
 use yani_transmute::uncertainty::{DataUncertainty, Info, Source};
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
+use yani_transmute::{transmute_material, MultigroupSpectrum};
 
 const N0: f64 = 1.0e-3;
 const HALF_LIFE: f64 = 3600.0;
@@ -173,10 +174,7 @@ fn cool(
         masses: vec![1.0],
         flux_error: None,
     };
-    let steps = [TransmuteStep {
-        dt: HALF_LIFE,
-        irradiation: None,
-    }];
+    let steps = [cooling_step(HALF_LIFE)];
     transmute_material(
         &mut material,
         &[spectrum],
@@ -564,13 +562,7 @@ fn endf_b8_1_pa230_spreads_its_daughters_by_their_ratios() {
     let chain = yani::load_chain_parts(&decay.to_string_lossy(), None, None, &[])
         .expect("chain loads")
         .chain;
-    let mut material = Material::new(
-        HashMap::from([("Pa230".to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("material");
+    let mut material = nuclide_material("Pa230");
     material.nuclides.insert("Pa230".to_string(), N0);
     material.set_temperature("294");
     material.volume = Some(1.0);
@@ -579,10 +571,7 @@ fn endf_b8_1_pa230_spreads_its_daughters_by_their_ratios() {
         masses: vec![1.0],
         flux_error: None,
     };
-    let steps = [TransmuteStep {
-        dt: 30.0 * 86400.0,
-        irradiation: None,
-    }];
+    let steps = [cooling_step(30.0 * 86400.0)];
     let results = transmute_material(
         &mut material,
         &[spectrum],
@@ -642,13 +631,7 @@ fn decay_real(
     parent: &str,
     dt: f64,
 ) -> yani_transmute::TransmutationResults {
-    let mut material = Material::new(
-        HashMap::from([(parent.to_string(), 1.0)]),
-        "atom",
-        "sum",
-        None,
-    )
-    .expect("material");
+    let mut material = nuclide_material(parent);
     material.nuclides.insert(parent.to_string(), N0);
     material.set_temperature("294");
     material.volume = Some(1.0);
@@ -657,10 +640,7 @@ fn decay_real(
         masses: vec![1.0],
         flux_error: None,
     };
-    let steps = [TransmuteStep {
-        dt,
-        irradiation: None,
-    }];
+    let steps = [cooling_step(dt)];
     transmute_material(
         &mut material,
         &[spectrum],

@@ -15,6 +15,7 @@
 //! ENDF/B-VIII.1's `branching_covariance.arrow`, committed beside the
 //! branching rows in `tests/fixtures/endf-b8.1-branching-In115-Mo92`.
 
+use crate::common::{irradiation_step, reaction, stable_nuclide};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -32,19 +33,6 @@ const LOW: f64 = 1.0e6;
 const HIGH: f64 = 2.0e7;
 /// The two MF=40 intervals of the synthetic blocks, cut inside the group.
 const CUT: f64 = 1.0e7;
-
-fn reaction(mt: i32, energy: Vec<f64>, cross_section: Vec<f64>) -> Reaction {
-    Reaction {
-        cross_section: cross_section.into(),
-        threshold_idx: 0,
-        energy: energy.into(),
-        mt_number: mt,
-        q_value: 0.0,
-        products: vec![].into(),
-        scatter_in_cm: false,
-        redundant: false,
-    }
-}
 
 /// An LB=5 relative covariance on `grid`, upper triangle row by row.
 fn lb5(grid: Vec<f64>, upper: Vec<f64>) -> NiSubsection {
@@ -127,24 +115,6 @@ fn indium(mf33: Option<f64>) -> Material {
     m
 }
 
-fn nuclide(name: &str, reactions: Vec<ChainReaction>) -> ChainNuclide {
-    ChainNuclide {
-        name: name.to_string(),
-        half_life: None,
-        half_life_uncertainty: None,
-        decay_energy: 0.0,
-        decay_energy_uncertainty: None,
-        decay_evaluated: true,
-        excitation_energy: None,
-        level_index: None,
-        decay_energy_components: Default::default(),
-        reactions: reactions.into(),
-        decays: vec![],
-        fission_yields: None,
-        sources: Default::default(),
-    }
-}
-
 /// In115's `(n,2n)` to the ground at 1.0 with the isomer grafted at 0.0, and
 /// its `(n,n')` grafted to its isomer.
 fn chain() -> Arc<HashMap<String, ChainNuclide>> {
@@ -160,7 +130,7 @@ fn chain() -> Arc<HashMap<String, ChainNuclide>> {
     let mut map = HashMap::new();
     map.insert(
         "In115".to_string(),
-        nuclide(
+        stable_nuclide(
             "In115",
             vec![
                 edge("(n,n')", "In115_m1", 0.0),
@@ -170,7 +140,7 @@ fn chain() -> Arc<HashMap<String, ChainNuclide>> {
         ),
     );
     for name in ["In115_m1", "In114", "In114_m1"] {
-        map.insert(name.to_string(), nuclide(name, vec![]));
+        map.insert(name.to_string(), stable_nuclide(name, vec![]));
     }
     Arc::new(map)
 }
@@ -287,10 +257,7 @@ fn spectrum() -> MultigroupSpectrum {
 }
 
 fn steps() -> [TransmuteStep; 1] {
-    [TransmuteStep {
-        dt: 60.0,
-        irradiation: Some((0, 1.0e14)),
-    }]
+    [irradiation_step(60.0, 1.0e14)]
 }
 
 fn request(sources: Vec<Source>, samples: usize) -> DataUncertainty {

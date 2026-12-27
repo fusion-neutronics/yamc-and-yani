@@ -6,21 +6,15 @@
 //! puts its resolved-range uncertainty below 1.5 MeV in MF=32. Ignored unless
 //! `ENDF_TAPES` points at the libraries.
 
-use std::collections::HashMap;
+use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportDataUncertainty, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::Score;
@@ -53,20 +47,7 @@ fn reconverted(dir: &Path) -> Option<PathBuf> {
 }
 
 fn lead(dir: &Path) -> Material {
-    let mut m = Material::new(
-        HashMap::from([("Pb208".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(11.35),
-    )
-    .unwrap();
-    m.set_material_id(1);
-    m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([("Pb208".to_string(), dir.to_string_lossy().into_owned())]),
-        None,
-    )
-    .unwrap();
+    let mut m = loaded_material("Pb208", 11.35, &dir.to_string_lossy());
     m.ensure_covariance_loaded().unwrap();
     m
 }
@@ -93,17 +74,7 @@ fn tally(score: &str) -> Arc<Tally> {
 }
 
 fn run(m: Material, seed: u64, data: Option<TransportDataUncertainty>) -> Vec<Arc<Tally>> {
-    let sphere = Surface {
-        surface_id: Some(1),
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius: 15.0,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    };
+    let sphere = vacuum_sphere(1, 15.0);
     let cell = Cell::new(
         Some(1),
         Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere))),
@@ -115,12 +86,7 @@ fn run(m: Material, seed: u64, data: Option<TransportDataUncertainty>) -> Vec<Ar
         .iter()
         .map(|s| tally(s))
         .collect();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![5.0e5], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = point_neutrons(5.0e5);
     let mut model = Model::new(
         geometry,
         vec![source],

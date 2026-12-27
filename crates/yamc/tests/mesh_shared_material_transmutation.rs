@@ -13,11 +13,12 @@
 //! fixture is absent.
 #![cfg(feature = "mesh")]
 
+use crate::common::setup::{nuclide_material, read_data};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::body::{BodyGeometry, BodySpec};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::mesh::MeshGeometry;
@@ -66,21 +67,11 @@ fn chain() -> Option<yani::LoadedChain> {
 
 /// Transmutable iron with its nuclear data read.
 fn iron(path: &str) -> Material {
-    let mut m = Material::new(
-        HashMap::from([(NUCLIDE.to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(7.874),
-    )
-    .expect("material");
+    let mut m = nuclide_material(NUCLIDE, 7.874);
     m.set_material_id(MATERIAL_ID);
     m.set_temperature("294");
     m.transmutable = true;
-    m.read_nuclear_data(
-        &HashMap::from([(NUCLIDE.to_string(), path.to_string())]),
-        None,
-    )
-    .expect("read Fe56");
+    read_data(&mut m, &[(NUCLIDE, path)], &[]);
     m
 }
 
@@ -275,17 +266,14 @@ fn one_id_in_two_slots_transmutes_as_the_uncut_cube() {
 const R: f64 = 1.5;
 
 fn sphere() -> Region {
-    let sphere = Arc::new(Surface {
-        surface_id: None,
-        kind: SurfaceKind::Sphere {
-            x0: 0.5,
-            y0: 0.5,
-            z0: 0.5,
-            radius: R,
-        },
-        boundary: BoundaryType::Vacuum,
-        name: None,
-    });
+    let sphere = Arc::new(Surface::sphere(
+        0.5,
+        0.5,
+        0.5,
+        R,
+        None,
+        Some(BoundaryType::Vacuum),
+    ));
     Region::new_from_halfspace(HalfspaceType::Below(sphere))
 }
 
