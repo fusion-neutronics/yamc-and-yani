@@ -798,6 +798,7 @@ impl WasmSimulation {
             data_uncertainty: None,
             convergence: Default::default(),
             weight_window_maps: false,
+            record_surfaces: Vec::new(),
         };
 
         // Captured before the &mut borrow of `geometry` below. Photon data
