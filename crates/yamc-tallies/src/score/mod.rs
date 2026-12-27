@@ -772,14 +772,6 @@ mod tests {
     // ---- PhotonComponent ----
 
     #[test]
-    fn test_photon_component_as_u8() {
-        assert_eq!(PhotonComponent::Coherent.as_u8(), 0);
-        assert_eq!(PhotonComponent::Incoherent.as_u8(), 1);
-        assert_eq!(PhotonComponent::Photoelectric.as_u8(), 2);
-        assert_eq!(PhotonComponent::PairProduction.as_u8(), 3);
-    }
-
-    #[test]
     fn test_photon_component_name() {
         assert_eq!(PhotonComponent::Coherent.name(), "coherent-scatter");
         assert_eq!(PhotonComponent::Incoherent.name(), "incoherent-scatter");

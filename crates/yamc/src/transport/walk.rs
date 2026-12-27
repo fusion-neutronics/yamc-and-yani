@@ -213,10 +213,8 @@ impl<'w, T: Tracker> Walk<'w, T> {
     /// positron kinetic energy deposits locally (coupled neutron-photon
     /// local-deposition convention; see `handle_photon_collision`), so only
     /// banked photons are subtracted. The score can be negative (no clamping).
-    /// Routes through the unified `score_collision` dispatch with
-    /// `total_xs = 0` so the Σ_t-dependent arms (Flux, neutron heating) are
-    /// skipped; this fires regardless of `tally.estimator` so a `TrackLength`
-    /// heating tally still captures photon heating.
+    /// A track-length heating tally takes the bremsstrahlung off instead; see
+    /// [`score_photon_heat_event`].
     #[inline]
     pub(super) fn score_photon_heat(
         &mut self,

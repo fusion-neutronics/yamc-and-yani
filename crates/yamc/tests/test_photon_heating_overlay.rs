@@ -16,11 +16,12 @@
 //! KERMA contributions).
 
 use crate::common::setup::{
-    coupled_iron, point_photons, read_coupled_data, run_settings, vacuum_sphere,
+    below, box_region, centred_sphere, coupled_iron, point_neutrons, point_photons,
+    read_coupled_data, run_settings, vacuum_sphere,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
-use yamc::geo::{HalfspaceType, Region, RegionExpr};
+use yamc::geo::{BoundaryType, HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::Model;
@@ -186,4 +187,77 @@ fn material_response_matches_nuclide_sum_workaround() {
          -- a mismatch means the combined-bin sum dropped a nuclide, used the wrong \
          density, or double-counted the shared Fe photon element",
     );
+}
+
+/// A response tally scores its response material, not the cell's, in an iron
+/// ball and the void around it: Li6 (n,t) for neutrons, iron's heating and
+/// total for photons. The track-length estimator says the same under every
+/// tracking mode, and in the iron the collision estimator agrees with it.
+#[test]
+fn a_response_reads_its_own_material_under_every_estimator_and_tracking_mode() {
+    use yamc::model::TrackingMode;
+    use yamc_tallies::{filter::Filter, Estimator};
+
+    for nuclide in ["Li6", "Fe56"] {
+        let path = format!("tests/{nuclide}.arrow");
+        yamc_nuclide::Config::global().set_cross_section(nuclide, Some(&path));
+    }
+    let inner = centred_sphere(1, 5.0, BoundaryType::Transmission);
+    let outer = Arc::new(vacuum_sphere(2, 8.0));
+    let shell = box_region(&[(inner.clone(), true), (outer, false)]);
+    let cells = vec![
+        Cell::new(Some(1), below(&inner), None, Some(0)),
+        Cell::new(Some(2), shell, None, None),
+    ];
+    let iron = Arc::new(coupled_iron());
+    for (source, nuclide, scores) in [
+        (point_neutrons(2.0e6), "Li6", vec!["(n,t)"]),
+        (point_photons(1.0e6), "Fe56", vec!["heating", "total"]),
+    ] {
+        let tally = |estimator, cell| {
+            let mut tally = Tally::new();
+            tally.estimator = estimator;
+            tally.multiply_density = false;
+            tally.overlay_material = Some([(nuclide.to_string(), 0.01)].into());
+            tally.nuclides = vec![NuclideBin::Total];
+            tally.filters = vec![Filter::Cell(yamc_tallies::CellFilter::from_id(cell))];
+            tally.scores = scores.iter().map(|s| s.parse().unwrap()).collect();
+            Arc::new(tally)
+        };
+        let run = |mode| -> Vec<Vec<f64>> {
+            let geometry = Geometry::new(cells.clone(), vec![iron.clone()]).unwrap();
+            let tallies = vec![
+                tally(Estimator::TrackLength, 1),
+                tally(Estimator::TrackLength, 2),
+                tally(Estimator::Collision, 1),
+            ];
+            let mut model = Model::new(geometry, vec![source.clone()], tallies);
+            model.verbose = yamc::model::Verbose::silent();
+            model.tracking_mode = mode;
+            model.simulate_transport(&run_settings(20_000, 42)).unwrap();
+            model.tallies.iter().map(|t| t.get_mean()).collect()
+        };
+        let expected = run(TrackingMode::Surface);
+        for mode in [
+            TrackingMode::Surface,
+            TrackingMode::Woodcock,
+            TrackingMode::Hybrid,
+        ] {
+            let [iron, void, collided] = run(mode).try_into().unwrap();
+            // Few photons scatter back out of the iron, and the total rests on
+            // its rare soft fluorescence, so the void is only known to 15%.
+            for (got, expected, tolerance) in [
+                (iron, &expected[0], 0.03),
+                (void, &expected[1], 0.15),
+                (collided, &expected[0], 0.03),
+            ] {
+                for (got, expected) in got.iter().zip(expected) {
+                    assert!(
+                        *expected > 0.0 && (got / expected - 1.0).abs() < tolerance,
+                        "{nuclide} under {mode:?}: {got:.4e} vs {expected:.4e}"
+                    );
+                }
+            }
+        }
+    }
 }

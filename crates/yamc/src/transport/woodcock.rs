@@ -1,7 +1,9 @@
 //! Woodcock (delta-tracking) flight helpers: vacuum-exit distance, geometry
 //! exit clipping, and mesh track-length scoring/eligibility along flights.
 
+use super::scoring::event_at;
 use super::*;
+use yamc_tallies::tally::Track;
 
 /// Whether a tally can be scored with the TRUE track-length estimator
 /// along Woodcock flight segments, instead of the
@@ -70,25 +72,23 @@ pub(super) fn score_woodcock_mesh_track_length(
     eligible: &[bool],
     welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
 ) {
-    for (tally_idx, (tally, &is_eligible)) in tallies.iter().zip(eligible).enumerate() {
-        if !is_eligible {
-            continue;
-        }
+    let mut event = event_at(particle, None, None, None, None, None);
+    event.position = end_position;
+    let track = Track {
+        length: flight_distance,
+        start: particle.last_position,
+        direction: particle.direction,
+    };
+    for (tally_idx, (tally, _)) in tallies
+        .iter()
+        .zip(eligible)
+        .enumerate()
+        .filter(|&(_, (_, &eligible))| eligible)
+    {
         tally.score_track_length(
-            welford_worker,
-            tally_idx,
-            flight_distance,
-            particle.weight,
-            None,
-            None,
-            None,
-            particle.energy,
-            end_position,
-            particle.last_position,
-            particle.direction,
-            None,
-            particle.particle_type,
-            particle.parent_nuclide,
+            &mut |bin, value| welford_worker.add_contribution(tally_idx, bin, value),
+            &event,
+            &track,
         );
     }
 }

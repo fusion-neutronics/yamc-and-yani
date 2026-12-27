@@ -6,7 +6,61 @@
 //! cancels the estimator's inverse-total ratio; only the score response's
 //! own ratio remains. Photon analog heating carries its inherited ratio.
 
+use super::replica::{ReplicaContext, ReplicaSegment};
 use super::*;
+use yamc_tallies::tally::{ScoreEvent, Track};
+use yamc_tallies::welford::WelfordWorkerState;
+
+/// The event of `particle` where it is, in cell `cell_id` filled with `material`.
+#[inline(always)]
+pub(super) fn event_at<'a>(
+    particle: &yamc_particle::particle::Particle,
+    cell_id: Option<u32>,
+    material: Option<&'a Material>,
+    material_id: Option<u32>,
+    urr_xs: Option<&'a UrrMacroXs>,
+    photon_xs: Option<&'a yamc_materials::MacroPhotonXS>,
+) -> ScoreEvent<'a> {
+    ScoreEvent {
+        particle_type: particle.particle_type,
+        energy: particle.energy,
+        weight: particle.weight,
+        position: particle.position,
+        cell_id,
+        material,
+        material_id,
+        urr_xs,
+        photon_xs,
+        parent_nuclide: particle.parent_nuclide,
+    }
+}
+
+/// Store what `score` contributes to tally `tally_idx` in the worker's
+/// history, and the replicas' share of it where the tally has them: each
+/// score's factors at `replica`, for a particle of energy `energy`.
+#[inline(always)]
+fn score_into(
+    worker: &mut WelfordWorkerState,
+    tally_idx: usize,
+    tally: &Tally,
+    replica: Option<&ReplicaSegment>,
+    energy: f64,
+    score: impl FnOnce(&mut dyn FnMut(usize, f64)),
+) {
+    let Some(replica) = replica.filter(|_| worker.has_replicas(tally_idx)) else {
+        return score(&mut |bin, value| worker.add_contribution(tally_idx, bin, value));
+    };
+    let factors: Vec<Vec<f64>> = tally
+        .scores
+        .iter()
+        .map(|score| replica.factors_for(score, energy))
+        .collect();
+    score(&mut |bin, value| {
+        worker.add_contribution(tally_idx, bin, value);
+        let factors = &factors[tally.score_index_of_bin(bin)];
+        worker.add_replica_contribution(tally_idx, bin, value, factors);
+    });
+}
 
 /// Score a single straight-line transport segment of length `dist` into
 /// every per-history tally and the optional transmutation tally. Returns
@@ -26,8 +80,8 @@ pub(crate) fn score_track_length_segment(
     urr_macro_xs: Option<&UrrMacroXs>,
     tallies: &[&Tally],
     transmutation_tallies: Option<&TransmutationTallies>,
-    welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
-    replica: Option<&super::replica::ReplicaSegment>,
+    welford_worker: &mut WelfordWorkerState,
+    replica: Option<&ReplicaSegment>,
 ) -> [f64; 3] {
     let material_ref = cell_material.map(|m| m.as_ref());
     let end_position = [
@@ -35,56 +89,35 @@ pub(crate) fn score_track_length_segment(
         particle.position[1] + particle.direction[1] * dist,
         particle.position[2] + particle.direction[2] * dist,
     ];
+    let mut event = event_at(
+        particle,
+        cell.cell_id,
+        material_ref,
+        material_id,
+        urr_macro_xs,
+        None,
+    );
+    event.position = end_position;
+    let track = Track {
+        length: dist,
+        start: particle.position,
+        direction: particle.direction,
+    };
     for (tally_idx, tally) in tallies.iter().enumerate() {
         // Only track-length tallies score here: collision tallies at
         // collision sites, surface tallies at surface crossings.
         if tally.estimator != yamc_tallies::Estimator::TrackLength || tally.is_leakage_tally() {
             continue;
         }
-        if let Some(seg) = replica.filter(|_| welford_worker.has_replicas(tally_idx)) {
-            // Each score's replica factors for this segment: the ratio and
-            // the mean survival along it, times the score's own Σ'_x / Σ_x.
-            let factors: Vec<Vec<f64>> = tally
-                .scores
-                .iter()
-                .map(|score| seg.factors_for(score, particle.energy))
-                .collect();
-            tally.score_track_length_with(
-                &mut |bin_idx, v| {
-                    welford_worker.add_contribution(tally_idx, bin_idx, v);
-                    let score = tally.score_index_of_bin(bin_idx);
-                    welford_worker.add_replica_contribution(tally_idx, bin_idx, v, &factors[score]);
-                },
-                dist,
-                particle.weight,
-                cell.cell_id,
-                material_ref,
-                material_id,
-                particle.energy,
-                end_position,
-                particle.position,
-                particle.direction,
-                urr_macro_xs,
-                particle.particle_type,
-                particle.parent_nuclide,
-            );
-            continue;
-        }
-        tally.score_track_length(
+        // The replica factors of a segment: the ratio and the mean survival
+        // along it, times the score's own Σ'_x / Σ_x.
+        score_into(
             welford_worker,
             tally_idx,
-            dist,
-            particle.weight,
-            cell.cell_id,
-            material_ref,
-            material_id,
+            tally,
+            replica,
             particle.energy,
-            end_position,
-            particle.position,
-            particle.direction,
-            urr_macro_xs,
-            particle.particle_type,
-            particle.parent_nuclide,
+            |out| tally.score_track_length(out, &event, &track),
         );
     }
     // Transmutation reaction rates are neutron rates: a photon's track in
@@ -176,8 +209,8 @@ pub(crate) fn score_collision_event(
     urr_macro_xs: Option<&UrrMacroXs>,
     photon_macro_xs: Option<&yamc_materials::MacroPhotonXS>,
     tallies: &[&Tally],
-    welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
-    replica: Option<&super::replica::ReplicaContext>,
+    welford_worker: &mut WelfordWorkerState,
+    replica: Option<&ReplicaContext>,
     density_factor: f64,
 ) {
     // Quick pre-check: avoid the lookup if no tally needs it.
@@ -203,65 +236,27 @@ pub(crate) fn score_collision_event(
     if total_xs <= 0.0 {
         return;
     }
-    let point = replica.and_then(|context| {
-        super::replica::ReplicaSegment::at_point(context, particle, cell.material_idx)
-    });
+    let point =
+        replica.and_then(|context| ReplicaSegment::at_point(context, particle, cell.material_idx));
+    let event = event_at(
+        particle,
+        cell.cell_id,
+        Some(material),
+        material_id,
+        urr_macro_xs,
+        photon_macro_xs,
+    );
     for (tally_idx, tally) in tallies.iter().enumerate() {
         if tally.estimator != yamc_tallies::Estimator::Collision || tally.is_leakage_tally() {
             continue;
         }
-        if let Some(point) = point
-            .as_ref()
-            .filter(|_| welford_worker.has_replicas(tally_idx))
-        {
-            let factors: Vec<Vec<f64>> = tally
-                .scores
-                .iter()
-                .map(|score| point.factors_for(score, particle.energy))
-                .collect();
-            tally.score_collision_with(
-                &mut |bin_idx, value| {
-                    welford_worker.add_contribution(tally_idx, bin_idx, value);
-                    let score = tally.score_index_of_bin(bin_idx);
-                    welford_worker.add_replica_contribution(
-                        tally_idx,
-                        bin_idx,
-                        value,
-                        &factors[score],
-                    );
-                },
-                particle.weight,
-                total_xs,
-                density_factor,
-                particle.position,
-                cell.cell_id,
-                Some(material),
-                material_id,
-                urr_macro_xs,
-                photon_macro_xs,
-                particle.energy,
-                particle.particle_type,
-                particle.parent_nuclide,
-                None,
-            );
-            continue;
-        }
-        tally.score_collision(
+        score_into(
             welford_worker,
             tally_idx,
-            particle.weight,
-            total_xs,
-            density_factor,
-            particle.position,
-            cell.cell_id,
-            Some(material),
-            material_id,
-            urr_macro_xs,
-            photon_macro_xs,
+            tally,
+            point.as_ref(),
             particle.energy,
-            particle.particle_type,
-            particle.parent_nuclide,
-            None, // analog photon heat -- supplied post-photon-collision instead
+            |out| tally.score_collision(out, &event, total_xs, density_factor),
         );
     }
 }
@@ -292,12 +287,21 @@ pub(crate) fn score_photon_heat_event(
     heat_score: f64,
     bremsstrahlung_score: f64,
     tallies: &[&Tally],
-    welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
-    replica: Option<&super::replica::ReplicaContext>,
+    welford_worker: &mut WelfordWorkerState,
+    replica: Option<&ReplicaContext>,
 ) {
-    let point = replica.and_then(|context| {
-        super::replica::ReplicaSegment::at_point(context, particle, cell.material_idx)
-    });
+    let point =
+        replica.and_then(|context| ReplicaSegment::at_point(context, particle, cell.material_idx));
+    let mut event = event_at(
+        particle,
+        cell.cell_id,
+        Some(material),
+        material_id,
+        None,
+        None,
+    );
+    event.weight = incoming_weight;
+    event.energy = incoming_energy;
     for (tally_idx, tally) in tallies.iter().enumerate() {
         let heat_score = match tally.estimator {
             yamc_tallies::Estimator::Collision => heat_score,
@@ -309,59 +313,14 @@ pub(crate) fn score_photon_heat_event(
         if heat_score == 0.0 {
             continue;
         }
-        if let Some(point) = point
-            .as_ref()
-            .filter(|_| welford_worker.has_replicas(tally_idx))
-        {
-            let factors: Vec<Vec<f64>> = tally
-                .scores
-                .iter()
-                .map(|score| point.factors_for(score, incoming_energy))
-                .collect();
-            tally.score_collision_with(
-                &mut |bin_idx, value| {
-                    welford_worker.add_contribution(tally_idx, bin_idx, value);
-                    let score = tally.score_index_of_bin(bin_idx);
-                    welford_worker.add_replica_contribution(
-                        tally_idx,
-                        bin_idx,
-                        value,
-                        &factors[score],
-                    );
-                },
-                incoming_weight,
-                0.0,
-                1.0,
-                particle.position,
-                cell.cell_id,
-                Some(material),
-                material_id,
-                None,
-                None,
-                incoming_energy,
-                yamc_particle::ParticleType::Photon,
-                particle.parent_nuclide,
-                Some(heat_score),
-            );
-        } else {
-            tally.score_collision(
-                welford_worker,
-                tally_idx,
-                incoming_weight,
-                0.0,
-                1.0,
-                particle.position,
-                cell.cell_id,
-                Some(material),
-                material_id,
-                None,
-                None,
-                incoming_energy,
-                yamc_particle::ParticleType::Photon,
-                particle.parent_nuclide,
-                Some(heat_score),
-            );
-        }
+        score_into(
+            welford_worker,
+            tally_idx,
+            tally,
+            point.as_ref(),
+            incoming_energy,
+            |out| tally.score_photon_heat(out, &event, heat_score),
+        );
     }
 }
 
@@ -404,11 +363,19 @@ pub(crate) fn score_woodcock_flight_estimator(
     tallies: &[&Tally],
     tl_mesh_eligible: &[bool],
     transmutation_tallies: Option<&TransmutationTallies>,
-    welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
-    replica: Option<&super::replica::ReplicaSegment>,
+    welford_worker: &mut WelfordWorkerState,
+    replica: Option<&ReplicaSegment>,
     density_factor: f64,
 ) {
     let material_ref = cell_material.map(|m| m.as_ref());
+    let event = event_at(
+        particle,
+        cell.cell_id,
+        material_ref,
+        material_id,
+        urr_macro_xs,
+        photon_macro_xs,
+    );
     // Zipped (not indexed) so this per-delta-collision loop carries no
     // bounds check on the eligibility slice.
     for (tally_idx, (tally, &mesh_eligible)) in tallies.iter().zip(tl_mesh_eligible).enumerate() {
@@ -420,52 +387,13 @@ pub(crate) fn score_woodcock_flight_estimator(
             // full flight segment instead.
             continue;
         }
-        if let Some(point) = replica.filter(|_| welford_worker.has_replicas(tally_idx)) {
-            // Each score's replica factors at the delta collision: the
-            // particle's ratio times the score's own Σ'_x / Σ_x.
-            let factors: Vec<Vec<f64>> = tally
-                .scores
-                .iter()
-                .map(|score| point.factors_for(score, particle.energy))
-                .collect();
-            tally.score_collision_with(
-                &mut |bin_idx, v| {
-                    welford_worker.add_contribution(tally_idx, bin_idx, v);
-                    let score = tally.score_index_of_bin(bin_idx);
-                    welford_worker.add_replica_contribution(tally_idx, bin_idx, v, &factors[score]);
-                },
-                particle.weight,
-                sigma_maj,
-                density_factor,
-                particle.position,
-                cell.cell_id,
-                material_ref,
-                material_id,
-                urr_macro_xs,
-                photon_macro_xs,
-                particle.energy,
-                particle.particle_type,
-                particle.parent_nuclide,
-                None,
-            );
-            continue;
-        }
-        tally.score_collision(
+        score_into(
             welford_worker,
             tally_idx,
-            particle.weight,
-            sigma_maj,
-            density_factor,
-            particle.position,
-            cell.cell_id,
-            material_ref,
-            material_id,
-            urr_macro_xs,
-            photon_macro_xs,
+            tally,
+            replica,
             particle.energy,
-            particle.particle_type,
-            particle.parent_nuclide,
-            None,
+            |out| tally.score_collision(out, &event, sigma_maj, density_factor),
         );
     }
     // Transmutation reaction rates: the delta-tracking equivalent of a
@@ -582,7 +510,7 @@ impl SurfaceScoring {
         surface_id: Option<usize>,
         point: [f64; 3],
         tallies: &[&Tally],
-        welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
+        welford_worker: &mut WelfordWorkerState,
     ) {
         let Some(id) = surface_id else { return };
         let Some(surface) = self.surfaces.get(&id) else {
@@ -591,16 +519,14 @@ impl SurfaceScoring {
         let normal = surface.normal(point);
         let d = particle.direction;
         let mu = (d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2]).clamp(-1.0, 1.0);
+        let event = event_at(particle, None, None, None, None, None);
         for (tally_idx, tally) in tallies.iter().enumerate() {
             if tally.is_surface_tally() {
                 tally.score_surface_crossing(
-                    welford_worker,
-                    tally_idx,
+                    &mut |bin, value| welford_worker.add_contribution(tally_idx, bin, value),
+                    &event,
                     id,
                     mu,
-                    particle.weight,
-                    particle.energy,
-                    particle.particle_type,
                 );
             }
         }
@@ -617,36 +543,26 @@ pub(crate) fn score_leak(
     geometry: &GeometryKind,
     cell_index: usize,
     tallies: &[&Tally],
-    welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
-    replica: Option<&super::replica::ReplicaContext>,
+    welford_worker: &mut WelfordWorkerState,
+    replica: Option<&ReplicaContext>,
 ) {
     let cell = &geometry.cells()[cell_index];
     let material_id = geometry
         .material_for(cell)
         .and_then(|m| m.get_material_id());
-    let point = replica.and_then(|context| {
-        super::replica::ReplicaSegment::at_point(context, particle, cell.material_idx)
-    });
+    let point =
+        replica.and_then(|context| ReplicaSegment::at_point(context, particle, cell.material_idx));
+    let event = event_at(particle, cell.cell_id, None, material_id, None, None);
     for (tally_idx, tally) in tallies.iter().enumerate() {
-        if !tally.is_leakage_tally() {
-            continue;
+        if tally.is_leakage_tally() {
+            score_into(
+                welford_worker,
+                tally_idx,
+                tally,
+                point.as_ref(),
+                particle.energy,
+                |out| tally.score_leakage(out, &event),
+            );
         }
-        let factors = point
-            .as_ref()
-            .filter(|_| welford_worker.has_replicas(tally_idx))
-            .map(|p| p.factors_for(&tally.scores[0], particle.energy));
-        tally.score_leakage(
-            &mut |bin, value| {
-                welford_worker.add_contribution(tally_idx, bin, value);
-                if let Some(factors) = &factors {
-                    welford_worker.add_replica_contribution(tally_idx, bin, value, factors);
-                }
-            },
-            particle.weight,
-            particle.energy,
-            particle.particle_type,
-            cell.cell_id,
-            material_id,
-        );
     }
 }

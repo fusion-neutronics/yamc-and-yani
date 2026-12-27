@@ -1,7 +1,7 @@
 //! A collision-estimator photon heating score must apply an energy function
 //! as a WEIGHT, not merely as a gate.
 //!
-//! If the analog photon-heat arm of `score_collision` returned the deposited eV
+//! If the analog photon-heat arm of `score_photon_heat` returned the deposited eV
 //! straight through, an `EnergyFunctionFilter` on such a tally would drop
 //! out-of-range collisions (the gate) but never scale the ones it keeps (the
 //! weight). The track-length arm applies both, so the same tally would answer
@@ -12,13 +12,14 @@
 //! value, and `f(E)`, the user's response function, which applies to every
 //! score.
 //!
-//! These tests drive `score_collision` directly. `total_xs = 0` with a
+//! These tests drive `score_photon_heat` directly. `total_xs = 0` with a
 //! `photon_heat_score_ev` is exactly how `transport/mod.rs:720` dispatches the
 //! analog deposit, so this is the real arm rather than a stand-in.
 
 use yamc_particle::ParticleType;
 use yamc_tallies::filter::energy_function::EnergyFunctionFilter;
 use yamc_tallies::filter::Filter;
+use yamc_tallies::tally::ScoreEvent;
 use yamc_tallies::welford::WelfordWorkerState;
 use yamc_tallies::{Estimator, Tally};
 
@@ -60,22 +61,22 @@ fn heating_tally(filters: Vec<Filter>) -> Tally {
 /// summing it gives the score for this single event.
 fn score_analog_heat(tally: &Tally, energy: f64) -> f64 {
     let mut worker = WelfordWorkerState::new(&[tally.num_bins()]);
-    tally.score_collision(
-        &mut worker,
-        0,
-        1.0, // particle weight
-        0.0, // total_xs = 0, exactly how the analog deposit is dispatched
-        1.0, // density factor
-        [0.0, 0.0, 0.0],
-        None, // no cell filter
-        None, // no material
-        None,
-        None, // no URR
-        None, // no photon XS
+    let event = ScoreEvent {
+        particle_type: ParticleType::Photon,
         energy,
-        ParticleType::Photon,
-        None,
-        Some(DEPOSIT_EV),
+        weight: 1.0,
+        position: [0.0, 0.0, 0.0],
+        cell_id: None,
+        material: None,
+        material_id: None,
+        urr_xs: None,
+        photon_xs: None,
+        parent_nuclide: None,
+    };
+    tally.score_photon_heat(
+        &mut |bin, value| worker.add_contribution(0, bin, value),
+        &event,
+        DEPOSIT_EV,
     );
     worker.tallies[0].scratch_map.values().sum()
 }

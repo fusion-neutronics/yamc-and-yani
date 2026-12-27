@@ -185,16 +185,6 @@ pub enum PhotonComponent {
 }
 
 impl PhotonComponent {
-    /// Cache-index tag (matches the fast-path `component` byte).
-    pub fn as_u8(self) -> u8 {
-        match self {
-            Self::Coherent => 0,
-            Self::Incoherent => 1,
-            Self::Photoelectric => 2,
-            Self::PairProduction => 3,
-        }
-    }
-
     pub fn name(self) -> &'static str {
         match self {
             Self::Coherent => "coherent-scatter",

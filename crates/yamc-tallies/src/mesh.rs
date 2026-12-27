@@ -473,7 +473,7 @@ struct MeshDistance {
 /// Yields one [`MeshCrossing`] per voxel intersected by the segment
 /// `r0 → r0 + direction * total_length`. The DDA state machine is identical
 /// to the original `bins_crossed` implementation, but no `Vec` is allocated:
-/// the per-event hot path in `score_track_length_slow_with` consumes this
+/// the per-event hot path in `score_track_length` consumes this
 /// directly and pays nothing to the global allocator.
 pub struct BinsCrossedIter<'a> {
     mesh: &'a RegularRectangularMesh,
