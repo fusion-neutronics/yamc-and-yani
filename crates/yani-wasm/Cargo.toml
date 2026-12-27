@@ -16,16 +16,10 @@ crate-type = ["cdylib", "rlib"]
 yani = { path = "../yani" }
 # `download` must stay off: it pulls reqwest, which does not work on wasm32.
 # The host fetches bytes in JS and hands them to `add_*`.
-yani-transmute = { path = "../yani-transmute", default-features = false, features = [
-  "arrow",
-] }
+yani-transmute = { path = "../yani-transmute" }
 yani-decay = { path = "../yani-decay" }
-yamc-materials = { path = "../yamc-materials", default-features = false, features = [
-  "arrow",
-] }
-yamc-nuclide = { path = "../yamc-nuclide", default-features = false, features = [
-  "arrow",
-] }
+yamc-materials = { path = "../yamc-materials" }
+yamc-nuclide = { path = "../yamc-nuclide" }
 yamc-units = { path = "../yamc-units" }
 serde_json = "1.0"
 wasm-bindgen = "0.2"

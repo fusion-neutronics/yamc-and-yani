@@ -41,9 +41,7 @@ pub use secondary::{sampling, secondary_correlated, secondary_kalbach, secondary
 pub mod storage;
 pub use storage::{in_memory_storage, nuclide_loader, url_cache};
 
-#[cfg(feature = "arrow")]
 pub mod arrow;
-#[cfg(feature = "arrow")]
 pub use arrow::{arrow_helpers, nuclide_arrow};
 pub mod thermal_scattering;
 

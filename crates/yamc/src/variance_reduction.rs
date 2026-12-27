@@ -2538,15 +2538,12 @@ pub type Generation = (crate::model::DeGVRReport, usize);
 
 /// The schema metadata key holding everything about saved windows but their
 /// bounds, as JSON.
-#[cfg(feature = "arrow")]
 const SAVED_WINDOWS_KEY: &str = "yamc.weight_windows";
 
 /// The Arrow column holding the generation's per-bin window relative errors.
-#[cfg(feature = "arrow")]
 const WINDOW_ERROR_COLUMN: &str = "window_relative_error";
 
 /// Everything about saved windows but their bounds.
-#[cfg(feature = "arrow")]
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedWindows {
     mesh: RegularRectangularMesh,
@@ -2569,7 +2566,6 @@ struct SavedWindows {
 /// The Arrow columns holding direction-dependent windows' lobes (see
 /// [`WeightWindowBounds::direction_lobes`]): a bin without one has a
 /// concentration of 0.
-#[cfg(feature = "arrow")]
 const LOBE_COLUMNS: [&str; 6] = [
     "lobe_mean_x",
     "lobe_mean_y",
@@ -2579,7 +2575,6 @@ const LOBE_COLUMNS: [&str; 6] = [
     "lobe_share",
 ];
 
-#[cfg(feature = "arrow")]
 impl WeightWindowBounds {
     /// The windows, and how they were made, as an Arrow IPC file: one row per
     /// `(group, voxel)` with its `lower_bound` and `upper_bound`, in the
@@ -3905,7 +3900,6 @@ mod tests {
 
     /// Windows saved with lobes but no share are refused, naming the missing
     /// column, not read with lobes it would have to make up.
-    #[cfg(feature = "arrow")]
     #[test]
     fn lobes_saved_without_a_share_are_refused() {
         use arrow_array::RecordBatch;

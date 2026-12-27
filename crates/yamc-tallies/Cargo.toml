@@ -11,31 +11,22 @@ name = "yamc_tallies"
 path = "src/lib.rs"
 
 [dependencies]
-arrow-array = { version = "60", optional = true }
-arrow-ipc = { version = "60", optional = true }
-arrow-schema = { version = "60", optional = true }
+arrow-array = "60"
+arrow-ipc = "60"
+arrow-schema = "60"
 rustc-hash = "2"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 smallvec = "1"
 statrs = { version = "0.18", default-features = false }
-yamc-element = { path = "../yamc-element", default-features = false }
-yamc-materials = { path = "../yamc-materials", default-features = false }
-yamc-nuclide = { path = "../yamc-nuclide", default-features = false }
+yamc-element = { path = "../yamc-element" }
+yamc-materials = { path = "../yamc-materials" }
+yamc-nuclide = { path = "../yamc-nuclide" }
 yamc-units = { path = "../yamc-units" }
 yamc-particle = { path = "../yamc-particle" }
-yamt = { path = "../yamt", optional = true, features = ["arrow"] }
+yamt = { path = "../yamt", optional = true }
 
 [features]
-default = ["arrow"]
-arrow = [
-    "dep:arrow-array",
-    "dep:arrow-ipc",
-    "dep:arrow-schema",
-    "yamc-nuclide/arrow",
-    "yamc-element/arrow",
-    "yamc-materials/arrow",
-]
 mesh = ["dep:yamt"]
 # All three variance-accumulation methods (per-batch sum/sum_sq, online
 # Welford at batch boundaries, per-history Welford with per-worker

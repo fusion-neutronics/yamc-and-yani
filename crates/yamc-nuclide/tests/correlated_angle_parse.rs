@@ -9,7 +9,6 @@
 //!
 //! Uses cached ENDF/B-VIII.1 U238 (correlated MT5); self-skips when absent, so
 //! it is inert without the data.
-#![cfg(feature = "arrow")]
 
 use yamc_nuclide::arrow::nuclide_arrow::read_nuclide_from_arrow;
 use yamc_nuclide::reaction_product::AngleEnergyDistribution;

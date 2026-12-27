@@ -17,9 +17,8 @@ path = "src/lib.rs"
 [dependencies]
 endf = { path = "../endf" }
 # For `storage::fetch::download_file`, the size- and sha256-checked download
-# the published releases also stream through. Default features stay on: its
-# download path does not compile without the arrow reader, and the gates that
-# read each converted file back will need that reader anyway.
+# the published releases also stream through, and the reader the gates take
+# each converted file back with.
 yamc-nuclide = { path = "../yamc-nuclide", features = ["download-tls"] }
 # The home folder, for the OS Downloads folder (see src/os_downloads.rs).
 etcetera = "0.11"
@@ -39,7 +38,7 @@ yamc-convert = { path = "../yamc-convert" }
 yani-convert = { path = "../yani-convert" }
 yani = { path = "../yani" }
 # The photon reader, for the gate and photon/index.json.
-yamc-element = { path = "../yamc-element", features = ["arrow"] }
+yamc-element = { path = "../yamc-element" }
 # The reactions subsection's parents, which the branching is scoped to, and
 # decoding every chain table in the gate.
 arrow-ipc = { version = "60", features = ["lz4"] }

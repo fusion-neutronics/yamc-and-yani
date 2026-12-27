@@ -41,10 +41,10 @@ rand = "0.10"
 serde = "1.0"
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 
-yamc-element = { path = "../yamc-element", features = ["download", "arrow"] }
+yamc-element = { path = "../yamc-element", features = ["download"] }
 endf = { path = "../endf" }
-yamc-nuclide = { path = "../yamc-nuclide", features = ["download", "arrow"] }
-yamc-materials = { path = "../yamc-materials", features = ["download", "arrow"] }
+yamc-nuclide = { path = "../yamc-nuclide", features = ["download"] }
+yamc-materials = { path = "../yamc-materials", features = ["download"] }
 # The energy/spatial/angular distribution types the irradiation schedule's
 # spectrum is expressed in. This is the one crate outside the transmutation
 # closure proper that the bindings need; it brings `yamc-particle` (229 lines
@@ -54,7 +54,7 @@ yamc-particle = { path = "../yamc-particle" }
 yani = { path = "../yani" }
 # The `converter` stamp every converted folder records (`BuildIdentity`).
 nuclear-data-schema = { path = "../nuclear-data-schema" }
-yani-transmute = { path = "../yani-transmute", features = ["arrow", "download"] }
+yani-transmute = { path = "../yani-transmute", features = ["download"] }
 yani-decay = { path = "../yani-decay" }
 yamc-units = { path = "../yamc-units" }
 # Clearance indexes for Material. Only here, not in yani-decay, so the wasm

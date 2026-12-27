@@ -1612,14 +1612,13 @@ mod tests {
     }
 
     /// Build a single-score flux tally with the requested estimator and no
-    /// filters. After `update_cache`, such a tally has exactly one bin
+    /// filters. Such a tally has exactly one bin
     /// (bin 0) and scores `weight * track_length` (track-length) or
     /// `weight / Sigma_t` (collision) into it.
     fn flux_tally(estimator: Estimator) -> Tally {
         let mut t = Tally::new();
         t.scores = vec![Score::Flux(FluxScore)];
         t.estimator = estimator;
-        t.update_cache();
         t
     }
 
@@ -1993,7 +1992,6 @@ mod tests {
         t.estimator = estimator;
         t.filters = vec![yamc_tallies::filter::Filter::Mesh(MeshFilter::new(mesh))];
         t.filters.extend(extra_filters);
-        t.update_cache();
         t
     }
 
@@ -2027,7 +2025,6 @@ mod tests {
         rxrate.scores = vec![Score::ReactionRate(ReactionRateScore::from_mt(Mt::new(
             105,
         )))];
-        rxrate.update_cache();
         assert!(!woodcock_mesh_track_length_eligible(&rxrate));
     }
 

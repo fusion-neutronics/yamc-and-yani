@@ -24,7 +24,6 @@
 //! Note the rewrite deliberately leaves row 3 of `corr_eout_data` (the f64 copy
 //! of the same codes) alone, so the two disagree in a way no real file does.
 //! That is the lever: the reader is supposed to read the int32 column.
-#![cfg(feature = "arrow")]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

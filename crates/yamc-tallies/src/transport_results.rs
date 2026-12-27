@@ -381,7 +381,6 @@ impl TransportResults {
 
     /// Write the results to an Arrow IPC file at `path`. See
     /// [`crate::arrow_io`] for the on-disk format.
-    #[cfg(feature = "arrow")]
     pub fn to_arrow(&self, path: &std::path::Path) -> Result<(), String> {
         crate::arrow_io::write_transport_results_arrow(self, path)
     }
@@ -390,20 +389,17 @@ impl TransportResults {
     ///
     /// The reconstructed tallies carry only name and id (scores/filters are
     /// not yet roundtripped -- see `arrow_io` module docs).
-    #[cfg(feature = "arrow")]
     pub fn from_arrow(path: &std::path::Path) -> Result<Self, String> {
         crate::arrow_io::read_transport_results_arrow(path)
     }
 
     /// The bytes of the Arrow IPC file [`Self::to_arrow`] writes.
-    #[cfg(feature = "arrow")]
     pub fn to_arrow_bytes(&self) -> Result<Vec<u8>, String> {
         crate::arrow_io::transport_results_arrow_bytes(self)
     }
 
     /// A `TransportResults` back from the bytes [`Self::to_arrow_bytes`]
     /// returned.
-    #[cfg(feature = "arrow")]
     pub fn from_arrow_bytes(bytes: &[u8]) -> Result<Self, String> {
         crate::arrow_io::transport_results_from_arrow_bytes(bytes)
     }

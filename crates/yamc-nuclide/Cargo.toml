@@ -24,17 +24,15 @@ nuclear-data-schema = { path = "../nuclear-data-schema" }
 # linker strips it, as it does those two in a build that never calls them:
 # +9.8 KB (+0.24%) in the wasm build.
 endf = { path = "../endf" }
-# Not optional, unlike the rest of the Arrow stack: `F64Buffer` is the type of
-# every large numeric field on Nuclide/Reaction/FastXSGrid, so it has to exist in
-# a build with no reader at all. arrow-buffer is a leaf crate (bytes, half, num)
-# and arrow-array already pulls it in at the same version.
+# `F64Buffer`, the type of every large numeric field on
+# Nuclide/Reaction/FastXSGrid.
 arrow-buffer = "60"
-arrow-array = { version = "60", optional = true }
+arrow-array = "60"
 # lz4 feature decodes the option-D IPC-lz4 sections (pure-Rust lz4_flex, keeps
 # the download build C-free). arrow-select concats the batch-per-MT
 # reactions.arrow back into one batch on read.
-arrow-ipc = { version = "60", optional = true, features = ["lz4"] }
-arrow-select = { version = "60", optional = true }
+arrow-ipc = { version = "60", features = ["lz4"] }
+arrow-select = "60"
 # Pure-Rust rustls crypto provider for the `download-tls` (HTTPS) build. No C
 # toolchain required, unlike ring. graviola supports x86_64 + aarch64 only (it
 # emits a hard `compile_error!` on other targets); on POWER9 / RISC-V / other
@@ -61,8 +59,6 @@ getrandom_v04 = { package = "getrandom", version = "0.4", features = ["wasm_js"]
 reqwest = { version = "0.12", default-features = false, features = ["blocking"], optional = true }
 
 [features]
-default = ["arrow"]
-arrow = ["dep:arrow-array", "dep:arrow-ipc", "dep:arrow-select"]
 download = ["dep:reqwest"]
 # HTTPS download support (default in wheels/dev). Adds the pure-Rust graviola
 # rustls provider and reqwest's provider-less rustls+webpki-roots stack. Without

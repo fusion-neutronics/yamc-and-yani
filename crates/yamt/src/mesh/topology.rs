@@ -430,7 +430,7 @@ pub fn build_tet_aabbs(tetrahedra: &[[VertexId; 4]], vertices: &[[f64; 3]]) -> V
 
 // ----------------------------- Tests -----------------------------
 
-#[cfg(all(test, feature = "arrow"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

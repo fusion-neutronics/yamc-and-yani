@@ -16,14 +16,12 @@ path = "src/lib.rs"
 rand = "0.10"
 serde = { version = "1.0", features = ["derive", "rc"] }
 smallvec = "1"
-yamc-element = { path = "../yamc-element", default-features = false }
-yamc-nuclide = { path = "../yamc-nuclide", default-features = false }
+yamc-element = { path = "../yamc-element" }
+yamc-nuclide = { path = "../yamc-nuclide" }
 yamc-rng = { path = "../yamc-rng" }
 yamc-units = { path = "../yamc-units" }
 
 [features]
-default = ["arrow"]
-arrow = ["yamc-nuclide/arrow", "yamc-element/arrow"]
 download = ["yamc-nuclide/download", "yamc-element/download"]
 download-tls = ["download", "yamc-nuclide/download-tls", "yamc-element/download-tls"]
 # Debug tracing flag shared with the yamc crate. yamc's `debug_collision`

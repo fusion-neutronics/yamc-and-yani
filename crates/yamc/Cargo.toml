@@ -34,9 +34,9 @@ serde = { version = "1.0", features = ["derive", "rc"] }
 # surface's mode coefficient, one ulp off, so a loaded model would not be the
 # saved one. It costs some speed in parsing floats, nothing in writing them.
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
-arrow-array = { version = "60", optional = true }
-arrow-ipc = { version = "60", optional = true }
-arrow-schema = { version = "60", optional = true }
+arrow-array = "60"
+arrow-ipc = "60"
+arrow-schema = "60"
 sha2 = "0.10"
 wasm-bindgen = { version = "0.2", optional = true }
 js-sys = { version = "0.3", optional = true }
@@ -54,26 +54,26 @@ nuclear-data-schema = { path = "../nuclear-data-schema", optional = true }
 getrandom = { version = "0.3", features = ["wasm_js"] }
 getrandom_v04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 mpi = { version = "0.8", optional = true }
-yamt = { path = "../yamt", optional = true, features = ["arrow"] }
+yamt = { path = "../yamt", optional = true }
 yani = { path = "../yani" }
-yani-transmute = { path = "../yani-transmute", default-features = false }
+yani-transmute = { path = "../yani-transmute" }
 yani-decay = { path = "../yani-decay" }
 yamc-geo = { path = "../yamc-geo" }
 # Only pulled in when the `wasm` feature is on -- adds the viewer
 # templating (~30 KB of strings) to the wasm binary for
 # WasmSimulation.plotHtml(). Native builds skip it entirely.
 yamc-plot = { path = "../yamc-plot", optional = true }
-yamc-nuclide = { path = "../yamc-nuclide", default-features = false }
+yamc-nuclide = { path = "../yamc-nuclide" }
 # The ENDF sum rules, for rebuilding the redundant rows of a perturbed nuclide
 # from its partials (`xs_perturbation`).
 endf = { path = "../endf" }
-yamc-element = { path = "../yamc-element", default-features = false }
-yamc-materials = { path = "../yamc-materials", default-features = false }
+yamc-element = { path = "../yamc-element" }
+yamc-materials = { path = "../yamc-materials" }
 yamc-particle = { path = "../yamc-particle" }
 yamc-physics = { path = "../yamc-physics" }
 yamc-rng = { path = "../yamc-rng" }
 yamc-source = { path = "../yamc-source" }
-yamc-tallies = { path = "../yamc-tallies", default-features = false }
+yamc-tallies = { path = "../yamc-tallies" }
 yamc-gpu = { path = "../yamc-gpu", optional = true }
 
 [dev-dependencies]
@@ -111,7 +111,7 @@ name = "mesh_shared_material_memory"
 required-features = ["mesh"]
 
 [features]
-default = ["arrow", "activation"]
+default = ["activation"]
 # Runs that carry a shutdown dose, a transmutation tally or nuclear-data replicas.
 # The engine `Model.to_html()` embeds never asks for one and is built without
 # it, which leaves their solvers and covariance code out of every exported page.
@@ -126,7 +126,6 @@ debug_timing = []
 debug_diagnostics = ["yamc-physics/debug_diagnostics"]
 download = ["yamc-nuclide/download", "yamc-element/download", "yamc-materials/download", "yani-transmute/download"]
 download-tls = ["download", "yamc-nuclide/download-tls", "yamc-element/download-tls", "yamc-materials/download-tls", "yani-transmute/download-tls"]
-arrow = ["dep:arrow-array", "dep:arrow-ipc", "dep:arrow-schema", "yamc-nuclide/arrow", "yamc-element/arrow", "yamc-materials/arrow", "yamc-physics/arrow", "yamc-tallies/arrow", "yani-transmute/arrow"]
 mpi = ["dep:mpi"]
 wasm = [
     "dep:wasm-bindgen",

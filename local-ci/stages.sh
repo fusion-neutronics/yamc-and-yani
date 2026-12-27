@@ -49,7 +49,7 @@ stage_rust() {
     step cross checks
     cargo check --workspace --target aarch64-unknown-linux-gnu
     for t in powerpc64le-unknown-linux-gnu riscv64gc-unknown-linux-gnu; do
-        cargo check -p yamc --no-default-features --features arrow,download --target "$t"
+        cargo check -p yamc --no-default-features --features download --target "$t"
     done
     deactivate
 }
