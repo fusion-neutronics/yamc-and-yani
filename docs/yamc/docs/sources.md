@@ -106,8 +106,8 @@ almost none of them, and the second then reads low with an error bar that does
 not show it. Record under weight windows in that case. On a tokamak with a 3 m
 concrete shield, 10 million histories without windows caught 3 of the fast
 neutrons heading for the detector and gave a neutron dose far too low; 4 million
-under windows caught 7 million and matched the unsplit run within 2 %, about
-its standard error.
+under windows caught 7 million, and two such runs came within 0.2 % and 3 % of
+the unsplit dose, each with a standard error of 2 %.
 
 Weight windows work in both runs. Windows made for the whole problem serve both
 halves, and are the better choice when they can be made: behind 40 cm of iron
