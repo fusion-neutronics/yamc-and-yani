@@ -106,17 +106,34 @@ def test_split_shield_matches_the_whole_one_with_windows():
     assert second["detector neutron"].relative_error[0] < 0.05
 
 
+def _merit(result, name):
+    """``1 / (relative_error**2 * collisions)`` of a run that counted them."""
+    return 1 / (result[name].relative_error[0] ** 2 * result.weight_window_stats["checks"])
+
+
 def test_windows_can_be_generated_from_a_surface_source():
-    model, split = _slab(15, 15)
-    first = model().simulate_transport(total_particles=40_000, seed=2, record_surfaces=split)
-    source = first.surface_source
-    windows = model(source).generate_weight_windows(total_particles=60_000, seed=5)
-    plain = model(source).simulate_transport(seed=3)
-    windowed = model(source, windows).simulate_transport(seed=4)
+    """Over four generation seeds the gain in collisions was 1.7 to 3.7, and
+    3.7 with this one."""
+    model, split = _slab(5, 35)
+    source = (
+        model().simulate_transport(200_000, seed=2, record_surfaces=split).surface_source
+    )
+    everywhere = yamc.RegularRectangularMesh(
+        lower_left=[-1e3] * 3, upper_right=[1e3] * 3, shape=[1, 1, 1]
+    )
+    # Windows no weight ever leaves: an analog run that counts its collisions.
+    idle = [
+        yamc.WeightWindowBounds(mesh=everywhere, lower_bounds=[1e-30], upper_bounds=[1e30], particle=p)
+        for p in ("neutron", "photon")
+    ]
+    windows = model(source).generate_weight_windows(total_particles=20_000, seed=1)
+    plain, windowed = (
+        model(source, w).simulate_transport(seed=s, weight_window_maps=True)
+        for w, s in ((idle, 3), (windows, 4))
+    )
     name = "detector photon"
-    # The same recorded histories: only the second run's noise differs.
-    assert _apart(plain, windowed)[name] == pytest.approx(0, abs=4)
-    assert windowed[name].relative_error[0] < plain[name].relative_error[0]
+    assert abs(_apart(plain, windowed)[name]) < 4
+    assert _merit(windowed, name) > 1.2 * _merit(plain, name)
 
 
 def test_errors_hold_the_first_runs_noise():

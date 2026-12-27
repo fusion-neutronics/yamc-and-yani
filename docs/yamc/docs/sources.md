@@ -100,8 +100,10 @@ sooner.
 weight. It lowers the noise the second run adds, not the first run's. When more
 replays no longer lower the error, record more source particles.
 
-Weight windows work in both runs, and windows made for the whole problem serve
-both halves. ``source.moved(rotation, translation)`` carries the particles into
+Weight windows work in both runs. Windows made for the whole problem serve both
+halves, and are the better choice when they can be made: behind 40 cm of iron
+split at 5 cm they made the second run about 5 times more efficient, against
+about 3 times for windows generated from the recording. ``source.moved(rotation, translation)`` carries the particles into
 a second model built in another frame, and ``source.to_dict()`` gives them as
 columns. Recording needs a CSG surface that particles can cross (not a vacuum,
 reflective or periodic one) and ``tracking_mode="surface"``; both runs are CPU
