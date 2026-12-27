@@ -980,6 +980,12 @@ pub fn is_absorption_mt(mt: i32) -> bool {
     ) || (600..850).contains(&mt)
 }
 
+/// The total that MT 600 to 849 are levels of: MT 103 to 107, for an outgoing
+/// p, d, t, He3 or alpha.
+fn level_total(mt: i32) -> Option<i32> {
+    (600..850).contains(&mt).then(|| 103 + (mt - 600) / 50)
+}
+
 /// Enum to represent either an MT number or reaction name for flexible reaction identification
 #[derive(Debug, Clone)]
 pub enum ReactionIdentifier {
