@@ -80,7 +80,7 @@ pub(super) fn charge_fission_progeny(
 /// fallback scan for evaluations whose sampled reaction carries no neutron
 /// data, e.g. MT 18 for U234/U236/U240), and sample the outgoing neutrons.
 /// Extracted verbatim from the analog `ReactionType::Fission` arm of
-/// [`handle_neutron_collision`] so survival biasing can reuse it.
+/// `Walk::neutron_collision` so survival biasing can reuse it.
 ///
 /// `nu_scale` scales the expected neutron count: 1.0 for an analog fission
 /// event; survival biasing passes `sigma_f / sigma_t` so that banking the
