@@ -650,9 +650,9 @@ pub fn run_multi_cell_transport(
     ];
     let lost_f64_h = client.create_from_slice(bytemuck::cast_slice(&lost_records_z));
 
-    let out_alive_h = client.empty(std::mem::size_of_val(&inputs.seeds));
-    let out_steps_h = client.empty(std::mem::size_of_val(&inputs.seeds));
-    let out_e_h = client.empty(std::mem::size_of_val(&inputs.energies));
+    let out_alive_h = client.empty(n * std::mem::size_of::<u32>());
+    let out_steps_h = client.empty(n * std::mem::size_of::<u32>());
+    let out_e_h = client.empty(n * std::mem::size_of::<f64>());
     let total_out_len = tallies.total_out_len() as usize;
     // Tally-variance buffers. `PerHistory` doubles `tally_out` (2nd half =
     // sum_sq); `PerSource` writes the per-source `src_acc` instead, so
