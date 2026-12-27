@@ -1385,12 +1385,12 @@ pub(crate) fn multi_cell_transport_kernel(
     // This dispatch's slice of the launch, `[start, end)` histories (see
     // `crate::common::dispatch_slices`).
     launch_range: &[u32],
-    energies_in: &[f64],
-    positions_in: &[f64],
-    directions_in: &[f64],
+    energies: &[f64],
+    positions: &[f64],
+    directions: &[f64],
     // Per-particle starting weight: 1.0 for a source neutron, the banked
     // weight for a relaunched bank record.
-    weights_in: &[f64],
+    weights: &[f64],
     cell_aabbs: &[f64],
     cell_to_material: &[u32],
     bvh_aabbs: &[f64],
@@ -2293,13 +2293,13 @@ pub(crate) fn multi_cell_transport_kernel(
 
     // Per-particle state in registers.
     let i3 = pos * 3;
-    let mut energy = energies_in[pos];
-    let mut px = positions_in[i3];
-    let mut py = positions_in[i3 + 1];
-    let mut pz = positions_in[i3 + 2];
-    let mut dx = directions_in[i3];
-    let mut dy = directions_in[i3 + 1];
-    let mut dz = directions_in[i3 + 2];
+    let mut energy = energies[pos];
+    let mut px = positions[i3];
+    let mut py = positions[i3 + 1];
+    let mut pz = positions[i3 + 2];
+    let mut dx = directions[i3];
+    let mut dy = directions[i3 + 1];
+    let mut dz = directions[i3 + 2];
     // Seed of the walk this thread is currently transporting: the source
     // particle's to begin with, then each popped (n,xn) secondary's own
     // identity-derived seed. It is the parent half of the key
@@ -2321,8 +2321,8 @@ pub(crate) fn multi_cell_transport_kernel(
     // literal-initialised f64 local is comptime in cubecl and cannot take a
     // runtime assignment; both are overwritten before first use, since
     // `urr_held == 0` forces the initial draw.
-    let mut urr_base = energies_in[pos];
-    let mut urr_energy = energies_in[pos];
+    let mut urr_base = energies[pos];
+    let mut urr_energy = energies[pos];
     let mut urr_held = 0u32;
 
     // alive: 1 = transporting, 0 = absorbed or escaped.
@@ -2337,7 +2337,7 @@ pub(crate) fn multi_cell_transport_kernel(
     // absorption tallies are scaled by `weight` so the expected
     // contribution matches `yield` independent neutrons (yamc's CPU
     // side clones the primary; this is the variance-reduction form).
-    let mut weight = weights_in[pos];
+    let mut weight = weights[pos];
 
     // `angle_interp` is currently unused in the kernel, which
     // approximates every (mu, cdf) bracket as piecewise-linear in
