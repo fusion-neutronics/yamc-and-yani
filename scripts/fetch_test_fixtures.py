@@ -118,6 +118,7 @@ NEUTRON_SECTIONS = [
 COVARIANCE_SECTIONS = {
     "Fe56": [("covariance.arrow", True)],
     "Li6": [("covariance.arrow", True)],
+    "Li7": [("covariance.arrow", True)],
     # The resonance parameters are what a replica draws W184's resolved range
     # from, and the rerun it is checked against reads the angular covariance.
     "W184": [
