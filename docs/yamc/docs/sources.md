@@ -100,6 +100,15 @@ sooner.
 weight. It lowers the noise the second run adds, not the first run's. When more
 replays no longer lower the error, record more source particles.
 
+The second run can only start what the first one caught. When a few rare
+particles carry most of the answer, a first run without weight windows may catch
+almost none of them, and the second then reads low with an error bar that does
+not show it. Record under weight windows in that case. On a tokamak with a 3 m
+concrete shield, 10 million histories without windows caught 3 of the fast
+neutrons heading for the detector and gave a neutron dose far too low; 4 million
+under windows caught 7 million and matched the unsplit run within 2 %, about
+its standard error.
+
 Weight windows work in both runs. Windows made for the whole problem serve both
 halves, and are the better choice when they can be made: behind 40 cm of iron
 split at 5 cm they made the second run about 5 times more efficient, against
