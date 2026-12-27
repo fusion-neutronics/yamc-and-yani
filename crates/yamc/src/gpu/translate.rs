@@ -14,7 +14,7 @@ use yamc_gpu::neutron::nuclide_select_inputs::{
     NuclideSelectInputs, NUC_PARTIAL_ABSORPTION, NUC_PARTIAL_COLS, NUC_PARTIAL_ELASTIC,
     NUC_PARTIAL_FISSION, NUC_PARTIAL_INELASTIC, NUC_YIELD_BETA, NUC_YIELD_COLS, NUC_YIELD_NU_BAR,
 };
-use yamc_gpu::neutron::transport_inputs::TransportInputs;
+use yamc_gpu::neutron::transport_inputs::{AngleInputs, GeometryInputs, TransportInputs};
 use yamc_gpu::neutron::xs::{
     extract_fission_chi_per_nuclide, extract_material_xs, extract_per_nuclide_elastic_angle,
     extract_per_nuclide_inelastic, extract_per_nuclide_macro_total_xs, union_energy_grid,
@@ -216,130 +216,16 @@ pub fn translate_for_gpu(
         positions,
         directions,
         weights,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
-        surface_params,
-        surface_boundaries,
-        region_program,
-        log_energy_grid: translated.log_energy_grid,
-        coarse_log_energy_grid: translated.coarse_log_energy_grid,
-        coarse_meta: translated.coarse_meta,
-        fine_log_energy_grid: translated.fine_log_energy_grid,
-        fine_meta: translated.fine_meta,
-        xs_elastic_per_material: translated.xs_elastic_per_material,
-        xs_absorption_per_material: translated.xs_absorption_per_material,
-        xs_inelastic_per_material: translated.xs_inelastic_per_material,
-        xs_inelastic_per_mt_sparse: translated.xs_inelastic_per_mt_sparse,
-        permt_meta: translated.permt_meta,
-        xs_fission_per_material: translated.xs_fission_per_material,
-        nu_bar_per_material: translated.nu_bar_per_material,
-        beta_delayed_per_material: translated.beta_delayed_per_material,
-        fission_a_per_material: translated.fission_a_per_material,
-        fission_b_per_material: translated.fission_b_per_material,
-        fission_eout_kind_per_material: translated.fission_eout_kind_per_material,
-        fission_eout_n_energies_per_material: translated.fission_eout_n_energies_per_material,
-        fission_eout_ae_offset: translated.fission_eout_ae_offset,
-        fission_eout_energy_grid_per_material: translated.fission_eout_energy_grid_per_material,
-        fission_eout_n_x_per_material: translated.fission_eout_n_x_per_material,
-        fission_eout_x_offset: translated.fission_eout_x_offset,
-        fission_eout_x_per_material: translated.fission_eout_x_per_material,
-        fission_eout_cdf_per_material: translated.fission_eout_cdf_per_material,
-        fission_eout_p_per_material: translated.fission_eout_p_per_material,
-        fission_eout_interp_per_material: translated.fission_eout_interp_per_material,
-        target_mass_per_material: translated.target_mass_per_material,
-        q_inelastic_per_mt: translated.q_inelastic_per_mt,
-        yield_per_mt_sparse: translated.yield_per_mt_sparse,
-        angle_n_energies: translated.angle_n_energies,
-        angle_ae_offset: translated.angle_ae_offset,
-        angle_energy_grid: translated.angle_energy_grid,
-        angle_n_mu: translated.angle_n_mu,
-        angle_mu_offset: translated.angle_mu_offset,
-        angle_mu: translated.angle_mu,
-        angle_cdf: translated.angle_cdf,
-        angle_pdf: translated.angle_pdf,
-        angle_interp: translated.angle_interp,
-        eout_kind: translated.eout_kind,
-        eout_n_energies: translated.eout_n_energies,
-        eout_ae_offset: translated.eout_ae_offset,
-        eout_histogram_interp: translated.eout_histogram_interp,
-        eout_energy_grid: translated.eout_energy_grid,
-        eout_n_x: translated.eout_n_x,
-        eout_x_offset: translated.eout_x_offset,
-        eout_x: translated.eout_x,
-        eout_p: translated.eout_p,
-        eout_cdf: translated.eout_cdf,
-        eout_interp: translated.eout_interp,
-        eout_n_discrete: translated.eout_n_discrete,
-        corr_n_energies: translated.corr_n_energies,
-        corr_n_components: translated.corr_n_components,
-        corr_ae_offset: translated.corr_ae_offset,
-        corr_energy_grid: translated.corr_energy_grid,
-        corr_n_x: translated.corr_n_x,
-        corr_x_offset: translated.corr_x_offset,
-        corr_x: translated.corr_x,
-        corr_cdf: translated.corr_cdf,
-        corr_p: translated.corr_p,
-        corr_interp: translated.corr_interp,
-        corr_n_discrete: translated.corr_n_discrete,
-        corr_n_mu: translated.corr_n_mu,
-        corr_mu_offset: translated.corr_mu_offset,
-        corr_mu: translated.corr_mu,
-        corr_mu_cdf: translated.corr_mu_cdf,
-        corr_mu_pdf: translated.corr_mu_pdf,
-        corr_mu_interp: translated.corr_mu_interp,
-        scatter_in_cm_per_mt: translated.scatter_in_cm_per_mt,
-        elastic_angle_n_energies: translated.elastic_angle_n_energies,
-        elastic_angle_ae_offset: translated.elastic_angle_ae_offset,
-        elastic_angle_energy_grid: translated.elastic_angle_energy_grid,
-        elastic_angle_n_mu: translated.elastic_angle_n_mu,
-        elastic_angle_mu_offset: translated.elastic_angle_mu_offset,
-        elastic_angle_mu: translated.elastic_angle_mu,
-        elastic_angle_cdf: translated.elastic_angle_cdf,
-        elastic_angle_pdf: translated.elastic_angle_pdf,
-        elastic_angle_interp: translated.elastic_angle_interp,
-        temperature_k_per_material: translated.temperature_k_per_material,
+        geometry: GeometryInputs {
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            surface_params,
+            surface_boundaries,
+            region_program,
+        },
         free_gas_threshold: model.free_gas_threshold,
-        km_n_energies: translated.km_n_energies,
-        km_ae_offset: translated.km_ae_offset,
-        km_energy_grid: translated.km_energy_grid,
-        km_interp: translated.km_interp,
-        km_n_discrete: translated.km_n_discrete,
-        km_n_x: translated.km_n_x,
-        km_x_offset: translated.km_x_offset,
-        km_x: translated.km_x,
-        km_p: translated.km_p,
-        km_c: translated.km_c,
-        km_r: translated.km_r,
-        km_a: translated.km_a,
-        evap_n_energies: translated.evap_n_energies,
-        evap_n_components: translated.evap_n_components,
-        evap_ae_offset: translated.evap_ae_offset,
-        evap_theta_offset: translated.evap_theta_offset,
-        evap_energy_grid: translated.evap_energy_grid,
-        evap_theta: translated.evap_theta,
-        evap_u: translated.evap_u,
-        nbps_n_bodies: translated.nbps_n_bodies,
-        nbps_total_mass: translated.nbps_total_mass,
-        maxwell_n_energies: translated.maxwell_n_energies,
-        maxwell_ae_offset: translated.maxwell_ae_offset,
-        maxwell_energy_grid: translated.maxwell_energy_grid,
-        maxwell_theta: translated.maxwell_theta,
-        maxwell_u: translated.maxwell_u,
-        watt_n_energies: translated.watt_n_energies,
-        watt_ae_offset: translated.watt_ae_offset,
-        watt_energy_grid: translated.watt_energy_grid,
-        watt_a: translated.watt_a,
-        watt_b: translated.watt_b,
-        watt_u: translated.watt_u,
-        urr_meta: translated.urr_meta,
-        urr_ae_offset: translated.urr_ae_offset,
-        urr_cdf_offset: translated.urr_cdf_offset,
-        urr_energy_grid: translated.urr_energy_grid,
-        urr_cdf: translated.urr_cdf,
-        urr_xs: translated.urr_xs,
-        urr_atom_density: translated.urr_atom_density,
-        nuclide_select: translated.nuclide_select,
+        ..translated
     })
 }
 
@@ -665,145 +551,6 @@ fn encode_surface(kind: &SurfaceKind) -> Result<(u32, [f64; 10]), GpuTranslateEr
     })
 }
 
-/// Aggregated XS + angle buffers across every material in the
-/// geometry. Each `Vec<f64>` / `Vec<u32>` is the per-material
-/// concatenation of the corresponding field on `GpuNuclideXs`, in
-/// `materials` order.
-#[derive(Default)]
-struct TranslatedMaterials {
-    log_energy_grid: Vec<f64>,
-    coarse_log_energy_grid: Vec<f64>,
-    /// Packed `[n_materials × COARSE_META_COLS]` per-material coarse-grid
-    /// descriptor, pushed one row per material (real then void).
-    coarse_meta: Vec<u32>,
-    /// Concatenated per-material FINE grids.
-    fine_log_energy_grid: Vec<f64>,
-    /// Packed `[n_materials × FINE_META_COLS]` per-material fine-grid descriptor, pushed one row
-    /// per material (real then void).
-    fine_meta: Vec<u32>,
-    xs_elastic_per_material: Vec<f64>,
-    xs_absorption_per_material: Vec<f64>,
-    xs_inelastic_per_material: Vec<f64>,
-    /// SPARSE per-MT inelastic xs values, concatenated tight in (slab, MT slot)
-    /// order. Located by `permt_meta`.
-    xs_inelastic_per_mt_sparse: Vec<f64>,
-    /// Packed `[n_slab × MT_INELASTIC_COUNT × PERMT_META_COLS]` per-(slab, MT
-    /// slot) sparse descriptor `[value_offset, i_start, n_stored]`.
-    permt_meta: Vec<u32>,
-    xs_fission_per_material: Vec<f64>,
-    nu_bar_per_material: Vec<f64>,
-    beta_delayed_per_material: Vec<f64>,
-    fission_a_per_material: Vec<f64>,
-    fission_b_per_material: Vec<f64>,
-    fission_eout_kind_per_material: Vec<u32>,
-    fission_eout_n_energies_per_material: Vec<u32>,
-    fission_eout_ae_offset: Vec<u32>,
-    fission_eout_energy_grid_per_material: Vec<f64>,
-    fission_eout_n_x_per_material: Vec<u32>,
-    fission_eout_x_offset: Vec<u32>,
-    fission_eout_x_per_material: Vec<f64>,
-    fission_eout_cdf_per_material: Vec<f64>,
-    fission_eout_p_per_material: Vec<f64>,
-    fission_eout_interp_per_material: Vec<u32>,
-    target_mass_per_material: Vec<f64>,
-    q_inelastic_per_mt: Vec<f64>,
-    /// SPARSE per-MT yield values, parallel to `xs_inelastic_per_mt_sparse` and
-    /// located by the same `permt_meta` row.
-    yield_per_mt_sparse: Vec<f64>,
-    angle_n_energies: Vec<u32>,
-    angle_ae_offset: Vec<u32>,
-    angle_energy_grid: Vec<f64>,
-    angle_n_mu: Vec<u32>,
-    angle_mu_offset: Vec<u32>,
-    angle_mu: Vec<f64>,
-    angle_cdf: Vec<f64>,
-    angle_pdf: Vec<f64>,
-    angle_interp: Vec<u32>,
-    eout_kind: Vec<u32>,
-    eout_n_energies: Vec<u32>,
-    eout_ae_offset: Vec<u32>,
-    eout_histogram_interp: Vec<u32>,
-    eout_energy_grid: Vec<f64>,
-    eout_n_x: Vec<u32>,
-    eout_x_offset: Vec<u32>,
-    eout_x: Vec<f64>,
-    eout_p: Vec<f64>,
-    eout_cdf: Vec<f64>,
-    eout_interp: Vec<u32>,
-    eout_n_discrete: Vec<u32>,
-    corr_n_energies: Vec<u32>,
-    corr_n_components: Vec<u32>,
-    corr_ae_offset: Vec<u32>,
-    corr_energy_grid: Vec<f64>,
-    corr_n_x: Vec<u32>,
-    corr_x_offset: Vec<u32>,
-    corr_x: Vec<f64>,
-    corr_cdf: Vec<f64>,
-    corr_p: Vec<f64>,
-    corr_interp: Vec<u32>,
-    corr_n_discrete: Vec<u32>,
-    corr_n_mu: Vec<u32>,
-    corr_mu_offset: Vec<u32>,
-    corr_mu: Vec<f64>,
-    corr_mu_cdf: Vec<f64>,
-    corr_mu_pdf: Vec<f64>,
-    corr_mu_interp: Vec<u32>,
-    scatter_in_cm_per_mt: Vec<u32>,
-    elastic_angle_n_energies: Vec<u32>,
-    elastic_angle_ae_offset: Vec<u32>,
-    elastic_angle_energy_grid: Vec<f64>,
-    elastic_angle_n_mu: Vec<u32>,
-    elastic_angle_mu_offset: Vec<u32>,
-    elastic_angle_mu: Vec<f64>,
-    elastic_angle_cdf: Vec<f64>,
-    elastic_angle_pdf: Vec<f64>,
-    elastic_angle_interp: Vec<u32>,
-    temperature_k_per_material: Vec<f64>,
-    km_n_energies: Vec<u32>,
-    km_ae_offset: Vec<u32>,
-    km_energy_grid: Vec<f64>,
-    km_interp: Vec<u32>,
-    km_n_discrete: Vec<u32>,
-    km_n_x: Vec<u32>,
-    km_x_offset: Vec<u32>,
-    km_x: Vec<f64>,
-    km_p: Vec<f64>,
-    km_c: Vec<f64>,
-    km_r: Vec<f64>,
-    km_a: Vec<f64>,
-    evap_n_energies: Vec<u32>,
-    evap_n_components: Vec<u32>,
-    evap_ae_offset: Vec<u32>,
-    evap_theta_offset: Vec<u32>,
-    evap_energy_grid: Vec<f64>,
-    evap_theta: Vec<f64>,
-    evap_u: Vec<f64>,
-    nbps_n_bodies: Vec<u32>,
-    nbps_total_mass: Vec<f64>,
-    maxwell_n_energies: Vec<u32>,
-    maxwell_ae_offset: Vec<u32>,
-    maxwell_energy_grid: Vec<f64>,
-    maxwell_theta: Vec<f64>,
-    maxwell_u: Vec<f64>,
-    watt_n_energies: Vec<u32>,
-    watt_ae_offset: Vec<u32>,
-    watt_energy_grid: Vec<f64>,
-    watt_a: Vec<f64>,
-    watt_b: Vec<f64>,
-    watt_u: Vec<f64>,
-    urr_meta: Vec<u32>,
-    // Tight CSR bases, one entry per slab.
-    urr_ae_offset: Vec<u32>,
-    urr_cdf_offset: Vec<u32>,
-    urr_energy_grid: Vec<f64>,
-    urr_cdf: Vec<f64>,
-    urr_xs: Vec<f64>,
-    urr_atom_density: Vec<f64>,
-    /// Per-collision nuclide-selection inputs: per-(material,
-    /// nuclide) macroscopic totals + AWRs + the slab offset table.
-    nuclide_select: NuclideSelectInputs,
-}
-
 /// The thermal-table override of nuclide `name` in `material`, if one of its
 /// tables binds it: the replacement the CPU's union grid and cross sections
 /// make below the table's energy_max, for the GPU extractors to apply.
@@ -867,30 +614,17 @@ pub(crate) fn nuclides_in_slab_order(atoms_per_bcm: &HashMap<String, f64>) -> Ve
 /// For each material, extract XS + per-MT angular data via yamc-gpu's
 /// `extract_material_xs`. All materials share the first material's
 /// energy grid (resampled onto it).
-fn translate_materials(
-    materials: &[Arc<Material>],
-) -> Result<TranslatedMaterials, GpuTranslateError> {
+fn translate_materials(materials: &[Arc<Material>]) -> Result<TransportInputs, GpuTranslateError> {
     if materials.is_empty() {
         // The geometry has no materials at all -- a degenerate case.
         // Return empty arrays; the kernel tolerates n_materials=0 only
         // if no cell_to_material entry references one. The cell-side
         // validation already requires cell.material_idx, so if we get
         // here something is structurally off.
-        return Ok(TranslatedMaterials::default());
+        return Ok(TransportInputs::default());
     }
 
-    let mut out = TranslatedMaterials {
-        fission_a_per_material: Vec::with_capacity(materials.len()),
-        fission_b_per_material: Vec::with_capacity(materials.len()),
-        fission_eout_kind_per_material: Vec::with_capacity(2 * materials.len()),
-        fission_eout_n_energies_per_material: Vec::with_capacity(2 * materials.len()),
-        fission_eout_ae_offset: Vec::with_capacity(2 * materials.len()),
-        target_mass_per_material: Vec::with_capacity(materials.len()),
-        elastic_angle_n_energies: Vec::with_capacity(materials.len()),
-        elastic_angle_ae_offset: Vec::with_capacity(materials.len()),
-        temperature_k_per_material: Vec::with_capacity(materials.len()),
-        ..Default::default()
-    };
+    let mut out = TransportInputs::default();
     // FINE energy grid. The GPU keeps every material's smooth macro
     // XS on ONE shared FINE grid, so that grid must be the UNION of every
     // material's union grid, NOT the first material's. Otherwise a material with
@@ -1212,20 +946,10 @@ fn translate_materials(
 }
 
 /// Append one material's extracted `GpuNuclideXs` onto the flat
-/// per-material `TranslatedMaterials` buffers (called once per material
+/// per-material `TransportInputs` buffers (called once per material
 /// in grid order). Every output field is the concatenation of the
 /// corresponding `GpuNuclideXs` field across materials.
-///
-/// The bulk of the fields share the same name on both sides, so the local
-/// `ext!` macro lists them once as `out.f.extend(&x.f)`. The handful with
-/// a different destination name, and the per-material scalars (`push`),
-/// are spelled out explicitly below.
-fn append_material_xs(out: &mut TranslatedMaterials, x: &GpuNuclideXs) {
-    macro_rules! ext {
-        ($($f:ident),* $(,)?) => {
-            $( out.$f.extend(&x.$f); )*
-        };
-    }
+fn append_material_xs(out: &mut TransportInputs, x: &GpuNuclideXs) {
     // Per-MATERIAL aggregate XS (leading dim n_materials) + per-(material,
     // nuclide) URR (leading dim n_slab). The per-MT inelastic
     // distribution pools are NOT appended here: they are keyed per-(material,
@@ -1236,21 +960,25 @@ fn append_material_xs(out: &mut TranslatedMaterials, x: &GpuNuclideXs) {
     // Tight CSR bases: the URR tables are keyed per SLAB now, so
     // push one `urr_ae_offset` / `urr_cdf_offset` base per nuclide slab, each
     // reflecting the concatenated length BEFORE that slab's rows are appended
-    // (mirrors the `push_*_csr_offsets` helpers). The per-slab counts come from
+    // (as `push_csr_offsets` does). The per-slab counts come from
     // this material's `urr_meta` rows. The `urr_xs` base reuses `urr_cdf_offset`
     // (xs is the cdf grid × URR_XS_COLS), so no separate offset is stored.
     let n_urr_slabs = x.urr_meta.len() / URR_META_COLS;
-    let mut urr_eg_base = out.urr_energy_grid.len() as u32;
-    let mut urr_cdf_base = out.urr_cdf.len() as u32;
+    let mut urr_eg_base = out.urr.energy_grid.len() as u32;
+    let mut urr_cdf_base = out.urr.cdf.len() as u32;
     for s in 0..n_urr_slabs {
-        out.urr_ae_offset.push(urr_eg_base);
-        out.urr_cdf_offset.push(urr_cdf_base);
+        out.urr.ae_offset.push(urr_eg_base);
+        out.urr.cdf_offset.push(urr_cdf_base);
         let n_e = x.urr_meta[s * URR_META_COLS + URR_META_N_ENERGIES];
         let n_cdf = x.urr_meta[s * URR_META_COLS + URR_META_N_CDF];
         urr_eg_base += n_e;
         urr_cdf_base += n_e * n_cdf;
     }
-    ext!(urr_meta, urr_energy_grid, urr_cdf, urr_xs, urr_atom_density,);
+    out.urr.meta.extend(&x.urr_meta);
+    out.urr.energy_grid.extend(&x.urr_energy_grid);
+    out.urr.cdf.extend(&x.urr_cdf);
+    out.urr.xs.extend(&x.urr_xs);
+    out.urr.atom_density.extend(&x.urr_atom_density);
 
     // Renamed vector fields (destination name differs from the source).
     out.xs_elastic_per_material.extend(&x.xs_elastic);
@@ -1270,31 +998,30 @@ fn append_material_xs(out: &mut TranslatedMaterials, x: &GpuNuclideXs) {
 /// Append ONE fission chi row onto the tight per-row CSR buffers (rows
 /// per (slab, channel) plus a delayed row per slab) and return its row index. Records the
 /// row's bases BEFORE extending the data arrays, so they reflect the prior
-/// length (mirrors `push_eout_csr_offsets`): `fission_eout_ae_offset` gets the
+/// length (as `push_csr_offsets` does): `fission_eout.ae_offset` gets the
 /// row's first ae-row in the concatenated `fission_eout_n_x` / `energy_grid`,
 /// and `fission_eout_x_offset` one entry per appended ae-row, the global start
 /// of that ae-row's `(x, cdf)` points. An empty row (a nuclide with no delayed
 /// data, or a non-fissionable one) pushes a base with zero rows behind it, which
 /// the kernel never reads (`beta == 0`, or no fission).
-fn push_fission_eout_row(out: &mut TranslatedMaterials, slot: &FissionEoutSlot) -> u32 {
-    let row = out.fission_eout_kind_per_material.len() as u32;
-    out.fission_eout_ae_offset
-        .push(out.fission_eout_n_x_per_material.len() as u32);
-    let mut x_base = out.fission_eout_x_per_material.len() as u32;
+fn push_fission_eout_row(out: &mut TransportInputs, slot: &FissionEoutSlot) -> u32 {
+    let row = out.fission_eout.kind.len() as u32;
+    out.fission_eout
+        .ae_offset
+        .push(out.fission_eout.n_x.len() as u32);
+    let mut x_base = out.fission_eout.x.len() as u32;
     for &n in &slot.n_x {
-        out.fission_eout_x_offset.push(x_base);
+        out.fission_eout.x_offset.push(x_base);
         x_base += n;
     }
-    out.fission_eout_energy_grid_per_material
-        .extend(&slot.energy_grid);
-    out.fission_eout_n_x_per_material.extend(&slot.n_x);
-    out.fission_eout_interp_per_material.extend(&slot.interp);
-    out.fission_eout_x_per_material.extend(&slot.x);
-    out.fission_eout_cdf_per_material.extend(&slot.cdf);
-    out.fission_eout_p_per_material.extend(&slot.p);
-    out.fission_eout_kind_per_material.push(slot.kind);
-    out.fission_eout_n_energies_per_material
-        .push(slot.n_energies);
+    out.fission_eout.energy_grid.extend(&slot.energy_grid);
+    out.fission_eout.n_x.extend(&slot.n_x);
+    out.fission_eout.interp.extend(&slot.interp);
+    out.fission_eout.x.extend(&slot.x);
+    out.fission_eout.cdf.extend(&slot.cdf);
+    out.fission_eout.p.extend(&slot.p);
+    out.fission_eout.kind.push(slot.kind);
+    out.fission_eout.n_energies.push(slot.n_energies);
     row
 }
 
@@ -1306,13 +1033,13 @@ fn push_fission_eout_row(out: &mut TranslatedMaterials, slot: &FissionEoutSlot) 
 /// element base into `fission_channel_xs`, whose block is `[n_channels x fine_n]`
 /// on this material's fine grid.
 fn append_fission_chi_slabs(
-    out: &mut TranslatedMaterials,
+    out: &mut TransportInputs,
     chi_slab_meta: &mut Vec<u32>,
     fission_channel_xs: &mut Vec<f64>,
     pool: &[NuclideFissionChi],
 ) {
     for chi in pool {
-        let prompt_base = out.fission_eout_kind_per_material.len() as u32;
+        let prompt_base = out.fission_eout.kind.len() as u32;
         for channel in &chi.channels {
             push_fission_eout_row(out, channel);
         }
@@ -1330,26 +1057,15 @@ fn append_fission_chi_slabs(
     }
 }
 
-/// Append a material's per-(material, nuclide) inelastic distribution pool onto
-/// the slab-major per-MT buffers. One block per nuclide,
-/// concatenated in `mat_nuclide_meta` slab order so the kernel indexes by the
-/// struck nuclide's global `slab`. A single-nuclide material appends exactly one
-/// slab, byte-identical to the material-blended per-MT data the pre-Stage-2b
-/// `append_material_xs` produced.
-/// Build the per-MT inelastic angular CSR offsets for one slab's
-/// worth of MT slots being appended: `angle_ae_offset` (per (slab,MT) slot, the
-/// global ae-row start) and `angle_mu_offset` (per ae-row, the global mu-point
-/// start), computed from the tight `n_energies` / `n_mu` counts. Must be called
-/// BEFORE the tight data arrays are extended, so the bases reflect prior length.
 /// Build the SPARSE per-MT `permt_meta` rows for one slab's worth
 /// of MT slots being appended: one `[value_offset, i_start, n_stored]` row per
 /// (slab, MT slot). `value_offset` is the global base into
 /// `xs_inelastic_per_mt_sparse` / `yield_per_mt_sparse` (both share it), derived
 /// from the current sparse-buffer length plus the running per-slot cumulative.
 /// Must be called BEFORE the sparse value arrays are extended, so the bases
-/// reflect the prior length (mirrors the `push_*_csr_offsets` helpers).
+/// reflect the prior length (as `push_csr_offsets` does).
 /// `i_start` / `n_stored` come one per (slab, MT slot) from the extracted pool.
-fn push_permt_meta(out: &mut TranslatedMaterials, i_start: &[u32], n_stored: &[u32]) {
+fn push_permt_meta(out: &mut TransportInputs, i_start: &[u32], n_stored: &[u32]) {
     let value_base = out.xs_inelastic_per_mt_sparse.len() as u32;
     let mut local = 0u32;
     for (&i0, &n) in i_start.iter().zip(n_stored) {
@@ -1360,232 +1076,143 @@ fn push_permt_meta(out: &mut TranslatedMaterials, i_start: &[u32], n_stored: &[u
     }
 }
 
-fn push_angle_csr_offsets(out: &mut TranslatedMaterials, n_energies: &[u32], n_mu: &[u32]) {
-    let ae_base = out.angle_n_mu.len() as u32;
-    let mut local_ae = 0u32;
-    for &n_e in n_energies {
-        out.angle_ae_offset.push(ae_base + local_ae);
-        local_ae += n_e;
-    }
-    let mu_base = out.angle_mu.len() as u32;
-    let mut local_mu = 0u32;
-    for &n_m in n_mu {
-        out.angle_mu_offset.push(mu_base + local_mu);
-        local_mu += n_m;
+/// Push where each table begins once `counts` more tables land after the `base`
+/// rows already there. Call it BEFORE extending those rows.
+fn push_csr_offsets(offsets: &mut Vec<u32>, base: usize, counts: &[u32]) {
+    let mut next = base as u32;
+    for &n in counts {
+        offsets.push(next);
+        next += n;
     }
 }
 
-/// Build the per-MT outgoing-energy CSR offsets for one slab's
-/// worth of MT slots being appended: `eout_ae_offset` (per (slab,MT) slot, the
-/// global ae-row start) and `eout_x_offset` (per ae-row, the global x-point
-/// start), computed from the tight `eout_n_energies` / `eout_n_x` counts. Must
-/// be called BEFORE the tight data arrays are extended, so the bases reflect
-/// the prior length. `n_energies` is one entry per MT slot (the slot's ae-row
-/// count); `n_x` is one entry per appended ae-row (the row's x-point count).
-fn push_eout_csr_offsets(out: &mut TranslatedMaterials, n_energies: &[u32], n_x: &[u32]) {
-    let ae_base = out.eout_n_x.len() as u32;
-    let mut local_ae = 0u32;
-    for &n_e in n_energies {
-        out.eout_ae_offset.push(ae_base + local_ae);
-        local_ae += n_e;
-    }
-    let x_base = out.eout_x.len() as u32;
-    let mut local_x = 0u32;
-    for &n in n_x {
-        out.eout_x_offset.push(x_base + local_x);
-        local_x += n;
-    }
-}
-
-/// Build the per-MT correlated angle-energy CSR offsets for one
-/// slab's worth of MT slots being appended, three nesting levels:
-/// `corr_ae_offset` (per (slab,MT) slot, the global ae-row start),
-/// `corr_x_offset` (per ae-row, the global E_out x-point start) and
-/// `corr_mu_offset` (per x-point, the global mu-point start), computed from the
-/// tight `corr_n_energies` / `corr_n_x` / `corr_n_mu` counts. Must be called
-/// BEFORE the tight data arrays are extended, so the bases reflect the prior
-/// length. `n_energies` is one entry per MT slot (the slot's ae-row count);
-/// `n_x` is one entry per appended ae-row (its E_out x-point count); `n_mu` is
-/// one entry per appended x-point (its mu-point count).
-fn push_corr_csr_offsets(
-    out: &mut TranslatedMaterials,
-    n_energies: &[u32],
-    n_x: &[u32],
-    n_mu: &[u32],
-) {
-    let ae_base = out.corr_n_x.len() as u32;
-    let mut local_ae = 0u32;
-    for &n_e in n_energies {
-        out.corr_ae_offset.push(ae_base + local_ae);
-        local_ae += n_e;
-    }
-    let x_base = out.corr_x.len() as u32;
-    let mut local_x = 0u32;
-    for &n in n_x {
-        out.corr_x_offset.push(x_base + local_x);
-        local_x += n;
-    }
-    let mu_base = out.corr_mu.len() as u32;
-    let mut local_mu = 0u32;
-    for &n in n_mu {
-        out.corr_mu_offset.push(mu_base + local_mu);
-        local_mu += n;
-    }
-}
-
-/// Build the per-MT Kalbach-Mann CSR offsets for one slab's worth
-/// of MT slots being appended: `km_ae_offset` (per (slab,MT) slot, the global
-/// ae-row start) and `km_x_offset` (per ae-row, the global x-point start),
-/// computed from the tight `km_n_energies` / `km_n_x` counts. Kalbach-Mann's mu
-/// is closed-form (no mu sub-table), so there are only two CSR levels. Must be
-/// called BEFORE the tight data arrays are extended, so the bases reflect the
-/// prior length. `n_energies` is one entry per MT slot (the slot's ae-row
-/// count); `n_x` is one entry per appended ae-row (the row's x-point count).
-fn push_km_csr_offsets(out: &mut TranslatedMaterials, n_energies: &[u32], n_x: &[u32]) {
-    let ae_base = out.km_n_x.len() as u32;
-    let mut local_ae = 0u32;
-    for &n_e in n_energies {
-        out.km_ae_offset.push(ae_base + local_ae);
-        local_ae += n_e;
-    }
-    let x_base = out.km_x.len() as u32;
-    let mut local_x = 0u32;
-    for &n in n_x {
-        out.km_x_offset.push(x_base + local_x);
-        local_x += n;
-    }
-}
-
-/// Build the per-MT Evaporation CSR offsets for one slab's worth of
-/// MT slots being appended: `evap_ae_offset` (per (slab,MT) slot, the global
-/// E_in-row start into the tight `evap_energy_grid` / `evap_u`) and
-/// `evap_theta_offset` (per (slab,MT) slot, the global start into the
-/// component-major `evap_theta`, where component `c`'s row begins at
-/// `evap_theta_offset[slot] + c * n_energies[slot]`). Must be called BEFORE the
-/// tight data arrays are extended, so the bases reflect the prior length.
-/// `n_energies` / `n_components` are one entry per MT slot.
-fn push_evap_csr_offsets(out: &mut TranslatedMaterials, n_energies: &[u32], n_components: &[u32]) {
-    let ae_base = out.evap_energy_grid.len() as u32;
-    let mut local_ae = 0u32;
-    for &n_e in n_energies {
-        out.evap_ae_offset.push(ae_base + local_ae);
-        local_ae += n_e;
-    }
-    let theta_base = out.evap_theta.len() as u32;
-    let mut local_theta = 0u32;
-    for (&n_e, &n_c) in n_energies.iter().zip(n_components.iter()) {
-        out.evap_theta_offset.push(theta_base + local_theta);
-        local_theta += n_c * n_e;
-    }
-}
-
-/// Build the per-MT Maxwell CSR offset for one slab's worth of MT
-/// slots being appended: `maxwell_ae_offset` (per (slab,MT) slot, the global
-/// E_in-row start into the tight `maxwell_energy_grid` / `maxwell_theta`),
-/// computed from the tight `maxwell_n_energies` counts. Must be called BEFORE
-/// the tight data arrays are extended, so the base reflects the prior length.
-fn push_maxwell_csr_offsets(out: &mut TranslatedMaterials, n_energies: &[u32]) {
-    let ae_base = out.maxwell_energy_grid.len() as u32;
-    let mut local_ae = 0u32;
-    for &n_e in n_energies {
-        out.maxwell_ae_offset.push(ae_base + local_ae);
-        local_ae += n_e;
-    }
-}
-
-/// Build the per-MT Watt CSR offset for one slab's worth of MT
-/// slots being appended: `watt_ae_offset` (per (slab,MT) slot, the global
-/// E_in-row start into the tight `watt_energy_grid` / `watt_a` / `watt_b`),
-/// computed from the tight `watt_n_energies` counts. Must be called BEFORE the
-/// tight data arrays are extended, so the base reflects the prior length.
-fn push_watt_csr_offsets(out: &mut TranslatedMaterials, n_energies: &[u32]) {
-    let ae_base = out.watt_energy_grid.len() as u32;
-    let mut local_ae = 0u32;
-    for &n_e in n_energies {
-        out.watt_ae_offset.push(ae_base + local_ae);
-        local_ae += n_e;
-    }
+/// Push the ae-row and mu-point offsets of the angular tables about to be appended.
+fn push_angle_offsets(out: &mut AngleInputs, n_energies: &[u32], n_mu: &[u32]) {
+    push_csr_offsets(&mut out.ae_offset, out.n_mu.len(), n_energies);
+    push_csr_offsets(&mut out.mu_offset, out.mu.len(), n_mu);
 }
 
 /// Append the per-MT secondary laws of one source, a material's pool or the void
 /// nuclide, which name their fields alike: the CSR offsets, then every table.
 macro_rules! append_per_mt_laws {
     ($out:ident, $from:ident) => {{
-        push_angle_csr_offsets($out, &$from.angle_n_energies, &$from.angle_n_mu);
-        push_eout_csr_offsets($out, &$from.eout_n_energies, &$from.eout_n_x);
-        push_corr_csr_offsets(
-            $out,
+        push_angle_offsets(&mut $out.angle, &$from.angle_n_energies, &$from.angle_n_mu);
+        // Each slot's rows, then each row's points, then each point's cosines.
+        // Kalbach-Mann's cosine is closed-form, so it has no third level.
+        push_csr_offsets(
+            &mut $out.eout.ae_offset,
+            $out.eout.n_x.len(),
+            &$from.eout_n_energies,
+        );
+        push_csr_offsets(&mut $out.eout.x_offset, $out.eout.x.len(), &$from.eout_n_x);
+        push_csr_offsets(
+            &mut $out.corr.ae_offset,
+            $out.corr.n_x.len(),
             &$from.corr_n_energies,
-            &$from.corr_n_x,
+        );
+        push_csr_offsets(&mut $out.corr.x_offset, $out.corr.x.len(), &$from.corr_n_x);
+        push_csr_offsets(
+            &mut $out.corr.mu_offset,
+            $out.corr.mu.len(),
             &$from.corr_n_mu,
         );
-        push_km_csr_offsets($out, &$from.km_n_energies, &$from.km_n_x);
-        push_evap_csr_offsets($out, &$from.evap_n_energies, &$from.evap_n_components);
-        push_maxwell_csr_offsets($out, &$from.maxwell_n_energies);
-        push_watt_csr_offsets($out, &$from.watt_n_energies);
+        push_csr_offsets(
+            &mut $out.km.ae_offset,
+            $out.km.n_x.len(),
+            &$from.km_n_energies,
+        );
+        push_csr_offsets(&mut $out.km.x_offset, $out.km.x.len(), &$from.km_n_x);
+        push_csr_offsets(
+            &mut $out.evap.ae_offset,
+            $out.evap.energy_grid.len(),
+            &$from.evap_n_energies,
+        );
+        // Component-major: component `c`'s row begins `c * n_energies` into the slot.
+        let n_theta: Vec<u32> = ($from.evap_n_energies.iter())
+            .zip(&$from.evap_n_components)
+            .map(|(e, c)| e * c)
+            .collect();
+        push_csr_offsets(&mut $out.evap.theta_offset, $out.evap.theta.len(), &n_theta);
+        push_csr_offsets(
+            &mut $out.maxwell.ae_offset,
+            $out.maxwell.energy_grid.len(),
+            &$from.maxwell_n_energies,
+        );
+        push_csr_offsets(
+            &mut $out.watt.ae_offset,
+            $out.watt.energy_grid.len(),
+            &$from.watt_n_energies,
+        );
         $out.q_inelastic_per_mt.extend(&$from.q_inelastic_per_mt);
-        $out.angle_n_energies.extend(&$from.angle_n_energies);
-        $out.angle_energy_grid.extend(&$from.angle_energy_grid);
-        $out.angle_n_mu.extend(&$from.angle_n_mu);
-        $out.angle_mu.extend(&$from.angle_mu);
-        $out.angle_cdf.extend(&$from.angle_cdf);
-        $out.angle_pdf.extend(&$from.angle_pdf);
-        $out.angle_interp.extend(&$from.angle_interp);
-        $out.eout_kind.extend(&$from.eout_kind);
-        $out.eout_n_energies.extend(&$from.eout_n_energies);
-        $out.eout_histogram_interp
+        $out.angle.n_energies.extend(&$from.angle_n_energies);
+        $out.angle.energy_grid.extend(&$from.angle_energy_grid);
+        $out.angle.n_mu.extend(&$from.angle_n_mu);
+        $out.angle.mu.extend(&$from.angle_mu);
+        $out.angle.cdf.extend(&$from.angle_cdf);
+        $out.angle.pdf.extend(&$from.angle_pdf);
+        $out.angle.interp.extend(&$from.angle_interp);
+        $out.eout.kind.extend(&$from.eout_kind);
+        $out.eout.n_energies.extend(&$from.eout_n_energies);
+        $out.eout
+            .histogram_interp
             .extend(&$from.eout_histogram_interp);
-        $out.eout_energy_grid.extend(&$from.eout_energy_grid);
-        $out.eout_n_x.extend(&$from.eout_n_x);
-        $out.eout_x.extend(&$from.eout_x);
-        $out.eout_p.extend(&$from.eout_p);
-        $out.eout_cdf.extend(&$from.eout_cdf);
-        $out.eout_interp.extend(&$from.eout_interp);
-        $out.eout_n_discrete.extend(&$from.eout_n_discrete);
-        $out.corr_n_energies.extend(&$from.corr_n_energies);
-        $out.corr_n_components.extend(&$from.corr_n_components);
-        $out.corr_energy_grid.extend(&$from.corr_energy_grid);
-        $out.corr_n_x.extend(&$from.corr_n_x);
-        $out.corr_x.extend(&$from.corr_x);
-        $out.corr_cdf.extend(&$from.corr_cdf);
-        $out.corr_p.extend(&$from.corr_p);
-        $out.corr_interp.extend(&$from.corr_interp);
-        $out.corr_n_discrete.extend(&$from.corr_n_discrete);
-        $out.corr_n_mu.extend(&$from.corr_n_mu);
-        $out.corr_mu.extend(&$from.corr_mu);
-        $out.corr_mu_cdf.extend(&$from.corr_mu_cdf);
-        $out.corr_mu_pdf.extend(&$from.corr_mu_pdf);
-        $out.corr_mu_interp.extend(&$from.corr_mu_interp);
-        $out.km_n_energies.extend(&$from.km_n_energies);
-        $out.km_energy_grid.extend(&$from.km_energy_grid);
-        $out.km_interp.extend(&$from.km_interp);
-        $out.km_n_discrete.extend(&$from.km_n_discrete);
-        $out.km_n_x.extend(&$from.km_n_x);
-        $out.km_x.extend(&$from.km_x);
-        $out.km_p.extend(&$from.km_p);
-        $out.km_c.extend(&$from.km_c);
-        $out.km_r.extend(&$from.km_r);
-        $out.km_a.extend(&$from.km_a);
-        $out.evap_n_energies.extend(&$from.evap_n_energies);
-        $out.evap_n_components.extend(&$from.evap_n_components);
-        $out.evap_energy_grid.extend(&$from.evap_energy_grid);
-        $out.evap_theta.extend(&$from.evap_theta);
-        $out.evap_u.extend(&$from.evap_u);
-        $out.nbps_n_bodies.extend(&$from.nbps_n_bodies);
-        $out.nbps_total_mass.extend(&$from.nbps_total_mass);
-        $out.maxwell_n_energies.extend(&$from.maxwell_n_energies);
-        $out.maxwell_energy_grid.extend(&$from.maxwell_energy_grid);
-        $out.maxwell_theta.extend(&$from.maxwell_theta);
-        $out.maxwell_u.extend(&$from.maxwell_u);
-        $out.watt_n_energies.extend(&$from.watt_n_energies);
-        $out.watt_energy_grid.extend(&$from.watt_energy_grid);
-        $out.watt_a.extend(&$from.watt_a);
-        $out.watt_b.extend(&$from.watt_b);
-        $out.watt_u.extend(&$from.watt_u);
+        $out.eout.energy_grid.extend(&$from.eout_energy_grid);
+        $out.eout.n_x.extend(&$from.eout_n_x);
+        $out.eout.x.extend(&$from.eout_x);
+        $out.eout.p.extend(&$from.eout_p);
+        $out.eout.cdf.extend(&$from.eout_cdf);
+        $out.eout.interp.extend(&$from.eout_interp);
+        $out.eout.n_discrete.extend(&$from.eout_n_discrete);
+        $out.corr.n_energies.extend(&$from.corr_n_energies);
+        $out.corr.n_components.extend(&$from.corr_n_components);
+        $out.corr.energy_grid.extend(&$from.corr_energy_grid);
+        $out.corr.n_x.extend(&$from.corr_n_x);
+        $out.corr.x.extend(&$from.corr_x);
+        $out.corr.cdf.extend(&$from.corr_cdf);
+        $out.corr.p.extend(&$from.corr_p);
+        $out.corr.interp.extend(&$from.corr_interp);
+        $out.corr.n_discrete.extend(&$from.corr_n_discrete);
+        $out.corr.n_mu.extend(&$from.corr_n_mu);
+        $out.corr.mu.extend(&$from.corr_mu);
+        $out.corr.mu_cdf.extend(&$from.corr_mu_cdf);
+        $out.corr.mu_pdf.extend(&$from.corr_mu_pdf);
+        $out.corr.mu_interp.extend(&$from.corr_mu_interp);
+        $out.km.n_energies.extend(&$from.km_n_energies);
+        $out.km.energy_grid.extend(&$from.km_energy_grid);
+        $out.km.interp.extend(&$from.km_interp);
+        $out.km.n_discrete.extend(&$from.km_n_discrete);
+        $out.km.n_x.extend(&$from.km_n_x);
+        $out.km.x.extend(&$from.km_x);
+        $out.km.p.extend(&$from.km_p);
+        $out.km.c.extend(&$from.km_c);
+        $out.km.r.extend(&$from.km_r);
+        $out.km.a.extend(&$from.km_a);
+        $out.evap.n_energies.extend(&$from.evap_n_energies);
+        $out.evap.n_components.extend(&$from.evap_n_components);
+        $out.evap.energy_grid.extend(&$from.evap_energy_grid);
+        $out.evap.theta.extend(&$from.evap_theta);
+        $out.evap.u.extend(&$from.evap_u);
+        $out.nbps.n_bodies.extend(&$from.nbps_n_bodies);
+        $out.nbps.total_mass.extend(&$from.nbps_total_mass);
+        $out.maxwell.n_energies.extend(&$from.maxwell_n_energies);
+        $out.maxwell.energy_grid.extend(&$from.maxwell_energy_grid);
+        $out.maxwell.theta.extend(&$from.maxwell_theta);
+        $out.maxwell.u.extend(&$from.maxwell_u);
+        $out.watt.n_energies.extend(&$from.watt_n_energies);
+        $out.watt.energy_grid.extend(&$from.watt_energy_grid);
+        $out.watt.a.extend(&$from.watt_a);
+        $out.watt.b.extend(&$from.watt_b);
+        $out.watt.u.extend(&$from.watt_u);
     }};
 }
 
-fn append_per_nuclide_inelastic(out: &mut TranslatedMaterials, p: &PerNuclideInelastic) {
+/// Append a material's per-(material, nuclide) inelastic distribution pool onto
+/// the slab-major per-MT buffers. One block per nuclide,
+/// concatenated in `mat_nuclide_meta` slab order so the kernel indexes by the
+/// struck nuclide's global `slab`. A single-nuclide material appends exactly one
+/// slab, byte-identical to the material-blended per-MT data the pre-Stage-2b
+/// `append_material_xs` produced.
+fn append_per_nuclide_inelastic(out: &mut TransportInputs, p: &PerNuclideInelastic) {
     push_permt_meta(out, &p.permt_i_start, &p.permt_n_stored);
     out.xs_inelastic_per_mt_sparse
         .extend(&p.xs_inelastic_per_mt_sparse);
@@ -1633,7 +1260,7 @@ fn pack_nuc_yield(p: &PerNuclideInelastic, n_grid: usize) -> Vec<f64> {
 /// The void's single nuclide never collides, so the data is never read; this
 /// just keeps the slab-major per-MT buffer lengths aligned with the slab table.
 /// Reuses the void `GpuNuclideXs`'s all-empty per-MT fields (one slab's worth).
-fn append_void_per_mt_slab(out: &mut TranslatedMaterials, x: &GpuNuclideXs) {
+fn append_void_per_mt_slab(out: &mut TransportInputs, x: &GpuNuclideXs) {
     // Void slab: one empty (n_stored == 0) `permt_meta` row per MT slot; no
     // sparse XS / yield values. `q_inelastic_per_mt` on the void
     // `GpuNuclideXs` is one slab wide (MT_INELASTIC_COUNT), giving the slot count.
@@ -1645,43 +1272,29 @@ fn append_void_per_mt_slab(out: &mut TranslatedMaterials, x: &GpuNuclideXs) {
 }
 
 /// Append a material's per-nuclide elastic-angle pool onto the slab-major
-/// `out.elastic_angle_*` buffers. One slab row per
+/// `out.elastic_angle` buffers. One slab row per
 /// nuclide, concatenated in `mat_nuclide_meta` slab order so the kernel can
 /// index by the selected nuclide's global `slab`.
-fn append_elastic_angle_slabs(out: &mut TranslatedMaterials, pool: &PerNuclideElasticAngle) {
-    // Build the global CSR bases for this material's slabs/rows
-    // BEFORE extending the tight data arrays. `ae_offset[slab]` is the global
-    // ae-row where the slab starts; `mu_offset[ae]` the global mu-point where
-    // the row's (mu, cdf, pdf) start. Lengths come from `n_energies` / `n_mu`.
-    let ae_base = out.elastic_angle_n_mu.len() as u32;
-    let mut local_ae = 0u32;
-    for &n_e in &pool.n_energies {
-        out.elastic_angle_ae_offset.push(ae_base + local_ae);
-        local_ae += n_e;
-    }
-    let mu_base = out.elastic_angle_mu.len() as u32;
-    let mut local_mu = 0u32;
-    for &n_m in &pool.n_mu {
-        out.elastic_angle_mu_offset.push(mu_base + local_mu);
-        local_mu += n_m;
-    }
-    out.elastic_angle_n_energies.extend(&pool.n_energies);
-    out.elastic_angle_energy_grid.extend(&pool.energy_grid);
-    out.elastic_angle_n_mu.extend(&pool.n_mu);
-    out.elastic_angle_mu.extend(&pool.mu);
-    out.elastic_angle_cdf.extend(&pool.cdf);
-    out.elastic_angle_pdf.extend(&pool.pdf);
-    out.elastic_angle_interp.extend(&pool.interp);
+fn append_elastic_angle_slabs(out: &mut TransportInputs, pool: &PerNuclideElasticAngle) {
+    push_angle_offsets(&mut out.elastic_angle, &pool.n_energies, &pool.n_mu);
+    out.elastic_angle.n_energies.extend(&pool.n_energies);
+    out.elastic_angle.energy_grid.extend(&pool.energy_grid);
+    out.elastic_angle.n_mu.extend(&pool.n_mu);
+    out.elastic_angle.mu.extend(&pool.mu);
+    out.elastic_angle.cdf.extend(&pool.cdf);
+    out.elastic_angle.pdf.extend(&pool.pdf);
+    out.elastic_angle.interp.extend(&pool.interp);
 }
 
 /// Append one empty elastic-angle slab (`n_energies == 0`, kernel falls back to
 /// isotropic). Used for the synthetic void material slot, whose single nuclide
 /// never collides. Tight layout: contributes no ae-rows / mu-points.
-fn push_empty_elastic_angle_slab(out: &mut TranslatedMaterials) {
-    out.elastic_angle_n_energies.push(0);
+fn push_empty_elastic_angle_slab(out: &mut TransportInputs) {
+    out.elastic_angle.n_energies.push(0);
     // ae_offset base = current ae-row count; the slab spans an empty range.
-    out.elastic_angle_ae_offset
-        .push(out.elastic_angle_n_mu.len() as u32);
+    out.elastic_angle
+        .ae_offset
+        .push(out.elastic_angle.n_mu.len() as u32);
 }
 
 /// Sample `n_particles` initial states from the model's sources for
@@ -1814,8 +1427,8 @@ mod tests {
     #[test]
     fn append_material_xs_concatenates_every_field_kind() {
         // One field from each handling category that `append_material_xs`
-        // still owns: an aligned vector (`urr_xs`, extended via the `ext!`
-        // macro), a renamed vector (`xs_elastic` -> `xs_elastic_per_material`),
+        // still owns: a grouped vector (`urr_xs` ->
+        // `urr.xs`), a renamed vector (`xs_elastic` -> `xs_elastic_per_material`),
         // and two per-material scalars (`target_mass`, `fission_watt_a` ->
         // `fission_a_per_material`). (The per-MT inelastic distributions like
         // `angle_mu` live in per-(material, nuclide) slabs, appended by
@@ -1854,20 +1467,20 @@ mod tests {
             ..Default::default()
         };
 
-        let mut out = TranslatedMaterials::default();
+        let mut out = TransportInputs::default();
         append_material_xs(&mut out, &a);
         append_material_xs(&mut out, &b);
 
         // Vectors concatenate in material (and within a material, slab) order;
         // their lengths sum.
         assert_eq!(out.xs_elastic_per_material, vec![1.0, 2.0, 3.0]);
-        assert_eq!(out.urr_xs, vec![0.5, 0.1, 0.2, 0.3]);
-        assert_eq!(out.urr_atom_density, vec![7.0, 8.0]);
+        assert_eq!(out.urr.xs, vec![0.5, 0.1, 0.2, 0.3]);
+        assert_eq!(out.urr.atom_density, vec![7.0, 8.0]);
         // Tight CSR bases, now one per slab: each slab's base is the prior
         // concatenated length. `a`'s slab starts at 0
         // with 2 energy points / 4 cdf cells, so `b`'s slab starts at 2 / 4.
-        assert_eq!(out.urr_ae_offset, vec![0, 2]);
-        assert_eq!(out.urr_cdf_offset, vec![0, 4]);
+        assert_eq!(out.urr.ae_offset, vec![0, 2]);
+        assert_eq!(out.urr.cdf_offset, vec![0, 4]);
         // Scalars: exactly one element pushed per material.
         assert_eq!(out.target_mass_per_material, vec![1.5, 9.0]);
         assert_eq!(out.fission_a_per_material, vec![2.0, 4.0]);
@@ -2037,10 +1650,10 @@ mod tests {
         assert_eq!(inputs.energies.len(), 4);
         assert_eq!(inputs.positions.len(), 12);
         assert_eq!(inputs.directions.len(), 12);
-        assert!(inputs.cell_aabbs.is_empty());
-        assert!(inputs.cell_to_material.is_empty());
-        assert!(inputs.surface_types.is_empty());
-        assert!(inputs.surface_params.is_empty());
+        assert!(inputs.geometry.cell_aabbs.is_empty());
+        assert!(inputs.geometry.cell_to_material.is_empty());
+        assert!(inputs.geometry.surface_types.is_empty());
+        assert!(inputs.geometry.surface_params.is_empty());
         assert!(inputs.target_mass_per_material.is_empty());
         // Every initial direction should be a unit vector -- Isotropic
         // sampling is the contract.

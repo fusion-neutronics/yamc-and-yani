@@ -940,7 +940,7 @@ fn run_on_gpu_dispatch(
     let mut inputs = translate_for_gpu(model, n_per_batch, settings.seed)?;
 
     let geometry = csg_geometry(model);
-    let n_cells = inputs.cell_aabbs.len() / 6;
+    let n_cells = inputs.geometry.n_cells();
 
     // Distinct (MT, nuclide) slots across all SCORE_PER_MT entries. The
     // slot each entry indexes into is `score_mts.binary_search(&(mt, nuclide))`.
@@ -4222,7 +4222,7 @@ fn run_on_gpu_coupled(
     // non-coupled neutron path).
     let mut inputs = translate_for_gpu(model, seed_sample, settings.seed)?;
     let geometry = csg_geometry(model);
-    let n_cells = inputs.cell_aabbs.len() / 6;
+    let n_cells = inputs.geometry.n_cells();
     let score_mts = collect_score_mts(&validated_n);
     // Pad a void score row to match the synthetic void material slot
     // `translate_for_gpu` appends for void cells (see the non-coupled
@@ -4777,7 +4777,7 @@ fn run_on_gpu_mixed(
     // pack + survival. `geometry` is shared by both packs.
     let mut n_inputs = translate_for_gpu(&neutron_model, sample_n, neutron_seed)?;
     let geometry = csg_geometry(model);
-    let n_cells = n_inputs.cell_aabbs.len() / 6;
+    let n_cells = n_inputs.geometry.n_cells();
     let score_mts = collect_score_mts(&validated_n);
     let n_material_slots = n_inputs.target_mass_per_material.len();
     let xs_score_per_mt = build_xs_score_per_mt(

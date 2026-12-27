@@ -142,7 +142,7 @@ pub(super) struct TwinRun<'a> {
 /// both call this first.
 pub(super) fn validate_transport_inputs(inputs: &TransportInputs, tallies: &TalliesPack) {
     let nuc = &inputs.nuclide_select;
-    let n_cells = inputs.cell_aabbs.len() / 6;
+    let n_cells = inputs.geometry.n_cells();
     let n_materials = inputs.target_mass_per_material.len();
     // Distributions are keyed per (material, nuclide) slab, and within it per
     // inelastic MT slot.
@@ -150,14 +150,16 @@ pub(super) fn validate_transport_inputs(inputs: &TransportInputs, tallies: &Tall
     let n_slot = n_slab * MT_INELASTIC_COUNT;
     /// `lens!(a, b => n)`: `inputs.a` and `inputs.b` both hold `n` elements.
     macro_rules! lens {
-        ($($field:ident),+ => $n:expr) => {{
+        ($($($field:ident).+),+ => $n:expr) => {{
             let n = $n;
-            $(assert_eq!(inputs.$field.len(), n, concat!("length of ", stringify!($field)));)+
+            $(assert_eq!(
+                inputs.$($field).+.len(), n, concat!("length of ", stringify!($($field).+))
+            );)+
         }};
     }
     lens!(weights => inputs.seeds.len());
-    lens!(cell_to_material => n_cells);
-    lens!(surface_boundaries => inputs.surface_types.len());
+    lens!(geometry.cell_to_material => n_cells);
+    lens!(geometry.surface_boundaries => inputs.geometry.surface_types.len());
 
     lens!(coarse_meta => n_materials * COARSE_META_COLS as usize);
     lens!(fine_meta => n_materials * FINE_META_COLS as usize);
@@ -184,8 +186,8 @@ pub(super) fn validate_transport_inputs(inputs: &TransportInputs, tallies: &Tall
 
     // Chi rows are laid out per (slab, fission channel) plus one delayed row
     // per slab; every row the table points at must exist.
-    let n_chi_rows = inputs.fission_eout_kind_per_material.len();
-    lens!(fission_eout_n_energies_per_material, fission_eout_ae_offset => n_chi_rows);
+    let n_chi_rows = inputs.fission_eout.kind.len();
+    lens!(fission_eout.n_energies, fission_eout.ae_offset => n_chi_rows);
     assert_eq!(nuc.chi_slab_meta.len(), n_slab * CHI_SLAB_META_COLS);
     for row in nuc.chi_slab_meta.as_chunks::<CHI_SLAB_META_COLS>().0 {
         let prompt = row[CHI_SLAB_PROMPT_ROW] as usize;
@@ -202,12 +204,12 @@ pub(super) fn validate_transport_inputs(inputs: &TransportInputs, tallies: &Tall
     }
     assert!(!nuc.fission_channel_xs.is_empty());
     lens!(
-        fission_eout_energy_grid_per_material, fission_eout_x_offset,
-        fission_eout_interp_per_material => inputs.fission_eout_n_x_per_material.len()
+        fission_eout.energy_grid, fission_eout.x_offset,
+        fission_eout.interp => inputs.fission_eout.n_x.len()
     );
     lens!(
-        fission_eout_cdf_per_material, fission_eout_p_per_material
-        => inputs.fission_eout_x_per_material.len()
+        fission_eout.cdf, fission_eout.p
+        => inputs.fission_eout.x.len()
     );
 
     // Each (slab, MT) slot stores only its nonzero range, and the cross
@@ -219,44 +221,44 @@ pub(super) fn validate_transport_inputs(inputs: &TransportInputs, tallies: &Tall
 
     // Per slot.
     lens!(
-        q_inelastic_per_mt, scatter_in_cm_per_mt, angle_n_energies, angle_ae_offset, eout_kind,
-        eout_n_energies, eout_ae_offset, eout_histogram_interp, corr_n_energies,
-        corr_n_components, corr_ae_offset, km_n_energies, km_ae_offset, evap_n_energies,
-        evap_n_components, evap_ae_offset, evap_theta_offset, nbps_n_bodies, nbps_total_mass,
-        maxwell_n_energies, maxwell_ae_offset, maxwell_u, watt_n_energies, watt_ae_offset, watt_u
+        q_inelastic_per_mt, scatter_in_cm_per_mt, angle.n_energies, angle.ae_offset, eout.kind,
+        eout.n_energies, eout.ae_offset, eout.histogram_interp, corr.n_energies,
+        corr.n_components, corr.ae_offset, km.n_energies, km.ae_offset, evap.n_energies,
+        evap.n_components, evap.ae_offset, evap.theta_offset, nbps.n_bodies, nbps.total_mass,
+        maxwell.n_energies, maxwell.ae_offset, maxwell.u, watt.n_energies, watt.ae_offset, watt.u
         => n_slot
     );
     // Per incident energy, then per tabulated point.
-    lens!(angle_energy_grid, angle_mu_offset, angle_interp => inputs.angle_n_mu.len());
-    lens!(angle_cdf, angle_pdf => inputs.angle_mu.len());
+    lens!(angle.energy_grid, angle.mu_offset, angle.interp => inputs.angle.n_mu.len());
+    lens!(angle.cdf, angle.pdf => inputs.angle.mu.len());
     lens!(
-        eout_energy_grid, eout_x_offset, eout_interp, eout_n_discrete => inputs.eout_n_x.len()
+        eout.energy_grid, eout.x_offset, eout.interp, eout.n_discrete => inputs.eout.n_x.len()
     );
-    lens!(eout_cdf, eout_p => inputs.eout_x.len());
+    lens!(eout.cdf, eout.p => inputs.eout.x.len());
     lens!(
-        corr_energy_grid, corr_x_offset, corr_interp, corr_n_discrete => inputs.corr_n_x.len()
+        corr.energy_grid, corr.x_offset, corr.interp, corr.n_discrete => inputs.corr.n_x.len()
     );
     lens!(
-        corr_x, corr_cdf, corr_p, corr_mu_offset, corr_mu_interp => inputs.corr_n_mu.len()
+        corr.x, corr.cdf, corr.p, corr.mu_offset, corr.mu_interp => inputs.corr.n_mu.len()
     );
-    lens!(corr_mu_cdf, corr_mu_pdf => inputs.corr_mu.len());
-    lens!(km_energy_grid, km_interp, km_n_discrete, km_x_offset => inputs.km_n_x.len());
-    lens!(km_p, km_c, km_r, km_a => inputs.km_x.len());
-    lens!(evap_u => inputs.evap_energy_grid.len());
-    lens!(maxwell_theta => inputs.maxwell_energy_grid.len());
-    lens!(watt_a, watt_b => inputs.watt_energy_grid.len());
+    lens!(corr.mu_cdf, corr.mu_pdf => inputs.corr.mu.len());
+    lens!(km.energy_grid, km.interp, km.n_discrete, km.x_offset => inputs.km.n_x.len());
+    lens!(km.p, km.c, km.r, km.a => inputs.km.x.len());
+    lens!(evap.u => inputs.evap.energy_grid.len());
+    lens!(maxwell.theta => inputs.maxwell.energy_grid.len());
+    lens!(watt.a, watt.b => inputs.watt.energy_grid.len());
 
     lens!(
-        elastic_angle_n_energies, elastic_angle_ae_offset, urr_ae_offset, urr_cdf_offset,
-        urr_atom_density => n_slab
+        elastic_angle.n_energies, elastic_angle.ae_offset, urr.ae_offset, urr.cdf_offset,
+        urr.atom_density => n_slab
     );
     lens!(
-        elastic_angle_energy_grid, elastic_angle_mu_offset, elastic_angle_interp
-        => inputs.elastic_angle_n_mu.len()
+        elastic_angle.energy_grid, elastic_angle.mu_offset, elastic_angle.interp
+        => inputs.elastic_angle.n_mu.len()
     );
-    lens!(elastic_angle_cdf, elastic_angle_pdf => inputs.elastic_angle_mu.len());
-    lens!(urr_meta => n_slab * URR_META_COLS);
-    lens!(urr_xs => inputs.urr_cdf.len() * URR_XS_COLS);
+    lens!(elastic_angle.cdf, elastic_angle.pdf => inputs.elastic_angle.mu.len());
+    lens!(urr.meta => n_slab * URR_META_COLS);
+    lens!(urr.xs => inputs.urr.cdf.len() * URR_XS_COLS);
 
     let n_tallies = tallies.n_tallies() as usize;
     assert!(n_tallies > 0, "tallies pack must have at least one tally");
@@ -522,23 +524,23 @@ fn fission_chi_cpu(
     e_in: f64,
     state: &mut u64,
 ) -> f64 {
-    let fission_kind = inputs.fission_eout_kind_per_material[chi_row];
+    let fission_kind = inputs.fission_eout.kind[chi_row];
     let e_tab = if fission_kind == EOUT_KIND_CONTINUOUS_TABULAR {
         // Tight CSR: the material's ae-rows start at `eg_off`;
         // (x, cdf) are read from the full arrays via the per-row global
         // `fission_eout_x_offset`. No per-axis stride.
-        let n_e = inputs.fission_eout_n_energies_per_material[chi_row] as usize;
-        let eg_off = inputs.fission_eout_ae_offset[chi_row] as usize;
+        let n_e = inputs.fission_eout.n_energies[chi_row] as usize;
+        let eg_off = inputs.fission_eout.ae_offset[chi_row] as usize;
         if n_e > 0 {
             yamc_physics::gpu::flat::fission_eout_continuous::sample_fission_eout_continuous(
                 e_in,
-                &inputs.fission_eout_energy_grid_per_material[eg_off..eg_off + n_e],
-                &inputs.fission_eout_n_x_per_material[eg_off..eg_off + n_e],
-                &inputs.fission_eout_x_per_material,
-                &inputs.fission_eout_cdf_per_material,
-                &inputs.fission_eout_p_per_material,
-                &inputs.fission_eout_x_offset[eg_off..eg_off + n_e],
-                &inputs.fission_eout_interp_per_material[eg_off..eg_off + n_e],
+                &inputs.fission_eout.energy_grid[eg_off..eg_off + n_e],
+                &inputs.fission_eout.n_x[eg_off..eg_off + n_e],
+                &inputs.fission_eout.x,
+                &inputs.fission_eout.cdf,
+                &inputs.fission_eout.p,
+                &inputs.fission_eout.x_offset[eg_off..eg_off + n_e],
+                &inputs.fission_eout.interp[eg_off..eg_off + n_e],
                 state,
             )
         } else {
@@ -554,18 +556,18 @@ fn fission_chi_cpu(
         // stream identically to the kernel's 32-iteration `*_rejection_draw`
         // loop. `None` on exhaustion falls through to the Watt branch --
         // matching the kernel's `sampled_from_table == 0` fall-through.
-        let n_e = inputs.fission_eout_n_energies_per_material[chi_row] as usize;
-        let eg_off = inputs.fission_eout_ae_offset[chi_row] as usize;
+        let n_e = inputs.fission_eout.n_energies[chi_row] as usize;
+        let eg_off = inputs.fission_eout.ae_offset[chi_row] as usize;
         if n_e > 0 {
-            let grid = &inputs.fission_eout_energy_grid_per_material[eg_off..eg_off + n_e];
+            let grid = &inputs.fission_eout.energy_grid[eg_off..eg_off + n_e];
             let theta: Vec<f64> = (0..n_e)
                 .map(|i| {
-                    let x_off = inputs.fission_eout_x_offset[eg_off + i] as usize;
-                    inputs.fission_eout_x_per_material[x_off]
+                    let x_off = inputs.fission_eout.x_offset[eg_off + i] as usize;
+                    inputs.fission_eout.x[x_off]
                 })
                 .collect();
-            let u_off = inputs.fission_eout_x_offset[eg_off] as usize;
-            let u = inputs.fission_eout_cdf_per_material[u_off];
+            let u_off = inputs.fission_eout.x_offset[eg_off] as usize;
+            let u = inputs.fission_eout.cdf[u_off];
             if fission_kind == EOUT_KIND_MAXWELL {
                 yamc_physics::gpu::flat::maxwell::sample_maxwell(e_in, grid, &theta, u, state)
             } else {
@@ -756,10 +758,10 @@ pub(super) fn transport_one_particle(
                 run.bvh_meta,
                 run.bvh_prims,
                 run.bvh_unb,
-                &inputs.cell_aabbs,
-                &inputs.region_program,
-                &inputs.surface_types,
-                &inputs.surface_params,
+                &inputs.geometry.cell_aabbs,
+                &inputs.geometry.region_program,
+                &inputs.geometry.surface_types,
+                &inputs.geometry.surface_params,
             )
         };
         let mut cell = CELL_NOT_FOUND;
@@ -780,7 +782,7 @@ pub(super) fn transport_one_particle(
         // the two agree on runs whose copies fit.
         if let Some(check) = ww_due.take().filter(|_| cell != CELL_NOT_FOUND) {
             // A void's cross sections are all zero.
-            let mat = inputs.cell_to_material[cell as usize] as usize;
+            let mat = inputs.geometry.cell_to_material[cell as usize] as usize;
             let row = inputs.fine_meta
                 [mat * FINE_META_COLS as usize + COL_FINE_GRID_OFFSET as usize]
                 as usize;
@@ -852,7 +854,7 @@ pub(super) fn transport_one_particle(
             alive = 0;
         } else if alive == 1 {
             last_cell = Some(cell as usize);
-            let mat_idx = inputs.cell_to_material[cell as usize] as usize;
+            let mat_idx = inputs.geometry.cell_to_material[cell as usize] as usize;
             // `target_mass` is the density-weighted material average; a
             // multi-nuclide collision overrides it with the struck nuclide's
             // exact AWR, mirrored from the kernel below.
@@ -956,13 +958,13 @@ pub(super) fn transport_one_particle(
             // only when this walk has no band or holds one for another energy;
             // a void or non-URR step leaves a held band intact.
             let urr_tables = urr_perturb::UrrTables {
-                meta: &inputs.urr_meta,
-                ae_offset: &inputs.urr_ae_offset,
-                cdf_offset: &inputs.urr_cdf_offset,
-                energy_grid: &inputs.urr_energy_grid,
-                cdf: &inputs.urr_cdf,
-                xs: &inputs.urr_xs,
-                atom_density: &inputs.urr_atom_density,
+                meta: &inputs.urr.meta,
+                ae_offset: &inputs.urr.ae_offset,
+                cdf_offset: &inputs.urr.cdf_offset,
+                energy_grid: &inputs.urr.energy_grid,
+                cdf: &inputs.urr.cdf,
+                xs: &inputs.urr.xs,
+                atom_density: &inputs.urr.atom_density,
             };
             let urr_nuc_off = inputs.nuclide_select.mat_nuclide_meta[mat_idx * 2] as usize;
             let urr_nuc_count = inputs.nuclide_select.mat_nuclide_meta[mat_idx * 2 + 1] as usize;
@@ -1039,24 +1041,24 @@ pub(super) fn transport_one_particle(
                 cell as usize,
             ) {
                 let s = s as usize;
-                let stype = inputs.surface_types[s];
+                let stype = inputs.geometry.surface_types[s];
                 let sb = s * 10;
-                let p0 = inputs.surface_params[sb];
-                let p1 = inputs.surface_params[sb + 1];
-                let p2 = inputs.surface_params[sb + 2];
-                let p3 = inputs.surface_params[sb + 3];
-                let p4 = inputs.surface_params[sb + 4];
-                let p5 = inputs.surface_params[sb + 5];
-                let p6 = inputs.surface_params[sb + 6];
+                let p0 = inputs.geometry.surface_params[sb];
+                let p1 = inputs.geometry.surface_params[sb + 1];
+                let p2 = inputs.geometry.surface_params[sb + 2];
+                let p3 = inputs.geometry.surface_params[sb + 3];
+                let p4 = inputs.geometry.surface_params[sb + 4];
+                let p5 = inputs.geometry.surface_params[sb + 5];
+                let p6 = inputs.geometry.surface_params[sb + 6];
                 // The torus just crossed treats that crossing as exact.
                 let torus_offset = if on_surface == s as u32 {
                     REGION_CROSS_EPS
                 } else {
                     -1.0
                 };
-                let p7 = inputs.surface_params[sb + 7];
-                let p8 = inputs.surface_params[sb + 8];
-                let p9 = inputs.surface_params[sb + 9];
+                let p7 = inputs.geometry.surface_params[sb + 7];
+                let p8 = inputs.geometry.surface_params[sb + 8];
+                let p9 = inputs.geometry.surface_params[sb + 9];
                 let mut hit = 1e30_f64;
                 if stype == 0 {
                     let qx = px - p0;
@@ -1517,22 +1519,22 @@ pub(super) fn transport_one_particle(
                         // Index by the selected nuclide's global `slab`:
                         // per-(material, nuclide) elastic
                         // angular table. Single-nuclide => `slab == nuc_off`.
-                        let n_ae = inputs.elastic_angle_n_energies[slab] as usize;
+                        let n_ae = inputs.elastic_angle.n_energies[slab] as usize;
                         // Tight CSR layout: the slab's incident-
                         // energy rows start at this global ae-row base; the
                         // (mu, cdf, pdf) points are read from the full arrays
                         // via the per-row global `mu_offset`. No MAX_* stride.
-                        let eg_off = inputs.elastic_angle_ae_offset[slab] as usize;
+                        let eg_off = inputs.elastic_angle.ae_offset[slab] as usize;
                         let mu_cm = yamc_physics::gpu::flat::elastic_mu_cm::sample_elastic_mu_cm(
                             energy,
                             xi3,
-                            &inputs.elastic_angle_energy_grid[eg_off..eg_off + n_ae],
-                            &inputs.elastic_angle_n_mu[eg_off..eg_off + n_ae],
-                            &inputs.elastic_angle_interp[eg_off..eg_off + n_ae],
-                            &inputs.elastic_angle_mu,
-                            &inputs.elastic_angle_cdf,
-                            &inputs.elastic_angle_pdf,
-                            &inputs.elastic_angle_mu_offset[eg_off..eg_off + n_ae],
+                            &inputs.elastic_angle.energy_grid[eg_off..eg_off + n_ae],
+                            &inputs.elastic_angle.n_mu[eg_off..eg_off + n_ae],
+                            &inputs.elastic_angle.interp[eg_off..eg_off + n_ae],
+                            &inputs.elastic_angle.mu,
+                            &inputs.elastic_angle.cdf,
+                            &inputs.elastic_angle.pdf,
+                            &inputs.elastic_angle.mu_offset[eg_off..eg_off + n_ae],
                             &mut state,
                         );
                         let temp_k = inputs.temperature_k_per_material[mat_idx];
@@ -1708,77 +1710,77 @@ pub(super) fn transport_one_particle(
                                 slab,
                                 selected_slot,
                                 &mut state,
-                                &inputs.angle_n_energies,
-                                &inputs.angle_ae_offset,
-                                &inputs.angle_energy_grid,
-                                &inputs.angle_n_mu,
-                                &inputs.angle_mu_offset,
-                                &inputs.angle_mu,
-                                &inputs.angle_cdf,
-                                &inputs.angle_pdf,
-                                &inputs.angle_interp,
-                                &inputs.eout_kind,
-                                &inputs.eout_n_energies,
-                                &inputs.eout_ae_offset,
-                                &inputs.eout_energy_grid,
-                                &inputs.eout_n_x,
-                                &inputs.eout_x_offset,
-                                &inputs.eout_x,
-                                &inputs.eout_cdf,
-                                &inputs.eout_histogram_interp,
-                                &inputs.eout_p,
-                                &inputs.eout_interp,
-                                &inputs.eout_n_discrete,
-                                &inputs.corr_n_energies,
-                                &inputs.corr_n_components,
-                                &inputs.corr_ae_offset,
-                                &inputs.corr_energy_grid,
-                                &inputs.corr_n_x,
-                                &inputs.corr_x_offset,
-                                &inputs.corr_x,
-                                &inputs.corr_cdf,
-                                &inputs.corr_p,
-                                &inputs.corr_interp,
-                                &inputs.corr_n_discrete,
-                                &inputs.corr_n_mu,
-                                &inputs.corr_mu_offset,
-                                &inputs.corr_mu,
-                                &inputs.corr_mu_cdf,
-                                &inputs.corr_mu_pdf,
-                                &inputs.corr_mu_interp,
+                                &inputs.angle.n_energies,
+                                &inputs.angle.ae_offset,
+                                &inputs.angle.energy_grid,
+                                &inputs.angle.n_mu,
+                                &inputs.angle.mu_offset,
+                                &inputs.angle.mu,
+                                &inputs.angle.cdf,
+                                &inputs.angle.pdf,
+                                &inputs.angle.interp,
+                                &inputs.eout.kind,
+                                &inputs.eout.n_energies,
+                                &inputs.eout.ae_offset,
+                                &inputs.eout.energy_grid,
+                                &inputs.eout.n_x,
+                                &inputs.eout.x_offset,
+                                &inputs.eout.x,
+                                &inputs.eout.cdf,
+                                &inputs.eout.histogram_interp,
+                                &inputs.eout.p,
+                                &inputs.eout.interp,
+                                &inputs.eout.n_discrete,
+                                &inputs.corr.n_energies,
+                                &inputs.corr.n_components,
+                                &inputs.corr.ae_offset,
+                                &inputs.corr.energy_grid,
+                                &inputs.corr.n_x,
+                                &inputs.corr.x_offset,
+                                &inputs.corr.x,
+                                &inputs.corr.cdf,
+                                &inputs.corr.p,
+                                &inputs.corr.interp,
+                                &inputs.corr.n_discrete,
+                                &inputs.corr.n_mu,
+                                &inputs.corr.mu_offset,
+                                &inputs.corr.mu,
+                                &inputs.corr.mu_cdf,
+                                &inputs.corr.mu_pdf,
+                                &inputs.corr.mu_interp,
                                 &inputs.scatter_in_cm_per_mt,
-                                &inputs.km_n_energies,
-                                &inputs.km_ae_offset,
-                                &inputs.km_energy_grid,
-                                &inputs.km_interp,
-                                &inputs.km_n_discrete,
-                                &inputs.km_n_x,
-                                &inputs.km_x_offset,
-                                &inputs.km_x,
-                                &inputs.km_p,
-                                &inputs.km_c,
-                                &inputs.km_r,
-                                &inputs.km_a,
-                                &inputs.evap_n_energies,
-                                &inputs.evap_n_components,
-                                &inputs.evap_ae_offset,
-                                &inputs.evap_theta_offset,
-                                &inputs.evap_energy_grid,
-                                &inputs.evap_theta,
-                                &inputs.evap_u,
-                                &inputs.nbps_n_bodies,
-                                &inputs.nbps_total_mass,
-                                &inputs.maxwell_n_energies,
-                                &inputs.maxwell_ae_offset,
-                                &inputs.maxwell_energy_grid,
-                                &inputs.maxwell_theta,
-                                &inputs.maxwell_u,
-                                &inputs.watt_n_energies,
-                                &inputs.watt_ae_offset,
-                                &inputs.watt_energy_grid,
-                                &inputs.watt_a,
-                                &inputs.watt_b,
-                                &inputs.watt_u,
+                                &inputs.km.n_energies,
+                                &inputs.km.ae_offset,
+                                &inputs.km.energy_grid,
+                                &inputs.km.interp,
+                                &inputs.km.n_discrete,
+                                &inputs.km.n_x,
+                                &inputs.km.x_offset,
+                                &inputs.km.x,
+                                &inputs.km.p,
+                                &inputs.km.c,
+                                &inputs.km.r,
+                                &inputs.km.a,
+                                &inputs.evap.n_energies,
+                                &inputs.evap.n_components,
+                                &inputs.evap.ae_offset,
+                                &inputs.evap.theta_offset,
+                                &inputs.evap.energy_grid,
+                                &inputs.evap.theta,
+                                &inputs.evap.u,
+                                &inputs.nbps.n_bodies,
+                                &inputs.nbps.total_mass,
+                                &inputs.maxwell.n_energies,
+                                &inputs.maxwell.ae_offset,
+                                &inputs.maxwell.energy_grid,
+                                &inputs.maxwell.theta,
+                                &inputs.maxwell.u,
+                                &inputs.watt.n_energies,
+                                &inputs.watt.ae_offset,
+                                &inputs.watt.energy_grid,
+                                &inputs.watt.a,
+                                &inputs.watt.b,
+                                &inputs.watt.u,
                                 inputs.q_inelastic_per_mt[mat_mt_off + selected_slot],
                             );
                             if k_out == 0 {
@@ -2041,8 +2043,8 @@ pub(super) fn transport_one_particle(
                 // direction (mirrors the kernel's crossing block).
                 accumulate_surface_tallies(
                     run.tallies,
-                    &inputs.surface_types,
-                    &inputs.surface_params,
+                    &inputs.geometry.surface_types,
+                    &inputs.geometry.surface_params,
                     winner_surface,
                     [px, py, pz],
                     [dx, dy, dz],
@@ -2051,7 +2053,7 @@ pub(super) fn transport_one_particle(
                     weight,
                     tally_acc,
                 );
-                if inputs.surface_boundaries[winner_surface] == BOUNDARY_VACUUM {
+                if inputs.geometry.surface_boundaries[winner_surface] == BOUNDARY_VACUUM {
                     // Surface crossing into a vacuum boundary --
                     // particle terminates at the surface.
                     alive = 0;

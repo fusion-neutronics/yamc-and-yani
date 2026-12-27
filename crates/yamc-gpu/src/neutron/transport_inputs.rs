@@ -9,7 +9,7 @@ use crate::neutron::xs::{MT_INELASTIC_COUNT, PERMT_META_COLS, URR_META_COLS};
 /// and its CPU twin. `yamc`'s `translate_for_gpu` builds it from a model. What
 /// a run does with it (tallies, step cap, variance reduction) is passed next
 /// to it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TransportInputs {
     /// Per-particle PCG seed.
     pub seeds: Vec<u32>,
@@ -22,25 +22,7 @@ pub struct TransportInputs {
     /// Per-particle initial weight: 1.0 for a source neutron, the banked
     /// weight for a relaunched bank record.
     pub weights: Vec<f64>,
-    /// Cell AABBs, stride 6: `[min_x, min_y, min_z, max_x, max_y, max_z]`.
-    pub cell_aabbs: Vec<f64>,
-    /// Material index per cell.
-    pub cell_to_material: Vec<u32>,
-    /// Surface kind discriminant per surface (`SURFACE_*` constants).
-    pub surface_types: Vec<u32>,
-    /// Surface params per surface, stride `SURFACE_PARAM_STRIDE`.
-    pub surface_params: Vec<f64>,
-    /// Surface boundary discriminant per surface (matches the kernel's
-    /// `BOUNDARY_TRANSMISSION = 0` / `BOUNDARY_VACUUM = 1` and yamc-geo's
-    /// `BoundaryType` enum order).
-    pub surface_boundaries: Vec<u32>,
-    /// Flat per-cell CSG region program for point-in-region cell finding.
-    /// The first `n_cells + 1` words are prefix offsets into the op stream
-    /// that follows; each op word packs `(opcode << 28) | surface_idx`. See
-    /// `crate::common::geometry::region_eval` for the full layout. The
-    /// kernel evaluates this so nested / overlapping cells resolve to the
-    /// same cell the CPU picks, not just the first matching AABB.
-    pub region_program: Vec<u32>,
+    pub geometry: GeometryInputs,
     /// `ln(energy)` GLOBAL fine grid -- the union of every material's union grid. Retained ONLY for
     /// the grid-shared score / photon / decay lookups (`xs_score_per_mt`, `photon_prod`,
     /// `decay_*`), which stay on this one grid. The resonance-critical aggregate macro XS + nuc
@@ -115,47 +97,7 @@ pub struct TransportInputs {
     pub fission_a_per_material: Vec<f64>,
     /// Per-material Watt-spectrum `b` parameter (1/eV).
     pub fission_b_per_material: Vec<f64>,
-    /// Per-chi-row fission outgoing-energy sampler discriminant.
-    /// `EOUT_KIND_CONTINUOUS_TABULAR` (1) selects the tabulated sampler;
-    /// `EOUT_KIND_WATT` (7) keeps the Watt-rejection fallback. Chi rows are
-    /// laid out per (nuclide slab, fission channel) plus one delayed row per
-    /// slab; the row table is
-    /// `nuclide_select.chi_slab_meta`. One entry per chi row.
-    pub fission_eout_kind_per_material: Vec<u32>,
-    /// Per-chi-row count of populated E_in points in
-    /// `fission_eout_energy_grid`. One entry per chi row.
-    pub fission_eout_n_energies_per_material: Vec<u32>,
-    /// CSR base: global ae-row where each chi row's
-    /// incident-energy rows start in the tight
-    /// `fission_eout_energy_grid_per_material` / `fission_eout_n_x_per_material`.
-    /// One entry per chi row; the row's count is
-    /// `fission_eout_n_energies_per_material[chi_row]`.
-    pub fission_eout_ae_offset: Vec<u32>,
-    /// Per-material fission incident-energy grid, tight CSR:
-    /// rows concatenated across materials, length `sum(n_energies)`.
-    pub fission_eout_energy_grid_per_material: Vec<f64>,
-    /// Per-material E_out-point count per E_in slice, tight CSR: length `sum(n_energies)` (one
-    /// entry per ae-row).
-    pub fission_eout_n_x_per_material: Vec<u32>,
-    /// CSR base: index into the tight
-    /// `fission_eout_x_per_material` / `fission_eout_cdf_per_material` where
-    /// each ae-row's `(x, cdf)` points start. Length = total ae-rows
-    /// (`sum(n_energies)`); row length is `fission_eout_n_x_per_material[ae]`.
-    pub fission_eout_x_offset: Vec<u32>,
-    /// Per-material tabulated E_out values, tight CSR: rows
-    /// concatenated back-to-back, length `sum(fission_eout_n_x)`.
-    pub fission_eout_x_per_material: Vec<f64>,
-    /// Per-material CDF for `fission_eout_x_per_material`, same shape.
-    pub fission_eout_cdf_per_material: Vec<f64>,
-    /// Per-material PDF for `fission_eout_x_per_material`, same shape,
-    /// normalized like `fission_eout_cdf_per_material`. Zero-filled for
-    /// rows without a usable PDF (sampler falls back to linear-in-c).
-    pub fission_eout_p_per_material: Vec<f64>,
-    /// Per-ae-row interpolation discriminant for the fission E_out
-    /// inversion, tight CSR: length `sum(n_energies)` (one
-    /// entry per ae-row, like `fission_eout_n_x_per_material`). `0` =
-    /// histogram, `1` = lin-lin.
-    pub fission_eout_interp_per_material: Vec<u32>,
+    pub fission_eout: FissionEoutInputs,
     /// Number-density-weighted average atomic-weight ratio per material.
     pub target_mass_per_material: Vec<f64>,
     /// Per-MT Q-values, flat layout `[n_materials × MT_INELASTIC_COUNT]`.
@@ -171,90 +113,11 @@ pub struct TransportInputs {
     /// table's even at a threshold bracket where one endpoint is below
     /// threshold.
     pub yield_per_mt_sparse: Vec<f64>,
-    /// Per-MT tabulated angular distribution buffers, all flat
-    /// across `[n_materials × MT_INELASTIC_COUNT × ...]`. See
-    /// `crate::neutron::xs::GpuNuclideXs` for the per-material
-    /// shapes; this struct concatenates them across materials in
-    /// `cell_to_material` order. Used by the kernel's inelastic angular
-    /// sampling.
-    pub angle_n_energies: Vec<u32>,
-    /// CSR base: global ae-row where (slab, MT) slot's incident-energy rows
-    /// start in the tight `angle_energy_grid` / `n_mu` / `interp` arrays. Length `n_slabs *
-    /// MT_INELASTIC_COUNT`; slot count is `angle_n_energies[mat_slot]`.
-    pub angle_ae_offset: Vec<u32>,
-    pub angle_energy_grid: Vec<f64>,
-    pub angle_n_mu: Vec<u32>,
-    /// CSR base: index into the tight `angle_mu` / `cdf` / `pdf` arrays where
-    /// ae-row's `(mu, cdf, pdf)` points start. Length = total
-    /// ae-rows; row length is `angle_n_mu[ae]`.
-    pub angle_mu_offset: Vec<u32>,
-    pub angle_mu: Vec<f64>,
-    pub angle_cdf: Vec<f64>,
-    /// Per-point PDF values matching `angle_mu` / `angle_cdf`,
-    /// concatenated tight across all mu-points (no fixed per-axis stride). Read
-    /// by the quadratic LinLin CDF inversion that mirrors
-    /// `reaction_product::TabulatedAngleDistribution::sample`.
-    pub angle_pdf: Vec<f64>,
-    pub angle_interp: Vec<u32>,
-    /// Per-MT outgoing-energy distribution buffers. See
-    /// `crate::neutron::xs::GpuNuclideXs` for the per-material
-    /// shapes; this struct concatenates them across materials.
-    /// `eout_kind` selects between the closed-form Q-value formula
-    /// and CDF inversion sampling per (material × MT slot).
-    pub eout_kind: Vec<u32>,
-    pub eout_n_energies: Vec<u32>,
-    /// CSR base: global ae-row where (slab, MT) slot's incident-energy rows
-    /// start in the tight `eout_energy_grid` / `n_x` / `interp` /
-    /// `n_discrete` arrays. Length `n_slabs *
-    /// MT_INELASTIC_COUNT`; slot count is `eout_n_energies[mat_slot]`.
-    pub eout_ae_offset: Vec<u32>,
-    pub eout_histogram_interp: Vec<u32>,
-    pub eout_energy_grid: Vec<f64>,
-    pub eout_n_x: Vec<u32>,
-    /// CSR base: index into the tight `eout_x` / `cdf` / `p` arrays where
-    /// ae-row's `(x, cdf, p)` points start. Length = total
-    /// ae-rows; row length is `eout_n_x[ae]`.
-    pub eout_x_offset: Vec<u32>,
-    pub eout_x: Vec<f64>,
-    pub eout_p: Vec<f64>,
-    pub eout_cdf: Vec<f64>,
-    pub eout_interp: Vec<u32>,
-    pub eout_n_discrete: Vec<u32>,
-    /// Per-MT correlated angle-energy buffers. Used when
-    /// `eout_kind == EOUT_KIND_CORRELATED` for that slot. See
-    /// `crate::neutron::xs::GpuNuclideXs` for the per-material
-    /// shapes; this struct concatenates them across materials.
-    pub corr_n_energies: Vec<u32>,
-    /// Per-MT count of equally-weighted correlated components,
-    /// length `n_slabs * MT_INELASTIC_COUNT`. `>= 2` triggers a per-collision
-    /// component pick; component `c` occupies the `corr_n_energies /
-    /// corr_n_components` rows at `corr_ae_offset[slot] + c * n_per_comp`.
-    pub corr_n_components: Vec<u32>,
-    /// CSR base: global ae-row where (slab, MT) slot's incident-energy rows
-    /// start in the tight `corr_energy_grid` / `corr_n_x` / `corr_interp` /
-    /// `corr_n_discrete` arrays. Length `n_slabs *
-    /// MT_INELASTIC_COUNT`; slot count is `corr_n_energies[mat_slot]`.
-    pub corr_ae_offset: Vec<u32>,
-    pub corr_energy_grid: Vec<f64>,
-    pub corr_n_x: Vec<u32>,
-    /// CSR base: global x-point where ae-row's `(x, cdf, p)` / `n_mu` /
-    /// `mu_interp` entries start. Length = total ae-rows; row
-    /// length is `corr_n_x[ae]`.
-    pub corr_x_offset: Vec<u32>,
-    pub corr_x: Vec<f64>,
-    pub corr_cdf: Vec<f64>,
-    pub corr_p: Vec<f64>,
-    pub corr_interp: Vec<u32>,
-    pub corr_n_discrete: Vec<u32>,
-    pub corr_n_mu: Vec<u32>,
-    /// CSR base: global mu-point where the x-point's `(mu, cdf, pdf)`
-    /// sub-table starts. Length = total x-points; indexed by the
-    /// global x-point index (`corr_x_offset[ae] + j`).
-    pub corr_mu_offset: Vec<u32>,
-    pub corr_mu: Vec<f64>,
-    pub corr_mu_cdf: Vec<f64>,
-    pub corr_mu_pdf: Vec<f64>,
-    pub corr_mu_interp: Vec<u32>,
+    /// Inelastic angular distributions, one table per (slab, MT) slot.
+    pub angle: AngleInputs,
+    /// Tabulated outgoing energies, and the law each (slab, MT) slot uses.
+    pub eout: EoutInputs,
+    pub corr: CorrelatedInputs,
     /// Per-MT scatter-frame flag, flat `[n_materials × MT_INELASTIC_COUNT]`.
     /// `1` = the angular table is in CM frame (kernel applies the
     /// two-body CM→lab conversion); `0` = lab frame.
@@ -271,137 +134,328 @@ pub struct TransportInputs {
     /// `free_gas_threshold · k_B · T`. Uploaded to the kernel as a 1-element
     /// f64 buffer; the CPU path and CPU twin pass the same value.
     pub free_gas_threshold: f64,
-    /// Elastic (MT 2) angular distribution, concatenated across
-    /// materials. Same tight CSR layout as the per-MT inelastic angular
-    /// buffers but for a single MT (no slot dimension): `n_energies` is
-    /// per-material `[n_materials]`; the per-ae-row arrays
-    /// (`energy_grid` / `n_mu` / `interp`) have length = total ae-rows;
-    /// the per-mu-point arrays (`mu` / `cdf` / `pdf`) have length =
-    /// total mu-points; the CSR base offsets (`ae_offset` / `mu_offset`)
-    /// index into them.
-    /// `n_energies[m] == 0` means no tabulated data -- kernel falls
-    /// back to isotropic `mu_cm = 1 - 2·xi3` for that material.
-    /// Per-slab incident-energy count, length `n_slabs`. 0 means "no
-    /// tabulated data -> isotropic `mu_cm = 1 - 2·xi3`".
-    pub elastic_angle_n_energies: Vec<u32>,
-    /// CSR base: global ae-row index where slab `s`'s rows start in the
-    /// tight `elastic_angle_energy_grid` / `n_mu` / `interp` arrays.
-    /// Length `n_slabs`; slab `s` spans `ae_offset[s] ..
-    /// ae_offset[s] + n_energies[s]`.
-    pub elastic_angle_ae_offset: Vec<u32>,
-    pub elastic_angle_energy_grid: Vec<f64>,
-    pub elastic_angle_n_mu: Vec<u32>,
-    /// CSR base: index into the tight `elastic_angle_mu` / `cdf` / `pdf`
-    /// arrays where ae-row `ae`'s `(mu, cdf, pdf)` points start.
-    /// Length = total ae-rows; row length is `elastic_angle_n_mu[ae]`.
-    pub elastic_angle_mu_offset: Vec<u32>,
-    pub elastic_angle_mu: Vec<f64>,
-    pub elastic_angle_cdf: Vec<f64>,
-    /// Per-point PDF for `elastic_angle_mu` / `elastic_angle_cdf`,
-    /// same tight shape. Same purpose as `angle_pdf` but for elastic (MT 2).
-    pub elastic_angle_pdf: Vec<f64>,
-    pub elastic_angle_interp: Vec<u32>,
-    /// Per-MT Kalbach-Mann tables, concatenated across materials.
-    /// Same shape pattern as the per-MT corr buffers; populated
-    /// by `KalbachSlot::from_reaction` per material × MT slot.
-    /// The kernel routes to these buffers when
-    /// `eout_kind[mat_slot] == EOUT_KIND_KALBACH_MANN`.
-    pub km_n_energies: Vec<u32>,
-    /// CSR base: global ae-row where (slab, MT) slot's incident-energy rows
-    /// start in the tight `km_energy_grid` / `km_n_x` / `km_interp` /
-    /// `km_n_discrete` arrays. Length `n_slabs *
-    /// MT_INELASTIC_COUNT`; slot count is `km_n_energies[mat_slot]`.
-    pub km_ae_offset: Vec<u32>,
-    pub km_energy_grid: Vec<f64>,
-    pub km_interp: Vec<u32>,
-    pub km_n_discrete: Vec<u32>,
-    pub km_n_x: Vec<u32>,
-    /// CSR base: index into the tight `km_x` / `km_p` / `km_c` / `km_r` /
-    /// `km_a` arrays where ae-row's `(x, p, c, r, a)` points start.
-    /// Length = total ae-rows; row length is `km_n_x[ae]`.
-    pub km_x_offset: Vec<u32>,
-    pub km_x: Vec<f64>,
-    pub km_p: Vec<f64>,
-    pub km_c: Vec<f64>,
-    pub km_r: Vec<f64>,
-    pub km_a: Vec<f64>,
-    /// Per-MT Evaporation E_out parameters, concatenated across
-    /// materials. The kernel routes to these buffers when
-    /// `eout_kind[mat_slot] == EOUT_KIND_EVAPORATION`.
-    pub evap_n_energies: Vec<u32>,
-    /// Per-MT Evaporation component count, concatenated across materials
-    /// (`[n_materials × MT_INELASTIC_COUNT]`). `>= 2` selects the
-    /// multi-component evaporation mixture sampler.
-    pub evap_n_components: Vec<u32>,
-    /// Tight CSR bases. `evap_ae_offset` is the per-(slab,MT)
-    /// global E_in-row base into `evap_energy_grid` / `evap_u` (slot row count
-    /// is `evap_n_energies[mat_slot]`); `evap_theta_offset` is the per-(slab,MT)
-    /// global base into the component-major `evap_theta`, where component `c`'s
-    /// row starts at `evap_theta_offset[mat_slot] + c * evap_n_energies[mat_slot]`.
-    pub evap_ae_offset: Vec<u32>,
-    pub evap_theta_offset: Vec<u32>,
-    pub evap_energy_grid: Vec<f64>,
-    pub evap_theta: Vec<f64>,
-    pub evap_u: Vec<f64>,
-    /// Per-MT N-body phase-space buffers, concatenated across
-    /// materials. Routed to when `eout_kind == EOUT_KIND_NBODY_PHASE_SPACE`.
-    pub nbps_n_bodies: Vec<u32>,
-    pub nbps_total_mass: Vec<f64>,
-    /// Per-MT Maxwell E_out parameters, concatenated across
-    /// materials. The kernel routes to these buffers when
-    /// `eout_kind[mat_slot] == EOUT_KIND_MAXWELL`.
-    pub maxwell_n_energies: Vec<u32>,
-    /// Tight CSR base: the per-(slab,MT) global E_in-row base into
-    /// `maxwell_energy_grid` / `maxwell_theta`; slot row count is
-    /// `maxwell_n_energies[mat_slot]`.
-    pub maxwell_ae_offset: Vec<u32>,
-    pub maxwell_energy_grid: Vec<f64>,
-    pub maxwell_theta: Vec<f64>,
-    pub maxwell_u: Vec<f64>,
-    /// Per-MT Watt-inelastic E_out parameters, concatenated across
-    /// materials. The kernel routes to these buffers when
-    /// `eout_kind[mat_slot] == EOUT_KIND_WATT`. Both `a(E_in)` and
-    /// `b(E_in)` are tabulated on a shared incident-energy grid;
-    /// `u` is the per-slot restriction energy.
-    pub watt_n_energies: Vec<u32>,
-    /// Tight CSR base: the per-(slab,MT) global E_in-row base into
-    /// `watt_energy_grid` / `watt_a` / `watt_b`; slot row count is
-    /// `watt_n_energies[mat_slot]`.
-    pub watt_ae_offset: Vec<u32>,
-    pub watt_energy_grid: Vec<f64>,
-    pub watt_a: Vec<f64>,
-    pub watt_b: Vec<f64>,
-    pub watt_u: Vec<f64>,
-    /// Per-(material, nuclide) URR (unresolved resonance region) probability
-    /// table data, concatenated across the global slab index (URR is
-    /// applied to every in-range URR nuclide, so it is slab-keyed, one row per
-    /// (material, nuclide), including the void slab). See
-    /// `crate::neutron::xs::URR_META_*` / `URR_XS_*` for the packings.
-    /// Non-URR slabs have `urr_meta[.., PRESENT] = 0` and a zero-length table;
-    /// the kernel keeps their smooth XS.
-    pub urr_meta: Vec<u32>,
-    /// Tight CSR bases, one entry per slab.
-    /// `urr_ae_offset[slab]` is the global base into `urr_energy_grid`
-    /// (sum of prior slabs' `n_energies`); `urr_cdf_offset[slab]` is
-    /// the global base into `urr_cdf` (sum of prior slabs'
-    /// `n_energies × n_cdf`). The `urr_xs` base is derived from
-    /// `urr_cdf_offset` (same cdf cell index × `URR_XS_COLS`), so no
-    /// separate `urr_xs_offset` is needed.
-    pub urr_ae_offset: Vec<u32>,
-    pub urr_cdf_offset: Vec<u32>,
-    pub urr_energy_grid: Vec<f64>,
-    pub urr_cdf: Vec<f64>,
-    pub urr_xs: Vec<f64>,
-    /// Per-slab atom density (atoms/barn-cm), one entry per slab (0 for
-    /// non-URR slabs). Scales a URR nuclide's perturbed micro XS to a
-    /// macroscopic contribution.
-    pub urr_atom_density: Vec<f64>,
+    /// Elastic (MT 2) angular distributions, one table per slab.
+    pub elastic_angle: AngleInputs,
+    pub km: KalbachMannInputs,
+    pub evap: EvaporationInputs,
+    pub nbps: NBodyInputs,
+    pub maxwell: MaxwellInputs,
+    pub watt: WattInputs,
+    pub urr: UrrInputs,
     /// Per-collision nuclide-selection inputs: per-
     /// (material, nuclide) macroscopic totals + AWRs + slab offset table.
     /// Multi-nuclide materials select the struck nuclide per collision and use
     /// its exact AWR for elastic kinematics; single-nuclide materials are a
     /// no-op (no extra RNG draw).
     pub nuclide_select: NuclideSelectInputs,
+}
+
+/// Cells and surfaces.
+#[derive(Debug, Clone, Default)]
+pub struct GeometryInputs {
+    /// Cell AABBs, stride 6: `[min_x, min_y, min_z, max_x, max_y, max_z]`.
+    pub cell_aabbs: Vec<f64>,
+    /// Material index per cell.
+    pub cell_to_material: Vec<u32>,
+    /// Surface kind discriminant per surface (`SURFACE_*` constants).
+    pub surface_types: Vec<u32>,
+    /// Surface params per surface, stride `SURFACE_PARAM_STRIDE`.
+    pub surface_params: Vec<f64>,
+    /// Surface boundary discriminant per surface (matches the kernel's
+    /// `BOUNDARY_TRANSMISSION = 0` / `BOUNDARY_VACUUM = 1` and yamc-geo's
+    /// `BoundaryType` enum order).
+    pub surface_boundaries: Vec<u32>,
+    /// Flat per-cell CSG region program for point-in-region cell finding.
+    /// The first `n_cells + 1` words are prefix offsets into the op stream
+    /// that follows; each op word packs `(opcode << 28) | surface_idx`. See
+    /// `crate::common::geometry::region_eval` for the full layout. The
+    /// kernel evaluates this so nested / overlapping cells resolve to the
+    /// same cell the CPU picks, not just the first matching AABB.
+    pub region_program: Vec<u32>,
+}
+
+/// Tabulated fission spectra, one chi row per (slab, fission channel) and one
+/// delayed row per slab, concatenated tight.
+#[derive(Debug, Clone, Default)]
+pub struct FissionEoutInputs {
+    /// Per-chi-row fission outgoing-energy sampler discriminant.
+    /// `EOUT_KIND_CONTINUOUS_TABULAR` (1) selects the tabulated sampler;
+    /// `EOUT_KIND_WATT` (7) keeps the Watt-rejection fallback. Chi rows are
+    /// laid out per (nuclide slab, fission channel) plus one delayed row per
+    /// slab; the row table is
+    /// `nuclide_select.chi_slab_meta`. One entry per chi row.
+    pub kind: Vec<u32>,
+    /// Per-chi-row count of populated E_in points in
+    /// `energy_grid`. One entry per chi row.
+    pub n_energies: Vec<u32>,
+    /// CSR base: global ae-row where each chi row's
+    /// incident-energy rows start in the tight
+    /// `energy_grid` / `n_x`.
+    /// One entry per chi row; the row's count is
+    /// `n_energies[chi_row]`.
+    pub ae_offset: Vec<u32>,
+    /// Per-material fission incident-energy grid, tight CSR:
+    /// rows concatenated across materials, length `sum(n_energies)`.
+    pub energy_grid: Vec<f64>,
+    /// Per-material E_out-point count per E_in slice, tight CSR: length `sum(n_energies)` (one
+    /// entry per ae-row).
+    pub n_x: Vec<u32>,
+    /// CSR base: index into the tight
+    /// `x` / `cdf` where
+    /// each ae-row's `(x, cdf)` points start. Length = total ae-rows
+    /// (`sum(n_energies)`); row length is `n_x[ae]`.
+    pub x_offset: Vec<u32>,
+    /// Per-material tabulated E_out values, tight CSR: rows
+    /// concatenated back-to-back, length `sum(n_x)`.
+    pub x: Vec<f64>,
+    /// Per-material CDF for `x`, same shape.
+    pub cdf: Vec<f64>,
+    /// Per-material PDF for `x`, same shape,
+    /// normalized like `cdf`. Zero-filled for
+    /// rows without a usable PDF (sampler falls back to linear-in-c).
+    pub p: Vec<f64>,
+    /// Per-ae-row interpolation discriminant for the fission E_out
+    /// inversion, tight CSR: length `sum(n_energies)` (one
+    /// entry per ae-row, like `n_x`). `0` =
+    /// histogram, `1` = lin-lin.
+    pub interp: Vec<u32>,
+}
+
+/// Tabulated angular distributions, one table per (slab, MT) slot for the
+/// inelastic levels or one per slab for elastic, concatenated tight.
+#[derive(Debug, Clone, Default)]
+pub struct AngleInputs {
+    /// Incident-energy count per table. `0` means no tabulated data: the kernel
+    /// falls back to isotropic `mu_cm = 1 - 2·xi3`.
+    pub n_energies: Vec<u32>,
+    /// CSR base: global ae-row where each table's incident-energy rows start
+    /// in the tight `energy_grid` / `n_mu` / `interp` arrays. One entry per
+    /// table; table `t` spans `ae_offset[t] .. ae_offset[t] + n_energies[t]`.
+    pub ae_offset: Vec<u32>,
+    pub energy_grid: Vec<f64>,
+    pub n_mu: Vec<u32>,
+    /// CSR base: index into the tight `mu` / `cdf` / `pdf` arrays where
+    /// ae-row's `(mu, cdf, pdf)` points start. Length = total
+    /// ae-rows; row length is `n_mu[ae]`.
+    pub mu_offset: Vec<u32>,
+    pub mu: Vec<f64>,
+    pub cdf: Vec<f64>,
+    /// Per-point PDF values matching `mu` / `cdf`,
+    /// concatenated tight across all mu-points (no fixed per-axis stride). Read
+    /// by the quadratic LinLin CDF inversion that mirrors
+    /// `reaction_product::TabulatedAngleDistribution::sample`.
+    pub pdf: Vec<f64>,
+    pub interp: Vec<u32>,
+}
+
+/// Per-MT outgoing-energy distribution buffers. See
+/// `crate::neutron::xs::GpuNuclideXs` for the per-material
+/// shapes; this struct concatenates them across materials.
+/// `kind` selects between the closed-form Q-value formula
+/// and CDF inversion sampling per (material × MT slot).
+#[derive(Debug, Clone, Default)]
+pub struct EoutInputs {
+    pub kind: Vec<u32>,
+    pub n_energies: Vec<u32>,
+    /// CSR base: global ae-row where (slab, MT) slot's incident-energy rows
+    /// start in the tight `energy_grid` / `n_x` / `interp` /
+    /// `n_discrete` arrays. Length `n_slabs *
+    /// MT_INELASTIC_COUNT`; slot count is `n_energies[mat_slot]`.
+    pub ae_offset: Vec<u32>,
+    pub histogram_interp: Vec<u32>,
+    pub energy_grid: Vec<f64>,
+    pub n_x: Vec<u32>,
+    /// CSR base: index into the tight `x` / `cdf` / `p` arrays where
+    /// ae-row's `(x, cdf, p)` points start. Length = total
+    /// ae-rows; row length is `n_x[ae]`.
+    pub x_offset: Vec<u32>,
+    pub x: Vec<f64>,
+    pub p: Vec<f64>,
+    pub cdf: Vec<f64>,
+    pub interp: Vec<u32>,
+    pub n_discrete: Vec<u32>,
+}
+
+/// Per-MT correlated angle-energy buffers. Used when
+/// `eout.kind == EOUT_KIND_CORRELATED` for that slot. See
+/// `crate::neutron::xs::GpuNuclideXs` for the per-material
+/// shapes; this struct concatenates them across materials.
+#[derive(Debug, Clone, Default)]
+pub struct CorrelatedInputs {
+    pub n_energies: Vec<u32>,
+    /// Per-MT count of equally-weighted correlated components,
+    /// length `n_slabs * MT_INELASTIC_COUNT`. `>= 2` triggers a per-collision
+    /// component pick; component `c` occupies the `n_energies /
+    /// n_components` rows at `ae_offset[slot] + c * n_per_comp`.
+    pub n_components: Vec<u32>,
+    /// CSR base: global ae-row where (slab, MT) slot's incident-energy rows
+    /// start in the tight `energy_grid` / `n_x` / `interp` /
+    /// `n_discrete` arrays. Length `n_slabs *
+    /// MT_INELASTIC_COUNT`; slot count is `n_energies[mat_slot]`.
+    pub ae_offset: Vec<u32>,
+    pub energy_grid: Vec<f64>,
+    pub n_x: Vec<u32>,
+    /// CSR base: global x-point where ae-row's `(x, cdf, p)` / `n_mu` /
+    /// `mu_interp` entries start. Length = total ae-rows; row
+    /// length is `n_x[ae]`.
+    pub x_offset: Vec<u32>,
+    pub x: Vec<f64>,
+    pub cdf: Vec<f64>,
+    pub p: Vec<f64>,
+    pub interp: Vec<u32>,
+    pub n_discrete: Vec<u32>,
+    pub n_mu: Vec<u32>,
+    /// CSR base: global mu-point where the x-point's `(mu, cdf, pdf)`
+    /// sub-table starts. Length = total x-points; indexed by the
+    /// global x-point index (`x_offset[ae] + j`).
+    pub mu_offset: Vec<u32>,
+    pub mu: Vec<f64>,
+    pub mu_cdf: Vec<f64>,
+    pub mu_pdf: Vec<f64>,
+    pub mu_interp: Vec<u32>,
+}
+
+/// Per-MT Kalbach-Mann tables, concatenated across materials.
+/// Same shape pattern as the per-MT corr buffers; populated
+/// by `KalbachSlot::from_reaction` per material × MT slot.
+/// The kernel routes to these buffers when
+/// `eout.kind[mat_slot] == EOUT_KIND_KALBACH_MANN`.
+#[derive(Debug, Clone, Default)]
+pub struct KalbachMannInputs {
+    pub n_energies: Vec<u32>,
+    /// CSR base: global ae-row where (slab, MT) slot's incident-energy rows
+    /// start in the tight `energy_grid` / `n_x` / `interp` /
+    /// `n_discrete` arrays. Length `n_slabs *
+    /// MT_INELASTIC_COUNT`; slot count is `n_energies[mat_slot]`.
+    pub ae_offset: Vec<u32>,
+    pub energy_grid: Vec<f64>,
+    pub interp: Vec<u32>,
+    pub n_discrete: Vec<u32>,
+    pub n_x: Vec<u32>,
+    /// CSR base: index into the tight `x` / `p` / `c` / `r` /
+    /// `a` arrays where ae-row's `(x, p, c, r, a)` points start.
+    /// Length = total ae-rows; row length is `n_x[ae]`.
+    pub x_offset: Vec<u32>,
+    pub x: Vec<f64>,
+    pub p: Vec<f64>,
+    pub c: Vec<f64>,
+    pub r: Vec<f64>,
+    pub a: Vec<f64>,
+}
+
+/// Per-MT Evaporation E_out parameters, concatenated across
+/// materials. The kernel routes to these buffers when
+/// `eout.kind[mat_slot] == EOUT_KIND_EVAPORATION`.
+#[derive(Debug, Clone, Default)]
+pub struct EvaporationInputs {
+    pub n_energies: Vec<u32>,
+    /// Per-MT Evaporation component count, concatenated across materials
+    /// (`[n_materials × MT_INELASTIC_COUNT]`). `>= 2` selects the
+    /// multi-component evaporation mixture sampler.
+    pub n_components: Vec<u32>,
+    /// Tight CSR bases. `ae_offset` is the per-(slab,MT)
+    /// global E_in-row base into `energy_grid` / `u` (slot row count
+    /// is `n_energies[mat_slot]`); `theta_offset` is the per-(slab,MT)
+    /// global base into the component-major `theta`, where component `c`'s
+    /// row starts at `theta_offset[mat_slot] + c * n_energies[mat_slot]`.
+    pub ae_offset: Vec<u32>,
+    pub theta_offset: Vec<u32>,
+    pub energy_grid: Vec<f64>,
+    pub theta: Vec<f64>,
+    pub u: Vec<f64>,
+}
+
+/// Per-MT N-body phase-space buffers, concatenated across
+/// materials. Routed to when `eout.kind == EOUT_KIND_NBODY_PHASE_SPACE`.
+#[derive(Debug, Clone, Default)]
+pub struct NBodyInputs {
+    pub n_bodies: Vec<u32>,
+    pub total_mass: Vec<f64>,
+}
+
+/// Per-MT Maxwell E_out parameters, concatenated across
+/// materials. The kernel routes to these buffers when
+/// `eout.kind[mat_slot] == EOUT_KIND_MAXWELL`.
+#[derive(Debug, Clone, Default)]
+pub struct MaxwellInputs {
+    pub n_energies: Vec<u32>,
+    /// Tight CSR base: the per-(slab,MT) global E_in-row base into
+    /// `energy_grid` / `theta`; slot row count is
+    /// `n_energies[mat_slot]`.
+    pub ae_offset: Vec<u32>,
+    pub energy_grid: Vec<f64>,
+    pub theta: Vec<f64>,
+    pub u: Vec<f64>,
+}
+
+/// Per-MT Watt-inelastic E_out parameters, concatenated across
+/// materials. The kernel routes to these buffers when
+/// `eout.kind[mat_slot] == EOUT_KIND_WATT`. Both `a(E_in)` and
+/// `b(E_in)` are tabulated on a shared incident-energy grid;
+/// `u` is the per-slot restriction energy.
+#[derive(Debug, Clone, Default)]
+pub struct WattInputs {
+    pub n_energies: Vec<u32>,
+    /// Tight CSR base: the per-(slab,MT) global E_in-row base into
+    /// `energy_grid` / `a` / `b`; slot row count is
+    /// `n_energies[mat_slot]`.
+    pub ae_offset: Vec<u32>,
+    pub energy_grid: Vec<f64>,
+    pub a: Vec<f64>,
+    pub b: Vec<f64>,
+    pub u: Vec<f64>,
+}
+
+/// Per-(material, nuclide) URR (unresolved resonance region) probability
+/// table data, concatenated across the global slab index (URR is
+/// applied to every in-range URR nuclide, so it is slab-keyed, one row per
+/// (material, nuclide), including the void slab). See
+/// `crate::neutron::xs::URR_META_*` / `URR_XS_*` for the packings.
+/// Non-URR slabs have `meta[.., PRESENT] = 0` and a zero-length table;
+/// the kernel keeps their smooth XS.
+#[derive(Debug, Clone, Default)]
+pub struct UrrInputs {
+    pub meta: Vec<u32>,
+    /// Tight CSR bases, one entry per slab.
+    /// `ae_offset[slab]` is the global base into `energy_grid`
+    /// (sum of prior slabs' `n_energies`); `cdf_offset[slab]` is
+    /// the global base into `cdf` (sum of prior slabs'
+    /// `n_energies × n_cdf`). The `xs` base is derived from
+    /// `cdf_offset` (same cdf cell index × `URR_XS_COLS`), so no
+    /// separate `xs_offset` is needed.
+    pub ae_offset: Vec<u32>,
+    pub cdf_offset: Vec<u32>,
+    pub energy_grid: Vec<f64>,
+    pub cdf: Vec<f64>,
+    pub xs: Vec<f64>,
+    /// Per-slab atom density (atoms/barn-cm), one entry per slab (0 for
+    /// non-URR slabs). Scales a URR nuclide's perturbed micro XS to a
+    /// macroscopic contribution.
+    pub atom_density: Vec<f64>,
+}
+
+impl GeometryInputs {
+    pub fn n_cells(&self) -> usize {
+        self.cell_aabbs.len() / 6
+    }
+
+    /// Cells that are their bounding boxes, with no region program to narrow
+    /// them, behind surfaces that all transmit.
+    pub fn boxes(
+        cell_aabbs: Vec<f64>,
+        cell_to_material: Vec<u32>,
+        surface_types: Vec<u32>,
+        surface_params: Vec<f64>,
+    ) -> Self {
+        Self {
+            surface_boundaries: vec![0; surface_types.len()],
+            region_program: vec![0; cell_to_material.len() + 1],
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            surface_params,
+        }
+    }
 }
 
 impl TransportInputs {
@@ -416,18 +470,8 @@ impl TransportInputs {
         let per_mat = |row: &dyn Fn(usize) -> [usize; 3]| -> Vec<u32> {
             (0..n_mat).flat_map(row).map(|x| x as u32).collect()
         };
+        let none = || vec![0; n_slot];
         Self {
-            seeds: Vec::new(),
-            energies: Vec::new(),
-            positions: Vec::new(),
-            directions: Vec::new(),
-            weights: Vec::new(),
-            cell_aabbs: Vec::new(),
-            cell_to_material: Vec::new(),
-            surface_types: Vec::new(),
-            surface_params: Vec::new(),
-            surface_boundaries: Vec::new(),
-            region_program: Vec::new(),
             log_energy_grid: log_energy_grid.to_vec(),
             fine_log_energy_grid: log_energy_grid.repeat(n_mat),
             fine_meta: per_mat(&|m| [m * n_grid, n_grid, m * n_grid]),
@@ -436,116 +480,83 @@ impl TransportInputs {
             xs_elastic_per_material: vec![0.0; n_mat * n_grid],
             xs_absorption_per_material: vec![0.0; n_mat * n_grid],
             xs_inelastic_per_material: vec![0.0; n_mat * n_grid],
-            xs_inelastic_per_mt_sparse: Vec::new(),
             permt_meta: vec![0; n_slot * PERMT_META_COLS as usize],
             xs_fission_per_material: vec![0.0; n_mat * n_grid],
             nu_bar_per_material: vec![0.0; n_mat * n_grid],
             beta_delayed_per_material: vec![0.0; n_mat * n_grid],
             fission_a_per_material: vec![0.988e6; n_mat],
             fission_b_per_material: vec![2.249e-6; n_mat],
-            fission_eout_kind_per_material: vec![0; 2 * n_mat],
-            fission_eout_n_energies_per_material: vec![0; 2 * n_mat],
-            fission_eout_ae_offset: vec![0; 2 * n_mat],
-            fission_eout_energy_grid_per_material: Vec::new(),
-            fission_eout_n_x_per_material: Vec::new(),
-            fission_eout_x_offset: Vec::new(),
-            fission_eout_x_per_material: Vec::new(),
-            fission_eout_cdf_per_material: Vec::new(),
-            fission_eout_p_per_material: Vec::new(),
-            fission_eout_interp_per_material: Vec::new(),
+            fission_eout: FissionEoutInputs {
+                kind: vec![0; 2 * n_mat],
+                n_energies: vec![0; 2 * n_mat],
+                ae_offset: vec![0; 2 * n_mat],
+                ..Default::default()
+            },
             target_mass_per_material: target_mass_per_material.to_vec(),
             q_inelastic_per_mt: vec![0.0; n_slot],
-            yield_per_mt_sparse: Vec::new(),
-            angle_n_energies: vec![0; n_slot],
-            angle_ae_offset: vec![0; n_slot],
-            angle_energy_grid: Vec::new(),
-            angle_n_mu: Vec::new(),
-            angle_mu_offset: Vec::new(),
-            angle_mu: Vec::new(),
-            angle_cdf: Vec::new(),
-            angle_pdf: Vec::new(),
-            angle_interp: Vec::new(),
-            eout_kind: vec![0; n_slot],
-            eout_n_energies: vec![0; n_slot],
-            eout_ae_offset: vec![0; n_slot],
-            eout_histogram_interp: vec![0; n_slot],
-            eout_energy_grid: Vec::new(),
-            eout_n_x: Vec::new(),
-            eout_x_offset: Vec::new(),
-            eout_x: Vec::new(),
-            eout_p: Vec::new(),
-            eout_cdf: Vec::new(),
-            eout_interp: Vec::new(),
-            eout_n_discrete: Vec::new(),
-            corr_n_energies: vec![0; n_slot],
-            corr_n_components: vec![0; n_slot],
-            corr_ae_offset: vec![0; n_slot],
-            corr_energy_grid: Vec::new(),
-            corr_n_x: Vec::new(),
-            corr_x_offset: Vec::new(),
-            corr_x: Vec::new(),
-            corr_cdf: Vec::new(),
-            corr_p: Vec::new(),
-            corr_interp: Vec::new(),
-            corr_n_discrete: Vec::new(),
-            corr_n_mu: Vec::new(),
-            corr_mu_offset: Vec::new(),
-            corr_mu: Vec::new(),
-            corr_mu_cdf: Vec::new(),
-            corr_mu_pdf: Vec::new(),
-            corr_mu_interp: Vec::new(),
-            scatter_in_cm_per_mt: vec![0; n_slot],
+            angle: AngleInputs {
+                n_energies: none(),
+                ae_offset: none(),
+                ..Default::default()
+            },
+            eout: EoutInputs {
+                kind: none(),
+                n_energies: none(),
+                ae_offset: none(),
+                histogram_interp: none(),
+                ..Default::default()
+            },
+            corr: CorrelatedInputs {
+                n_energies: none(),
+                n_components: none(),
+                ae_offset: none(),
+                ..Default::default()
+            },
+            scatter_in_cm_per_mt: none(),
             temperature_k_per_material: vec![0.0; n_mat],
             free_gas_threshold: 400.0,
-            elastic_angle_n_energies: vec![0; n_mat],
-            elastic_angle_ae_offset: vec![0; n_mat],
-            elastic_angle_energy_grid: Vec::new(),
-            elastic_angle_n_mu: Vec::new(),
-            elastic_angle_mu_offset: Vec::new(),
-            elastic_angle_mu: Vec::new(),
-            elastic_angle_cdf: Vec::new(),
-            elastic_angle_pdf: Vec::new(),
-            elastic_angle_interp: Vec::new(),
-            km_n_energies: vec![0; n_slot],
-            km_ae_offset: vec![0; n_slot],
-            km_energy_grid: Vec::new(),
-            km_interp: Vec::new(),
-            km_n_discrete: Vec::new(),
-            km_n_x: Vec::new(),
-            km_x_offset: Vec::new(),
-            km_x: Vec::new(),
-            km_p: Vec::new(),
-            km_c: Vec::new(),
-            km_r: Vec::new(),
-            km_a: Vec::new(),
-            evap_n_energies: vec![0; n_slot],
-            evap_n_components: vec![0; n_slot],
-            evap_ae_offset: vec![0; n_slot],
-            evap_theta_offset: vec![0; n_slot],
-            evap_energy_grid: Vec::new(),
-            evap_theta: Vec::new(),
-            evap_u: Vec::new(),
-            nbps_n_bodies: vec![0; n_slot],
-            nbps_total_mass: vec![0.0; n_slot],
-            maxwell_n_energies: vec![0; n_slot],
-            maxwell_ae_offset: vec![0; n_slot],
-            maxwell_energy_grid: Vec::new(),
-            maxwell_theta: Vec::new(),
-            maxwell_u: vec![0.0; n_slot],
-            watt_n_energies: vec![0; n_slot],
-            watt_ae_offset: vec![0; n_slot],
-            watt_energy_grid: Vec::new(),
-            watt_a: Vec::new(),
-            watt_b: Vec::new(),
-            watt_u: vec![0.0; n_slot],
-            urr_meta: vec![0; n_mat * URR_META_COLS],
-            urr_ae_offset: vec![0; n_mat],
-            urr_cdf_offset: vec![0; n_mat],
-            urr_energy_grid: Vec::new(),
-            urr_cdf: Vec::new(),
-            urr_xs: Vec::new(),
-            urr_atom_density: vec![0.0; n_mat],
+            elastic_angle: AngleInputs {
+                n_energies: vec![0; n_mat],
+                ae_offset: vec![0; n_mat],
+                ..Default::default()
+            },
+            km: KalbachMannInputs {
+                n_energies: none(),
+                ae_offset: none(),
+                ..Default::default()
+            },
+            evap: EvaporationInputs {
+                n_energies: none(),
+                n_components: none(),
+                ae_offset: none(),
+                theta_offset: none(),
+                ..Default::default()
+            },
+            nbps: NBodyInputs {
+                n_bodies: none(),
+                total_mass: vec![0.0; n_slot],
+            },
+            maxwell: MaxwellInputs {
+                n_energies: none(),
+                ae_offset: none(),
+                u: vec![0.0; n_slot],
+                ..Default::default()
+            },
+            watt: WattInputs {
+                n_energies: none(),
+                ae_offset: none(),
+                u: vec![0.0; n_slot],
+                ..Default::default()
+            },
+            urr: UrrInputs {
+                meta: vec![0; n_mat * URR_META_COLS],
+                ae_offset: vec![0; n_mat],
+                cdf_offset: vec![0; n_mat],
+                atom_density: vec![0.0; n_mat],
+                ..Default::default()
+            },
             nuclide_select: NuclideSelectInputs::single_nuclide(target_mass_per_material, n_grid),
+            ..Default::default()
         }
     }
 }

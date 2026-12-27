@@ -401,7 +401,7 @@ fn run_case(label: &str, case: &SphereCase, energy_ev: f64, n: usize) -> CaseRep
 
     // --- GPU twin: same model, same seeds, per-collision trace. ---
     let edges = vec![(1.0e-5_f64).ln(), (20.0e6_f64).ln()];
-    let pack = TalliesPack::flux_abs_pack((inputs.cell_aabbs.len() / 6) as u32, &edges);
+    let pack = TalliesPack::flux_abs_pack(inputs.geometry.n_cells() as u32, &edges);
     let (_twin_res, twin_traces) = run_twin(
         &inputs,
         &pack,
@@ -955,7 +955,7 @@ fn nxn_spill_depth_is_sufficient() {
         let model = build_model(&case, FAST_ENERGY);
         let inputs = translate_for_gpu(&model, n, SEED).expect("translate for GPU twin");
         let edges = vec![(1.0e-5_f64).ln(), (20.0e6_f64).ln()];
-        let pack = TalliesPack::flux_abs_pack((inputs.cell_aabbs.len() / 6) as u32, &edges);
+        let pack = TalliesPack::flux_abs_pack(inputs.geometry.n_cells() as u32, &edges);
         let (res, _) = run_twin(&inputs, &pack, PendDrain::Lifo);
         let spilled = res.n_spilled_secondaries;
         let hist: Vec<String> = res
@@ -993,7 +993,7 @@ fn drain_order_case(case: &SphereCase, energy_ev: f64, n: usize) -> (usize, usiz
     let inputs =
         translate_for_gpu(&model, n, SEED).expect("translate single-nuclide model for GPU twin");
     let edges = vec![(1.0e-5_f64).ln(), (20.0e6_f64).ln()];
-    let pack = TalliesPack::flux_abs_pack((inputs.cell_aabbs.len() / 6) as u32, &edges);
+    let pack = TalliesPack::flux_abs_pack(inputs.geometry.n_cells() as u32, &edges);
 
     let (fifo_res, fifo_traces) = run_twin(&inputs, &pack, PendDrain::Fifo);
     let (lifo_res, lifo_traces) = run_twin(&inputs, &pack, PendDrain::Lifo);

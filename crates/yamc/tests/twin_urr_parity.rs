@@ -155,7 +155,7 @@ fn cpu_and_twin_flux(comp: &[(&str, f64)], n_mats: usize) -> Option<(f64, f64)> 
     // One wide energy bin over every cell; tally 0 is flux, laid out
     // cell-major, so the outermost shell is the last cell's entry.
     let edges = vec![(1.0e-5_f64).ln(), (20.0e6_f64).ln()];
-    let pack = TalliesPack::flux_abs_pack((inputs.cell_aabbs.len() / 6) as u32, &edges);
+    let pack = TalliesPack::flux_abs_pack(inputs.geometry.n_cells() as u32, &edges);
     let result = run_twin(&inputs, &pack, MAX_STEPS);
     let twin = result.tally_outputs[0][n_mats - 1] / HISTORIES as f64;
     Some((cpu, twin))

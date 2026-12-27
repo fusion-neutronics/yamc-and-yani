@@ -80,7 +80,7 @@ pub fn run_multi_cell_transport(
 
     validate_transport_inputs(inputs, tallies);
     let n = inputs.seeds.len();
-    let n_cells = inputs.cell_aabbs.len() / 6;
+    let n_cells = inputs.geometry.n_cells();
     // GPU descriptor-budget guard. The kernel binds
     // `KERNEL_STORAGE_BUFFER_COUNT` storage buffers in a single
     // descriptor set; if the host's adapter limit is below that,
@@ -101,7 +101,7 @@ pub fn run_multi_cell_transport(
     );
 
     let (bvh_aabbs, bvh_meta, bvh_prim_indices, bvh_unbounded) =
-        build_and_flatten_bvh(&inputs.cell_aabbs);
+        build_and_flatten_bvh(&inputs.geometry.cell_aabbs);
 
     let client = ctx.client();
     // EXPERIMENT: start each launch from a fully-idle, cleaned client. The
@@ -115,8 +115,9 @@ pub fn run_multi_cell_transport(
     let positions_h = client.create_from_slice(bytemuck::cast_slice(&inputs.positions));
     let dirs_h = client.create_from_slice(bytemuck::cast_slice(&inputs.directions));
     let weights_h = client.create_from_slice(bytemuck::cast_slice(&inputs.weights));
-    let aabbs_h = client.create_from_slice(bytemuck::cast_slice(&inputs.cell_aabbs));
-    let cell_mat_h = client.create_from_slice(bytemuck::cast_slice(&inputs.cell_to_material));
+    let aabbs_h = client.create_from_slice(bytemuck::cast_slice(&inputs.geometry.cell_aabbs));
+    let cell_mat_h =
+        client.create_from_slice(bytemuck::cast_slice(&inputs.geometry.cell_to_material));
     // cubecl rejects zero-sized buffers; fall back to single-slot
     // padding when there are no nodes / unbounded prims. Kernel
     // guards on `n_bvh_nodes > 0` and `n_bvh_unbounded > 0` so the
@@ -145,22 +146,23 @@ pub fn run_multi_cell_transport(
     let bvh_meta_h = client.create_from_slice(bytemuck::cast_slice(bvh_meta_data));
     let bvh_prim_h = client.create_from_slice(bytemuck::cast_slice(bvh_prim_data));
     let bvh_unb_h = client.create_from_slice(bytemuck::cast_slice(bvh_unb_data));
-    let stypes_h = client.create_from_slice(bytemuck::cast_slice(&inputs.surface_types));
-    let sparams_h = client.create_from_slice(bytemuck::cast_slice(&inputs.surface_params));
-    let sboundaries_h = client.create_from_slice(bytemuck::cast_slice(&inputs.surface_boundaries));
+    let stypes_h = client.create_from_slice(bytemuck::cast_slice(&inputs.geometry.surface_types));
+    let sparams_h = client.create_from_slice(bytemuck::cast_slice(&inputs.geometry.surface_params));
+    let sboundaries_h =
+        client.create_from_slice(bytemuck::cast_slice(&inputs.geometry.surface_boundaries));
     // cubecl rejects zero-sized buffers; a geometry with no cells has an
     // empty program. Pad a single sentinel u32 -- the kernel only reads
     // the program when `n_cells > 0`, so the padding is never touched.
-    let region_program_data: &[u32] = if inputs.region_program.is_empty() {
+    let region_program_data: &[u32] = if inputs.geometry.region_program.is_empty() {
         &[0u32]
     } else {
-        &inputs.region_program
+        &inputs.geometry.region_program
     };
     let region_program_h = client.create_from_slice(bytemuck::cast_slice(region_program_data));
     let cell_surfaces = crate::common::geometry::cell_surfaces::cell_surface_lists(
         region_program_data,
-        inputs.cell_aabbs.len() / 6,
-        inputs.surface_types.len(),
+        inputs.geometry.n_cells(),
+        inputs.geometry.surface_types.len(),
     );
     let cell_surfaces_h = client.create_from_slice(bytemuck::cast_slice(&cell_surfaces));
     let log_grid_h = client.create_from_slice(bytemuck::cast_slice(&inputs.log_energy_grid));
@@ -180,65 +182,64 @@ pub fn run_multi_cell_transport(
     let nu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.nu_bar_per_material));
     let beta_h = client.create_from_slice(bytemuck::cast_slice(&inputs.beta_delayed_per_material));
     let fission_eout_kind_h =
-        client.create_from_slice(bytemuck::cast_slice(&inputs.fission_eout_kind_per_material));
-    let fission_eout_nae_h = client.create_from_slice(bytemuck::cast_slice(
-        &inputs.fission_eout_n_energies_per_material,
-    ));
+        client.create_from_slice(bytemuck::cast_slice(&inputs.fission_eout.kind));
+    let fission_eout_nae_h =
+        client.create_from_slice(bytemuck::cast_slice(&inputs.fission_eout.n_energies));
     let fission_eout_ae_off_h =
-        client.create_from_slice(bytemuck::cast_slice(&inputs.fission_eout_ae_offset));
+        client.create_from_slice(bytemuck::cast_slice(&inputs.fission_eout.ae_offset));
     // Tight CSR: for a model with no fissile material every
     // fission-eout data array is empty (zero ae-rows, zero points). wgpu
     // cannot allocate a zero-length storage buffer, so pad a single sentinel
     // element -- the kernel only reads these when
     // `fission_eout_n_energies > 0`, so the padding is never touched.
     let fission_eout_eg_pad: Vec<f64>;
-    let fission_eout_eg_slice: &[f64] = if inputs.fission_eout_energy_grid_per_material.is_empty() {
+    let fission_eout_eg_slice: &[f64] = if inputs.fission_eout.energy_grid.is_empty() {
         fission_eout_eg_pad = vec![0.0];
         &fission_eout_eg_pad
     } else {
-        &inputs.fission_eout_energy_grid_per_material
+        &inputs.fission_eout.energy_grid
     };
     let fission_eout_n_x_pad: Vec<u32>;
-    let fission_eout_n_x_slice: &[u32] = if inputs.fission_eout_n_x_per_material.is_empty() {
+    let fission_eout_n_x_slice: &[u32] = if inputs.fission_eout.n_x.is_empty() {
         fission_eout_n_x_pad = vec![0u32];
         &fission_eout_n_x_pad
     } else {
-        &inputs.fission_eout_n_x_per_material
+        &inputs.fission_eout.n_x
     };
     let fission_eout_x_off_pad: Vec<u32>;
-    let fission_eout_x_off_slice: &[u32] = if inputs.fission_eout_x_offset.is_empty() {
+    let fission_eout_x_off_slice: &[u32] = if inputs.fission_eout.x_offset.is_empty() {
         fission_eout_x_off_pad = vec![0u32];
         &fission_eout_x_off_pad
     } else {
-        &inputs.fission_eout_x_offset
+        &inputs.fission_eout.x_offset
     };
     let fission_eout_x_pad: Vec<f64>;
-    let fission_eout_x_slice: &[f64] = if inputs.fission_eout_x_per_material.is_empty() {
+    let fission_eout_x_slice: &[f64] = if inputs.fission_eout.x.is_empty() {
         fission_eout_x_pad = vec![0.0];
         &fission_eout_x_pad
     } else {
-        &inputs.fission_eout_x_per_material
+        &inputs.fission_eout.x
     };
     let fission_eout_cdf_pad: Vec<f64>;
-    let fission_eout_cdf_slice: &[f64] = if inputs.fission_eout_cdf_per_material.is_empty() {
+    let fission_eout_cdf_slice: &[f64] = if inputs.fission_eout.cdf.is_empty() {
         fission_eout_cdf_pad = vec![0.0];
         &fission_eout_cdf_pad
     } else {
-        &inputs.fission_eout_cdf_per_material
+        &inputs.fission_eout.cdf
     };
     let fission_eout_p_pad: Vec<f64>;
-    let fission_eout_p_slice: &[f64] = if inputs.fission_eout_p_per_material.is_empty() {
+    let fission_eout_p_slice: &[f64] = if inputs.fission_eout.p.is_empty() {
         fission_eout_p_pad = vec![0.0];
         &fission_eout_p_pad
     } else {
-        &inputs.fission_eout_p_per_material
+        &inputs.fission_eout.p
     };
     let fission_eout_interp_pad: Vec<u32>;
-    let fission_eout_interp_slice: &[u32] = if inputs.fission_eout_interp_per_material.is_empty() {
+    let fission_eout_interp_slice: &[u32] = if inputs.fission_eout.interp.is_empty() {
         fission_eout_interp_pad = vec![0u32];
         &fission_eout_interp_pad
     } else {
-        &inputs.fission_eout_interp_per_material
+        &inputs.fission_eout.interp
     };
     let fission_eout_eg_h = client.create_from_slice(bytemuck::cast_slice(fission_eout_eg_slice));
     let fission_eout_n_x_h = client.create_from_slice(bytemuck::cast_slice(fission_eout_n_x_slice));
@@ -266,15 +267,15 @@ pub fn run_multi_cell_transport(
     let mat_f64_meta_h = client.create_from_slice(bytemuck::cast_slice(&mat_f64_meta));
     let q_inel_mt_h = client.create_from_slice(bytemuck::cast_slice(&inputs.q_inelastic_per_mt));
     let yield_mt_h = client.create_from_slice(bytemuck::cast_slice(&inputs.yield_per_mt_sparse));
-    let ang_n_e_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_n_energies));
-    let ang_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_ae_offset));
-    let ang_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_energy_grid));
-    let ang_n_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_n_mu));
-    let ang_mu_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_mu_offset));
-    let ang_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_mu));
-    let ang_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_cdf));
-    let ang_pdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_pdf));
-    let ang_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle_interp));
+    let ang_n_e_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle.n_energies));
+    let ang_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle.ae_offset));
+    let ang_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle.energy_grid));
+    let ang_n_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle.n_mu));
+    let ang_mu_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle.mu_offset));
+    let ang_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle.mu));
+    let ang_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle.cdf));
+    let ang_pdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle.pdf));
+    let ang_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.angle.interp));
     // Pack the 7 per-MT-slot u32 metadata buffers (eout_kind,
     // eout_n_energies, corr_n_energies, scatter_in_cm_per_mt,
     // km_n_energies, evap_n_energies, nbps_n_bodies) into a single
@@ -285,78 +286,78 @@ pub fn run_multi_cell_transport(
     // (Watt-inelastic, Tabulated, URR) without tripping the
     // per-stage descriptor budget.
     let mt_slot_u32_meta = pack_mt_slot_u32_meta(
-        &inputs.eout_kind,
-        &inputs.eout_n_energies,
-        &inputs.corr_n_energies,
-        &inputs.corr_n_components,
+        &inputs.eout.kind,
+        &inputs.eout.n_energies,
+        &inputs.corr.n_energies,
+        &inputs.corr.n_components,
         &inputs.scatter_in_cm_per_mt,
-        &inputs.km_n_energies,
-        &inputs.evap_n_energies,
-        &inputs.evap_n_components,
-        &inputs.nbps_n_bodies,
-        &inputs.maxwell_n_energies,
-        &inputs.watt_n_energies,
+        &inputs.km.n_energies,
+        &inputs.evap.n_energies,
+        &inputs.evap.n_components,
+        &inputs.nbps.n_bodies,
+        &inputs.maxwell.n_energies,
+        &inputs.watt.n_energies,
     );
     let mt_slot_meta_h = client.create_from_slice(bytemuck::cast_slice(&mt_slot_u32_meta));
-    let eout_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_ae_offset));
-    let eout_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_energy_grid));
-    let eout_n_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_n_x));
-    let eout_x_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_x_offset));
-    let eout_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_x));
-    let eout_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_cdf));
-    let eout_hist_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_histogram_interp));
-    let eout_p_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_p));
-    let eout_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_interp));
-    let eout_n_discrete_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout_n_discrete));
-    let corr_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_ae_offset));
-    let corr_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_energy_grid));
-    let corr_n_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_n_x));
-    let corr_x_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_x_offset));
-    let corr_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_x));
-    let corr_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_cdf));
-    let corr_p_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_p));
-    let corr_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_interp));
-    let corr_n_discrete_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_n_discrete));
-    let corr_n_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_n_mu));
-    let corr_mu_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_mu_offset));
-    let corr_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_mu));
-    let corr_mu_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_mu_cdf));
-    let corr_mu_pdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_mu_pdf));
-    let corr_mu_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr_mu_interp));
-    let el_ae_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_n_energies));
+    let eout_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout.ae_offset));
+    let eout_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout.energy_grid));
+    let eout_n_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout.n_x));
+    let eout_x_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout.x_offset));
+    let eout_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout.x));
+    let eout_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout.cdf));
+    let eout_hist_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout.histogram_interp));
+    let eout_p_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout.p));
+    let eout_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout.interp));
+    let eout_n_discrete_h = client.create_from_slice(bytemuck::cast_slice(&inputs.eout.n_discrete));
+    let corr_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.ae_offset));
+    let corr_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.energy_grid));
+    let corr_n_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.n_x));
+    let corr_x_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.x_offset));
+    let corr_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.x));
+    let corr_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.cdf));
+    let corr_p_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.p));
+    let corr_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.interp));
+    let corr_n_discrete_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.n_discrete));
+    let corr_n_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.n_mu));
+    let corr_mu_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.mu_offset));
+    let corr_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.mu));
+    let corr_mu_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.mu_cdf));
+    let corr_mu_pdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.mu_pdf));
+    let corr_mu_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.corr.mu_interp));
+    let el_ae_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle.n_energies));
     let el_ae_off_h =
-        client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_ae_offset));
-    let el_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_energy_grid));
-    let el_n_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_n_mu));
+        client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle.ae_offset));
+    let el_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle.energy_grid));
+    let el_n_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle.n_mu));
     let el_mu_off_h =
-        client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_mu_offset));
-    let el_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_mu));
-    let el_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_cdf));
-    let el_pdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_pdf));
-    let el_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle_interp));
-    let km_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_ae_offset));
-    let km_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_energy_grid));
-    let km_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_interp));
-    let km_n_disc_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_n_discrete));
-    let km_n_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_n_x));
-    let km_x_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_x_offset));
-    let km_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_x));
-    let km_p_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_p));
-    let km_c_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_c));
-    let km_r_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_r));
-    let km_a_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km_a));
-    let evap_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.evap_ae_offset));
+        client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle.mu_offset));
+    let el_mu_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle.mu));
+    let el_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle.cdf));
+    let el_pdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle.pdf));
+    let el_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.elastic_angle.interp));
+    let km_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km.ae_offset));
+    let km_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km.energy_grid));
+    let km_interp_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km.interp));
+    let km_n_disc_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km.n_discrete));
+    let km_n_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km.n_x));
+    let km_x_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km.x_offset));
+    let km_x_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km.x));
+    let km_p_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km.p));
+    let km_c_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km.c));
+    let km_r_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km.r));
+    let km_a_h = client.create_from_slice(bytemuck::cast_slice(&inputs.km.a));
+    let evap_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.evap.ae_offset));
     let evap_theta_off_h =
-        client.create_from_slice(bytemuck::cast_slice(&inputs.evap_theta_offset));
-    let evap_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.evap_energy_grid));
-    let evap_theta_h = client.create_from_slice(bytemuck::cast_slice(&inputs.evap_theta));
-    let evap_u_h = client.create_from_slice(bytemuck::cast_slice(&inputs.evap_u));
+        client.create_from_slice(bytemuck::cast_slice(&inputs.evap.theta_offset));
+    let evap_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.evap.energy_grid));
+    let evap_theta_h = client.create_from_slice(bytemuck::cast_slice(&inputs.evap.theta));
+    let evap_u_h = client.create_from_slice(bytemuck::cast_slice(&inputs.evap.u));
     let maxwell_ae_off_h =
-        client.create_from_slice(bytemuck::cast_slice(&inputs.maxwell_ae_offset));
-    let maxwell_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.maxwell_energy_grid));
-    let maxwell_theta_h = client.create_from_slice(bytemuck::cast_slice(&inputs.maxwell_theta));
-    let watt_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.watt_ae_offset));
-    let watt_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.watt_energy_grid));
+        client.create_from_slice(bytemuck::cast_slice(&inputs.maxwell.ae_offset));
+    let maxwell_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.maxwell.energy_grid));
+    let maxwell_theta_h = client.create_from_slice(bytemuck::cast_slice(&inputs.maxwell.theta));
+    let watt_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.watt.ae_offset));
+    let watt_eg_h = client.create_from_slice(bytemuck::cast_slice(&inputs.watt.energy_grid));
     // Pack the 3 per-MT-slot f64 scalars (maxwell_u, watt_u,
     // nbps_total_mass) into a single packed buffer of
     // stride MT_SLOT_F64_COLS. (evap_u is incident-energy dependent
@@ -367,23 +368,23 @@ pub fn run_multi_cell_transport(
     // past the limit corrupts adjacent buffers; caught by the
     // free-gas thermal regression test).
     let mt_slot_f64_meta =
-        pack_mt_slot_f64_meta(&inputs.maxwell_u, &inputs.watt_u, &inputs.nbps_total_mass);
+        pack_mt_slot_f64_meta(&inputs.maxwell.u, &inputs.watt.u, &inputs.nbps.total_mass);
     let mt_slot_f64_h = client.create_from_slice(bytemuck::cast_slice(&mt_slot_f64_meta));
     // Interleave Watt's `a` and `b` parameters into a single stride-2 buffer to
     // keep one fewer storage-buffer descriptor binding. Element-parallel to the
     // tight `watt_energy_grid`:
     // `watt_ab[(watt_ae_offset[mat_slot] + i) * 2 + 0]` is a, `+ 1` is b. Same
     // ordering otherwise.
-    let watt_ab = pack_watt_ab_interleaved(&inputs.watt_a, &inputs.watt_b);
+    let watt_ab = pack_watt_ab_interleaved(&inputs.watt.a, &inputs.watt.b);
     let watt_ab_h = client.create_from_slice(bytemuck::cast_slice(&watt_ab));
-    let urr_meta_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr_meta));
-    let urr_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr_ae_offset));
-    let urr_cdf_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr_cdf_offset));
-    let urr_energy_grid_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr_energy_grid));
-    let urr_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr_cdf));
-    let urr_xs_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr_xs));
+    let urr_meta_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr.meta));
+    let urr_ae_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr.ae_offset));
+    let urr_cdf_off_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr.cdf_offset));
+    let urr_energy_grid_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr.energy_grid));
+    let urr_cdf_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr.cdf));
+    let urr_xs_h = client.create_from_slice(bytemuck::cast_slice(&inputs.urr.xs));
     let urr_atom_density_h =
-        client.create_from_slice(bytemuck::cast_slice(&inputs.urr_atom_density));
+        client.create_from_slice(bytemuck::cast_slice(&inputs.urr.atom_density));
     let tally_score_kinds_h = client.create_from_slice(bytemuck::cast_slice(&tallies.score_kinds));
     let tally_cell_to_bin_h = client.create_from_slice(bytemuck::cast_slice(&tallies.cell_to_bin));
     let tally_n_cells_h =
@@ -434,7 +435,7 @@ pub fn run_multi_cell_transport(
     if surface_tallies {
         assert_eq!(
             tallies.surface_to_bin.len(),
-            tallies.n_tallies() as usize * inputs.surface_types.len(),
+            tallies.n_tallies() as usize * inputs.geometry.surface_types.len(),
             "surface_to_bin must be flat [n_tallies × n_surfaces]"
         );
     }
@@ -799,15 +800,18 @@ pub fn run_multi_cell_transport(
             BufferArg::from_raw_parts(positions_h.clone(), inputs.positions.len()),
             BufferArg::from_raw_parts(dirs_h.clone(), inputs.directions.len()),
             BufferArg::from_raw_parts(weights_h.clone(), n),
-            BufferArg::from_raw_parts(aabbs_h.clone(), inputs.cell_aabbs.len()),
-            BufferArg::from_raw_parts(cell_mat_h.clone(), inputs.cell_to_material.len()),
+            BufferArg::from_raw_parts(aabbs_h.clone(), inputs.geometry.cell_aabbs.len()),
+            BufferArg::from_raw_parts(cell_mat_h.clone(), inputs.geometry.cell_to_material.len()),
             BufferArg::from_raw_parts(bvh_aabbs_h.clone(), bvh_aabbs_data.len()),
             BufferArg::from_raw_parts(bvh_meta_h.clone(), bvh_meta_data.len()),
             BufferArg::from_raw_parts(bvh_prim_h.clone(), bvh_prim_data.len()),
             BufferArg::from_raw_parts(bvh_unb_h.clone(), bvh_unb_data.len()),
-            BufferArg::from_raw_parts(stypes_h.clone(), inputs.surface_types.len()),
-            BufferArg::from_raw_parts(sparams_h.clone(), inputs.surface_params.len()),
-            BufferArg::from_raw_parts(sboundaries_h.clone(), inputs.surface_boundaries.len()),
+            BufferArg::from_raw_parts(stypes_h.clone(), inputs.geometry.surface_types.len()),
+            BufferArg::from_raw_parts(sparams_h.clone(), inputs.geometry.surface_params.len()),
+            BufferArg::from_raw_parts(
+                sboundaries_h.clone(),
+                inputs.geometry.surface_boundaries.len()
+            ),
             BufferArg::from_raw_parts(region_program_h.clone(), region_program_data.len()),
             BufferArg::from_raw_parts(cell_surfaces_h.clone(), cell_surfaces.len()),
             BufferArg::from_raw_parts(log_grid_h.clone(), inputs.log_energy_grid.len()),
@@ -824,17 +828,14 @@ pub fn run_multi_cell_transport(
             BufferArg::from_raw_parts(xs_f_h.clone(), inputs.xs_fission_per_material.len()),
             BufferArg::from_raw_parts(nu_h.clone(), inputs.nu_bar_per_material.len()),
             BufferArg::from_raw_parts(beta_h.clone(), inputs.beta_delayed_per_material.len()),
-            BufferArg::from_raw_parts(
-                fission_eout_kind_h.clone(),
-                inputs.fission_eout_kind_per_material.len(),
-            ),
+            BufferArg::from_raw_parts(fission_eout_kind_h.clone(), inputs.fission_eout.kind.len(),),
             BufferArg::from_raw_parts(
                 fission_eout_nae_h.clone(),
-                inputs.fission_eout_n_energies_per_material.len(),
+                inputs.fission_eout.n_energies.len(),
             ),
             BufferArg::from_raw_parts(
                 fission_eout_ae_off_h.clone(),
-                inputs.fission_eout_ae_offset.len(),
+                inputs.fission_eout.ae_offset.len(),
             ),
             // Lengths reflect the padded slices (>= 1) so they match the
             // allocated buffers when the tight arrays are empty.
@@ -853,80 +854,80 @@ pub fn run_multi_cell_transport(
             BufferArg::from_raw_parts(q_inel_mt_h.clone(), inputs.q_inelastic_per_mt.len()),
             BufferArg::from_raw_parts(yield_mt_h.clone(), inputs.yield_per_mt_sparse.len()),
             BufferArg::from_raw_parts(permt_meta_h.clone(), inputs.permt_meta.len()),
-            BufferArg::from_raw_parts(ang_n_e_h.clone(), inputs.angle_n_energies.len()),
-            BufferArg::from_raw_parts(ang_ae_off_h.clone(), inputs.angle_ae_offset.len()),
-            BufferArg::from_raw_parts(ang_eg_h.clone(), inputs.angle_energy_grid.len()),
-            BufferArg::from_raw_parts(ang_n_mu_h.clone(), inputs.angle_n_mu.len()),
-            BufferArg::from_raw_parts(ang_mu_off_h.clone(), inputs.angle_mu_offset.len()),
-            BufferArg::from_raw_parts(ang_mu_h.clone(), inputs.angle_mu.len()),
-            BufferArg::from_raw_parts(ang_cdf_h.clone(), inputs.angle_cdf.len()),
-            BufferArg::from_raw_parts(ang_pdf_h.clone(), inputs.angle_pdf.len()),
-            BufferArg::from_raw_parts(ang_interp_h.clone(), inputs.angle_interp.len()),
+            BufferArg::from_raw_parts(ang_n_e_h.clone(), inputs.angle.n_energies.len()),
+            BufferArg::from_raw_parts(ang_ae_off_h.clone(), inputs.angle.ae_offset.len()),
+            BufferArg::from_raw_parts(ang_eg_h.clone(), inputs.angle.energy_grid.len()),
+            BufferArg::from_raw_parts(ang_n_mu_h.clone(), inputs.angle.n_mu.len()),
+            BufferArg::from_raw_parts(ang_mu_off_h.clone(), inputs.angle.mu_offset.len()),
+            BufferArg::from_raw_parts(ang_mu_h.clone(), inputs.angle.mu.len()),
+            BufferArg::from_raw_parts(ang_cdf_h.clone(), inputs.angle.cdf.len()),
+            BufferArg::from_raw_parts(ang_pdf_h.clone(), inputs.angle.pdf.len()),
+            BufferArg::from_raw_parts(ang_interp_h.clone(), inputs.angle.interp.len()),
             BufferArg::from_raw_parts(mt_slot_meta_h.clone(), mt_slot_u32_meta.len()),
-            BufferArg::from_raw_parts(eout_ae_off_h.clone(), inputs.eout_ae_offset.len()),
-            BufferArg::from_raw_parts(eout_eg_h.clone(), inputs.eout_energy_grid.len()),
-            BufferArg::from_raw_parts(eout_n_x_h.clone(), inputs.eout_n_x.len()),
-            BufferArg::from_raw_parts(eout_x_off_h.clone(), inputs.eout_x_offset.len()),
-            BufferArg::from_raw_parts(eout_x_h.clone(), inputs.eout_x.len()),
-            BufferArg::from_raw_parts(eout_cdf_h.clone(), inputs.eout_cdf.len()),
-            BufferArg::from_raw_parts(eout_hist_h.clone(), inputs.eout_histogram_interp.len()),
-            BufferArg::from_raw_parts(eout_p_h.clone(), inputs.eout_p.len()),
-            BufferArg::from_raw_parts(eout_interp_h.clone(), inputs.eout_interp.len()),
-            BufferArg::from_raw_parts(eout_n_discrete_h.clone(), inputs.eout_n_discrete.len()),
-            BufferArg::from_raw_parts(corr_ae_off_h.clone(), inputs.corr_ae_offset.len()),
-            BufferArg::from_raw_parts(corr_eg_h.clone(), inputs.corr_energy_grid.len()),
-            BufferArg::from_raw_parts(corr_n_x_h.clone(), inputs.corr_n_x.len()),
-            BufferArg::from_raw_parts(corr_x_off_h.clone(), inputs.corr_x_offset.len()),
-            BufferArg::from_raw_parts(corr_x_h.clone(), inputs.corr_x.len()),
-            BufferArg::from_raw_parts(corr_cdf_h.clone(), inputs.corr_cdf.len()),
-            BufferArg::from_raw_parts(corr_p_h.clone(), inputs.corr_p.len()),
-            BufferArg::from_raw_parts(corr_interp_h.clone(), inputs.corr_interp.len()),
-            BufferArg::from_raw_parts(corr_n_discrete_h.clone(), inputs.corr_n_discrete.len()),
-            BufferArg::from_raw_parts(corr_n_mu_h.clone(), inputs.corr_n_mu.len()),
-            BufferArg::from_raw_parts(corr_mu_off_h.clone(), inputs.corr_mu_offset.len()),
-            BufferArg::from_raw_parts(corr_mu_h.clone(), inputs.corr_mu.len()),
-            BufferArg::from_raw_parts(corr_mu_cdf_h.clone(), inputs.corr_mu_cdf.len()),
-            BufferArg::from_raw_parts(corr_mu_pdf_h.clone(), inputs.corr_mu_pdf.len()),
-            BufferArg::from_raw_parts(corr_mu_interp_h.clone(), inputs.corr_mu_interp.len()),
-            BufferArg::from_raw_parts(el_ae_h.clone(), inputs.elastic_angle_n_energies.len()),
-            BufferArg::from_raw_parts(el_ae_off_h.clone(), inputs.elastic_angle_ae_offset.len()),
-            BufferArg::from_raw_parts(el_eg_h.clone(), inputs.elastic_angle_energy_grid.len()),
-            BufferArg::from_raw_parts(el_n_mu_h.clone(), inputs.elastic_angle_n_mu.len()),
-            BufferArg::from_raw_parts(el_mu_off_h.clone(), inputs.elastic_angle_mu_offset.len()),
-            BufferArg::from_raw_parts(el_mu_h.clone(), inputs.elastic_angle_mu.len()),
-            BufferArg::from_raw_parts(el_cdf_h.clone(), inputs.elastic_angle_cdf.len()),
-            BufferArg::from_raw_parts(el_pdf_h.clone(), inputs.elastic_angle_pdf.len()),
-            BufferArg::from_raw_parts(el_interp_h.clone(), inputs.elastic_angle_interp.len()),
-            BufferArg::from_raw_parts(km_ae_off_h.clone(), inputs.km_ae_offset.len()),
-            BufferArg::from_raw_parts(km_eg_h.clone(), inputs.km_energy_grid.len()),
-            BufferArg::from_raw_parts(km_interp_h.clone(), inputs.km_interp.len()),
-            BufferArg::from_raw_parts(km_n_disc_h.clone(), inputs.km_n_discrete.len()),
-            BufferArg::from_raw_parts(km_n_x_h.clone(), inputs.km_n_x.len()),
-            BufferArg::from_raw_parts(km_x_off_h.clone(), inputs.km_x_offset.len()),
-            BufferArg::from_raw_parts(km_x_h.clone(), inputs.km_x.len()),
-            BufferArg::from_raw_parts(km_p_h.clone(), inputs.km_p.len()),
-            BufferArg::from_raw_parts(km_c_h.clone(), inputs.km_c.len()),
-            BufferArg::from_raw_parts(km_r_h.clone(), inputs.km_r.len()),
-            BufferArg::from_raw_parts(km_a_h.clone(), inputs.km_a.len()),
-            BufferArg::from_raw_parts(evap_ae_off_h.clone(), inputs.evap_ae_offset.len()),
-            BufferArg::from_raw_parts(evap_theta_off_h.clone(), inputs.evap_theta_offset.len()),
-            BufferArg::from_raw_parts(evap_eg_h.clone(), inputs.evap_energy_grid.len()),
-            BufferArg::from_raw_parts(evap_theta_h.clone(), inputs.evap_theta.len()),
-            BufferArg::from_raw_parts(evap_u_h.clone(), inputs.evap_u.len()),
-            BufferArg::from_raw_parts(maxwell_ae_off_h.clone(), inputs.maxwell_ae_offset.len()),
-            BufferArg::from_raw_parts(maxwell_eg_h.clone(), inputs.maxwell_energy_grid.len()),
-            BufferArg::from_raw_parts(maxwell_theta_h.clone(), inputs.maxwell_theta.len()),
-            BufferArg::from_raw_parts(watt_ae_off_h.clone(), inputs.watt_ae_offset.len()),
-            BufferArg::from_raw_parts(watt_eg_h.clone(), inputs.watt_energy_grid.len()),
+            BufferArg::from_raw_parts(eout_ae_off_h.clone(), inputs.eout.ae_offset.len()),
+            BufferArg::from_raw_parts(eout_eg_h.clone(), inputs.eout.energy_grid.len()),
+            BufferArg::from_raw_parts(eout_n_x_h.clone(), inputs.eout.n_x.len()),
+            BufferArg::from_raw_parts(eout_x_off_h.clone(), inputs.eout.x_offset.len()),
+            BufferArg::from_raw_parts(eout_x_h.clone(), inputs.eout.x.len()),
+            BufferArg::from_raw_parts(eout_cdf_h.clone(), inputs.eout.cdf.len()),
+            BufferArg::from_raw_parts(eout_hist_h.clone(), inputs.eout.histogram_interp.len()),
+            BufferArg::from_raw_parts(eout_p_h.clone(), inputs.eout.p.len()),
+            BufferArg::from_raw_parts(eout_interp_h.clone(), inputs.eout.interp.len()),
+            BufferArg::from_raw_parts(eout_n_discrete_h.clone(), inputs.eout.n_discrete.len()),
+            BufferArg::from_raw_parts(corr_ae_off_h.clone(), inputs.corr.ae_offset.len()),
+            BufferArg::from_raw_parts(corr_eg_h.clone(), inputs.corr.energy_grid.len()),
+            BufferArg::from_raw_parts(corr_n_x_h.clone(), inputs.corr.n_x.len()),
+            BufferArg::from_raw_parts(corr_x_off_h.clone(), inputs.corr.x_offset.len()),
+            BufferArg::from_raw_parts(corr_x_h.clone(), inputs.corr.x.len()),
+            BufferArg::from_raw_parts(corr_cdf_h.clone(), inputs.corr.cdf.len()),
+            BufferArg::from_raw_parts(corr_p_h.clone(), inputs.corr.p.len()),
+            BufferArg::from_raw_parts(corr_interp_h.clone(), inputs.corr.interp.len()),
+            BufferArg::from_raw_parts(corr_n_discrete_h.clone(), inputs.corr.n_discrete.len()),
+            BufferArg::from_raw_parts(corr_n_mu_h.clone(), inputs.corr.n_mu.len()),
+            BufferArg::from_raw_parts(corr_mu_off_h.clone(), inputs.corr.mu_offset.len()),
+            BufferArg::from_raw_parts(corr_mu_h.clone(), inputs.corr.mu.len()),
+            BufferArg::from_raw_parts(corr_mu_cdf_h.clone(), inputs.corr.mu_cdf.len()),
+            BufferArg::from_raw_parts(corr_mu_pdf_h.clone(), inputs.corr.mu_pdf.len()),
+            BufferArg::from_raw_parts(corr_mu_interp_h.clone(), inputs.corr.mu_interp.len()),
+            BufferArg::from_raw_parts(el_ae_h.clone(), inputs.elastic_angle.n_energies.len()),
+            BufferArg::from_raw_parts(el_ae_off_h.clone(), inputs.elastic_angle.ae_offset.len()),
+            BufferArg::from_raw_parts(el_eg_h.clone(), inputs.elastic_angle.energy_grid.len()),
+            BufferArg::from_raw_parts(el_n_mu_h.clone(), inputs.elastic_angle.n_mu.len()),
+            BufferArg::from_raw_parts(el_mu_off_h.clone(), inputs.elastic_angle.mu_offset.len()),
+            BufferArg::from_raw_parts(el_mu_h.clone(), inputs.elastic_angle.mu.len()),
+            BufferArg::from_raw_parts(el_cdf_h.clone(), inputs.elastic_angle.cdf.len()),
+            BufferArg::from_raw_parts(el_pdf_h.clone(), inputs.elastic_angle.pdf.len()),
+            BufferArg::from_raw_parts(el_interp_h.clone(), inputs.elastic_angle.interp.len()),
+            BufferArg::from_raw_parts(km_ae_off_h.clone(), inputs.km.ae_offset.len()),
+            BufferArg::from_raw_parts(km_eg_h.clone(), inputs.km.energy_grid.len()),
+            BufferArg::from_raw_parts(km_interp_h.clone(), inputs.km.interp.len()),
+            BufferArg::from_raw_parts(km_n_disc_h.clone(), inputs.km.n_discrete.len()),
+            BufferArg::from_raw_parts(km_n_x_h.clone(), inputs.km.n_x.len()),
+            BufferArg::from_raw_parts(km_x_off_h.clone(), inputs.km.x_offset.len()),
+            BufferArg::from_raw_parts(km_x_h.clone(), inputs.km.x.len()),
+            BufferArg::from_raw_parts(km_p_h.clone(), inputs.km.p.len()),
+            BufferArg::from_raw_parts(km_c_h.clone(), inputs.km.c.len()),
+            BufferArg::from_raw_parts(km_r_h.clone(), inputs.km.r.len()),
+            BufferArg::from_raw_parts(km_a_h.clone(), inputs.km.a.len()),
+            BufferArg::from_raw_parts(evap_ae_off_h.clone(), inputs.evap.ae_offset.len()),
+            BufferArg::from_raw_parts(evap_theta_off_h.clone(), inputs.evap.theta_offset.len()),
+            BufferArg::from_raw_parts(evap_eg_h.clone(), inputs.evap.energy_grid.len()),
+            BufferArg::from_raw_parts(evap_theta_h.clone(), inputs.evap.theta.len()),
+            BufferArg::from_raw_parts(evap_u_h.clone(), inputs.evap.u.len()),
+            BufferArg::from_raw_parts(maxwell_ae_off_h.clone(), inputs.maxwell.ae_offset.len()),
+            BufferArg::from_raw_parts(maxwell_eg_h.clone(), inputs.maxwell.energy_grid.len()),
+            BufferArg::from_raw_parts(maxwell_theta_h.clone(), inputs.maxwell.theta.len()),
+            BufferArg::from_raw_parts(watt_ae_off_h.clone(), inputs.watt.ae_offset.len()),
+            BufferArg::from_raw_parts(watt_eg_h.clone(), inputs.watt.energy_grid.len()),
             BufferArg::from_raw_parts(watt_ab_h.clone(), watt_ab.len()),
             BufferArg::from_raw_parts(mt_slot_f64_h.clone(), mt_slot_f64_meta.len()),
-            BufferArg::from_raw_parts(urr_meta_h.clone(), inputs.urr_meta.len()),
-            BufferArg::from_raw_parts(urr_ae_off_h.clone(), inputs.urr_ae_offset.len()),
-            BufferArg::from_raw_parts(urr_cdf_off_h.clone(), inputs.urr_cdf_offset.len()),
-            BufferArg::from_raw_parts(urr_energy_grid_h.clone(), inputs.urr_energy_grid.len()),
-            BufferArg::from_raw_parts(urr_cdf_h.clone(), inputs.urr_cdf.len()),
-            BufferArg::from_raw_parts(urr_xs_h.clone(), inputs.urr_xs.len()),
-            BufferArg::from_raw_parts(urr_atom_density_h.clone(), inputs.urr_atom_density.len()),
+            BufferArg::from_raw_parts(urr_meta_h.clone(), inputs.urr.meta.len()),
+            BufferArg::from_raw_parts(urr_ae_off_h.clone(), inputs.urr.ae_offset.len()),
+            BufferArg::from_raw_parts(urr_cdf_off_h.clone(), inputs.urr.cdf_offset.len()),
+            BufferArg::from_raw_parts(urr_energy_grid_h.clone(), inputs.urr.energy_grid.len()),
+            BufferArg::from_raw_parts(urr_cdf_h.clone(), inputs.urr.cdf.len()),
+            BufferArg::from_raw_parts(urr_xs_h.clone(), inputs.urr.xs.len()),
+            BufferArg::from_raw_parts(urr_atom_density_h.clone(), inputs.urr.atom_density.len()),
             BufferArg::from_raw_parts(tally_score_kinds_h.clone(), tallies.score_kinds.len()),
             BufferArg::from_raw_parts(tally_cell_to_bin_h.clone(), tallies.cell_to_bin.len()),
             BufferArg::from_raw_parts(tally_n_cells_h.clone(), tallies.n_cells_per_tally.len()),
