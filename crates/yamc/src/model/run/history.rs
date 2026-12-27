@@ -5,6 +5,7 @@
 use super::*;
 use crate::r2s::CellDecaySource;
 use crate::shutdown_dose::DoseSetup;
+use crate::surface_source::Crossing;
 use crate::transport::scatter_aim::ScatterAimSetup;
 use crate::variance_reduction::WeightWindowBounds;
 use std::sync::atomic::Ordering::Relaxed;
@@ -263,6 +264,8 @@ impl<'a> HistorySetup<'a> {
             inelastic_flat_cache: &self.inelastic_flat_cache,
             replica: self.data.replica.as_ref(),
             surface_scoring: self.surface_scoring.as_ref(),
+            capture: model.capture.as_ref(),
+            confine: model.surface_source.as_ref().and_then(|s| s.confine()),
             importance: model.importance_estimation.as_ref().map(|r| &r.bins),
             photon_aim: self.photon_aim.as_deref(),
             neutron_aim: self.neutron_aim.as_deref(),
@@ -300,6 +303,8 @@ pub(super) struct HistoryWorker<T> {
     pub(super) tracker: T,
     neighbors: NeighborLists,
     photon_xs: yamc_materials::PhotonXsCache,
+    /// The particles recorded entering the region of a run that records them.
+    pub(super) crossings: Vec<Crossing>,
 }
 
 impl<T: Tracker> HistoryWorker<T> {
@@ -310,6 +315,7 @@ impl<T: Tracker> HistoryWorker<T> {
             tracker: T::new_with_selection(selection),
             neighbors: NeighborLists::new(model.geometry.num_cells()),
             photon_xs: yamc_materials::PhotonXsCache::default(),
+            crossings: Vec::new(),
         }
     }
 }
@@ -416,6 +422,7 @@ impl<'a> Histories<'a> {
         let thread_idx = rayon::current_thread_index().unwrap_or(0);
         self.setup.histories_begun[thread_idx].fetch_add(1, Relaxed);
         let mut stats = self.setup.workers[thread_idx].lock();
+        let recorded = worker.crossings.len();
         let mut history = History {
             id,
             worker,
@@ -443,6 +450,9 @@ impl<'a> Histories<'a> {
         }
 
         let popped = history.popped as u64;
+        for c in &mut worker.crossings[recorded..] {
+            c.history = id.global;
+        }
         worker.tracker.finish_history();
         worker.bank.finish_history(popped);
         // No-op when no tally uses per-history Welford (zero-sized scratch ⇒
@@ -457,6 +467,9 @@ impl<'a> Histories<'a> {
     /// first irradiation stage's.
     fn bank_source<T: Tracker>(&self, h: &mut History<T>) {
         let model = self.setup.model;
+        if let Some(source) = &model.surface_source {
+            return self.bank_recorded(source, h);
+        }
         let rng = &mut h.worker.rng;
         let mut particle = match (self.cell_source(), self.dose()) {
             (Some(c), _) => c.sample(rng, &self.setup.data.cell_source_ids),
@@ -471,6 +484,7 @@ impl<'a> Histories<'a> {
         {
             particle.replica = Some(r.source_state());
         }
+        self.record_birth_inside(&particle, &mut h.worker.crossings);
         match if_activation(self.birth_window) {
             // An R2S decay photon, emitted evenly over directions, is aimed
             // where it is born and meets its window there, as a shutdown dose
@@ -487,6 +501,38 @@ impl<'a> Histories<'a> {
         }
         if h.worker.tracker.should_track() {
             h.lineage.resize(h.worker.bank.len(), None);
+        }
+    }
+
+    /// Start the history with the particles the history of a surface source's
+    /// first run recorded.
+    fn bank_recorded<T: Tracker>(
+        &self,
+        source: &crate::surface_source::SurfaceSource,
+        h: &mut History<T>,
+    ) {
+        // Both streams of this history are streams of the first run's history
+        // when the two runs share a seed.
+        h.seed = source.salted(h.seed);
+        h.worker.rng.reseed(yamc_rng::expand_seed(h.seed));
+        for (particle, seed) in source.births(h.id.global, self.setup.run.replays, h.seed) {
+            self.record_birth_inside(&particle, &mut h.worker.crossings);
+            h.worker.bank.add_source_particle(particle, seed);
+        }
+        let n = h.worker.bank.len();
+        h.worker.bank.record_extra_lineages(n.saturating_sub(1));
+        if h.worker.tracker.should_track() {
+            h.lineage.resize(n, None);
+        }
+    }
+
+    /// Record a source particle born in the region whose entries the run
+    /// records.
+    fn record_birth_inside(&self, particle: &Particle, crossings: &mut Vec<Crossing>) {
+        if let Some(zone) = self.scoring.capture
+            && zone.contains(particle.position)
+        {
+            crossings.push(Crossing::of(particle, particle.position));
         }
     }
 
@@ -612,6 +658,7 @@ impl<'a> Histories<'a> {
             tracker,
             neighbors,
             photon_xs,
+            crossings,
         } = &mut *h.worker;
         let rng = copy_rng.as_mut().unwrap_or(rng);
         let walk = Walk {
@@ -625,6 +672,7 @@ impl<'a> Histories<'a> {
             particle_idx: h.id.in_chunk,
             stats: h.stats,
             photon_xs,
+            crossings,
         };
         match self.setup.model.tracking_mode {
             TrackingMode::Surface => transport_particle(walk),

@@ -199,7 +199,7 @@ The GPU path supports a defined subset of the options, verified to match the CPU
 - Survival biasing is supported, and neutron and photon weight windows (see [Weight windows on the GPU](weight_windows.md#on-the-gpu)); windows the kernel cannot play are rejected, not silently ignored.
 - The kernels always surface-track: a `tracking_mode` of `"woodcock"` or `"hybrid"` gives a warning and runs with surface tracking.
 
-If any unsupported option is used, ``compute="gpu"`` raises a ``ValueError`` at simulate-transport start with a specific message. If no GPU with f64 compute is available, it raises ``RuntimeError``. Passing ``threads``, ``capture_tracks`` or ``data_uncertainty`` with ``compute="gpu"`` raises ``ValueError`` (the kernel parallelises across all particles in one launch, and tracking and nuclear-data uncertainty are CPU-only). Repeated `compute="gpu"` calls in one process are safe; each resets the shared GPU client.
+If any unsupported option is used, ``compute="gpu"`` raises a ``ValueError`` at simulate-transport start with a specific message. If no GPU with f64 compute is available, it raises ``RuntimeError``. Passing ``threads``, ``capture_tracks``, ``capture_surface_source`` or ``data_uncertainty`` with ``compute="gpu"`` raises ``ValueError`` (the kernel parallelises across all particles in one launch, and tracking, surface sources and nuclear-data uncertainty are CPU-only). Repeated `compute="gpu"` calls in one process are safe; each resets the shared GPU client.
 
 For the full, always-current per-option breakdown of which CPU options the GPU path supports (and which it rejects), see the CPU-vs-GPU option matrix harness `crates/yamc/tests/gpu_cpu_comparison_matrix.rs`, which is the source of truth.
 
@@ -317,6 +317,12 @@ model.to_vtkhdf("model.vtkhdf")  # the geometry and source to show them in
 ```
 
 Each point carries ``energy`` (eV, after the event), ``weight``, ``event_type`` and ``cell_id`` (-1 where unknown), and each line carries ``particle_type``, ``particle_id``, ``parent_id`` (-1 for a source particle), ``generation`` and ``history``, so the tracks can be coloured by any of them. ``event_type`` and ``particle_type`` are stored as integer codes, which ParaView can colour by; the names they stand for are in the file's root attributes ``event_type_names`` and ``particle_type_names``. ``tracks.polylines()`` returns the same arrays as a dict, and ``yamc.vtkhdf.polylines_to_vtkhdf(filename, points, offsets, point_data=..., cell_data=...)`` writes any set of polylines in the same format.
+
+### Recording a surface source
+
+``capture_surface_source=region`` records every particle that enters ``region``
+during the run, as ``results.surface_source``, for a later model to use as its
+``source``. See [Surface source](sources.md#surface-source).
 
 ### Lost particles and geometry debugging
 

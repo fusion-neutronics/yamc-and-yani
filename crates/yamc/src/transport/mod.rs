@@ -69,6 +69,7 @@ mod surface;
 mod walk;
 mod woodcock;
 
+use crate::surface_source::Zone;
 pub(crate) use delta::{cell_mean_chord, transport_particle_woodcock};
 use fission::*;
 pub(crate) use photon::*;
@@ -180,6 +181,11 @@ pub(crate) struct TransportCtx<'a> {
     pub(crate) replica: Option<&'a replica::ReplicaContext>,
     /// The surfaces surface-current tallies score on, when any tally does.
     pub(crate) surface_scoring: Option<&'a SurfaceScoring>,
+    /// The region whose entering particles the run records.
+    pub(crate) capture: Option<&'a Zone>,
+    /// The region a surface source's particles are followed in: one that
+    /// leaves it ends there (see [`crate::surface_source`]).
+    pub(crate) confine: Option<&'a Zone>,
     /// The bins forward importances are estimated over, on a pass that
     /// estimates them (see [`yamc_tallies::importance`]).
     pub(crate) importance: Option<&'a crate::forward_importance::ImportanceBins>,

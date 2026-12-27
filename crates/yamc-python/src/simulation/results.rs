@@ -929,6 +929,8 @@ impl PyScorePdf {
 pub struct PyTransportResults {
     pub inner: TransportResults,
     pub tracks: Option<PyTracks>,
+    /// The particles the run recorded, when it was asked to.
+    pub surface_source: Option<super::PySurfaceSource>,
     /// Per-run timing captured when these results were built. `None` for
     /// results that were combined (`combine_results`) or reloaded
     /// (`from_arrow`), which do not carry a single run's split timing.
@@ -1210,6 +1212,7 @@ impl PyTransportResults {
         Ok(Self {
             inner,
             tracks: self.tracks.clone(),
+            surface_source: self.surface_source.clone(),
             data_load_secs: self.data_load_secs,
             transport_secs: self.transport_secs,
             particles_per_second: self.particles_per_second,
@@ -1246,6 +1249,19 @@ impl PyTransportResults {
             pyo3::exceptions::PyValueError::new_err(
                 "this run captured no tracks: pass capture_tracks= to simulate_transport \
                  (it is CPU only)",
+            )
+        })
+    }
+
+    /// The particles recorded entering a region during the run, to start
+    /// another run from. Raises ``ValueError`` when the run recorded none: ask
+    /// for them with ``simulate_transport(capture_surface_source=...)``.
+    #[getter]
+    fn surface_source(&self) -> PyResult<super::PySurfaceSource> {
+        self.surface_source.clone().ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(
+                "this run recorded no surface source: pass capture_surface_source= to \
+                 simulate_transport (it is CPU only)",
             )
         })
     }
@@ -1608,8 +1624,9 @@ impl PyTransportResults {
     /// convergence history, tally configurations and run provenance. A
     /// reloaded tally keeps the correlations in its total when pooled with
     /// ``combine_results``. The file is plain Arrow IPC, directly readable
-    /// with pyarrow/polars. Captured tracks, covariance products and
-    /// nuclear-data replica sums are not serialized.
+    /// with pyarrow/polars. Captured tracks, a surface source (which has a
+    /// ``to_arrow`` of its own), covariance products and nuclear-data replica
+    /// sums are not serialized.
     ///
     /// Args:
     ///     path (str | os.PathLike | None): Where to write.
@@ -1645,6 +1662,7 @@ impl PyTransportResults {
         Ok(Self {
             inner,
             tracks: None,
+            surface_source: None,
             data_load_secs: None,
             transport_secs: None,
             particles_per_second: None,
@@ -1757,6 +1775,12 @@ impl PyTransportResults {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "cannot pickle results that hold captured tracks: save those with \
                  tracks.to_vtkhdf, and pickle a run made without capture_tracks",
+            ));
+        }
+        if slf.borrow().surface_source.is_some() {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "cannot pickle results that hold a surface source: pickle or save \
+                 results.surface_source itself",
             ));
         }
         let state = slf
@@ -1973,6 +1997,7 @@ impl From<TransportResults> for PyTransportResults {
         Self {
             inner,
             tracks: None,
+            surface_source: None,
             data_load_secs: None,
             transport_secs: None,
             particles_per_second: None,
@@ -2003,6 +2028,7 @@ pub(crate) fn combine_inner(
     Ok(PyTransportResults {
         inner: combined,
         tracks: None,
+        surface_source: None,
         data_load_secs: None,
         transport_secs: None,
         particles_per_second: None,

@@ -238,6 +238,10 @@ impl Default for TransportSettings {
 pub struct Model {
     pub geometry: GeometryKind,
     pub sources: Vec<ParticleSource>,
+    /// The particles an earlier run recorded, the model's only source when
+    /// set (see [`crate::surface_source`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_source: Option<Arc<crate::surface_source::SurfaceSource>>,
     /// Free-gas threshold multiplier for elastic scattering. Default: 400.0
     pub free_gas_threshold: f64,
     /// Whether to transport secondary photons produced by neutron
@@ -376,6 +380,13 @@ pub struct Model {
     /// passes may split less than a run does (see [`DENSITY_RAMP_SPLIT_LIMITS`]).
     #[serde(skip)]
     pub split_limits: SplitLimits,
+    /// Record the particles entering this region in the next run (see
+    /// [`Model::run_recording`]).
+    #[serde(skip)]
+    pub capture: Option<crate::surface_source::Zone>,
+    /// What the last run recorded, when it was asked to.
+    #[serde(skip)]
+    pub last_surface_source: Option<Arc<crate::surface_source::SurfaceSource>>,
     #[serde(skip)]
     pub lost_particles: Vec<crate::util::lost_particle::LostParticle>,
     /// Precision-based stopping criteria. When non-empty, the transport loop
@@ -407,9 +418,21 @@ pub(crate) fn material_label(material: &yamc_materials::material::Material, slot
 impl Model {
     /// Whether a configured source emits neutrons.
     pub fn has_neutrons(&self) -> bool {
-        self.sources
-            .iter()
-            .any(|source| source.particle_type() == yamc_particle::particle::ParticleType::Neutron)
+        self.source_emits(yamc_particle::particle::ParticleType::Neutron)
+    }
+
+    /// Whether the model has a source.
+    pub fn has_source(&self) -> bool {
+        !self.sources.is_empty() || self.surface_source.is_some()
+    }
+
+    /// Whether the model's source emits `particle`.
+    pub fn source_emits(&self, particle: yamc_particle::particle::ParticleType) -> bool {
+        self.sources.iter().any(|s| s.particle_type() == particle)
+            || self
+                .surface_source
+                .as_ref()
+                .is_some_and(|s| s.emits(particle))
     }
 
     /// True when photons will be in flight during the run -- either a
@@ -420,10 +443,7 @@ impl Model {
     pub fn has_photons(&self) -> bool {
         self.transport_secondary_photons
             || self.use_decay_photons
-            || self
-                .sources
-                .iter()
-                .any(|s| s.particle_type() == yamc_particle::particle::ParticleType::Photon)
+            || self.source_emits(yamc_particle::particle::ParticleType::Photon)
     }
 
     fn validate_particle_sources(
@@ -640,6 +660,7 @@ impl Model {
         Model {
             geometry,
             sources,
+            surface_source: None,
             free_gas_threshold: 400.0,
             transport_secondary_photons: false,
             gpu_fission_bank: true,
@@ -669,6 +690,8 @@ impl Model {
             generation_tally_estimates: Vec::new(),
             generation_pass: false,
             split_limits: SplitLimits::default(),
+            capture: None,
+            last_surface_source: None,
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         }
@@ -860,7 +883,7 @@ impl Model {
         if windows.is_empty() {
             return Vec::new();
         }
-        let births: Vec<yamc_particle::particle::Particle> = if self.sources.is_empty() {
+        let births: Vec<yamc_particle::particle::Particle> = if !self.has_source() {
             Vec::new()
         } else {
             let mut rng = FastRng::new(0x5EED_3636);
@@ -879,9 +902,6 @@ impl Model {
         &self,
         rng: &mut R,
     ) -> yamc_particle::particle::Particle {
-        if self.sources.len() == 1 {
-            return self.sample_one(&self.sources[0], rng);
-        }
         self.sample_source_with(&SourceSelector::new(&self.sources), rng)
     }
 
@@ -899,6 +919,9 @@ impl Model {
         selector: &SourceSelector,
         rng: &mut R,
     ) -> yamc_particle::particle::Particle {
+        if let Some(s) = &self.surface_source {
+            return s.sample(rng);
+        }
         self.sample_from(&self.sources, selector, rng)
     }
 
@@ -1017,7 +1040,7 @@ impl Model {
     /// geometry's extent. A run of that many particles would have stopped on
     /// the same particles.
     pub(crate) fn check_source_in_geometry(&self) -> Result<(), String> {
-        if self.sources.is_empty() {
+        if !self.has_source() {
             return Ok(());
         }
         // A mesh geometry counts every point outside its volumes as the
@@ -1060,7 +1083,7 @@ impl Model {
                 e[0], e[3], e[1], e[4], e[2], e[5]
             )
         });
-        let which = if self.sources.len() == 1 {
+        let which = if self.sources.len() <= 1 {
             String::new()
         } else {
             format!(" (from source {n})")
@@ -1138,11 +1161,16 @@ impl Model {
     /// fixed stream of their own (the transport's streams are untouched), so
     /// every call gives the same sites.
     fn source_sites(&self) -> Vec<(usize, yamc_particle::particle::Particle)> {
+        let mut rng = FastRng::new(0x5EED_50CE);
+        if let Some(s) = &self.surface_source {
+            return (0..SOURCE_SITE_CHECKS)
+                .map(|_| (0, s.sample(&mut rng)))
+                .collect();
+        }
         if self.sources.is_empty() {
             return Vec::new();
         }
         let selector = SourceSelector::new(&self.sources);
-        let mut rng = FastRng::new(0x5EED_50CE);
         (0..SOURCE_SITE_CHECKS)
             .map(|_| {
                 let n = if self.sources.len() == 1 {
@@ -1495,6 +1523,24 @@ impl Model {
         self.run_internal::<RealTracker>(settings, Some(selection), None, true)
     }
 
+    /// A run that records the particles entering `region`, as
+    /// [`Self::last_surface_source`], and captures the tracks of
+    /// `selection`, if any. Recording changes nothing else about the run.
+    pub fn run_recording(
+        &mut self,
+        settings: &TransportSettings,
+        region: crate::geo::Region,
+        selection: Option<HistorySelection>,
+    ) -> Result<Option<TrackStorage>, String> {
+        self.capture = Some(crate::surface_source::Zone::new(region)?);
+        let run = match selection {
+            Some(selection) => self.run_with_tracking(settings, selection).map(Some),
+            None => self.simulate_transport(settings).map(|()| None),
+        };
+        self.capture = None;
+        run
+    }
+
     /// Load and prepare per-material transport data before the transport
     /// loop: validate photon-data presence, acquire the photon-init lock,
     /// set up the LINEAR-space TTB grids, compute macroscopic / per-nuclide
@@ -1629,6 +1675,7 @@ impl Model {
             .iter()
             .filter(|s| s.particle_type() == yamc_particle::particle::ParticleType::Neutron)
             .map(|s| s.source().energy.max_energy())
+            .chain(self.surface_source.as_ref().map(|s| s.max_neutron_energy()))
             .fold(0.0, f64::max);
         let limit = self
             .geometry

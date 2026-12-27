@@ -49,7 +49,7 @@ impl Model {
     /// sampled on a stream of their own so the generation passes' histories
     /// do not change. None without a source.
     fn normalisation_births(&self) -> Vec<yamc_particle::particle::Particle> {
-        if self.sources.is_empty() {
+        if !self.has_source() {
             return Vec::new();
         }
         let mut rng = FastRng::new(0x5EED_4E04);
@@ -1275,6 +1275,19 @@ impl Model {
     ) -> Result<([f64; 3], f64, yamc_particle::ParticleType), String> {
         use rand::rngs::StdRng;
         use rand::SeedableRng;
+        if let Some(s) = &self.surface_source {
+            let mut rng = StdRng::seed_from_u64(0x0DE6_2023);
+            let first = s.sample(&mut rng);
+            let kind = first.particle_type;
+            let draws: Vec<f64> = (0..64)
+                .map(|_| s.sample(&mut rng))
+                .filter(|p| p.particle_type == kind)
+                .map(|p| p.energy)
+                .chain([first.energy])
+                .collect();
+            let mean = draws.iter().sum::<f64>() / draws.len() as f64;
+            return Ok((first.position, mean, kind));
+        }
         let src = self
             .sources
             .iter()
@@ -1433,8 +1446,13 @@ impl Model {
         use yamc_particle::ParticleType;
         use yamc_tallies::filter::Filter;
         let mut out: Vec<ParticleType> = Vec::new();
-        for s in &self.sources {
-            let p = s.particle_type();
+        let recorded = self.surface_source.iter().flat_map(|s| s.particles());
+        for p in self
+            .sources
+            .iter()
+            .map(|s| s.particle_type())
+            .chain(recorded.copied())
+        {
             if !out.contains(&p) {
                 out.push(p);
             }
@@ -2541,6 +2559,13 @@ impl Model {
             ..generator.clone()
         };
         let generator = &source_field;
+        if self.surface_source.is_some() {
+            return Err(
+                "targets= does not support a surface source: generate the windows \
+                        without targets"
+                    .to_string(),
+            );
+        }
         if self.sources.is_empty() || self.sources.iter().any(|s| s.particle_type() != particle) {
             return Err(format!(
                 "targets= makes windows for the particle the sources emit, and these sources \

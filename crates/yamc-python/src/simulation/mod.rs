@@ -5,6 +5,7 @@ use pyo3::prelude::*;
 mod model;
 mod results;
 mod shutdown_dose;
+mod surface_source;
 mod track;
 mod transmutation;
 
@@ -20,5 +21,6 @@ fn particle_count(value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
 pub use model::*;
 pub use results::*;
 pub use shutdown_dose::*;
+pub use surface_source::*;
 pub use track::*;
 pub use transmutation::*;

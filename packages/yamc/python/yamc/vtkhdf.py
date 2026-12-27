@@ -25,6 +25,7 @@ import numpy as np
 
 from yamc._core import _Hdf5File, _reduce_mesh_tally_block
 from yamc._core import sources as _sources
+from yamc._core import SurfaceSource as _SurfaceSource
 
 if TYPE_CHECKING:
     import yamc
@@ -772,7 +773,12 @@ VTK_VERTEX = 1
 def _sample_source_points(sources, samples):
     """``samples`` points from the sources in all, shared out by strength as
     transport picks them; return (points, energies, source_ids) arrays."""
-    positions, energies, source_ids = _sources._sample_n_by_source(sources, samples)
+    first = sources[0] if isinstance(sources, (list, tuple)) and sources else sources
+    if isinstance(first, _SurfaceSource):
+        positions, energies = first._sample_points(samples)
+        source_ids = np.zeros(samples)
+    else:
+        positions, energies, source_ids = _sources._sample_n_by_source(sources, samples)
     points = np.asarray(positions, dtype="float64").reshape(-1, 3)
     energies = np.asarray(energies, dtype="float64")
     source_ids = np.asarray(source_ids, dtype="int32")
@@ -802,6 +808,7 @@ def source_to_vtkhdf(
     path: str,
     sources: yamc.NeutronSource
     | yamc.PhotonSource
+    | yamc.SurfaceSource
     | Sequence[yamc.NeutronSource | yamc.PhotonSource],
     *,
     samples: int = 1000,
@@ -817,8 +824,8 @@ def source_to_vtkhdf(
 
     Args:
         path: Output ``.vtkhdf`` path.
-        sources: A single :class:`yamc.NeutronSource` (or :class:`yamc.PhotonSource`) or a list of
-            them.
+        sources: A single :class:`yamc.NeutronSource` (or :class:`yamc.PhotonSource`), a list of
+            them, or a :class:`yamc.SurfaceSource`.
         samples: Number of sample points in all, shared out between the
             sources by strength (default 1 000).
         length_unit: Unit of the written coordinates, ``"cm"``

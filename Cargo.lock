@@ -6129,6 +6129,7 @@ dependencies = [
  "arrow-array",
  "arrow-ipc",
  "arrow-schema",
+ "base64",
  "console_error_panic_hook",
  "criterion",
  "crossbeam-utils",

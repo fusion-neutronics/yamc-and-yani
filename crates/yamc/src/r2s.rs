@@ -1454,6 +1454,9 @@ fn r2s(
     let layouts: Vec<Layout> = order.iter().map(|&i| configurations[i].clone()).collect();
     let config_of = |c: usize| order.iter().position(|&i| i == c).expect("a permutation");
     let mut model = configure(model, &layouts)?;
+    if model.surface_source.is_some() {
+        return Err(crate::shutdown_dose::NO_SURFACE_SOURCE.into());
+    }
     if let Some(i) = irr_source {
         model.sources = sources
             .get(i)

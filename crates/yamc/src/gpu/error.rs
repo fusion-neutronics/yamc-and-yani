@@ -100,7 +100,10 @@ impl fmt::Display for GpuTranslateError {
                 f,
                 "material `{material}`: nuclide `{nuclide}` has no loaded temperature data"
             ),
-            Self::NoSources => write!(f, "model has no sources"),
+            Self::NoSources => write!(
+                f,
+                "model has no source the GPU samples (a surface source is CPU only)"
+            ),
             Self::NoParticles => write!(f, "n_particles must be > 0"),
         }
     }

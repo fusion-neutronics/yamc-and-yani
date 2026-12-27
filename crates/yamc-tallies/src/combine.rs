@@ -82,16 +82,27 @@ const PARTICLE_SEED_STRIDE_INV: u64 = 18157105691312717821;
 /// true index range can be marginally larger, which this check does not
 /// attempt to cover.
 fn seed_streams_overlap(a: &RunProvenance, b: &RunProvenance) -> bool {
+    streams_overlap((a.seed, a.n_histories), (b.seed, b.n_histories))
+}
+
+/// [`seed_streams_overlap`] of two runs given as `(seed, histories)`.
+fn streams_overlap((a, a_histories): (u64, u64), (b, b_histories): (u64, u64)) -> bool {
     // Equal base seeds are always refused, independent of the history
     // counts: whatever histories did run were identical.
-    if a.seed == b.seed {
+    if a == b {
         return true;
     }
-    let k = b
-        .seed
-        .wrapping_sub(a.seed)
-        .wrapping_mul(PARTICLE_SEED_STRIDE_INV);
-    k < a.n_histories || k.wrapping_neg() < b.n_histories
+    let k = b.wrapping_sub(a).wrapping_mul(PARTICLE_SEED_STRIDE_INV);
+    k < a_histories || k.wrapping_neg() < b_histories
+}
+
+/// Whether two runs start from surface sources that share histories of a first
+/// run, however far back.
+fn surface_sources_overlap(a: &RunProvenance, b: &RunProvenance) -> bool {
+    a.surface_source_runs
+        .iter()
+        .zip(&b.surface_source_runs)
+        .any(|(&a, &b)| streams_overlap(a, b))
 }
 
 /// Matching key for a tally across result sets: name preferred, id as
@@ -325,6 +336,20 @@ fn validate_compatible(
         }
     }
     for run in &next.runs {
+        // A surface source salts the seed of the runs it starts, so they are
+        // independent when their sources are.
+        if !run.surface_source_runs.is_empty() {
+            if accumulated.iter().any(|r| surface_sources_overlap(r, run)) {
+                return Err(
+                    "cannot combine: the runs start from surface sources that share histories \
+                     of a first run, so they are not independent. Give each run a surface \
+                     source recorded with a seed of its own, or raise total_particles of one \
+                     run to replay its source"
+                        .into(),
+                );
+            }
+            continue;
+        }
         if let Some(prev) = accumulated.iter().find(|r| seed_streams_overlap(r, run)) {
             if prev.seed == run.seed {
                 return Err(format!(
@@ -587,6 +612,7 @@ mod tests {
             cell_slots: BTreeMap::new(),
             surface_slots: BTreeMap::new(),
             weight_windows: BTreeMap::new(),
+            surface_source_runs: Vec::new(),
             compute: "cpu".into(),
             yamc_version: "test".into(),
             mpi_size: 1,

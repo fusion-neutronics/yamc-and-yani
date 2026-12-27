@@ -290,6 +290,10 @@ fn free_point<R: rand::Rng + ?Sized>(
         .find(|&[x, y, z]: &[f64; 3]| geometry.find_cell_index_in((x, y, z), to) == Some(cell))
 }
 
+/// What a schedule answers to a model whose source is a recorded one.
+pub(crate) const NO_SURFACE_SOURCE: &str = "a surface source does not support decay photons: \
+    irradiate with neutron sources";
+
 /// An irradiation stage: one source neutron per history, from `sources`, in
 /// configuration `configuration`.
 pub(crate) struct IrradiationStage {
@@ -411,6 +415,9 @@ impl DosePlan {
     /// Lay out `steps` over `model` (already configured) and its pulses'
     /// `sources`.
     fn new(model: &Model, sources: &[Vec<ParticleSource>], steps: &[Step]) -> Result<Self, String> {
+        if model.surface_source.is_some() {
+            return Err(NO_SURFACE_SOURCE.into());
+        }
         let mut stages: Vec<IrradiationStage> = Vec::new();
         let mut keys: Vec<(usize, Option<usize>)> = Vec::new();
         let mut views: Vec<usize> = Vec::new();

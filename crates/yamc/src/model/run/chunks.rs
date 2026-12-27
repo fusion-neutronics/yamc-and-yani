@@ -4,6 +4,7 @@
 
 use super::history::{if_activation, Histories, HistoryId, HistorySetup, HistoryWorker};
 use super::*;
+use crate::surface_source::Crossing;
 
 /// Why a run failed.
 pub(super) enum RunError {
@@ -92,6 +93,9 @@ impl ChunkSchedule {
 /// What the chunk loop leaves.
 pub(super) struct ChunksDone {
     pub(super) tracks: TrackStorage,
+    /// The particles this rank recorded entering the region of a run that
+    /// records them.
+    pub(super) crossings: Vec<Crossing>,
     /// What the weight windows did, summed over this rank's chunks.
     pub(super) ww_counts: WeightWindowCounts,
     /// Per tally, its aggregate statistics at each checkpoint.
@@ -307,6 +311,7 @@ impl Model {
         }
         let histories = setup.histories();
         let mut tracks = TrackStorage::new();
+        let mut crossings = Vec::new();
         let mut ww_counts = WeightWindowCounts::default();
         let mut convergence_history = vec![Vec::new(); setup.tallies.len()];
         let mut stop_reason = StopReason::TotalParticles;
@@ -337,7 +342,7 @@ impl Model {
                     offset..offset + local_particles,
                 )
             };
-            let (chunk_tracks, chunk_counts) = match pool {
+            let (chunk_tracks, chunk_counts, chunk_crossings) = match pool {
                 Some(pool) => pool.install(run_chunk),
                 None => run_chunk(),
             };
@@ -347,6 +352,7 @@ impl Model {
             }
             ww_counts.merge(&chunk_counts);
             tracks.tracks.extend(chunk_tracks.tracks);
+            crossings.extend(chunk_crossings);
             #[cfg(feature = "debug_diagnostics")]
             if is_root {
                 diagnostics.print(setup, chunk, local_particles);
@@ -396,6 +402,7 @@ impl Model {
         progress.finish(schedule.done, schedule.n_chunks);
         Ok(ChunksDone {
             tracks,
+            crossings,
             ww_counts,
             convergence_history,
             stop_reason,
@@ -412,7 +419,7 @@ impl Model {
         chunk: usize,
         first_history: u64,
         in_chunk: std::ops::Range<usize>,
-    ) -> (TrackStorage, WeightWindowCounts) {
+    ) -> (TrackStorage, WeightWindowCounts, Vec<Crossing>) {
         in_chunk
             .into_par_iter()
             .fold(
@@ -431,13 +438,23 @@ impl Model {
                     worker
                 },
             )
-            .map(|worker| (worker.tracker.into_storage(), worker.bank.ww_counts()))
+            .map(|worker| {
+                let counts = worker.bank.ww_counts();
+                (worker.tracker.into_storage(), counts, worker.crossings)
+            })
             .reduce(
-                || (TrackStorage::new(), WeightWindowCounts::default()),
-                |(mut a, mut wa), (b, wb)| {
+                || {
+                    (
+                        TrackStorage::new(),
+                        WeightWindowCounts::default(),
+                        Vec::new(),
+                    )
+                },
+                |(mut a, mut wa, mut ca), (b, wb, cb)| {
                     a.tracks.extend(b.tracks);
                     wa.merge(&wb);
-                    (a, wa)
+                    ca.extend(cb);
+                    (a, wa, ca)
                 },
             )
     }

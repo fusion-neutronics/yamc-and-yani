@@ -1,7 +1,7 @@
 # Sources
 
 !!! example "See it in use"
-    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [Can one sector stand for the whole machine?](examples/sector_model.md).
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [Can one sector stand for the whole machine?](examples/sector_model.md), [Which shield behind the vessel cuts the dose most?](examples/surface_source.md).
 
 ### Source
 
@@ -749,6 +749,73 @@ model = yamc.Model(geometry=geometry, source=[source_a, source_b])
 
 Each history picks its source with probability proportional to its strength,
 so here two thirds of the particles start at ``z = -7`` with 14.06 MeV.
+
+### Surface source
+
+A surface source splits a problem in two at a surface. A first run records
+every particle that enters a region, and later runs start from those particles
+instead of from the original source. Run the expensive part of a model once,
+then spend all the time on what is past the surface: another shield, another
+tally, more histories.
+
+<!-- doctest: skip -->
+```python
+vessel = yamc.Sphere(radius=150.0, boundary="vacuum")   # where the first geometry ends
+first = inner_model.simulate_transport(1_000_000, capture_surface_source=vessel.above)
+first.surface_source.to_arrow("vessel.arrow")
+
+recorded = yamc.SurfaceSource.from_arrow("vessel.arrow")  # or first.surface_source directly
+model = yamc.Model(geometry_with_shield, tallies, source=recorded, transport_secondary_photons=True)
+results = model.simulate_transport()
+```
+
+``capture_surface_source`` takes a region, a side of a surface or any
+combination of them. Neutrons are recorded, and photons too when the run
+transports them, each with its position, direction, energy and weight. Weight
+windows and survival biasing work in either run. Recording does
+not change the first run's own results.
+
+**Where to put the surface.** There are two ways to split, and yamc tells them
+apart by itself:
+
+| The region starts at | In the second run | What may change between the runs |
+|---|---|---|
+| a vacuum boundary of the first geometry | particles go everywhere, back through the surface too | anything past the surface; keep everything in front of it in the second geometry |
+| a surface inside the first geometry (it need not bound a cell) | a particle that leaves the region ends, as each of its returns was recorded | anything in front of the surface can be left out; keep everything past it as it was |
+
+Use the first to compare designs past the surface, and the second to look
+closer at one. Both geometries must be in the same coordinates.
+
+**Reading the results.** They are per source particle of the *first* run, so
+the source strength to scale by is the original one, and their standard errors
+include the first run's statistics. Only tallies in the region are complete:
+in front of the surface they miss what the first run scored there.
+
+**How many histories.** History ``n`` of the second run starts from everything
+history ``n`` of the first recorded, and ``simulate_transport()`` runs each
+once. Asking for more ``total_particles`` than the first run had replays the
+particles of each history with other random numbers and averages them, so
+``n_histories`` stays the first run's. Replays lower the second run's noise but
+not the first's: when the error stops falling, record more histories. Results
+from first runs with different seeds are independent, and
+``yamc.combine_results`` pools them.
+
+The file is Arrow IPC with one row per particle, about 80 bytes each, which
+pyarrow and polars read:
+
+<!-- doctest: skip -->
+```python
+import pyarrow as pa
+
+table = pa.ipc.open_file("vessel.arrow").read_all()  # history, particle, x, y, z, u, v, w, energy, weight, ...
+```
+
+A second run can record a surface source in turn. What is recorded does not
+depend on the number of threads or MPI ranks. Surface sources are CPU only
+and need ``tracking_mode="surface"``. They do not combine with other sources,
+``data_uncertainty`` or decay photons, and the region cannot use flux, offset or
+implicit surfaces. The example [Which shield behind the vessel cuts the dose
+most?](examples/surface_source.md) compares three shields from one first run.
 
 ### Sampling birth sites
 

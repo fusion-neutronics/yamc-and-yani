@@ -95,6 +95,7 @@ fn run_to_results(built: (Model, TransportSettings)) -> TransportResults {
         cell_slots: model.cell_slots(),
         surface_slots: model.surface_slots(),
         weight_windows: model.weight_window_fingerprints(),
+        surface_source_runs: Vec::new(),
         compute: "cpu".into(),
         yamc_version: "test".into(),
         mpi_size: 1,

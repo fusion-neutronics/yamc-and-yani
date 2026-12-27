@@ -1,3 +1,4 @@
+use super::surface_source::{capture_region, surface_source_of};
 use crate::distribution::{PyNeutronSource, PyPhotonSource};
 use crate::geometry::PyGeometry;
 use crate::tally::PyTally;
@@ -108,7 +109,7 @@ fn extract_one_source(item: &Bound<'_, PyAny>) -> PyResult<ParticleSource> {
         return Ok(ps.inner);
     }
     Err(pyo3::exceptions::PyTypeError::new_err(
-        "source must be a NeutronSource, PhotonSource, or iterable of them",
+        "source must be a NeutronSource, PhotonSource, iterable of them, or SurfaceSource",
     ))
 }
 
@@ -140,7 +141,7 @@ fn extract_sources(source: &Bound<'_, PyAny>) -> PyResult<Vec<ParticleSource>> {
         return Ok(sources);
     }
     Err(pyo3::exceptions::PyTypeError::new_err(
-        "source must be a NeutronSource, PhotonSource, or iterable of them",
+        "source must be a NeutronSource, PhotonSource, iterable of them, or SurfaceSource",
     ))
 }
 
@@ -277,7 +278,7 @@ impl PyModel {
         #[gen_stub(override_type(type_repr = "Tally | typing.Sequence[Tally] | None"))]
         tallies: Option<&Bound<'_, pyo3::PyAny>>,
         #[gen_stub(override_type(
-            type_repr = "NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource] | None"
+            type_repr = "NeutronSource | PhotonSource | SurfaceSource | typing.Sequence[NeutronSource | PhotonSource] | None"
         ))]
         source: Option<&Bound<'_, pyo3::PyAny>>,
         transport_secondary_photons: bool,
@@ -327,7 +328,9 @@ impl PyModel {
             .parse::<yamc::model::TrackingMode>()
             .map_err(pyo3::exceptions::PyValueError::new_err)?;
 
+        let surface_source = source.map(surface_source_of).transpose()?.flatten();
         let sources = match source {
+            Some(_) if surface_source.is_some() => Vec::new(),
             Some(src) => extract_sources(src)?,
             None => vec![ParticleSource::Neutron(yamc_source::source::Source::new())],
         };
@@ -383,6 +386,7 @@ impl PyModel {
         };
 
         let make_model = |geometry: yamc::geometry::backend::GeometryKind| Model {
+            surface_source,
             geometry,
             sources,
             free_gas_threshold,
@@ -418,6 +422,8 @@ impl PyModel {
             generation_tally_estimates: generation_tally_estimates.clone(),
             generation_pass: false,
             split_limits: Default::default(),
+            capture: None,
+            last_surface_source: None,
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         };
@@ -716,9 +722,15 @@ impl PyModel {
     /// Source distribution(s) for particle sampling.
     ///
     /// Returns:
-    ///     list: List of NeutronSource / PhotonSource objects
+    ///     list: List of NeutronSource / PhotonSource objects, or of the one
+    ///     SurfaceSource
     #[getter]
     pub fn source(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
+        if let Some(inner) = self.inner.surface_source.clone() {
+            return Ok(vec![
+                Py::new(py, super::PySurfaceSource { inner })?.into_any()
+            ]);
+        }
         self.inner
             .sources
             .iter()
@@ -1458,6 +1470,13 @@ impl PyModel {
     ///         without weight windows; CPU only.
     ///         ``model.data_uncertainty_coverage()`` lists what the evaluations
     ///         cover. Default ``None``.
+    ///     capture_surface_source: Record every particle that enters this
+    ///         region, to start another run from: a side of a surface
+    ///         (``plane.above``) or any combination of them. The surfaces need
+    ///         not be part of the geometry. The run itself is unchanged;
+    ///         ``results.surface_source`` holds the particles, about
+    ///         90 bytes each in memory. CPU and ``tracking_mode='surface'``
+    ///         only. Default ``None``.
     ///
     /// Returns:
     ///     ``TransportResults`` containing finalized ``TallyResult``s for
@@ -1484,7 +1503,7 @@ impl PyModel {
     ///     >>> results = model.simulate_transport(total_particles=1_000_000, compute=adapters[0])
     ///     >>> # no particle cap: run for about 5 minutes, take whatever converged:
     ///     >>> results = model.simulate_transport(max_runtime=(5, "min"))
-    #[pyo3(signature = (total_particles=None, seed=1, threads=None, capture_tracks=None, compute="cpu", max_runtime=None, data_uncertainty=None, convergence=None, weight_window_maps=false))]
+    #[pyo3(signature = (total_particles=None, seed=1, threads=None, capture_tracks=None, compute="cpu", max_runtime=None, data_uncertainty=None, convergence=None, weight_window_maps=false, capture_surface_source=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn simulate_transport(
         &mut self,
@@ -1497,6 +1516,9 @@ impl PyModel {
         data_uncertainty: Option<yani_python::data_uncertainty::PyDataUncertainty>,
         convergence: Option<&str>,
         weight_window_maps: bool,
+        #[gen_stub(override_type(type_repr = "Region | None"))] capture_surface_source: Option<
+            Bound<'_, PyAny>,
+        >,
         py: Python,
     ) -> PyResult<crate::simulation::PyTransportResults> {
         yani_python::warnings::warned(py, || {
@@ -1575,10 +1597,20 @@ impl PyModel {
                  the windows did.",
                 ));
             }
+            let capture = capture_surface_source
+                .as_ref()
+                .map(capture_region)
+                .transpose()?;
+            if compute != "cpu" && (capture.is_some() || self.inner.surface_source.is_some()) {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "a surface source is CPU only: record it, and run from it, with \
+                     compute='cpu'",
+                ));
+            }
             self.check_mesh_boundary(py)?;
             if compute == "cpu" {
                 self.warn_if_max_steps_ignored(py, "simulate_transport(compute='cpu')")?;
-                return self.simulate_transport_cpu(&settings, capture_tracks, py);
+                return self.simulate_transport_cpu(&settings, capture_tracks, capture, py);
             }
             // Convergence targets stop the GPU launch loops between launches, so
             // they need no refusal here.
@@ -1862,7 +1894,9 @@ impl PyModel {
         // input-box change. Shape: {"sources": [{strength, spatial, energy}, ...]}.
         // Particle type (neutron/photon) is elided since plotting only cares
         // about positions.
-        let source_dist_json = {
+        let source_dist_json = if self.inner.sources.is_empty() {
+            "null".to_string()
+        } else {
             let sources: Vec<serde_json::Value> = self
                 .inner
                 .sources
@@ -2355,32 +2389,37 @@ impl PyModel {
         &mut self,
         settings: &yamc::model::TransportSettings,
         capture_tracks: Option<pyo3::Py<pyo3::types::PyAny>>,
+        capture: Option<yamc::geo::Region>,
         py: Python,
     ) -> PyResult<crate::simulation::PyTransportResults> {
         let selection = parse_capture_tracks(py, capture_tracks)?;
         let start = std::time::Instant::now();
-        let py_tracks = if let Some(selection) = selection {
-            if matches!(selection, HistorySelection::All) {
-                py.import("warnings")?.call_method1(
-                    "warn",
-                    (
-                        "capture_tracks='all' records every history, which can use a lot of \
+        if matches!(selection, Some(HistorySelection::All)) {
+            py.import("warnings")?.call_method1(
+                "warn",
+                (
+                    "capture_tracks='all' records every history, which can use a lot of \
                       memory on large runs; pass an int, range, or list of history indices \
                       to bound it.",
-                    ),
-                )?;
-            }
-            let storage = py
-                .detach(|| self.inner.run_with_tracking(settings, selection))
-                .map_err(pyo3::exceptions::PyValueError::new_err)?;
-            Some(crate::simulation::PyTracks::from(storage))
-        } else {
-            py.detach(|| self.inner.simulate_transport(settings))
-                .map_err(pyo3::exceptions::PyValueError::new_err)?;
-            None
-        };
+                ),
+            )?;
+        }
+        let tracks = py
+            .detach(|| match (capture, selection) {
+                (Some(region), selection) => self.inner.run_recording(settings, region, selection),
+                (None, Some(selection)) => {
+                    self.inner.run_with_tracking(settings, selection).map(Some)
+                }
+                (None, None) => self.inner.simulate_transport(settings).map(|()| None),
+            })
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        let tracks = tracks.map(crate::simulation::PyTracks::from);
         let elapsed = start.elapsed().as_secs_f64();
-        crate::simulation::build_results(&self.inner, settings, "cpu", elapsed, py_tracks)
+        let recorded = self.inner.last_surface_source.take();
+        let mut results =
+            crate::simulation::build_results(&self.inner, settings, "cpu", elapsed, tracks)?;
+        results.surface_source = recorded.map(|inner| super::PySurfaceSource { inner });
+        Ok(results)
     }
 
     /// Refuse a whole-model mesh geometry that cannot be closed by an

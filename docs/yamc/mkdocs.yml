@@ -199,6 +199,7 @@ nav:
     - How far can the nuclear data move an answer?: examples/data_uncertainty.md
     - How fast do coupled weight windows get a gamma dose?: examples/coupled_windows.md
     - Can one sector stand for the whole machine?: examples/sector_model.md
+    - Which shield behind the vessel cuts the dose most?: examples/surface_source.md
     - Which alloy lets the vessel become low level waste?: examples/vessel_material.md
     - Run in your browser: examples/online.md
   - Method: method.md

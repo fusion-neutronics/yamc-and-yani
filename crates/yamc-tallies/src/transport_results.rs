@@ -83,6 +83,11 @@ pub struct RunProvenance {
     /// results written before it was recorded.
     #[serde(default)]
     pub weight_windows: BTreeMap<String, String>,
+    /// `(seed, histories)` of the runs behind the run's surface source: the
+    /// one that recorded it, then the one that recorded that one's source,
+    /// and so on. Empty for a run from any other source.
+    #[serde(default)]
+    pub surface_source_runs: Vec<(u64, u64)>,
     /// Compute path that produced the run: `"cpu"` or `"gpu"`. GPU runs
     /// carry no Welford merge state and are refused by `combine_results`.
     pub compute: String,

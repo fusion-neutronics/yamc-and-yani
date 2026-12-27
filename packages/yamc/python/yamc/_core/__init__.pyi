@@ -68,6 +68,7 @@ __all__ = [
     "Sphere",
     "StatisticalChecks",
     "Surface",
+    "SurfaceSource",
     "SurvivalBiasing",
     "Tabulated",
     "Tally",
@@ -3741,7 +3742,8 @@ class Model:
         Source distribution(s) for particle sampling.
         
         Returns:
-            list: List of NeutronSource / PhotonSource objects
+            list: List of NeutronSource / PhotonSource objects, or of the one
+            SurfaceSource
         """
     @property
     def convergence_targets(self) -> builtins.list[ConvergenceTarget]:
@@ -3878,7 +3880,7 @@ class Model:
         Returns:
             List of LostParticle objects
         """
-    def __new__(cls, geometry: Geometry | MeshGeometry, tallies: Tally | typing.Sequence[Tally] | None = None, source: NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource] | None = None, transport_secondary_photons: builtins.bool = False, use_decay_photons: builtins.bool = False, photon_cutoff_energy: builtins.float = 1000.0, electron_treatment: typing.Literal['ttb', 'local'] | None = None, free_gas_threshold: builtins.float = 400.0, max_lost_particles: builtins.int = 10, gpu_max_steps_per_particle: typing.Optional[builtins.int] = None, verbose: typing.Optional[typing.Sequence[builtins.str]] = None, tracking_mode: builtins.str = 'surface', variance_reduction: SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows | typing.Sequence[SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows] | None = None, gpu_fission_bank: builtins.bool = True) -> Model:
+    def __new__(cls, geometry: Geometry | MeshGeometry, tallies: Tally | typing.Sequence[Tally] | None = None, source: NeutronSource | PhotonSource | SurfaceSource | typing.Sequence[NeutronSource | PhotonSource] | None = None, transport_secondary_photons: builtins.bool = False, use_decay_photons: builtins.bool = False, photon_cutoff_energy: builtins.float = 1000.0, electron_treatment: typing.Literal['ttb', 'local'] | None = None, free_gas_threshold: builtins.float = 400.0, max_lost_particles: builtins.int = 10, gpu_max_steps_per_particle: typing.Optional[builtins.int] = None, verbose: typing.Optional[typing.Sequence[builtins.str]] = None, tracking_mode: builtins.str = 'surface', variance_reduction: SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows | typing.Sequence[SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows] | None = None, gpu_fission_bank: builtins.bool = True) -> Model:
         r"""
         Create a new Model.
         """
@@ -4225,7 +4227,7 @@ class Model:
         Examples:
             >>> model = yamc.Model.from_json("blanket_v3.json")
         """
-    def simulate_transport(self, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, capture_tracks: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', max_runtime: typing.Optional[typing.Any] = None, data_uncertainty: typing.Optional[DataUncertainty] = None, convergence: typing.Optional[builtins.str] = None, weight_window_maps: builtins.bool = False) -> TransportResults:
+    def simulate_transport(self, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, capture_tracks: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', max_runtime: typing.Optional[typing.Any] = None, data_uncertainty: typing.Optional[DataUncertainty] = None, convergence: typing.Optional[builtins.str] = None, weight_window_maps: builtins.bool = False, capture_surface_source: Region | None = None) -> TransportResults:
         r"""
         Run the Monte Carlo simulation.
         
@@ -4346,6 +4348,13 @@ class Model:
                 without weight windows; CPU only.
                 ``model.data_uncertainty_coverage()`` lists what the evaluations
                 cover. Default ``None``.
+            capture_surface_source: Record every particle that enters this
+                region, to start another run from: a side of a surface
+                (``plane.above``) or any combination of them. The surfaces need
+                not be part of the geometry. The run itself is unchanged;
+                ``results.surface_source`` holds the particles, about
+                90 bytes each in memory. CPU and ``tracking_mode='surface'``
+                only. Default ``None``.
         
         Returns:
             ``TransportResults`` containing finalized ``TallyResult``s for
@@ -6302,6 +6311,64 @@ class Surface:
         axis_index: 0=X, 1=Y, 2=Z
         is_upper_bound: True if this constrains the upper bound, False for lower bound
         """
+
+@typing.final
+class SurfaceSource:
+    r"""
+    The particles that entered a region in one run, as the source of another.
+    
+    Comes from ``results.surface_source`` of a run made with
+    ``simulate_transport(capture_surface_source=region)``, or from a file with
+    ``SurfaceSource.from_arrow``. Pass it as a model's ``source``:
+    
+        >>> results = model.simulate_transport(100_000, capture_surface_source=wall.above)
+        >>> results.surface_source.to_arrow("wall.arrow")
+        >>> beyond = yamc.Model(geometry, tallies, source=yamc.SurfaceSource.from_arrow("wall.arrow"))
+        >>> beyond.simulate_transport()
+    
+    Results of that run are per source particle of the first run, and their
+    standard errors include the first run's statistics. Tallies are complete
+    only inside the region. A particle that leaves the region ends there, as
+    each of its returns was recorded too, unless the region starts at a vacuum
+    boundary of the first geometry: its particles were followed no further, so
+    the second run follows them everywhere.
+    """
+    @property
+    def n_histories(self) -> builtins.int:
+        r"""
+        Histories of the run that recorded the particles, which the results of
+        a run started from them are per.
+        """
+    @classmethod
+    def from_arrow(cls, source: typing.Any) -> SurfaceSource:
+        r"""
+        Load a surface source that ``to_arrow`` saved.
+        
+        Args:
+            source (str | os.PathLike | bytes): A file path, or the bytes
+                ``to_arrow()`` returned.
+        """
+    def to_arrow(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None) -> typing.Optional[bytes]:
+        r"""
+        Save to an Arrow IPC file at ``path``, or return the file's bytes when
+        ``path`` is None.
+        
+        One row per particle, about 80 bytes each, readable with pyarrow or
+        polars: ``history``, ``particle``, position ``x, y, z`` (cm), direction
+        ``u, v, w``, ``energy`` (eV), ``weight`` and ``urr_random`` (the
+        unresolved-resonance draw the particle holds, NaN for none).
+        
+        Args:
+            path (str | os.PathLike | None): Where to write.
+        
+        Returns:
+            bytes | None: The file's bytes when ``path`` is None.
+        """
+    def __len__(self) -> builtins.int:
+        r"""
+        Particles recorded.
+        """
+    def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class SurvivalBiasing:
@@ -9253,6 +9320,13 @@ class TransportResults:
         ``simulate_transport(capture_tracks=...)``.
         """
     @property
+    def surface_source(self) -> SurfaceSource:
+        r"""
+        The particles recorded entering a region during the run, to start
+        another run from. Raises ``ValueError`` when the run recorded none: ask
+        for them with ``simulate_transport(capture_surface_source=...)``.
+        """
+    @property
     def data_load_time(self) -> typing.Optional[builtins.float]:
         r"""
         Time spent loading nuclear data and preparing materials (seconds), or
@@ -9583,8 +9657,9 @@ class TransportResults:
         convergence history, tally configurations and run provenance. A
         reloaded tally keeps the correlations in its total when pooled with
         ``combine_results``. The file is plain Arrow IPC, directly readable
-        with pyarrow/polars. Captured tracks, covariance products and
-        nuclear-data replica sums are not serialized.
+        with pyarrow/polars. Captured tracks, a surface source (which has a
+        ``to_arrow`` of its own), covariance products and nuclear-data replica
+        sums are not serialized.
         
         Args:
             path (str | os.PathLike | None): Where to write.

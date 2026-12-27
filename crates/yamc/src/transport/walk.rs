@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::geometry::cell::Cell;
+use crate::surface_source::{record_entries, Crossing};
 use yamc_particle::particle::Particle;
 use yamc_tallies::welford::WelfordWorkerState;
 
@@ -27,6 +28,8 @@ pub(crate) struct Walk<'w, T> {
     /// is allocated once, and a photon starting at the energy and in the
     /// material of the last one finds them ready.
     pub(crate) photon_xs: &'w mut PhotonXsCache,
+    /// Where the particles entering the region of `ctx.capture` are recorded.
+    pub(crate) crossings: &'w mut Vec<Crossing>,
 }
 
 /// The cell a particle is in, and what fills it.
@@ -160,6 +163,15 @@ impl<'w, T: Tracker> Walk<'w, T> {
             segment.apply(self.particle);
         }
         end_position
+    }
+
+    /// Record where a flight of `distance`, about to be flown, enters the
+    /// region whose entries the run records.
+    #[inline]
+    pub(super) fn record_entries(&mut self, distance: f64) {
+        if let Some(zone) = self.ctx.capture {
+            record_entries(zone, self.particle, distance, self.crossings);
+        }
     }
 
     /// Enter the importance bins a flight of `distance` crosses, while
@@ -432,6 +444,8 @@ pub(super) mod fixture {
             inelastic_flat_cache: &inelastic,
             replica: None,
             surface_scoring: None,
+            capture: None,
+            confine: None,
             importance: None,
             photon_aim: None,
             neutron_aim: None,
@@ -449,6 +463,7 @@ pub(super) mod fixture {
             particle_idx: 0,
             stats: &mut WelfordWorkerState::new(&[]),
             photon_xs: &mut PhotonXsCache::default(),
+            crossings: &mut Vec::new(),
         });
         count.into_inner()
     }

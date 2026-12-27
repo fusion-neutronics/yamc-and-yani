@@ -72,6 +72,10 @@ page that explains them, which is where every option is listed.
 - [What gamma dose gets through a steel and concrete shield, and how fast can a run say?](coupled_windows.md)
   Coupled neutron and photon weight windows with automatic energy groups,
   against one group, survival biasing, and an analog run of the same length.
+- [Which shield behind the vessel cuts the dose most?](surface_source.md)
+  One run through a blanket and vessel records what leaves the vessel, and
+  three shields are compared from that surface source, checked against the
+  whole model run in one piece.
 - [Can one sector stand for the whole machine?](sector_model.md)
   An 18-port tokamak as a whole machine, as a 20° sector with periodic sides
   and as a 10° half-sector between mirrors: the same TBR, port plug heating

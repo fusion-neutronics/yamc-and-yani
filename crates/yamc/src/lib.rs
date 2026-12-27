@@ -13,6 +13,7 @@ pub mod r2s;
 pub mod shutdown_dose;
 pub mod shutdown_dose_windows;
 pub mod stochastic_volume;
+pub mod surface_source;
 pub mod track;
 mod transport;
 pub mod util;

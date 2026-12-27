@@ -6,6 +6,7 @@ mod chunks;
 mod history;
 
 use super::*;
+use crate::surface_source::SurfaceSource;
 use chunks::{ChunkSchedule, RunError};
 use history::{if_activation, HistorySetup, LostParticles};
 
@@ -27,6 +28,8 @@ struct RunRequest<'a> {
     /// condition. An uncapped run with a `max_runtime` or convergence targets
     /// ends on those instead, collectively under MPI.
     until_converged: bool,
+    /// How often each history of a surface source replays its particles.
+    replays: usize,
     debug: bool,
 }
 
@@ -59,6 +62,7 @@ impl<'a> RunRequest<'a> {
                 && settings.max_runtime.is_none()
                 && model.convergence_targets.is_empty()
                 && dose_plan.is_none(),
+            replays: 1,
             debug: std::env::var("YAMC_DEBUG").is_ok(),
         };
         Ok((run, dose_out))
@@ -86,6 +90,7 @@ struct Transported {
     particles_run: u64,
     stop_reason: StopReason,
     tracks: TrackStorage,
+    crossings: Vec<crate::surface_source::Crossing>,
     importance: Option<yamc_tallies::importance::ImportanceTally>,
     /// Where the run's scores came from, when it traced them.
     score_origins: Option<yamc_tallies::origins::OriginTally>,
@@ -145,7 +150,20 @@ impl Model {
         staged: Option<crate::shutdown_dose::StagedRun<'_>>,
     ) -> Result<TrackStorage, String> {
         self.forget_last_run();
-        let (run, dose_out) = RunRequest::new(self, settings, transmutation_tallies, staged)?;
+        let (mut run, dose_out) = RunRequest::new(self, settings, transmutation_tallies, staged)?;
+        // A surface source has so many histories and no more. With no stop
+        // condition the run may still end sooner, on its tallies' checks.
+        let capped;
+        if let Some(source) = &self.surface_source {
+            let (histories, replays) = source.budget(settings.total_particles);
+            capped = TransportSettings {
+                total_particles: Some(histories),
+                ..settings.clone()
+            };
+            run.settings = &capped;
+            run.replays = replays;
+            run.until_converged &= !self.tallies.is_empty() && crate::mpi_context::mpi_size() == 1;
+        }
         let start_time = crate::util::timer::Timer::start();
         let mpi_ctx = self.check_run(&run)?;
         // An optional local Rayon thread pool, if a specific thread count is
@@ -167,7 +185,7 @@ impl Model {
             &selection,
             dose_out,
         );
-        let done = match transported {
+        let mut done = match transported {
             Ok(done) => done,
             Err(RunError::Refused(message)) => return Err(message),
             Err(RunError::TooManyLost(count)) => {
@@ -178,6 +196,13 @@ impl Model {
                 ));
             }
         };
+        let crossings = std::mem::take(&mut done.crossings);
+        let ran_out = settings.total_particles.is_none()
+            && self.surface_source.is_some()
+            && done.stop_reason == StopReason::TotalParticles
+            && (run.until_converged
+                || settings.max_runtime.is_some()
+                || !self.convergence_targets.is_empty());
         let tracks = self.finish_run(
             &run,
             &mpi_ctx,
@@ -185,6 +210,21 @@ impl Model {
             data.load_secs,
             start_time.elapsed_secs(),
         );
+
+        if let Some(zone) = self.capture.clone() {
+            let crossings = SurfaceSource::gather(&mpi_ctx, crossings);
+            let histories = self.last_particles_run as u64;
+            let source = SurfaceSource::recorded(self, zone, crossings, settings.seed, histories)?;
+            self.last_surface_source = Some(Arc::new(source));
+        }
+        if ran_out && mpi_ctx.is_root() {
+            yamc_nuclide::output::warn(format!(
+                "the surface source's {} histories ran out before the run's stop condition was \
+                 met. Set total_particles above that to replay them, or record more: replays \
+                 lower the second run's noise, not the first's.",
+                self.last_particles_run
+            ));
+        }
 
         // Collect lost particles into the model
         let total_lost = lost.count();
@@ -224,6 +264,7 @@ impl Model {
         self.last_weight_window_findings.clear();
         self.last_stop_reason = None;
         self.last_particles_run = 0;
+        self.last_surface_source = None;
     }
 
     /// Refuse a run the model or its settings cannot give right answers for,
@@ -238,11 +279,8 @@ impl Model {
         self.check_decay_photon_sources()?;
         self.validate_source_domains()?;
         self.check_surface_tracking_needs(settings)?;
-        if self
-            .sources
-            .iter()
-            .any(|s| s.particle_type() == yamc_particle::particle::ParticleType::Photon)
-        {
+        self.check_surface_source(run)?;
+        if self.source_emits(yamc_particle::particle::ParticleType::Photon) {
             self.transport_secondary_photons = true;
         }
 
@@ -504,6 +542,7 @@ impl Model {
             particles_run: chunks.particles_run,
             stop_reason: chunks.stop_reason,
             tracks: chunks.tracks,
+            crossings: chunks.crossings,
             importance,
             score_origins,
             ww_counts: chunks.ww_counts,
@@ -726,6 +765,51 @@ impl Model {
             return Err(
                 "data_uncertainty does not yet cover surface tallies: run them without \
                  data_uncertainty, or tally a cell instead"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Refuse what a run that records a surface source, or starts from one,
+    /// would get wrong.
+    fn check_surface_source(&self, run: &RunRequest) -> Result<(), String> {
+        if self.capture.is_none() && self.surface_source.is_none() {
+            return Ok(());
+        }
+        let refuse = |what: &str| Err(format!("a surface source does not support {what}"));
+        if self.tracking_mode != TrackingMode::Surface {
+            return refuse(&format!(
+                "tracking_mode='{}': use tracking_mode='surface'",
+                self.tracking_mode
+            ));
+        }
+        if run.settings.data_uncertainty.is_some() {
+            return refuse(
+                "data_uncertainty: the nuclear data's effect on the way to the surface and \
+                 past it would be drawn apart",
+            );
+        }
+        if self.use_decay_photons || run.dose_plan.is_some() || run.cell_source.is_some() {
+            return refuse("decay photons");
+        }
+        let Some(source) = &self.surface_source else {
+            return Ok(());
+        };
+        if !self.sources.is_empty() {
+            return refuse("other sources beside it: give the model the surface source alone");
+        }
+        if source.crossings().is_empty() {
+            return Err(format!(
+                "the surface source holds no particles: none of the first run's {} histories \
+                 reached its region",
+                source.histories()
+            ));
+        }
+        if self.transport_secondary_photons && !source.has_photon_transport() {
+            yamc_nuclide::output::warn(
+                "the run transports photons but the one that recorded its surface source did \
+                 not: photons made before the surface are missing"
                     .to_string(),
             );
         }

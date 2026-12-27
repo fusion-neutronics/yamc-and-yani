@@ -3,6 +3,7 @@
 
 use super::walk::{Place, Walk};
 use super::*;
+use crate::surface_source::{record_leak, Crossing};
 use crate::variance_reduction::CrossingCheck;
 use yamc_materials::material::SmoothFlight;
 
@@ -52,6 +53,13 @@ impl<'w, T: Tracker> SurfaceWalk<'w, T> {
     /// window or importance face that stops it, and the next collision.
     #[inline(always)]
     fn step(&mut self) {
+        // Out of a surface source's region through a cell's surface.
+        if let Some(zone) = self.walk.ctx.confine
+            && !zone.contains(self.walk.particle.position)
+        {
+            self.walk.kill();
+            return;
+        }
         let Some(index) = self.walk.locate() else {
             return;
         };
@@ -123,10 +131,28 @@ impl<'w, T: Tracker> SurfaceWalk<'w, T> {
         // crossing's bookkeeping.
         let crossing_on_surface = dist_crossing <= dist_surface + SURFACE_TOLERANCE
             && dist_crossing >= dist_surface - SURFACE_TOLERANCE;
-        if let Some(stop) =
+        // Where the flight leaves a surface source's region, before anything
+        // else happens to it. A way out on the cell's surface is taken with
+        // the crossing, which the next step then ends.
+        let way_out = ctx.confine.and_then(|zone| {
+            let limit = (dist_surface - SURFACE_TOLERANCE)
+                .min(dist_collision)
+                .min(dist_crossing)
+                .min(importance_stop.unwrap_or(f64::INFINITY));
+            zone.next_crossing(w.particle.position, w.particle.direction, limit)
+        });
+        if let Some(out) = way_out {
+            count_unchecked_crossings(ctx, w.particle, out);
+            w.fly(&here, out, urr.as_ref());
+            w.cross_importance_bins(out);
+            w.particle.move_by(out);
+            w.record_end(here.cell, TrackEventType::Leak);
+            w.kill();
+        } else if let Some(stop) =
             importance_stop.filter(|&d| d < dist_surface - SURFACE_TOLERANCE && d < dist_collision)
         {
             count_unchecked_crossings(ctx, w.particle, stop);
+            w.record_entries(stop);
             w.fly(&here, stop, urr.as_ref());
             w.particle.move_by(stop);
         } else if dist_surface < dist_collision
@@ -143,6 +169,7 @@ impl<'w, T: Tracker> SurfaceWalk<'w, T> {
             // the face, check, and sample the rest of the flight afresh from
             // there on the next step (flights are memoryless).
             count_unchecked_crossings(ctx, w.particle, dist_crossing);
+            w.record_entries(dist_crossing);
             w.fly(&here, dist_crossing, urr.as_ref());
             w.cross_importance_bins(dist_crossing);
             w.particle.move_by(dist_crossing);
@@ -245,6 +272,18 @@ impl<'w, T: Tracker> SurfaceWalk<'w, T> {
             w.particle.direction,
             w.particle.configuration as usize,
         );
+        // A particle that crosses goes just past the surface. One turned back
+        // or stopped there does not reach it.
+        if hit.boundary == BoundaryType::Transmission {
+            w.record_entries(distance + SURFACE_TOLERANCE);
+        } else {
+            w.record_entries(distance - SURFACE_TOLERANCE);
+        }
+        if let Some(zone) = ctx.capture
+            && hit.boundary == BoundaryType::Vacuum
+        {
+            record_leak(zone, w.particle, distance, w.crossings);
+        }
         let end_position = w.fly(here, distance, urr);
         w.cross_importance_bins(distance);
         if let Some(scoring) = ctx.surface_scoring {
@@ -288,6 +327,15 @@ impl<'w, T: Tracker> SurfaceWalk<'w, T> {
     /// only ever turns.
     fn turned_back(&mut self, turn: Turn, hit: &BoundaryHit, end_position: [f64; 3]) {
         let w = &mut self.walk;
+        // A particle wrapped into the region whose entries are recorded
+        // enters it without crossing its surface.
+        if let (Turn::Wrapped(_), Some(zone)) = (turn, w.ctx.capture)
+            && !zone.contains(end_position)
+            && zone.contains(w.particle.position)
+        {
+            w.crossings
+                .push(Crossing::of(w.particle, w.particle.position));
+        }
         // The particle coming back in crosses a surface too: the mirror again
         // (so its net current is zero), or the periodic plane it re-enters
         // through.
@@ -314,6 +362,7 @@ impl<'w, T: Tracker> SurfaceWalk<'w, T> {
         } = flight.sampling;
         let w = &mut self.walk;
         count_unchecked_crossings(w.ctx, w.particle, dist_collision);
+        w.record_entries(dist_collision);
         w.fly(here, dist_collision, urr);
         w.cross_importance_bins(dist_collision);
         w.particle.move_by(dist_collision);

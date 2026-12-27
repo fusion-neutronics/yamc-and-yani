@@ -212,3 +212,30 @@ def test_small_particle_count():
 if __name__ == "__main__":
     # Allow running directly with mpirun
     pytest.main([__file__, "-v"])
+
+
+def test_surface_source_does_not_depend_on_ranks():
+    """Every rank holds every recorded particle, in history order. A longer run
+    deals the same histories to other ranks and records the same for them."""
+    pa = pytest.importorskip("pyarrow")
+
+    def model(source):
+        iron = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
+        iron.read_nuclear_data({"Fe56": "tests/Fe56.arrow"})
+        edge = yamc.Sphere(radius=16.0, boundary="vacuum")
+        cell = yamc.Cell(region=edge.below, material=iron)
+        flux = yamc.Tally(name="flux", scores="flux", cells=cell)
+        return yamc.Model(yamc.Geometry([cell]), [flux], source=source, verbose=[])
+
+    region = yamc.Sphere(radius=8.0).above
+    source = yamc.NeutronSource(energy=14.06e6)
+    short, long = (
+        model(source).simulate_transport(n, seed=4, capture_surface_source=region).surface_source
+        for n in (100, 400)
+    )
+    rows, more = (pa.ipc.open_file(s.to_arrow()).read_all().to_pandas() for s in (short, long))
+    assert short.n_histories == 100
+    assert more["history"].is_monotonic_increasing and more["history"].max() >= 390
+    assert rows.equals(more[more["history"] < 100].reset_index(drop=True))
+    result = model(long).simulate_transport()["flux"]
+    assert result.n_histories == 400 and result.mean[0] > 0

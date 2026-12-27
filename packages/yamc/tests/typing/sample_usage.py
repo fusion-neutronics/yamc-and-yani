@@ -98,3 +98,11 @@ gen_both = yamc.WeightWindowGeneratorDeGVR(
     mesh=ww_mesh, particle=["neutron", "photon"]
 )
 assert_type(gen_both, yamc.WeightWindowGeneratorDeGVR)
+
+# --- A surface source, from a run that records one to a run started from it --
+sphere = yamc.Sphere(radius=1.0, boundary="vacuum")
+geometry = yamc.Geometry([yamc.Cell(sphere.below)])
+model = yamc.Model(geometry, source=yamc.NeutronSource())
+recorded = model.simulate_transport(10, capture_surface_source=sphere.above).surface_source
+assert_type(recorded, yamc.SurfaceSource)
+assert_type(yamc.Model(geometry, source=recorded), yamc.Model)

@@ -45,6 +45,7 @@ smoke test (see [Exercised by CI / pre-commit](#exercised-by-ci--pre-commit)).
 
 - [`tokamak_plasma_source.py`](tokamak_plasma_source.py) -- tokamak neutron source built from plasma shape and profiles.
 - [`stellarator_plasma_source.py`](stellarator_plasma_source.py) -- stellarator neutron source from a Fourier-Zernike shape and profiles.
+- [`surface_source.py`](surface_source.py) -- record what leaves a vessel in one run and compare three shields from it (`capture_surface_source=`).
 
 ## Tallies & results
 

@@ -195,6 +195,10 @@ impl Model {
             cell_slots: self.cell_slots(),
             surface_slots: self.surface_slots(),
             weight_windows: self.weight_window_fingerprints(),
+            surface_source_runs: self
+                .surface_source
+                .as_ref()
+                .map_or_else(Vec::new, |s| s.runs().to_vec()),
             compute: compute.to_string(),
             yamc_version,
             mpi_size: crate::mpi_context::mpi_size(),
@@ -253,6 +257,9 @@ impl Model {
                 label_materials_by_slot(geometry);
                 label_ids_in_order(geometry, "surface_id");
                 label_ids_in_order(geometry, "cell_id");
+            }
+            if let Some(source) = map.get_mut("surface_source") {
+                label_ids_in_order(source, "surface_id");
             }
         }
         let combined = serde_json::json!({
