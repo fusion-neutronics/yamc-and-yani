@@ -2117,6 +2117,13 @@ its source's importance in place of the arithmetic one (as CADIS takes it)
 gave the same spread and nearly twice the reported error, so the
 arithmetic mean stays.
 
+Those runs drew each step's decay photons by their emission rate alone. They
+are now drawn by where they matter as well (see
+[Rigorous two-step](simulate_decay_photons.md#rigorous-two-step-r2s)). Behind
+20, 30 and 40 cm of iron, an hour after a one-hour irradiation, that changed
+the figure of merit per CPU second under the same windows by 0.9, 1.6 and 3.4
+times (three generations and three seeds each), with the same doses.
+
 ## On the GPU
 
 ``compute='gpu'`` plays neutron and photon windows where the CPU does (at

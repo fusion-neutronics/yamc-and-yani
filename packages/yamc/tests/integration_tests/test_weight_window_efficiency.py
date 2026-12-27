@@ -181,3 +181,55 @@ def test_shutdown_dose_windows_beat_an_analog_run():
     assert apart < 5.0, f"windowed and analog doses are {apart:.1f} standard errors apart"
     assert gain > 15.0, f"the windows' gain per history over analog fell to {gain:.1f}"
     assert particles < 200.0, f"a history now makes {particles:.0f} particles"
+
+
+def measure_r2s(seed):
+    """As :func:`measure_dose`, by R2S behind a 30 cm iron slab activated on a
+    mesh, 14 MeV neutrons in front."""
+    yamc.transmutation_decay_data = CHAIN
+    yamc.transmutation_reactions = CHAIN
+    yamc.transmutation_fission_yields = CHAIN
+    schedule = yamc.PulseSchedule(
+        [yamc.Pulse(rate=1e12, duration=(1, "h")), yamc.Cooldown(duration=(1, "h"))]
+    )
+    slab = _slab(30, 30, _neutrons(), "neutron")
+    activated = yamc.RegularRectangularMesh(lower_left=[0, -30, -30], upper_right=[30, 30, 30], shape=[6, 3, 3])
+    behind = yamc.RegularRectangularMesh(lower_left=[35, -5, -5], upper_right=[45, 5, 5], shape=[1, 1, 1])
+    tallies = [yamc.Tally(scores=["flux"], name="dose", particle="photon", mesh=behind)]
+
+    def model(windows=None):
+        m = yamc.Model(geometry=slab([]).geometry, source=_neutrons(), tallies=None, verbose=[])
+        if windows is not None:
+            m.variance_reduction = windows
+        return m
+
+    windows = model().generate_weight_windows(
+        schedule=schedule, tallies=tallies, total_particles=12_000, seed=seed
+    )
+
+    def run(model, histories, seed):
+        dose = yamc.simulate_decay_photons(
+            model, schedule, tallies=tallies, total_particles=histories, seed=seed, method="r2s", mesh=activated
+        )["dose"]
+        return dose.mean[-1][0], dose.standard_deviation[-1][0], dose.weight_window_stats
+
+    analog, windowed = run(model(), 200_000, 11), run(model(windows), 40_000, 12)
+
+    def merit(run, n):
+        return (run[0] / run[1]) ** 2 / n
+
+    apart = abs(windowed[0] - analog[0]) / math.hypot(windowed[1], analog[1])
+    stats = windowed[2]
+    return (
+        merit(windowed, 40_000) / merit(analog, 200_000), apart, stats["particles"] / stats["histories"],
+    )
+
+
+def test_r2s_windows_beat_an_analog_run():
+    # Per history, with a limit on what one costs, as for N1S above. Over
+    # generation seeds 1 to 8 the gain was 15 to 27 but for one of 2.5, whose
+    # run a few heavy histories carried, at 1.8 to 3.7 particles.
+    gain, apart, particles = measure_r2s(seed=1)
+    assert apart < 5.0, f"windowed and analog doses are {apart:.1f} standard errors apart"
+    assert gain > 4.0, f"the windows' gain per history over analog fell to {gain:.1f}"
+    assert particles < 12.0, f"a history now makes {particles:.1f} particles"
