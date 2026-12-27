@@ -215,7 +215,7 @@ impl<T: Tracker> Walk<'_, T> {
             reaction: ReactionType::Absorption,
             split: None,
             fission_xi: None,
-            capture: survival.then(|| ImplicitCapture {
+            capture: survival.then_some(ImplicitCapture {
                 scatter: sigma_scatter / sigma_t,
                 fission: p.sigma_f / sigma_t,
             }),
