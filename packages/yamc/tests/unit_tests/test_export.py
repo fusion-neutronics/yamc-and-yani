@@ -268,6 +268,7 @@ def test_embed_after_a_run_at_a_set_temperature_carries_its_ranged_sections(
         "nuclide.arrow",
         "products.arrow",
         "distributions.arrow",
+        "covariance.arrow",
         "temperatures/reactions.arrow",
         "temperatures/reactions.json",
         "temperatures/energy.arrow",
