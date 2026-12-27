@@ -111,11 +111,11 @@ pub fn run_multi_cell_transport_cpu(
 ) -> (MultiCellResult, Vec<Vec<CollisionRecord>>) {
     validate_transport_inputs(inputs, tallies);
     let n = inputs.seeds.len();
-    let n_cells = inputs.cell_aabbs.len() / 6;
+    let n_cells = inputs.geometry.n_cells();
     let cell_surfaces = crate::common::geometry::cell_surfaces::cell_surface_lists(
-        &inputs.region_program,
+        &inputs.geometry.region_program,
         n_cells,
-        inputs.surface_types.len(),
+        inputs.geometry.surface_types.len(),
     );
     let n_grid = inputs.log_energy_grid.len();
     let n_materials = inputs.target_mass_per_material.len();
@@ -132,7 +132,8 @@ pub fn run_multi_cell_transport_cpu(
     };
 
     let total_out_len = tallies.total_out_len() as usize;
-    let (bvh_aabbs, bvh_meta, bvh_prims, bvh_unb) = build_and_flatten_bvh(&inputs.cell_aabbs);
+    let (bvh_aabbs, bvh_meta, bvh_prims, bvh_unb) =
+        build_and_flatten_bvh(&inputs.geometry.cell_aabbs);
     let run = TwinRun {
         inputs,
         bvh_aabbs: &bvh_aabbs,

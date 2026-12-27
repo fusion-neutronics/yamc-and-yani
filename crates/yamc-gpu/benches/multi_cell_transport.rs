@@ -23,6 +23,7 @@ use yamc_gpu::neutron::transport::{
     run_multi_cell_transport, run_multi_cell_transport_cpu, CoupledPhotonInputs, DecayPhotonInputs,
     FissionBankInputs, PendDrain, TransportInputs, VarianceReductionInputs,
 };
+use yamc_gpu::neutron::transport_inputs::GeometryInputs;
 use yamc_gpu::{GpuContext, GpuInitError};
 
 const N: usize = 1_000_000;
@@ -99,9 +100,6 @@ fn build_workload_2cells() -> TransportInputs {
     }
 
     TransportInputs {
-        // Transmission everywhere, and zero prefix offsets: every cell is its box.
-        surface_boundaries: vec![0; surface_types.len()],
-        region_program: vec![0; cell_to_material.len() + 1],
         weights: vec![1.0; N],
         xs_elastic_per_material: xs_e_per_mat,
         xs_absorption_per_material: xs_a_per_mat,
@@ -110,10 +108,12 @@ fn build_workload_2cells() -> TransportInputs {
         energies,
         positions,
         directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
-        surface_params,
+        geometry: GeometryInputs::boxes(
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            surface_params,
+        ),
         ..TransportInputs::single_nuclide(&log_grid, &target_mass)
     }
 }
@@ -181,9 +181,6 @@ fn build_workload_64cells() -> TransportInputs {
     }
 
     TransportInputs {
-        // Transmission everywhere, and zero prefix offsets: every cell is its box.
-        surface_boundaries: vec![0; surface_types.len()],
-        region_program: vec![0; cell_to_material.len() + 1],
         weights: vec![1.0; N],
         xs_elastic_per_material: xs_e_per_mat,
         xs_absorption_per_material: xs_a_per_mat,
@@ -192,10 +189,12 @@ fn build_workload_64cells() -> TransportInputs {
         energies,
         positions,
         directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
-        surface_params,
+        geometry: GeometryInputs::boxes(
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            surface_params,
+        ),
         ..TransportInputs::single_nuclide(&log_grid, &target_mass)
     }
 }
@@ -210,7 +209,7 @@ fn bench_one(c: &mut Criterion, name: &str, w: &TransportInputs) {
     // kernel and keeps the per-iteration work focused on transport.
     let n_grid = w.log_energy_grid.len();
     let tallies = TalliesPack::flux_abs_pack(
-        (w.cell_aabbs.len() / 6) as u32,
+        w.geometry.n_cells() as u32,
         &log_uniform_edges(
             w.log_energy_grid[0],
             w.log_energy_grid[n_grid - 1],

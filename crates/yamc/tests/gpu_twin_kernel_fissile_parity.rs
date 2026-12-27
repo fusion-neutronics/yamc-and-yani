@@ -106,7 +106,7 @@ fn compare(
     };
     let model = sphere_model(composition, density, radius, energy_ev);
     let inputs = translate_for_gpu(&model, n, SEED).expect("translate");
-    let n_cells = (inputs.cell_aabbs.len() / 6) as u32;
+    let n_cells = inputs.geometry.n_cells() as u32;
     let edges: Vec<f64> = [1.0e-5, 1.0e3, 1.0e5, 1.0e6, 2.0e6, 5.0e6, 2.0e7]
         .iter()
         .map(|e: &f64| e.ln())
@@ -310,7 +310,7 @@ fn compare_bank_on(nuclide: &str, density: f64, radius: f64, energy_ev: f64, n: 
         // Twin: raw single-bin flux pack, fission bank ON, LIFO drain.
         let model = sphere_model(&[(nuclide, 1.0)], density, radius, energy_ev);
         let inputs = translate_for_gpu(&model, n, seed).expect("translate");
-        let n_cells = (inputs.cell_aabbs.len() / 6) as u32;
+        let n_cells = inputs.geometry.n_cells() as u32;
         let edges: Vec<f64> = [1.0e-5f64, 2.0e7].iter().map(|e| e.ln()).collect();
         let pack = TalliesPack::flux_abs_pack(n_cells, &edges);
         let _ = &ctx;
@@ -399,7 +399,7 @@ fn compare_cpu_vs_twin(nuclide: &str, density: f64, radius: f64, energy_ev: f64,
     ] {
         let model = sphere_model(&[(nuclide, 1.0)], density, radius, energy_ev);
         let inputs = translate_for_gpu(&model, n, seed).expect("translate");
-        let n_cells = (inputs.cell_aabbs.len() / 6) as u32;
+        let n_cells = inputs.geometry.n_cells() as u32;
         let edges: Vec<f64> = [1.0e-5f64, 2.0e7].iter().map(|e| e.ln()).collect();
         let pack = TalliesPack::flux_abs_pack(n_cells, &edges);
         let (twin, _t) = run_multi_cell_transport_cpu(

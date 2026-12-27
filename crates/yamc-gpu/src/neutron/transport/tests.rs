@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::common::tallies::TallyVarianceMode;
+use crate::neutron::transport_inputs::{EoutInputs, GeometryInputs, MaxwellInputs, WattInputs};
 // The per-MT distribution and elastic-angle fixtures use the tight
 // variable-length CSR layout (per-(material,MT) count / CSR-offset arrays are
 // `[n_slab * MT_INELASTIC_COUNT]` or `[n_slab]`, all per-row / per-point data
@@ -308,25 +309,25 @@ fn two_cube_geometry_runs_cleanly() {
     let target_mass_per_material: Vec<f64> = vec![12.0];
     let inputs = TransportInputs {
         weights: vec![1.0; seeds.len()],
-        surface_params: pad_surface_params(&surface_params),
-        surface_boundaries: vec![0u32; surface_types.len()],
-        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
         xs_elastic_per_material: xs_e,
         xs_absorption_per_material: xs_a,
         seeds,
         energies,
         positions,
         directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
+        geometry: GeometryInputs::boxes(
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            pad_surface_params(&surface_params),
+        ),
         ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
     };
     let r = run_multi_cell_transport(
         &ctx,
         &inputs,
         &flux_abs_pack_for(
-            &inputs.cell_aabbs,
+            &inputs.geometry.cell_aabbs,
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
@@ -446,25 +447,25 @@ fn two_distinct_materials() {
 
     let inputs = TransportInputs {
         weights: vec![1.0; seeds.len()],
-        surface_params: pad_surface_params(&surface_params),
-        surface_boundaries: vec![0u32; surface_types.len()],
-        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
         xs_elastic_per_material: xs_e_per_mat,
         xs_absorption_per_material: xs_a_per_mat,
         seeds,
         energies,
         positions,
         directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
+        geometry: GeometryInputs::boxes(
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            pad_surface_params(&surface_params),
+        ),
         ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
     };
     let r = run_multi_cell_transport(
         &ctx,
         &inputs,
         &flux_abs_pack_for(
-            &inputs.cell_aabbs,
+            &inputs.geometry.cell_aabbs,
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
@@ -546,7 +547,7 @@ fn run_equiv(
         *inputs.log_energy_grid.last().unwrap(),
     );
     let pack = flux_abs_pack_for(
-        &inputs.cell_aabbs,
+        &inputs.geometry.cell_aabbs,
         &log_uniform_edges(lo, hi, n_energy_bins),
     );
     run_equiv_with_pack(ctx, inputs, &pack, max_steps, survival)
@@ -729,14 +730,9 @@ fn cpu_gpu_equivalence_two_materials() {
     // indexing path (n_energy_bins=1 would collapse the bin axis and miss
     // any bugs on it).
     let n_energy_bins = 4;
-    let n_surf = surface_types.len();
-    let n_cell = cell_aabbs.len() / 6;
     let (gpu, cpu) = run_equiv(
         &ctx,
         &TransportInputs {
-            surface_params: pad_surface_params(&surface_params),
-            surface_boundaries: vec![0u32; n_surf],
-            region_program: vec![0u32; n_cell + 1],
             xs_elastic_per_material: xs_e_per_mat,
             xs_absorption_per_material: xs_a_per_mat,
             weights: vec![1.0; n],
@@ -744,9 +740,12 @@ fn cpu_gpu_equivalence_two_materials() {
             energies,
             positions,
             directions,
-            cell_aabbs,
-            cell_to_material,
-            surface_types,
+            geometry: GeometryInputs::boxes(
+                cell_aabbs,
+                cell_to_material,
+                surface_types,
+                pad_surface_params(&surface_params),
+            ),
             ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
         },
         n_energy_bins,
@@ -821,8 +820,6 @@ fn cpu_gpu_equivalence_survival_roulette() {
 
     let max_steps: u32 = 500;
     let n_energy_bins = 4;
-    let n_surf = surface_types.len();
-    let n_cell = cell_aabbs.len() / 6;
 
     // Default survival params: weight_cutoff 0.25, weight_survive 1.0.
     let survival = VarianceReductionInputs::survival(0.25, 1.0);
@@ -833,15 +830,15 @@ fn cpu_gpu_equivalence_survival_roulette() {
             energies: energies.clone(),
             positions: positions.clone(),
             directions: directions.clone(),
-            cell_aabbs: cell_aabbs.clone(),
-            cell_to_material: cell_to_material.clone(),
-            surface_types: surface_types.clone(),
-            surface_params: pad_surface_params(&surface_params),
-            surface_boundaries: vec![0u32; n_surf],
-            region_program: vec![0u32; n_cell + 1],
             xs_elastic_per_material: xs_e_per_mat.clone(),
             xs_absorption_per_material: xs_a_per_mat.clone(),
             weights: vec![1.0; n],
+            geometry: GeometryInputs::boxes(
+                cell_aabbs.clone(),
+                cell_to_material.clone(),
+                surface_types.clone(),
+                pad_surface_params(&surface_params),
+            ),
             ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
         },
         n_energy_bins,
@@ -861,9 +858,6 @@ fn cpu_gpu_equivalence_survival_roulette() {
     let (gpu_norr, _cpu_norr) = run_equiv(
         &ctx,
         &TransportInputs {
-            surface_params: pad_surface_params(&surface_params),
-            surface_boundaries: vec![0u32; n_surf],
-            region_program: vec![0u32; n_cell + 1],
             xs_elastic_per_material: xs_e_per_mat,
             xs_absorption_per_material: xs_a_per_mat,
             weights: vec![1.0; n],
@@ -871,9 +865,12 @@ fn cpu_gpu_equivalence_survival_roulette() {
             energies,
             positions,
             directions,
-            cell_aabbs,
-            cell_to_material,
-            surface_types,
+            geometry: GeometryInputs::boxes(
+                cell_aabbs,
+                cell_to_material,
+                surface_types,
+                pad_surface_params(&surface_params),
+            ),
             ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
         },
         n_energy_bins,
@@ -949,8 +946,6 @@ fn cpu_gpu_equivalence_weight_windows() {
         let phi = std::f64::consts::TAU * f * 0.618_033_988_75;
         directions.extend_from_slice(&[r * phi.cos(), r * phi.sin(), z]);
     }
-    let n_surf = surface_types.len();
-    let n_cell = cell_aabbs.len() / 6;
     let lobed = |split_budget, interpolated, lobes, crossing_factor| {
         VarianceReductionInputs::off().with_weight_windows(&KernelWeightWindows {
             // Two voxels along x over the cube: [0, 1) and [1, 2).
@@ -978,15 +973,15 @@ fn cpu_gpu_equivalence_weight_windows() {
                 energies: vec![1.0; n],
                 positions: positions.clone(),
                 directions: directions.clone(),
-                cell_aabbs: cell_aabbs.clone(),
-                cell_to_material: vec![0],
-                surface_types: surface_types.clone(),
-                surface_params: pad_surface_params(&surface_params),
-                surface_boundaries: vec![0u32; n_surf],
-                region_program: vec![0u32; n_cell + 1],
                 xs_elastic_per_material: xs_e_per_mat.clone(),
                 xs_absorption_per_material: xs_a.to_vec(),
                 weights: vec![1.0; n],
+                geometry: GeometryInputs::boxes(
+                    cell_aabbs.clone(),
+                    vec![0],
+                    surface_types.clone(),
+                    pad_surface_params(&surface_params),
+                ),
                 ..TransportInputs::single_nuclide(&log_grid, &[12.0])
             },
             4,
@@ -1130,13 +1125,9 @@ fn cpu_gpu_equivalence_curved_surfaces() {
         directions.extend_from_slice(&[r * phi.cos(), r * phi.sin(), z]);
     }
 
-    let n_surf = surface_types.len();
-    let n_cell = cell_aabbs.len() / 6;
     let (gpu, cpu) = run_equiv(
         &ctx,
         &TransportInputs {
-            surface_boundaries: vec![0u32; n_surf],
-            region_program: vec![0u32; n_cell + 1],
             xs_elastic_per_material: xs_e_per_mat,
             xs_absorption_per_material: xs_a_per_mat,
             weights: vec![1.0; n],
@@ -1144,10 +1135,12 @@ fn cpu_gpu_equivalence_curved_surfaces() {
             energies,
             positions,
             directions,
-            cell_aabbs,
-            cell_to_material,
-            surface_types,
-            surface_params,
+            geometry: GeometryInputs::boxes(
+                cell_aabbs,
+                cell_to_material,
+                surface_types,
+                surface_params,
+            ),
             ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
         },
         4,
@@ -1279,12 +1272,14 @@ fn run_concentric_shells(
             energies,
             positions,
             directions,
-            cell_aabbs,
-            cell_to_material,
-            surface_types,
-            surface_params,
-            surface_boundaries,
-            region_program,
+            geometry: GeometryInputs {
+                cell_aabbs,
+                cell_to_material,
+                surface_types,
+                surface_params,
+                surface_boundaries,
+                region_program,
+            },
             ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
         },
         &pack,
@@ -1509,25 +1504,25 @@ fn energy_bin_assignment_is_correct() {
 
     let inputs = TransportInputs {
         weights: vec![1.0; seeds.len()],
-        surface_params: pad_surface_params(&surface_params),
-        surface_boundaries: vec![0u32; surface_types.len()],
-        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
         xs_elastic_per_material: xs_e,
         xs_absorption_per_material: xs_a,
         seeds,
         energies,
         positions,
         directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
+        geometry: GeometryInputs::boxes(
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            pad_surface_params(&surface_params),
+        ),
         ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
     };
     let r = run_multi_cell_transport(
         &ctx,
         &inputs,
         &flux_abs_pack_for(
-            &inputs.cell_aabbs,
+            &inputs.geometry.cell_aabbs,
             &log_uniform_edges(log_min, log_max, n_bins),
         ),
         &[],
@@ -1593,25 +1588,25 @@ fn flux_times_sigma_a_matches_absorption() {
 
     let inputs = TransportInputs {
         weights: vec![1.0; seeds.len()],
-        surface_params: pad_surface_params(&surface_params),
-        surface_boundaries: vec![0u32; surface_types.len()],
-        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
         xs_elastic_per_material: xs_e,
         xs_absorption_per_material: xs_a,
         seeds,
         energies,
         positions,
         directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
+        geometry: GeometryInputs::boxes(
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            pad_surface_params(&surface_params),
+        ),
         ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
     };
     let r = run_multi_cell_transport(
         &ctx,
         &inputs,
         &flux_abs_pack_for(
-            &inputs.cell_aabbs,
+            &inputs.geometry.cell_aabbs,
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
@@ -1672,14 +1667,14 @@ fn the_cpu_twin_sums_its_chunks_exactly() {
     }
 
     let base = TransportInputs {
-        surface_params: pad_surface_params(&surface_params),
-        surface_boundaries: vec![0u32; surface_types.len()],
-        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
         xs_elastic_per_material: xs_e_per_mat,
         xs_absorption_per_material: xs_a_per_mat,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
+        geometry: GeometryInputs::boxes(
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            pad_surface_params(&surface_params),
+        ),
         ..TransportInputs::single_nuclide(&log_grid, &target_mass)
     };
     let run = |r: std::ops::Range<usize>| {
@@ -1694,7 +1689,7 @@ fn the_cpu_twin_sums_its_chunks_exactly() {
         run_multi_cell_transport_cpu(
             &inputs,
             &flux_abs_pack_for(
-                &inputs.cell_aabbs,
+                &inputs.geometry.cell_aabbs,
                 &log_uniform_edges(log_e_min, log_e_max, 8),
             ),
             &[],
@@ -1765,25 +1760,25 @@ fn ztorus_in_multi_cell_geometry() {
 
     let inputs = TransportInputs {
         weights: vec![1.0; seeds.len()],
-        surface_params: pad_surface_params(&surface_params),
-        surface_boundaries: vec![0u32; surface_types.len()],
-        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
         xs_elastic_per_material: xs_e,
         xs_absorption_per_material: xs_a,
         seeds,
         energies,
         positions,
         directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
+        geometry: GeometryInputs::boxes(
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            pad_surface_params(&surface_params),
+        ),
         ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
     };
     let r = run_multi_cell_transport(
         &ctx,
         &inputs,
         &flux_abs_pack_for(
-            &inputs.cell_aabbs,
+            &inputs.geometry.cell_aabbs,
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
@@ -1852,25 +1847,25 @@ fn cylinder_in_multi_cell_geometry() {
 
     let inputs = TransportInputs {
         weights: vec![1.0; seeds.len()],
-        surface_params: pad_surface_params(&surface_params),
-        surface_boundaries: vec![0u32; surface_types.len()],
-        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
         xs_elastic_per_material: xs_e,
         xs_absorption_per_material: xs_a,
         seeds,
         energies,
         positions,
         directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
+        geometry: GeometryInputs::boxes(
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            pad_surface_params(&surface_params),
+        ),
         ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
     };
     let r = run_multi_cell_transport(
         &ctx,
         &inputs,
         &flux_abs_pack_for(
-            &inputs.cell_aabbs,
+            &inputs.geometry.cell_aabbs,
             &log_uniform_edges((1e-3_f64).ln(), (1e3_f64).ln(), 1),
         ),
         &[],
@@ -2031,25 +2026,25 @@ fn real_endf_two_material_geometry() {
     let tally_log_max = *log_grid.last().expect("empty grid");
     let inputs = TransportInputs {
         weights: vec![1.0; seeds.len()],
-        surface_params: pad_surface_params(&surface_params),
-        surface_boundaries: vec![0u32; surface_types.len()],
-        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
         xs_elastic_per_material: xs_e_per_mat,
         xs_absorption_per_material: xs_a_per_mat,
         seeds,
         energies,
         positions,
         directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
+        geometry: GeometryInputs::boxes(
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            pad_surface_params(&surface_params),
+        ),
         ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
     };
     let r = run_multi_cell_transport(
         &ctx,
         &inputs,
         &flux_abs_pack_for(
-            &inputs.cell_aabbs,
+            &inputs.geometry.cell_aabbs,
             &log_uniform_edges(tally_log_min, tally_log_max, 8),
         ),
         &[],
@@ -2127,77 +2122,77 @@ fn sample_angle(
         0,
         slot,
         state,
-        &inputs.angle_n_energies,
-        &inputs.angle_ae_offset,
-        &inputs.angle_energy_grid,
-        &inputs.angle_n_mu,
-        &inputs.angle_mu_offset,
-        &inputs.angle_mu,
-        &inputs.angle_cdf,
-        &inputs.angle_pdf,
-        &inputs.angle_interp,
-        &inputs.eout_kind,
-        &inputs.eout_n_energies,
-        &inputs.eout_ae_offset,
-        &inputs.eout_energy_grid,
-        &inputs.eout_n_x,
-        &inputs.eout_x_offset,
-        &inputs.eout_x,
-        &inputs.eout_cdf,
-        &inputs.eout_histogram_interp,
-        &inputs.eout_p,
-        &inputs.eout_interp,
-        &inputs.eout_n_discrete,
-        &inputs.corr_n_energies,
-        &inputs.corr_n_components,
-        &inputs.corr_ae_offset,
-        &inputs.corr_energy_grid,
-        &inputs.corr_n_x,
-        &inputs.corr_x_offset,
-        &inputs.corr_x,
-        &inputs.corr_cdf,
-        &inputs.corr_p,
-        &inputs.corr_interp,
-        &inputs.corr_n_discrete,
-        &inputs.corr_n_mu,
-        &inputs.corr_mu_offset,
-        &inputs.corr_mu,
-        &inputs.corr_mu_cdf,
-        &inputs.corr_mu_pdf,
-        &inputs.corr_mu_interp,
+        &inputs.angle.n_energies,
+        &inputs.angle.ae_offset,
+        &inputs.angle.energy_grid,
+        &inputs.angle.n_mu,
+        &inputs.angle.mu_offset,
+        &inputs.angle.mu,
+        &inputs.angle.cdf,
+        &inputs.angle.pdf,
+        &inputs.angle.interp,
+        &inputs.eout.kind,
+        &inputs.eout.n_energies,
+        &inputs.eout.ae_offset,
+        &inputs.eout.energy_grid,
+        &inputs.eout.n_x,
+        &inputs.eout.x_offset,
+        &inputs.eout.x,
+        &inputs.eout.cdf,
+        &inputs.eout.histogram_interp,
+        &inputs.eout.p,
+        &inputs.eout.interp,
+        &inputs.eout.n_discrete,
+        &inputs.corr.n_energies,
+        &inputs.corr.n_components,
+        &inputs.corr.ae_offset,
+        &inputs.corr.energy_grid,
+        &inputs.corr.n_x,
+        &inputs.corr.x_offset,
+        &inputs.corr.x,
+        &inputs.corr.cdf,
+        &inputs.corr.p,
+        &inputs.corr.interp,
+        &inputs.corr.n_discrete,
+        &inputs.corr.n_mu,
+        &inputs.corr.mu_offset,
+        &inputs.corr.mu,
+        &inputs.corr.mu_cdf,
+        &inputs.corr.mu_pdf,
+        &inputs.corr.mu_interp,
         &inputs.scatter_in_cm_per_mt,
-        &inputs.km_n_energies,
-        &inputs.km_ae_offset,
-        &inputs.km_energy_grid,
-        &inputs.km_interp,
-        &inputs.km_n_discrete,
-        &inputs.km_n_x,
-        &inputs.km_x_offset,
-        &inputs.km_x,
-        &inputs.km_p,
-        &inputs.km_c,
-        &inputs.km_r,
-        &inputs.km_a,
-        &inputs.evap_n_energies,
-        &inputs.evap_n_components,
-        &inputs.evap_ae_offset,
-        &inputs.evap_theta_offset,
-        &inputs.evap_energy_grid,
-        &inputs.evap_theta,
-        &inputs.evap_u,
-        &inputs.nbps_n_bodies,
-        &inputs.nbps_total_mass,
-        &inputs.maxwell_n_energies,
-        &inputs.maxwell_ae_offset,
-        &inputs.maxwell_energy_grid,
-        &inputs.maxwell_theta,
-        &inputs.maxwell_u,
-        &inputs.watt_n_energies,
-        &inputs.watt_ae_offset,
-        &inputs.watt_energy_grid,
-        &inputs.watt_a,
-        &inputs.watt_b,
-        &inputs.watt_u,
+        &inputs.km.n_energies,
+        &inputs.km.ae_offset,
+        &inputs.km.energy_grid,
+        &inputs.km.interp,
+        &inputs.km.n_discrete,
+        &inputs.km.n_x,
+        &inputs.km.x_offset,
+        &inputs.km.x,
+        &inputs.km.p,
+        &inputs.km.c,
+        &inputs.km.r,
+        &inputs.km.a,
+        &inputs.evap.n_energies,
+        &inputs.evap.n_components,
+        &inputs.evap.ae_offset,
+        &inputs.evap.theta_offset,
+        &inputs.evap.energy_grid,
+        &inputs.evap.theta,
+        &inputs.evap.u,
+        &inputs.nbps.n_bodies,
+        &inputs.nbps.total_mass,
+        &inputs.maxwell.n_energies,
+        &inputs.maxwell.ae_offset,
+        &inputs.maxwell.energy_grid,
+        &inputs.maxwell.theta,
+        &inputs.maxwell.u,
+        &inputs.watt.n_energies,
+        &inputs.watt.ae_offset,
+        &inputs.watt.energy_grid,
+        &inputs.watt.a,
+        &inputs.watt.b,
+        &inputs.watt.u,
         0.0,
     )
 }
@@ -2231,15 +2226,15 @@ fn angle_helper_recovers_forward_peak_from_cdf() {
     let mut bufs = TransportInputs::single_nuclide(&[], &[1.0]);
     let slot: usize = 0;
     let mat_slot = slot; // single material × slot 0
-    bufs.angle_n_energies[mat_slot] = 1; // one incident-energy slice
+    bufs.angle.n_energies[mat_slot] = 1; // one incident-energy slice
                                          // Tight CSR: slot 0 -> ae-row 0 -> mu-points 0,1.
-    bufs.angle_energy_grid = vec![1.0]; // 1 ae-row: dummy E_in
-    bufs.angle_n_mu = vec![2]; // 1 ae-row
-    bufs.angle_mu_offset = vec![0];
-    bufs.angle_interp = vec![ANGLE_INTERP_HISTOGRAM]; // 1 ae-row
-    bufs.angle_mu = vec![0.94, 0.96]; // 2 mu-points
-    bufs.angle_cdf = vec![0.0, 1.0];
-    bufs.angle_pdf = vec![0.0, 0.0];
+    bufs.angle.energy_grid = vec![1.0]; // 1 ae-row: dummy E_in
+    bufs.angle.n_mu = vec![2]; // 1 ae-row
+    bufs.angle.mu_offset = vec![0];
+    bufs.angle.interp = vec![ANGLE_INTERP_HISTOGRAM]; // 1 ae-row
+    bufs.angle.mu = vec![0.94, 0.96]; // 2 mu-points
+    bufs.angle.cdf = vec![0.0, 1.0];
+    bufs.angle.pdf = vec![0.0, 0.0];
     bufs.scatter_in_cm_per_mt[mat_slot] = 0; // keep mu in lab
 
     let n = 5000usize;
@@ -2269,15 +2264,15 @@ fn angle_helper_recovers_forward_peak_from_cdf() {
 fn angle_helper_cm_to_lab_forward_peak() {
     let mut bufs = TransportInputs::single_nuclide(&[], &[1.0]);
     let slot: usize = 0;
-    bufs.angle_n_energies[slot] = 1;
+    bufs.angle.n_energies[slot] = 1;
     // Tight CSR: slot 0 -> ae-row 0 -> mu-points 0,1.
-    bufs.angle_energy_grid = vec![1.0];
-    bufs.angle_n_mu = vec![2];
-    bufs.angle_mu_offset = vec![0];
-    bufs.angle_interp = vec![ANGLE_INTERP_HISTOGRAM];
-    bufs.angle_mu = vec![0.99, 1.0];
-    bufs.angle_cdf = vec![0.0, 1.0];
-    bufs.angle_pdf = vec![0.0, 0.0];
+    bufs.angle.energy_grid = vec![1.0];
+    bufs.angle.n_mu = vec![2];
+    bufs.angle.mu_offset = vec![0];
+    bufs.angle.interp = vec![ANGLE_INTERP_HISTOGRAM];
+    bufs.angle.mu = vec![0.99, 1.0];
+    bufs.angle.cdf = vec![0.0, 1.0];
+    bufs.angle.pdf = vec![0.0, 0.0];
     bufs.scatter_in_cm_per_mt[slot] = 1;
 
     let mut state = crate::common::rng::expand_seed(7u32);
@@ -2310,17 +2305,17 @@ fn eout_helper_recovers_tabulated_e_out() {
     // Configure slot 0 for ContinuousTabular sampling at one
     // incident-energy slice with a 2-point CDF that maps any ξ
     // into the narrow [6.9, 7.1] MeV window.
-    bufs.eout_kind[slot] = 1; // EOUT_KIND_CONTINUOUS_TABULAR
-    bufs.eout_n_energies[slot] = 1;
+    bufs.eout.kind[slot] = 1; // EOUT_KIND_CONTINUOUS_TABULAR
+    bufs.eout.n_energies[slot] = 1;
     // Tight CSR: slot 0 -> ae-row 0 -> x-points 0,1.
-    bufs.eout_energy_grid = vec![1.0]; // 1 ae-row: dummy E_in
-    bufs.eout_n_x = vec![2]; // 1 ae-row
-    bufs.eout_x_offset = vec![0u32]; // 1 ae-row -> x-point 0
-    bufs.eout_interp = vec![0u32]; // 1 ae-row
-    bufs.eout_n_discrete = vec![0u32]; // 1 ae-row
-    bufs.eout_x = vec![6.9e6, 7.1e6]; // 2 x-points
-    bufs.eout_cdf = vec![0.0, 1.0];
-    bufs.eout_p = vec![0.0, 0.0];
+    bufs.eout.energy_grid = vec![1.0]; // 1 ae-row: dummy E_in
+    bufs.eout.n_x = vec![2]; // 1 ae-row
+    bufs.eout.x_offset = vec![0u32]; // 1 ae-row -> x-point 0
+    bufs.eout.interp = vec![0u32]; // 1 ae-row
+    bufs.eout.n_discrete = vec![0u32]; // 1 ae-row
+    bufs.eout.x = vec![6.9e6, 7.1e6]; // 2 x-points
+    bufs.eout.cdf = vec![0.0, 1.0];
+    bufs.eout.p = vec![0.0, 0.0];
     bufs.scatter_in_cm_per_mt[slot] = 0; // E_out is lab -- no CM boost
 
     let n = 5000usize;
@@ -2374,27 +2369,27 @@ fn corr_helper_recovers_tabulated_e_out_and_mu() {
     // incident-energy slice and a 2-point E_out CDF concentrated
     // around 4 MeV. The angular sub-table at the chosen
     // (E_in_idx, E_out_idx) bin is concentrated near μ = 0.5.
-    bufs.eout_kind[slot] = 2; // EOUT_KIND_CORRELATED
-    bufs.corr_n_energies[slot] = 1;
-    bufs.corr_n_components[slot] = 1; // single component: no selector draw
+    bufs.eout.kind[slot] = 2; // EOUT_KIND_CORRELATED
+    bufs.corr.n_energies[slot] = 1;
+    bufs.corr.n_components[slot] = 1; // single component: no selector draw
                                       // Tight CSR: slot 0 -> ae-row 0 -> x-points 0,1 -> mu-points 0,1.
-    bufs.corr_energy_grid = vec![1.0]; // 1 ae-row
-    bufs.corr_n_x = vec![2]; // 1 ae-row -> 2 x-points
-    bufs.corr_interp = vec![0u32]; // 1 ae-row
-    bufs.corr_n_discrete = vec![0u32]; // 1 ae-row
-    bufs.corr_x_offset = vec![0u32]; // 1 ae-row -> x-point 0
-    bufs.corr_x = vec![3.9e6, 4.1e6]; // 2 x-points
-    bufs.corr_cdf = vec![0.0, 1.0];
-    bufs.corr_p = vec![0.0, 0.0];
+    bufs.corr.energy_grid = vec![1.0]; // 1 ae-row
+    bufs.corr.n_x = vec![2]; // 1 ae-row -> 2 x-points
+    bufs.corr.interp = vec![0u32]; // 1 ae-row
+    bufs.corr.n_discrete = vec![0u32]; // 1 ae-row
+    bufs.corr.x_offset = vec![0u32]; // 1 ae-row -> x-point 0
+    bufs.corr.x = vec![3.9e6, 4.1e6]; // 2 x-points
+    bufs.corr.cdf = vec![0.0, 1.0];
+    bufs.corr.p = vec![0.0, 0.0];
     // Angular sub-table for (E_in_idx=0, E_out_idx=0): two points
     // around μ = 0.5. Per-x-point arrays have length 2 (one per x-point);
     // only x-point 0 carries a μ sub-table.
-    bufs.corr_n_mu = vec![2u32, 0u32]; // per-x-point
-    bufs.corr_mu_offset = vec![0u32, 0u32]; // per-x-point -> mu-point 0
-    bufs.corr_mu_interp = vec![0u32, 0u32]; // per-x-point
-    bufs.corr_mu = vec![0.45, 0.55]; // 2 mu-points
-    bufs.corr_mu_cdf = vec![0.0, 1.0];
-    bufs.corr_mu_pdf = vec![0.0, 0.0];
+    bufs.corr.n_mu = vec![2u32, 0u32]; // per-x-point
+    bufs.corr.mu_offset = vec![0u32, 0u32]; // per-x-point -> mu-point 0
+    bufs.corr.mu_interp = vec![0u32, 0u32]; // per-x-point
+    bufs.corr.mu = vec![0.45, 0.55]; // 2 mu-points
+    bufs.corr.mu_cdf = vec![0.0, 1.0];
+    bufs.corr.mu_pdf = vec![0.0, 0.0];
     bufs.scatter_in_cm_per_mt[slot] = 0; // both E_out and mu in lab frame
 
     let n = 5000usize;
@@ -2648,18 +2643,18 @@ fn coupled_photon_emission_fe56() {
 
     let inputs = TransportInputs {
         weights: vec![1.0; seeds.len()],
-        surface_params: pad_surface_params(&surface_params),
-        surface_boundaries: vec![0u32; surface_types.len()],
-        region_program: vec![0u32; (cell_aabbs.len() / 6) + 1],
         xs_elastic_per_material: xs_e,
         xs_absorption_per_material: xs_a,
         seeds,
         energies,
         positions,
         directions,
-        cell_aabbs: cell_aabbs.clone(),
-        cell_to_material,
-        surface_types,
+        geometry: GeometryInputs::boxes(
+            cell_aabbs.clone(),
+            cell_to_material,
+            surface_types,
+            pad_surface_params(&surface_params),
+        ),
         ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
     };
     // Closure threading the (largely zero) neutron buffers; only the coupled
@@ -2959,43 +2954,49 @@ fn run_inelastic_eout_equiv(
 
     let max_steps: u32 = 200;
     let n_energy_bins = 8;
-    let n_surf = surface_types.len();
-    let n_cell = cell_aabbs.len() / 6;
     let survival = VarianceReductionInputs::off();
 
+    let base = TransportInputs::single_nuclide(&log_grid, &target_mass_per_material);
     let inputs = TransportInputs {
         weights: vec![1.0; seeds.len()],
-        surface_params: pad_surface_params(&surface_params),
-        surface_boundaries: vec![0u32; n_surf],
-        region_program: vec![0u32; n_cell + 1],
         xs_elastic_per_material: xs_e_per_mat,
         xs_absorption_per_material: xs_a_per_mat,
         xs_inelastic_per_material: xs_inelastic_per_mat,
         xs_inelastic_per_mt_sparse: xs_i_mt_sparse,
         yield_per_mt_sparse: yield_mt_sparse,
-        eout_kind: cfg.eout_kind.clone(),
-        maxwell_n_energies: cfg.maxwell_n_energies.clone(),
-        maxwell_energy_grid: cfg.maxwell_energy_grid.clone(),
-        maxwell_theta: cfg.maxwell_theta.clone(),
-        maxwell_u: cfg.maxwell_u.clone(),
-        watt_n_energies: cfg.watt_n_energies.clone(),
-        watt_energy_grid: cfg.watt_energy_grid.clone(),
-        watt_a: cfg.watt_a.clone(),
-        watt_b: cfg.watt_b.clone(),
-        watt_u: cfg.watt_u.clone(),
         seeds,
         energies,
         positions,
         directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
         q_inelastic_per_mt,
         permt_meta,
         scatter_in_cm_per_mt,
-        maxwell_ae_offset,
-        watt_ae_offset,
-        ..TransportInputs::single_nuclide(&log_grid, &target_mass_per_material)
+        geometry: GeometryInputs::boxes(
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            pad_surface_params(&surface_params),
+        ),
+        eout: EoutInputs {
+            kind: cfg.eout_kind.clone(),
+            ..base.eout
+        },
+        maxwell: MaxwellInputs {
+            n_energies: cfg.maxwell_n_energies.clone(),
+            energy_grid: cfg.maxwell_energy_grid.clone(),
+            theta: cfg.maxwell_theta.clone(),
+            u: cfg.maxwell_u.clone(),
+            ae_offset: maxwell_ae_offset,
+        },
+        watt: WattInputs {
+            n_energies: cfg.watt_n_energies.clone(),
+            energy_grid: cfg.watt_energy_grid.clone(),
+            a: cfg.watt_a.clone(),
+            b: cfg.watt_b.clone(),
+            u: cfg.watt_u.clone(),
+            ae_offset: watt_ae_offset,
+        },
+        ..base
     };
     run_equiv(ctx, &inputs, n_energy_bins, max_steps, &survival)
 }

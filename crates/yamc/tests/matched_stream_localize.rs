@@ -260,7 +260,7 @@ fn run_case_with(
 
     // --- GPU twin: same model, same seeds, per-collision trace. ---
     let edges = vec![(1.0e-5_f64).ln(), (20.0e6_f64).ln()];
-    let pack = TalliesPack::flux_abs_pack((inputs.cell_aabbs.len() / 6) as u32, &edges);
+    let pack = TalliesPack::flux_abs_pack(inputs.geometry.n_cells() as u32, &edges);
     let (_twin_res, twin_traces) = run_multi_cell_transport_cpu(
         &inputs,
         &pack,
